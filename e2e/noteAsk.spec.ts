@@ -325,7 +325,7 @@ const LONG_TITLE =
 const cutShort = (name: Locator) =>
   name.evaluate((element) => element.scrollWidth > element.clientWidth);
 
-// protects=the Note's input gives the words and Send a row of their own, with the Note, the model and the mode on one row under them, at the Note's foot at 1440 and 900, with a selection and in the column, in English and Chinese, with a title long enough to be cut (#3900); fails_when=anything else joins the words' row, the row under them wraps, Send leaves the words' row, or the model's name gives way before the Note's
+// protects=the Note's input gives the words and Send a row of their own, with the Note, the model and the mode on one row under them, at the Note's foot at 1440 and 900, with a selection and in the column, in English and Chinese, with a title long enough to be cut; while the request runs in another Note, its chip shows "Working in" and the start of that Note's name (#3900); fails_when=anything else joins the words' row, the row under them wraps, Send leaves the words' row, the model's name gives way before the Note's, or the working chip loses the Note's name while the model's name stays
 test("the words and Send have a row of their own in the Note's input, the Note, the model and the mode one row under them, wherever the box is and whatever the Note's title", async () => {
   const { app, window } = await launchApp(dataDir, {
     home,
@@ -338,6 +338,9 @@ test("the words and Send have a row of their own in the Note's input, the Note, 
     await setWindowSize(app, window, 1440, 900);
     const { folderId } = await connected(window);
     const mindId = await writeNote(window, LONG_TITLE, [{ text: FIRST }, { text: SECOND }], {
+      folderId,
+    });
+    const otherId = await writeNote(window, "Ferry timetable", [{ text: "Boats leave hourly." }], {
       folderId,
     });
     await open(window, mindId);
@@ -413,7 +416,27 @@ test("the words and Send have a row of their own in the Note's input, the Note, 
       );
       await shot(window, `note-ask-rows-column-${language}-1440`);
     }
-    await pointAndClick(window, column.getByTestId("note-ask-stop"));
+
+    // Another Note shown while it runs: the chip says where the request runs, the start of that
+    // Note's name kept in sight, in the column and back at the Note's foot at 900.
+    await open(window, otherId);
+    for (const [width, height] of [
+      [1440, 900],
+      [900, 760],
+    ] as const) {
+      await setWindowSize(app, window, width, height);
+      const shown = width === 1440 ? column : group.getByTestId("note-ask-box");
+      await expect(shown).toBeVisible();
+      for (const language of ["en", "zh-CN"] as const) {
+        await setLanguage(window, language);
+        await expect(shown.getByTestId("note-ask-working-note")).toContainText(
+          language === "en" ? `Working in “${LONG_TITLE}”` : `正在处理“${LONG_TITLE}”`,
+        );
+        await expectInputRows(shown);
+        await shot(window, `note-ask-rows-working-${language}-${width}`);
+      }
+    }
+    await pointAndClick(window, group.getByTestId("note-ask-stop"));
   } finally {
     await app.close();
   }

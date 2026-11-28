@@ -3231,8 +3231,18 @@
     max-width: max-content;
     margin-right: auto;
   }
+  /*
+   * Where a request runs in another Note, its chip says where and opens that Note, and the model
+   * can't be changed until it ends: the chip takes its whole width first and the model's name gives
+   * way before it, down to the chevron alone (#3900).
+   */
   .note-ask-input-about--working {
+    flex: 0 1 auto;
     min-width: 5rem;
+    & ~ .note-ask-model:not([data-mode]) {
+      flex: 1 0 34px;
+      max-width: max-content;
+    }
   }
   .note-ask-input-about--quote {
     min-width: 7rem;
