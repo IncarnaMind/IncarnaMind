@@ -154,18 +154,44 @@ function answers(path: string): Promise<boolean> {
   });
 }
 
-function listenOn(server: Server, path: string): Promise<void> {
+const abortError = () => new DOMException("The agent listener stopped.", "AbortError");
+
+function listenOn(server: Server, path: string, signal?: AbortSignal): Promise<void> {
   return new Promise((done, fail) => {
-    const onError = (error: Error) => {
+    if (signal?.aborted) {
+      fail(abortError());
+      return;
+    }
+    const cleanup = () => {
+      server.off("error", onError);
       server.off("listening", onListening);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onError = (error: Error) => {
+      cleanup();
       fail(error);
     };
     const onListening = () => {
-      server.off("error", onError);
+      cleanup();
       done();
+    };
+    const onAbort = () => {
+      cleanup();
+      if (server.listening) {
+        server.close();
+      } else {
+        const ignoreError = () => undefined;
+        server.once("error", ignoreError);
+        server.once("listening", () => {
+          server.off("error", ignoreError);
+          server.close();
+        });
+      }
+      fail(abortError());
     };
     server.once("error", onError);
     server.once("listening", onListening);
+    signal?.addEventListener("abort", onAbort, { once: true });
     server.listen(path);
   });
 }
@@ -200,6 +226,7 @@ export interface UnixEndpointOps {
 export interface ListenForAgentsOptions {
   unix?: UnixEndpointOps;
   createServer?: typeof createServer;
+  signal?: AbortSignal;
 }
 
 /** Path prefixes from the root down to `target` (e.g. `/`, `/home`, `/home/alice`). */
@@ -447,6 +474,8 @@ export async function listenForAgents(
   onConnection: (socket: Socket) => void,
   options?: ListenForAgentsOptions,
 ): Promise<AgentListener> {
+  const signal = options?.signal;
+  if (signal?.aborted) throw abortError();
   const windows = isWindowsPipe(path);
   if (!isSocketPathUsable(path)) {
     throw new AgentEndpointError(
@@ -472,7 +501,9 @@ export async function listenForAgents(
 
   if (!windows) {
     await prepareAndVerifyUnixParent(path, unixOps);
+    if (signal?.aborted) throw abortError();
     await verifyExistingUnixSocketOwner(path, unixOps.lstat, unixOps.uid);
+    if (signal?.aborted) throw abortError();
   }
 
   let ready = false;
@@ -490,8 +521,9 @@ export async function listenForAgents(
 
   if (windows) {
     try {
-      await listenOn(server, path);
+      await listenOn(server, path, signal);
     } catch (error) {
+      if (signal?.aborted) throw abortError();
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "EADDRINUSE" || code === "EACCES") {
         throw new AgentEndpointError("occupied", `Agent named pipe ${path} is already in use.`, {
@@ -506,6 +538,10 @@ export async function listenForAgents(
         cause: error,
       });
     }
+    if (signal?.aborted) {
+      await closeServer(server, sockets);
+      throw abortError();
+    }
     ready = true;
     return {
       path,
@@ -514,8 +550,9 @@ export async function listenForAgents(
   }
 
   try {
-    await listenOn(server, path);
+    await listenOn(server, path, signal);
   } catch (error) {
+    if (signal?.aborted) throw abortError();
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== "EADDRINUSE") {
       throw new AgentEndpointError("unavailable", `Couldn't open agent socket ${path}.`, {
@@ -525,23 +562,35 @@ export async function listenForAgents(
       });
     }
     await verifyExistingUnixSocketOwner(path, unixOps.lstat, unixOps.uid);
+    if (signal?.aborted) throw abortError();
     if (await answers(path)) {
+      if (signal?.aborted) throw abortError();
       throw new AgentEndpointError(
         "occupied",
         `Agent socket ${path} is already in use by another instance.`,
         { code: "EADDRINUSE", path: dirname(path), cause: error },
       );
     }
+    if (signal?.aborted) throw abortError();
     await verifyExistingUnixSocketOwner(path, unixOps.lstat, unixOps.uid);
+    if (signal?.aborted) throw abortError();
     await unlink(path).catch((unlinkError: NodeJS.ErrnoException) => {
       if (unlinkError.code !== "ENOENT") throw unlinkError;
     });
-    await listenOn(server, path);
+    if (signal?.aborted) throw abortError();
+    await listenOn(server, path, signal);
   }
 
+  const onAbortAfterListen = () => {
+    void closeServer(server, sockets);
+  };
+  signal?.addEventListener("abort", onAbortAfterListen, { once: true });
   try {
+    if (signal?.aborted) throw abortError();
     await unixOps.chmod(path, 0o600);
+    if (signal?.aborted) throw abortError();
     const bound = await unixOps.lstat(path);
+    if (signal?.aborted) throw abortError();
     if (
       !bound.isSocket() ||
       (unixOps.uid !== undefined && bound.uid !== unixOps.uid) ||
@@ -555,13 +604,20 @@ export async function listenForAgents(
     }
   } catch (error) {
     await closeServer(server, sockets);
+    if (signal?.aborted) throw abortError();
     if (error instanceof AgentEndpointError) throw error;
     throw new AgentEndpointError("unavailable", `Couldn't secure the agent socket ${path}.`, {
       path: dirname(path),
       cause: error,
     });
+  } finally {
+    signal?.removeEventListener("abort", onAbortAfterListen);
   }
 
+  if (signal?.aborted) {
+    await closeServer(server, sockets);
+    throw abortError();
+  }
   ready = true;
   return {
     path,
