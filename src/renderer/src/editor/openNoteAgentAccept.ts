@@ -688,6 +688,7 @@ export function installOpenNoteAgentAccept(): () => void {
   });
   setComposingGate({
     isComposing: anyComposing,
+    beforeApply: flushEditableEditors,
     onceNotComposing: (mindId, run) => {
       if (!anyComposing(mindId)) {
         queueMicrotask(() => {

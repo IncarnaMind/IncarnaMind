@@ -1798,4 +1798,240 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
     });
     expect(editor.getText()).toContain("shortnotes");
   });
+
+  // protects=mid-word concurrent typing at the end of a targeted paragraph stays whole across arrived staging, refusal, and rollback in both en and zh-CN (#3839); fails_when=arrived staging or rollback shifts the caret into earlier punctuation/words and splits the User's typed word
+  it.each([
+    [
+      "en",
+      "Tides rise and fall twice a day along the coast.",
+      "a day",
+      "daily",
+      " ",
+      "L",
+      "ive keys.",
+    ],
+    ["zh-CN", "潮水每天沿着海岸涨落两次。", "每天", "每日", " ", "l", "ive"],
+  ] as const)(
+    "concurrent mid-word typing at paragraph end stays whole through arrived staging, refusal, and rollback (%s)",
+    async (language, para, oldWord, newWord, firstKey, midKey, restKeys) => {
+      currentLanguage = language;
+      const stop = installOpenNoteAgentAccept();
+      cleanups.push(stop);
+
+      const mindId = `mind-concurrent-split-${language}`;
+      const coreDoc = new Y.Doc();
+      cleanups.push(() => coreDoc.destroy());
+      const schema = new Editor({ element: null, extensions: noteExtensions() });
+      prosemirrorToYXmlFragment(
+        schema.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: para }] },
+          ],
+        }),
+        coreDoc.getXmlFragment(MIND_CONTENT_FIELD),
+      );
+      schema.destroy();
+
+      bridge.openMind.mockResolvedValueOnce({
+        state: Y.encodeStateAsUpdate(coreDoc),
+        access: "edit" as const,
+      });
+      const doc = await new Promise<Y.Doc>((resolve, reject) => {
+        const stopCopy = openMindCopy(
+          mindId,
+          (copy) => (copy.doc ? resolve(copy.doc) : reject(new Error("Missing doc"))),
+          reject,
+        );
+        cleanups.push(stopCopy);
+      });
+      const { editor } = mountEditor(mindId, [], doc);
+
+      // Caret starts at the end of the paragraph and prepareWrite succeeds before typing starts.
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+      const prep = await prepareOpenNoteWrite(mindId);
+      if (!prep.open || prep.busy) throw new Error("Expected ready token.");
+
+      // User types the leading keystroke before the staged proposal arrives.
+      editor.commands.insertContent(firstKey);
+
+      // Core stages its inline proposal on the same paragraph and broadcasts mind.update.
+      const beforeStage = Y.encodeStateVector(coreDoc);
+      const sv = stageInlineProposal(
+        coreDoc,
+        0,
+        oldWord,
+        newWord,
+        `req-split-${language}`,
+        `prop-split-${language}`,
+      );
+      emitCore("mind.update", { mindId, update: Y.encodeStateAsUpdate(coreDoc, beforeStage) });
+
+      // User types the next character while the staged proposal is in the document.
+      editor.commands.insertContent(midKey);
+
+      // acceptOpenNoteWrite refuses because the User typed in the targeted paragraph.
+      const outcome = await acceptOpenNoteWrite({
+        mindId,
+        request: `req-split-${language}`,
+        token: prep.token,
+        stateVector: sv,
+        changed: 1,
+        added: 0,
+        tables: 0,
+      });
+      expect(outcome).toBe("changed");
+      expect(saveCheckpoint).not.toHaveBeenCalled();
+
+      // Core rolls back the staged proposal and broadcasts the rollback update.
+      const beforeRollback = Y.encodeStateVector(coreDoc);
+      coreDoc.transact(() => {
+        resolveProposals(
+          coreDoc.getXmlFragment(MIND_CONTENT_FIELD),
+          (ref) => ref.request === `req-split-${language}`,
+          "reject",
+        );
+      });
+      emitCore("mind.update", { mindId, update: Y.encodeStateAsUpdate(coreDoc, beforeRollback) });
+
+      // User finishes typing the rest of the word.
+      for (const ch of restKeys) editor.commands.insertContent(ch);
+
+      const typed = `${firstKey}${midKey}${restKeys}`;
+      expect(editor.getText()).toBe(`${para}${typed}`);
+      expect(editor.getText()).toContain(typed.trim());
+    },
+  );
+
+  // protects=an arrived insertion at the caret's position while a keystroke is pending in DOM or mid-word leaves the User's typed word whole, with the arrived text cleanly before or after it, in en and zh-CN (#3839); fails_when=arrived text lands inside the User's word or a pending DOM keystroke is dropped
+  it.each([
+    ["en", "Tides rise along the coast", ".", " live", 10, 20],
+    ["en", "Tides rise along the coast", ".", " live", 20, 10],
+    ["zh-CN", "潮水每天沿着海岸涨落两次", "。", "实时", 10, 20],
+    ["zh-CN", "潮水每天沿着海岸涨落两次", "。", "实时", 20, 10],
+  ] as const)(
+    "inserting at the caret's position while a keystroke is pending keeps the User's word whole (%s, clientIDs %d/%d)",
+    async (language, para, arrivedText, word, localClientId, remoteClientId) => {
+      currentLanguage = language;
+      const stop = installOpenNoteAgentAccept();
+      cleanups.push(stop);
+
+      const mindId = `mind-caret-insert-${language}-${localClientId}-${remoteClientId}`;
+      const coreDoc = new Y.Doc();
+      coreDoc.clientID = remoteClientId;
+      cleanups.push(() => coreDoc.destroy());
+      const schema = new Editor({ element: null, extensions: noteExtensions() });
+      prosemirrorToYXmlFragment(
+        schema.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: para }] },
+          ],
+        }),
+        coreDoc.getXmlFragment(MIND_CONTENT_FIELD),
+      );
+      schema.destroy();
+
+      bridge.openMind.mockResolvedValueOnce({
+        state: Y.encodeStateAsUpdate(coreDoc),
+        access: "edit" as const,
+      });
+      const doc = await new Promise<Y.Doc>((resolve, reject) => {
+        const stopCopy = openMindCopy(
+          mindId,
+          (copy) => (copy.doc ? resolve(copy.doc) : reject(new Error("Missing doc"))),
+          reject,
+        );
+        cleanups.push(stopCopy);
+      });
+      doc.clientID = localClientId;
+      const { editor } = mountEditor(mindId, [], doc);
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+
+      // Simulate the first half of the User's word sitting pending in ProseMirror's DOM observer
+      // right when the arrived insertion reaches mind.update.
+      const chars = [...word];
+      const pendingPart = chars.slice(0, Math.ceil(chars.length / 2)).join("");
+      const remainingPart = chars.slice(Math.ceil(chars.length / 2)).join("");
+      const observer = (
+        editor.view as unknown as { domObserver: { forceFlush(): void; flush(): void } }
+      ).domObserver;
+      let flushedPending = false;
+      vi.spyOn(observer, "forceFlush").mockImplementation(() => {
+        if (flushedPending) return;
+        flushedPending = true;
+        editor.commands.insertContent(pendingPart);
+      });
+
+      // Remote inserts arrivedText right at the caret's original end-of-paragraph position.
+      const beforeInsert = Y.encodeStateVector(coreDoc);
+      coreDoc.transact(() => {
+        const block = coreDoc.getXmlFragment(MIND_CONTENT_FIELD).get(0);
+        if (block instanceof Y.XmlElement) {
+          const text = block.get(0);
+          if (text instanceof Y.XmlText) text.insert(text.length, arrivedText);
+        }
+      });
+      emitCore("mind.update", { mindId, update: Y.encodeStateAsUpdate(coreDoc, beforeInsert) });
+      expect(flushedPending).toBe(true);
+
+      // User finishes typing the rest of the word.
+      for (const ch of remainingPart) editor.commands.insertContent(ch);
+
+      const final = editor.getText();
+      expect(final).toContain(word);
+      expect(
+        final === `${para}${arrivedText}${word}` || final === `${para}${word}${arrivedText}`,
+      ).toBe(true);
+    },
+  );
+
+  // protects=accepting a length-changing arrived rewrite while the caret rests at paragraph end keeps the caret at the end so subsequent typing stays whole outside the AI's text in en and zh-CN (#3839); fails_when=caret snaps backward into the rewritten paragraph
+  it.each([
+    [
+      "en",
+      "Tides rise twice a day along the coast.",
+      "twice a day",
+      "every twelve hours",
+      " Live keys.",
+    ],
+    ["zh-CN", "潮水每天沿着海岸涨落两次。", "每天", "每隔十二小时", " 实时"],
+  ] as const)(
+    "length-changing arrived rewrite accepted at once keeps paragraph-end caret at the end (%s)",
+    async (language, para, oldWord, newWord, afterWord) => {
+      currentLanguage = language;
+      const stop = installOpenNoteAgentAccept();
+      cleanups.push(stop);
+
+      const mindId = `mind-length-change-${language}`;
+      const { doc, editor } = mountEditor(mindId, [
+        { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: para }] },
+      ]);
+      editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+
+      const prep = await prepareOpenNoteWrite(mindId);
+      if (!prep.open || prep.busy) throw new Error("Expected ready token.");
+      const sv = stageInlineProposal(
+        doc,
+        0,
+        oldWord,
+        newWord,
+        `req-len-${language}`,
+        `prop-len-${language}`,
+      );
+      const outcome = await acceptOpenNoteWrite({
+        mindId,
+        request: `req-len-${language}`,
+        token: prep.token,
+        stateVector: sv,
+        changed: 1,
+        added: 0,
+        tables: 0,
+      });
+      expect(outcome).toBe("applied");
+
+      for (const ch of afterWord) editor.commands.insertContent(ch);
+      expect(editor.getText()).toBe(`${para.replace(oldWord, newWord)}${afterWord}`);
+    },
+  );
 });

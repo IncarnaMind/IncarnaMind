@@ -45,6 +45,8 @@ const sent = new Map<string, Set<SentUpdate>>();
 export interface ComposingGate {
   isComposing(mindId: string): boolean;
   onceNotComposing(mindId: string, run: () => void): () => void;
+  /** Flushes pending DOM keystrokes into ProseMirror/Yjs before a remote update lands (#3839). */
+  beforeApply?(mindId: string): void;
 }
 
 let composingGate: ComposingGate | null = null;
@@ -113,33 +115,67 @@ export function openMindCopy(
   let editable = false;
   const deferred: { update: Uint8Array; cause?: EditCause }[] = [];
   let stopWaitingComposition: (() => void) | null = null;
+  let flushing = false;
   const applyOne = (update: Uint8Array, cause?: EditCause) => {
     const taker =
       cause && [...(takers.get(cause.requestId) ?? [])].find((each) => each.doc === local);
     if (cause && taker) taker.take(update, cause);
     else Y.applyUpdate(local, update, FROM_CORE);
   };
+  const flushBeforeApply = () => {
+    if (flushing) return;
+    const before = composingGate?.beforeApply;
+    if (!before) return;
+    flushing = true;
+    try {
+      before(mindId);
+    } catch (error: unknown) {
+      console.warn(`Could not flush pending editor input for Mind ${mindId}.`, error);
+    } finally {
+      flushing = false;
+    }
+  };
   const drainDeferred = () => {
     stopWaitingComposition = null;
-    if (!active || deferred.length === 0) return;
-    if (composingGate?.isComposing(mindId)) {
-      stopWaitingComposition = composingGate.onceNotComposing(mindId, drainDeferred);
-      return;
+    while (active && deferred.length > 0) {
+      if (composingGate?.isComposing(mindId)) {
+        stopWaitingComposition = composingGate.onceNotComposing(mindId, drainDeferred);
+        return;
+      }
+      flushBeforeApply();
+      if (!active || deferred.length === 0) return;
+      if (composingGate?.isComposing(mindId)) {
+        stopWaitingComposition = composingGate.onceNotComposing(mindId, drainDeferred);
+        return;
+      }
+      const queued = deferred.splice(0);
+      for (const item of queued) {
+        if (!active) return;
+        applyOne(item.update, item.cause);
+      }
     }
-    const queued = deferred.splice(0);
-    for (const item of queued) applyOne(item.update, item.cause);
   };
   // Listen before opening, so nothing pushed in between is missed. Yjs merges in any order.
   const stopListening = core.on("mind.update", ({ mindId: changed, update, cause }) => {
-    if (changed !== mindId) return;
-    if (deferred.length > 0 || composingGate?.isComposing(mindId)) {
+    if (changed !== mindId || !active) return;
+    if (flushing || deferred.length > 0 || composingGate?.isComposing(mindId)) {
       deferred.push({ update, cause });
-      if (!stopWaitingComposition && composingGate) {
+      if (!stopWaitingComposition && composingGate && !flushing) {
+        stopWaitingComposition = composingGate.onceNotComposing(mindId, drainDeferred);
+      }
+      return;
+    }
+    flushBeforeApply();
+    if (!active) return;
+    if (composingGate?.isComposing(mindId)) {
+      deferred.unshift({ update, cause });
+      if (!stopWaitingComposition) {
         stopWaitingComposition = composingGate.onceNotComposing(mindId, drainDeferred);
       }
       return;
     }
     applyOne(update, cause);
+    if (active && deferred.length > 0) drainDeferred();
   });
   // A change that built on one the core never got goes again inside the whole copy (#1119).
   const store = (update: Uint8Array, again: boolean): Promise<boolean> => {
