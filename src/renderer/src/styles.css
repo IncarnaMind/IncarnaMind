@@ -3563,6 +3563,8 @@
     font-size: var(--text-ui);
     line-height: 20px;
     color: var(--color-ink);
+    /* A request's own lines, as typed with Shift+Return or sent from a check's card (#3896). */
+    white-space: pre-wrap;
   }
   .note-column-sent {
     display: flex;

@@ -5,12 +5,14 @@ import { foldersReached } from "../../agentFolders";
 import { askAgent, useAgentsToAskRead, useReadAgentsToAsk } from "../../askYourAi";
 import { moveIntoFolder } from "../../folderDrag";
 import { useT } from "../../i18n";
+import { noteAskShownNow } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { MoveToPicker } from "../MoveToPicker";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 
 type Translate = ReturnType<typeof useT>;
 
+/** Prepare notes: in the Note's own conversation where it has its input (#3896), else by the link. */
 const openIn = (
   t: Translate,
   meeting: Meeting,
@@ -19,8 +21,23 @@ const openIn = (
 ): ProblemAction => ({
   label: t("meetings.notesAgent.open", { agent: agent.name }),
   onClick: async () => {
-    if (await askAgent(agent, meeting.mindId, { kind: "meeting", meetingId: meeting.id }))
-      onAsked?.();
+    // Loaded when pressed: the notes' writer brings the editor's AI, which the meeting line needn't.
+    const went = noteAskShownNow(meeting.mindId)
+      ? await (await import("../../writeMeetingNotes"))
+          .writeMeetingNotes(
+            meeting,
+            t(
+              meeting.kind === "memo"
+                ? "meetings.memo.writeNotesRequest"
+                : "meetings.foot.writeNotesRequest",
+            ),
+          )
+          .catch((error: unknown) => {
+            useAppStore.getState().reportError(error);
+            return false;
+          })
+      : await askAgent(agent, meeting.mindId, { kind: "meeting", meetingId: meeting.id });
+    if (went) onAsked?.();
   },
 });
 
