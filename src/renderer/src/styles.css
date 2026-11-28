@@ -10888,7 +10888,8 @@
    */
   .help-quote[data-held] {
     display: flex;
-    align-items: baseline;
+    align-items: center;
+    height: 20px;
     white-space: nowrap;
 
     & .help-quote-words {
@@ -10897,6 +10898,8 @@
       text-overflow: ellipsis;
     }
     & .help-quote-marks {
+      display: inline-flex;
+      align-items: center;
       flex: none;
     }
   }

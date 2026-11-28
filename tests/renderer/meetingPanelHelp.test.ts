@@ -811,6 +811,86 @@ describe("The Meeting's thread (#2925)", () => {
     expect(lines()).toEqual(["2:05·When is their audit?·The audit is in June"]);
     expect(all("help-open-assistant")).toHaveLength(0);
   });
+
+  // protects=#2925: while the pointer hovers over the panel, an external ask from the app's window never collapses the suggestion under the pointer or evicts earlier lines above it; the new external ask appends quietly below as a collapsed line until the pointer leaves or the User opens it; fails_when=the hovered suggestion collapses, remounts, or loses lines above it while hovered, or fails to open normally once the pointer leaves; no_claim=pixel layout shift (covered in e2e).
+  test("while the pointer hovers over the panel, an external ask keeps the hovered suggestion open in place and appends quietly below", async () => {
+    await helped(
+      ["want", "answer-want"],
+      ["sum", "answer-sum"],
+      ["say", "answer-say"],
+      ["no", "answer-no"],
+    );
+    expect(headings()).toEqual(["Say no politely"]);
+    expect(lines()).toHaveLength(3);
+    const openSuggestionBefore = all("help-suggestion")[0];
+    expect(openSuggestionBefore).toBeDefined();
+
+    await run(() => document.documentElement.dispatchEvent(new window.Event("pointerenter")));
+    await changed(helpOf("ask", "answer-ask"));
+    await loaded(replies);
+
+    // The hovered suggestion stays open as the exact same DOM node, with the same 3 lines above it
+    // (no Show earlier button popped in above) and the new external ask collapsed below.
+    expect(headings()).toEqual(["Say no politely"]);
+    expect(all("help-suggestion")[0]).toBe(openSuggestionBefore);
+    expect(all("help-show-earlier")).toHaveLength(0);
+    expect(lines()).toEqual([
+      "1:00·What do they want?·They want the rollout finished before their June audit",
+      "1:00·Sum up so far·Their audit is in June",
+      "1:00·What should I say?·“We can start in June”",
+      "1:00·What to ask next·“When does your audit start?”",
+    ]);
+
+    // Clicking the newly appended external ask opens it cleanly.
+    await click(all("help-earlier").at(-1));
+    expect(headings()).toEqual(["What to ask next"]);
+
+    // Once the pointer leaves, an external ask opens normally again.
+    await run(() => document.documentElement.dispatchEvent(new window.Event("pointerleave")));
+    await changed(questionOf("When is their audit?", "answer-question"));
+    await loaded(replies);
+    expect(headings()).toEqual(["When is their audit?"]);
+  });
+
+  // protects=#2925: an external ask arriving while hovered on an empty thread opens cleanly without sticking heldFrom at 0, and switching to a second live meeting resets Thread state via key={meeting.id}; fails_when=an empty hovered thread pins heldFrom so later asks never collapse earlier lines, or switching meetings leaves stale opened state hiding the new meeting's newest help; no_claim=pixel layout shift.
+  test("hovering an empty thread does not pin heldFrom, and switching meetings resets thread state", async () => {
+    await changed(null);
+    await run(() => document.documentElement.dispatchEvent(new window.Event("pointerenter")));
+    await changed(helpOf("want", "answer-want"));
+    await loaded(replies);
+    expect(headings()).toEqual(["What do they want? · Read from what they said"]);
+
+    // Leaving and receiving four more external asks should still collapse the oldest behind Show earlier.
+    await run(() => document.documentElement.dispatchEvent(new window.Event("pointerleave")));
+    await helped(
+      ["sum", "answer-sum"],
+      ["say", "answer-say"],
+      ["no", "answer-no"],
+      ["ask", "answer-ask"],
+    );
+    expect(headings()).toEqual(["What to ask next"]);
+    expect(all("help-show-earlier")).toHaveLength(1);
+
+    // Pin hover state on meeting-1, then switch to meeting-2: Thread resets cleanly.
+    await run(() => document.documentElement.dispatchEvent(new window.Event("pointerenter")));
+    await changed(questionOf("When is their audit?", "answer-question"));
+    await loaded(replies);
+    expect(headings()).toEqual(["What to ask next"]);
+
+    const secondOlder = helpOf("want", "answer-want");
+    const secondNewest = helpOf("sum", "answer-sum");
+    const meetingTwo = {
+      ...meetingOf(secondNewest, [secondOlder, secondNewest]),
+      id: "meeting-2",
+      mindId: "note-2",
+    };
+    await run(() => fake.emit("meetings.changed", [meetingTwo]));
+    await loaded(replies);
+    expect(headings()).toEqual(["Sum up so far"]);
+    expect(lines()).toEqual([
+      "1:00·What do they want?·They want the rollout finished before their June audit",
+    ]);
+  });
 });
 
 describe("A Citation of an earlier call in a reply (#3005)", () => {

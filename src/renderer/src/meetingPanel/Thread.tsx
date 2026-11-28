@@ -38,15 +38,20 @@ const EARLIER_SHOWN = 3;
 const AT_FOOT = 4;
 
 /** Whether the pointer is over the panel, which is its whole window, as its moves last said. */
-function usePointed(): RefObject<boolean> {
-  const over = useRef(false);
+function usePointed(): { hovered: boolean; ref: RefObject<boolean> } {
+  const ref = useRef(false);
+  const [hovered, setHovered] = useState(false);
   useEffect(() => {
     const page = document.documentElement;
     const on = () => {
-      over.current = true;
+      if (ref.current) return;
+      ref.current = true;
+      setHovered(true);
     };
     const off = () => {
-      over.current = false;
+      if (!ref.current) return;
+      ref.current = false;
+      setHovered(false);
     };
     page.addEventListener("pointermove", on);
     page.addEventListener("pointerenter", on);
@@ -57,7 +62,7 @@ function usePointed(): RefObject<boolean> {
       page.removeEventListener("pointerleave", off);
     };
   }, []);
-  return over;
+  return { hovered, ref };
 }
 
 /**
@@ -104,6 +109,7 @@ export function Thread({
   const { helps } = meeting;
   const [opened, setOpened] = useState<string | null>(null);
   const [everything, setEverything] = useState(false);
+  const [heldFrom, setHeldFrom] = useState<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const newest = useRef<HTMLDivElement>(null);
@@ -136,26 +142,65 @@ export function Thread({
     }
   };
 
+  const last = pending || blocked ? undefined : helps.at(-1);
+  // The new help may arrive before its press resolves. Its outline already occupies its row.
+  const earlier = pending?.earlier ?? (last ? helps.slice(0, -1) : helps);
+  const baseStart = everything ? 0 : Math.max(0, earlier.length - EARLIER_SHOWN);
+  const start = heldFrom === null ? baseStart : Math.min(heldFrom, baseStart);
+  const lastId = helps.at(-1)?.answerId ?? null;
+  const hasPending = Boolean(pending);
+
   // A new ask opens: one made here, which comes into view, or one from the app's window, which
-  // does when the pointer isn't on the panel. A help that arrives for an ask made here is that ask,
-  // and leaves open what the User opened meanwhile. Before the paint, so it is never drawn out of
-  // view first.
-  const seen = useRef({ count: helps.length, askedHere });
-  const awaiting = useRef(0);
+  // does when the pointer isn't on the panel. When the pointer hovers over the panel, an ask from
+  // outside keeps what the User is reading open in place without unmounting it or shifting
+  // anything above it (#2925). Adjusted during render so the hovered Suggestion never unmounts.
+  const [prev, setPrev] = useState({
+    count: helps.length,
+    askedHere,
+    lastId,
+    start,
+    awaiting: 0,
+    hasPending,
+  });
   const [revealed, setRevealed] = useState(0);
-  useLayoutEffect(() => {
-    const before = seen.current;
-    seen.current = { count: helps.length, askedHere };
-    const here = askedHere - before.askedHere;
-    const grew = Math.max(0, helps.length - before.count);
-    const settled = Math.min(grew, awaiting.current + here);
+  if (
+    prev.count !== helps.length ||
+    prev.askedHere !== askedHere ||
+    prev.lastId !== lastId ||
+    prev.start !== start ||
+    prev.hasPending !== hasPending
+  ) {
+    const here = askedHere - prev.askedHere;
+    const grew = Math.max(0, helps.length - prev.count);
+    const settled = Math.min(grew, prev.awaiting + here);
     // An ask that won't bring a help (it couldn't be asked, or the call stopped) awaits nothing.
-    awaiting.current = pending ? awaiting.current + here - settled : 0;
+    const nextAwaiting = hasPending ? prev.awaiting + here - settled : 0;
     const elsewhere = grew - settled;
-    if (here === 0 && elsewhere === 0) return;
-    setOpened(null);
-    if (here > 0 || !pointed.current) setRevealed((now) => now + 1);
-  }, [helps.length, askedHere, pending, pointed]);
+    const holdHover = here === 0 && elsewhere > 0 && pointed.hovered && prev.lastId !== null;
+    const nextStart = holdHover
+      ? Math.min(prev.start, start)
+      : here > 0 || elsewhere > 0
+        ? baseStart
+        : start;
+    setPrev({
+      count: helps.length,
+      askedHere,
+      lastId,
+      start: nextStart,
+      awaiting: nextAwaiting,
+      hasPending,
+    });
+    if (here > 0 || elsewhere > 0) {
+      if (holdHover) {
+        setOpened((now) => now ?? prev.lastId);
+        setHeldFrom((now) => now ?? prev.start);
+      } else {
+        setOpened(null);
+        setHeldFrom(null);
+        setRevealed((now) => now + 1);
+      }
+    }
+  }
 
   useLayoutEffect(() => {
     if (revealed > 0) reveal(scroller.current, newest.current);
@@ -167,21 +212,19 @@ export function Thread({
     const inner = content.current;
     if (empty || !box || !inner) return;
     const follow = () => {
-      if (atFoot.current && !pointed.current) reveal(box, newest.current);
+      if (atFoot.current && !pointed.ref.current) reveal(box, newest.current);
     };
     const observer = new ResizeObserver(follow);
     observer.observe(inner);
     return () => observer.disconnect();
-  }, [empty, pointed]);
+  }, [empty, pointed.ref]);
 
-  const last = pending || blocked ? undefined : helps.at(-1);
-  // The new help may arrive before its press resolves. Its outline already occupies its row.
-  const earlier = pending?.earlier ?? (last ? helps.slice(0, -1) : helps);
   const isOpen = (help: MeetingHelp) =>
     pinned.includes(help.answerId) || (opened === null ? help === last : opened === help.answerId);
-  const kept = everything ? earlier : earlier.slice(-EARLIER_SHOWN);
+  const kept = earlier.slice(start);
   const shown = earlier.filter((help) => kept.includes(help) || isOpen(help));
   const hidden = earlier.length - shown.length;
+  const visible = last ? [...shown, last] : shown;
   const item = (help: MeetingHelp, at: "newest" | "earlier") =>
     isOpen(help) ? (
       <Suggestion
@@ -199,7 +242,10 @@ export function Thread({
         key={help.answerId}
         help={help}
         holder={at === "newest" ? newest : undefined}
-        onOpen={() => setOpened(help.answerId)}
+        onOpen={() => {
+          setOpened(help === last ? null : help.answerId);
+          setHeldFrom(null);
+        }}
       />
     );
   if (empty) return null;
@@ -218,14 +264,16 @@ export function Thread({
           <button
             type="button"
             data-testid="help-show-earlier"
-            onClick={() => setEverything(true)}
+            onClick={() => {
+              setEverything(true);
+              setHeldFrom(null);
+            }}
             className="help-show-earlier"
           >
             {t("meetings.help.earlier", { count: hidden })}
           </button>
         )}
-        {shown.map((help) => item(help, "earlier"))}
-        {last && item(last, "newest")}
+        {visible.map((help) => item(help, help === last ? "newest" : "earlier"))}
         {pending && (
           <div ref={newest} className="panel-suggestion" data-testid="help-pending">
             <HelpHeading asked={pending} />
