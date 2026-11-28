@@ -36,6 +36,7 @@ import { CopyRequest } from "./CopyRequest";
 import { HeldMessage } from "./HeldMessage";
 import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
+import { saidInReply } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { SavedFileCard } from "./SavedFileCard";
 
@@ -480,8 +481,8 @@ function Turn({
   const [open, setOpen] = useState(false);
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
   const steps = (trail?.steps ?? []).filter(
-    // The reply's own words come as a line too: the reply shows them.
-    (step) => !(step.kind === "said" && turn.reply !== "" && turn.reply.startsWith(step.text)),
+    // The reply's own words come as a line too, those of each result it joins: the reply shows them.
+    (step) => !(step.kind === "said" && saidInReply(step.text, turn.reply)),
   );
   const made = steps.filter((step) => madeKind(step) !== null);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
@@ -699,6 +700,11 @@ function Turn({
             </span>
           </div>
         </div>
+      )}
+      {state === "landed" && turn.problem === "background-stopped" && (
+        <p data-testid="note-column-background-stopped" className="note-column-notice">
+          {t("noteAsk.problem.background-stopped", { agent, found: "", lowest: "" })}
+        </p>
       )}
       {state === "landed" && turn.endedAtAsk && (
         <p data-testid="note-column-ended-at-ask" className="note-column-notice">

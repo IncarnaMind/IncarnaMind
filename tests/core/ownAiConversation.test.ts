@@ -988,6 +988,46 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await changed.ended()).toMatchObject({ state: "landed", problem: null });
   });
 
+  // protects=a request whose only answer is what a call of IncarnaMind's wrote, a page here, lands with no words; one whose only steps were tools of its AI's own that change nothing, as ToolSearch, ends as no reply (#3897); fails_when=the User sees their page and "ended without a reply" with Try again, which makes it again, or an empty landed reply after a step that did nothing
+  it("counts what a call wrote as the answer, and steps that change nothing as none", async () => {
+    const publishing = runner(async (agent) => {
+      await agent.callTool({ name: "publish_canvas", arguments: PAGE });
+      return { kind: "finished", reply: "" };
+    });
+    const published = await written(publishing.adapter);
+    await published.core.askInNote({ mindId: published.mindId, words: "make a page of it" });
+    expect(await published.ended()).toMatchObject({ state: "landed", problem: null });
+
+    const SEARCHED = { kind: "other", value: "ToolSearch" } as const;
+    const looking = runner(async (_agent, request) => {
+      request.progress?.({ kind: "own", id: "call-1", action: SEARCHED, state: "going" });
+      request.progress?.({ kind: "own", id: "call-1", action: SEARCHED, state: "done" });
+      return { kind: "finished", reply: "" };
+    });
+    const looked = await written(looking.adapter);
+    await looked.core.askInNote({ mindId: looked.mindId, words: "where is the summary?" });
+    expect(await looked.ended()).toMatchObject({ state: "failed", problem: "no-reply" });
+  });
+
+  // protects=a request that ended at the run's limit with work still in the background lands with what its AI had said, and the line says that work was stopped, kept with the conversation (#3897); fails_when=its words are lost, or it reads as a plain landed reply as though everything finished
+  it("lands with what was said when work in the background was stopped", async () => {
+    const run = runner(async () => ({
+      kind: "finished",
+      reply: "Reading the interviews in parallel now.",
+      backgroundStopped: true,
+    }));
+    const { core, mindId, ended } = await written(run.adapter);
+    const convId = convOf(await core.askInNote({ mindId, words: "summarise the interviews" }));
+    expect(await ended()).toMatchObject({
+      state: "landed",
+      problem: "background-stopped",
+      reply: "Reading the interviews in parallel now.",
+    });
+    expect(await core.noteConversation(convId)).toMatchObject([
+      { outcome: "landed", problem: "background-stopped" },
+    ]);
+  });
+
   // protects=a request's line and end tell only its own run's calls: the same connection's other work, such as the User's own session changing another Note meanwhile, tells nothing there; fails_when=a request reports a change or a refusal it didn't make
   it("tells only its own run's calls", async () => {
     let elsewhere: () => Promise<void> = async () => undefined;

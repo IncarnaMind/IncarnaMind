@@ -1308,6 +1308,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      */
     const answeredOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> => {
       const outcome = outcomeOf(of, end);
+      if (outcome.state === "landed" && end.kind === "finished" && end.backgroundStopped)
+        return { state: "landed", problem: "background-stopped" };
       return outcome.state === "landed" &&
         end.kind === "finished" &&
         end.reply.trim() === "" &&
@@ -1743,6 +1745,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const heardCall = (of: Taken, call: RunCall) => {
       if (signal.aborted || over) return;
       if (call.outcome === "refused" && call.problem === "read-only") of.readOnly = true;
+      if (call.outcome === "done" && call.effects.some((each) => each.action === "write"))
+        of.wrote = true;
       if (call.outcome === "done" && call.tool === "create_mind") {
         const wrote = call.effects.find(
           (each) => each.action === "write" && each.scope.kind === "mind",
@@ -2568,6 +2572,8 @@ interface Taken {
   waiting: Map<string, { mindId: string; title: string; count: number }>;
   made: { mindId: string; title: string }[];
   readOnly: boolean;
+  /** A call of IncarnaMind's that wrote something finished: marks, a page, a file. */
+  wrote: boolean;
   steps: NoteStep[];
   /** The Documents its searches found and its reads reached, and how many Passages of each it read. */
   found: Set<string>;
@@ -2600,6 +2606,7 @@ const taking = (turnId: string, startedAt: string): Taken => ({
   waiting: new Map(),
   made: [],
   readOnly: false,
+  wrote: false,
   steps: [],
   found: new Set(),
   readOf: new Map(),
@@ -2611,19 +2618,24 @@ const taking = (turnId: string, startedAt: string): Taken => ({
   own: new Set(),
 });
 
-/** Kinds of a step of the AI's own that leave nothing changed, and the answers that let one run. */
-const LOOKS = new Set(["read", "web", "search"]);
+/**
+ * Kinds of a step of the AI's own that leave nothing changed, a tool of its own known only by its
+ * name (ToolSearch, TaskStop) among them, and the answers that let one run.
+ */
+const LOOKS = new Set(["read", "web", "search", "other"]);
 const RAN = new Set(["once", "suggested", "request"]);
 
 /** Whether a request changed, made or saved nothing, in IncarnaMind or with a tool of the AI's own. */
 const changedNothing = (of: Taken) =>
+  !of.wrote &&
   of.applied.length === 0 &&
   of.waiting.size === 0 &&
   of.made.length === 0 &&
-  of.steps.every((step) =>
-    step.kind === "own"
-      ? LOOKS.has(step.action.kind) || (step.by !== undefined && !RAN.has(step.by))
-      : step.kind !== "call" || (step.file === undefined && step.mindId === undefined),
+  of.steps.every(
+    (step) =>
+      step.kind !== "own" ||
+      LOOKS.has(step.action.kind) ||
+      (step.by !== undefined && !RAN.has(step.by)),
   );
 
 const thinkingOf = (of: Taken): NoteDoing =>

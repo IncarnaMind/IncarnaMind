@@ -24,7 +24,12 @@ import { basename, join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../core/adapters";
 import { endLeftRuns, object, older, processes, StalledError, short } from "./agentCommand";
 import { resolveCommandOnPath } from "./claudeBinary";
-import { ClaudeCodeHookError, ClaudeCodeIsolationError, runClaudeCodeTurn } from "./claudeCode";
+import {
+  ClaudeCodeHookError,
+  ClaudeCodeIsolationError,
+  ClaudeCodeReadOnError,
+  runClaudeCodeTurn,
+} from "./claudeCode";
 import { actionOf, allowed, oursIn, type Places, questionOf, REFUSED } from "./claudeCodeAsks";
 import { codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { deleteCodexThreads, runCodexConversation } from "./codexConversation";
@@ -42,6 +47,20 @@ const RUN_MS = 15 * 60_000;
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
 /** As much of the agent's last reply as the Note's label and its conversation show. */
 const MAX_REPLY_CHARS = 4000;
+
+/**
+ * A result's words, no more than the reply may hold: of the words of several results joined, the
+ * last is kept whole and the earlier give way (#3897).
+ */
+const replyOf = (result: Record<string, unknown>) => {
+  const replies = Array.isArray(result.replies)
+    ? result.replies.map(String)
+    : [String(result.result ?? "")];
+  let from = 0;
+  while (from < replies.length - 1 && replies.slice(from).join("\n\n").length > MAX_REPLY_CHARS)
+    from += 1;
+  return replies.slice(from).join("\n\n").slice(0, MAX_REPLY_CHARS);
+};
 /**
  * How long a run may send nothing that shows it getting anywhere before it is stopped as stalled
  * (#3677). While it works it sends a tick about every second as it thinks, and its words and Tool
@@ -638,7 +657,7 @@ export function createOwnAi({
       let written = "";
       const endOf = (result: Record<string, unknown>): OwnAiEnd =>
         result.subtype === "success" && result.is_error === false
-          ? { kind: "finished", reply: String(result.result ?? "").slice(0, MAX_REPLY_CHARS) }
+          ? { kind: "finished", reply: replyOf(result) }
           : { kind: "failed", reason: failure ?? "other" };
       let toldHeard = 0;
       // The calls of IncarnaMind's Tools sent and not yet answered: the run waits on them silently.
@@ -951,7 +970,14 @@ export function createOwnAi({
         }
         return endOf(result);
       } catch (error) {
-        if (request.signal.aborted) throw error;
+        if (request.signal.aborted)
+          throw error instanceof ClaudeCodeReadOnError ? error.cause : error;
+        if (error instanceof ClaudeCodeReadOnError) {
+          const end = endOf(error.result);
+          return end.kind === "finished" && error.running
+            ? { ...end, backgroundStopped: true }
+            : end;
+        }
         if (error instanceof ClaudeCodeIsolationError)
           return { kind: "failed", reason: "isolation" };
         if (error instanceof ClaudeCodeHookError) return { kind: "failed", reason: "update" };

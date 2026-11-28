@@ -9025,6 +9025,7 @@ export const zhCN = {
   "noteAsk.problem.compaction": "{agent} 压缩这篇笔记的对话十分钟仍未完成，已停止。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
   "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
+  "noteAsk.problem.background-stopped": "{agent} 的后台任务仍在运行，已停止。",
   "noteAsk.problem.isolation": "{agent} 带有你所在组织设置的钩子或插件，无法在这里运行。",
   "noteAsk.problem.access": "{agent} 已无法读取这篇笔记，已停止。",
   "noteAsk.problem.beyond-reach":

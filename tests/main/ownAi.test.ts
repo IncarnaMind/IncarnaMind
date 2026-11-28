@@ -3026,10 +3026,12 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     settleMs = 60_000,
     later = false,
     laterMs = 0,
+    runMs,
     signal = new AbortController().signal,
   }: {
     stallMs?: number;
     settleMs?: number;
+    runMs?: number;
     later?: boolean;
     laterMs?: number;
     signal?: AbortSignal;
@@ -3037,7 +3039,12 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
     const steps: OwnAiProgress[] = [];
     try {
-      const end = await createOwnAi({ conversations, stallMs, settleMs }).run({
+      const end = await createOwnAi({
+        conversations,
+        stallMs,
+        settleMs,
+        ...(runMs !== undefined && { runMs }),
+      }).run({
         client: "claude-code",
         server: SERVER,
         tools: "all",
@@ -3121,6 +3128,115 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       { kind: "taken", id: "b1" },
     ]);
     expect(run.end).toEqual({ kind: "finished", reply: `${second}\n\n${third}` });
+  });
+
+  /**
+   * The recorded turn that put a command in the background, to its first result, and that
+   * command's end as Claude Code told it, then the turn of its own begun for it; `more` follows,
+   * each line a moment after the one before, and `waits` before a line pauses for `silentMs`.
+   */
+  const background = async (more: Record<string, unknown>[], waits: number[] = []) => {
+    const lines = await recorded("asked-meanwhile");
+    const opening = lines.slice(0, 8);
+    let at = opening.at(-1).at;
+    return [
+      ...opening,
+      ...more.map((message, index) => {
+        at += waits.includes(index) ? 6_000 : 10;
+        return { at, message: { session_id: SESSION, ...message } };
+      }),
+    ];
+  };
+  const COMMAND_ENDED = [
+    {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "bo1tcv0vp",
+      run_id: "0mx0syqnb-1b7a2219",
+      status: "completed",
+    },
+    { type: "system", subtype: "background_tasks_changed", tasks: [] },
+  ];
+  const ANSWERED_COMMAND = {
+    kind: "task-notification",
+    producer: "session-task",
+    runId: "0mx0syqnb-1b7a2219",
+  };
+  const resultOf = (result: string, more: Record<string, unknown> = {}) => ({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result,
+    ...more,
+  });
+  const API_ERROR = resultOf("API Error: 500 Internal server error", { is_error: true });
+
+  // protects=a command the AI put in the background that is still running when the run's time is up ends the request with the words read so far, and a line says the work in the background was stopped (#3897); fails_when=the User waits the whole limit and then reads only "took longer than 15 minutes", every word already read lost
+  it("keeps the words read so far, and says so, when a background command still runs at the run's time bound", async () => {
+    useClaude({ run: replaying(await background([])) });
+    const run = await converse({ runMs: 1_500 });
+    const [first] = await resultsOf("asked-meanwhile");
+    expect(run.end).toEqual({ kind: "finished", reply: first, backgroundStopped: true });
+  }, 20_000);
+
+  // protects=a later turn of Claude Code's own that fails after a result read on past ends the request with the words read so far, the error's own words never among them; fails_when=the request ends as a bare failure and its words are lost, or the User reads "API Error: …" as the reply
+  it("ends with the words read so far when a later turn of its own fails", async () => {
+    useClaude({ run: replaying(await background([...COMMAND_ENDED, API_ERROR])) });
+    const run = await converse({ settleMs: 300 });
+    const [first] = await resultsOf("asked-meanwhile");
+    expect(run.end).toEqual({ kind: "finished", reply: first });
+  });
+
+  // protects=a result read on past that is an error isn't part of the reply: the words of the results around it are; fails_when=the reply reads "API Error: …" among the AI's own words
+  it("keeps an error's words out of the reply it reads on to", async () => {
+    useClaude({
+      run: replaying(
+        await background([
+          API_ERROR,
+          ...COMMAND_ENDED,
+          resultOf("It printed late-bg.", { origin: ANSWERED_COMMAND }),
+        ]),
+      ),
+    });
+    const run = await converse();
+    const [first] = await resultsOf("asked-meanwhile");
+    expect(run.end).toEqual({ kind: "finished", reply: `${first}\n\nIt printed late-bg.` });
+  });
+
+  // protects=of results joined past the reply's length, the last is kept whole and the earlier give way; fails_when=the last words, the answer the User waited for, are the ones cut
+  it("keeps the last result's words whole when the joined reply is too long", async () => {
+    const lines = await background([
+      ...COMMAND_ENDED,
+      resultOf("b".repeat(2_000), { origin: ANSWERED_COMMAND }),
+    ]);
+    const first = lines[7];
+    lines[7] = { ...first, message: { ...first.message, result: "a".repeat(3_000) } };
+    useClaude({ run: replaying(lines) });
+    const run = await converse();
+    expect(run.end).toEqual({ kind: "finished", reply: "b".repeat(2_000) });
+  });
+
+  // protects=a turn of Claude Code's own that begins without an init line, after a result read on past with nothing running, isn't cut at the settle: its activity holds the wait off until its own result; fails_when=the request ends a moment in, at the earlier result, and the later turn's answer is lost
+  it("waits on a turn of its own that begins without an init line", async () => {
+    useClaude({
+      run: replaying(
+        await background(
+          [
+            ...COMMAND_ENDED,
+            {
+              type: "assistant",
+              message: { role: "assistant", content: [{ type: "text", text: "Checking it." }] },
+            },
+            resultOf("It printed late-bg.", { origin: ANSWERED_COMMAND }),
+          ],
+          [3],
+        ),
+        800,
+      ),
+    });
+    const run = await converse({ settleMs: 300 });
+    const [first] = await resultsOf("asked-meanwhile");
+    expect(run.end).toEqual({ kind: "finished", reply: `${first}\n\nIt printed late-bg.` });
   });
 
   // protects=a conversation resumed after a turn whose helper was stopped first answers that helper's end with an empty result, before it takes the prompt (recorded): the run reads on to the prompt's own answer; fails_when=the follow-up ends at that empty result and shows "Worked for 3s" with no reply

@@ -282,6 +282,21 @@ export class ClaudeCodeHookError extends Error {
   }
 }
 
+/**
+ * A turn that read on past a result ended otherwise than with a later one (#3897): `result` holds
+ * the words read so far, and `running` says whether work in the background was still running.
+ */
+export class ClaudeCodeReadOnError extends Error {
+  constructor(
+    readonly result: Record<string, unknown>,
+    readonly running: boolean,
+    options: { cause: unknown },
+  ) {
+    super("Claude Code's turn ended after a result it read on past.", options);
+    this.name = "ClaudeCodeReadOnError";
+  }
+}
+
 const userMessage = (content: string) => ({
   type: "user",
   message: { role: "user", content },
@@ -547,8 +562,11 @@ function readOwnTurn(
         return undefined;
       }
       background.hear(msg);
-      if (msg.type === "system" && msg.subtype === "init") {
-        // A turn of Claude Code's own begins: its result is the one to end with.
+      if (
+        (msg.type === "system" && msg.subtype === "init") ||
+        !["system", "result"].includes(String(msg.type))
+      ) {
+        // A turn of Claude Code's own begins, or goes on: its result is the one to end with.
         last = null;
         clearTimeout(settling);
         settling = undefined;
@@ -561,8 +579,13 @@ function readOwnTurn(
         // One before the prompt was taken otherwise (a conversation it doesn't have) ends it all.
         if (!promptTaken) return msg;
         background.answered(origin);
-        const words = typeof msg.result === "string" ? msg.result.trim() : "";
-        const whole = { ...msg, result: [...replied, words].filter(Boolean).join("\n\n") };
+        // An error's words ("API Error: …") are no reply; after one read on past, the turn ends
+        // with the words read so far.
+        const failed = msg.subtype !== "success" || msg.is_error === true;
+        const words = !failed && typeof msg.result === "string" ? msg.result.trim() : "";
+        const replies = [...replied, words].filter(Boolean);
+        const whole =
+          failed && kept !== null ? kept : { ...msg, result: replies.join("\n\n"), replies };
         // With a request still to be taken, a result ends only the one before: Claude Code runs
         // it next.
         if (untaken.length > 0) {
@@ -585,8 +608,12 @@ function readOwnTurn(
     },
   })
     .catch((error: unknown) => {
-      if (settled.signal.aborted && last && !turn.signal.aborted) return last;
+      // The settle's own end, not one that fired while the turn wound down after another error.
+      if (settled.signal.aborted && error === settled.signal.reason && last && !turn.signal.aborted)
+        return last;
       if (unanswered.signal.aborted && !turn.signal.aborted) throw new ClaudeCodeHookError();
+      if (kept !== null)
+        throw new ClaudeCodeReadOnError(kept, background.running(), { cause: error });
       throw error;
     })
     .finally(() => {
