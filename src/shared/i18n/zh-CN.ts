@@ -8787,10 +8787,10 @@ export const zhCN = {
   "noteAsk.done.held.one": "这篇笔记中有 1 处修改等你确认。",
   "noteAsk.done.held.other": "这篇笔记中有 {count} 处修改等你确认。",
   "noteAsk.busy": "{agent} 还在处理上一个请求。先停止它，再提新的请求。",
-  "noteAsk.fix":
+  "agents.ask.inNote.fix":
     "我笔记里的这句话{verdict}。请根据我的文档改正它，其他内容不要改动：\n\n{sentence}{quote}",
-  "noteAsk.fix.quote": "\n\n我的文档写的是：{quote}",
-  "noteAsk.fixAll":
+  "agents.ask.inNote.quote": "\n\n我的文档写的是：{quote}",
+  "agents.ask.inNote.fixAll":
     "我笔记里有 {count} 句需要留意。请根据我的文档逐句改正，其他内容不要改动：\n\n{sentences}",
   "noteAsk.readOnly": "{agent} 只能读取。允许它提出修改吗？",
   "noteAsk.allow": "允许",

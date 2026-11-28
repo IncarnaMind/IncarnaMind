@@ -7,7 +7,6 @@ import { moveIntoFolder } from "../../folderDrag";
 import { useT } from "../../i18n";
 import { noteAskShownNow } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { writeMeetingNotes } from "../../writeMeetingNotes";
 import { MoveToPicker } from "../MoveToPicker";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 
@@ -22,18 +21,21 @@ const openIn = (
 ): ProblemAction => ({
   label: t("meetings.notesAgent.open", { agent: agent.name }),
   onClick: async () => {
+    // Loaded when pressed: the notes' writer brings the editor's AI, which the meeting line needn't.
     const went = noteAskShownNow(meeting.mindId)
-      ? await writeMeetingNotes(
-          meeting,
-          t(
-            meeting.kind === "memo"
-              ? "meetings.memo.writeNotesRequest"
-              : "meetings.foot.writeNotesRequest",
-          ),
-        ).catch((error: unknown) => {
-          useAppStore.getState().reportError(error);
-          return false;
-        })
+      ? await (await import("../../writeMeetingNotes"))
+          .writeMeetingNotes(
+            meeting,
+            t(
+              meeting.kind === "memo"
+                ? "meetings.memo.writeNotesRequest"
+                : "meetings.foot.writeNotesRequest",
+            ),
+          )
+          .catch((error: unknown) => {
+            useAppStore.getState().reportError(error);
+            return false;
+          })
       : await askAgent(agent, meeting.mindId, { kind: "meeting", meetingId: meeting.id });
     if (went) onAsked?.();
   },

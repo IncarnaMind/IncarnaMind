@@ -13,7 +13,7 @@ import type { askInNote } from "../../src/renderer/src/ownAiInNote";
 
 const ask = vi.hoisted(() => vi.fn<typeof askInNote>());
 const link = vi.hoisted(() => vi.fn<typeof askAgent>());
-const shown = vi.hoisted(() => ({ input: true }));
+const shown = vi.hoisted(() => ({ input: true, handedFile: false }));
 const language = vi.hoisted(() => ({ now: "en" as "en" | "zh-CN" }));
 const columnOpen = vi.hoisted(() => vi.fn());
 const reportError = vi.hoisted(() => vi.fn());
@@ -24,6 +24,9 @@ vi.mock("../../src/renderer/src/ownAiInNote", () => ({
   useNoteAsks: () => null,
 }));
 vi.mock("../../src/renderer/src/askYourAi", () => ({ askAgent: link }));
+vi.mock("../../src/renderer/src/handedFiles", () => ({
+  checksHandedFile: () => shown.handedFile,
+}));
 vi.mock("../../src/renderer/src/citationFormatting", () => ({
   mindTextLanguageOf: () => language.now,
 }));
@@ -52,6 +55,7 @@ beforeEach(() => {
   link.mockReset();
   columnOpen.mockReset();
   shown.input = true;
+  shown.handedFile = false;
   language.now = "en";
 });
 
@@ -113,6 +117,14 @@ describe("where a fix goes", () => {
 
   test("by the link, as before, where the Note has no input", async () => {
     shown.input = false;
+    link.mockResolvedValue(true);
+    expect(await askToFix(agent, "mind", state, [FUEL])).toBe(true);
+    expect(ask).not.toHaveBeenCalled();
+    expect(link).toHaveBeenCalledWith(agent, "mind", { kind: "fix", sentences: [FUEL] });
+  });
+
+  test("by the link, which names the file, for a Note that checks a handed-over file", async () => {
+    shown.handedFile = true;
     link.mockResolvedValue(true);
     expect(await askToFix(agent, "mind", state, [FUEL])).toBe(true);
     expect(ask).not.toHaveBeenCalled();

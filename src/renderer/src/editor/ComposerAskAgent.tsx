@@ -28,7 +28,8 @@ export function ComposerAskAgent({
   const inNote = useNoteAskShown(mindId ?? "");
   const done = () => useAnswers.getState().dismiss(composerKey(mindId));
   const ask = async (agent: AgentPairing, openChat = false) => {
-    const text = useComposer.getState().draft(draftKey).text.trim();
+    const draft = useComposer.getState().draft(draftKey);
+    const text = draft.text.trim();
     const what = text
       ? ({ kind: "question", text } as const)
       : mindId
@@ -36,7 +37,12 @@ export function ComposerAskAgent({
         : null;
     if (!what) return;
     const byLink = () => askAgent(agent, mindId, what, scope, { openChat });
-    const note = mindId !== null && !openChat && noteAskShownNow(mindId) ? mindId : null;
+    // A Search scope the User set in the box goes only by the link, which carries it: the Note's
+    // conversation searches the Note's own.
+    const note =
+      mindId !== null && !openChat && draft.scope === null && noteAskShownNow(mindId)
+        ? mindId
+        : null;
     // With nothing typed, the Note's own input is where the User asks about it.
     if (note !== null && what.kind === "note") {
       focusNoteAsk(note);

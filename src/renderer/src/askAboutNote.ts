@@ -12,6 +12,7 @@ import { translate } from "../../shared/i18n";
 import { quotedName } from "../../shared/naming";
 import { askAgent } from "./askYourAi";
 import { mindTextLanguageOf } from "./citationFormatting";
+import { checksHandedFile } from "./handedFiles";
 import {
   askInNote,
   type NoteAsked,
@@ -28,11 +29,11 @@ export function fixRequestWords(sentences: readonly AskedSentence[], language: L
   const parts = (each: AskedSentence) => ({
     sentence: quotedName(each.sentence),
     verdict: say(`agents.ask.verdict.${each.verdict}`),
-    quote: each.quote ? say("noteAsk.fix.quote", { quote: quotedName(each.quote) }) : "",
+    quote: each.quote ? say("agents.ask.inNote.quote", { quote: quotedName(each.quote) }) : "",
   });
   const [only] = sentences;
-  if (only && sentences.length === 1) return say("noteAsk.fix", parts(only));
-  return say("noteAsk.fixAll", {
+  if (only && sentences.length === 1) return say("agents.ask.inNote.fix", parts(only));
+  return say("agents.ask.inNote.fixAll", {
     count: sentences.length,
     sentences: sentences
       .map((each, at) => say("agents.ask.request.fixAll.item", { n: at + 1, ...parts(each) }))
@@ -88,7 +89,8 @@ export function askToFix(
   sentences: AskedSentence[],
 ): Promise<boolean> {
   const ask: AgentAsk = { kind: "fix", sentences };
-  if (!noteAskShownNow(mindId)) return askAgent(agent, mindId, ask);
+  // A Note that checks a handed-over file is fixed in that file, which only its own request names.
+  if (!noteAskShownNow(mindId) || checksHandedFile(mindId)) return askAgent(agent, mindId, ask);
   const asked: NoteAsked = {
     words: fixRequestWords(sentences, mindTextLanguageOf(state)),
     quote: "",
