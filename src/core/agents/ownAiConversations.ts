@@ -171,6 +171,8 @@ export interface OwnAiConversationsOptions {
     front: ConversationRun["front"],
     hears: ConversationHears,
   ): { launch: AgentLaunch; end(): Promise<void> };
+  /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
+  ensureReachable?(): Promise<void>;
   /**
    * Asks once for what a request sends, of a connection whose consent doesn't cover it; false:
    * the User said no, or took the consent back in Settings › Privacy.
@@ -894,11 +896,27 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       checking.set(key, set.add(stopped));
     }
     let status: OwnAiStatus;
+    let reachable = true;
     try {
       if (!(await runner.installed(client))) return { kind: "link" };
       // Nothing of the User's agent is started, its `--version` included, before the consent.
       if (!(await options.consented(pairing))) return { kind: "link" };
       status = await runner.status(client);
+      if (status.kind === "ready" && options.ensureReachable) {
+        try {
+          await options.ensureReachable();
+        } catch (error) {
+          if (!options.lifetime.aborted) {
+            options.log.warn("agents.ownAiConversation.socketUnreachable", {
+              path: "note",
+              problem:
+                error instanceof TranslatableError ? (error.wording?.key ?? "unknown") : "unknown",
+              error: error instanceof Error ? error.name : "unknown",
+            });
+          }
+          reachable = false;
+        }
+      }
     } finally {
       for (const key of checkKeys) {
         const set = checking.get(key);
@@ -917,6 +935,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         versions: { found: status.found, lowest: status.lowest },
       };
     }
+    if (!reachable) return { kind: "link" };
     const meanwhile = behind();
     if (meanwhile) return meanwhile;
     // The consent can wait as long as the User does: what it found may no longer hold.
