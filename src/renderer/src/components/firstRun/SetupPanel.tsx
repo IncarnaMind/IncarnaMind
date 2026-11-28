@@ -14,6 +14,9 @@ const STEP_NAMES: Record<SetupStep, MessageKey> = {
 
 /** Whether the User last pressed a key rather than the pointer on this window, for a new step. */
 const keyboardLastByWindow = new WeakMap<Window, boolean>();
+function isKeyboardLast(): boolean {
+  return typeof window !== "undefined" && (keyboardLastByWindow.get(window) ?? false);
+}
 function trackModality(): boolean {
   if (typeof window === "undefined") return false;
   if (!keyboardLastByWindow.has(window)) {
@@ -68,7 +71,7 @@ export function SetupPanel({
   const [freshStep, setFreshStep] = useState(false);
   // Suppresses a stray focus ring when a step mounts at launch or from a pointer click (#3893),
   // while keeping DOM focus ready for keyboard input.
-  const [quietFocus, setQuietFocus] = useState(() => !trackModality());
+  const [quietFocus, setQuietFocus] = useState(() => !isKeyboardLast());
   useEffect(() => {
     if (!quietFocus) return;
     const clear = () => setQuietFocus(false);

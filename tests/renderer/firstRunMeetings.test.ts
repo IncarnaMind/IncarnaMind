@@ -261,7 +261,7 @@ describe.each(["en", "zh-CN"] as const)("First run Meetings step (%s)", (languag
   const copy = COPY[language];
 
   // protects=with Cloud default and empty key box, foot has one main "Set up when I record" button, no duplicate skip button, and clicking passes cleanly with transcriptionRoute null (#3893, #3536); fails_when=Finish or a second skip button appears while key is empty, or clicking tries to save a route; no_claim=the first recording's sheet.
-  test("S1: Cloud leads with empty key box -> single primary Set up when I record button passes cleanly", async () => {
+  test("Cloud leads with empty key box: single primary Set up when I record button passes cleanly", async () => {
     setUp(language);
     const { place, next } = makePlace();
     await mountStep(place);
@@ -316,7 +316,7 @@ describe.each(["en", "zh-CN"] as const)("First run Meetings step (%s)", (languag
   });
 
   // protects=typing a key turns the primary button into Finish beside quiet Set up when I record, a stray character disables Finish without hiding Set up when I record, and clearing restores the single button (#3893); fails_when=Finish stays disabled on a valid key, stays enabled on a stray char, or clearing leaves two identical buttons; no_claim=remote key verification.
-  test("S2: typing a key switches to Finish + quiet skip; stray char disables Finish; clearing restores single button", async () => {
+  test("typing a key switches to Finish + quiet skip; stray char disables Finish; clearing restores single button", async () => {
     setUp(language);
     const { place, next } = makePlace();
     await mountStep(place);
@@ -347,7 +347,7 @@ describe.each(["en", "zh-CN"] as const)("First run Meetings step (%s)", (languag
   });
 
   // protects=when a provider key or own key is already added, Finish keeps the choice beside quiet Set up when I record, and Details fold still shows one-line audio notice (#3893); fails_when=saved key falls back to single skip button or drops Details; no_claim=keychain reading.
-  test("S3: key already added shows Finish beside quiet skip and keeps Details fold", async () => {
+  test("provider key already added shows Finish beside quiet skip and keeps Details fold", async () => {
     served = [OPENAI_WITH_KEY, service()];
     setUp(language);
     const { place, next } = makePlace();
@@ -368,7 +368,7 @@ describe.each(["en", "zh-CN"] as const)("First run Meetings step (%s)", (languag
   });
 
   // protects=when an own-keyed transcription service already has a saved key, Finish keeps that service beside quiet skip and keeps Details fold (#3893); fails_when=own-keyed saved service omits Finish or Details; no_claim=provider key reuse.
-  test("S3b: own-keyed saved service shows Finish beside quiet skip and keeps Details fold", async () => {
+  test("own-keyed saved service shows Finish beside quiet skip and keeps Details fold", async () => {
     served = [service({ hasKey: true }), DEEPGRAM];
     setUp(language);
     const { place, next } = makePlace();
@@ -388,7 +388,7 @@ describe.each(["en", "zh-CN"] as const)("First run Meetings step (%s)", (languag
   });
 
   // protects=choosing On this computer hides key box and Details, shows Finish beside quiet skip, and saves local (#3893); fails_when=cloud controls remain visible or Finish doesn't save local; no_claim=local speech engine download.
-  test("S4: On this computer hides key box and Details, shows Finish beside quiet skip, and saves local", async () => {
+  test("On this computer hides key box and Details, shows Finish beside quiet skip, and saves local", async () => {
     setUp(language);
     const { place, next } = makePlace();
     await mountStep(place);
@@ -413,10 +413,11 @@ describe.each(["en", "zh-CN"] as const)("First run Meetings step (%s)", (languag
 
   // protects=while services are loading, the foot shows the single disabled Set up when I record button so a saved key isn't skipped and no button flicker occurs (#3893); fails_when=button is enabled before read resolves or shows duplicate skip; no_claim=read error retry.
   test("loading state keeps single disabled Set up when I record button until services resolve", async () => {
-    let resolveList!: (value: { revision: number; services: TranscriptionServiceStatus[] }) => void;
-    pendingList = new Promise((resolve) => {
-      resolveList = resolve;
-    });
+    const deferred = Promise.withResolvers<{
+      revision: number;
+      services: TranscriptionServiceStatus[];
+    }>();
+    pendingList = deferred.promise;
     setUp(language);
     const { place } = makePlace();
     await mountStep(place, false);
@@ -427,7 +428,7 @@ describe.each(["en", "zh-CN"] as const)("First run Meetings step (%s)", (languag
     expect(primary.disabled).toBe(true);
 
     await act(async () => {
-      resolveList({ revision: 1, services: served });
+      deferred.resolve({ revision: 1, services: served });
     });
     expect(primary.disabled).toBe(false);
   });

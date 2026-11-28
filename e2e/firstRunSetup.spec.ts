@@ -265,6 +265,7 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
   const cloudRadio = meetings.getByTestId("setup-transcription").first().locator("input");
   await expect(cloudRadio).toBeChecked();
   await expect(cloudRadio).toBeFocused();
+  await expect(meetings.getByTestId("setup-transcription-key")).toBeVisible();
   await expect(meetings).toHaveAttribute("data-quiet-focus", "true");
   expect(await cloudRadio.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
   await window.keyboard.press("Tab");
@@ -284,7 +285,7 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
     const finish = language === "en" ? "Finish" : "完成";
     const detailsLabel = language === "en" ? "Details" : "详情";
 
-    // S1: Cloud default + empty key -> one main button "Set up when I record", no duplicate skip.
+    // Cloud default with empty key -> one main button "Set up when I record", no duplicate skip.
     await expect(meetings.getByTestId("setup-transcription").first()).toHaveAttribute(
       "data-value",
       "cloud",
@@ -317,7 +318,7 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(meetings.getByTestId("setup-transcription-sends")).toHaveCount(0);
 
-    // S2: typing a key switches to Finish + quiet skip; stray char disables Finish; clearing resets.
+    // Key typed: switches to Finish + quiet skip; stray char disables Finish; clearing resets.
     await keyField.fill("sk-fake-12345");
     await expect(meetings.getByTestId("setup-next")).toHaveText(finish);
     await expect(meetings.getByTestId("setup-next")).toBeEnabled();
@@ -331,7 +332,7 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
     await expect(meetings.getByTestId("setup-next")).toHaveText(later);
     await expect(meetings.getByTestId("setup-next")).toBeEnabled();
 
-    // S4: On this computer hides cloud key/Details and shows Finish beside quiet skip.
+    // On this computer: hides cloud key/Details and shows Finish beside quiet skip.
     const localRadio = meetings
       .locator('[data-testid="setup-transcription"][data-value="local"]')
       .locator("input");
@@ -354,10 +355,10 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
   });
 });
 
-// protects=with a provider key already added (S3) or On this computer chosen (S4), Finish keeps the chosen transcription route and leaves quiet skip alongside it (#3893); fails_when=a saved key doesn't show Finish or Details, or Finish doesn't save the route; no_claim=network key checks.
+// protects=with a provider key already added or On this computer chosen, Finish keeps the chosen transcription route and leaves quiet skip alongside it (#3893); fails_when=a saved key doesn't show Finish or Details, or Finish doesn't save the route; no_claim=network key checks.
 test("Meetings step: saved key and On this computer keep the choice on Finish", async () => {
   test.setTimeout(150_000);
-  // S3: saved OpenAI provider key -> WorksRow + Details fold + Finish keeps "openai".
+  // Saved OpenAI provider key -> WorksRow + Details fold + Finish keeps "openai".
   const firstWindow = await launch();
   await saveProvider(firstWindow, {
     kind: "openai",
@@ -383,7 +384,7 @@ test("Meetings step: saved key and On this computer keep the choice on Finish", 
   });
   await closeApp();
 
-  // S4: choosing On this computer and pressing Finish saves "local".
+  // Choosing On this computer and pressing Finish saves "local".
   const secondDir = await createDataFolder();
   const prevDir = dataDir;
   dataDir = secondDir;
