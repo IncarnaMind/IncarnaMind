@@ -256,7 +256,6 @@ function explainedLanguageOf(blocks: Y.XmlFragment): Language | null {
   return language === "Chinese" ? "zh-CN" : language === "English" ? "en" : null;
 }
 
-/** Whether an explanation is written in another language than `language`, as far as it can tell. */
 function inOtherLanguage(explanation: string | null, language: Language | null): boolean {
   if (explanation === null || language === null) return false;
   const written = explanationLanguage(explanation);
