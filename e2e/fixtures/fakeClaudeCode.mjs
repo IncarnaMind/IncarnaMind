@@ -10,7 +10,8 @@
 // "explain" answers and changes nothing ("plan" too, about the harbour plan, and "timetable", about
 // the 07:40 crossing); "write" writes a new Note, "Ferry summary"; "summary" writes a summary into
 // the Note asked from, from its top when it has no named paragraph and at its end otherwise
-// ("plan", "timetable", "explain" and "summary" answer in Chinese to a request in Chinese);
+// ("plan", "timetable", "explain" and "summary" answer in Chinese to a request in Chinese); "fix"
+// rewrites the sentences a request quotes as its ".fix" file says, once its ".step" reaches 2;
 // "long" reads the ferry interviews step by step, each step waiting until the number in the mode
 // file's ".step" file reaches it, then answers with Citations; "page" streams its thinking, a read,
 // a quote and a change as partial messages do, held the same way, and writes the change; "lost" finds no conversation to resume, then changes as "change" does; "make" writes
@@ -686,6 +687,37 @@ async function run(message) {
         subtype: "success",
         is_error: false,
         result: "I wrote a new note, “Ferry summary”, from this one.",
+      });
+      return;
+    }
+    if (mode === "fix") {
+      // Once the mode file's ".step" reaches 2, writes each sentence quoted in the request as the
+      // mode file's ".fix" (JSON, sentence to its new words) gives it, in the paragraph that holds it.
+      sayText(chinese ? "正在改正这句话。" : "Fixing the sentence.");
+      await gate(2);
+      const fixes = JSON.parse(readOr(`${modeFile}.fix`, "{}"));
+      const read = await use("read_mind", { mindId, named: true });
+      const quoted = [...prompt.matchAll(/“([^”]+)”/g)].map((each) => each[1]);
+      const changes = (read?.markdown ?? "").split("\n").flatMap((line) => {
+        const name = line.match(/^¶\d+/)?.[0];
+        if (!name) return [];
+        let words = line
+          .slice(name.length)
+          .replace(/^\s*\(the User (?:wrote|changed) this\)/, "")
+          .trim();
+        const found = quoted.filter((each) => fixes[each] && words.includes(each));
+        for (const each of found) words = words.replace(each, fixes[each]);
+        return found.length > 0 ? [{ paragraph: name, text: words }] : [];
+      });
+      if (changes.length > 0) {
+        await use("propose_changes", { mindId, version: read.version, changes });
+      }
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: chinese ? "已改正。" : "Fixed it from your Documents.",
       });
       return;
     }

@@ -1,3 +1,4 @@
+import { askToFix } from "../askAboutNote";
 import { agentsToAsk, askAgent, noModel } from "../askYourAi";
 import { fixesFree } from "../checks";
 import {
@@ -21,8 +22,9 @@ import type { Command } from "./registry";
 /*
  * Ask your AI (#3373) from ⌘K: the card's Ask {agent} on the sentence at the caret, one request to
  * fix every sentence of the Note that needs a look (#3419), and, with no model set up, a request
- * that names the Note, for the agent connected or used last. Each hands the User's own AI a request
- * to send; none changes the Note, and the assistant runs none.
+ * that names the Note, for the agent connected or used last. With the Note's own input, a fix goes
+ * into its conversation (#3896) and the Note is asked about there; elsewhere each hands the User's
+ * own AI a request to send. The assistant runs none.
  */
 
 function withAskableSentence() {
@@ -30,7 +32,9 @@ function withAskableSentence() {
   if (!note || note.editor.isDestroyed || !fixesFree(note.mindId)) return null;
   const claim = askableAt(note.editor);
   const [agent] = agentsToAsk(note.mindId);
-  return claim && agent ? { ...note, claim, agent } : null;
+  return claim && agent
+    ? { ...note, claim, agent: backgroundAgentNow(note.mindId) ?? agent }
+    : null;
 }
 
 /** The Note in front with two or more sentences that need a look, and the agent to ask. */
@@ -39,13 +43,23 @@ function withSentencesToAsk() {
   if (!note || note.editor.isDestroyed || !fixesFree(note.mindId)) return null;
   const [agent] = agentsToAsk(note.mindId);
   const sentences = agent ? askedSentences(note.editor) : [];
-  return agent && sentences.length >= 2 ? { mindId: note.mindId, agent, sentences } : null;
+  return agent && sentences.length >= 2
+    ? {
+        mindId: note.mindId,
+        editor: note.editor,
+        agent: backgroundAgentNow(note.mindId) ?? agent,
+        sentences,
+      }
+    : null;
 }
 
 function withNoteToAsk() {
   const note = noteHandle.current;
   const [agent] = note ? agentsToAsk(note.mindId) : [];
-  return note && agent && noModel() ? { mindId: note.mindId, agent } : null;
+  // The Note's own input is where it is asked about, which "mind.askInNote" puts the keyboard in.
+  return note && agent && noModel() && !noteAskShownNow(note.mindId)
+    ? { mindId: note.mindId, agent }
+    : null;
 }
 
 export const askYourAiCommands: readonly Command[] = [
@@ -59,8 +73,7 @@ export const askYourAiCommands: readonly Command[] = [
     run() {
       const at = withAskableSentence();
       const sentence = at && askedSentenceOf(at.editor, at.claim);
-      if (at && sentence)
-        void askAgent(at.agent, at.mindId, { kind: "fix", sentences: [sentence] });
+      if (at && sentence) void askToFix(at.agent, at.mindId, at.editor.state, [sentence]);
     },
   },
   {
@@ -72,7 +85,7 @@ export const askYourAiCommands: readonly Command[] = [
     when: () => withSentencesToAsk() !== null,
     run() {
       const at = withSentencesToAsk();
-      if (at) void askAgent(at.agent, at.mindId, { kind: "fix", sentences: at.sentences });
+      if (at) void askToFix(at.agent, at.mindId, at.editor.state, at.sentences);
     },
   },
   {

@@ -1,22 +1,28 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import type { AgentPairing } from "../../../core/api";
-import { askAgent, useAgentsToAsk } from "../askYourAi";
+import { askToFix } from "../askAboutNote";
+import { useAgentsToAsk } from "../askYourAi";
 import { buttonStyle } from "../components/ui";
 import { useLanguage, useT } from "../i18n";
+import { useBackgroundAgent, useNoteAgentName } from "../ownAiInNote";
 import { askedSentences } from "../unsupportedFixes";
 
 /**
  * Whom to ask to fix every sentence of the Note that needs a look, in one request to the User's own
  * AI (#3419), and how many there are: null with no agent to ask, or fewer than two to ask about, which
- * a claim card's own Ask covers. `editable`: only while the Note can be written.
+ * a claim card's own Ask covers. `editable`: only while the Note can be written. With the Note's own
+ * input, the AI its conversation runs on (#3896).
  */
 export function useAskAll(
   editor: Editor,
   mindId: string,
   editable: boolean,
 ): { agent: AgentPairing; count: number } | null {
-  const [agent] = useAgentsToAsk(mindId);
+  const [first] = useAgentsToAsk(mindId);
+  const noteAgent = useBackgroundAgent(mindId);
+  const noteAgentName = useNoteAgentName(mindId);
+  const agent = noteAgent ? { ...noteAgent, name: noteAgentName } : first;
   const count = useEditorState({
     editor,
     selector: ({ editor: current }) =>
@@ -52,7 +58,7 @@ export function AskAgentAllButton({
       onClick={() => {
         const sentences = askedSentences(editor);
         if (sentences.length === 0) return;
-        void askAgent(ask.agent, mindId, { kind: "fix", sentences });
+        void askToFix(ask.agent, mindId, editor.state, sentences);
         onAsked();
       }}
     >

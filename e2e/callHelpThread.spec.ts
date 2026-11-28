@@ -39,6 +39,7 @@ const CALLS = {
       "Can you do thirty-five dollars a seat for Enterprise?",
       "How much is the Enterprise plan per seat, and does it include single sign-on?",
     ],
+    say: "What should I say?",
     answer: "Answer their question",
     sumUp: "Sum up so far",
     question: "How much is the Enterprise plan per seat?",
@@ -49,6 +50,7 @@ const CALLS = {
   },
   zh: {
     buyer: ["企业版能便宜一点吗？", "Enterprise 每个席位多少钱，包含单点登录吗？"],
+    say: "我该怎么说？",
     answer: "回答对方的问题",
     sumUp: "到目前为止的总结",
     question: "Enterprise plan 每个席位多少钱？",
@@ -313,3 +315,123 @@ test("thread: it scrolls inside a panel under 60% of the screen's height, the ne
   ).toBeLessThan(0.001);
   await app.close();
 });
+
+for (const language of ["en", "zh"] as const) {
+  const said = CALLS[language];
+  test(`zero layout shift while hovered (${language}): live transcript ticks, external asks from main window, and streaming options keep the panel still`, async () => {
+    test.setTimeout(150_000);
+    const { app, window, panel } = await recording(language);
+
+    const first = await pressHelp(panel, said.answer);
+    const thread = panel.getByTestId("help-thread");
+    const firstBox = await first.boundingBox();
+    if (!firstBox) throw new Error("Suggestion not drawn.");
+    await panel.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height / 2, {
+      steps: 4,
+    });
+
+    await panel.evaluate(() => {
+      const kept = globalThis as unknown as { cls: number };
+      kept.cls = 0;
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as (PerformanceEntry & {
+          value: number;
+          hadRecentInput: boolean;
+        })[]) {
+          if (!entry.hadRecentInput) kept.cls += entry.value;
+        }
+      }).observe({ type: "layout-shift" });
+    });
+
+    const snapshot = () =>
+      panel.evaluate((hasField) => {
+        const rect = (selector: string) => {
+          const el = document.querySelector(selector);
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { y: r.y, height: r.height };
+        };
+        const threadEl = document.querySelector<HTMLElement>('[data-testid="help-thread"]');
+        return {
+          prompt: rect('[data-testid="ask-bar"] [data-testid="help-prompt"]'),
+          more: rect('[data-testid="help-more"]'),
+          field: hasField ? rect('[data-testid="quick-note-field"]') : null,
+          heading: rect('[data-testid="help-suggestion"] [data-testid="help-heading"]'),
+          option1: rect('[data-testid="help-suggestion"] [data-testid="help-option-say"]'),
+          scrollTop: threadEl?.scrollTop ?? 0,
+        };
+      }, !LINUX);
+
+    const before = await snapshot();
+    expect(before.prompt).not.toBeNull();
+    expect(before.heading).not.toBeNull();
+    expect(before.option1).not.toBeNull();
+
+    // 1) Let the recording timer advance by at least 2 seconds while pointer stays hovered.
+    const startTime = await panel.getByTestId("panel-time").textContent();
+    await expect
+      .poll(async () => (await panel.getByTestId("panel-time").textContent()) !== startTime, {
+        timeout: 10_000,
+      })
+      .toBe(true);
+    const secondTime = await panel.getByTestId("panel-time").textContent();
+    await expect
+      .poll(async () => (await panel.getByTestId("panel-time").textContent()) !== secondTime, {
+        timeout: 10_000,
+      })
+      .toBe(true);
+
+    const afterTicks = await snapshot();
+    expect(Math.abs((afterTicks.prompt?.y ?? 0) - (before.prompt?.y ?? 0))).toBeLessThan(0.5);
+    expect(Math.abs((afterTicks.more?.y ?? 0) - (before.more?.y ?? 0))).toBeLessThan(0.5);
+    if (!LINUX) {
+      expect(Math.abs((afterTicks.field?.y ?? 0) - (before.field?.y ?? 0))).toBeLessThan(0.5);
+    }
+    expect(Math.abs((afterTicks.heading?.y ?? 0) - (before.heading?.y ?? 0))).toBeLessThan(0.5);
+    expect(Math.abs((afterTicks.option1?.y ?? 0) - (before.option1?.y ?? 0))).toBeLessThan(0.5);
+    expect(afterTicks.scrollTop).toBe(before.scrollTop);
+
+    // 2) Trigger an external ask from the main window while pointer hovers on the open suggestion.
+    const meetingId = await (await core(window)).evaluate(async (bridge) => {
+      const live = (await bridge.listMeetings()).find((each) => each.status === "recording");
+      if (!live) throw new Error("No recording meeting.");
+      await bridge.askMeetingHelp({ meetingId: live.id, kind: "say" });
+      return live.id;
+    });
+    expect(meetingId).toBeTruthy();
+    await expect(earlierLines(panel)).toHaveCount(1, { timeout: 20_000 });
+    await expect(earlierLines(panel).first()).toContainText(said.say);
+    await expect(panel.getByTestId("help-suggestion")).toHaveCount(1);
+    await expect(panel.getByTestId("help-suggestion").getByTestId("help-heading")).toContainText(
+      said.answer,
+    );
+    const afterExternal = await snapshot();
+    expect(Math.abs((afterExternal.heading?.y ?? 0) - (before.heading?.y ?? 0))).toBeLessThan(0.5);
+    expect(Math.abs((afterExternal.option1?.y ?? 0) - (before.option1?.y ?? 0))).toBeLessThan(0.5);
+    expect(
+      Math.abs((afterExternal.option1?.height ?? 0) - (before.option1?.height ?? 0)),
+    ).toBeLessThan(0.5);
+    expect(afterExternal.scrollTop).toBe(before.scrollTop);
+    expect(await panel.evaluate(() => (globalThis as unknown as { cls: number }).cls)).toBeLessThan(
+      0.001,
+    );
+
+    // 3) Stream a new options reply with a Citation quote line via global shortcut
+    // while pointer rests on the panel.
+    await pressHeldKeys(app, "answer");
+    const streamed = newest(panel);
+    await expect(streamed).toHaveAttribute("data-status", "done", { timeout: 20_000 });
+    const afterStream = await snapshot();
+    expect(Math.abs((afterStream.prompt?.y ?? 0) - (before.prompt?.y ?? 0))).toBeLessThan(0.5);
+    expect(Math.abs((afterStream.more?.y ?? 0) - (before.more?.y ?? 0))).toBeLessThan(0.5);
+    if (!LINUX) {
+      expect(Math.abs((afterStream.field?.y ?? 0) - (before.field?.y ?? 0))).toBeLessThan(0.5);
+    }
+    expect(await thread.evaluate((el) => el.scrollLeft)).toBe(0);
+    expect(await panel.evaluate(() => (globalThis as unknown as { cls: number }).cls)).toBeLessThan(
+      0.001,
+    );
+
+    await app.close();
+  });
+}
