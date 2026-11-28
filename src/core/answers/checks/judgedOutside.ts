@@ -34,8 +34,11 @@ import {
   type UnsupportedReason,
 } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
+import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
+import { mindTextLanguage } from "../../mindText";
+import { explanationLanguage } from "./explanations";
 import {
   cellHeadings,
   type FigureOccurrence,
@@ -124,6 +127,11 @@ export interface LandedCheck {
   unreported: number[];
   /** Each change given that wasn't kept, and why. */
   changesNotKept: { n: number; why: ChangeNotKept }[];
+  /**
+   * Results whose card would explain them in another language than the Note's (#3886), not
+   * marked, with that language: the first time a sentence's is, so the agent writes it again.
+   */
+  explainIn: { language: Language; sentences: number[] } | null;
 }
 
 /**
@@ -239,6 +247,21 @@ const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">
 
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
 const TASKS_KEPT = 200;
+/** The sentences most lately asked to be explained again: more than any check under way asks. */
+const ASKED_AGAIN_KEPT = 2000;
+
+/** The language a card explains a Note's results in, when an explanation's grammar can tell it. */
+function explainedLanguageOf(blocks: Y.XmlFragment): Language | null {
+  const language = mindTextLanguage(blocks);
+  return language === "Chinese" ? "zh-CN" : language === "English" ? "en" : null;
+}
+
+/** Whether an explanation is written in another language than `language`, as far as it can tell. */
+function inOtherLanguage(explanation: string | null, language: Language | null): boolean {
+  if (explanation === null || language === null) return false;
+  const written = explanationLanguage(explanation);
+  return written !== null && written !== language;
+}
 
 interface GivenSentence {
   blockId: string;
@@ -394,6 +417,19 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   const skippedOf = (mindId: string) =>
     new Set(content.readSettings(mindId, readMindCheck)?.skipped ?? []);
 
+  // Asked once, a sentence's next explanation in another language is marked as it is given: the
+  // User keeps the mark and the check never loops on it (#3886).
+  const askedAgain = new Set<string>();
+  const firstAsk = (key: string): boolean => {
+    if (askedAgain.has(key)) return false;
+    askedAgain.add(key);
+    for (const oldest of askedAgain) {
+      if (askedAgain.size <= ASKED_AGAIN_KEPT) break;
+      askedAgain.delete(oldest);
+    }
+    return true;
+  };
+
   return {
     /** The sentences with no result that stands, or with `every` all it judges, to judge again (#3541). */
     task(
@@ -468,7 +504,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (!sentences) return { ok: false, reason: "changed" };
         const stillOpen = (sentence: Line) =>
           open.some((each) => each.element === sentence.element && each.from === sentence.from);
+        const language = explainedLanguageOf(blocks);
         const unconfirmed: number[] = [];
+        const explainAgain: number[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const reported = new Set<number>();
         const landedResult = new Set<number>();
@@ -513,6 +551,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (result.verdict === "not-checked" && result.reason !== "library-unsettled") {
             unconfirmed.push(each.n);
           }
+          const asked = `${mindId}\u0000${lineId(sentence)}`;
+          if (
+            result.verdict !== "not-checked" &&
+            inOtherLanguage(each.explanation, language) &&
+            firstAsk(asked)
+          ) {
+            explainAgain.push(each.n);
+            continue;
+          }
+          askedAgain.delete(asked);
           const mark: ClaimCheckAttributes = {
             id: randomUUID(),
             request,
@@ -577,6 +625,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             unconfirmed,
             unreported,
             changesNotKept,
+            explainIn:
+              language !== null && explainAgain.length > 0
+                ? { language, sentences: explainAgain }
+                : null,
           },
         };
       });

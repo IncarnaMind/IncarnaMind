@@ -777,6 +777,12 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["too-long", "agents.check.changeTooLong"],
 ];
 
+/** The line `next` gives for results to explain again in the Note's language (#3886). */
+const EXPLAIN_IN_LINES: Readonly<Record<Language, MessageKey>> = {
+  "zh-CN": "agents.check.explainInChinese",
+  en: "agents.check.explainInEnglish",
+};
+
 // ---------------------------------------------------------------------------
 // What it needs
 
@@ -5090,12 +5096,19 @@ export function createAgentAccess(
         // A report on sentences that changed since is refused, and the ask stands, as the refusal
         // tells the agent to take them again: the User may go on writing while their AI checks.
         if (!landed.ok) throw notJudged(landed.reason, mind);
-        const { marked, unconfirmed, unreported, changesNotKept } = landed.value;
+        const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
         // Told to report again what didn't land, the agent keeps the ask until nothing is left.
         const again = unconfirmed.length > 0 || unreported.length > 0;
-        if (!again) deps.askedChecks.end(pairing.id, mind.id);
+        if (!again && explainIn === null) deps.askedChecks.end(pairing.id, mind.id);
         const lines = [
           ...(again ? [t("agents.check.reportAgain"), ...workings] : []),
+          ...(explainIn
+            ? [
+                t(EXPLAIN_IN_LINES[explainIn.language], {
+                  sentences: explainIn.sentences.join(", "),
+                }),
+              ]
+            : []),
           ...NOT_KEPT_LINES.flatMap(([why, key]) => {
             const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
             return sentences.length > 0

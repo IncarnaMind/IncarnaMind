@@ -52,6 +52,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const args = process.argv.slice(2);
+/** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
+const writtenInChinese = (sentences) => {
+  const text = sentences.map((each) => each.text).join("\n");
+  const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  return han > 0 && han >= (text.match(/\p{Script=Latin}+/gu)?.length ?? 0);
+};
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
 const readOr = (path, fallback) => {
   try {
@@ -728,6 +734,8 @@ async function run(message) {
     return;
   }
   const given = await use("check_mind_yourself", { mindId });
+  // In the note's language, as report_check takes an explanation (#3886).
+  const noteInChinese = writtenInChinese(given.sentences);
   if (mode === "check-mixed" || mode === "check-good") {
     // Waits for the spec's step 1, then hands back verdicts resting on Citations it found:
     // "check-good" every sentence supported; "check-mixed" one each supported, partly supported
@@ -746,7 +754,7 @@ async function run(message) {
           n: sentence.n,
           verdict,
           ...(verdict !== "partly supported" && { cites: [cites[index % cites.length]] }),
-          explanation: "The interviews say so.",
+          explanation: noteInChinese ? "访谈里是这样说的。" : "The interviews say so.",
         };
       }),
     });
@@ -760,7 +768,7 @@ async function run(message) {
     results: given.sentences.map((sentence) => ({
       n: sentence.n,
       verdict: "not found",
-      explanation: "No Document says so.",
+      explanation: noteInChinese ? "没有文档这样写。" : "No Document says so.",
     })),
   });
   await agent.close();
