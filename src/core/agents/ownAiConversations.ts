@@ -1799,6 +1799,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           own: of.own,
           // Applied in the Note while a request works on it: never between one's end and the next.
           asked: (change) => of.applied.push(change),
+          stopped: () => signal.aborted || over,
           called: (call) => heardCall(of, call),
           ended: () => {
             calls -= 1;

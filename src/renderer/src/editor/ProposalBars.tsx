@@ -187,7 +187,8 @@ function ProposalsBar({ editor, mindId }: { editor: Editor; mindId: string }) {
   // The Note's input says it, with its Accept all, once a request for this Note ends: in its line,
   // or under the reply in the open conversation (#3677, #3731).
   const activeAsk = useActiveConversation(mindId).ask;
-  const landed = activeAsk?.mindId === mindId && activeAsk.state === "landed";
+  const landed =
+    activeAsk?.mindId === mindId && (activeAsk.state === "landed" || activeAsk.state === "stopped");
   const inputShown = useNoteAskShown(mindId);
   const pillSaysIt = landed && inputShown;
   const theirLine = theirs.count > 0 && !reviewing;
