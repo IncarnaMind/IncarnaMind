@@ -3000,6 +3000,66 @@ export async function openConversationMenu(window: Page, scope: Locator): Promis
 }
 
 /**
+ * The Note's input box `box` as it shows on screen (#3900): the words and Send (or Stop) share a
+ * row with nothing else; the Note's chip, the model and the mode share one row under it, the mode
+ * ending where Send ends; the AI's line, while there is one, has 12px above it and 8px between it
+ * and the words; and everything stays inside the outline.
+ */
+export async function expectInputRows(box: Locator): Promise<void> {
+  const { frame, head, line, words, send, about, model, mode } = await box.evaluate((element) => {
+    const edges = (found: Element) => {
+      const rect = found.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+    };
+    const at = (selector: string) => {
+      const found = element.querySelector(selector);
+      return found ? edges(found) : null;
+    };
+    return {
+      frame: edges(element),
+      head: at('[data-testid="note-ask-top"]'),
+      line: at('[data-testid="note-ask-top"] [data-testid="note-ask-pill"]'),
+      words: at('[data-testid="note-ask-input"]'),
+      send: at('[data-testid="note-ask-send"], [data-testid="note-ask-stop"]'),
+      about: at(
+        '[data-testid="note-ask-note-chip"], [data-testid="note-ask-quote"], [data-testid="note-ask-working-note"]',
+      ),
+      model: at('[data-testid="note-ask-model"], [data-testid="note-ask-model-only"]'),
+      mode: at('[data-testid="note-ask-mode-choice"]'),
+    };
+  });
+  if (!words || !send || !about) throw new Error("The Note's input isn't on screen.");
+  const middle = (rect: { top: number; bottom: number }) => (rect.top + rect.bottom) / 2;
+  expect(send.top, "Send is on the words' row").toBeLessThan(words.bottom);
+  expect(send.bottom, "Send is on the words' row").toBeGreaterThan(words.top);
+  expect(send.left - words.right, "the words reach Send").toBeLessThanOrEqual(8);
+  const typed = Math.max(words.bottom, send.bottom);
+  const under = [about, model, mode].filter((rect) => rect !== null);
+  for (const rect of under) {
+    expect(rect.top, "nothing else is on the words' row").toBeGreaterThanOrEqual(typed - 0.5);
+    expect(Math.abs(middle(rect) - middle(about)), "one row under the words").toBeLessThanOrEqual(
+      1,
+    );
+  }
+  if (model) expect(model.left, "the model after the chip").toBeGreaterThanOrEqual(about.right);
+  if (mode) {
+    expect(mode.left, "the mode last").toBeGreaterThanOrEqual((model ?? about).right);
+    expect(Math.abs(mode.right - send.right), "the mode ends where Send ends").toBeLessThanOrEqual(
+      1,
+    );
+  }
+  for (const rect of [line, words, send, ...under].filter((each) => each !== null)) {
+    expect(rect.left, "inside the outline").toBeGreaterThan(frame.left + 1);
+    expect(rect.right, "inside the outline").toBeLessThan(frame.right - 1);
+    expect(rect.bottom, "inside the outline").toBeLessThan(frame.bottom - 1);
+  }
+  if (head && line) {
+    expect(Math.abs(line.top - head.top - 12), "12px above the AI's line").toBeLessThanOrEqual(1);
+    expect(Math.abs(words.top - line.bottom - 8), "8px under the AI's line").toBeLessThanOrEqual(1);
+  }
+}
+
+/**
  * Slides the mouse onto an element, in steps, as a person does, and clicks it:
  * with the left button, or the right to open its menu.
  */
