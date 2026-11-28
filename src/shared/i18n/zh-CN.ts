@@ -8436,10 +8436,14 @@ export const zhCN = {
     "还有 1 个文档等待整理。请再次调用 list_sorting 查看下一批文档；合适的请通过 folderId 复用已列出的文件夹，都不合适再新建文件夹。",
   "agents.sorting.moreWaiting.other":
     "还有 {count} 个文档等待整理。请再次调用 list_sorting 查看下一批文档；合适的请通过 folderId 复用已列出的文件夹，至少 3 个文档同属全新领域时再新建文件夹。",
+  "agents.sorting.moreWaitingWithTags.one":
+    "还有 1 个文档等待整理（另有 {tags} 个文档随后需要补充标签）。请再次调用 list_sorting 查看下一批文档；合适的请通过 folderId 复用已列出的文件夹，都不合适再新建文件夹。",
+  "agents.sorting.moreWaitingWithTags.other":
+    "还有 {count} 个文档等待整理（另有 {tags} 个文档随后需要补充标签）。请再次调用 list_sorting 查看下一批文档；合适的请通过 folderId 复用已列出的文件夹，至少 3 个文档同属全新领域时再新建文件夹。",
   "agents.sorting.moreTags.one":
-    "还有 1 个文档已有建议文件夹，只需打标签。请再次调用 list_sorting，在 propose_sorting 中只传 documentId、version 和 tagIds，绝对不要传 folderId 或 newFolder（无匹配标签可跳过）。",
+    "还有 1 个文档等待补充标签，整理尚未完成。请再次调用 list_sorting，在 propose_sorting 中只传 documentId、version 和 tagIds，绝对不要传 folderId 或 newFolder（无匹配标签可跳过）。",
   "agents.sorting.moreTags.other":
-    "还有 {count} 个文档已有建议文件夹，只需打标签。请调用 list_sorting 获取下一批，在 propose_sorting 中仅为匹配列表标签的文档传 documentId、version 和 tagIds，绝对不要传 folderId 或 newFolder。",
+    "还有 {count} 个文档等待补充标签，整理尚未完成。请再次调用 list_sorting 获取下一批，在 propose_sorting 中仅为匹配列表标签的文档传 documentId、version 和 tagIds，绝对不要传 folderId 或 newFolder。",
   "agents.sorting.tagsOnlyNote":
     "这些文档已有建议文件夹，只需补充标签。在 propose_sorting 中仅为匹配列表标签的文档发送 documentId、version 和 tagIds，不要发送 folderId 或 newFolder。",
   "agents.sorting.invalid":

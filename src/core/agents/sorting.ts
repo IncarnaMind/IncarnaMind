@@ -38,12 +38,12 @@ export const SORTING_MOST = 40;
  */
 export const LARGE_SORTING_FROM = 200;
 /** Compact kind-tagging batches hold more Documents because each needs only name and short excerpt. */
-const TAG_BATCH_MOST = 90;
+const TAG_BATCH_MOST = 80;
 /** Cap sample clusters so every cluster of >= 3 Documents gets >= 3 representatives in Round 1 (#2737). */
 const SAMPLE_CLUSTERS_MAX = 12;
 /** Floor for per-Document excerpt sizing when fitting a large-Library batch onto one page (#2737). */
 const MIN_EXCERPT_TOKENS = 60;
-const MIN_TAG_EXCERPT_TOKENS = 30;
+const MIN_TAG_EXCERPT_TOKENS = 35;
 const HARD_MIN_EXCERPT_TOKENS = 20;
 const EXCERPT_PASSAGES = 6;
 /** How many separate rounds a Document may be served and omitted before stopping retries. */
@@ -713,7 +713,7 @@ export function createAgentSorting(
           const batch = buildBatch(
             pool,
             after,
-            remaining.length,
+            totalWaiting,
             folderChoices(scope, true),
             choices(scope),
             true,
@@ -983,12 +983,21 @@ export function createAgentSorting(
         );
         const copiedAfter = active.propagated ? pendingCopiedTags(scope, active) : [];
         if (freshAfter.length > 0) {
-          leftMessage = say(
-            freshAfter.length === 1
-              ? "agents.sorting.moreWaiting.one"
-              : "agents.sorting.moreWaiting.other",
-            { count: freshAfter.length },
-          );
+          if (copiedAfter.length > 0) {
+            leftMessage = say(
+              freshAfter.length === 1
+                ? "agents.sorting.moreWaitingWithTags.one"
+                : "agents.sorting.moreWaitingWithTags.other",
+              { count: freshAfter.length, tags: copiedAfter.length },
+            );
+          } else {
+            leftMessage = say(
+              freshAfter.length === 1
+                ? "agents.sorting.moreWaiting.one"
+                : "agents.sorting.moreWaiting.other",
+              { count: freshAfter.length },
+            );
+          }
         } else if (copiedAfter.length > 0) {
           leftMessage = say(
             copiedAfter.length === 1
