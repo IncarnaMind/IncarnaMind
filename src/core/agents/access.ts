@@ -176,7 +176,14 @@ import {
   newBlocks,
   proposeNamed,
 } from "./proposals";
-import { AgentRefusedError, MAX_PATH_CHARS, NotReachedError, text, whole } from "./refusals";
+import {
+  AgentRefusedError,
+  MAX_PATH_CHARS,
+  NotReachedError,
+  StoppedCall,
+  text,
+  whole,
+} from "./refusals";
 import type { AgentRequests, RequestNamed } from "./requests";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import { openTabs, TAB_FENCE } from "./tabs";
@@ -1926,6 +1933,7 @@ export function createAgentAccess(
       );
       return done.result;
     } catch (error) {
+      if (error instanceof StoppedCall) throw error;
       if (error instanceof AgentRefusedError) {
         record(error.problem === "failed" ? "failed" : "refused", { problem: error.problem });
         throw error instanceof NotReachedError ? withNotShared(error) : error;
@@ -1938,9 +1946,12 @@ export function createAgentAccess(
     }
   }
 
-  /** Refused once the run a call is part of was stopped while the call read what it needed. */
+  /**
+   * Refused once the run a call is part of was stopped while the call read what it needed: the
+   * answer goes to the AI alone, and the User, who pressed Stop, sees no line for it (ADR-0034).
+   */
   const notStopped = (hears: CallHears | null) => {
-    if (hears?.stopped()) throw new AgentRefusedError("stopped", t("agents.problem.stopped"));
+    if (hears?.stopped()) throw new StoppedCall(t("agents.problem.stopped"));
   };
 
   /** The line that the User has more than the pairing reaches now, read after any wait; null if not. */

@@ -8588,7 +8588,6 @@ export const zhCN = {
   "agents.reason.changed": "它读取后笔记有了改动",
   "agents.reason.waiting": "有段落的修订待处理",
   "agents.reason.too-many": "已达到一小时内的上限",
-  "agents.reason.stopped": "你已停止它",
   "agents.reason.no-python": "这台电脑无法为它运行代码",
   "agents.connect.title": "允许{agent}读取你的文档？",
   "agents.connect.body":

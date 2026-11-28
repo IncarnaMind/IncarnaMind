@@ -9192,7 +9192,6 @@ export const en = {
   "agents.reason.changed": "the note had changed since it read it",
   "agents.reason.waiting": "a paragraph had changes waiting",
   "agents.reason.too-many": "it had reached its limit for the hour",
-  "agents.reason.stopped": "you stopped it",
   "agents.reason.no-python": "this computer can’t run code for it",
   "agents.connect.title": "Let {agent} read your Documents?",
   "agents.connect.body":
