@@ -1,12 +1,15 @@
-// Run as postinstall, with Node's built-ins only: sets our functions in place of three of
-// @tiptap/y-tiptap's, in both builds the package ships (dist/y-tiptap.js and dist/y-tiptap.cjs):
+// Run as postinstall, with Node's built-ins only: sets our functions in place of @tiptap/y-tiptap's
+// in both builds the package ships (dist/y-tiptap.js and dist/y-tiptap.cjs):
 // - updateYText, with the format step in y-tiptap/formatChanges.mjs, so an edit sets only the
 //   marks that changed (#2988);
 // - attributesToMarks and marksToAttributes, from y-tiptap/marks.mjs, so each check, comment and
 //   assistant's change is kept under a key of its own (#2996);
 // - the undo plugin's view, so an Undo history a tab keeps outlives each editor it shows the Note
 //   in (#3115): the view takes off only its own listeners, ends only a history it made, and keeps a
-//   step's selection under the Note's type rather than under that one editor's binding.
+//   step's selection under the Note's type rather than under that one editor's binding;
+// - recoverSelectionEndpoint, isMisresolvedAfterStructuralChange and isMisresolvedTextPosition,
+//   from y-tiptap/selectionRecovery.mjs, so in-place remote edits keep Yjs's CRDT-mapped caret
+//   instead of overwriting it with the stale pre-edit offset (#3839).
 // A function already ours is left as it is. One that isn't the library's own, found once, stops the
 // install: an upgrade of the library waits until someone has looked.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -15,9 +18,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const VERSION = "3.0.9";
 const BUILDS = ["dist/y-tiptap.js", "dist/y-tiptap.cjs"];
-// The ES build calls the diff and lib0's map by their names, the CommonJS build through modules.
+// The ES build calls the diff, lib0's map and Yjs by their names, the CommonJS build through modules.
 const DIFFS = ["simpleDiff", "diff.simpleDiff"];
 const MAPS = ["map", "map__namespace"];
+const YJS = ["Y", "Y__namespace"];
 
 const updateYText = (diff, format) => `const updateYText = (ytext, ptexts, meta) => {
   meta.mapping.set(ytext, ptexts);
@@ -117,6 +121,82 @@ export const PATCHED_UNDO_VIEW = `    const added = ({ stackItem }) => {
         undoManager.destroy();
 `;
 
+/** The library's own recoverSelectionEndpoint, the same in both builds. */
+export const LIBRARY_RECOVER_SELECTION_ENDPOINT = `const recoverSelectionEndpoint = (newDoc, oldDoc, oldAbs, resolved) => {
+  if (oldAbs == null) {
+    return resolved
+  }
+  const misresolved = resolved === null ||
+    (oldAbs > 1 && resolved <= 1) ||
+    isMisresolvedAfterStructuralChange(oldDoc, newDoc, oldAbs, resolved);
+  if (!misresolved) {
+    return resolved
+  }
+  const recovered = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
+  return recovered !== null ? recovered : resolved
+};
+`;
+
+/** The library's own isMisresolvedAfterStructuralChange, the same in both builds. */
+export const LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE = `const isMisresolvedAfterStructuralChange = (oldDoc, newDoc, oldAbs, resolvedAbs) => {
+  if (resolvedAbs === null) {
+    return false
+  }
+  const $old = oldDoc.resolve(oldAbs);
+  const $new = newDoc.resolve(resolvedAbs);
+  if (!$old.parent.isTextblock) {
+    return false
+  }
+  // A textblock cursor cannot legitimately resolve into a non-textblock;
+  // a structural reorder replaced the block via delete + insert.
+  if (!$new.parent.isTextblock) {
+    return true
+  }
+  if ($old.parent.textContent !== $new.parent.textContent) {
+    return true
+  }
+  if ($old.parentOffset !== 0 && $new.parentOffset === 0) {
+    return true
+  }
+  const bothAtStart = $old.parentOffset === 0 && $new.parentOffset === 0;
+  // A changed offset, type or attrs hints at a same-text sibling. When all
+  // of them agree there is no signal left and the Yjs resolution must win.
+  const suspicious = $old.parentOffset !== $new.parentOffset ||
+    $old.parent.type !== $new.parent.type ||
+    !attrsEqual($old.parent.attrs, $new.parent.attrs);
+  if (bothAtStart || suspicious) {
+    const expected = findAbsolutePositionAfterStructuralChange(oldDoc, newDoc, oldAbs);
+    return expected !== null && expected !== resolvedAbs
+  }
+  return false
+};
+`;
+
+/** The library's own isMisresolvedTextPosition, in the build that calls Yjs as \`y\`. */
+export const libraryIsMisresolvedTextPosition = (y) => `const isMisresolvedTextPosition = (y, relPos, absPos) => {
+  if (absPos === null) {
+    return false
+  }
+  const decoded = ${y}.createAbsolutePositionFromRelativePosition(relPos, y);
+  return decoded !== null &&
+    decoded.type instanceof ${y}.XmlText &&
+    relPos.item !== null &&
+    absPos <= 1
+};
+`;
+
+/** isMisresolvedTextPosition checking live Yjs ancestry instead of blindly dropping absPos <= 1. */
+export const patchedIsMisresolvedTextPosition = (y, helper) => `${helper}\nconst isMisresolvedTextPosition = (y, relPos, absPos) => {
+  if (absPos === null) {
+    return false
+  }
+  const decoded = ${y}.createAbsolutePositionFromRelativePosition(relPos, y);
+  return decoded !== null &&
+    decoded.type instanceof ${y}.XmlText &&
+    hasDeletedYjsAncestor(decoded.type)
+};
+`;
+
 /** The functions the package gets from formatChanges.mjs: from its first export on, not exported. */
 export function helpersOf(source) {
   const text = source.replace(/\r\n/g, "\n");
@@ -125,21 +205,37 @@ export function helpersOf(source) {
   return text.slice(start + 1).replace(/^export /gm, "");
 }
 
-/** One function of marks.mjs as the package gets it: its own text, not exported. */
+/** One function of a patch module as the package gets it: its own text, not exported. */
 function functionOf(source, name) {
   const text = source.replace(/\r\n/g, "\n");
   const start = text.indexOf(`\nexport const ${name} = `);
   const end = text.indexOf("\n};\n", start);
-  if (start < 0 || end < 0) throw new Error(`patches/y-tiptap/marks.mjs has no ${name}.`);
+  if (start < 0 || end < 0) throw new Error(`patches/y-tiptap module has no ${name}.`);
   return text.slice(start + 1, end + 4).replace(/^export /, "");
 }
 
-/** What the package gets from our files: the format step's functions and the two mark functions. */
-export function partsOf(formatSource, marksSource) {
+/** A function and the non-exported helpers immediately following it up to the next export. */
+function sectionOf(source, name) {
+  const text = source.replace(/\r\n/g, "\n");
+  const start = text.indexOf(`\nexport const ${name} = `);
+  if (start < 0) throw new Error(`patches/y-tiptap module has no ${name}.`);
+  const next = text.indexOf("\nexport ", start + 1);
+  const body = next < 0 ? text.slice(start + 1) : text.slice(start + 1, next);
+  return `${body.trimEnd().replace(/^export /gm, "")}\n`;
+}
+
+/** What the package gets from our files: format step, mark functions, and selection recovery. */
+export function partsOf(formatSource, marksSource, selectionSource) {
   return {
     format: helpersOf(formatSource),
     attributesToMarks: functionOf(marksSource, "attributesToMarks"),
     marksToAttributes: functionOf(marksSource, "marksToAttributes"),
+    recoverSelectionEndpoint: functionOf(selectionSource, "recoverSelectionEndpoint"),
+    isMisresolvedAfterStructuralChange: sectionOf(
+      selectionSource,
+      "isMisresolvedAfterStructuralChange",
+    ),
+    hasDeletedYjsAncestor: functionOf(selectionSource, "hasDeletedYjsAncestor"),
   };
 }
 
@@ -170,6 +266,31 @@ export const replacementsOf = (parts) => [
     name: "the undo plugin's view",
     issue: "#3115",
     variants: [{ library: LIBRARY_UNDO_VIEW, ours: PATCHED_UNDO_VIEW }],
+  },
+  {
+    name: "recoverSelectionEndpoint",
+    issue: "#3839",
+    variants: [
+      { library: LIBRARY_RECOVER_SELECTION_ENDPOINT, ours: parts.recoverSelectionEndpoint },
+    ],
+  },
+  {
+    name: "isMisresolvedAfterStructuralChange",
+    issue: "#3839",
+    variants: [
+      {
+        library: LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE,
+        ours: parts.isMisresolvedAfterStructuralChange,
+      },
+    ],
+  },
+  {
+    name: "isMisresolvedTextPosition",
+    issue: "#3839",
+    variants: YJS.map((y) => ({
+      library: libraryIsMisresolvedTextPosition(y),
+      ours: patchedIsMisresolvedTextPosition(y, parts.hasDeletedYjsAncestor),
+    })),
   },
 ];
 
@@ -214,20 +335,21 @@ function main() {
   const { version } = JSON.parse(readFileSync(join(library, "package.json"), "utf8"));
   if (version !== VERSION) {
     throw new Error(
-      `@tiptap/y-tiptap is ${version}, and #2988's, #2996's and #3115's fixes are for ${VERSION}: ` +
+      `@tiptap/y-tiptap is ${version}, and #2988's, #2996's, #3115's and #3839's fixes are for ${VERSION}: ` +
         `check that they still belong there, then update patches/y-tiptap.mjs.`,
     );
   }
   const parts = partsOf(
     readFileSync(join(here, "y-tiptap", "formatChanges.mjs"), "utf8"),
     readFileSync(join(here, "y-tiptap", "marks.mjs"), "utf8"),
+    readFileSync(join(here, "y-tiptap", "selectionRecovery.mjs"), "utf8"),
   );
   for (const build of BUILDS) {
     const file = join(library, build);
     const { status, text } = patchBuild(readFileSync(file, "utf8"), parts);
     if (status === "patched") writeFileSync(file, text);
     console.log(
-      `@tiptap/y-tiptap ${build}: ${status === "patched" ? "patched" : "already patched"} (#2988, #2996, #3115)`,
+      `@tiptap/y-tiptap ${build}: ${status === "patched" ? "patched" : "already patched"} (#2988, #2996, #3115, #3839)`,
     );
   }
 }
