@@ -26,6 +26,13 @@ import type {
   OwnAiStatus,
 } from "../adapters";
 import {
+  addCitedUnit,
+  addCitedVersion,
+  type CitationFields,
+  type CitedUnits,
+  type CitedVersions,
+} from "../answers/citedVersions";
+import {
   AGENT_TOOLS,
   type AgentLaunch,
   type AgentPairing,
@@ -265,6 +272,94 @@ const tokensOfReply = (reply: string): string[] => [
     [...reply.matchAll(CITATION_OR_HANDLE_TAG)].flatMap(([, token]) => (token ? [token] : [])),
   ),
 ];
+
+/**
+ * Calls `visit` with each Citation quoted by a non-deleted Note-conversation reply (#3889):
+ * both reply-local `reply_citations` entries and minted `agent_citations` tokens referenced in
+ * `reply`. Used at startup to retain quoted Document versions and cited pages, and when unlinking
+ * Linked folders or purging deleted Documents.
+ */
+export function eachOwnAiReplyCitation(
+  db: Database,
+  visit: (citation: CitationFields) => void,
+): void {
+  const rows = db.all<{ reply: string; reply_citations: string; pairing_id: string }>(
+    `SELECT t.reply, t.reply_citations, c.pairing_id
+     FROM own_ai_turns t
+     JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
+     WHERE t.deleted_at IS NULL
+       AND (t.reply LIKE '%[cite:%' OR t.reply_citations != '[]')`,
+  );
+  const tokensByPairing = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const localTokens = new Set<string>();
+    for (const stored of parseReplyCitations(row.reply_citations)) {
+      localTokens.add(stored.token);
+      if (stored.citation.documentId) {
+        visit(stored.citation as unknown as CitationFields);
+      }
+    }
+    for (const token of tokensOfReply(row.reply)) {
+      if (localTokens.has(token)) continue;
+      let set = tokensByPairing.get(row.pairing_id);
+      if (!set) {
+        set = new Set();
+        tokensByPairing.set(row.pairing_id, set);
+      }
+      set.add(token);
+    }
+  }
+  for (const [pairingId, tokenSet] of tokensByPairing) {
+    const tokens = [...tokenSet];
+    for (let at = 0; at < tokens.length; at += 500) {
+      const batch = tokens.slice(at, at + 500);
+      const cited = db.all<{
+        document_id: string;
+        content_hash: string;
+        page_from: number | null;
+        page_to: number | null;
+        location: string | null;
+      }>(
+        `SELECT document_id, content_hash, page_from, page_to, location
+         FROM agent_citations
+         WHERE pairing_id = ? AND deleted_at IS NULL
+           AND token IN (${batch.map(() => "?").join(", ")})`,
+        [pairingId, ...batch],
+      );
+      for (const row of cited) {
+        let location: unknown = null;
+        if (row.location !== null) {
+          try {
+            location = JSON.parse(row.location);
+          } catch {
+            location = null;
+          }
+        }
+        visit({
+          documentId: row.document_id,
+          contentHash: row.content_hash,
+          pageFrom: row.page_from,
+          pageTo: row.page_to,
+          location,
+        });
+      }
+    }
+  }
+}
+
+/** Adds the versions quoted by Note-conversation replies to `cited` (#3889). */
+export function addOwnAiReplyCitedVersions(db: Database, cited: CitedVersions): void {
+  eachOwnAiReplyCitation(db, (citation) => addCitedVersion(citation, cited));
+}
+
+/** Adds the Units quoted by Note-conversation replies in `documentIds` to `cited` (#3889). */
+export function addOwnAiReplyCitedUnits(
+  db: Database,
+  documentIds: ReadonlySet<string>,
+  cited: CitedUnits[],
+): void {
+  eachOwnAiReplyCitation(db, (citation) => addCitedUnit(citation, documentIds, cited));
+}
 
 const toCheckDoc = (raw: Uint8Array | null | undefined): Uint8Array | null =>
   raw && raw.byteLength > 0 ? new Uint8Array(raw) : null;
@@ -620,8 +715,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     turn: { conversationId: string; mindId: string; pairingId: string; turnId: string },
     outcome: Pick<NoteTurnEvent, "state" | "problem">,
     rest: Partial<Omit<NoteTurnEvent, "state" | "problem">> = {},
-  ) => {
-    if (options.lifetime.aborted) return;
+  ): NoteTurnEvent | null => {
+    if (options.lifetime.aborted) return null;
     const persisted =
       rest.reply && options.persistReplyCitations
         ? options.persistReplyCitations(turn.pairingId, rest.reply)
@@ -683,10 +778,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       lastEnded.set(turn.conversationId, told);
       options.turned(told);
       options.changed?.(turn.conversationId);
+      return told;
     } catch (error) {
       options.log.warn("agents.ownAiConversation.endFailed", {
         error: error instanceof Error ? error.name : "unknown",
       });
+      return null;
     }
   };
 
@@ -1077,6 +1174,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       send: () => undefined,
       told: () => undefined,
       unsent: () => undefined,
+      checkDocSaved: () => undefined,
     };
     const ended = converse({ ...first, stop, live }).catch((error: unknown) => {
       // Whatever went wrong, the request doesn't stay working: the User can send it again, and
@@ -1381,12 +1479,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         questions: [],
         ...(endedAtAsk && outcome.state === "landed" && { endedAtAsk: true }),
       });
-      lastEnd = told;
-      endTurn(
+      const ended = endTurn(
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: of.turnId },
         outcome,
         told,
       );
+      lastEnd = ended ?? told;
     };
     // Requests whose AI took a later one while a call of theirs still ran, and their ends.
     const closingLater = new Set<Taken>();
@@ -1755,6 +1853,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     turn.live.unsent = () => {
       unsent();
+    };
+    turn.live.checkDocSaved = (id, bytes) => {
+      if (over || !lastEnd || lastEnd.turnId !== id) return;
+      lastEnd = { ...lastEnd, checkDoc: new Uint8Array(bytes) };
     };
     // A file it hands over is taken only from the conversation's own folder (#3653).
     let folder: string | null = null;
@@ -2328,6 +2430,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         "UPDATE own_ai_turns SET check_doc = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
         [bytes, options.now(), turnId],
       );
+      running.get(row.conversation_id)?.live.checkDocSaved(turnId, bytes);
       const last = lastEnded.get(row.conversation_id);
       if (last && last.turnId === turnId && !options.lifetime.aborted) {
         const updated: NoteTurnEvent = { ...last, checkDoc: new Uint8Array(bytes) };
@@ -2663,6 +2766,8 @@ interface Live {
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
   unsent(): void;
+  /** Updates a settled reply's cached `checkDoc` while the conversation's run is still live. */
+  checkDocSaved(turnId: string, bytes: Uint8Array): void;
 }
 
 /**

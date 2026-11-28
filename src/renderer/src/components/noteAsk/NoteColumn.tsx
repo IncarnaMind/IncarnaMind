@@ -498,6 +498,7 @@ function Turn({
   );
   const made = steps.filter((step) => madeKind(step) !== null);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
+  const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle = (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle;
   const editedElsewhere =
     state === "landed" && turn.mindId !== "" && turn.mindId !== mindId && changedInTurn > 0;
@@ -692,7 +693,7 @@ function Turn({
           <Reply
             text={turn.reply}
             citations={turn.citations}
-            mindId={mindId}
+            mindId={replyMindId}
             turnId={turn.id}
             checkDoc={turn.checkDoc}
           />
@@ -703,7 +704,7 @@ function Turn({
               <div className="note-column-reply-actions">
                 <ReplyCheckButton
                   turnId={turn.id}
-                  mindId={mindId}
+                  mindId={replyMindId}
                   pairingId={pairingId || undefined}
                   reply={turn.reply}
                   citations={turn.citations}

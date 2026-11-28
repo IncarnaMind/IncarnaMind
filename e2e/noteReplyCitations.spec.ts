@@ -236,7 +236,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     await expect(replyCheckBtn).toHaveAttribute("data-state", "check");
     await expect(replyCheckBtn.locator(".note-check-count")).toHaveText("2");
     const putBtn = citedTurn.getByTestId("note-column-put-in-note");
-    await expect(putBtn).toHaveText("Put it in the Note");
+    await expect(putBtn).toHaveText("Put it in the note");
     await motionSettled(window);
     await capture(window, "3889-opened-unchecked-en-1440");
 

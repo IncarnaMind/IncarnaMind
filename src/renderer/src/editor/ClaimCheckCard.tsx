@@ -1202,11 +1202,14 @@ export function ClaimCard({
   const searchesAll =
     leftOut ||
     (state === "unsupported" && searchedLess(claim) && !decisionMissing && !misnamesFigure(claim));
-  const lineAction = pastCap
-    ? { label: t("claim.checkNow"), testId: "claim-check-now" }
-    : waitingConsent
-      ? { label: t("claim.reviewConsent"), testId: "claim-review-consent" }
-      : null;
+  const canEdit = editor.isEditable;
+  const lineAction = !canEdit
+    ? null
+    : pastCap
+      ? { label: t("claim.checkNow"), testId: "claim-check-now" }
+      : waitingConsent
+        ? { label: t("claim.reviewConsent"), testId: "claim-review-consent" }
+        : null;
   // A whole read stopped at its budget before it judged every part, the sentence's verdict resting
   // on those it did.
   const sentenceStopped = shown.state === "not-checked" && shown.reason === "read-budget";
@@ -1424,7 +1427,6 @@ export function ClaimCard({
           onOpen();
         }
       : null;
-  const canEdit = editor.isEditable;
   const addable = canEdit
     ? rows.flatMap((row) =>
         row.decisions.some(({ decision }) => decision.kind === "add") ? [row.part] : [],
@@ -1765,13 +1767,13 @@ export function ClaimCard({
       more={more}
       correction={correctionOf(corrections, row)}
       checkId={check.id}
-      fix={fixOf(row)}
-      drawsFix={drawsFix}
+      fix={canEdit ? fixOf(row) : null}
+      drawsFix={canEdit && drawsFix}
       signedAll={signedAll}
       readApart
       onOpen={onOpen}
       working={(partCalculation) => <Working calculation={partCalculation} onOpen={onOpen} />}
-      citations={partCitations}
+      citations={canEdit ? partCitations : undefined}
     />
   );
   // A ✓ card shows its first part's first quote; the count opens every other quote, and a later
@@ -1890,7 +1892,7 @@ export function ClaimCard({
           decision={
             decision?.kind === "already" || citation === soleFirstCiting ? decision : undefined
           }
-          citations={partCitations}
+          citations={canEdit ? partCitations : undefined}
           signedAll={signedAll}
           onOpen={onOpen}
           more={more && more.count > 0 ? <MoreQuotes more={more} /> : null}
@@ -1953,17 +1955,17 @@ export function ClaimCard({
                 {t(`citation.open.${openKind(location)}`)}
               </QuoteLink>
             ),
-            decision.kind === "add" && (
+            canEdit && decision.kind === "add" && (
               <QuoteLink key="add" testId="claim-add-citation" onClick={onAdd}>
                 {t("claim.addAsCitation")}
               </QuoteLink>
             ),
-            decision.kind === "widen" && (
+            canEdit && decision.kind === "widen" && (
               <QuoteLink key="widen" testId="claim-widen-citation" onClick={onWiden}>
                 {t("claim.widenCitation")}
               </QuoteLink>
             ),
-            decision.kind === "replace" && (
+            canEdit && decision.kind === "replace" && (
               <QuoteLink key="replace" testId="claim-replace-citation" onClick={onReplace}>
                 {t("claim.replaceCitation")}
               </QuoteLink>

@@ -11,6 +11,7 @@
  *    deleted.
  */
 
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getSchema } from "@tiptap/core";
 import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
@@ -37,7 +38,12 @@ import {
 } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
@@ -489,5 +495,65 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
       outcome: "stopped",
       problem: null,
     });
+  });
+
+  it("retains old Document versions quoted by a landed reply across restart until the conversation is deleted (#3889)", async () => {
+    const run = runner(async (agent) => {
+      const search = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "search",
+          arguments: { query: "ferry passengers", cited: true },
+        }),
+      );
+      const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+      return { kind: "finished", reply: `${FERRY} ${s1}` };
+    });
+
+    const ctx = await setup(run.adapter);
+    const originalHash = ctx.report.contentHash;
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "How many passengers?" });
+    const turn = await ctx.waitForEndedTurn(1);
+    expect(turn?.citations).toHaveLength(1);
+    const conversationId = turn?.conversationId ?? "";
+
+    // Modify the cited Document on disk and reconcile so a newer contentHash exists alongside the old version.
+    await writeFile(
+      ctx.report.path,
+      "# Harbour Report\n\nUpdated ferry figures: 250,000 passengers in 2026.\n",
+    );
+    await ctx.core.reconcileDocuments();
+    const [updated] = await waitForProcessing(ctx.core, [ctx.report.id]);
+    expect(updated?.contentHash).not.toBe(originalHash);
+    await ctx.core.close();
+
+    // First restart: the landed reply still cites originalHash, so startup GC must keep its old version.
+    const reopened = await startCore(ctx.dataDir, {
+      canvasFiles: ctx.canvasFiles,
+      ownAi: run.adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    const versionsWhileKept = queryDatabase<{ content_hash: string }>(
+      ctx.dataDir,
+      "SELECT DISTINCT content_hash FROM passages WHERE document_id = ?",
+      [ctx.report.id],
+    ).map((row) => row.content_hash);
+    expect(versionsWhileKept).toContain(originalHash);
+
+    // Deleting the conversation releases the reply's citation, so the next restart collects originalHash.
+    await reopened.deleteNoteConversation(conversationId);
+    await reopened.close();
+
+    const afterDelete = await startCore(ctx.dataDir, {
+      canvasFiles: ctx.canvasFiles,
+      ownAi: run.adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    const versionsAfterDelete = queryDatabase<{ content_hash: string }>(
+      ctx.dataDir,
+      "SELECT DISTINCT content_hash FROM passages WHERE document_id = ?",
+      [ctx.report.id],
+    ).map((row) => row.content_hash);
+    expect(versionsAfterDelete).not.toContain(originalHash);
+    await afterDelete.close();
   });
 });

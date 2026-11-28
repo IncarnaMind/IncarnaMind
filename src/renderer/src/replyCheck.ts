@@ -18,8 +18,8 @@ import { useKeptInsideOf } from "./turnWall";
 
 export interface ReplyCheckRunState {
   state: "working" | "failed";
-  pairing: AgentPairing;
-  problem?: OwnAiCheckProblem;
+  pairing?: AgentPairing;
+  problem?: OwnAiCheckProblem | "unavailable";
   versions?: { found: string; lowest: string };
 }
 
@@ -36,7 +36,7 @@ let listening = false;
 function onReplyCheckEnd(end: ReplyCheckEnd): void {
   useReplyChecks.setState((state) => {
     const current = state.byTurn[end.turnId];
-    if (!current || current.pairing.id !== end.pairingId) return state;
+    if (!current || current.pairing?.id !== end.pairingId) return state;
     const next = { ...state.byTurn };
     if (end.outcome === "failed") {
       next[end.turnId] = {
@@ -64,7 +64,15 @@ function listen(): void {
 export async function startReplyCheck(turnId: string, pairingId?: string): Promise<boolean> {
   listen();
   const started = await core.checkReplyWithOwnAi(turnId, pairingId);
-  if (started.kind === "link") return false;
+  if (started.kind === "link") {
+    useReplyChecks.setState((state) => ({
+      byTurn: {
+        ...state.byTurn,
+        [turnId]: { state: "failed", problem: "unavailable" },
+      },
+    }));
+    return false;
+  }
   useReplyChecks.setState((state) => ({
     byTurn: {
       ...state.byTurn,
@@ -79,7 +87,7 @@ export async function startReplyCheck(turnId: string, pairingId?: string): Promi
             },
     },
   }));
-  return true;
+  return started.kind === "started";
 }
 
 /** Stops an active check on `turnId`. */
@@ -156,7 +164,7 @@ export function useReplyCheckView({
 
   if (!evaluation) return null;
 
-  const agent = run ? runnerName({ agent: run.pairing, background: true }) : "";
+  const agent = run?.pairing ? runnerName({ agent: run.pairing, background: true }) : "";
   const working = run?.state === "working";
   const failed = run?.state === "failed";
   const problemText =
@@ -181,7 +189,9 @@ export function useReplyCheckView({
       asked:
         failed && problemText
           ? {
-              short: t("agents.asked.short.failed", { agent }),
+              short: agent
+                ? t("agents.asked.short.failed", { agent })
+                : t("agents.asked.short.unavailable"),
               words: problemText,
               failed: true,
             }

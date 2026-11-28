@@ -1532,7 +1532,7 @@ export function lentExamples(
     grant?.kind === "conversation"
       ? grant.front.mindId
       : grant?.kind === "check"
-        ? grant.mindId
+        ? (grant.reply?.scopeMindId ?? grant.mindId)
         : null;
   const walled = (folderId: string | null) => folderId !== null && deps.wallOf(folderId) !== null;
   const folderOf = new Map(deps.minds().map((mind) => [mind.id, mind.folderId]));
@@ -3813,6 +3813,75 @@ export function createAgentAccess(
         }
         const kept = deps.citations.find(pairing.id, token);
         if (kept) {
+          const replacement = !liveById.has(kept.documentId) ? liveDocumentOf(kept, live) : null;
+          if (replacement) {
+            if (usable(inScope, replacement.id)) {
+              const documentName = replacement.name ?? kept.documentName;
+              const now = deps.recheck({
+                documentId: replacement.id,
+                quote: kept.quote,
+                pageFrom: kept.pageFrom,
+                pageTo: kept.pageTo,
+                location: kept.location,
+              });
+              const check =
+                now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
+              const liveCitation: Citation =
+                check === "found" && now.contentHash !== null
+                  ? {
+                      passageId: now.passageId ?? kept.passageId,
+                      documentId: replacement.id,
+                      documentName,
+                      contentHash: now.contentHash,
+                      pageFrom: now.pageFrom,
+                      pageTo: now.pageTo,
+                      location: now.location ?? kept.location,
+                      quote: kept.quote,
+                      check: "found",
+                      checkReason: null,
+                    }
+                  : {
+                      passageId: kept.passageId,
+                      documentId: replacement.id,
+                      documentName,
+                      contentHash: kept.contentHash,
+                      pageFrom: kept.pageFrom,
+                      pageTo: kept.pageTo,
+                      location: kept.location,
+                      quote: kept.quote,
+                      check,
+                      checkReason: now.checkReason,
+                    };
+              return {
+                report: {
+                  cite: citeTag(token),
+                  check,
+                  document: documentName,
+                  location: label(
+                    liveCitation.location,
+                    liveCitation.pageFrom,
+                    liveCitation.pageTo,
+                    replacement.id,
+                    kept.quote,
+                  ),
+                  quote: kept.quote,
+                  changed: now.contentHash !== null && now.contentHash !== kept.contentHash,
+                },
+                citation: liveCitation,
+              };
+            }
+            return {
+              report: {
+                cite: citeTag(token),
+                check: "unknown" as const,
+                document: null,
+                location: null,
+                quote: null,
+                changed: false,
+              },
+              citation: null,
+            };
+          }
           if (usable(inScope, kept.documentId)) {
             const { report, found } = checkToken(pairing, inScope, live, token, recheck);
             if (found) return { report, citation: found };
@@ -3894,9 +3963,13 @@ export function createAgentAccess(
               citation,
             };
           }
-          if (usable(inScope, citation.documentId)) {
+          const replacement = !liveById.has(citation.documentId)
+            ? liveDocumentOf(citation, live)
+            : null;
+          const targetDocumentId = replacement?.id ?? citation.documentId;
+          if (usable(inScope, targetDocumentId)) {
             const now = deps.recheck({
-              documentId: citation.documentId,
+              documentId: targetDocumentId,
               quote: citation.quote ?? saved.quote,
               pageFrom: citation.pageFrom,
               pageTo: citation.pageTo,
@@ -3905,13 +3978,15 @@ export function createAgentAccess(
             const check =
               now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
             const documentName =
-              liveById.get(citation.documentId)?.name ??
+              replacement?.name ??
+              liveById.get(targetDocumentId)?.name ??
               citation.documentName ??
               saved.documentName;
             const liveCitation: Citation =
               check === "found" && now.contentHash !== null
                 ? {
                     ...citation,
+                    documentId: targetDocumentId,
                     passageId: now.passageId ?? citation.passageId,
                     documentName,
                     contentHash: now.contentHash,
@@ -3923,6 +3998,7 @@ export function createAgentAccess(
                   }
                 : {
                     ...citation,
+                    documentId: targetDocumentId,
                     documentName,
                     check,
                     checkReason: now.checkReason,
@@ -3936,7 +4012,7 @@ export function createAgentAccess(
                   liveCitation.location,
                   liveCitation.pageFrom,
                   liveCitation.pageTo,
-                  citation.documentId,
+                  targetDocumentId,
                   saved.quote,
                 ),
                 quote: saved.quote,
@@ -3945,7 +4021,7 @@ export function createAgentAccess(
               citation: liveCitation,
             };
           }
-          if (!liveById.has(citation.documentId)) {
+          if (!replacement && !liveById.has(citation.documentId)) {
             return {
               report: {
                 cite: citeTag(token),

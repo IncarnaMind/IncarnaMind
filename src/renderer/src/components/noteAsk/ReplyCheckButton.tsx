@@ -91,7 +91,11 @@ export function ReplyCheckButton({
   const format = (value: number) => new Intl.NumberFormat(language).format(value);
   const runCheck = () => {
     setOpen(false);
-    void startReplyCheck(turnId, pairingId).catch(useAppStore.getState().reportError);
+    void startReplyCheck(turnId, pairingId)
+      .then((started) => {
+        if (!started && anchor.current) setOpen(true);
+      })
+      .catch(useAppStore.getState().reportError);
   };
   const stop = () => {
     void stopReplyCheck(turnId).catch(useAppStore.getState().reportError);
@@ -168,11 +172,20 @@ export function ReplyCheckButton({
                         void openClaudeCodeSignIn();
                       },
                     }
-                  : {
-                      label: t("checks.tryAgain"),
-                      testId: "reply-check-try-again",
-                      onClick: runCheck,
-                    }
+                  : run?.problem === "unavailable"
+                    ? {
+                        label: t("agents.ownCheck.openSettings"),
+                        testId: "reply-check-open-settings",
+                        onClick: () => {
+                          setOpen(false);
+                          useAppStore.getState().openSettings("ai");
+                        },
+                      }
+                    : {
+                        label: t("checks.tryAgain"),
+                        testId: "reply-check-try-again",
+                        onClick: runCheck,
+                      }
               }
               also={{
                 label: t("checks.close"),

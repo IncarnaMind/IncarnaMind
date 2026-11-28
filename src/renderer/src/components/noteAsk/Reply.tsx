@@ -74,8 +74,15 @@ const sameMarks = (a: readonly InlineMark[], b: readonly InlineMark[]) =>
       each.claim === b[index]?.claim,
   );
 
-const checkDocKey = (checkDoc: Uint8Array | null | undefined): string =>
-  checkDoc ? `${checkDoc.byteLength}:${checkDoc[0] ?? 0}:${checkDoc.at(-1) ?? 0}` : "";
+const checkDocKey = (checkDoc: Uint8Array | null | undefined): string => {
+  if (!checkDoc) return "";
+  let hash = 0x811c9dc5;
+  for (const byte of checkDoc) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${checkDoc.byteLength}:${hash >>> 0}`;
+};
 
 /**
  * A reply of the User's own AI as it wrote it, drawn by a Note's own schema and node views, read

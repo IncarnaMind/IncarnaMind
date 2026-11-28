@@ -92,7 +92,10 @@ import { createFileCiting } from "./agents/citedFiles";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import {
+  addOwnAiReplyCitedUnits,
+  addOwnAiReplyCitedVersions,
   createOwnAiConversations,
+  eachOwnAiReplyCitation,
   type OwnAiConversations,
   type OwnAiLiveMeeting,
 } from "./agents/ownAiConversations";
@@ -1439,6 +1442,7 @@ export function createCore(adapters: CoreAdapters): Core {
         const cited: CitedUnits[] = [];
         eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited));
         conversations.addCitedUnits(wanted, cited);
+        addOwnAiReplyCitedUnits(db, wanted, cited);
         retention.addRetainedUnits(wanted, cited);
         return cited;
       },
@@ -1499,10 +1503,12 @@ export function createCore(adapters: CoreAdapters): Core {
       // First, so a version only a page that went retained goes now too.
       if (pagesCited) {
         conversations.eachCitation(pagesCited.cite);
+        eachOwnAiReplyCitation(db, pagesCited.cite);
         pagesCited.collect();
       }
       if (collectVersions && complete) {
         conversations.addCitedVersions(cited);
+        addOwnAiReplyCitedVersions(db, cited);
         retention.addRetainedVersions(cited);
         const quoted = (documentId: string, contentHash: string) =>
           isCited(cited, documentId, contentHash);
@@ -4870,6 +4876,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const cited: CitedUnits[] = [];
       eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited));
       conversations.addCitedUnits(wanted, cited);
+      addOwnAiReplyCitedUnits(db, wanted, cited);
       retention.addRetainedUnits(wanted, cited);
       documents.purgeText(documentIds, cited);
     },
@@ -5529,6 +5536,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const cited: CitedUnits[] = [];
       eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited), exceptMindId);
       conversations.addCitedUnits(wanted, cited);
+      addOwnAiReplyCitedUnits(db, wanted, cited);
       return cited.length > 0;
     },
     cite: (input) => {
