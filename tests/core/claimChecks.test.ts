@@ -8,8 +8,11 @@ import type {
   CoreAdapters,
   Document,
 } from "../../src/core";
+import { ChatNotReadyError } from "../../src/core";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
+import { checkInstructions, citeReply, readVerdict } from "../../src/core/answers/checks/prompt";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
+import { reasonText } from "../../src/renderer/src/cost";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteStateParts, readNoteState } from "../../src/renderer/src/noteState";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
@@ -2103,5 +2106,503 @@ describe("Stated units check (#3806)", () => {
       });
       expect(kept.verdict).toBe("supported");
     }
+  });
+});
+
+describe("Stated Sign lowering and no-model behaviour (#2578)", () => {
+  const QUOTE =
+    "Spring tides happen at new moon and at full moon, when the Sun and the Moon pull together.";
+
+  const runCheck = async (
+    reply: { text: string } | { citeReply: Record<string, unknown> },
+    language: "en" | "zh-CN" = "en",
+  ) => {
+    const model = scriptedModel((call) => {
+      const search = call.results.find((result) => result.tool === "search_documents");
+      if (!search)
+        return { calls: [{ tool: "search_documents", input: { query: "spring tides" } }] };
+      const passage = shownPassages(search.text)[0];
+      if (!call.results.some((result) => result.tool === "cite")) {
+        return {
+          calls: [
+            {
+              tool: "cite",
+              input: {
+                citations: [
+                  {
+                    marker: 1,
+                    passage: passage?.id ?? "P1",
+                    location: passage?.location ?? "§ Tides",
+                    quote: QUOTE,
+                  },
+                ],
+                ...("citeReply" in reply ? reply.citeReply : {}),
+              },
+            },
+          ],
+        };
+      }
+      return "text" in reply ? reply : { text: "" };
+    });
+    const core = startCore(await createTempDataFolder(), { createChatModel: () => model });
+    core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
+    await core.saveChatProvider({
+      kind: "anthropic",
+      apiKey: "test-key",
+      modelId: "claude-haiku-5-5",
+    });
+    await core.updateSettings({ user: { language } });
+    const sources = await createTempDataFolder();
+    await addAndProcess(core, [await writeSourceFile(sources, TIDES.name, TIDES.contents)]);
+    const result = await core.checkClaim({ claim: SUPPORTED });
+    core.close();
+    return result;
+  };
+
+  test("lowers Supported to Unsupported (kind: sign) when Sign is differs, in en and zh-CN", async () => {
+    const enDiffers = await runCheck(
+      {
+        text: "Verdict: supported\nUnits: same\nSign: differs\nExplanation: Matches.\nEvidence: [1]",
+      },
+      "en",
+    );
+    expect(enDiffers).toMatchObject({
+      verdict: "unsupported",
+      unsupported: {
+        kind: "sign",
+        reason: translate("en", "claim.unsupported.signDiffers"),
+        found: true,
+        quoted: { quote: QUOTE },
+      },
+    });
+    if (enDiffers.verdict === "unsupported") {
+      expect(readUnsupportedReason(enDiffers.unsupported)).toMatchObject({ kind: "sign" });
+    }
+
+    const zhDiffers = await runCheck(
+      {
+        text: "Verdict: supported\nUnits: same\nSign: differs\nExplanation: 符合。\nEvidence: [1]",
+      },
+      "zh-CN",
+    );
+    expect(zhDiffers).toMatchObject({
+      verdict: "unsupported",
+      unsupported: {
+        kind: "sign",
+        reason: translate("zh-CN", "claim.unsupported.signDiffers"),
+        found: true,
+        quoted: { quote: QUOTE },
+      },
+    });
+  });
+
+  test("lowers Supported to Not checked (sign-unclear) when Sign is unclear, in en and zh-CN", async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const unclear = await runCheck(
+        {
+          text: "Verdict: supported\nUnits: same\nSign: unclear\nExplanation: Matches.\nEvidence: [1]",
+        },
+        language,
+      );
+      expect(unclear).toMatchObject({ verdict: "not-checked", reason: "sign-unclear" });
+      if (unclear.verdict === "not-checked") {
+        expect(
+          reasonText(
+            (key, params) => translate(language, key, params),
+            language,
+            unclear.reason,
+            unclear.detail ?? null,
+          ),
+        ).toBe(translate(language, "claim.reason.sign-unclear"));
+      }
+    }
+  });
+
+  test("handles cite tool carrying sign: differs and sign: unclear", async () => {
+    const differs = await runCheck({
+      citeReply: {
+        verdict: "supported",
+        units: "same",
+        sign: "differs",
+        explanation: "Matches.",
+      },
+    });
+    expect(differs).toMatchObject({
+      verdict: "unsupported",
+      unsupported: { kind: "sign", found: true, quoted: { quote: QUOTE } },
+    });
+
+    const unclear = await runCheck({
+      citeReply: {
+        verdict: "supported",
+        units: "same",
+        sign: "unclear",
+        explanation: "Matches.",
+      },
+    });
+    expect(unclear).toMatchObject({ verdict: "not-checked", reason: "sign-unclear" });
+  });
+
+  test("lowers Contradicted (not Unsupported) to Not checked when Sign is unclear", async () => {
+    const contradictedUnclear = await runCheck({
+      text: "Verdict: contradicted\nUnits: same\nSign: unclear\nExplanation: Might be negative.\nEvidence: [1]",
+    });
+    expect(contradictedUnclear).toMatchObject({ verdict: "not-checked", reason: "sign-unclear" });
+
+    const unsupportedUnclear = await runCheck({
+      text: "Verdict: not found\nUnits: same\nSign: unclear\nExplanation: Not stated.\nEvidence: []",
+    });
+    expect(unsupportedUnclear.verdict).toBe("unsupported");
+  });
+
+  test("parses inline Units and Sign after any field, trailing Sign notes, curly quotes, unknown JSON, and prose colons", async () => {
+    for (const inlineUnits of [
+      "Verdict: supported\nExplanation: x.\nEvidence: [1] Units: another",
+      "Verdict: supported\nExplanation: The Passage gives pounds. Units: another\nEvidence: [1]",
+      "Verdict: supported\nExplanation: x.\nEvidence: [1]\nWorking: none Units: another",
+      "Details: a Verdict: supported Explanation: x. Evidence: [1] Units: another",
+    ]) {
+      const lowered = await runCheck({ text: inlineUnits });
+      expect(lowered, inlineUnits).toMatchObject({
+        verdict: "unsupported",
+        unsupported: { kind: "units", units: "another" },
+      });
+    }
+
+    for (const inlineSign of [
+      "Verdict: supported\nExplanation: x.\nEvidence: [1] Sign: differs",
+      "Verdict: supported\nExplanation: The Passage gives a loss. Sign: differs\nEvidence: [1]",
+      "Verdict: supported\nExplanation: x.\nEvidence: [1]\nWorking: none Sign: differs",
+      "Details: a Verdict: supported Explanation: x. Evidence: [1] Sign: differs",
+      "Verdict: supported Units: SAME Sign: DIFFERS Explanation: Opposite sign. Evidence: [1]",
+    ]) {
+      const lowered = await runCheck({ text: inlineSign });
+      expect(lowered, inlineSign).toMatchObject({
+        verdict: "unsupported",
+        unsupported: { kind: "sign" },
+      });
+    }
+
+    for (const trailingDiffers of [
+      "Sign: differs — the Document says the figure is negative.",
+      "Sign: differs (heading says loss)",
+      "Sign: “differs”",
+    ]) {
+      const lowered = await runCheck({
+        text: `Verdict: supported\nUnits: same\n${trailingDiffers}\nExplanation: Matches.\nEvidence: [1]`,
+      });
+      expect(lowered, trailingDiffers).toMatchObject({
+        verdict: "unsupported",
+        unsupported: { kind: "sign" },
+      });
+    }
+
+    const trailingUnclear = await runCheck({
+      text: "Verdict: supported\nUnits: same\nSign: unclear, the heading may apply\nExplanation: Matches.\nEvidence: [1]",
+    });
+    expect(trailingUnclear).toMatchObject({ verdict: "not-checked", reason: "sign-unclear" });
+
+    const unknownJsonSign = await runCheck({
+      text: '{"verdict":"supported","units":"same","sign":"unclear-ish","says":"Matches.","evidence":[1]}',
+    });
+    expect(unknownJsonSign.verdict).toBe("supported");
+
+    const proseSign = await runCheck({
+      text: "Verdict: contradicted\nUnits: same\nSign: same\nExplanation: Exit Sign: same hall, not main lobby [^1].\nEvidence: [1]",
+    });
+    expect(proseSign.verdict).toBe("contradicted");
+    if (proseSign.verdict === "contradicted") {
+      expect(proseSign.says).toBe("Exit Sign: same hall, not main lobby.");
+    }
+
+    for (const line of ["Sign: same\n", "Sign: none\n", "Sign: positive\n", ""]) {
+      const kept = await runCheck({
+        text: `Verdict: supported\nUnits: same\n${line}Explanation: Matches.\nEvidence: [1]`,
+      });
+      expect(kept.verdict).toBe("supported");
+    }
+
+    const contradicted = await runCheck({
+      text: "Verdict: contradicted\nUnits: same\nSign: differs\nExplanation: Opposite sign.\nEvidence: [1]\nChange 1: full moon\nTo 1: new moon [^1]",
+    });
+    expect(contradicted.verdict).toBe("contradicted");
+    if (contradicted.verdict === "contradicted") {
+      expect(contradicted.correction).toMatchObject({ from: "full moon" });
+    }
+  });
+
+  test("when no model is set up, checkMind returns not-ready with no guessed marks and checkClaim throws ChatNotReadyError, in en and zh-CN", async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const core = startCore(await createTempDataFolder());
+      await core.updateSettings({ user: { language } });
+      const sources = await createTempDataFolder();
+      const docText =
+        language === "en"
+          ? "After the review, the closing reserve is negative.\n\nThe closing reserve stood at eighty-four thousand dollars ($84,000.00)."
+          : "经复核，期末准备金为负。\n\n期末准备金为人民币八万四千元（¥84,000）。";
+      await addAndProcess(core, [await writeSourceFile(sources, "Reserve.md", docText)]);
+      const mind = await core.createMind({ title: "Reserve note" });
+      const client = await connectToMind(core, mind.id);
+      const claim =
+        language === "en" ? "The closing reserve stood at $84,000." : "期末准备金为¥84,000。";
+      writeMind(client, [
+        { type: "paragraph", attrs: { id: "p-1" }, content: [{ type: "text", text: claim }] },
+      ]);
+      await client.settled();
+
+      const mindResult = await core.checkMind({
+        requestId: `req-no-model-${language}`,
+        mindId: mind.id,
+        mode: "all",
+      });
+      expect(mindResult).toEqual({
+        kind: "not-ready",
+        readiness: { ready: false, reason: "no-provider" },
+      });
+      expect(claimSpans(readMind(client))).toEqual([]);
+
+      await expect(core.checkClaim({ claim })).rejects.toSatisfy(
+        (error: unknown) =>
+          error instanceof ChatNotReadyError && error.readiness.reason === "no-provider",
+      );
+
+      core.close();
+    }
+  });
+
+  test("reads Units, Sign, and Library together inline and in citeReply(true)", () => {
+    expect(
+      readVerdict(
+        "Verdict: supported Units: same Sign: differs Library: none Explanation: Opposite sign. Evidence: [1]",
+      ),
+    ).toMatchObject({
+      verdict: "supported",
+      units: "same",
+      sign: "differs",
+      library: "none",
+      says: "Opposite sign.",
+      evidence: [1],
+    });
+    expect(
+      readVerdict(
+        "Verdict: not found Units: none Sign: none Library: unsettled Explanation: Not stored. Evidence: []",
+      ),
+    ).toMatchObject({
+      verdict: "unsupported",
+      word: "not-found",
+      units: "none",
+      sign: "none",
+      library: "unsettled",
+    });
+
+    const withCite = citeReply(true);
+    expect(withCite.properties).toHaveProperty("sign");
+    expect(withCite.properties).toHaveProperty("library");
+    expect(
+      withCite.reply(
+        [{ verdict: "supported", units: "same", sign: "differs", library: "none" }],
+        [1],
+      ),
+    ).toContain("Sign: differs\nLibrary: none");
+  });
+});
+
+describe("Library field in check prompts and replies (#2525)", () => {
+  test("reads standalone, formatted, inline, JSON, and last-wins Library lines", () => {
+    expect(
+      readVerdict(
+        "Verdict: not found\nUnits: none\nLibrary: unsettled\nExplanation: Lists do not hold dates.\nEvidence: []",
+      ),
+    ).toMatchObject({
+      verdict: "unsupported",
+      word: "not-found",
+      units: "none",
+      library: "unsettled",
+    });
+
+    expect(
+      readVerdict(
+        "Verdict: supported\n- **Library:** Settled.\nExplanation: Count matches.\nEvidence: []",
+      ),
+    ).toMatchObject({ verdict: "supported", library: "settled" });
+
+    expect(
+      readVerdict(
+        "Verdict: supported\nLibrary：none。\nExplanation: Stated in Document.\nEvidence: [1]",
+      ),
+    ).toMatchObject({ verdict: "supported", library: "none" });
+
+    expect(
+      readVerdict(
+        "Verdict: not found Units: none Library: unsettled Explanation: Not stored. Evidence: []",
+      ),
+    ).toEqual({
+      verdict: "unsupported",
+      word: "not-found",
+      units: "none",
+      library: "unsettled",
+      says: "Not stored.",
+      evidence: [],
+    });
+
+    expect(
+      readVerdict(
+        "Verdict: not found Library: unsettled Units: none Explanation: Not stored. Evidence: []",
+      ),
+    ).toEqual({
+      verdict: "unsupported",
+      word: "not-found",
+      units: "none",
+      library: "unsettled",
+      says: "Not stored.",
+      evidence: [],
+    });
+
+    expect(readVerdict("Verdict: not found Units: none Library: unsettled")).toMatchObject({
+      verdict: "unsupported",
+      word: "not-found",
+      units: "none",
+      library: "unsettled",
+    });
+
+    expect(
+      readVerdict("Verdict: not found\nLibrary: settled\nLibrary: unsettled\nEvidence: []"),
+    ).toMatchObject({ library: "unsettled" });
+
+    expect(
+      readVerdict("Verdict: not found\nLibrary: unsettled\nLibrary: none\nEvidence: []"),
+    ).toMatchObject({ library: "none" });
+
+    expect(
+      readVerdict(
+        "Verdict: not found\nUnits: none\nLibrary: unsettled (topics not listed)\nExplanation: Nothing found.\nEvidence: []",
+      ),
+    ).toMatchObject({ verdict: "unsupported", word: "not-found", library: "unsettled" });
+
+    expect(
+      readVerdict(
+        "Verdict: supported\nLibrary: settled — matched 2 Documents\nExplanation: Counted.\nEvidence: []",
+      ),
+    ).toMatchObject({ verdict: "supported", library: "settled" });
+
+    expect(
+      readVerdict(
+        "Verdict: not found Units: none Library: unsettled (topics not listed) Explanation: Not stored. Evidence: []",
+      ),
+    ).toEqual({
+      verdict: "unsupported",
+      word: "not-found",
+      units: "none",
+      library: "unsettled",
+      says: "Not stored.",
+      evidence: [],
+    });
+
+    expect(
+      readVerdict(
+        JSON.stringify({
+          verdict: "not found",
+          units: "none",
+          library: "unsettled (topics not listed)",
+          says: "Not in the lists.",
+          evidence: [],
+        }),
+      ),
+    ).toMatchObject({
+      verdict: "unsupported",
+      word: "not-found",
+      units: "none",
+      library: "unsettled",
+      says: "Not in the lists.",
+      evidence: [],
+    });
+  });
+
+  test("ignores prose labels and unknown Library words", () => {
+    const withYourLibrary = readVerdict(
+      "Verdict: contradicted\nUnits: none\nExplanation: Your Library: 7 Documents, not 9.\nEvidence: []",
+    );
+    expect(withYourLibrary).toMatchObject({
+      verdict: "contradicted",
+      says: "Your Library: 7 Documents, not 9.",
+    });
+    expect(withYourLibrary?.library).toBeUndefined();
+
+    for (const line of [
+      "Library: 7 files",
+      "Library: unknown",
+      "Library: n/a",
+      "Library: 不适用",
+    ]) {
+      const parsed = readVerdict(
+        `Verdict: not found\nUnits: none\n${line}\nExplanation: Nothing found.\nEvidence: []`,
+      );
+      expect(parsed?.library, line).toBeUndefined();
+    }
+
+    const proseInExplanation = readVerdict(
+      "Verdict: not found\nUnits: none\nExplanation: Library: unsettled (topics not stored).\nEvidence: []",
+    );
+    expect(proseInExplanation?.library).toBeUndefined();
+    expect(proseInExplanation?.says).toBe("Library: unsettled (topics not stored).");
+
+    const inlineInExplanation = readVerdict(
+      "Verdict: not found\nUnits: none\nExplanation: Library: unsettled\nEvidence: []",
+    );
+    expect(inlineInExplanation?.library).toBeUndefined();
+    expect(inlineInExplanation?.says).toBe("Library: unsettled");
+
+    const endSpoof = readVerdict(
+      "Verdict: not found\nUnits: none\nLibrary: none\nExplanation: The memo refers to Library: unsettled.\nEvidence: []",
+    );
+    expect(endSpoof?.library).toBe("none");
+    expect(endSpoof?.says).toBe("The memo refers to Library: unsettled.");
+
+    const endOverwrite = readVerdict(
+      "Verdict: not found\nUnits: none\nLibrary: unsettled\nExplanation: Your Library: none.\nEvidence: []",
+    );
+    expect(endOverwrite?.library).toBe("unsettled");
+    expect(endOverwrite?.says).toBe("Your Library: none.");
+
+    const collapsedExplanationSpoof = readVerdict(
+      "Verdict: not found\nExplanation: The memo says Library: unsettled. Evidence: []",
+    );
+    expect(collapsedExplanationSpoof?.library).toBeUndefined();
+    expect(collapsedExplanationSpoof?.says).toBe("The memo says Library: unsettled.");
+
+    const badJson = readVerdict(
+      JSON.stringify({
+        verdict: "not found",
+        library: "unknown reason",
+        says: "No.",
+        evidence: [],
+      }),
+    );
+    expect(badJson?.library).toBeUndefined();
+  });
+
+  test("gates Library instructions and cite schema on library availability", () => {
+    const withLibrary = checkInstructions("tools", "en", "", false, false, false, true);
+    const withoutLibrary = checkInstructions("tools", "en", "", false, false, false, false);
+    const structured = checkInstructions("structured-output", "en", "", false, false, false, true);
+
+    expect(withLibrary).toContain("Library: none, settled, or unsettled —");
+    expect(withLibrary.indexOf("Library: none, settled, or unsettled")).toBeGreaterThan(
+      withLibrary.indexOf("Units: same, none, another, or unstated"),
+    );
+    expect(withoutLibrary).not.toContain("Library: none, settled, or unsettled");
+    expect(structured).not.toContain("Library: none, settled, or unsettled");
+
+    const withCite = citeReply(true);
+    const withoutCite = citeReply(false);
+    expect(withCite.properties).toHaveProperty("library");
+    expect(withoutCite.properties).not.toHaveProperty("library");
+
+    expect(
+      withCite.reply([{ verdict: "not found", units: "none", library: "unsettled" }], [1]),
+    ).toContain("Library: unsettled");
+    expect(
+      withoutCite.reply([{ verdict: "not found", units: "none", library: "unsettled" }], [1]),
+    ).not.toContain("Library:");
   });
 });

@@ -73,7 +73,9 @@ import {
 } from "./askedChecks";
 import { createAgentCitations } from "./citations";
 import { clientDefinition } from "./clients";
+import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
+import { createPassageCiteRegistry } from "./passageCites";
 import { createAgentRequests, type KeptRequest } from "./requests";
 import {
   AgentEndpointError,
@@ -130,6 +132,18 @@ const secretName = (pairingId: string) => `agent-pairing:${pairingId}`;
 export const serviceOf = (pairing: { id: string; name: string }): ExternalService => ({
   id: `agent:${pairing.id}`,
   name: pairing.name,
+});
+/**
+ * A pairing as its flows' service: with the client it was set up for, so its consent and
+ * Settings › Privacy, which shows its flows together, say what that agent does (#3639, #3653).
+ */
+export const agentServiceOf = (pairing: {
+  id: string;
+  name: string;
+  client: string | null;
+}): ExternalService => ({
+  ...serviceOf(pairing),
+  ...(pairing.client && { agentClient: pairing.client }),
 });
 /** The activity kept per pairing; older calls go. */
 const ACTIVITY_KEPT = 500;
@@ -191,6 +205,7 @@ export interface AgentsOptions {
     | "notesWrittenSince"
     | "checkRuns"
     | "workings"
+    | "handOverTurns"
     | "versions"
     | "citations"
     | "requests"
@@ -405,7 +420,7 @@ export function createAgents(options: AgentsOptions) {
     options.consent.registry.register({
       id: "agents",
       sends: AGENT_FLOW_SENDS,
-      services: async () => livePairings().map(serviceOf),
+      services: async () => livePairings().map(agentServiceOf),
     });
     options.consent.registry.register({
       id: "hosted-agents",
@@ -413,7 +428,7 @@ export function createAgents(options: AgentsOptions) {
       services: async () =>
         livePairings()
           .filter((pairing) => HOSTED_CLIENTS.includes(pairing.client ?? ""))
-          .map(serviceOf),
+          .map(agentServiceOf),
     });
   }
 
@@ -662,7 +677,9 @@ export function createAgents(options: AgentsOptions) {
     doneSince,
     checkRuns: createCheckRuns(),
     workings: createAgentWorkings(),
+    handOverTurns: createHandOverTurns(),
     versions: new Map(),
+    passageCites: createPassageCiteRegistry(),
     citations,
     requests: {
       ofPairing: requests.ofPairing,
@@ -1307,6 +1324,26 @@ export function createAgents(options: AgentsOptions) {
           ? [{ token, documentName: report.document, quote: report.quote, citation }]
           : [];
       });
+    },
+
+    /**
+     * Resolves confirmed sentence handles in a completed Note conversation reply into durable
+     * SQLite-backed Citation tokens before saving the reply (#3753).
+     */
+    persistReplyCitations(pairingId: string, reply: string): string {
+      if (!reply.includes("[cite:")) return reply;
+      let access = replyCitations.get(pairingId);
+      if (!access) {
+        access = createAgentAccess(accessDeps, pairingId);
+        replyCitations.set(pairingId, access);
+      }
+      try {
+        return access.persistReplyCitations(reply);
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+        replyCitations.delete(pairingId);
+        return reply;
+      }
     },
 
     /**

@@ -79,6 +79,7 @@ import { createAgentFiles, type StoredHandedFile } from "./agentFiles";
 import { createHandOver, type HandedMarks, handedCopyAt } from "./agentFiles/handOver";
 import { dropTakenBackCopies } from "./agentFiles/kept";
 import {
+  agentServiceOf,
   agentSocketPath,
   createAgents,
   HOSTED_CHECK_SENDS,
@@ -399,6 +400,7 @@ import {
 } from "./minds";
 import {
   contentWithoutChecks,
+  type Footnote,
   firstLineOf,
   NO_MARKS,
   readBlocks,
@@ -3705,7 +3707,7 @@ export function createCore(adapters: CoreAdapters): Core {
     printer: adapters.printer ?? null,
     paper: systemPaper,
     ...(adapters.pictures && { pictures: adapters.pictures }),
-    wordPackage: (mindId) => wordImports.packageOf(mindId),
+    wordPackage: (mindId) => notes.wordPackage?.(mindId) ?? wordImports.packageOf(mindId),
     author: () => settings.get().author,
     log: adapters.log ?? silentLogger,
     now,
@@ -3855,10 +3857,54 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
   });
   const exportLedger = createExportLedger({ outputs, folderOf: folderOfNote });
+  /** A Note as read_mind gives it to an agent, its Citations as `footnote` writes them. */
+  const agentMarkdown = (
+    mindId: string,
+    footnote: (attributes: Record<string, unknown>) => Footnote,
+  ): string => {
+    const mind = minds.get(mindId);
+    const { language } = settings.get();
+    // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
+    const { blocks, titled } = content.peek(mind.id, (fragment) => {
+      // A Note's first tab starts at its first Block (#3414): the heading after it opens it.
+      const [start, next] = fragment.toArray();
+      const first =
+        start instanceof Y.XmlElement && start.nodeName === NOTE_TAB_NODE ? next : start;
+      return {
+        blocks: readBlocks(fragment, {
+          includeQuestions: true,
+          footnote,
+          trimBeforeCitation: true,
+          ...(fragment.doc && wordFileOf(fragment.doc)
+            ? { review: theirChangesReading(fragment.doc) }
+            : {}),
+        }),
+        titled: first instanceof Y.XmlElement && first.nodeName === "heading",
+      };
+    });
+    // A heading that opens the Note is its title already: it is read once (#3371).
+    const title = titled ? "" : mind.title || mind.autoTitle;
+    // Each tab starts as the agent writes one (#3414), and the title is in the first tab.
+    const parts = withTabFences(blocks, (n) => translate(language, "noteTabs.defaultTitle", { n }));
+    const inTab = title !== "" && blocks[0]?.kind === "tab";
+    if (inTab) {
+      const text = { kind: "text", text: title, marks: NO_MARKS } as const;
+      parts.splice(1, 0, { kind: "heading", level: 1, content: [text] });
+    }
+    return renderMarkdown(inTab ? "" : title, parts, exportLabels(language), {
+      agent: true,
+    }).text;
+  };
   const agentWordFiles = createAgentWordFiles({
     mind: (mindId) => minds.get(mindId),
     noteState: (mindId) =>
       content.read(mindId, (blocks) => (blocks.doc ? Y.encodeStateAsUpdate(blocks.doc) : null)),
+    wordPackage: (mindId) => wordImports.packageOf(mindId),
+    given: (mindId) =>
+      agentMarkdown(mindId, (attributes) => ({
+        source: typeof attributes.documentName === "string" ? attributes.documentName : "",
+        unverified: false,
+      })),
     wordOf: async (notes, mindId, options, at) => {
       const named = new Set<string>();
       const exported = await createExports({
@@ -3878,6 +3924,7 @@ export function createCore(adapters: CoreAdapters): Core {
     outputs,
     say: (key, params) => translate(settings.get().language, key, params),
     newId: () => crypto.randomUUID(),
+    log: adapters.log ?? silentLogger,
   });
   /** A file IncarnaMind saved, still where it saved it; refused in plain words once moved or deleted. */
   const stillSaved = async (path: string): Promise<void> => {
@@ -4063,7 +4110,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const tagging = createTagging({
     setting: () => library.settings().classifier,
     chat: {
-      list: () => chat.list(),
+      list: () => chat.chatList(),
       defaultModel: () => settings.get().user.chatModel,
       describeModel: (choice) => chat.describeModel(choice),
       quickTasksModel: (answers) => chat.quickTasksModel(answers),
@@ -6705,7 +6752,7 @@ export function createCore(adapters: CoreAdapters): Core {
       ]);
     },
     signal: lifetime.signal,
-    setNotCited: (documentId) => void documents.setNotCited(documentId, true),
+    setNotCited: (documentId, notCited) => void documents.setNotCited(documentId, notCited),
     rename: (documentId, name) => void documents.rename(documentId, name),
     assign: (documentId, folderId) => void library.assign(documentId, folderId),
     verify: (input) => inFlow("verify", () => checks.verifyLibraryDocument(input)),
@@ -7228,42 +7275,7 @@ export function createCore(adapters: CoreAdapters): Core {
         checkpoints.save(mindId, "accept");
       },
       noteChanged: (change) => events.emit("agents.noteChanged", change),
-      mindMarkdown: (mindId, footnote) => {
-        const mind = minds.get(mindId);
-        const { language } = settings.get();
-        // Someone's changes from a Word file read as changes, as the assistant reads them (#734).
-        const { blocks, titled } = content.peek(mind.id, (fragment) => {
-          // A Note's first tab starts at its first Block (#3414): the heading after it opens it.
-          const [start, next] = fragment.toArray();
-          const first =
-            start instanceof Y.XmlElement && start.nodeName === NOTE_TAB_NODE ? next : start;
-          return {
-            blocks: readBlocks(fragment, {
-              includeQuestions: true,
-              footnote,
-              trimBeforeCitation: true,
-              ...(fragment.doc && wordFileOf(fragment.doc)
-                ? { review: theirChangesReading(fragment.doc) }
-                : {}),
-            }),
-            titled: first instanceof Y.XmlElement && first.nodeName === "heading",
-          };
-        });
-        // A heading that opens the Note is its title already: it is read once (#3371).
-        const title = titled ? "" : mind.title || mind.autoTitle;
-        // Each tab starts as the agent writes one (#3414), and the title is in the first tab.
-        const parts = withTabFences(blocks, (n) =>
-          translate(language, "noteTabs.defaultTitle", { n }),
-        );
-        const inTab = title !== "" && blocks[0]?.kind === "tab";
-        if (inTab) {
-          const text = { kind: "text", text: title, marks: NO_MARKS } as const;
-          parts.splice(1, 0, { kind: "heading", level: 1, content: [text] });
-        }
-        return renderMarkdown(inTab ? "" : title, parts, exportLabels(language), {
-          agent: true,
-        }).text;
-      },
+      mindMarkdown: agentMarkdown,
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
       answer: (question, documentIds, signal) =>
         answers.answerOutside(question, documentIds, signal),
@@ -7271,10 +7283,10 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every) =>
-        checks.checkTaskOutside(mindId, documentIds, every),
-      landJudged: (mindId, documentIds, agent, task, judged) =>
-        checks.landJudgedOutside(mindId, documentIds, agent, task, judged),
+      checkTask: (mindId, documentIds, every, libVersion) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion),
+      landJudged: (mindId, documentIds, agent, task, judged, libVersion) =>
+        checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       show: (place) => events.emit("agents.citationShown", place),
@@ -7616,10 +7628,7 @@ export function createCore(adapters: CoreAdapters): Core {
   liveSummaries.changed(meetings.list());
   /** Whether the User's consent lets IncarnaMind start this agent to send `sends`, asking once if not. */
   const hostedConsent = async (pairing: AgentPairing, sends: readonly DataKind[]) => {
-    const service = {
-      ...serviceOf(pairing),
-      ...(pairing.client && { agentClient: pairing.client }),
-    };
+    const service = agentServiceOf(pairing);
     // Taken back in Settings › Privacy: the job goes by the link until the User allows it again.
     if (consent.takenBack("hosted-agents", service)) return false;
     try {
@@ -7657,6 +7666,16 @@ export function createCore(adapters: CoreAdapters): Core {
     const mind = minds.list().find((each) => each.id === mindId);
     return (mind && mindName(mind)) || translate(settings.get().language, "mind.untitled");
   };
+  const hostedNoteStatus = () => {
+    const untitled = translate(settings.get().language, "mind.untitled");
+    const byId = new Map(minds.list().map((each) => [each.id, mindName(each) || untitled]));
+    return (mindId: string, fallback: string) => {
+      const live = byId.get(mindId);
+      return live !== undefined
+        ? { title: live, deleted: false }
+        : { title: fallback || untitled, deleted: true };
+    };
+  };
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
@@ -7677,15 +7696,25 @@ export function createCore(adapters: CoreAdapters): Core {
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
     citationsOf: (pairingId, tokens) => agents.citationsOf(pairingId, tokens),
+    persistReplyCitations: (pairingId, reply) => agents.persistReplyCitations(pairingId, reply),
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
     turned: (turn) => events.emit("agents.noteTurn", turn),
-    moded: (mindId) => events.emit("agents.noteMode", { mindId }),
+    moded: (conversationId, mindId) => events.emit("agents.noteMode", { conversationId, mindId }),
+    changed: (conversationId) =>
+      events.emit(
+        "agents.noteConversationsChanged",
+        conversationId === undefined ? {} : { conversationId },
+      ),
     titleOf: hostedTitleOf,
+    noteStatus: hostedNoteStatus,
+    agentName: (pairingId) =>
+      agents.settings().pairings.find((each) => each.id === pairingId)?.name ?? "Claude Code",
     liveMeeting: liveMeetingOf,
     language: () => LANGUAGE_NAMES[settings.get().language],
+    checksWritten: () => settings.get().user.checkAssistantWrites,
     newId: () => crypto.randomUUID(),
     now,
     lifetime: lifetime.signal,
@@ -10230,26 +10259,26 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     stopOwnAiCheck: async (mindId) => ownAiChecks.stop(mindId),
     askInNote: (input) => ownAiConversations.ask(input),
-    stopInNote: async (mindId) => {
-      if (typeof mindId !== "string")
+    stopInNote: async (conversationId) => {
+      if (typeof conversationId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      ownAiConversations.stop(mindId);
+      ownAiConversations.stop(conversationId);
     },
-    discardInNote: async (mindId, turnId) => {
-      if (typeof mindId !== "string" || typeof turnId !== "string")
+    discardInNote: async (conversationId, turnId) => {
+      if (typeof conversationId !== "string" || typeof turnId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      ownAiConversations.discard(mindId, turnId);
+      ownAiConversations.discard(conversationId, turnId);
     },
-    sendNowInNote: async (mindId, turnId) => {
-      if (typeof mindId !== "string" || typeof turnId !== "string")
+    sendNowInNote: async (conversationId, turnId) => {
+      if (typeof conversationId !== "string" || typeof turnId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      ownAiConversations.sendNow(mindId, turnId);
+      ownAiConversations.sendNow(conversationId, turnId);
     },
     editHeldInNote: async (input) => {
       const edit: unknown = isRecord(input) ? input.edit : null;
       if (
         !isRecord(input) ||
-        typeof input.mindId !== "string" ||
+        typeof input.conversationId !== "string" ||
         typeof input.turnId !== "string" ||
         typeof input.clientId !== "string" ||
         input.clientId === "" ||
@@ -10263,50 +10292,76 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       return ownAiConversations.editHeld(input);
     },
-    answerInNote: async (mindId, questionId, answer) => {
+    answerInNote: async (conversationId, questionId, answer) => {
       if (
-        typeof mindId !== "string" ||
+        typeof conversationId !== "string" ||
         typeof questionId !== "string" ||
-        (answer !== "deny" && answer !== "once" && answer !== "suggested")
+        (answer !== "deny" && answer !== "once" && answer !== "suggested" && answer !== "request")
       )
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      ownAiConversations.answer(mindId, questionId, answer);
+      ownAiConversations.answer(conversationId, questionId, answer);
     },
-    noteTurnNow: async (mindId) => {
+    noteTurnNow: async (conversationId) => {
+      if (typeof conversationId !== "string")
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      return ownAiConversations.now(conversationId);
+    },
+    noteRunningTurns: async () => ownAiConversations.runningTurns(),
+    noteConversation: async (conversationId) => {
+      if (typeof conversationId !== "string")
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      return ownAiConversations.turns(conversationId);
+    },
+    noteTurnsForMind: async (mindId) => {
       if (typeof mindId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      return ownAiConversations.now(mindId);
+      return ownAiConversations.turnsForMind(mindId);
     },
-    noteConversation: async (mindId) => {
-      if (typeof mindId !== "string")
+    noteConversations: async () => ownAiConversations.list(),
+    latestNoteConversation: async (mindId, pairingId) => {
+      if (typeof mindId !== "string" || (pairingId !== undefined && typeof pairingId !== "string"))
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      return ownAiConversations.turns(mindId);
+      return ownAiConversations.latestFor(mindId, pairingId);
     },
-    noteConversationKept: async (mindId) => {
-      if (typeof mindId !== "string")
+    renameNoteConversation: async (conversationId, title) => {
+      if (typeof conversationId !== "string" || typeof title !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      return ownAiConversations.kept(mindId);
+      ownAiConversations.rename(conversationId, title);
     },
-    startNewNoteConversation: async (mindId) => {
-      if (typeof mindId !== "string")
+    deleteNoteConversation: async (conversationId) => {
+      if (typeof conversationId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      ownAiConversations.startNew(mindId);
+      await ownAiConversations.remove(conversationId);
     },
-    noteModels: async (mindId) => {
-      if (typeof mindId !== "string")
+    noteModels: async (mindId, conversationId) => {
+      if (
+        typeof mindId !== "string" ||
+        (conversationId !== undefined &&
+          conversationId !== null &&
+          typeof conversationId !== "string")
+      ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      const { models, ...rest } = ownAiConversations.models(mindId);
+      }
+      const { models, ...rest } = ownAiConversations.models(mindId, conversationId);
       return { models: [...models], ...rest };
     },
-    chooseNoteMode: async (mindId, mode) => {
+    chooseNoteMode: async (mindId, conversationId, mode) => {
       if (
         typeof mindId !== "string" ||
+        (conversationId !== null && typeof conversationId !== "string") ||
         (mode !== null && !(NOTE_MODES as readonly string[]).includes(mode))
-      )
+      ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      await ownAiConversations.chooseMode(mindId, mode);
+      }
+      await ownAiConversations.chooseMode(mindId, conversationId, mode);
     },
-    ownAiRunsHere: async () => (await adapters.ownAi?.installed("claude-code")) ?? false,
+    ownAiRunsHere: async () => {
+      const runner = adapters.ownAi;
+      if (!runner) return [];
+      const clients = ["claude-code", "codex"] as const;
+      const here = await Promise.all(clients.map((client) => runner.installed(client)));
+      return clients.filter((_, at) => here[at]);
+    },
     frontAgent: (pairingId) => agentAsk.front(pairingId),
     editDeck: (input) => writingDeck(deckSittings.edit(input)),
     undoDeckEdit: (sittingId, stepId) => writingDeck(deckSittings.undo(sittingId, stepId)),
