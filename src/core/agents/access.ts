@@ -183,7 +183,14 @@ import {
   newBlocks,
   proposeNamed,
 } from "./proposals";
-import { AgentRefusedError, MAX_PATH_CHARS, NotReachedError, text, whole } from "./refusals";
+import {
+  AgentRefusedError,
+  MAX_PATH_CHARS,
+  NotReachedError,
+  StoppedCall,
+  text,
+  whole,
+} from "./refusals";
 import type { AgentRequests, RequestNamed } from "./requests";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import { openTabs, TAB_FENCE } from "./tabs";
@@ -1911,6 +1918,9 @@ export function createAgentAccess(
       else if (grant?.kind === "conversation") grant.called?.(heard);
     };
     let pairing: AdmittedPairing;
+    if (grant?.kind === "check" && grant.stopped?.()) {
+      throw new StoppedCall(t("agents.problem.stopped"));
+    }
     try {
       if (grant && !grant.tools.includes(tool)) {
         throw new AgentRefusedError(
@@ -1942,6 +1952,7 @@ export function createAgentAccess(
       );
       return done.result;
     } catch (error) {
+      if (error instanceof StoppedCall) throw error;
       if (error instanceof AgentRefusedError) {
         record(error.problem === "failed" ? "failed" : "refused", { problem: error.problem });
         throw error instanceof NotReachedError ? withNotShared(error) : error;
@@ -1953,6 +1964,16 @@ export function createAgentAccess(
       hears?.ended();
     }
   }
+
+  /**
+   * Refused once the run a call is part of was stopped while the call read what it needed: the
+   * answer goes to the AI alone, and the User, who pressed Stop, sees no line for it (ADR-0034).
+   */
+  const notStopped = (hears: CallHears | null) => {
+    if (hears?.stopped() || (grant?.kind === "check" && grant.stopped?.())) {
+      throw new StoppedCall(t("agents.problem.stopped"));
+    }
+  };
 
   /** The line that the User has more than the pairing reaches now, read after any wait; null if not. */
   const notShared = (): string | null => {
@@ -4732,6 +4753,7 @@ export function createAgentAccess(
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
         const readmit = () => {
+          notStopped(hears);
           const next =
             inlineFiles.read.length > 0
               ? stillReaching(
@@ -5147,7 +5169,7 @@ export function createAgentAccess(
     createMind(input) {
       const named = typeof input?.title === "string" ? input.title.trim() : "";
       const unmade: Effect = { action: "write", scope: { kind: "mind", mindId: "" } };
-      return call("create_mind", named, [READ_DOCUMENTS, unmade], async (admitted) => {
+      return call("create_mind", named, [READ_DOCUMENTS, unmade], async (admitted, hears) => {
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
@@ -5156,6 +5178,7 @@ export function createAgentAccess(
         placeToWriteIn(admitted, input?.folderId);
         const visuals = await visualsFor([writtenInput]);
         const inlineFiles = await resolveInlineFileCitations([writtenInput]);
+        notStopped(hears);
         // What the User grants may have changed while the pictures and cited files were read.
         const pairing =
           inlineFiles.read.length > 0
@@ -5288,44 +5311,51 @@ export function createAgentAccess(
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
       const known = deps.minds().find((mind) => mind.id === mindId);
       const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];
-      return call("check_mind_yourself", known ? mindName(known) : "", effects, async (pairing) => {
-        const mind = noteToCheck(pairing, input?.mindId);
-        const scopeMindId =
-          grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
-        const found = deps.checkTask(
-          mind.id,
-          checkReach(pairing),
-          input?.again === true,
-          libraryVersionOf(pairing, scopeMindId),
-        );
-        if (!found.ok) throw notJudged(found.reason, mind);
-        workOut.checks(pairing.id, mind.id);
-        const { task, sentences } = found.value;
-        const given = { mindId: mind.id, title: mindName(mind), task, sentences };
-        if (sentences.length > 0) {
+      return call(
+        "check_mind_yourself",
+        known ? mindName(known) : "",
+        effects,
+        async (pairing, hears) => {
+          notStopped(hears);
+          const mind = noteToCheck(pairing, input?.mindId);
+          const scopeMindId =
+            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          const found = deps.checkTask(
+            mind.id,
+            checkReach(pairing),
+            input?.again === true,
+            libraryVersionOf(pairing, scopeMindId),
+          );
+          if (!found.ok) throw notJudged(found.reason, mind);
+          workOut.checks(pairing.id, mind.id);
+          const { task, sentences } = found.value;
+          const given = { mindId: mind.id, title: mindName(mind), task, sentences };
+          if (sentences.length > 0) {
+            return {
+              result: { ...given, how: howToJudge(mind.folderId) },
+              count: sentences.length,
+              documentIds: [],
+            };
+          }
+          if (grant?.kind === "check" && grant.reply) {
+            return {
+              result: { ...given, how: t("agents.check.nothingLeft") },
+              count: 0,
+              documentIds: [],
+              effects,
+            };
+          }
+          // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
+          const { note, read } = await checkedNote(mind.id);
+          notStopped(hears);
           return {
-            result: { ...given, how: howToJudge(mind.folderId) },
-            count: sentences.length,
-            documentIds: [],
-          };
-        }
-        if (grant?.kind === "check" && grant.reply) {
-          return {
-            result: { ...given, how: t("agents.check.nothingLeft") },
+            result: { ...given, how: t("agents.check.nothingLeft"), checked: note },
             count: 0,
-            documentIds: [],
-            effects,
+            documentIds: read,
+            effects: [...effects, READ_DOCUMENTS],
           };
-        }
-        // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
-        const { note, read } = await checkedNote(mind.id);
-        return {
-          result: { ...given, how: t("agents.check.nothingLeft"), checked: note },
-          count: 0,
-          documentIds: read,
-          effects: [...effects, READ_DOCUMENTS],
-        };
-      });
+        },
+      );
     },
 
     reportCheck(input) {
@@ -5335,7 +5365,8 @@ export function createAgentAccess(
         READ_DOCUMENTS,
         { action: "write", scope: { kind: "mind", mindId } },
       ];
-      return call("report_check", known ? mindName(known) : "", effects, (pairing) => {
+      return call("report_check", known ? mindName(known) : "", effects, (pairing, hears) => {
+        notStopped(hears);
         const mind = noteToCheck(pairing, input?.mindId);
         const task = text(input?.task, "task", 200);
         if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {

@@ -241,7 +241,9 @@ export function NoteAskPill({
   // conversation keeps the reply.
   const undone = useAskedState(ask.turnId ?? "", ask.mindId) === "undone";
   useEffect(() => {
-    if (undone && ask.state === "landed") clearNoteAsk(ask.conversationId, ask.mindId);
+    if (undone && (ask.state === "landed" || ask.state === "stopped")) {
+      clearNoteAsk(ask.conversationId, ask.mindId);
+    }
   }, [undone, ask.state, ask.conversationId, ask.mindId]);
   if (working && question) {
     return (

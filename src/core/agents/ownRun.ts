@@ -49,11 +49,16 @@ export interface OwnAiChecksOptions {
   runner: OwnAiRunner | undefined;
   /** The agents the User can ask about this Note now, the one connected or used last first. */
   askable(mindId: string): AgentPairing[];
-  checkGrant(pairingId: string, mindId: string): { launch: AgentLaunch; end(): Promise<void> };
+  checkGrant(
+    pairingId: string,
+    mindId: string,
+    stopped?: () => boolean,
+  ): { launch: AgentLaunch; end(): Promise<void> };
   replyCheckGrant?(
     pairingId: string,
     turnId: string,
     scopeMindId: string,
+    stopped?: () => boolean,
   ): { launch: AgentLaunch; end(): Promise<void> };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
@@ -194,11 +199,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   ): Promise<OwnAiCheckStart> {
     const stop = new AbortController();
     const signal = AbortSignal.any([options.lifetime, stop.signal]);
+    let over = false;
+    const stopped = () => signal.aborted || over;
     running.set(target.targetId, { pairing, stop });
     const grant =
       target.kind === "reply" && options.replyCheckGrant
-        ? options.replyCheckGrant(pairing.id, target.turnId, target.scopeMindId)
-        : options.checkGrant(pairing.id, target.scopeMindId);
+        ? options.replyCheckGrant(pairing.id, target.turnId, target.scopeMindId, stopped)
+        : options.checkGrant(pairing.id, target.scopeMindId, stopped);
     let landed = false;
     let lost: OwnAiCheckProblem | null = null;
     let begun = false;
@@ -259,6 +266,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         return { kind: "failed" as const, reason: "other" as const };
       })
       .then(async (end) => {
+        over = true;
         offActivity();
         offReach();
         await grant.end();

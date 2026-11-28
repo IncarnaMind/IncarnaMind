@@ -29,6 +29,7 @@ import {
 } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { translate } from "../../src/shared/i18n";
 import { checkKeyOf } from "../../src/shared/markKeys";
 import { readMindCheck } from "../../src/shared/mindCheck";
 import {
@@ -496,6 +497,99 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
       outcome: "stopped",
       problem: null,
     });
+  });
+
+  // protects=a check_mind_yourself or report_check call on reply:<turnId> heard after Stop is refused with StoppedCall, writes no checkDoc, and leaves no activity line (#3885, #3889); fails_when=a stopped reply check writes marks or logs an activity row after Stop
+  it("refuses reply-check calls heard after Stop with no checkDoc written and no activity line", async () => {
+    const readyToStop = gate();
+    let lateReportRefusal = "";
+    let lateCheckRefusal = "";
+    const run = runner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      if (targetId.startsWith("reply:")) {
+        const task = structured<{
+          task: string;
+          sentences: { n: number; text: string }[];
+        }>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: targetId },
+          }),
+        );
+        const search = structured<{ passages: { text: string }[] }>(
+          await agent.callTool({
+            name: "search",
+            arguments: { query: "ferry passengers", cited: true },
+          }),
+        );
+        const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+        readyToStop.reached();
+        await new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          request.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        // Call both report_check and check_mind_yourself after Stop while the connection is still closing.
+        lateReportRefusal = refusal(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: targetId,
+              task: task.task,
+              results: [
+                {
+                  n: task.sentences[0]?.n ?? 1,
+                  verdict: "supported",
+                  cites: [s1],
+                },
+              ],
+            },
+          }),
+        );
+        lateCheckRefusal = refusal(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: targetId },
+          }),
+        );
+        return { kind: "finished", reply: "" };
+      }
+      const search = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "search",
+          arguments: { query: "ferry passengers", cited: true },
+        }),
+      );
+      const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+      return { kind: "finished", reply: `${FERRY} ${s1}` };
+    });
+
+    const ctx = await setup(run.adapter);
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "How many passengers?" });
+    const turn = await ctx.waitForEndedTurn(1);
+    const turnId = turn?.turnId ?? "";
+
+    const started = await ctx.core.checkReplyWithOwnAi(turnId);
+    expect(started.kind).toBe("started");
+    await readyToStop.at;
+
+    await ctx.core.stopReplyCheck(turnId);
+    await expect.poll(() => ctx.checks.length, { timeout: 5_000 }).toBe(1);
+    expect(ctx.checks[0]).toMatchObject({
+      turnId,
+      outcome: "stopped",
+      problem: null,
+    });
+    expect(lateReportRefusal).toBe(translate("en", "agents.problem.stopped"));
+    expect(lateCheckRefusal).toBe(translate("en", "agents.problem.stopped"));
+
+    const persisted = (await ctx.core.noteTurnsForMind(ctx.mindId)).find(
+      (each) => each.id === turnId,
+    );
+    expect(persisted?.checkDoc).toBeNull();
+
+    const activity = await ctx.core.listAgentActivity(ctx.claude.pairing.id);
+    expect(activity.filter((each) => each.tool === "report_check")).toEqual([]);
+    expect(activity.filter((each) => each.tool === "check_mind_yourself")).toHaveLength(1);
   });
 
   it("retains old Document versions quoted by a landed reply across restart until the conversation is deleted (#3889)", async () => {

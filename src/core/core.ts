@@ -7735,9 +7735,9 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId) => agents.checkGrant(pairingId, mindId),
-    replyCheckGrant: (pairingId, turnId, scopeMindId) =>
-      agents.replyCheckGrant(pairingId, turnId, scopeMindId),
+    checkGrant: (pairingId, mindId, stopped) => agents.checkGrant(pairingId, mindId, stopped),
+    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped) =>
+      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,

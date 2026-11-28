@@ -49,6 +49,11 @@ export interface CheckRun {
   /** Present when checking a Note-input reply turn rather than a Note (#3889). */
   reply?: { turnId: string; scopeMindId: string };
   tools: readonly AgentToolName[];
+  /**
+   * Whether the User stopped the check, or it is over: a call heard after Stop writes nothing and
+   * adds no activity line (#3885, #3889).
+   */
+  stopped?: () => boolean;
 }
 
 /**
@@ -105,6 +110,11 @@ export interface CallHears {
   asked(made: AskedInFront): void;
   /** The call, as its activity row records it. */
   called(call: RunCall): void;
+  /**
+   * Whether the User stopped the run, or it is over: a call still reading when it was stopped
+   * writes nothing (ADR-0034, #3885).
+   */
+  stopped(): boolean;
   /** The call ended, however it ended. */
   ended(): void;
 }

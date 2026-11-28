@@ -1283,9 +1283,18 @@ export function createAgents(options: AgentsOptions) {
      * held in memory only until `end`, which closes every connection opened with it. An agent asked
      * before to check the Note no longer may (./askedChecks).
      */
-    checkGrant(pairingId: string, mindId: string): { launch: AgentLaunch; end(): Promise<void> } {
+    checkGrant(
+      pairingId: string,
+      mindId: string,
+      stopped?: () => boolean,
+    ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
-      return grantFor(pairingId, { kind: "check", mindId, tools: CHECK_RUN_TOOLS });
+      return grantFor(pairingId, {
+        kind: "check",
+        mindId,
+        tools: CHECK_RUN_TOOLS,
+        ...(stopped && { stopped }),
+      });
     },
 
     /**
@@ -1296,12 +1305,14 @@ export function createAgents(options: AgentsOptions) {
       pairingId: string,
       turnId: string,
       scopeMindId: string,
+      stopped?: () => boolean,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       return grantFor(pairingId, {
         kind: "check",
         mindId: replyTargetId(turnId),
         reply: { turnId, scopeMindId },
         tools: CHECK_RUN_TOOLS,
+        ...(stopped && { stopped }),
       });
     },
 
