@@ -3025,11 +3025,13 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     stallMs = 60_000,
     settleMs = 60_000,
     later = false,
+    laterMs = 0,
     signal = new AbortController().signal,
   }: {
     stallMs?: number;
     settleMs?: number;
     later?: boolean;
+    laterMs?: number;
     signal?: AbortSignal;
   } = {}) => {
     const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
@@ -3042,7 +3044,10 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
         own: {
           ask: async () => "deny",
           ...(later && {
-            meanwhile: (send: (id: string, prompt: string) => void) => send("b1", LATER),
+            meanwhile: (send: (id: string, prompt: string) => void) => {
+              if (laterMs === 0) send("b1", LATER);
+              else setTimeout(() => send("b1", LATER), laterMs);
+            },
           }),
         },
         instructions: INSTRUCTIONS,
@@ -3098,6 +3103,18 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
   it("answers a message sent meanwhile and still reads on to the background command's result", async () => {
     useClaude({ run: replaying(await recorded("asked-meanwhile")) });
     const run = await converse({ later: true });
+    const [first, second, third] = await resultsOf("asked-meanwhile");
+    expect(run.steps).toEqual([
+      { kind: "answered", end: { kind: "finished", reply: first } },
+      { kind: "taken", id: "b1" },
+    ]);
+    expect(run.end).toEqual({ kind: "finished", reply: `${second}\n\n${third}` });
+  });
+
+  // protects=a message the User sends after the first request's result came, while its command still runs in the background, closes that request with its own words before it is taken, and its own reply holds none of them; fails_when=the first request's words land in the second's reply and the first closes with no reply
+  it("answers the request before with the words it read on past once a message sent after them is taken", async () => {
+    useClaude({ run: replaying(await recorded("asked-meanwhile")) });
+    const run = await converse({ later: true, laterMs: 1_500 });
     const [first, second, third] = await resultsOf("asked-meanwhile");
     expect(run.steps).toEqual([
       { kind: "answered", end: { kind: "finished", reply: first } },

@@ -394,6 +394,8 @@ function readOwnTurn(
   // ends with if Claude Code never takes up an ended task's result.
   let replied: string[] = [];
   let last: Record<string, unknown> | null = null;
+  // That last result kept through a turn of Claude Code's own, until a request is answered with it.
+  let kept: Record<string, unknown> | null = null;
   const settled = new AbortController();
   let settling: ReturnType<typeof setTimeout> | undefined;
   // Read on past a result with nothing running in the background, the turn ends with that result
@@ -495,7 +497,17 @@ function readOwnTurn(
         if (!promptTaken) promptTaken = true;
         else {
           const id = untaken.shift();
-          if (id !== undefined) own.taken?.(id);
+          if (id === undefined) return undefined;
+          // A result read on past before this message was sent is the answer to the request before it.
+          if (kept !== null) {
+            own.answered?.(kept);
+            kept = null;
+            replied = [];
+            last = null;
+            clearTimeout(settling);
+            settling = undefined;
+          }
+          own.taken?.(id);
         }
         return undefined;
       }
@@ -555,12 +567,14 @@ function readOwnTurn(
         // it next.
         if (untaken.length > 0) {
           replied = [];
+          kept = null;
           own.answered?.(whole);
           return undefined;
         }
         if (!background.goesOn()) return whole;
         if (words !== "") replied.push(words);
         last = whole;
+        kept = whole;
         clearTimeout(settling);
         settling = undefined;
         settleLater();
