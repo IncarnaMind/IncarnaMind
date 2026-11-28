@@ -574,6 +574,125 @@ class SettingAside {}
 // Metadata recorded beside an accepted edit: not tracked by the editor's Undo, but undone on save failure.
 class RecordingAccept {}
 
+type YDeleteSet = ReturnType<typeof Y.createDeleteSet>;
+type YContainer = { readonly _start: Y.Item | null };
+
+function fullyTracked(insertions: YDeleteSet, item: Y.Item): boolean {
+  const ranges = insertions.clients.get(item.id.client);
+  if (!ranges) return false;
+  const start = item.id.clock;
+  const end = start + item.length;
+  return ranges.some((range) => range.clock <= start && end <= range.clock + range.len);
+}
+
+// Yjs UndoManager follows `struct.redone` when deleting insertions; mirror those chains so a
+// paragraph undone and redone by the User before save failure is still recognized as tracked.
+function expandRedoneInsertions(store: Y.Doc["store"], insertions: YDeleteSet): YDeleteSet {
+  const extra = Y.createDeleteSet();
+  let hasExtra = false;
+  const visited = new Set<string>();
+  const add = (client: number, clock: number, len: number) => {
+    let list = extra.clients.get(client);
+    if (!list) {
+      list = [];
+      extra.clients.set(client, list);
+    }
+    list.push({ clock, len });
+    hasExtra = true;
+  };
+  const follow = (client: number, startClock: number, spanLen: number) => {
+    if (spanLen <= 0) return;
+    const key = `${client}:${startClock}:${spanLen}`;
+    if (visited.has(key)) return;
+    visited.add(key);
+    const structs = store.clients.get(client);
+    if (!structs || structs.length === 0) return;
+    const last = structs[structs.length - 1];
+    if (!last || startClock >= last.id.clock + last.length) return;
+    let index = Y.findIndexSS(structs, startClock);
+    let cursor = startClock;
+    const end = startClock + spanLen;
+    while (cursor < end && index < structs.length) {
+      const struct = structs[index++];
+      if (!struct) break;
+      const structEnd = struct.id.clock + struct.length;
+      if (structEnd <= cursor) continue;
+      if (struct.id.clock >= end) break;
+      const from = Math.max(cursor, struct.id.clock);
+      const offset = from - struct.id.clock;
+      const take = Math.min(struct.length - offset, end - from);
+      if (struct instanceof Y.Item && struct.redone !== null) {
+        const nextClient = struct.redone.client;
+        const nextClock = struct.redone.clock + offset;
+        add(nextClient, nextClock, take);
+        follow(nextClient, nextClock, take);
+      }
+      cursor = from + take;
+    }
+  };
+  insertions.clients.forEach((ranges, client) => {
+    for (const range of ranges) follow(client, range.clock, range.len);
+  });
+  return hasExtra ? Y.mergeDeleteSets([insertions, extra]) : insertions;
+}
+
+// Yjs UndoManager deletes live children when deleting an inserted container; keep any inserted
+// container (and its attributes) that now holds live untracked User content so rollback removes
+// only the agent's own items around it (#3839).
+function preservedRollbackTypes(blocks: Y.XmlFragment, insertions: YDeleteSet): Set<YContainer> {
+  const preserved = new Set<YContainer>();
+  const visit = (type: YContainer, insideTracked: boolean): boolean => {
+    let hasUntracked = false;
+    for (let item = type._start; item !== null; item = item.right) {
+      if (item.deleted) continue;
+      if (fullyTracked(insertions, item)) {
+        if (item.content instanceof Y.ContentType && visit(item.content.type, true)) {
+          preserved.add(item.content.type);
+          hasUntracked = true;
+        }
+      } else if (item.countable) {
+        if (insideTracked) hasUntracked = true;
+        else if (item.content instanceof Y.ContentType) visit(item.content.type, false);
+      }
+    }
+    return hasUntracked;
+  };
+  visit(blocks, false);
+  return preserved;
+}
+
+function dedupePreservedBlockIds(
+  doc: Y.Doc,
+  blocks: Y.XmlFragment,
+  preserved: ReadonlySet<YContainer>,
+  origin: unknown,
+): void {
+  const used = new Set<string>();
+  const duplicates: Y.XmlElement[] = [];
+  const collectUsed = (parent: Y.XmlFragment | Y.XmlElement) => {
+    for (const child of parent.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      if (!preserved.has(child)) {
+        const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+        if (typeof id === "string" && id !== "") used.add(id);
+      }
+      collectUsed(child);
+    }
+  };
+  collectUsed(blocks);
+  for (const type of preserved) {
+    if (!(type instanceof Y.XmlElement)) continue;
+    const id = type.getAttribute(BLOCK_ID_ATTRIBUTE);
+    if (typeof id !== "string" || id === "") continue;
+    if (used.has(id)) duplicates.push(type);
+    else used.add(id);
+  }
+  if (duplicates.length === 0) return;
+  doc.transact(() => {
+    for (const element of duplicates) element.setAttribute(BLOCK_ID_ATTRIBUTE, crypto.randomUUID());
+  }, origin);
+}
+
 /** Handle for reverting an immediately applied edit if persisting it to the core fails. */
 export interface AppliedRollback {
   undo(): void;
@@ -928,6 +1047,7 @@ export function applyArrived(
   if (!edit) return null;
   let planned: ReturnType<typeof planChanges>;
   let rollbackTracker: Y.UndoManager | null = null;
+  let preservedOnRollback: ReadonlySet<YContainer> = new Set();
   let handedOff = false;
   try {
     if (application) {
@@ -974,6 +1094,17 @@ export function applyArrived(
           {
             captureTimeout: Number.MAX_SAFE_INTEGER,
             trackedOrigins: new Set([tracked, recorded]),
+            deleteFilter: (item) =>
+              !(
+                item.content instanceof Y.ContentType && preservedOnRollback.has(item.content.type)
+              ) &&
+              !(
+                item.parent instanceof Y.AbstractType &&
+                preservedOnRollback.has(item.parent) &&
+                (item.parentSub !== null ||
+                  (item.content instanceof Y.ContentFormat &&
+                    (item.content.value as unknown) === null))
+              ),
           },
         );
       }
@@ -1053,9 +1184,19 @@ export function applyArrived(
           }
           try {
             if (!edit.doc.isDestroyed) {
+              const blocks = edit.doc.getXmlFragment(MIND_CONTENT_FIELD);
+              const insertions = expandRedoneInsertions(
+                edit.doc.store,
+                Y.mergeDeleteSets(tracker.undoStack.map((step) => step.insertions)),
+              );
+              preservedOnRollback = preservedRollbackTypes(blocks, insertions);
               while (tracker.undoStack.length > 0) tracker.undo();
+              if (preservedOnRollback.size > 0) {
+                dedupePreservedBlockIds(edit.doc, blocks, preservedOnRollback, new SettingAside());
+              }
             }
           } finally {
+            preservedOnRollback = new Set();
             finish();
           }
         },

@@ -21,6 +21,7 @@ import * as Y from "yjs";
 import {
   type AgentNoteChange,
   BLOCK_ID_ATTRIBUTE,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
   NOTE_TAB_NODE,
@@ -306,6 +307,35 @@ function stageInlineProposal(
   doc.transact(() => {
     text.format(at, oldWord.length, { [PROPOSAL_DELETE_MARK]: ref });
     text.insert(at + oldWord.length, newWord, { [PROPOSAL_INSERT_MARK]: ref });
+    recordProposalRequest(doc, request, made);
+  }, FROM_CORE);
+  return Y.encodeStateVector(doc);
+}
+
+function stageInsertedParagraphs(
+  doc: Y.Doc,
+  paragraphs: readonly { blockId: string; proposalId: string; text: string }[],
+  request: string,
+): Uint8Array {
+  const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  const made: ProposalRequest = {
+    source: "outside-agent",
+    agent: "Claude Code",
+    pairingId: "pair-1",
+    createdAt: "2026-11-28T09:00:00.000Z",
+    staging: true,
+  };
+  doc.transact(() => {
+    const added = paragraphs.map(({ blockId, proposalId, text }) => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, blockId);
+      const xmlText = new Y.XmlText();
+      xmlText.insert(0, text, { [GENERATED_MARK]: {} });
+      paragraph.insert(0, [xmlText]);
+      setProposal(paragraph, blockProposal({ id: proposalId, request }, "insert", ""));
+      return paragraph;
+    });
+    blocks.insert(blocks.length, added);
     recordProposalRequest(doc, request, made);
   }, FROM_CORE);
   return Y.encodeStateVector(doc);
@@ -2032,6 +2062,551 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
 
       for (const ch of afterWord) editor.commands.insertContent(ch);
       expect(editor.getText()).toBe(`${para.replace(oldWord, newWord)}${afterWord}`);
+    },
+  );
+
+  // protects=when a save fails after the User typed into an agent-inserted paragraph, rollback keeps that Block and every User-typed character, removes only the agent's words and any untouched inserted Blocks, and survives core rejection and a following save in en and zh-CN (#3839); fails_when=tracker.undo deletes the inserted paragraph and wipes the User's typed words
+  it.each([
+    [
+      "en",
+      "at end",
+      "Tides rise twice a day.",
+      " Here.",
+      "Agent draft paragraph.",
+      "Untouched agent paragraph.",
+      "User typed note.",
+      " Still here.",
+    ],
+    [
+      "en",
+      "in middle",
+      "Tides rise twice a day.",
+      " Here.",
+      "Agent draft paragraph.",
+      "Untouched agent paragraph.",
+      "User middle note",
+      " Still here.",
+    ],
+    [
+      "zh-CN",
+      "at end",
+      "潮水每天涨落两次。",
+      "在这里。",
+      "代理新增的段落内容。",
+      "未被触碰的代理段落。",
+      "用户刚输入的文字。",
+      "仍然保留。",
+    ],
+    [
+      "zh-CN",
+      "in middle",
+      "潮水每天涨落两次。",
+      "在这里。",
+      "代理新增的段落内容。",
+      "未被触碰的代理段落。",
+      "用户中间输入",
+      "仍然保留。",
+    ],
+  ] as const)(
+    "keeps User text typed into an agent-inserted paragraph while save is pending and removes only agent words on failure (%s, %s)",
+    async (language, place, original, priorTyped, agentPara, untouchedAgentPara, userTyped, followUp) => {
+      currentLanguage = language;
+      const stop = installOpenNoteAgentAccept();
+      cleanups.push(stop);
+
+      const mindId = `mind-fail-typed-insert-${language}-${place.replace(" ", "-")}`;
+      const request = `req-typed-insert-${language}-${place.replace(" ", "-")}`;
+      const coreDoc = new Y.Doc();
+      cleanups.push(() => coreDoc.destroy());
+      const schema = new Editor({ element: null, extensions: noteExtensions() });
+      prosemirrorToYXmlFragment(
+        schema.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            { type: "paragraph", attrs: { id: "b1" }, content: [{ type: "text", text: original }] },
+          ],
+        }),
+        coreDoc.getXmlFragment(MIND_CONTENT_FIELD),
+      );
+      schema.destroy();
+      coreDoc.transact(() => {
+        writeMindCheck(coreDoc.getMap(MIND_SETTINGS_FIELD), {
+          at: "2026-11-28T09:00:00.000Z",
+          sentences: 1,
+          stop: null,
+          skipped: [],
+          unexamined: [],
+        });
+      });
+
+      let holdSaves = false;
+      let rejectSaves = false;
+      const saveError = new Error("Disk full");
+      const deferred: { reject(error: unknown): void }[] = [];
+      applyMindUpdate.mockImplementation(async (_id: string, update: Uint8Array) => {
+        if (holdSaves) {
+          await new Promise<void>((_resolve, reject) => {
+            deferred.push({ reject });
+          });
+          return;
+        }
+        if (rejectSaves) throw saveError;
+        const { from } = Y.parseUpdateMeta(update);
+        const have = Y.decodeStateVector(Y.encodeStateVector(coreDoc));
+        const missed = [...from].some(([client, clock]) => clock > (have.get(client) ?? 0));
+        const hadPending =
+          coreDoc.store.pendingStructs !== null || coreDoc.store.pendingDs !== null;
+        Y.applyUpdate(coreDoc, update);
+        const nowPending =
+          coreDoc.store.pendingStructs !== null || coreDoc.store.pendingDs !== null;
+        if (missed || (!hadPending && nowPending)) {
+          throw new TranslatableError({ key: "error.mind.missedChange" });
+        }
+      });
+      cleanups.push(() => {
+        applyMindUpdate.mockImplementation(async () => undefined);
+      });
+
+      bridge.openMind.mockResolvedValueOnce({
+        state: Y.encodeStateAsUpdate(coreDoc),
+        access: "edit" as const,
+      });
+      const reported: unknown[] = [];
+      const doc = await new Promise<Y.Doc>((resolve, reject) => {
+        const stopCopy = openMindCopy(
+          mindId,
+          (copy) => (copy.doc ? resolve(copy.doc) : reject(new Error("Missing doc"))),
+          (error) => reported.push(error),
+        );
+        cleanups.push(stopCopy);
+      });
+      const { editor } = mountEditor(mindId, [], doc);
+
+      // Prior User Undo step that must remain intact after rollback.
+      editor.commands.insertContentAt(editor.state.doc.content.size - 1, priorTyped);
+      expect(await flushMindUpdates(mindId)).toBe(true);
+      const beforeAccept = `${original}${priorTyped}`;
+      expect(editor.getText()).toBe(beforeAccept);
+      expect(undoStackOf(editor)?.undoStack).toHaveLength(1);
+
+      const prep = await prepareOpenNoteWrite(mindId);
+      if (!prep.open || prep.busy) throw new Error("Expected ready token.");
+
+      // Core stages two inserted paragraphs and broadcasts mind.update to the open editor.
+      const beforeStage = Y.encodeStateVector(coreDoc);
+      const sv = stageInsertedParagraphs(
+        coreDoc,
+        [
+          { blockId: "b2", proposalId: "prop-ins-1", text: agentPara },
+          { blockId: "b3", proposalId: "prop-ins-2", text: untouchedAgentPara },
+        ],
+        request,
+      );
+      emitCore("mind.update", { mindId, update: Y.encodeStateAsUpdate(coreDoc, beforeStage) });
+
+      // Hold saves in flight so the User can type into b2 before storage fails.
+      holdSaves = true;
+      const pending = acceptOpenNoteWrite({
+        mindId,
+        request,
+        token: prep.token,
+        stateVector: sv,
+        changed: 0,
+        added: 2,
+        tables: 0,
+      });
+      await vi.waitFor(() => expect(appliedLineIn(editor.state)?.kind).toBe("applied"));
+
+      // Blocks stay editable while saving — never locked.
+      expect(editor.isEditable).toBe(true);
+      expect(editor.state.doc.childCount).toBe(3);
+      expect(editor.state.doc.child(1).textContent).toBe(agentPara);
+      expect(editor.state.doc.child(2).textContent).toBe(untouchedAgentPara);
+
+      // User types into the first agent-inserted paragraph (b2) and leaves b3 untouched.
+      const b2Start = editor.state.doc.child(0).nodeSize + 1;
+      const insertAt =
+        place === "at end"
+          ? b2Start + agentPara.length
+          : b2Start + Math.floor(agentPara.length / 2);
+      editor.commands.insertContentAt(insertAt, userTyped);
+      expect(editor.state.doc.child(1).textContent).toContain(userTyped);
+
+      // Pending save fails -> rollback runs.
+      holdSaves = false;
+      rejectSaves = true;
+      for (const item of deferred) item.reject(saveError);
+
+      expect(await pending).toBe("failed");
+      expect(reported.length).toBeGreaterThan(0);
+      expect(appliedLineIn(editor.state)).toBeNull();
+
+      // Untouched b3 is gone; b2 stays with ONLY the User's typed text and none of the agent's words.
+      expect(editor.state.doc.childCount).toBe(2);
+      expect(editor.state.doc.child(0).attrs[BLOCK_ID_ATTRIBUTE]).toBe("b1");
+      expect(editor.state.doc.child(0).textContent).toBe(beforeAccept);
+      expect(editor.state.doc.child(1).attrs[BLOCK_ID_ATTRIBUTE]).toBe("b2");
+      expect(editor.state.doc.child(1).textContent).toBe(userTyped);
+      expect(editor.getText()).not.toContain(agentPara);
+      expect(editor.getText()).not.toContain(untouchedAgentPara);
+      let hasGeneratedOnUser = false;
+      editor.state.doc.child(1).descendants((node) => {
+        if (node.isText && node.marks.some((mark) => mark.type.name === GENERATED_MARK)) {
+          hasGeneratedOnUser = true;
+        }
+      });
+      expect(hasGeneratedOnUser).toBe(false);
+      expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
+      expect(textOriginOf(doc, "b2")).toBeNull();
+      expect(readMindCheck(doc.getMap(MIND_SETTINGS_FIELD))?.uncheckedBlocks).toBeUndefined();
+      expect(decisionsOn(doc, request).accepted).toBe(0);
+      expect(undoStackOf(editor)?.undoStack).toHaveLength(2);
+      expect(undoStackOf(editor)?.redoStack).toHaveLength(0);
+
+      // Core rejects its staged Proposal and broadcasts the cleanup -> b2 and User text survive.
+      const beforeReject = Y.encodeStateVector(coreDoc);
+      coreDoc.transact(() => {
+        resolveProposals(
+          coreDoc.getXmlFragment(MIND_CONTENT_FIELD),
+          (ref) => ref.request === request,
+          "reject",
+        );
+      });
+      emitCore("mind.update", { mindId, update: Y.encodeStateAsUpdate(coreDoc, beforeReject) });
+      expect(editor.state.doc.childCount).toBe(2);
+      expect(editor.state.doc.child(1).textContent).toBe(userTyped);
+
+      // Storage recovers and User keeps typing in b2 -> core receives ONLY User text, zero agent words.
+      rejectSaves = false;
+      const b2EndAfter = editor.state.doc.content.size - 1;
+      editor.commands.insertContentAt(b2EndAfter, followUp);
+      expect(await flushMindUpdates(mindId)).toBe(true);
+
+      const coreBlocks = coreDoc.getXmlFragment(MIND_CONTENT_FIELD);
+      expect(coreBlocks.length).toBe(2);
+      const coreP1 = coreBlocks.get(0);
+      const coreP2 = coreBlocks.get(1);
+      if (!(coreP1 instanceof Y.XmlElement) || !(coreP2 instanceof Y.XmlElement)) {
+        throw new Error("Missing core paragraphs.");
+      }
+      expect(coreP1.toString()).toBe(`<paragraph id="b1">${beforeAccept}</paragraph>`);
+      expect(coreP2.getAttribute(BLOCK_ID_ATTRIBUTE)).toBe("b2");
+      expect(coreP2.toString()).toBe(`<paragraph id="b2">${userTyped}${followUp}</paragraph>`);
+      expect(coreP2.toString()).not.toContain(agentPara);
+      expect(coreP2.toString()).not.toContain(untouchedAgentPara);
+      expect(pendingProposals(coreBlocks)).toEqual([]);
+      expect(textOriginOf(coreDoc, "b2")).toBeNull();
+      expect(readMindCheck(coreDoc.getMap(MIND_SETTINGS_FIELD))?.uncheckedBlocks).toBeUndefined();
+      expect(decisionsOn(coreDoc, request).accepted).toBe(0);
+    },
+  );
+
+  // protects=when the User does not type into an agent-inserted paragraph before save fails, rollback still removes the inserted paragraph cleanly in en and zh-CN (#3839); fails_when=an untouched agent-inserted paragraph lingers after failed save rollback
+  it.each([
+    ["en", "Tides rise twice a day.", "Agent draft paragraph."],
+    ["zh-CN", "潮水每天涨落两次。", "代理新增的段落内容。"],
+  ] as const)(
+    "removes an untouched agent-inserted paragraph cleanly when save fails (%s)",
+    async (language, original, agentPara) => {
+      currentLanguage = language;
+      const stop = installOpenNoteAgentAccept();
+      cleanups.push(stop);
+
+      const mindId = `mind-fail-untouched-insert-${language}`;
+      const request = `req-untouched-insert-${language}`;
+      const coreDoc = new Y.Doc();
+      cleanups.push(() => coreDoc.destroy());
+      const schema = new Editor({ element: null, extensions: noteExtensions() });
+      prosemirrorToYXmlFragment(
+        schema.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            { type: "paragraph", attrs: { id: "b1" }, content: [{ type: "text", text: original }] },
+          ],
+        }),
+        coreDoc.getXmlFragment(MIND_CONTENT_FIELD),
+      );
+      schema.destroy();
+
+      let rejectSaves = false;
+      applyMindUpdate.mockImplementation(async (_id: string, update: Uint8Array) => {
+        if (rejectSaves) throw new Error("Disk full");
+        Y.applyUpdate(coreDoc, update);
+      });
+      cleanups.push(() => {
+        applyMindUpdate.mockImplementation(async () => undefined);
+      });
+
+      bridge.openMind.mockResolvedValueOnce({
+        state: Y.encodeStateAsUpdate(coreDoc),
+        access: "edit" as const,
+      });
+      const doc = await new Promise<Y.Doc>((resolve, reject) => {
+        const stopCopy = openMindCopy(
+          mindId,
+          (copy) => (copy.doc ? resolve(copy.doc) : reject(new Error("Missing doc"))),
+          () => undefined,
+        );
+        cleanups.push(stopCopy);
+      });
+      const { editor } = mountEditor(mindId, [], doc);
+
+      const prep = await prepareOpenNoteWrite(mindId);
+      if (!prep.open || prep.busy) throw new Error("Expected ready token.");
+
+      const beforeStage = Y.encodeStateVector(coreDoc);
+      const sv = stageInsertedParagraphs(
+        coreDoc,
+        [{ blockId: "b2", proposalId: "prop-untouched", text: agentPara }],
+        request,
+      );
+      emitCore("mind.update", { mindId, update: Y.encodeStateAsUpdate(coreDoc, beforeStage) });
+
+      rejectSaves = true;
+      const outcome = await acceptOpenNoteWrite({
+        mindId,
+        request,
+        token: prep.token,
+        stateVector: sv,
+        changed: 0,
+        added: 1,
+        tables: 0,
+      });
+
+      expect(outcome).toBe("failed");
+      expect(appliedLineIn(editor.state)).toBeNull();
+      expect(editor.state.doc.childCount).toBe(1);
+      expect(editor.getText()).toBe(original);
+      expect(editor.getText()).not.toContain(agentPara);
+      expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
+      expect(textOriginOf(doc, "b2")).toBeNull();
+      expect(decisionsOn(doc, request).accepted).toBe(0);
+    },
+  );
+
+  // protects=typing in both the middle and the end of an agent-inserted paragraph before save failure leaves zero generated marks on User text after rollback in en and zh-CN (#3839); fails_when=deleting the tracked closing format marker lets an untracked mid-paragraph generated format leak onto trailing User text
+  it.each([
+    [
+      "en",
+      "Tides rise twice a day.",
+      "Agent draft paragraph.",
+      "User middle ",
+      " User tail.",
+      " After rollback.",
+    ],
+    ["zh-CN", "潮水每天涨落两次。", "代理新增的段落内容。", "用户中间", "用户末尾。", "回滚之后。"],
+  ] as const)(
+    "keeps User text free of generated marks when typing in both the middle and end before save fails (%s)",
+    async (language, original, agentPara, middleTyped, endTyped, afterRollback) => {
+      currentLanguage = language;
+      const stop = installOpenNoteAgentAccept();
+      cleanups.push(stop);
+
+      const mindId = `mind-fail-mid-end-mark-${language}`;
+      const request = `req-mid-end-mark-${language}`;
+      const coreDoc = new Y.Doc();
+      cleanups.push(() => coreDoc.destroy());
+      const schema = new Editor({ element: null, extensions: noteExtensions() });
+      prosemirrorToYXmlFragment(
+        schema.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            { type: "paragraph", attrs: { id: "b1" }, content: [{ type: "text", text: original }] },
+          ],
+        }),
+        coreDoc.getXmlFragment(MIND_CONTENT_FIELD),
+      );
+      schema.destroy();
+
+      let holdSaves = false;
+      let rejectSaves = false;
+      const saveError = new Error("Disk full");
+      const deferred: { reject(error: unknown): void }[] = [];
+      applyMindUpdate.mockImplementation(async () => {
+        if (holdSaves) {
+          await new Promise<void>((_resolve, reject) => {
+            deferred.push({ reject });
+          });
+          return;
+        }
+        if (rejectSaves) throw saveError;
+      });
+      cleanups.push(() => {
+        applyMindUpdate.mockImplementation(async () => undefined);
+      });
+
+      bridge.openMind.mockResolvedValueOnce({
+        state: Y.encodeStateAsUpdate(coreDoc),
+        access: "edit" as const,
+      });
+      const doc = await new Promise<Y.Doc>((resolve, reject) => {
+        const stopCopy = openMindCopy(
+          mindId,
+          (copy) => (copy.doc ? resolve(copy.doc) : reject(new Error("Missing doc"))),
+          () => undefined,
+        );
+        cleanups.push(stopCopy);
+      });
+      const { editor } = mountEditor(mindId, [], doc);
+
+      const prep = await prepareOpenNoteWrite(mindId);
+      if (!prep.open || prep.busy) throw new Error("Expected ready token.");
+
+      const beforeStage = Y.encodeStateVector(coreDoc);
+      const sv = stageInsertedParagraphs(
+        coreDoc,
+        [{ blockId: "b2", proposalId: "prop-mid-end", text: agentPara }],
+        request,
+      );
+      emitCore("mind.update", { mindId, update: Y.encodeStateAsUpdate(coreDoc, beforeStage) });
+
+      holdSaves = true;
+      const pending = acceptOpenNoteWrite({
+        mindId,
+        request,
+        token: prep.token,
+        stateVector: sv,
+        changed: 0,
+        added: 1,
+        tables: 0,
+      });
+      await vi.waitFor(() => expect(appliedLineIn(editor.state)?.kind).toBe("applied"));
+
+      // Type in the middle first (creating an untracked generated restore marker), then at the end.
+      const b2Start = editor.state.doc.child(0).nodeSize + 1;
+      editor.commands.insertContentAt(b2Start + Math.floor(agentPara.length / 2), middleTyped);
+      const b2End = editor.state.doc.content.size - 1;
+      editor.commands.insertContentAt(b2End, endTyped);
+
+      holdSaves = false;
+      rejectSaves = true;
+      for (const item of deferred) item.reject(saveError);
+      expect(await pending).toBe("failed");
+
+      expect(editor.state.doc.childCount).toBe(2);
+      expect(editor.state.doc.child(1).textContent).toBe(`${middleTyped}${endTyped}`);
+      let hasGenerated = false;
+      editor.state.doc.child(1).descendants((node) => {
+        if (node.isText && node.marks.some((mark) => mark.type.name === GENERATED_MARK)) {
+          hasGenerated = true;
+        }
+      });
+      expect(hasGenerated).toBe(false);
+
+      // Typing more at paragraph end after rollback also carries no generated mark.
+      editor.commands.insertContentAt(editor.state.doc.content.size - 1, afterRollback);
+      expect(editor.state.doc.child(1).textContent).toBe(
+        `${middleTyped}${endTyped}${afterRollback}`,
+      );
+      editor.state.doc.child(1).descendants((node) => {
+        if (node.isText && node.marks.some((mark) => mark.type.name === GENERATED_MARK)) {
+          hasGenerated = true;
+        }
+      });
+      expect(hasGenerated).toBe(false);
+    },
+  );
+
+  // protects=User text typed into an agent-inserted paragraph after Undo and Redo before save failure survives rollback while the agent's redone words are removed in en and zh-CN (#3839); fails_when=rollback only checks pre-redo insertion clocks and deletes the redone paragraph with User text inside it
+  it.each([
+    ["en", "Tides rise twice a day.", "Agent draft paragraph.", "Typed after redo."],
+    ["zh-CN", "潮水每天涨落两次。", "代理新增的段落内容。", "重做后输入的文字。"],
+  ] as const)(
+    "preserves User text typed after Undo and Redo of an agent-inserted paragraph before save fails (%s)",
+    async (language, original, agentPara, userTyped) => {
+      currentLanguage = language;
+      const stop = installOpenNoteAgentAccept();
+      cleanups.push(stop);
+
+      const mindId = `mind-fail-undo-redo-type-${language}`;
+      const request = `req-undo-redo-type-${language}`;
+      const coreDoc = new Y.Doc();
+      cleanups.push(() => coreDoc.destroy());
+      const schema = new Editor({ element: null, extensions: noteExtensions() });
+      prosemirrorToYXmlFragment(
+        schema.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            { type: "paragraph", attrs: { id: "b1" }, content: [{ type: "text", text: original }] },
+          ],
+        }),
+        coreDoc.getXmlFragment(MIND_CONTENT_FIELD),
+      );
+      schema.destroy();
+
+      let holdSaves = false;
+      let rejectSaves = false;
+      const saveError = new Error("Disk full");
+      const deferred: { reject(error: unknown): void }[] = [];
+      applyMindUpdate.mockImplementation(async () => {
+        if (holdSaves) {
+          await new Promise<void>((_resolve, reject) => {
+            deferred.push({ reject });
+          });
+          return;
+        }
+        if (rejectSaves) throw saveError;
+      });
+      cleanups.push(() => {
+        applyMindUpdate.mockImplementation(async () => undefined);
+      });
+
+      bridge.openMind.mockResolvedValueOnce({
+        state: Y.encodeStateAsUpdate(coreDoc),
+        access: "edit" as const,
+      });
+      const doc = await new Promise<Y.Doc>((resolve, reject) => {
+        const stopCopy = openMindCopy(
+          mindId,
+          (copy) => (copy.doc ? resolve(copy.doc) : reject(new Error("Missing doc"))),
+          () => undefined,
+        );
+        cleanups.push(stopCopy);
+      });
+      const { editor } = mountEditor(mindId, [], doc);
+
+      const prep = await prepareOpenNoteWrite(mindId);
+      if (!prep.open || prep.busy) throw new Error("Expected ready token.");
+
+      const beforeStage = Y.encodeStateVector(coreDoc);
+      const sv = stageInsertedParagraphs(
+        coreDoc,
+        [{ blockId: "b2", proposalId: "prop-redo", text: agentPara }],
+        request,
+      );
+      emitCore("mind.update", { mindId, update: Y.encodeStateAsUpdate(coreDoc, beforeStage) });
+
+      holdSaves = true;
+      const pending = acceptOpenNoteWrite({
+        mindId,
+        request,
+        token: prep.token,
+        stateVector: sv,
+        changed: 0,
+        added: 1,
+        tables: 0,
+      });
+      await vi.waitFor(() => expect(appliedLineIn(editor.state)?.kind).toBe("applied"));
+
+      // User undoes the agent insert, redoes it (minting redone Yjs items), then types into it.
+      expect(editor.commands.undo()).toBe(true);
+      expect(editor.state.doc.childCount).toBe(1);
+      expect(editor.commands.redo()).toBe(true);
+      expect(editor.state.doc.childCount).toBe(2);
+      expect(editor.state.doc.child(1).textContent).toBe(agentPara);
+      editor.commands.insertContentAt(editor.state.doc.content.size - 1, userTyped);
+      expect(editor.state.doc.child(1).textContent).toContain(userTyped);
+
+      holdSaves = false;
+      rejectSaves = true;
+      for (const item of deferred) item.reject(saveError);
+      expect(await pending).toBe("failed");
+
+      expect(editor.state.doc.childCount).toBe(2);
+      expect(editor.state.doc.child(0).textContent).toBe(original);
+      expect(editor.state.doc.child(1).attrs[BLOCK_ID_ATTRIBUTE]).toBe("b2");
+      expect(editor.state.doc.child(1).textContent).toBe(userTyped);
+      expect(editor.getText()).not.toContain(agentPara);
     },
   );
 });
