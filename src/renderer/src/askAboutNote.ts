@@ -15,6 +15,7 @@ import { mindTextLanguageOf } from "./citationFormatting";
 import { checksHandedFile } from "./handedFiles";
 import {
   askInNote,
+  heldAsked,
   type NoteAsked,
   noteAskShownNow,
   setColumnOpen,
@@ -41,21 +42,40 @@ export function fixRequestWords(sentences: readonly AskedSentence[], language: L
   });
 }
 
-/** By Note, the sentences its last fix asked in its conversation is about, and that request. */
-const useFixing = create<{
-  byMind: Readonly<Record<string, { checkIds: readonly string[]; asked: NoteAsked }>>;
-}>(() => ({ byMind: {} }));
+/** A fix sent into a Note's conversation: the sentences it is about, and the request. */
+interface Fixing {
+  checkIds: readonly string[];
+  asked: NoteAsked;
+}
+
+/** By Note, the fixes sent into its conversation that may still run. */
+const useFixing = create<{ byMind: Readonly<Record<string, readonly Fixing[]>> }>(() => ({
+  byMind: {},
+}));
+
+type Asks = ReturnType<typeof useNoteAsks.getState>;
+
+/** The agent running `fixing` in the Note's conversation, or holding it until its reply ends. */
+function fixingAgent(state: Asks, fixing: Fixing): string | null {
+  const asks = [...Object.values(state.byConversation), ...Object.values(state.pendingByPairing)];
+  const ask = asks.find(
+    (each) =>
+      each.state === "working" &&
+      (each.asked === fixing.asked || heldAsked(each).includes(fixing.asked)),
+  );
+  return ask?.agent ?? null;
+}
 
 /** The agent fixing this sentence in the Note's conversation now, or null. */
 export function useFixingSentence(mindId: string, checkId: string): string | null {
-  const fixing = useFixing((state) => state.byMind[mindId]);
+  const fixes = useFixing((state) => state.byMind[mindId]);
   return useNoteAsks((state) => {
-    if (!fixing?.checkIds.includes(checkId)) return null;
-    const ask = [
-      ...Object.values(state.byConversation),
-      ...Object.values(state.pendingByPairing),
-    ].find((each) => each.asked === fixing.asked && each.state === "working");
-    return ask?.agent ?? null;
+    for (const fixing of fixes ?? []) {
+      if (!fixing.checkIds.includes(checkId)) continue;
+      const agent = fixingAgent(state, fixing);
+      if (agent) return agent;
+    }
+    return null;
   });
 }
 
@@ -97,6 +117,16 @@ export function askToFix(
     selection: null,
   };
   const checkIds = sentences.flatMap((each) => (each.checkId ? [each.checkId] : []));
-  useFixing.setState((was) => ({ byMind: { ...was.byMind, [mindId]: { checkIds, asked } } }));
+  // Each fix keeps its sentences' marks until its own request ends; those that ended go.
+  const asks = useNoteAsks.getState();
+  useFixing.setState((was) => ({
+    byMind: {
+      ...was.byMind,
+      [mindId]: [
+        ...(was.byMind[mindId] ?? []).filter((each) => fixingAgent(asks, each) !== null),
+        { checkIds, asked },
+      ],
+    },
+  }));
   return sendInNote(mindId, asked, () => askAgent(agent, mindId, ask));
 }

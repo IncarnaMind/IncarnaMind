@@ -78,9 +78,9 @@ const CASES = {
     fixing: "Claude Code is fixing this sentence…",
     askAll: "Ask Claude Code to fix 2",
     request: (fuel: string, quote: string) =>
-      `This sentence in my note is contradicted by my Documents. Fix it from my Documents, and change nothing else:\n\n“${fuel}”\n\nMy Documents say: “${quote}”`,
+      `This sentence in my note is contradicted by my Documents. Correct it from my Documents, taking out whatever they don’t say, and change nothing else:\n\n“${fuel}”\n\nMy Documents say: “${quote}”`,
     requestAll: (fuel: string, quote: string, booking: string) =>
-      `These 2 sentences in my note need a look. Fix each from my Documents, and change nothing else:\n\n1. This sentence is contradicted by my Documents: “${fuel}”\n\nMy Documents say: “${quote}”\n2. This sentence isn’t found in my Documents: “${booking}”`,
+      `These 2 sentences in my note need a look. Correct each from my Documents, taking out whatever they don’t say, and change nothing else:\n\n1. This sentence is contradicted by my Documents: “${fuel}”\n\nMy Documents say: “${quote}”\n2. This sentence isn’t found in my Documents: “${booking}”`,
     undo: "Undo",
     reply: "Fixed it from your Documents.",
   },
@@ -98,9 +98,9 @@ const CASES = {
     fixing: "Claude Code 正在修改这句话…",
     askAll: "交给 Claude Code 修改这 2 句",
     request: (fuel: string, quote: string) =>
-      `我笔记里的这句话与我的文档矛盾。请根据我的文档改正它，其他内容不要改动：\n\n“${fuel}”\n\n我的文档写的是：“${quote}”`,
+      `我笔记里的这句话与我的文档矛盾。请根据我的文档改正它，删去文档里没有的内容，其他内容不要改动：\n\n“${fuel}”\n\n我的文档写的是：“${quote}”`,
     requestAll: (fuel: string, quote: string, booking: string) =>
-      `我笔记里有 2 句需要留意。请根据我的文档逐句改正，其他内容不要改动：\n\n1. 这句话与我的文档矛盾：“${fuel}”\n\n我的文档写的是：“${quote}”\n2. 这句话在我的文档中找不到：“${booking}”`,
+      `我笔记里有 2 句需要留意。请根据我的文档逐句改正，删去文档里没有的内容，其他内容不要改动：\n\n1. 这句话与我的文档矛盾：“${fuel}”\n\n我的文档写的是：“${quote}”\n2. 这句话在我的文档中找不到：“${booking}”`,
     undo: "撤销",
     reply: "已改正。",
   },

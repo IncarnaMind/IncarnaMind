@@ -26,46 +26,59 @@ export function ComposerAskAgent({
 }) {
   const t = useT();
   const inNote = useNoteAskShown(mindId ?? "");
-  const done = () => useAnswers.getState().dismiss(composerKey(mindId));
-  const ask = async (agent: AgentPairing, openChat = false) => {
-    const draft = useComposer.getState().draft(draftKey);
-    const text = draft.text.trim();
-    const what = text
-      ? ({ kind: "question", text } as const)
-      : mindId
-        ? ({ kind: "note" } as const)
-        : null;
-    if (!what) return;
-    const byLink = () => askAgent(agent, mindId, what, scope, { openChat });
-    // A Search scope the User set in the box goes only by the link, which carries it: the Note's
-    // conversation searches the Note's own.
-    const note =
-      mindId !== null && !openChat && draft.scope === null && noteAskShownNow(mindId)
-        ? mindId
-        : null;
-    // With nothing typed, the Note's own input is where the User asks about it.
-    if (note !== null && what.kind === "note") {
-      focusNoteAsk(note);
-      done();
-      return;
-    }
-    const went =
-      note !== null
-        ? await sendInNote(note, { words: text, quote: "", selection: null }, byLink)
-        : await byLink();
-    if (!went) return;
-    if (text) useComposer.getState().update(draftKey, { text: "" });
-    done();
-  };
+  const ask = (agent: AgentPairing, openChat = false) =>
+    void askFromComposer(agent, { draftKey, mindId, scope, openChat });
   return (
     <AskAgentLine
       agents={agents}
       label={(agent) => t("agents.ask.action", { agent })}
-      onAsk={(agent) => void ask(agent)}
-      {...(!inNote && { onContinue: (agent: AgentPairing) => void ask(agent, true) })}
+      onAsk={(agent) => ask(agent)}
+      {...(!inNote && { onContinue: (agent: AgentPairing) => ask(agent, true) })}
       testId="composer-ask-agent"
       className="composer-problem"
       focusAsk
     />
   );
+}
+
+/**
+ * Asks `agent` what the chat box holds, or about its Note when it holds nothing: in the Note's
+ * conversation where the Note has its input, else by the link. The words stay until it went.
+ */
+export async function askFromComposer(
+  agent: AgentPairing,
+  {
+    draftKey,
+    mindId,
+    scope,
+    openChat,
+  }: { draftKey: string; mindId: string | null; scope: SearchScope; openChat: boolean },
+): Promise<void> {
+  const done = () => useAnswers.getState().dismiss(composerKey(mindId));
+  const draft = useComposer.getState().draft(draftKey);
+  const text = draft.text.trim();
+  const what = text
+    ? ({ kind: "question", text } as const)
+    : mindId
+      ? ({ kind: "note" } as const)
+      : null;
+  if (!what) return;
+  const byLink = () => askAgent(agent, mindId, what, scope, { openChat });
+  // A Search scope the User set in the box goes only by the link, which carries it: the Note's
+  // conversation searches the Note's own.
+  const note =
+    mindId !== null && !openChat && draft.scope === null && noteAskShownNow(mindId) ? mindId : null;
+  // With nothing typed, the Note's own input is where the User asks about it.
+  if (note !== null && what.kind === "note") {
+    focusNoteAsk(note);
+    done();
+    return;
+  }
+  const went =
+    note !== null
+      ? await sendInNote(note, { words: text, quote: "", selection: null }, byLink)
+      : await byLink();
+  if (!went) return;
+  if (text) useComposer.getState().update(draftKey, { text: "" });
+  done();
 }

@@ -9418,10 +9418,10 @@ export const en = {
   "noteAsk.busy": "{agent} is still working on your last request. Stop it to ask something else.",
   // A check card's fix, as the User would type it in the Note's input (#3896).
   "agents.ask.inNote.fix":
-    "This sentence in my note {verdict}. Fix it from my Documents, and change nothing else:\n\n{sentence}{quote}",
+    "This sentence in my note {verdict}. Correct it from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentence}{quote}",
   "agents.ask.inNote.quote": "\n\nMy Documents say: {quote}",
   "agents.ask.inNote.fixAll":
-    "These {count} sentences in my note need a look. Fix each from my Documents, and change nothing else:\n\n{sentences}",
+    "These {count} sentences in my note need a look. Correct each from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentences}",
   "noteAsk.readOnly": "{agent} may only read. Let it propose changes?",
   "noteAsk.allow": "Allow",
   "noteAsk.showConversation": "Show conversation",
