@@ -7,6 +7,7 @@
  * the conversation goes with the Note, the connection and the consent.
  */
 
+import { existsSync, lstatSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -15,6 +16,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiAsk, OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import { agentSocketPath } from "../../src/core/agents";
 import {
   type AgentLaunch,
   ANALYSIS_TABLE_ATTRIBUTE,
@@ -53,6 +55,7 @@ import { mindCheckOf, sentenceKey, writeMindCheck } from "../../src/shared/mindC
 import { checkRows } from "../../src/shared/noteHealth";
 import { writeOpinionSentences } from "../../src/shared/opinions";
 import { decideProposals, NODE_CHARACTER, recordProposalRequest } from "../../src/shared/proposals";
+import { agentSocketAnswers } from "../helpers/agentClients";
 import {
   agentsAdapter,
   buildAgentShim,
@@ -6978,11 +6981,13 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
           words: "Continue unsplit",
         });
         await vi.waitFor(() => expect(ends.length).toBe(1));
+        expect(ends[0]?.state).toBe("landed");
         expect(rOk.runs[0]?.conversation).toEqual({
           key: "conv-unsplit",
           sessionId: "sess-unsplit",
           resume: true,
         });
+        expect(existsSync(join(convDir, "conv-unsplit", "transcript.jsonl"))).toBe(true);
       } finally {
         await core2.close();
       }
@@ -7027,8 +7032,10 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
         // Give each split segment its own fresh transcript folder on disk (both start with resume: false).
         await core.askInNote({ mindId: "m-split", conversationId: olderId, words: "Ask older" });
         await vi.waitFor(() => expect(ends.length).toBe(1));
+        expect(ends[0]?.state).toBe("landed");
         await core.askInNote({ mindId: "m-split", conversationId: newerId, words: "Ask newer" });
         await vi.waitFor(() => expect(ends.length).toBe(2));
+        expect(ends[1]?.state).toBe("landed");
         expect(run.runs[0]?.conversation?.resume).toBe(false);
         expect(run.runs[1]?.conversation?.resume).toBe(false);
         expect(existsSync(join(convDir, olderId, "transcript.jsonl"))).toBe(true);
@@ -7048,6 +7055,7 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
           words: "Follow up surviving",
         });
         await vi.waitFor(() => expect(ends.length).toBe(3));
+        expect(ends[2]?.state).toBe("landed");
         expect(run.runs[2]?.conversation?.key).toBe(secondDel);
         expect(run.runs[2]?.conversation?.resume).toBe(true);
 
@@ -7058,6 +7066,48 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
       } finally {
         await core.close();
       }
+    }
+  });
+
+  // protects=askInNote waits for the local agent socket listener to finish binding and securing before launching the runner right after startup or restart (#1741); fails_when=runner.run is called before the socket answers or a just-closed core still holds the socket on restart
+  it("waits for the local agent socket to finish listening before starting an askInNote run right after startup", async () => {
+    const socketReadyAtStart: boolean[] = [];
+    const socketPrivateAtStart: boolean[] = [];
+    const baseRun = runner(async () => ({ kind: "finished", reply: "Ready." }));
+    const { core, mindId, dataDir } = await written(baseRun.adapter);
+    const socketPath = agentSocketPath(dataDir);
+    core.close();
+    if (process.platform !== "win32") expect(existsSync(socketPath)).toBe(false);
+
+    const probeRun = runner(async () => ({ kind: "finished", reply: "After restart." }));
+    const originalRun = probeRun.adapter.run;
+    probeRun.adapter.run = async (request) => {
+      const target = request.server.env.INCARNAMIND_AGENT_SOCKET ?? "";
+      socketReadyAtStart.push(await agentSocketAnswers(target));
+      if (process.platform !== "win32") {
+        const info = lstatSync(target);
+        socketPrivateAtStart.push(info.isSocket() && (info.mode & 0o077) === 0);
+      }
+      return originalRun(request);
+    };
+
+    const again = startCore(dataDir, {
+      ownAi: probeRun.adapter,
+      agents: await agentsAdapter(dataDir),
+    });
+    const ends: NoteTurnEvent[] = [];
+    again.on("agents.noteTurn", (e) => {
+      if (e.state !== "working") ends.push(e);
+    });
+    try {
+      const start = await again.askInNote({ mindId, words: "Ask right after restart" });
+      expect(start.kind).toBe("started");
+      await vi.waitFor(() => expect(ends.length).toBe(1));
+      expect(ends[0]?.state).toBe("landed");
+      expect(socketReadyAtStart).toEqual([true]);
+      if (process.platform !== "win32") expect(socketPrivateAtStart).toEqual([true]);
+    } finally {
+      again.close();
     }
   });
 });

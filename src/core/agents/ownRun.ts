@@ -48,6 +48,8 @@ export interface OwnAiChecksOptions {
   /** The agents the User can ask about this Note now, the one connected or used last first. */
   askable(mindId: string): AgentPairing[];
   checkGrant(pairingId: string, mindId: string): { launch: AgentLaunch; end(): Promise<void> };
+  /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
+  ensureReachable?(): Promise<void>;
   /**
    * Asks once for a connection made before this existed; false: the User said no, or took the
    * consent back in Settings › Privacy, which never asks again.
@@ -133,6 +135,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const picked = await pick(runner, mindId, pairingId, tried);
       if ("kind" in picked) return picked;
       const { pairing, client } = picked;
+      if (options.ensureReachable) {
+        try {
+          await options.ensureReachable();
+        } catch {
+          return { kind: "link" };
+        }
+      }
       // The consent can wait as long as the User does: what it found may no longer hold.
       if (options.lifetime.aborted || options.heldBack(pairing, mindId)) return { kind: "link" };
       const start = await launch(runner, mindId, pairing, client);

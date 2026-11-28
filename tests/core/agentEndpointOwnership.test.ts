@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { existsSync } from "node:fs";
 import {
   chmod,
   lstat,
@@ -1302,6 +1303,54 @@ describe("outside agent endpoint security and mutual HMAC handshake (#2049, ADR-
         expect(unavailable).not.toMatch(/restart|重启|folder|文件夹/i);
       }
     });
+
+    it.skipIf(process.platform === "win32")(
+      "stops listening and unlinks the socket synchronously when aborted before or during chmod (#1741)",
+      async () => {
+        const root = await createTempDataFolder();
+        const beforePath = join(root, "before.sock");
+        const beforeAbort = new AbortController();
+        const beforeListen = listenForAgents(beforePath, () => undefined, {
+          signal: beforeAbort.signal,
+          unix: {
+            lstat: async (target) => {
+              beforeAbort.abort();
+              return lstat(target);
+            },
+          },
+        });
+        await expect(beforeListen).rejects.toMatchObject({ name: "AbortError" });
+        expect(existsSync(beforePath)).toBe(false);
+
+        const duringPath = join(root, "during.sock");
+        const duringAbort = new AbortController();
+        let releaseChmod: () => void = () => undefined;
+        let inChmod: () => void = () => undefined;
+        const reachedChmod = new Promise<void>((resolve) => {
+          inChmod = resolve;
+        });
+        const holdChmod = new Promise<void>((resolve) => {
+          releaseChmod = resolve;
+        });
+        const duringListen = listenForAgents(duringPath, () => undefined, {
+          signal: duringAbort.signal,
+          unix: {
+            chmod: async (target, mode) => {
+              inChmod();
+              await holdChmod;
+              return chmod(target, mode);
+            },
+          },
+        });
+        await reachedChmod;
+        expect(existsSync(duringPath)).toBe(true);
+        duringAbort.abort();
+        // Socket is closed and unlinked synchronously on abort so an immediate restart never collides.
+        expect(existsSync(duringPath)).toBe(false);
+        releaseChmod();
+        await expect(duringListen).rejects.toMatchObject({ name: "AbortError" });
+      },
+    );
   });
 
   describe.skipIf(!hasPasswordlessSudo)(

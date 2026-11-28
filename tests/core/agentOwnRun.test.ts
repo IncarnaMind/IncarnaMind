@@ -6,6 +6,7 @@
  * hear how it ended; and a User the background can't serve keeps the link.
  */
 
+import { lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ALL_SHARED_ID, DATABASE_FILE } from "../../src/core";
@@ -18,6 +19,7 @@ import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
 import { folderScope } from "../../src/shared/searchScope";
+import { agentSocketAnswers } from "../helpers/agentClients";
 import {
   agentsAdapter,
   buildAgentShim,
@@ -929,5 +931,43 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     const checkStart = await started.core.checkWithOwnAi(started.mindId);
     expect(checkStart.kind).toBe("started");
     expect(await started.ended()).toMatchObject({ outcome: "failed", problem: "beyond-reach" });
+  });
+
+  // protects=checkWithOwnAi waits for the local agent socket listener to finish binding and securing before launching the runner right after startup or restart (#1741); fails_when=runner.run is called before the socket answers or a just-closed core still holds the socket on restart
+  it("waits for the local agent socket to finish listening before starting a check right after startup", async () => {
+    const socketReadyAtStart: boolean[] = [];
+    const socketPrivateAtStart: boolean[] = [];
+    const baseRun = runner(checks);
+    const started = await written(baseRun.adapter);
+    started.core.close();
+
+    const probeRun = runner(checks);
+    const originalRun = probeRun.adapter.run;
+    probeRun.adapter.run = async (request) => {
+      const socketPath = request.server.env.INCARNAMIND_AGENT_SOCKET ?? "";
+      socketReadyAtStart.push(await agentSocketAnswers(socketPath));
+      if (process.platform !== "win32") {
+        const info = lstatSync(socketPath);
+        socketPrivateAtStart.push(info.isSocket() && (info.mode & 0o077) === 0);
+      }
+      return originalRun(request);
+    };
+
+    const again = startCore(started.dataDir, {
+      agents: await agentsAdapter(started.dataDir),
+      ownAi: probeRun.adapter,
+    });
+    const ends: OwnAiCheckEnd[] = [];
+    again.on("agents.ownCheck", (end) => ends.push(end));
+    try {
+      const checkStart = await again.checkWithOwnAi(started.mindId);
+      expect(checkStart.kind).toBe("started");
+      await vi.waitFor(() => expect(ends).toHaveLength(1));
+      expect(ends[0]).toMatchObject({ outcome: "landed", problem: null });
+      expect(socketReadyAtStart).toEqual([true]);
+      if (process.platform !== "win32") expect(socketPrivateAtStart).toEqual([true]);
+    } finally {
+      again.close();
+    }
   });
 });
