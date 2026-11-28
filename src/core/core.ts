@@ -5550,7 +5550,8 @@ export function createCore(adapters: CoreAdapters): Core {
     documentsIn: (linkedFolderId) => documents.list({ linkedFolderId }),
     mindFolder: (mindId) => minds.get(mindId).folderId,
     now,
-    checksRelyOn: (documentIds) => retention.isRetained("check-result", documentIds),
+    checksRelyOn: (documentIds, exceptMindId) =>
+      retention.isRetained("check-result", documentIds, exceptMindId),
     citationsRelyOn: (documentIds, exceptMindId) => {
       const wanted = new Set(documentIds);
       const cited: CitedUnits[] = [];

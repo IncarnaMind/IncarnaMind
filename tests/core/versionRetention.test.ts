@@ -366,4 +366,23 @@ describe("Versions retained by features other than Citations", { timeout: 30_000
     for (const retain of refused) expect(retain).toThrow(InvalidInputError);
     expect(core.retention.retainedBy("task", "owner")).toEqual([]);
   });
+
+  test("isRetained can exclude one owner while still matching others", async () => {
+    const core = startCore(await createTempDataFolder());
+    const version = { documentId: "document-1", contentHash: "abc" };
+    core.retention.retain("check-result", "example-mind", [version]);
+
+    expect(core.retention.isRetained("check-result", ["document-1"])).toBe(true);
+    expect(core.retention.isRetained("check-result", ["document-1"], "example-mind")).toBe(false);
+    expect(core.retention.isRetained("check-result", ["document-1"], "other-mind")).toBe(true);
+
+    core.retention.retain("check-result", "reply:turn-1", [version]);
+    expect(core.retention.isRetained("check-result", ["document-1"], "example-mind")).toBe(true);
+
+    core.retention.release("check-result", "reply:turn-1");
+    expect(core.retention.isRetained("check-result", ["document-1"], "example-mind")).toBe(false);
+    expect(() => core.retention.isRetained("check-result", ["document-1"], "")).toThrow(
+      InvalidInputError,
+    );
+  });
 });
