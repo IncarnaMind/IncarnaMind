@@ -3067,12 +3067,22 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
 
   // protects=a turn whose AI put a helper agent and a command in the background (Claude Code 2.1.332's task_started with is_backgrounded, background_tasks_changed, then task_notification and a turn of its own for each, recorded) reads on past each result until the last task's result is answered, quiet for seconds meanwhile without counting as a stall, and its reply is the words of every result; fails_when=it ends at the first result and the helpers are killed before they report, as the summary never reaching the Note was, or the silence while a command runs in the background is stopped as a stall
   it("reads on until every task it started in the background has finished and been answered", async () => {
-    useClaude({ run: replaying(await recorded("helper-and-command"), 1_200) });
-    const run = await converse({ stallMs: 500 });
+    useClaude({ run: replaying(await recorded("helper-and-command"), 2_000) });
+    const run = await converse({ stallMs: 1_500, settleMs: 300 });
     const results = await resultsOf("helper-and-command");
     expect(results).toHaveLength(4);
     expect(run.end).toEqual({ kind: "finished", reply: results.join("\n\n") });
     expect(run.steps).toEqual([]);
+  }, 30_000);
+
+  // protects=two tasks that end at the same moment are both told before Claude Code takes either up; it answers the first with an empty result, then both in a turn of its own named for the second (recorded), and the run reads on to that turn's result; fails_when=the run ends at the empty result and the turn that writes the summary is cut off, as one run on Haiku 5.5 was
+  it("reads on past the empty answer to the first of two tasks that ended together", async () => {
+    useClaude({ run: replaying(await recorded("finished-together"), 300) });
+    const run = await converse();
+    const results = await resultsOf("finished-together");
+    expect(results).toHaveLength(3);
+    expect(results[1]).toBe("");
+    expect(run.end).toEqual({ kind: "finished", reply: `${results[0]}\n\n${results[2]}` });
   }, 20_000);
 
   // protects=a task that ends while a turn still goes is taken into that turn as a replayed message naming the task's run, and that turn's result answers it: the run ends there, at once, and the replay is never read as the echo of a request sent meanwhile; fails_when=the run waits for a turn that never comes, or a notification is counted as the User's message taken

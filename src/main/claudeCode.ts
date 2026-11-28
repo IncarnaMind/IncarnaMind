@@ -295,13 +295,15 @@ const userMessage = (content: string) => ({
  * every task running now, and `task_notification` once one has ended. It answers an ended task's
  * result in a turn of its own in the same process, begun by `system/init`, or in the turn going,
  * where it comes in as a replayed message; either way with that task's run as the `origin`. A task
- * it stopped itself is never answered.
+ * it stopped itself is never answered. Two tasks that end together are both told before it takes
+ * either up: it answers the first with an empty result, then both in one turn, named for the second.
  */
 function backgroundWork() {
   const running = new Set<string>();
   const started = new Set<string>();
-  // Each ended task's run not yet answered: true once Claude Code has taken it up.
-  const unanswered = new Map<string, boolean>();
+  // Each ended task's run not yet answered, and those brought into the turn going.
+  const unanswered = new Set<string>();
+  let replayed = new Set<string>();
   const runOf = (origin: Record<string, unknown>) =>
     origin.kind === "task-notification" && typeof origin.runId === "string" ? origin.runId : null;
   return {
@@ -326,27 +328,26 @@ function backgroundWork() {
         typeof msg.run_id === "string" &&
         msg.status !== "stopped"
       ) {
-        unanswered.set(msg.run_id, false);
+        unanswered.add(msg.run_id);
       } else if (msg.subtype === "init") {
-        for (const run of unanswered.keys()) unanswered.set(run, true);
+        replayed = new Set();
       }
     },
     /** A replayed message that brings an ended task's result into the turn going. */
     taken(origin: Record<string, unknown>) {
       const run = runOf(origin);
-      if (run !== null && unanswered.has(run)) unanswered.set(run, true);
+      if (run !== null) replayed.add(run);
     },
-    /** A result answers what its turn took up. */
+    /** A result answers the run it names, and those brought into its turn. */
     answered(origin: Record<string, unknown>) {
       const run = runOf(origin);
       if (run !== null) unanswered.delete(run);
-      for (const [each, taken] of unanswered) if (taken) unanswered.delete(each);
+      for (const each of replayed) unanswered.delete(each);
+      replayed = new Set();
     },
     running: () => running.size > 0,
     /** Whether a result is still to come for what it started: one runs, or one ended unanswered. */
     goesOn: () => running.size > 0 || unanswered.size > 0,
-    /** Whether nothing runs, and Claude Code has taken up no ended task's result to answer. */
-    notTakenUp: () => running.size === 0 && [...unanswered.values()].every((taken) => !taken),
   };
 }
 
@@ -395,13 +396,14 @@ function readOwnTurn(
   let last: Record<string, unknown> | null = null;
   const settled = new AbortController();
   let settling: ReturnType<typeof setTimeout> | undefined;
-  // Read on past a result, once nothing runs in the background and Claude Code has taken up
-  // nothing of it to answer, the turn ends with that result if it still hasn't a little later.
+  // Read on past a result with nothing running in the background, the turn ends with that result
+  // unless Claude Code begins a turn of its own a little later: one it answers more than one
+  // ended task in names only one of them.
   const settleLater = () => {
-    if (last === null || settling !== undefined || !background.notTakenUp()) return;
+    if (last === null || settling !== undefined || background.running()) return;
     settling = setTimeout(() => {
       settling = undefined;
-      if (background.notTakenUp()) settled.abort();
+      if (!background.running()) settled.abort();
     }, own.settleMs);
   };
   return readJsonLines(child, {

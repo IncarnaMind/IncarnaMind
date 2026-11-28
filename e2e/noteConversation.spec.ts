@@ -2479,6 +2479,7 @@ test("a request whose AI reads in the background keeps working, Stop shown, unti
     await expect(group.getByTestId("note-ask-stop")).toBeVisible();
     expect((await outcomesOf(window, mindId)).at(-1)).toBe("working");
     await expect(lines).toHaveCount(1);
+    await capture(window, "conversation-background-working-en");
     await stepTo(1);
     await ended(window, mindId, before);
     await expect(lines.first()).toHaveText("Ferry interviews");
@@ -2487,6 +2488,7 @@ test("a request whose AI reads in the background keeps working, Stop shown, unti
     await expect(panel.getByTestId("note-column-reply").last()).toContainText(
       "I wrote a summary of the ferry interviews in your note.",
     );
+    await capture(window, "conversation-background-landed-en");
 
     await nextRun("silent");
     await pointAndClick(window, group.getByTestId("note-ask-input"));
@@ -2499,13 +2501,54 @@ test("a request whose AI reads in the background keeps working, Stop shown, unti
     await expect(problem).toContainText("Claude Code ended without a reply.");
     await expect(again).toHaveText("Try again");
     await expect(turn.getByTestId("note-column-steps-toggle")).toHaveCount(0);
+    await capture(window, "conversation-no-reply-en");
     await setLanguage(window, "zh-CN");
     await expect(problem).toContainText("Claude Code 没有回复就结束了。");
     await expect(again).toHaveText("重试");
+    await capture(window, "conversation-no-reply-zh");
     await setLanguage(window, "en");
     const turns = (await outcomesOf(window, mindId)).length;
     await pointAndClick(window, turn.getByTestId("note-ask-try-again"));
     await expect.poll(async () => (await outcomesOf(window, mindId)).length).toBe(turns + 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a Note's long title shortens in the input's chip, Send staying on the words' line beside the model and the mode", async () => {
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    const folderId = await connected(window);
+    const mindId = await writeNote(
+      window,
+      "Kestrel Bay ferry interviews, autumn crossings summary for the harbour board",
+      [{ text: P1 }],
+      { folderId },
+    );
+    await open(window, mindId);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    await nextRun("silent");
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("Hello");
+    await window.keyboard.press("Enter");
+    await ended(window, mindId, 0);
+    const box = group.getByTestId("note-ask-box");
+    await expect(box.getByTestId("note-ask-mode-choice")).toBeVisible();
+    for (const width of [1440, 1000]) {
+      await setWindowSize(app, window, width, 900);
+      const middles = await box.evaluate((element) =>
+        ["note-ask-note-chip", "note-ask-input", "note-ask-mode-choice", "note-ask-send"].map(
+          (id) => {
+            const rect = element.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
+            return rect ? Math.round(rect.top + rect.height / 2) : null;
+          },
+        ),
+      );
+      expect(new Set(middles).size).toBe(1);
+    }
   } finally {
     await app.close();
   }
