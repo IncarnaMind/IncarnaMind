@@ -1245,14 +1245,25 @@ export function createChecks(options: ChecksOptions) {
   };
 
   /**
+   * Whether unasked work on the checks flow that sends `sends` to `service` may run now, waits for
+   * widened consent (#2525), or is off (local mode or not allowed).
+   */
+  const checksConsent = (
+    service: ExternalService | null,
+    sends: readonly DataKind[],
+  ): "ready" | "widened" | "off" => {
+    if (service === null) return "ready";
+    if (options.localOnly()) return "off";
+    if (options.consent.covers("checks", service, sends)) return "ready";
+    return options.consent.allows("checks", service) ? "widened" : "off";
+  };
+
+  /**
    * Whether work on the checks flow that sends `sends` to `service` waits for the User to allow
    * them: they allowed checks before the flow sent more, and not the more yet (#2525).
    */
   const waitsFor = (service: ExternalService | null, sends: readonly DataKind[]) =>
-    service !== null &&
-    !options.localOnly() &&
-    options.consent.allows("checks", service) &&
-    !options.consent.covers("checks", service, sends);
+    checksConsent(service, sends) === "widened";
 
   /**
    * The model, when it can be used now without asking the User: never in the background. `sends`:
@@ -1264,15 +1275,18 @@ export function createChecks(options: ChecksOptions) {
   ): Promise<PreparedChatModel | null> {
     const readiness = await chat.readiness(choice ?? undefined, "checks");
     if (!readiness.ready) return null;
-    const { service } = readiness.provider;
-    if (service && (options.localOnly() || !options.consent.covers("checks", service, sends))) {
-      return null;
-    }
+    if (checksConsent(readiness.provider.service, sends) !== "ready") return null;
     try {
       const prepared = await chat.prepareModel(choice ?? undefined, "checks", undefined, { sends });
       return await thinksToJudge(choice, "checks", prepared, { sends });
     } catch (error) {
-      if (error instanceof ChatNotReadyError || error instanceof ConsentDeclinedError) return null;
+      if (
+        error instanceof ChatNotReadyError ||
+        error instanceof ConsentDeclinedError ||
+        error instanceof LocalModeError
+      ) {
+        return null;
+      }
       throw error;
     }
   }
@@ -1410,12 +1424,7 @@ export function createChecks(options: ChecksOptions) {
 
   const written = createWrittenCheck({
     ...options,
-    canCheck: ({ provider: { service } }) => {
-      if (service === null) return "ready";
-      if (options.localOnly()) return "off";
-      if (options.consent.covers("checks", service, WRITTEN_SENDS)) return "ready";
-      return options.consent.allows("checks", service) ? "widened" : "off";
-    },
+    canCheck: ({ provider: { service } }) => checksConsent(service, WRITTEN_SENDS),
     prepare: (answer) =>
       prepareQuietly({ providerId: answer.provider.id, modelId: answer.modelId }, WRITTEN_SENDS),
     widened: ({ provider: { service } }) => waitsFor(service, WRITTEN_SENDS),
@@ -1430,6 +1439,8 @@ export function createChecks(options: ChecksOptions) {
     retainEvidence,
     ...(options.sortTimeLimit && { sortTimeLimit: options.sortTimeLimit }),
     track,
+    isRunning: (requestId) => running.has(requestId),
+    stoppedMark: stopped,
     settleStopped,
     // A write a Redo brings back was ended by its Undo: its check runs no more.
     settleBroughtBack: (mindId, request) => {

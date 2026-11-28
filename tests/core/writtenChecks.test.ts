@@ -248,8 +248,8 @@ async function harbour(
 ) {
   const dataDir = await createTempDataFolder();
   const core = startCore(dataDir, {
-    ...adapters,
     createChatModel: scriptedModels(model).createChatModel,
+    ...adapters,
     ...(sortTimeLimit && { contradictionWatch: { sortTimeLimit } }),
     ...(keychain && { keychain }),
   });
@@ -2377,6 +2377,11 @@ describe("What the assistant writes is checked once it lands, the reply not wait
       calls,
       () => started,
     );
+    const baseModels = scriptedModels(model);
+    let preparationFinished: () => void = () => undefined;
+    const preparedDone = new Promise<void>((resolve) => {
+      preparationFinished = resolve;
+    });
     const { core, folderId, mindId, client } = await harbour(
       model,
       { kind: "anthropic", modelId: "claude-haiku-5-5" },
@@ -2384,6 +2389,15 @@ describe("What the assistant writes is checked once it lands, the reply not wait
       false,
       undefined,
       keys.keychain,
+      {
+        createChatModel: (spec) => {
+          const created = baseModels.createChatModel(spec);
+          if (flowNow()?.step === "written-check" && spec.thinking === "answer") {
+            preparationFinished();
+          }
+          return created;
+        },
+      },
     );
     started = core;
     core.on("writtenCheck.progress", (event) => progress.push(event));
@@ -2413,8 +2427,309 @@ describe("What the assistant writes is checked once it lands, the reply not wait
       { timeout: 20_000 },
     );
     keys.release();
-    for (let turn = 0; turn < 10; turn++) await new Promise((resolve) => setImmediate(resolve));
+    await preparedDone;
+    await new Promise((resolve) => setImmediate(resolve));
     expect(calls.filter(isCheckRun)).toEqual([]);
+  });
+
+  // protects=an unexpected error while readying a write's check lands Not checked as "couldn't be completed" (failed, null detail) rather than "the Answer stopped with an error" or stopped (#3753); fails_when=a prepare error other than not-ready or declined blames the Answer or marks the check stopped; no_claim=which adapter failure triggers it.
+  test("an unexpected error while readying a write's check lands as couldn't be completed", async () => {
+    const calls: ModelCall[] = [];
+    let started: Core | null = null;
+    const progress: WrittenCheckProgress[] = [];
+    const model = writingModel(
+      {
+        content: `Spring tides come at new and full moon [^1]. ${UNBACKED} [^1].`,
+        into: true,
+      },
+      calls,
+      () => started,
+    );
+    const baseModels = scriptedModels(model);
+    const { core, folderId, mindId, client } = await harbour(
+      model,
+      { kind: "anthropic", modelId: "claude-haiku-5-5" },
+      undefined,
+      false,
+      undefined,
+      undefined,
+      {
+        createChatModel: (spec) => {
+          if (flowNow()?.step === "written-check") {
+            throw new Error("Keychain locked.");
+          }
+          return baseModels.createChatModel(spec);
+        },
+      },
+    );
+    started = core;
+    core.on("writtenCheck.progress", (event) => progress.push(event));
+
+    const answered = await askAndEnd(core, {
+      text: ASK.into,
+      mindId,
+      scope: { folderIds: [folderId], tagIds: [], documentIds: [] },
+    });
+    expect(await checkEnds(progress)).toMatchObject({ done: 2, total: 2, running: false });
+    await client.settled();
+
+    const marks = await marksIn(core, client);
+    expect(marks.map(({ check }) => [check.state, check.reason, check.detail])).toEqual([
+      ["not-checked", "failed", null],
+      ["not-checked", "failed", null],
+    ]);
+    const t = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
+    expect(reasonText(t, "en", "failed", marks[0]?.check.detail ?? null)).toBe(
+      "The check couldn’t be completed. Check again in a moment.",
+    );
+    const stored = await storedAnswer(core, answered.conversationId, answered.id);
+    expect(stored.text).toBe("Wrote it from your Documents.");
+    expect(changesIn(stored)[0]?.selfCheck).toMatchObject({
+      checkable: 2,
+      checked: 0,
+      failed: 2,
+    });
+    expect(changesIn(stored)[0]?.selfCheck).not.toHaveProperty("stopped");
+    expect(calls.filter(isCheckRun)).toEqual([]);
+  });
+
+  // protects=checks join the shared queue in write order while model readying runs concurrently: a later write readies without waiting on an earlier write's slow readying, yet waits its turn before sending check requests (#3753); fails_when=a faster-readying later write overtakes an earlier write in the queue, or cannot ready while an earlier write is readying; no_claim=how long keychain reads take.
+  test("checks join the queue in write order while readying runs concurrently", async () => {
+    const baseKeychain = createMemoryKeychain();
+    let holdFirst = false;
+    let firstHeld = false;
+    let releaseFirst: () => void = () => undefined;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const keychain: MemoryKeychain = {
+      ...baseKeychain,
+      get: async (name: string) => {
+        if (holdFirst && flowNow()?.step === "written-check") {
+          holdFirst = false;
+          firstHeld = true;
+          await firstGate;
+        }
+        return baseKeychain.get(name);
+      },
+    };
+    const startedSentences: string[] = [];
+    let answers = 0;
+    const model = scriptedModel(
+      (call): ScriptedReply => {
+        if (isCheckRun(call)) {
+          if (call.fresh) startedSentences.push(sentenceOf(call));
+          return checkReply(call, PLANS);
+        }
+        const { results } = call;
+        if (results.length === 0) answers++;
+        const search = results.find((result) => result.tool === "search_documents");
+        if (!search)
+          return { calls: [{ tool: "search_documents", input: { query: "spring tides" } }] };
+        if (!results.some((result) => result.tool === "cite")) {
+          const [passage] = shownPassages(search.text);
+          const citations = [{ marker: 1, passage: passage?.id, quote: MOON }];
+          return { calls: [{ tool: "cite", input: { citations } }] };
+        }
+        if (!results.some((result) => result.tool === "add_to_mind")) {
+          if (answers === 1) {
+            holdFirst = true;
+            return {
+              calls: [{ tool: "add_to_mind", input: { content: `${MOON.slice(0, -1)} [^1].` } }],
+            };
+          }
+          return {
+            calls: [{ tool: "add_to_mind", input: { content: `${UNBACKED} [^1].` } }],
+          };
+        }
+        return { text: "Wrote it from your Documents." };
+      },
+      { generate: judgesNothing },
+    );
+    const baseModels = scriptedModels(model);
+    let secondPreparedResolve: () => void = () => undefined;
+    const secondPrepared = new Promise<void>((resolve) => {
+      secondPreparedResolve = resolve;
+    });
+    const { core, folderId, mindId } = await harbour(
+      model,
+      { kind: "anthropic", modelId: "claude-haiku-5-5" },
+      undefined,
+      false,
+      undefined,
+      keychain,
+      {
+        createChatModel: (spec) => {
+          const created = baseModels.createChatModel(spec);
+          if (flowNow()?.step === "written-check" && spec.thinking === "answer" && firstHeld) {
+            secondPreparedResolve();
+          }
+          return created;
+        },
+      },
+    );
+    const progress: WrittenCheckProgress[] = [];
+    core.on("writtenCheck.progress", (event) => progress.push(event));
+    const scope = { folderIds: [folderId], tagIds: [], documentIds: [] };
+
+    const first = await askAndEnd(core, { text: ASK.into, mindId, scope });
+    await vi.waitFor(() => expect(firstHeld).toBe(true), { timeout: 20_000, interval: 5 });
+    const firstRequest = progress[0]?.request ?? "";
+    expect(firstRequest).not.toBe("");
+
+    await askAndEnd(core, {
+      text: "Add another tide line",
+      mindId,
+      scope,
+      conversationId: first.conversationId,
+    });
+    const secondEvent = progress.find((event) => event.request !== firstRequest);
+    expect(secondEvent).toMatchObject({ done: 0, total: 1, running: true, waiting: true });
+    // Second check finishes preparing while the first check is still held on its keychain read,
+    // yet sends nothing until the first check takes and finishes its turn.
+    await secondPrepared;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(startedSentences).toEqual([]);
+
+    releaseFirst();
+    expect(await checkEnds(progress, firstRequest)).toMatchObject({ done: 1, total: 1 });
+    expect(await checkEnds(progress, secondEvent?.request)).toMatchObject({ done: 1, total: 1 });
+    expect(startedSentences).toEqual([
+      "Spring tides come at new and full moon .",
+      "Neap tides are twice as strong .",
+    ]);
+  });
+
+  // protects=when readying returns no model (without widened consent) for an in-sentence rewrite, the prior check mark is restored rather than leaving a stale checking or stopped mark (#3753); fails_when=the rewritten sentence keeps this request's checking/stopped mark or loses its prior verdict; no_claim=what turns checks off mid-readying.
+  test("an in-sentence rewrite restores the prior mark when readying returns no model", async () => {
+    const keys = holdingKeychain("written-check");
+    const calls: ModelCall[] = [];
+    const model = rewritingModel(
+      {
+        first: `## Tides\n\n${MOON.slice(0, -1)} [^1].`,
+        longer: "## Tides\n\nSpring tides come twice a month, at new and full moon [^1].",
+        rewrites: () => keys.hold(),
+      },
+      calls,
+    );
+    const { core, folderId, mindId, client, service } = await harbour(
+      model,
+      { kind: "anthropic", modelId: "claude-haiku-5-5" },
+      undefined,
+      false,
+      undefined,
+      keys.keychain,
+    );
+    const progress: WrittenCheckProgress[] = [];
+    core.on("writtenCheck.progress", (event) => progress.push(event));
+    const scope = { folderIds: [folderId], tagIds: [], documentIds: [] };
+
+    const first = await askAssistant(core, { text: ASK.into, mindId, scope });
+    const firstCheck = await checkEnds(progress);
+    await resolveChanges(client, "accept");
+    await client.settled();
+
+    await askAndEnd(core, {
+      text: LONGER,
+      mindId,
+      scope,
+      conversationId: first.conversationId,
+    });
+    const secondRequest =
+      progress.find((event) => event.request !== firstCheck.request)?.request ?? "";
+    expect(secondRequest).not.toBe("");
+    await vi.waitFor(() => expect(keys.held()).toBeGreaterThan(0), {
+      timeout: 20_000,
+      interval: 5,
+    });
+    expect(service).toBeDefined();
+    if (service) await core.revokeConsent("checks", service);
+    keys.release();
+    await checkEnds(progress, secondRequest);
+    await client.settled();
+
+    const marks = await marksIn(core, client);
+    expect(marks.map(({ check }) => [check.state, check.request])).toEqual([
+      ["supported", firstCheck.request],
+    ]);
+    expect(
+      calls.filter((call) => isCheckRun(call) && sentenceOf(call).includes("twice a month")),
+    ).toEqual([]);
+  });
+
+  // protects=when a newer write takes over a sentence whose earlier check was still checking, and the earlier check ends before the newer write's readying returns no model, the restored mark settles as stopped rather than staying checking forever, and newly added sentences lose their checking mark (#3753); fails_when=a stale checking mark from an ended request stays checking or a newly added sentence stays checking/stopped; no_claim=how often two writes overlap while readying turns off.
+  test("taking over a checking sentence settles it stopped when readying returns no model after the first check ends", async () => {
+    const keys = holdingKeychain("written-check");
+    let firstPaused = false;
+    let releaseFirstCheck: () => void = () => undefined;
+    const firstCheckGate = new Promise<void>((resolve) => {
+      releaseFirstCheck = resolve;
+    });
+    const calls: ModelCall[] = [];
+    const model = rewritingModel(
+      {
+        first: `## Tides\n\n${MOON.slice(0, -1)} [^1].`,
+        longer: `## Tides\n\n${MOON.slice(0, -1)} [^1]. ${UNBACKED} [^1].`,
+        rewrites: () => keys.hold(),
+        check: (call) => {
+          if (firstPaused || !call.fresh) return null;
+          firstPaused = true;
+          return { ...checkReply(call, PLANS), pause: { after: 0, until: firstCheckGate } };
+        },
+      },
+      calls,
+    );
+    const { core, folderId, mindId, client, service } = await harbour(
+      model,
+      { kind: "anthropic", modelId: "claude-haiku-5-5" },
+      undefined,
+      false,
+      undefined,
+      keys.keychain,
+    );
+    const progress: WrittenCheckProgress[] = [];
+    core.on("writtenCheck.progress", (event) => progress.push(event));
+    const scope = { folderIds: [folderId], tagIds: [], documentIds: [] };
+
+    const first = await askAndEnd(core, { text: ASK.into, mindId, scope });
+    const firstRequest = progress[0]?.request ?? "";
+    expect(firstRequest).not.toBe("");
+    await vi.waitFor(() => expect(firstPaused).toBe(true), { timeout: 20_000, interval: 5 });
+    await resolveChanges(client, "accept");
+    await client.settled();
+
+    await askAndEnd(core, {
+      text: LONGER,
+      mindId,
+      scope,
+      conversationId: first.conversationId,
+    });
+    const secondRequest = progress.find((event) => event.request !== firstRequest)?.request ?? "";
+    expect(secondRequest).not.toBe("");
+    await vi.waitFor(() => expect(keys.held()).toBeGreaterThan(0), {
+      timeout: 20_000,
+      interval: 5,
+    });
+
+    // End the superseded check before the newer check's preparation finishes returning null.
+    releaseFirstCheck();
+    await checkEnds(progress, firstRequest);
+    expect(service).toBeDefined();
+    if (service) await core.revokeConsent("checks", service);
+    keys.release();
+    await checkEnds(progress, secondRequest);
+    await client.settled();
+
+    expect(
+      (await marksIn(core, client)).map(({ sentence, check }) => [
+        sentence,
+        check.state,
+        check.reason,
+        check.request,
+      ]),
+    ).toEqual([
+      ["Spring tides come at new and full moon .", "not-checked", "stopped", firstRequest],
+    ]);
   });
 
   // protects=readying the post-write check (keychain reads and quick-model probes) never delays the Answer, its closing reply, or the Note's checking marks, whether citations arrive before or after the write (#3753); fails_when=answer.finished waits for keychain/model readying before completing; no_claim=wall-clock speed of a real provider.

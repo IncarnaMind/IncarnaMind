@@ -163,6 +163,10 @@ export interface WrittenCheckOptions extends CheckRuns {
   closed: AbortSignal;
   /** Registers a check under its request, so the Note's Stop and quitting reach it (./index `track`). */
   track(requestId: string, mindId: string): { signal: AbortSignal; done(): void };
+  /** Whether a check request is still running (./index `running`). */
+  isRunning(requestId: string): boolean;
+  /** A checking mark settled as stopped when its request is no longer active (./index `stopped`). */
+  stoppedMark(check: ClaimCheckAttributes): ClaimCheckAttributes;
   /** Marks the request's sentences still being checked as stopped (./index `settleStopped`). */
   settleStopped(mindId: string, request: string): void;
   /** The same for the check of a write a Redo brought back, which runs no more. */
@@ -926,8 +930,12 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
   async function checkWritten(input: CheckWrittenInput): Promise<WrittenCheck | null> {
     const { mindId, blocks } = input;
     // Its Blocks hold the newer write's text now: an older check's verdicts there would be of words gone.
-    for (const older of [...live.values()]) {
-      if (older.mindId === mindId) older.leave(input.ids);
+    const superseded = new Set<string>();
+    for (const [olderRequest, older] of [...live.entries()]) {
+      if (older.mindId === mindId) {
+        older.leave(input.ids);
+        superseded.add(olderRequest);
+      }
     }
     if (closed() || judgesUnreliably(input.prepared)) return null;
     const sentences = checkableSentences(blocks);
@@ -948,75 +956,67 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
     let scope = atWrite.check;
     // Read once as the write lands, before anything is awaited: a reject meanwhile leaves no
     // Proposal to tell the write by, and a rewrite in place keeps its Blocks' ids.
-    const { shape, markedBefore, beforeParagraphs, reads, beforeWrite } = options.read(
-      mindId,
-      (note) => {
-        const figures = figuresByBlock(note);
-        const reads = new Map(
-          sentences.map((sentence) => {
-            const place = notePlace(note, input.ids, sentence);
-            const read = readAsChecked(note, input.ids, sentence, figures);
-            return [sentence, place ? { ...read, place } : read];
-          }),
-        );
-        if (holding || stopped) {
-          return {
-            shape: { write: input.write, ids: input.ids, changed: [] } as WriteShape,
-            markedBefore: new Map<Sentence, ClaimCheckAttributes | null | undefined>(),
-            beforeParagraphs: [] as {
-              path: readonly number[];
-              sentences: { text: string; mark: ClaimCheckAttributes | null }[];
-            }[],
-            reads,
-            beforeWrite: { kind: "unknown" } as FirstLook["place"]["after"],
-          };
-        }
-        const seen = new Set<string>();
-        const paragraphs: {
-          path: readonly number[];
-          sentences: { text: string; mark: ClaimCheckAttributes | null }[];
-        }[] = [];
-        for (const sentence of sentences) {
-          const key = sentence.path.join(".");
-          if (seen.has(key)) continue;
-          seen.add(key);
-          const element = paragraphIn(note, input.ids, sentence.path);
-          if (!element) continue;
-          const prior = inlineBefore(element, input.write);
-          const text = paragraphText(prior);
-          paragraphs.push({
-            path: sentence.path,
-            sentences: sentenceSpans(text).map((span) => ({
-              text: text.slice(span.from, span.to),
-              mark: markAtInline(prior, span),
-            })),
-          });
-        }
-        const top = topLevelBlocks(note);
-        const at = top.findIndex((each) => each.getAttribute(BLOCK_ID_ATTRIBUTE) === input.ids[0]);
-        const previous = at > 0 ? top[at - 1] : undefined;
-        const beforeWrite: FirstLook["place"]["after"] =
-          at === 0
-            ? { kind: "start" }
-            : previous?.nodeName === "heading"
-              ? {
-                  kind: "heading",
-                  text: paragraphText(inlineOf(previous)).replaceAll(INLINE_NODE, ""),
-                }
-              : { kind: "unknown" };
+    const { shape, beforeParagraphs, reads, beforeWrite } = options.read(mindId, (note) => {
+      const figures = figuresByBlock(note);
+      const reads = new Map(
+        sentences.map((sentence) => {
+          const place = notePlace(note, input.ids, sentence);
+          const read = readAsChecked(note, input.ids, sentence, figures);
+          return [sentence, place ? { ...read, place } : read];
+        }),
+      );
+      if (holding || stopped) {
         return {
-          shape: shapeOf(note, input.ids, input.write),
-          // As each sentence was marked before the write: restoring when the check never runs.
-          markedBefore: new Map(
-            sentences.map((sentence) => [sentence, markOn(note, input.ids, sentence)]),
-          ),
-          // Each touched paragraph's sentences as rejecting or undoing the write leaves them (#2830, #3753).
-          beforeParagraphs: paragraphs,
+          shape: { write: input.write, ids: input.ids, changed: [] } as WriteShape,
+          beforeParagraphs: [] as {
+            path: readonly number[];
+            sentences: { text: string; mark: ClaimCheckAttributes | null }[];
+          }[],
           reads,
-          beforeWrite,
+          beforeWrite: { kind: "unknown" } as FirstLook["place"]["after"],
         };
-      },
-    );
+      }
+      const seen = new Set<string>();
+      const paragraphs: {
+        path: readonly number[];
+        sentences: { text: string; mark: ClaimCheckAttributes | null }[];
+      }[] = [];
+      for (const sentence of sentences) {
+        const key = sentence.path.join(".");
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const element = paragraphIn(note, input.ids, sentence.path);
+        if (!element) continue;
+        const prior = inlineBefore(element, input.write);
+        const text = paragraphText(prior);
+        paragraphs.push({
+          path: sentence.path,
+          sentences: sentenceSpans(text).map((span) => ({
+            text: text.slice(span.from, span.to),
+            mark: markAtInline(prior, span),
+          })),
+        });
+      }
+      const top = topLevelBlocks(note);
+      const at = top.findIndex((each) => each.getAttribute(BLOCK_ID_ATTRIBUTE) === input.ids[0]);
+      const previous = at > 0 ? top[at - 1] : undefined;
+      const beforeWrite: FirstLook["place"]["after"] =
+        at === 0
+          ? { kind: "start" }
+          : previous?.nodeName === "heading"
+            ? {
+                kind: "heading",
+                text: paragraphText(inlineOf(previous)).replaceAll(INLINE_NODE, ""),
+              }
+            : { kind: "unknown" };
+      return {
+        shape: shapeOf(note, input.ids, input.write),
+        // Each touched paragraph's sentences as rejecting or undoing the write leaves them (#2830, #3753).
+        beforeParagraphs: paragraphs,
+        reads,
+        beforeWrite,
+      };
+    });
     const addedWhole = new Set(
       shape.changed.flatMap(({ id, before }) => (before === null ? [id] : [])),
     );
@@ -1155,7 +1155,12 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
           else unmarkSentence(element, place.from, place.to, "check-against-documents");
         }
       });
-    const restoreBefore = () =>
+    const restoreMark = (mark: ClaimCheckAttributes): ClaimCheckAttributes =>
+      mark.state === "checking" &&
+      (!options.isRunning(mark.request) || superseded.has(mark.request))
+        ? options.stoppedMark(mark)
+        : mark;
+    const restoreBefore = (clearUnmatched = false) =>
       input.edit((note) => {
         for (const { path, sentences: prior } of beforeParagraphs) {
           const element = paragraphIn(note, input.ids, path);
@@ -1171,8 +1176,13 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
                 : undefined) ??
               prior.find((each) => each.text === slice) ??
               (prior.length === spans.length ? prior[index] : undefined);
-            if (!matched) continue;
-            if (matched.mark) markSentence(element, span.from, span.to, matched.mark);
+            if (!matched) {
+              if (clearUnmatched) {
+                unmarkSentence(element, span.from, span.to, "check-against-documents");
+              }
+              continue;
+            }
+            if (matched.mark) markSentence(element, span.from, span.to, restoreMark(matched.mark));
             else unmarkSentence(element, span.from, span.to, "check-against-documents");
           }
         }
@@ -1194,8 +1204,20 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
     // each check ends all the same.
     const held: { index: number; landing: Landing; outcome: Outcome }[] = [];
     let waitingTurn = begunChecks > 0;
-    let inTurn = false;
+    begunChecks++;
+    let turnDone = false;
     let turnOver: () => void = () => undefined;
+    const ours = new Promise<void>((resolve) => {
+      turnOver = resolve;
+    });
+    const before = turn;
+    turn = before.then(() => ours);
+    const releaseTurn = () => {
+      if (turnDone) return;
+      turnDone = true;
+      begunChecks--;
+      turnOver();
+    };
     const progress = () => {
       const heldOpinions = held.filter(({ outcome }) => outcome === "opinion").length;
       options.progress({
@@ -1251,11 +1273,7 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
       done.failed = done.checkable - done.leftOut - done.checked;
       done.running = false;
       held.length = 0;
-      if (inTurn) {
-        inTurn = false;
-        begunChecks--;
-        turnOver();
-      }
+      releaseTurn();
       progress();
       input.ended?.(snapshot());
     };
@@ -1344,8 +1362,8 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
       try {
         let allowed: Awaited<ReturnType<typeof options.prepare>> | null;
         try {
-          // Prepare before taking the shared turn so a slow keychain/readiness wait never blocks
-          // another Note's ready check from preparing and running.
+          // Prepare concurrently while already queued in write order, so waiting behind an earlier
+          // check never delays readiness and checks still run in write order (#3753).
           allowed = await whileRunning(options.prepare(input.prepared));
         } catch (error) {
           if (closed() || over || signal.aborted) return;
@@ -1354,7 +1372,7 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
           if (owned.length > 0) {
             landAll(
               owned.map((sentence) => ({
-                landing: failedLanding(sentence, "answer-failed", null),
+                landing: failedLanding(sentence, "failed", null),
                 outcome: "failed" as const,
               })),
             );
@@ -1374,21 +1392,11 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
               );
             }
           } else {
+            restoreBefore(true);
             for (const sentence of sentences) left.add(sentence);
-            remark((sentence) => markedBefore.get(sentence));
           }
           return;
         }
-        const wasWaiting = waitingTurn;
-        waitingTurn = begunChecks > 0;
-        begunChecks++;
-        inTurn = true;
-        const ours = new Promise<void>((resolve) => {
-          turnOver = resolve;
-        });
-        const before = turn;
-        turn = before.then(() => ours);
-        if (waitingTurn !== wasWaiting) progress();
         // Its turn, or a Stop, an Undo, a reject or quitting first, which ends it with nothing sent.
         if (!signal.aborted) {
           await Promise.race([
@@ -1680,11 +1688,7 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
           ending.abort();
           live.delete(request);
           tracked.done();
-          if (inTurn) {
-            inTurn = false;
-            begunChecks--;
-            turnOver();
-          }
+          releaseTurn();
         };
         if (closed()) {
           abandon();
