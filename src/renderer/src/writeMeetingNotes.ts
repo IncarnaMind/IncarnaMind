@@ -74,6 +74,8 @@ export async function writeMeetingNotes(meeting: CallStop, words: string): Promi
         (await askFirstAgent(mindId, { kind: "meeting", meetingId: meeting.id })) === "asked";
       return byLink;
     }
+    // Held behind a reply running, it went: the conversation shows it, and it runs once that ends.
+    if (went === "sent") return true;
     // A problem is said on the line above the input, with what to do.
     if (went !== "started") return false;
     const started = useNoteAsks.getState().lastByMind[mindId];

@@ -14,6 +14,7 @@ import {
 import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
 import { noModelSetUp } from "../noModelSetUp";
+import { useNoteAskShown } from "../ownAiInNote";
 import { useAppStore } from "../store";
 
 /**
@@ -36,6 +37,7 @@ export function CheckNotReady({
   const agents = useAgentsToAskRead(mindId);
   const connected = useAgentsToAskRead(null);
   const installAvailability = useClaudeCodeInstallAvailability();
+  const inNote = useNoteAskShown(mindId);
   const dismiss = () => dismissCheckProblem(mindId);
   const setUp = readinessAction(readiness, t, openSettings, t("question.setUp"), dismiss);
   const noModel = readiness.reason === "no-provider";
@@ -43,15 +45,20 @@ export function CheckNotReady({
   // it comes.
   if (noModel && agents === null) return <p className="mind-health-line">{"\u00A0"}</p>;
   if (noModel && agents !== null && agents.length > 0) {
+    // An agent that runs here checks in the background, as the Note's Check does (#3606); with the
+    // Note's own input there is no other chat to continue in (#3896).
     const ask = async (agent: AgentPairing, openChat = false) => {
-      if (await askAgent(agent, mindId, { kind: "check" }, undefined, { openChat })) dismiss();
+      const went =
+        (!openChat && (await checkInBackground(mindId, agent.id))) ||
+        (await askAgent(agent, mindId, { kind: "check" }, undefined, { openChat }));
+      if (went) dismiss();
     };
     return (
       <AskAgentLine
         agents={agents}
         label={(agent) => t("agents.ask.action", { agent })}
-        onAsk={(agent) => void ask(agent)}
-        onContinue={(agent) => void ask(agent, true)}
+        onAsk={(agent) => void ask(agent).catch(useAppStore.getState().reportError)}
+        {...(!inNote && { onContinue: (agent: AgentPairing) => void ask(agent, true) })}
         testId="checks-ask-agent"
         className="mind-health-line"
       />
@@ -143,6 +150,7 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
   const asked = useAskedAgent({ kind: "check", mindId });
   useReadAgentsToAsk(mindId);
   const agents = useAgentsToAskRead(mindId);
+  const inNote = useNoteAskShown(mindId);
   if (!asked || !noModelSetUp(readiness)) return null;
   const { agent, background, state } = asked.asked;
   const others = (agents ?? []).filter((each) => each.id !== agent.id);
@@ -177,9 +185,10 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
             : t(background ? "agents.asked.checkAgain" : "agents.asked.again")
         }
         onAsk={(each) => void ask(each)}
-        onContinue={(each) =>
-          void askAgent(each, mindId, { kind: "check" }, undefined, { openChat: true })
-        }
+        {...(!inNote && {
+          onContinue: (each: AgentPairing) =>
+            void askAgent(each, mindId, { kind: "check" }, undefined, { openChat: true }),
+        })}
         testId="checks-asked-line"
       />
     </div>
