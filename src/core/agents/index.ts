@@ -349,6 +349,7 @@ export function createAgents(options: AgentsOptions) {
   /** Starting and stopping the listener, one after another, so two quick toggles can't race. */
   let listening: Promise<void> = Promise.resolve();
   let closed = false;
+  const closing = new AbortController();
   let mcp: Promise<typeof import("./mcp")> | null = null;
 
   const watchers = new Set<PairingEvents>();
@@ -941,10 +942,18 @@ export function createAgents(options: AgentsOptions) {
       if (closed) return;
       if (enabled() && !listener) {
         try {
-          listener = await listenForAgents(options.socketPath, serve);
+          const opened = await listenForAgents(options.socketPath, serve, {
+            signal: closing.signal,
+          });
+          if (closed) {
+            await opened.close();
+            return;
+          }
+          listener = opened;
           listenProblem = null;
           listenProblemPath = null;
         } catch (error) {
+          if (closed) return;
           const code = (error as NodeJS.ErrnoException).code;
           listenProblem =
             error instanceof AgentEndpointError && error.reason === "untrusted"
@@ -1443,7 +1452,14 @@ export function createAgents(options: AgentsOptions) {
     async close(): Promise<void> {
       if (closed) return;
       closed = true;
+      closing.abort();
+      const stopping = listener;
+      listener = null;
+      // Release the listening socket before yielding so a restart on the same data folder
+      // doesn't race an already-closed instance for the path (#1741).
+      const stopped = stopping?.close();
       await listening;
+      await stopped;
       await stopListening();
     },
   };

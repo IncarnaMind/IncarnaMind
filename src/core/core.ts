@@ -7738,6 +7738,7 @@ export function createCore(adapters: CoreAdapters): Core {
     checkGrant: (pairingId, mindId) => agents.checkGrant(pairingId, mindId),
     replyCheckGrant: (pairingId, turnId, scopeMindId) =>
       agents.replyCheckGrant(pairingId, turnId, scopeMindId),
+    ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
@@ -7754,6 +7755,7 @@ export function createCore(adapters: CoreAdapters): Core {
     askable: (mindId) => agents.askable(mindId),
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
+    ensureReachable: () => agents.ensureReachable(),
     citationsOf: (pairingId, tokens, stored, mindId) =>
       agents.citationsOf(pairingId, tokens, stored, mindId),
     persistReplyCitations: (pairingId, reply, mindId) =>

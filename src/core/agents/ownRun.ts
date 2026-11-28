@@ -16,6 +16,7 @@ import type {
   OwnAiCheckStart,
   ReplyCheckEnd,
 } from "../api";
+import { TranslatableError } from "../errors";
 import { CHECK_RUN_TOOLS, replyTargetId } from "./askedChecks";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
@@ -54,6 +55,8 @@ export interface OwnAiChecksOptions {
     turnId: string,
     scopeMindId: string,
   ): { launch: AgentLaunch; end(): Promise<void> };
+  /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
+  ensureReachable?(): Promise<void>;
   /**
    * Asks once for a connection made before this existed; false: the User said no, or took the
    * consent back in Settings › Privacy, which never asks again.
@@ -154,6 +157,21 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const picked = await pick(runner, target.scopeMindId, pairingId, tried);
       if ("kind" in picked) return picked;
       const { pairing, client } = picked;
+      if (options.ensureReachable) {
+        try {
+          await options.ensureReachable();
+        } catch (error) {
+          if (!options.lifetime.aborted) {
+            options.log.warn("agents.ownCheck.socketUnreachable", {
+              path: "check",
+              problem:
+                error instanceof TranslatableError ? (error.wording?.key ?? "unknown") : "unknown",
+              error: error instanceof Error ? error.name : "unknown",
+            });
+          }
+          return { kind: "link" };
+        }
+      }
       // The consent can wait as long as the User does: what it found may no longer hold.
       if (options.lifetime.aborted || options.heldBack(pairing, target.scopeMindId))
         return { kind: "link" };
