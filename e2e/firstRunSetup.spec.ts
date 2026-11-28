@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import type { CoreBridge } from "../src/core/api";
 import { EXAMPLE_SETS } from "../src/core/exampleSets";
 import {
+  acceptPlainTextKeys,
   createDataFolder,
   exampleRow,
   expectExampleInFront,
@@ -13,6 +14,7 @@ import {
   openSettings,
   paletteOffers,
   removeDataFolder,
+  saveProvider,
   setWindowSize,
   startFakePostHog,
 } from "./app";
@@ -68,9 +70,13 @@ let app: ElectronApplication | null = null;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
 });
-test.afterEach(async () => {
+async function closeApp(): Promise<void> {
   await app?.close();
   app = null;
+}
+
+test.afterEach(async () => {
+  await closeApp();
   await removeDataFolder(dataDir);
 });
 
@@ -96,7 +102,7 @@ async function atStep(window: Page, step: string): Promise<Locator> {
 async function skipTheRest(window: Page, steps = ["ai", "meetings"]) {
   for (const step of steps) {
     const panel = await atStep(window, step);
-    await panel.getByTestId("setup-skip").click();
+    await panel.getByTestId(step === "meetings" ? "setup-next" : "setup-skip").click();
   }
   await expect(panelOf(window)).toHaveCount(0);
 }
@@ -229,22 +235,178 @@ test("Skip on every step: nothing set, the setup gone for good, and ⌘J leads t
   await expect(setupOf(window)).toHaveCount(0);
 });
 
-// protects=a User with no transcription key can end the setup by its main button: with the cloud service picked and no key typed, Finish leaves the choice to the first recording, as "Set up when I record" does, and nothing is chosen or sent (#3536); fails_when=Finish is greyed, chooses a service, or the setup stays; no_claim=what the first recording's sheet then asks, which meetingStart covers.
-test("with no transcription key, Finish ends the setup as Set up when I record does, choosing nothing", async () => {
-  test.setTimeout(120_000);
+// protects=the Meetings step leads with Cloud, folds where audio goes and hourly cost behind Details, shows one main "Set up when I record" button when no key is typed (#3893, #3536), switches to Finish beside quiet skip once a key is typed/added or On this computer is chosen, and suppresses stray focus rings until Tab in English and Chinese; fails_when=a duplicate skip button or Finish shows with an empty key, Details fails to toggle CloudLine + price, empty key doesn't pass cleanly, saved key/local doesn't keep choice, or a focus ring shows at launch/mouse entry or stays hidden after Tab; no_claim=the first recording's sheet (meetingStart.spec.ts).
+test("Meetings step: quiet Details fold, single button on empty key, Finish on key/local, and quiet focus ring (en & zh-CN)", async () => {
+  test.setTimeout(180_000);
   const window = await launch();
-  await (await atStep(window, "work")).getByTestId("setup-skip").click();
+
+  // Launch (Work step): DOM focus lands on the first checkbox with no stray blue ring until Tab.
+  const work = await atStep(window, "work");
+  const firstWork = work.getByTestId("setup-work").first().locator("input");
+  await expect(firstWork).toBeFocused();
+  await expect(work).toHaveAttribute("data-quiet-focus", "true");
+  expect(await firstWork.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
+  await window.keyboard.press("Tab");
+  await expect(work).not.toHaveAttribute("data-quiet-focus");
+  const afterWorkTab = await window.evaluate(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active) return null;
+    const style = getComputedStyle(active);
+    return { style: style.outlineStyle, width: style.outlineWidth };
+  });
+  expect(afterWorkTab).toEqual({ style: "solid", width: "2px" });
+
+  // Mouse entry into Meetings keeps DOM focus on Cloud radio without a stray focus ring until Tab.
+  // A Linux CI runner has no keyring, so accept plain-text keys before mounting the key field.
+  await acceptPlainTextKeys(window);
+  await work.getByTestId("setup-skip").click();
   await (await atStep(window, "ai")).getByTestId("setup-skip").click();
   const meetings = await atStep(window, "meetings");
-  await expect(meetings.getByTestId("setup-transcription").first().locator("input")).toBeChecked();
-  await expect(meetings.getByTestId("setup-transcription-key")).toHaveValue("");
-  const finish = meetings.getByTestId("setup-next");
-  await expect(finish).toBeEnabled();
-  await finish.click();
+  const cloudRadio = meetings.getByTestId("setup-transcription").first().locator("input");
+  await expect(cloudRadio).toBeChecked();
+  await expect(cloudRadio).toBeFocused();
+  await expect(meetings).toHaveAttribute("data-quiet-focus", "true");
+  expect(await cloudRadio.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
+  await window.keyboard.press("Tab");
+  await expect(meetings).not.toHaveAttribute("data-quiet-focus");
+  await window.keyboard.press("Shift+Tab");
+  await expect(cloudRadio).toBeFocused();
+  expect(
+    await cloudRadio.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { style: style.outlineStyle, width: style.outlineWidth };
+    }),
+  ).toEqual({ style: "solid", width: "2px" });
 
+  for (const language of ["en", "zh-CN"] as const) {
+    await bridge(window).setLanguage(language);
+    const later = language === "en" ? "Set up when I record" : "录制时再设置";
+    const finish = language === "en" ? "Finish" : "完成";
+    const detailsLabel = language === "en" ? "Details" : "详情";
+
+    // S1: Cloud default + empty key -> one main button "Set up when I record", no duplicate skip.
+    await expect(meetings.getByTestId("setup-transcription").first()).toHaveAttribute(
+      "data-value",
+      "cloud",
+    );
+    await expect(cloudRadio).toBeChecked();
+    const keyField = meetings.getByTestId("setup-transcription-key");
+    await expect(keyField).toHaveValue("");
+    await expect(meetings.getByTestId("setup-keys-stay")).toBeVisible();
+    await expect(meetings.getByTestId("setup-skip")).toHaveCount(0);
+    await expect(meetings.getByTestId("setup-next")).toHaveText(later);
+    await expect(meetings.getByTestId("setup-next")).toBeEnabled();
+
+    // Details fold closed by default, opens to CloudLine + hourly cost, closes back.
+    await expect(meetings.getByTestId("setup-transcription-summary")).toContainText(
+      language === "en"
+        ? "Audio goes to Soniox while you record."
+        : "录音期间，音频会发送给 Soniox。",
+    );
+    const toggle = meetings.getByTestId("setup-transcription-details");
+    await expect(toggle).toHaveText(detailsLabel);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(meetings.getByTestId("setup-transcription-sends")).toHaveCount(0);
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const sends = meetings.getByTestId("setup-transcription-sends");
+    await expect(sends).toBeVisible();
+    await expect(sends).toContainText(language === "en" ? "Words to know" : "要识别的词");
+    await expect(sends).toContainText(language === "en" ? "About $0.12 an hour" : "约每小时 $0.12");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(meetings.getByTestId("setup-transcription-sends")).toHaveCount(0);
+
+    // S2: typing a key switches to Finish + quiet skip; stray char disables Finish; clearing resets.
+    await keyField.fill("sk-fake-12345");
+    await expect(meetings.getByTestId("setup-next")).toHaveText(finish);
+    await expect(meetings.getByTestId("setup-next")).toBeEnabled();
+    await expect(meetings.getByTestId("setup-skip")).toHaveText(later);
+    await keyField.fill("sk-bad🔑");
+    await expect(meetings.getByTestId("setup-next")).toHaveText(finish);
+    await expect(meetings.getByTestId("setup-next")).toBeDisabled();
+    await expect(meetings.getByTestId("setup-skip")).toBeEnabled();
+    await keyField.fill("");
+    await expect(meetings.getByTestId("setup-skip")).toHaveCount(0);
+    await expect(meetings.getByTestId("setup-next")).toHaveText(later);
+    await expect(meetings.getByTestId("setup-next")).toBeEnabled();
+
+    // S4: On this computer hides cloud key/Details and shows Finish beside quiet skip.
+    const localRadio = meetings
+      .locator('[data-testid="setup-transcription"][data-value="local"]')
+      .locator("input");
+    await localRadio.check();
+    await expect(meetings.getByTestId("setup-cloud")).toHaveCount(0);
+    await expect(meetings.getByTestId("setup-next")).toHaveText(finish);
+    await expect(meetings.getByTestId("setup-next")).toBeEnabled();
+    await expect(meetings.getByTestId("setup-skip")).toHaveText(later);
+    await cloudRadio.check();
+    await expect(meetings.getByTestId("setup-skip")).toHaveCount(0);
+    await expect(meetings.getByTestId("setup-next")).toHaveText(later);
+  }
+
+  // Empty-key pass ends setup cleanly with transcriptionRoute: null (#3536, #3893).
+  await meetings.getByTestId("setup-next").click();
   await expect(panelOf(window)).toHaveCount(0);
-  const { device } = await bridge(window).settings();
-  expect(device).toMatchObject({ setupFinished: true, transcriptionRoute: null });
+  expect((await bridge(window).settings()).device).toMatchObject({
+    setupFinished: true,
+    transcriptionRoute: null,
+  });
+});
+
+// protects=with a provider key already added (S3) or On this computer chosen (S4), Finish keeps the chosen transcription route and leaves quiet skip alongside it (#3893); fails_when=a saved key doesn't show Finish or Details, or Finish doesn't save the route; no_claim=network key checks.
+test("Meetings step: saved key and On this computer keep the choice on Finish", async () => {
+  test.setTimeout(150_000);
+  // S3: saved OpenAI provider key -> WorksRow + Details fold + Finish keeps "openai".
+  const firstWindow = await launch();
+  await saveProvider(firstWindow, {
+    kind: "openai",
+    apiKey: "sk-fake-openai-key-0123456789",
+    modelId: "gpt-6-luna",
+  });
+  await (await atStep(firstWindow, "work")).getByTestId("setup-skip").click();
+  await (await atStep(firstWindow, "ai")).getByTestId("setup-skip").click();
+  const saved = await atStep(firstWindow, "meetings");
+  await expect(saved.getByTestId("setup-transcription-works")).toBeVisible();
+  await expect(saved.getByTestId("setup-transcription-key")).toHaveCount(0);
+  await expect(saved.getByTestId("setup-transcription-summary")).toContainText(
+    "Audio goes to OpenAI while you record.",
+  );
+  await expect(saved.getByTestId("setup-transcription-sends")).toHaveCount(0);
+  await expect(saved.getByTestId("setup-skip")).toHaveText("Set up when I record");
+  await expect(saved.getByTestId("setup-next")).toHaveText("Finish");
+  await saved.getByTestId("setup-next").click();
+  await expect(panelOf(firstWindow)).toHaveCount(0);
+  expect((await bridge(firstWindow).settings()).device).toMatchObject({
+    setupFinished: true,
+    transcriptionRoute: "openai",
+  });
+  await closeApp();
+
+  // S4: choosing On this computer and pressing Finish saves "local".
+  const secondDir = await createDataFolder();
+  const prevDir = dataDir;
+  dataDir = secondDir;
+  try {
+    const secondWindow = await launch();
+    await (await atStep(secondWindow, "work")).getByTestId("setup-skip").click();
+    await (await atStep(secondWindow, "ai")).getByTestId("setup-skip").click();
+    const localStep = await atStep(secondWindow, "meetings");
+    await localStep
+      .locator('[data-testid="setup-transcription"][data-value="local"] input')
+      .check();
+    await expect(localStep.getByTestId("setup-next")).toHaveText("Finish");
+    await localStep.getByTestId("setup-next").click();
+    await expect(panelOf(secondWindow)).toHaveCount(0);
+    expect((await bridge(secondWindow).settings()).device).toMatchObject({
+      setupFinished: true,
+      transcriptionRoute: "local",
+    });
+  } finally {
+    await closeApp();
+    dataDir = prevDir;
+    await removeDataFolder(secondDir);
+  }
 });
 
 // protects=Settings › AI with nothing set up leads with Your AI (its line, then the agents to connect) at 900 and 1,440, in English and Chinese, lists no job that needs a model (#3645), and offers no way to set up a model in IncarnaMind, neither a row nor ⌘K's Set up step by step (#3767); fails_when=a job that needs a model is listed, the Use a model in IncarnaMind row shows, or ⌘K offers the steps; no_claim=the add sheet itself (aiSettings.spec.ts).
@@ -288,8 +450,8 @@ test("Settings › AI with nothing set: Your AI, and no way to set up a model in
   expect(await paletteOffers(window, "settings.addProvider", "Add an account or key")).toBe(0);
 });
 
-// protects=the setup holds its layout at 900 and 1,280 px, in English and Chinese, light and dark: one panel, no sideways scroll, the title where it was from step to step and the foot's buttons in view; fails_when=the panel overflows the window, the title moves between steps, or a button is cut off; no_claim=the steps' behaviour, tested above.
-test("the setup holds at 900 and 1,280 px, in English and Chinese, light and dark", async () => {
+// protects=the setup holds its layout at 900 and 1,440 px, in English and Chinese, light and dark: one panel, no sideways scroll, the title where it was from step to step and the foot's buttons in view; fails_when=the panel overflows the window, the title moves between steps, or a button is cut off; no_claim=the steps' behaviour, tested above.
+test("the setup holds at 900 and 1,440 px, in English and Chinese, light and dark", async () => {
   test.setTimeout(180_000);
   const window = await launch();
   for (const [language, appearance] of [
@@ -300,7 +462,7 @@ test("the setup holds at 900 and 1,280 px, in English and Chinese, light and dar
   ] as const) {
     await bridge(window).setLanguage(language);
     await bridge(window).setAppearance(appearance);
-    for (const width of [900, 1280]) {
+    for (const width of [900, 1440]) {
       await setWindowSize(app as ElectronApplication, window, width, 900);
       const tops: number[] = [];
       for (const step of ["work", "ai", "meetings"]) {

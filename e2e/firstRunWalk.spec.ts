@@ -173,7 +173,7 @@ for (const language of LANGUAGES) {
     // Finish setup without connecting an AI app, landing on the example Note.
     await panel.getByTestId("setup-skip").click();
     await expect(panel).toHaveAttribute("data-step", "meetings");
-    await panel.getByTestId("setup-skip").click();
+    await panel.getByTestId("setup-next").click();
     await expect(window.getByTestId("setup-page")).toHaveCount(0);
     await expect(window.getByTestId("example-line")).toBeVisible();
 
@@ -354,7 +354,7 @@ for (const language of LANGUAGES) {
     await expect(panel).toHaveAttribute("data-step", "ai");
     await panel.getByTestId("setup-connect").click();
     await expect(panel).toHaveAttribute("data-step", "meetings");
-    await panel.getByTestId("setup-skip").click();
+    await panel.getByTestId("setup-next").click();
     await expect(window.getByTestId("setup-page")).toHaveCount(0);
 
     // Box 10: Legal example opens with 1 contradicted check mark and the "one figure" foot line.
@@ -466,7 +466,7 @@ test("every Your work answer opens an example with one contradicted mark, foot l
       await expect(panel).toHaveAttribute("data-step", "ai");
       await panel.getByTestId("setup-connect").click();
       await expect(panel).toHaveAttribute("data-step", "meetings");
-      await panel.getByTestId("setup-skip").click();
+      await panel.getByTestId("setup-next").click();
       await expect(window.getByTestId("setup-page")).toHaveCount(0);
       await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS[group]["zh-CN"].title);
       await expect(window.getByTestId("example-line")).toContainText(
