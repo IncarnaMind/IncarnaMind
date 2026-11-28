@@ -24,8 +24,10 @@
   },
   "scripts": {
     "postinstall": "node patches/y-tiptap.mjs",
+    "predev": "node -e \"require('electron')\"",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "prestart": "node -e \"require('electron')\"",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "lint": "biome check .",
