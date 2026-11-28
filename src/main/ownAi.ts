@@ -117,6 +117,13 @@ const COMPACT_MS = 10 * 60_000;
  */
 const INITIALIZE_MS = 60_000;
 
+/**
+ * How long a Note's conversation waits, with nothing left in the background, for Claude Code to
+ * take up the result of a task of its own that ended (#3897): it did within 60 ms each time on
+ * 2.1.332, and never for one it stopped itself.
+ */
+const SETTLE_MS = 10_000;
+
 /** How often the core hears that the run is alive, whatever it sent. */
 const HEARD_EVERY_MS = 1_000;
 
@@ -218,6 +225,7 @@ export function createOwnAi({
   codexStallMs = CODEX_STALL_MS,
   compactMs = COMPACT_MS,
   initializeMs = INITIALIZE_MS,
+  settleMs = SETTLE_MS,
 }: {
   command?: string | null;
   codexCommand?: string | null;
@@ -232,6 +240,8 @@ export function createOwnAi({
   compactMs?: number;
   /** How long a Note's conversation waits for Claude Code to take its hook before it stops. */
   initializeMs?: number;
+  /** How long it waits for Claude Code to take up an ended background task's result. */
+  settleMs?: number;
 } = {}): OwnAiRunner {
   const folderOf = (key: string) => {
     if (!conversations || !/^[A-Za-z0-9-]{1,64}$/.test(key)) {
@@ -775,6 +785,7 @@ export function createOwnAi({
                 asking.delete(id);
               },
               initializeMs,
+              settleMs,
               ...(noted && { processes: noted }),
               ...(request.modes && {
                 modes: {

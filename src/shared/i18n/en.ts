@@ -9666,6 +9666,7 @@ export const en = {
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
+  "noteAsk.problem.no-reply": "{agent} ended without a reply.",
   "noteAsk.problem.isolation":
     "{agent} can’t run here beside a hook or plugin your organization set.",
   "noteAsk.problem.access": "{agent} can no longer read this note, so it stopped.",

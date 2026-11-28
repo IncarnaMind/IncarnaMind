@@ -44,6 +44,10 @@
 // does between tool calls: it says it looks at the note, takes what was sent at step 1, reads the
 // note, takes what was sent at step 2, then answers the last request taken; "queue-turn" says it
 // writes its answer and answers at step 1, takes the next at step 2 and answers that at step 3.
+// Work in the background (#3897), as Claude Code 2.1.332 says it: "summary-background" says it
+// reads the interviews in parallel, starts a helper in the background and ends its turn; once the
+// mode file's ".step" reaches 1 the helper ends, and a turn of its own writes the summary as
+// "summary" does. "silent" ends with no words and changes nothing.
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -271,7 +275,7 @@ async function run(message) {
   const agent = new Client({ name: "fake-claude-code", version: "1.0.0" });
   await agent.connect(new StdioClientTransport({ ...serverOf(), stderr: "pipe" }));
   const { tools } = await agent.listTools();
-  say({
+  const begun = {
     type: "system",
     subtype: "init",
     model,
@@ -282,7 +286,8 @@ async function run(message) {
       ...tools.map((tool) => `mcp__incarnamind__${tool.name}`),
     ],
     mcp_servers: [{ name: "incarnamind", status: "connected" }],
-  });
+  };
+  say(begun);
   if (own && (mode.startsWith("ask-") || mode === "auto")) {
     if (mode === "ask-after-read") {
       const note = String(message.message.content).match(/mindId: ([^)]+)\)/)?.[1];
@@ -613,7 +618,26 @@ async function run(message) {
       });
       return;
     }
-    if (mode === "summary" || mode === "summary-gated") {
+    if (mode === "silent") {
+      await agent.close();
+      end("");
+      return;
+    }
+    if (mode === "summary-background") {
+      const reading = chinese
+        ? "我正在并行阅读这些访谈，读完后把总结写进你的笔记。"
+        : "I'm reading the interviews in parallel and will write the summary into your note once they're done.";
+      sayText(reading);
+      const task = { task_id: "a1", run_id: "r1", task_type: "local_agent" };
+      say({ type: "system", subtype: "task_started", ...task, is_backgrounded: true });
+      say({ type: "system", subtype: "background_tasks_changed", tasks: [task] });
+      end(reading);
+      await gate(1);
+      say({ type: "system", subtype: "task_notification", ...task, status: "completed" });
+      say({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+      say(begun);
+    }
+    if (mode === "summary" || mode === "summary-gated" || mode === "summary-background") {
       if (mode === "summary-gated") {
         sayText(chinese ? "正在查看你的笔记。" : "Looking at your note.");
         await gate(1);
@@ -645,6 +669,9 @@ async function run(message) {
         result: chinese
           ? "我已在你的笔记里写好渡轮访谈的总结。"
           : "I wrote a summary of the ferry interviews in your note.",
+        ...(mode === "summary-background" && {
+          origin: { kind: "task-notification", producer: "session-task", runId: "r1" },
+        }),
       });
       return;
     }

@@ -2956,3 +2956,229 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
     ]);
   });
 });
+
+describe("work Claude Code puts in the background in a Note's conversation (#3897)", () => {
+  const RECORDED = join(__dirname, "..", "fixtures", "claude-code-background");
+  /** The results of a recorded stream, in order: their words. */
+  const resultsOf = async (fixture: string) =>
+    (await readFile(join(RECORDED, `${fixture}.jsonl`), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).message)
+      .filter((message) => message.type === "result")
+      .map((message) => String(message.result));
+  /**
+   * Claude Code 2.1.332 as recorded on Haiku 5.5 with its input kept open: it plays the stream
+   * once the prompt comes, each echo of a message waiting for that message, the gaps of its
+   * recording shortened to 20 ms, or to `silentMs` where it said nothing for more than five
+   * seconds, and stays open after it. `spawned`: a file it writes the id of a process it starts in
+   * a group of its own to, as its shell does for a command in the background.
+   */
+  const replaying = (lines: readonly unknown[], silentMs = 20, spawned = "") => `
+    const say = (value) => console.log(JSON.stringify(value));
+    const recorded = ${JSON.stringify(lines)};
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const heard = [];
+    let wake = () => {};
+    const play = async () => {
+      if (${JSON.stringify(spawned)} !== "") {
+        const child = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+        require("node:fs").writeFileSync(${JSON.stringify(spawned)}, String(child.pid));
+        child.unref();
+      }
+      let echoes = 0;
+      let at = recorded[0]?.at ?? 0;
+      for (const each of recorded) {
+        const gap = each.at - at;
+        at = each.at;
+        await sleep(gap > 5000 ? ${silentMs} : Math.min(gap, 20));
+        const { message } = each;
+        if (message.type === "user" && message.isReplay === true && !message.origin) {
+          echoes += 1;
+          while (heard.length < echoes) await new Promise((resolve) => (wake = resolve));
+        }
+        say(message);
+      }
+      setInterval(() => {}, 1000);
+    };
+    require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+      const v = JSON.parse(line);
+      if (v.type === "control_request") {
+        say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+          response: { models: [], ...${HOOKS_TAKEN} } } });
+        return;
+      }
+      if (v.type !== "user") return;
+      heard.push(v);
+      wake();
+      if (heard.length === 1) void play();
+    });
+  `;
+  const recorded = async (fixture: string) =>
+    (await readFile(join(RECORDED, `${fixture}.jsonl`), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  const LATER = "In their note “Tides” (mindId: m1), the User's request: what is 2 plus 2?";
+  /** A request in a Note's conversation on the stand-in: how it ended, and its steps that end requests. */
+  const converse = async ({
+    stallMs = 60_000,
+    settleMs = 60_000,
+    later = false,
+    signal = new AbortController().signal,
+  }: {
+    stallMs?: number;
+    settleMs?: number;
+    later?: boolean;
+    signal?: AbortSignal;
+  } = {}) => {
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+    const steps: OwnAiProgress[] = [];
+    try {
+      const end = await createOwnAi({ conversations, stallMs, settleMs }).run({
+        client: "claude-code",
+        server: SERVER,
+        tools: "all",
+        own: {
+          ask: async () => "deny",
+          ...(later && {
+            meanwhile: (send: (id: string, prompt: string) => void) => send("b1", LATER),
+          }),
+        },
+        instructions: INSTRUCTIONS,
+        prompt: "In their note “Tides” (mindId: m1), the User's request: summarise the interviews",
+        conversation: {
+          key: "5c1e3a7b-9d2f-4b6a-8e0c-1f3a5b7d9e2c",
+          sessionId: SESSION,
+          resume: true,
+        },
+        progress: (step) => steps.push(step),
+        signal,
+      });
+      return {
+        end,
+        steps: steps.filter((step) => step.kind === "taken" || step.kind === "answered"),
+      };
+    } finally {
+      await rm(conversations, { recursive: true, force: true });
+    }
+  };
+  const SESSION = "6e4a2c8b-0d1f-4e3a-9b5c-7d9f1a3c5e7b";
+
+  // protects=a turn whose AI put a helper agent and a command in the background (Claude Code 2.1.332's task_started with is_backgrounded, background_tasks_changed, then task_notification and a turn of its own for each, recorded) reads on past each result until the last task's result is answered, quiet for seconds meanwhile without counting as a stall, and its reply is the words of every result; fails_when=it ends at the first result and the helpers are killed before they report, as the summary never reaching the Note was, or the silence while a command runs in the background is stopped as a stall
+  it("reads on until every task it started in the background has finished and been answered", async () => {
+    useClaude({ run: replaying(await recorded("helper-and-command"), 1_200) });
+    const run = await converse({ stallMs: 500 });
+    const results = await resultsOf("helper-and-command");
+    expect(results).toHaveLength(4);
+    expect(run.end).toEqual({ kind: "finished", reply: results.join("\n\n") });
+    expect(run.steps).toEqual([]);
+  }, 20_000);
+
+  // protects=a task that ends while a turn still goes is taken into that turn as a replayed message naming the task's run, and that turn's result answers it: the run ends there, at once, and the replay is never read as the echo of a request sent meanwhile; fails_when=the run waits for a turn that never comes, or a notification is counted as the User's message taken
+  it("ends at the result of the turn a finished task's result came into", async () => {
+    useClaude({ run: replaying(await recorded("finished-mid-turn")) });
+    const run = await converse();
+    const [reply] = await resultsOf("finished-mid-turn");
+    expect(run.end).toEqual({ kind: "finished", reply });
+    expect(run.steps).toEqual([]);
+  });
+
+  // protects=a message the User sends while the AI's command runs in the background is taken and answered, and the run reads on to the answer of the command it started, both words that reply; fails_when=the second request's answer is lost, or the run ends with the command still running
+  it("answers a message sent meanwhile and still reads on to the background command's result", async () => {
+    useClaude({ run: replaying(await recorded("asked-meanwhile")) });
+    const run = await converse({ later: true });
+    const [first, second, third] = await resultsOf("asked-meanwhile");
+    expect(run.steps).toEqual([
+      { kind: "answered", end: { kind: "finished", reply: first } },
+      { kind: "taken", id: "b1" },
+    ]);
+    expect(run.end).toEqual({ kind: "finished", reply: `${second}\n\n${third}` });
+  });
+
+  // protects=a conversation resumed after a turn whose helper was stopped first answers that helper's end with an empty result, before it takes the prompt (recorded): the run reads on to the prompt's own answer; fails_when=the follow-up ends at that empty result and shows "Worked for 3s" with no reply
+  it("doesn't end a resumed conversation at the empty answer to an earlier turn's stopped helper", async () => {
+    useClaude({ run: replaying(await recorded("resumed-after-stop")) });
+    const run = await converse();
+    const results = await resultsOf("resumed-after-stop");
+    expect(results[0]).toBe("");
+    expect(run.end).toEqual({ kind: "finished", reply: results.at(-1) });
+  });
+
+  // protects=a task the AI stopped itself (TaskStop, recorded) is never answered, so the run ends at that turn's result at once, and a command that failed in the background is answered as one that finished is; fails_when=the run waits for an answer that never comes
+  it.each([
+    ["stopped-by-itself", 1],
+    ["command-failed", 2],
+  ] as const)(
+    "ends once a task it stopped or that failed is done with (%s)",
+    async (fixture, count) => {
+      useClaude({ run: replaying(await recorded(fixture)) });
+      const run = await converse();
+      const results = await resultsOf(fixture);
+      expect(results).toHaveLength(count);
+      expect(run.end).toEqual({ kind: "finished", reply: results.join("\n\n") });
+    },
+  );
+
+  // protects=with nothing left in the background, a task's end Claude Code never takes up ends the run at its last result after a short wait, not at the stall limit or never; fails_when=a run whose work is all done stays "working" until it is stopped as stalled
+  it("ends with the last result when an ended task is never taken up", async () => {
+    const lines = [
+      init(["Bash"]),
+      { type: "user", isReplay: true, message: { role: "user", content: "summarise" } },
+      {
+        type: "system",
+        subtype: "task_started",
+        task_id: "b1",
+        run_id: "r1",
+        is_backgrounded: true,
+        task_type: "local_bash",
+      },
+      { type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "b1" }] },
+      { ...done, result: "Started it in the background." },
+      {
+        type: "system",
+        subtype: "task_notification",
+        task_id: "b1",
+        run_id: "r1",
+        status: "completed",
+      },
+      { type: "system", subtype: "background_tasks_changed", tasks: [] },
+    ].map((message, at) => ({ at, message }));
+    useClaude({ run: replaying(lines) });
+    await expect(converse({ stallMs: 5_000, settleMs: 300 })).resolves.toEqual({
+      end: { kind: "finished", reply: "Started it in the background." },
+      steps: [],
+    });
+  });
+
+  // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included; fails_when=background work goes on after Stop
+  it.skipIf(process.platform === "win32")(
+    "ends everything when stopped while work goes on in the background",
+    async () => {
+      const marker = join(await mkdtemp(join(tmpdir(), "own-ai-background-")), "child.pid");
+      const lines = await recorded("helper-and-command");
+      useClaude({ run: replaying(lines, 30_000, marker) });
+      const stop = new AbortController();
+      const going = converse({ signal: stop.signal });
+      // The tree is looked up as the run goes; Stop comes once the child is there.
+      setTimeout(() => stop.abort(), 2_500);
+      await expect(going).rejects.toThrow();
+      const pid = Number(await readFile(marker, "utf8"));
+      const alive = () => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      try {
+        await vi.waitFor(() => expect(alive()).toBe(false), { timeout: 5_000 });
+      } finally {
+        if (alive()) process.kill(pid, "SIGKILL");
+        await rm(dirname(marker), { recursive: true, force: true });
+      }
+    },
+    15_000,
+  );
+});

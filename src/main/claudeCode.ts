@@ -57,6 +57,11 @@ export interface ClaudeCodeTurn {
     /** How long Claude Code may take to answer `initialize`, before which nothing is sent. */
     initializeMs: number;
     /**
+     * How long, with nothing left in the background, a turn waits for Claude Code to take up a
+     * finished task's result it hasn't answered, before it ends with the last result (#3897).
+     */
+    settleMs: number;
+    /**
      * The permission mode chosen by IncarnaMind's input for the conversation (#3765): the turn
      * starts in `start`, by `--permission-mode`, and each mode given to `hear`'s listener once the
      * prompt has gone is asked of Claude Code at once; one it refuses goes to `refused`, with its
@@ -285,12 +290,75 @@ const userMessage = (content: string) => ({
 });
 
 /**
+ * What Claude Code 2.1.332 says of the work it puts in the background (#3897): `task_started` with
+ * `is_backgrounded` for a helper agent or a command it started so, `background_tasks_changed` with
+ * every task running now, and `task_notification` once one has ended. It answers an ended task's
+ * result in a turn of its own in the same process, begun by `system/init`, or in the turn going,
+ * where it comes in as a replayed message; either way with that task's run as the `origin`. A task
+ * it stopped itself is never answered.
+ */
+function backgroundWork() {
+  const running = new Set<string>();
+  const started = new Set<string>();
+  // Each ended task's run not yet answered: true once Claude Code has taken it up.
+  const unanswered = new Map<string, boolean>();
+  const runOf = (origin: Record<string, unknown>) =>
+    origin.kind === "task-notification" && typeof origin.runId === "string" ? origin.runId : null;
+  return {
+    hear(msg: Record<string, unknown>) {
+      if (msg.type !== "system") return;
+      if (msg.subtype === "background_tasks_changed" && Array.isArray(msg.tasks)) {
+        running.clear();
+        for (const task of msg.tasks.map(object)) {
+          if (typeof task.task_id === "string") running.add(task.task_id);
+        }
+      } else if (
+        msg.subtype === "task_started" &&
+        msg.is_backgrounded === true &&
+        msg.owned_by_subagent !== true &&
+        typeof msg.task_id === "string"
+      ) {
+        started.add(msg.task_id);
+      } else if (
+        msg.subtype === "task_notification" &&
+        typeof msg.task_id === "string" &&
+        started.has(msg.task_id) &&
+        typeof msg.run_id === "string" &&
+        msg.status !== "stopped"
+      ) {
+        unanswered.set(msg.run_id, false);
+      } else if (msg.subtype === "init") {
+        for (const run of unanswered.keys()) unanswered.set(run, true);
+      }
+    },
+    /** A replayed message that brings an ended task's result into the turn going. */
+    taken(origin: Record<string, unknown>) {
+      const run = runOf(origin);
+      if (run !== null && unanswered.has(run)) unanswered.set(run, true);
+    },
+    /** A result answers what its turn took up. */
+    answered(origin: Record<string, unknown>) {
+      const run = runOf(origin);
+      if (run !== null) unanswered.delete(run);
+      for (const [each, taken] of unanswered) if (taken) unanswered.delete(each);
+    },
+    running: () => running.size > 0,
+    /** Whether a result is still to come for what it started: one runs, or one ended unanswered. */
+    goesOn: () => running.size > 0 || unanswered.size > 0,
+    /** Whether nothing runs, and Claude Code has taken up no ended task's result to answer. */
+    notTakenUp: () => running.size === 0 && [...unanswered.values()].every((taken) => !taken),
+  };
+}
+
+/**
  * A turn with Claude Code's own abilities (#3653): its `initialize`, which registers IncarnaMind's
  * hook, goes first, and the prompt only once Claude Code has taken it; the input stays open until
  * the result, since each permission question is answered there. A question of another kind than a
  * tool's gets an error, so it never waits on a host that can't answer it. A request sent meanwhile
  * goes in after the prompt, and a result while one is still to be taken doesn't end the turn:
- * Claude Code runs it next in the same process (#3765). It ends with everything it started.
+ * Claude Code runs it next in the same process (#3765). Nor does a result while work it put in the
+ * background is still to be answered: the turn ends at the result after the last of it, its reply
+ * the words of each result since (#3897). It ends with everything it started.
  */
 function readOwnTurn(
   child: ChildProcess,
@@ -320,16 +388,33 @@ function readOwnTurn(
   // Each mode asked of Claude Code while the turn runs, by its request's id (#3765).
   const modesAsked = new Map<string, string>();
   let stopHearing = () => {};
+  const background = backgroundWork();
+  // The words of each result the turn read on past, and the last such result, which the turn
+  // ends with if Claude Code never takes up an ended task's result.
+  let replied: string[] = [];
+  let last: Record<string, unknown> | null = null;
+  const settled = new AbortController();
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  // Read on past a result, once nothing runs in the background and Claude Code has taken up
+  // nothing of it to answer, the turn ends with that result if it still hasn't a little later.
+  const settleLater = () => {
+    if (last === null || settling !== undefined || !background.notTakenUp()) return;
+    settling = setTimeout(() => {
+      settling = undefined;
+      if (background.notTakenUp()) settled.abort();
+    }, own.settleMs);
+  };
   return readJsonLines(child, {
     agent: "Claude Code",
-    signal: AbortSignal.any([turn.signal, unanswered.signal]),
+    signal: AbortSignal.any([turn.signal, unanswered.signal, settled.signal]),
     end: tree.end,
     maxBytes: turn.maxResponseBytes,
     rawMaxBytes: turn.partial ? turn.maxResponseBytes * RAW_TIMES : turn.maxResponseBytes,
     counted: (message) => message.type !== "stream_event",
     ...(turn.stallMs !== undefined && { stallMs: turn.stallMs }),
     ...(turn.progressed && { progressed: turn.progressed }),
-    ...(turn.busy && { busy: turn.busy }),
+    // A command in the background can run for minutes without a word.
+    busy: () => background.running() || (turn.busy?.() ?? false),
     begin(stdin) {
       input = stdin;
       write(stdin, {
@@ -401,6 +486,10 @@ function readOwnTurn(
         return undefined;
       }
       if (msg.type === "user" && msg.isReplay === true) {
+        if (object(msg.origin).kind === "task-notification") {
+          background.taken(object(msg.origin));
+          return undefined;
+        }
         if (!promptTaken) promptTaken = true;
         else {
           const id = untaken.shift();
@@ -443,23 +532,50 @@ function readOwnTurn(
         if (typeof msg.request_id === "string") own.withdrawn(msg.request_id);
         return undefined;
       }
-      // With a request still to be taken, a result ends only the one before: Claude Code runs it
-      // next. One before the prompt was taken (a conversation it doesn't have) ends it all.
-      if (msg.type === "result" && promptTaken && untaken.length > 0) {
-        own.answered?.(msg);
+      background.hear(msg);
+      if (msg.type === "system" && msg.subtype === "init") {
+        // A turn of Claude Code's own begins: its result is the one to end with.
+        last = null;
+        clearTimeout(settling);
+        settling = undefined;
+      } else if (msg.type === "system") settleLater();
+      if (msg.type === "result") {
+        const origin = object(msg.origin);
+        // Before the prompt was taken, a resumed conversation answers what an earlier turn left
+        // ended in the background, with no words: not this request's answer.
+        if (!promptTaken && origin.kind === "task-notification") return undefined;
+        // One before the prompt was taken otherwise (a conversation it doesn't have) ends it all.
+        if (!promptTaken) return msg;
+        background.answered(origin);
+        const words = typeof msg.result === "string" ? msg.result.trim() : "";
+        const whole = { ...msg, result: [...replied, words].filter(Boolean).join("\n\n") };
+        // With a request still to be taken, a result ends only the one before: Claude Code runs
+        // it next.
+        if (untaken.length > 0) {
+          replied = [];
+          own.answered?.(whole);
+          return undefined;
+        }
+        if (!background.goesOn()) return whole;
+        if (words !== "") replied.push(words);
+        last = whole;
+        clearTimeout(settling);
+        settling = undefined;
+        settleLater();
         return undefined;
       }
-      if (msg.type === "result") return msg;
       turn.onMessage?.(msg);
       return undefined;
     },
   })
     .catch((error: unknown) => {
+      if (settled.signal.aborted && last && !turn.signal.aborted) return last;
       if (unanswered.signal.aborted && !turn.signal.aborted) throw new ClaudeCodeHookError();
       throw error;
     })
     .finally(() => {
       clearTimeout(waiting);
+      clearTimeout(settling);
       stopHearing();
     });
 }

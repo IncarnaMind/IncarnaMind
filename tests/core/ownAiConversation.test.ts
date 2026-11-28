@@ -964,6 +964,27 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect((await ended())?.applied).toHaveLength(1);
   });
 
+  // protects=a request its AI ends with no words and nothing changed ends as a problem the User reads and can ask again, never an empty landed reply; one that ends with no words but changed the Note lands, its change being the answer (#3897); fails_when=the conversation shows an empty "Worked for Ns" with no reply, or a quiet change reads as a failure
+  it("says the AI ended without a reply when it wrote nothing and changed nothing", async () => {
+    const silent = runner(async () => ({ kind: "finished", reply: "" }));
+    const quiet = await written(silent.adapter);
+    const convId = convOf(
+      await quiet.core.askInNote({ mindId: quiet.mindId, words: "where is the summary?" }),
+    );
+    expect(await quiet.ended()).toMatchObject({ state: "failed", problem: "no-reply", reply: "" });
+    expect(await quiet.core.noteConversation(convId)).toMatchObject([
+      { outcome: "failed", problem: "no-reply" },
+    ]);
+
+    const changing = runner(async (agent, request) => {
+      await rewrite(agent, mindIdOf(request), [[FARES, FARES.toUpperCase()]]);
+      return { kind: "finished", reply: "" };
+    });
+    const changed = await written(changing.adapter);
+    await changed.core.askInNote({ mindId: changed.mindId, words: "in capitals" });
+    expect(await changed.ended()).toMatchObject({ state: "landed", problem: null });
+  });
+
   // protects=a request's line and end tell only its own run's calls: the same connection's other work, such as the User's own session changing another Note meanwhile, tells nothing there; fails_when=a request reports a change or a refusal it didn't make
   it("tells only its own run's calls", async () => {
     let elsewhere: () => Promise<void> = async () => undefined;
