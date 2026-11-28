@@ -15,9 +15,14 @@ import {
   MAX_CHECKED_CLAIMS,
   MAX_CHECKS_AN_HOUR,
 } from "../../src/core/agents/access";
-import { CONVERSATION_TOOLS, type RunGrant } from "../../src/core/agents/askedChecks";
+import {
+  CHECK_RUN_TOOLS,
+  CONVERSATION_TOOLS,
+  type RunGrant,
+} from "../../src/core/agents/askedChecks";
 import type { AgentCitation } from "../../src/core/agents/citations";
 import { createHandOverTurns } from "../../src/core/agents/handedFiles";
+import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
 import type { KeptRequest } from "../../src/core/agents/requests";
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import type { OutsideAnswer } from "../../src/core/answers";
@@ -44,6 +49,7 @@ function accessAnswering(
   outcome: OutsideAnswer,
   overrides: Partial<AgentAccessDeps> = {},
   grant?: RunGrant,
+  askedIn: string | null = null,
 ) {
   const deps: AgentAccessDeps = {
     sorting: { list: vi.fn(), submit: vi.fn() },
@@ -164,7 +170,7 @@ function accessAnswering(
     checksWritten: () => false,
     ...overrides,
   };
-  return createAgentAccess(deps, "pairing", grant);
+  return createAgentAccess(deps, "pairing", grant, askedIn);
 }
 
 describe("refreshing a shared live Transcript", () => {
@@ -1535,5 +1541,137 @@ describe("an example the User asks their AI in (#3791)", () => {
     ]);
     const walledNote = exampleAccess(asked, undefined, behindAWall("note"));
     expect(await searched(walledNote)).toEqual(["tides"]);
+  });
+
+  // protects=a reply in a fresh example Note persists and re-hydrates its example Document Citations without polluting grantless access, and a reply check grant lends the example Note (#3889); fails_when=example Note reply citations drop to not-found or leak into grantless access
+  it("persists and hydrates reply Citations for a fresh example Note via askedIn and lends on reply check grant (#3889)", async () => {
+    const examplePassage = passageOf("credit-results", "credit-results");
+    const exampleQuote = examplePassage.text;
+    const sharedCites = new Map<string, AgentCitation>();
+    const passageCites = createPassageCiteRegistry();
+    const overrides: Partial<AgentAccessDeps> = {
+      exampleNotes: () => [EXAMPLE],
+      exampleDocuments: (mindId) => (mindId === EXAMPLE ? ["credit-results"] : null),
+      requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
+      search: async (_query, documentIds) =>
+        documentIds.map((documentId) => passageOf(documentId, documentId)),
+      passage: (id) => (id === examplePassage.passageId ? examplePassage : null),
+      liveDocuments: () => [
+        { id: "tides", name: "Tides", contentHash: "h-tides" },
+        { id: "credit-results", name: "Credit Results", contentHash: examplePassage.contentHash },
+      ],
+      citing: {
+        locate: () => null,
+        citeQuote: (passageId, quote) =>
+          passageId === examplePassage.passageId && quote === exampleQuote
+            ? {
+                passageId: examplePassage.passageId,
+                documentId: "credit-results",
+                documentName: "Credit Results",
+                contentHash: examplePassage.contentHash,
+                pageFrom: examplePassage.pageFrom,
+                pageTo: examplePassage.pageTo,
+                location: null,
+                quote,
+                check: "found",
+                checkReason: null,
+              }
+            : null,
+      },
+      recheck: ({ documentId, quote }) => ({
+        check: documentId === "credit-results" && quote === exampleQuote ? "found" : "not-found",
+        checkReason: null,
+        passageId: examplePassage.passageId,
+        contentHash: examplePassage.contentHash,
+        pageFrom: examplePassage.pageFrom,
+        pageTo: examplePassage.pageTo,
+        location: null,
+      }),
+      citations: {
+        documentsOf: () => new Set(),
+        find: (_pairingId, token) => sharedCites.get(token) ?? null,
+        mint: (pairingId, citation) => {
+          const minted: AgentCitation = {
+            token: "ex9k2m4p",
+            pairingId,
+            passageId: citation.passageId,
+            documentId: citation.documentId,
+            documentName: citation.documentName,
+            contentHash: citation.contentHash,
+            pageFrom: citation.pageFrom,
+            pageTo: citation.pageTo,
+            location: citation.location,
+            quote: citation.quote,
+          };
+          sharedCites.set(minted.token, minted);
+          return minted;
+        },
+      },
+      passageCites,
+    };
+
+    const runGrant: RunGrant = {
+      kind: "conversation",
+      tools: CONVERSATION_TOOLS,
+      front: { mindId: EXAMPLE, selection: null, words: "What was the margin?", folder: null },
+    };
+    const runAccess = accessAnswering({ asked: false, reason: "not-ready" }, overrides, runGrant);
+    const found = await runAccess.search({ query: "gross margin", cited: true });
+    const creditPassage = found.passages.find((each) => each.documentId === "credit-results");
+    const handle = creditPassage?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+    expect(handle).not.toBe("");
+
+    // Persisting and hydrating with askedIn: EXAMPLE resolves the example Document Citation.
+    const scopedAccess = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      overrides,
+      undefined,
+      EXAMPLE,
+    );
+    const persisted = scopedAccess.persistReplyCitations(`Revenue rose. ${handle}`);
+    expect(persisted.reply).toBe("Revenue rose. [cite:ex9k2m4p]");
+    expect(persisted.citations).toEqual([]);
+    const hydrated = scopedAccess.citationsNow(["ex9k2m4p"]);
+    expect(hydrated[0]?.citation).toMatchObject({
+      check: "found",
+      documentId: "credit-results",
+    });
+
+    // Grantless access without askedIn keeps the example Document outside reach on both persist and hydrate.
+    const grantlessAccess = accessAnswering({ asked: false, reason: "not-ready" }, overrides);
+    const grantlessPersisted = grantlessAccess.persistReplyCitations(`Revenue rose. ${handle}`);
+    expect(grantlessPersisted.reply).not.toContain("ex9k2m4p");
+    expect(grantlessPersisted.citations[0]?.citation).toMatchObject({
+      check: "not-found",
+      documentId: "",
+    });
+    const grantlessHydrated = grantlessAccess.citationsNow(["ex9k2m4p"]);
+    expect(grantlessHydrated[0]).toMatchObject({
+      report: { check: "unknown" },
+      citation: null,
+    });
+
+    // Reply check grant lends the example Note through grant.reply.scopeMindId.
+    const checkGrant: RunGrant = {
+      kind: "check",
+      mindId: "reply:turn-1",
+      reply: { turnId: "turn-1", scopeMindId: EXAMPLE },
+      tools: CHECK_RUN_TOOLS,
+    };
+    const lentForReplyCheck = lentExamples(
+      {
+        exampleNotes: () => [EXAMPLE],
+        exampleDocuments: (mindId) => (mindId === EXAMPLE ? ["credit-results"] : null),
+        requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
+        minds: () => [exampleMind(null)],
+        folders: () => [],
+        wallOf: () => null,
+        documentsIn: () => [],
+      },
+      { id: "pairing", folderIds: [ALL_SHARED_ID] },
+      { grant: checkGrant },
+    );
+    expect([...lentForReplyCheck.mindIds]).toEqual([EXAMPLE]);
+    expect(lentForReplyCheck.documentIds).toEqual(["credit-results"]);
   });
 });

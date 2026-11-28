@@ -1774,6 +1774,7 @@ export function createAgentAccess(
   shared: AgentAccessDeps,
   pairingId: string,
   grant?: RunGrant,
+  askedIn: string | null = null,
 ): AgentAccess {
   // What is lent, and which Notes are the examples, are read once for each stretch of a call that
   // runs without waiting: its loops ask for them once a Note and once a Transcript, and nothing they
@@ -1781,7 +1782,7 @@ export function createAgentAccess(
   const exampleNotes = oncePerStretch(() => shared.exampleNotes());
   const reach = { ...shared, exampleNotes };
   const lent = oncePerStretch((pairing: AdmittedPairing) =>
-    lentExamples(reach, pairing, { grant }),
+    lentExamples(reach, pairing, { grant, askedIn }),
   );
   const deps: AgentAccessDeps = { ...reach, lent };
   const passageCites = deps.passageCites ?? createPassageCiteRegistry();

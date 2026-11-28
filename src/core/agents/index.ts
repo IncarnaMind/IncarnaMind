@@ -1318,14 +1318,20 @@ export function createAgents(options: AgentsOptions) {
      * Of `tokens`, the Citations IncarnaMind gave this connection or persisted on the reply,
      * checked against their Document as it is now within the connection's reach; none once the
      * connection is gone. Unfound or cant-check Citations stay so they show as such (#3889).
+     * When `mindId` is an example Note, lends its example Documents without polluting the
+     * pairing's grantless cache.
      */
     citationsOf(
       pairingId: string,
       tokens: readonly string[],
       stored?: ReadonlyMap<string, NoteCitation>,
+      mindId?: string,
     ): NoteCitation[] {
       if (tokens.length === 0) return [];
-      let access = replyCitations.get(pairingId);
+      const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
+      let access = scoped
+        ? createAgentAccess(accessDeps, pairingId, undefined, mindId)
+        : replyCitations.get(pairingId);
       if (!access) {
         access = createAgentAccess(accessDeps, pairingId);
         replyCitations.set(pairingId, access);
@@ -1335,7 +1341,7 @@ export function createAgents(options: AgentsOptions) {
         checked = access.citationsNow(tokens, stored);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
-        replyCitations.delete(pairingId);
+        if (!scoped) replyCitations.delete(pairingId);
         return [];
       }
       return checked.flatMap(({ report, citation }, index) => {
@@ -1357,9 +1363,16 @@ export function createAgents(options: AgentsOptions) {
      * Resolves sentence handles and inline quotes in a completed Note conversation reply into
      * durable Citation tokens before saving the reply (#3753, #3889).
      */
-    persistReplyCitations(pairingId: string, reply: string): PersistedReplyCitations {
+    persistReplyCitations(
+      pairingId: string,
+      reply: string,
+      mindId?: string,
+    ): PersistedReplyCitations {
       if (!reply.includes("[cite:")) return { reply, citations: [] };
-      let access = replyCitations.get(pairingId);
+      const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
+      let access = scoped
+        ? createAgentAccess(accessDeps, pairingId, undefined, mindId)
+        : replyCitations.get(pairingId);
       if (!access) {
         access = createAgentAccess(accessDeps, pairingId);
         replyCitations.set(pairingId, access);
@@ -1368,7 +1381,7 @@ export function createAgents(options: AgentsOptions) {
         return access.persistReplyCitations(reply);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
-        replyCitations.delete(pairingId);
+        if (!scoped) replyCitations.delete(pairingId);
         return { reply, citations: [] };
       }
     },

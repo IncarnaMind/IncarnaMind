@@ -7728,8 +7728,10 @@ export function createCore(adapters: CoreAdapters): Core {
     askable: (mindId) => agents.askable(mindId),
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
-    citationsOf: (pairingId, tokens, stored) => agents.citationsOf(pairingId, tokens, stored),
-    persistReplyCitations: (pairingId, reply) => agents.persistReplyCitations(pairingId, reply),
+    citationsOf: (pairingId, tokens, stored, mindId) =>
+      agents.citationsOf(pairingId, tokens, stored, mindId),
+    persistReplyCitations: (pairingId, reply, mindId) =>
+      agents.persistReplyCitations(pairingId, reply, mindId),
     releaseReplyEvidence: (turnIds) => {
       for (const turnId of turnIds) {
         ownAiChecks.stopReply(turnId);

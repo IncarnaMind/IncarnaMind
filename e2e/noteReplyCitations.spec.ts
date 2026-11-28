@@ -311,9 +311,11 @@ test("English: Document reply carries Citations (including not-found), checks on
     await setWindowSize(app, window, 900, 760);
     await motionSettled(window);
     await capture(window, "3889-checked-claim-card-en-900");
+    await window.mouse.move(10, 10);
     await window.keyboard.press("Escape");
     await expect(claimCard).toHaveCount(0);
     await setWindowSize(app, window, 1440, 900);
+    await motionSettled(window);
 
     // 6. "Put it in the Note" AFTER checking: carries Citations AND ClaimCheck marks straight into the Note!
     await pointAndClick(window, checkedTurn.getByTestId("note-column-put-in-note"));
@@ -416,8 +418,11 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     await setWindowSize(app, window, 900, 760);
     await motionSettled(window);
     await capture(window, "3889-checked-claim-card-zh-900");
+    await window.mouse.move(10, 10);
     await window.keyboard.press("Escape");
+    await expect(claimCard).toHaveCount(0);
     await setWindowSize(app, window, 1440, 900);
+    await motionSettled(window);
 
     // 4. "放入笔记" writes checked reply with Citations & ClaimCheck marks into the Note + Undo.
     await pointAndClick(window, citedTurn.getByTestId("note-column-put-in-note"));

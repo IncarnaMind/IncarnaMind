@@ -168,11 +168,13 @@ export interface OwnAiConversationsOptions {
     pairingId: string,
     tokens: readonly string[],
     stored?: ReadonlyMap<string, NoteCitation>,
+    mindId?: string,
   ): NoteCitation[];
   /** Resolves sentence handles and inline quotes in a completed reply into durable Citation tokens (#3753, #3889). */
   persistReplyCitations?(
     pairingId: string,
     reply: string,
+    mindId?: string,
   ): { reply: string; citations: NoteCitation[] };
   /** Releases retained check evidence for reply turns whose conversation was deleted (#3889). */
   releaseReplyEvidence?(turnIds: readonly string[]): void;
@@ -719,7 +721,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (options.lifetime.aborted) return null;
     const persisted =
       rest.reply && options.persistReplyCitations
-        ? options.persistReplyCitations(turn.pairingId, rest.reply)
+        ? options.persistReplyCitations(turn.pairingId, rest.reply, turn.mindId)
         : { reply: rest.reply ?? "", citations: [] as NoteCitation[] };
     const { reply, citations: storedCitations } = persisted;
     const tokens = tokensOfReply(reply);
@@ -728,7 +730,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ? new Map(storedCitations.map((each) => [each.token, each]))
         : undefined;
     const liveCitations =
-      tokens.length > 0 ? options.citationsOf(turn.pairingId, tokens, storedMap) : [];
+      tokens.length > 0 ? options.citationsOf(turn.pairingId, tokens, storedMap, turn.mindId) : [];
     const byToken = new Map(liveCitations.map((each) => [each.token, each]));
     const citations = tokens.flatMap((token) => {
       const cited = byToken.get(token);
@@ -2138,22 +2140,37 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
       closed.set(each.turn_id, [...(closed.get(each.turn_id) ?? []), action]);
     }
-    // One look at every token of the conversation, each against its Document as it is now.
-    const foundByPairing = new Map<string, Map<string, NoteCitation>>();
-    for (const pairingId of new Set(pairingIdByConversation.values())) {
-      const pairingRows = rows.filter(
-        (row) => pairingIdByConversation.get(row.conversation_id) === pairingId,
-      );
+    // One look at every token per (pairing, originating Note), so turns asked on an example Note
+    // hydrate with that Note's example lending while other Notes stay strictly within pairing scope.
+    const foundByScope = new Map<string, Map<string, NoteCitation>>();
+    const scopeKey = (pairingId: string, mindId: string) => `${pairingId}\0${mindId}`;
+    const groups = new Map<string, { pairingId: string; mindId: string; rows: TurnRow[] }>();
+    for (const row of rows) {
+      const pairingId = pairingIdByConversation.get(row.conversation_id) ?? "";
+      const key = scopeKey(pairingId, row.mind_id);
+      let group = groups.get(key);
+      if (!group) {
+        group = { pairingId, mindId: row.mind_id, rows: [] };
+        groups.set(key, group);
+      }
+      group.rows.push(row);
+    }
+    for (const [key, group] of groups) {
       const stored = new Map<string, NoteCitation>();
-      for (const row of pairingRows) {
+      for (const row of group.rows) {
         for (const each of parseReplyCitations(row.reply_citations)) stored.set(each.token, each);
       }
-      const tokens = [...new Set(pairingRows.flatMap((row) => tokensOfReply(row.reply)))];
-      foundByPairing.set(
-        pairingId,
+      const tokens = [...new Set(group.rows.flatMap((row) => tokensOfReply(row.reply)))];
+      foundByScope.set(
+        key,
         new Map(
           options
-            .citationsOf(pairingId, tokens, stored.size > 0 ? stored : undefined)
+            .citationsOf(
+              group.pairingId,
+              tokens,
+              stored.size > 0 ? stored : undefined,
+              group.mindId || undefined,
+            )
             .map((cited) => [cited.token, cited]),
         ),
       );
@@ -2165,7 +2182,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
     return rows.map((row) => {
       const pairingId = pairingIdByConversation.get(row.conversation_id) ?? "";
-      const found = foundByPairing.get(pairingId);
+      const found = foundByScope.get(scopeKey(pairingId, row.mind_id));
       const now = running.get(row.conversation_id);
       const note = statusOf(row.mind_id, row.mind_title);
       return {
@@ -2402,7 +2419,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const tokens = tokensOfReply(row.reply);
       const live =
         tokens.length > 0
-          ? options.citationsOf(row.pairing_id, tokens, stored.size > 0 ? stored : undefined)
+          ? options.citationsOf(
+              row.pairing_id,
+              tokens,
+              stored.size > 0 ? stored : undefined,
+              row.mind_id || undefined,
+            )
           : [];
       const byToken = new Map(live.map((each) => [each.token, each]));
       return {
