@@ -8891,8 +8891,31 @@ export const en = {
   "agents.propose.text": "Give the text for {name}.",
   "agents.propose.textTooLong": "The text for {name} is longer than {max} characters.",
   "agents.propose.version": "Give the version read_mind returned with named.",
+  "agents.propose.citationNotFound":
+    "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
+  "agents.propose.citationNotFoundShort":
+    "Not attached: this quote wasn’t found word for word in that passage.",
+  "agents.propose.citationNotFoundFile":
+    "Not attached: this quote wasn’t found word for word in that file.",
+  "agents.propose.citationCantCheck":
+    "Not attached: this quote couldn’t be checked in that passage. Copy a longer exact phrase from the passage below and update the note:",
+  "agents.propose.citationCantCheckShort":
+    "Not attached: this quote couldn’t be checked in that passage.",
+  "agents.propose.citationUnknownPassage":
+    "Not attached: there is no passage “{passageId}” in the Folders shared with this agent. Give the passageId exactly as search or read_passages returned it.",
+  "agents.propose.citationUnknownHandle":
+    "Not attached: unknown or expired sentence handle. Read the passage again with cited: true.",
+  "agents.propose.citationHandleOutOfReach":
+    "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
+  "agents.propose.citationMalformed":
+    "Not attached: malformed citation tag. Use a sentence handle from cited: true, [cite:passageId: exact quote], or a token from cite.",
+  "agents.propose.citationTooManyFiles":
+    "Not attached: at most {max} file citations are checked in one call. Cite the rest in a follow-up call.",
+  "agents.create.emptyText": "Give the note’s text.",
   "agents.propose.outsideSelection":
     "It waits for the User in the note: it changes more than the words they selected. A change to those words alone, sent in a call of its own, applies at once.",
+  "agents.propose.heldMostText":
+    "It waits for the User in the note: it rewrites most of their own text, so they can choose Apply or Discard.",
   "agents.propose.ownOutsideSelection":
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstAdd":
@@ -8986,7 +9009,7 @@ export const en = {
   "agents.pairing.reads": "Reads {folders}",
   "agents.pairing.readsNothing": "Reads no Folders yet",
   "agents.pairing.readsAll": "Reads all your Documents and notes, and what you add later",
-  "agents.pairing.proposes": "Writes notes, Canvases and files there; proposes changes to yours",
+  "agents.pairing.proposes": "Writes notes, Canvases and files; edits notes; proposes deck changes",
   "agents.pairing.inside": "Also reads the Folders inside: {folders}",
   "agents.folders.sharedWith": "Included with {folder}",
   "agents.pairing.lastUsed": "Last used {when}",
@@ -9030,8 +9053,24 @@ export const en = {
     "The last of your {total} Suggestions wasn’t taken, to keep this call short: send it again in another call.",
   "agents.sorting.left.other":
     "The last {count} of your {total} Suggestions weren’t taken, to keep this call short: send them again in another call.",
+  "agents.sorting.moreWaiting.one":
+    "1 more Document still waits to be organized. Call list_sorting again for the next batch; reuse a listed Folder by folderId where it fits, or name a new Folder if none does.",
+  "agents.sorting.moreWaiting.other":
+    "{count} more Documents still wait to be organized. Call list_sorting again for the next batch; reuse listed Folders by folderId where they fit, or name a new Folder if 3 or more share an area that fits none.",
+  "agents.sorting.moreWaitingWithTags.one":
+    "1 more Document still waits to be organized (plus {tags} that will follow for Tags). Call list_sorting again for the next batch; reuse a listed Folder by folderId where it fits, or name a new Folder if none does.",
+  "agents.sorting.moreWaitingWithTags.other":
+    "{count} more Documents still wait to be organized (plus {tags} that will follow for Tags). Call list_sorting again for the next batch; reuse listed Folders by folderId where they fit, or name a new Folder if 3 or more share an area that fits none.",
+  "agents.sorting.moreTags.one":
+    "1 more Document still waits for Tags before organizing is complete. Call list_sorting again, then send only documentId, version, and tagIds in propose_sorting—never folderId or newFolder (skip it if no listed Tag fits).",
+  "agents.sorting.moreTags.other":
+    "{count} more Documents still wait for Tags before organizing is complete. Call list_sorting again for the next batch, then send only documentId, version, and tagIds in propose_sorting for Documents matching a listed Tag—never folderId or newFolder.",
+  "agents.sorting.tagsOnlyNote":
+    "These Documents already have suggested Folders and need Tags only. In propose_sorting, send only documentId, version, and tagIds for Documents matching a listed Tag—do not send folderId or newFolder.",
   "agents.sorting.invalid":
     "The Documents or choices have changed. List the waiting Documents again and use their current Folders and Tags.",
+  "agents.sorting.invalidItem":
+    "Proposal for Document {id} had an invalid or outdated {field}. List the waiting Documents again and use their current ids, versions, Folders and Tags.",
   "agents.activity.list_sorting": "Read Documents waiting to be organized",
   "agents.activity.propose_sorting": "Suggested Folders and Tags",
   "organizeReview.agent": "Suggested by {agent}",
@@ -9163,10 +9202,10 @@ export const en = {
     "Your Documents aren’t in Folders yet, so these are all of them. To share some, put them in a Folder first.",
   "agents.connect.noneYet": "No Documents yet: it reads those added outside a Folder.",
   "agents.connect.pickOne": "Choose at least one Folder.",
-  "agents.propose.label": "Let it write notes and propose changes in these Folders",
-  "agents.propose.label.all": "Let it write notes and propose changes",
+  "agents.propose.label": "Let it write and edit notes in these Folders",
+  "agents.propose.label.all": "Let it write and edit notes",
   "agents.propose.hint":
-    "Its notes appear at once. A change it proposes to a deck waits until you confirm it. IncarnaMind reads only the files it names or hands over.",
+    "Its notes and note changes appear at once. Changes to a deck wait until you confirm them. IncarnaMind reads only the files it names or hands over.",
   // What it may read (#3544): all, said in words while there is no Folder to choose instead.
   "agents.connect.reads.all":
     "It can read all your Documents and notes. What it reads goes to its AI model.",
@@ -9208,8 +9247,8 @@ export const en = {
   "agents.connectAll.reads.walled":
     "What each reads goes to its AI model. A Folder that keeps its work inside it is shared only on its own.",
   "agents.connectAll.folders": "What they may read",
-  "agents.connectAll.propose": "Let them write notes and propose changes",
-  "agents.connectAll.proposeFolders": "Let them write notes and propose changes in these Folders",
+  "agents.connectAll.propose": "Let them write and edit notes",
+  "agents.connectAll.proposeFolders": "Let them write and edit notes in these Folders",
   "agents.connectAll.apps": "Apps to connect",
   "agents.connectAll.pickApp": "Choose at least one app.",
   "agents.connectAll.eachOwn": "Each gets its own connection to pause or disconnect anytime.",
@@ -9806,13 +9845,9 @@ export const en = {
   "agents.ask.request.noteFile":
     "My message is about the file you handed over to IncarnaMind, {title} (version {version}, from {path}).",
   "agents.ask.request.fixWordNote":
-    "In IncarnaMind, the check of the Word file saved from my note {title} (version {version}) says this {verdict}:\n\n{where}{sentence}{quote}\n\nFix it in the note (mindId: {mindId}) from my Documents with propose_changes, change nothing else, then save it again with save_as_word and that mindId{folder}.",
+    "In IncarnaMind, the check of the Word file saved from my note {title} (version {version}) says this {verdict}:\n\n{where}{sentence}{quote}\n\nFix it in the note (mindId: {mindId}) from my Documents with propose_changes, change nothing else, then save it again with save_as_word and that mindId{folder}. If propose_changes says it waits for me to apply, tell me so instead of saving yet.",
   "agents.ask.request.fixWordNoteAll":
-    "In IncarnaMind, the check of the Word file saved from my note {title} (version {version}) says these {count} need a look:\n\n{sentences}\n\nFix each of them in the note (mindId: {mindId}) from my Documents with propose_changes, change nothing else, then save it again with save_as_word and that mindId{folder}.",
-  "agents.ask.request.fixWordNoteWaits":
-    "In IncarnaMind, the check of the Word file saved from my note {title} (version {version}) says this {verdict}:\n\n{where}{sentence}{quote}\n\nPropose the fix in the note (mindId: {mindId}) from my Documents with propose_changes, and change nothing else. The note is mine, so your change waits for me to accept it, and a Word file holds no change that waits: tell me so, and save it again with save_as_word and that mindId{folder} once I have accepted it.",
-  "agents.ask.request.fixWordNoteAllWaits":
-    "In IncarnaMind, the check of the Word file saved from my note {title} (version {version}) says these {count} need a look:\n\n{sentences}\n\nPropose a fix for each of them in the note (mindId: {mindId}) from my Documents with propose_changes, and change nothing else. The note is mine, so your changes wait for me to accept them, and a Word file holds no change that waits: tell me so, and save it again with save_as_word and that mindId{folder} once I have accepted them.",
+    "In IncarnaMind, the check of the Word file saved from my note {title} (version {version}) says these {count} need a look:\n\n{sentences}\n\nFix each of them in the note (mindId: {mindId}) from my Documents with propose_changes, change nothing else, then save it again with save_as_word and that mindId{folder}. If propose_changes says it waits for me to apply, tell me so instead of saving yet.",
   "agents.ask.request.wordFolder": ", with folderId {folderId}",
   "agents.ask.request.wordNote":
     "My message is about the Word file saved from my note {title} in IncarnaMind (version {version}, mindId: {mindId}).",
@@ -9843,13 +9878,13 @@ export const en = {
   // A change says where it goes, for an agent that skips read_request.
   "agents.ask.line.selection.explain": "About my note {title} in IncarnaMind: explain {quote}.",
   "agents.ask.line.selection.improve":
-    "About my note {title} in IncarnaMind: improve the writing of {quote}, as a change in the note for me to review.",
+    "About my note {title} in IncarnaMind: improve the writing of {quote}, as a change in the note.",
   "agents.ask.line.selection.shorten":
-    "About my note {title} in IncarnaMind: shorten {quote}, as a change in the note for me to review.",
+    "About my note {title} in IncarnaMind: shorten {quote}, as a change in the note.",
   "agents.ask.line.selection.translate":
-    "About my note {title} in IncarnaMind: translate {quote} into {language}, as a change in the note for me to review.",
+    "About my note {title} in IncarnaMind: translate {quote} into {language}, as a change in the note.",
   "agents.ask.line.selection.translateAny":
-    "About my note {title} in IncarnaMind: translate {quote}, as a change in the note for me to review.",
+    "About my note {title} in IncarnaMind: translate {quote}, as a change in the note.",
   "agents.ask.line.selection.edit":
     "About my note {title} in IncarnaMind, the words {quote}:\n\n{instruction}",
   "agents.ask.line.selection.ask":

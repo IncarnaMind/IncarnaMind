@@ -63,7 +63,7 @@ import { sameName } from "../shared/names";
 import { mindName, numberedName } from "../shared/naming";
 import { noteWriterOf, recordNoteWriter } from "../shared/noteWriter";
 import { paperFor } from "../shared/printDocument";
-import { resolveProposals, restoreRevised } from "../shared/proposals";
+import { cleanStagedProposals, resolveProposals, restoreRevised } from "../shared/proposals";
 import { readableQuoteText } from "../shared/readableQuote";
 import { isPaperOrBook, referenceFieldOrder } from "../shared/references";
 import { RESEARCH_TASK } from "../shared/research";
@@ -1060,7 +1060,11 @@ export function createCore(adapters: CoreAdapters): Core {
     {
       unsaved: unsaved.mindUnsaved,
       persisted: (mindId) => rebuildFigureRetention(mindId),
-      upgrade: keyMarks,
+      upgrade: (blocks) => {
+        const keyed = keyMarks(blocks);
+        const cleaned = cleanStagedProposals(blocks);
+        return keyed || cleaned;
+      },
     },
   );
   const mindSnapshots = createMindSnapshots(content);
@@ -7195,6 +7199,11 @@ export function createCore(adapters: CoreAdapters): Core {
         () => settings.get().language,
         (run, rows) => organizeReview.propose(run, rows),
         (key, values) => translate(settings.get().language, key, values),
+        {
+          proposeTags: (run, rows) => organizeReview.proposeTags(run, rows),
+          offeredFolders: () => organizeReview.offeredFolders(),
+          embedding: embedding.model,
+        },
       ),
       say: (key, params) => translate(settings.get().language, key, params),
       folders: () =>
@@ -7274,7 +7283,9 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoint: (mindId) => {
         checkpoints.save(mindId, "accept");
       },
+      recordAiUse: (inputs) => void aiUse.record(inputs),
       noteChanged: (change) => events.emit("agents.noteChanged", change),
+      ...(adapters.agents?.openNoteEditor && { openNoteEditor: adapters.agents.openNoteEditor }),
       mindMarkdown: agentMarkdown,
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
       answer: (question, documentIds, signal) =>
@@ -7696,6 +7707,7 @@ export function createCore(adapters: CoreAdapters): Core {
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
     citationsOf: (pairingId, tokens) => agents.citationsOf(pairingId, tokens),
+    persistReplyCitations: (pairingId, reply) => agents.persistReplyCitations(pairingId, reply),
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
