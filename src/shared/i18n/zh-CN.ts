@@ -1446,6 +1446,7 @@ export const zhCN = {
   "claim.change.underReview": "这些文字上有一处待你处理的修改，请先接受或拒绝它。",
   "claim.change.title": "建议改为",
   "claim.askToFix": "交给 {agent} 修改",
+  "claim.fixing": "{agent} 正在修改这句话…",
   "claim.group.otherwise": "说法不同",
   "claim.group.so": "说法一致",
   "claim.quotes.show": "查看引文",
@@ -6900,6 +6901,7 @@ export const zhCN = {
   "meetings.bar.more": "录制的更多操作",
   "meetings.foot.writeNotes": "整理笔记",
   "meetings.foot.writeNotesRequest": "根据通话整理笔记",
+  "meetings.memo.writeNotesRequest": "根据录音整理笔记",
   "meetings.foot.tip": "正在这台电脑上转写。转写稿在这里打开。告诉所有人你正在录音。",
   "meetings.foot.tipCloud": "正在用{provider}转写。转写稿在这里打开。告诉所有人你正在录音。",
   "meetings.foot.tipClose": "关闭",
@@ -8785,6 +8787,11 @@ export const zhCN = {
   "noteAsk.done.held.one": "这篇笔记中有 1 处修改等你确认。",
   "noteAsk.done.held.other": "这篇笔记中有 {count} 处修改等你确认。",
   "noteAsk.busy": "{agent} 还在处理上一个请求。先停止它，再提新的请求。",
+  "noteAsk.fix":
+    "我笔记里的这句话{verdict}。请根据我的文档改正它，其他内容不要改动：\n\n{sentence}{quote}",
+  "noteAsk.fix.quote": "\n\n我的文档写的是：{quote}",
+  "noteAsk.fixAll":
+    "我笔记里有 {count} 句需要留意。请根据我的文档逐句改正，其他内容不要改动：\n\n{sentences}",
   "noteAsk.readOnly": "{agent} 只能读取。允许它提出修改吗？",
   "noteAsk.allow": "允许",
   "noteAsk.showConversation": "显示对话",

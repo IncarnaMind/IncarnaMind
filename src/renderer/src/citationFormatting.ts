@@ -150,17 +150,17 @@ export function useCitesWorks(editor: Editor): boolean {
 }
 
 /** The language the Mind's text is in, from its start, as the core reads it for exports. */
+export function mindTextLanguageOf({ doc }: EditorState): Language {
+  // Positions count each Block's edges too: twice the sample holds at least as many characters.
+  const end = Math.min(doc.content.size, LANGUAGE_SAMPLE * 2);
+  return writtenInChinese(doc.textBetween(0, end, "\n")) ? "zh-CN" : "en";
+}
+
 export function useMindTextLanguage(editor: Editor): Language {
-  const chineseText = useEditorState({
+  return useEditorState({
     editor,
-    selector: ({ editor: current }) => {
-      const { doc } = current.state;
-      // Positions count each Block's edges too: twice the sample holds at least as many characters.
-      const end = Math.min(doc.content.size, LANGUAGE_SAMPLE * 2);
-      return writtenInChinese(doc.textBetween(0, end, "\n"));
-    },
+    selector: ({ editor: current }) => mindTextLanguageOf(current.state),
   });
-  return chineseText ? "zh-CN" : "en";
 }
 
 /**

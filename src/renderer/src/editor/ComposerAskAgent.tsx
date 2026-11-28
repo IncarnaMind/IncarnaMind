@@ -1,14 +1,16 @@
 import type { AgentPairing, SearchScope } from "../../../core/api";
 import { useAnswers } from "../answers";
+import { sendInNote } from "../askAboutNote";
 import { askAgent } from "../askYourAi";
 import { AskAgentLine } from "../components/AskAgentLine";
 import { composerKey, useComposer } from "../composer";
 import { useT } from "../i18n";
+import { focusNoteAsk, noteAskShownNow, useNoteAskShown } from "../ownAiInNote";
 
 /**
  * A Question pressed with no model in IncarnaMind and the User's own AI connected (#3373): one
  * line above the box offers that AI the words, which stay in the box. Its Ask takes the focus, so
- * a second Enter asks it.
+ * a second Enter asks it. A Note with its own input is asked in its conversation (#3896).
  */
 export function ComposerAskAgent({
   agents,
@@ -23,6 +25,7 @@ export function ComposerAskAgent({
   scope: SearchScope;
 }) {
   const t = useT();
+  const inNote = useNoteAskShown(mindId ?? "");
   const done = () => useAnswers.getState().dismiss(composerKey(mindId));
   const ask = async (agent: AgentPairing, openChat = false) => {
     const text = useComposer.getState().draft(draftKey).text.trim();
@@ -31,7 +34,20 @@ export function ComposerAskAgent({
       : mindId
         ? ({ kind: "note" } as const)
         : null;
-    if (!what || !(await askAgent(agent, mindId, what, scope, { openChat }))) return;
+    if (!what) return;
+    const byLink = () => askAgent(agent, mindId, what, scope, { openChat });
+    const note = mindId !== null && !openChat && noteAskShownNow(mindId) ? mindId : null;
+    // With nothing typed, the Note's own input is where the User asks about it.
+    if (note !== null && what.kind === "note") {
+      focusNoteAsk(note);
+      done();
+      return;
+    }
+    const went =
+      note !== null
+        ? await sendInNote(note, { words: text, quote: "", selection: null }, byLink)
+        : await byLink();
+    if (!went) return;
     if (text) useComposer.getState().update(draftKey, { text: "" });
     done();
   };
@@ -40,7 +56,7 @@ export function ComposerAskAgent({
       agents={agents}
       label={(agent) => t("agents.ask.action", { agent })}
       onAsk={(agent) => void ask(agent)}
-      onContinue={(agent) => void ask(agent, true)}
+      {...(!inNote && { onContinue: (agent: AgentPairing) => void ask(agent, true) })}
       testId="composer-ask-agent"
       className="composer-problem"
       focusAsk
