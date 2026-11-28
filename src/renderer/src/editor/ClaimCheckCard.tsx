@@ -188,6 +188,7 @@ import { sentenceMarks } from "./claimSentenceMarks";
 import { LibrarySource } from "./LibrarySource";
 import {
   ConversationIdContext,
+  InReplyContext,
   MindIdContext,
   SignOffsContext,
   useCitedOrigin,
@@ -362,7 +363,7 @@ export function ClaimMark({
     mindId,
     useContext(ConversationIdContext),
   );
-  const readOnly = !editor.isEditable;
+  const readOnly = useContext(InReplyContext);
   const decision =
     !readOnly && (state === "supported" || awaiting) && claim.kind !== "chart"
       ? citationDecision(editor.state, claim, onPage)
@@ -1202,7 +1203,7 @@ export function ClaimCard({
   const searchesAll =
     leftOut ||
     (state === "unsupported" && searchedLess(claim) && !decisionMissing && !misnamesFigure(claim));
-  const canEdit = editor.isEditable;
+  const canEdit = !useContext(InReplyContext);
   const lineAction = !canEdit
     ? null
     : pastCap

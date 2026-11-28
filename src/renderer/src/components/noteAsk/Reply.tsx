@@ -23,7 +23,7 @@ import {
 import { CopyCitations } from "../../editor/copyCitations";
 import { endOfSentence, INLINE_GAP } from "../../editor/MarginChecks";
 import { MARK_HEIGHT } from "../../editor/marginMarks";
-import { MindIdContext, ReplyCitationOpensContext } from "../../editor/mindContext";
+import { InReplyContext, MindIdContext, ReplyCitationOpensContext } from "../../editor/mindContext";
 import { noteExtensions } from "../../editor/noteSchema";
 import { useReplyEveryResult } from "../../replyCheck";
 import { parseReplyContent } from "../../replyDoc";
@@ -203,7 +203,11 @@ export function Reply({
         let coords: ReturnType<typeof endOfSentence>;
         try {
           coords = endOfSentence(editor, claim.sentence.to);
-        } catch {
+        } catch (error) {
+          console.warn("Reply inline claim mark measurement failed", {
+            claimId: claim.check.id,
+            error,
+          });
           continue;
         }
         if (!coords) continue;
@@ -233,27 +237,29 @@ export function Reply({
   }, [editor, replyYDoc, mindId]);
 
   const content = (
-    <ReplyCitationOpensContext.Provider value={showCitedInTranscript}>
-      <div ref={frameRef} className="note-ask-reply-frame">
-        <EditorContent editor={editor} />
-        {replyYDoc &&
-          mindId &&
-          marks.map((mark) => (
-            <ClaimMark
-              key={mark.key}
-              claim={mark.claim}
-              editor={editor}
-              mindId={mindId}
-              doc={replyYDoc}
-              inline
-              shown={mark.shown}
-              reveal={false}
-              onRevealed={() => undefined}
-              style={{ top: mark.top, left: mark.left }}
-            />
-          ))}
-      </div>
-    </ReplyCitationOpensContext.Provider>
+    <InReplyContext.Provider value={true}>
+      <ReplyCitationOpensContext.Provider value={showCitedInTranscript}>
+        <div ref={frameRef} className="note-ask-reply-frame">
+          <EditorContent editor={editor} />
+          {replyYDoc &&
+            mindId &&
+            marks.map((mark) => (
+              <ClaimMark
+                key={mark.key}
+                claim={mark.claim}
+                editor={editor}
+                mindId={mindId}
+                doc={replyYDoc}
+                inline
+                shown={mark.shown}
+                reveal={false}
+                onRevealed={() => undefined}
+                style={{ top: mark.top, left: mark.left }}
+              />
+            ))}
+        </div>
+      </ReplyCitationOpensContext.Provider>
+    </InReplyContext.Provider>
   );
 
   return mindId ? (

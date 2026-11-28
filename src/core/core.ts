@@ -1047,6 +1047,7 @@ export function createCore(adapters: CoreAdapters): Core {
     tempDir: adapters.paths.tempDir ?? tmpdir(),
     changed: (state) => events.emit("minds.unsaved", state),
   });
+  let retainCheckEvidence: ((mindId: string) => void) | null = null;
   const content = createMindContent(
     db,
     now,
@@ -1068,7 +1069,10 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     {
       unsaved: unsaved.mindUnsaved,
-      persisted: (mindId) => rebuildFigureRetention(mindId),
+      persisted: (mindId) => {
+        rebuildFigureRetention(mindId);
+        retainCheckEvidence?.(mindId);
+      },
       upgrade: (blocks) => {
         const keyed = keyMarks(blocks);
         const cleaned = cleanStagedProposals(blocks);
@@ -1442,7 +1446,7 @@ export function createCore(adapters: CoreAdapters): Core {
         const cited: CitedUnits[] = [];
         eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited));
         conversations.addCitedUnits(wanted, cited);
-        addOwnAiReplyCitedUnits(db, wanted, cited);
+        addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
         retention.addRetainedUnits(wanted, cited);
         return cited;
       },
@@ -1503,12 +1507,12 @@ export function createCore(adapters: CoreAdapters): Core {
       // First, so a version only a page that went retained goes now too.
       if (pagesCited) {
         conversations.eachCitation(pagesCited.cite);
-        eachOwnAiReplyCitation(db, pagesCited.cite);
+        eachOwnAiReplyCitation(db, pagesCited.cite, adapters.log);
         pagesCited.collect();
       }
       if (collectVersions && complete) {
         conversations.addCitedVersions(cited);
-        addOwnAiReplyCitedVersions(db, cited);
+        addOwnAiReplyCitedVersions(db, cited, adapters.log);
         retention.addRetainedVersions(cited);
         const quoted = (documentId: string, contentHash: string) =>
           isCited(cited, documentId, contentHash);
@@ -3376,7 +3380,7 @@ export function createCore(adapters: CoreAdapters): Core {
     repliesOut,
     replyTarget: {
       content: replyContent,
-      scopeMindId: (turnId) => replyTurns?.turnForCheck(turnId)?.mindId ?? null,
+      scopeMindId: (turnId) => replyTurns?.mindIdOfTurn(turnId) ?? null,
     },
     // The call a Transcript's Passage is from, for an Answer asked in a Note that holds a call (#3005).
     callMark: (callIn, documentId) => {
@@ -3569,6 +3573,14 @@ export function createCore(adapters: CoreAdapters): Core {
       }),
     now: () => adapters.now?.() ?? new Date(),
   });
+  retainCheckEvidence = (mindId) => {
+    if (
+      content.isLoaded(mindId) &&
+      content.read(mindId, (blocks) => blocks.doc !== null && hasPendingMindChanges(blocks.doc))
+    )
+      return;
+    checks.retainEvidence(mindId);
+  };
 
   /** What an earlier run, or a check that threw, left as if something still worked on it. */
   const settleUnfinished = (mindId: string) => {
@@ -4876,7 +4888,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const cited: CitedUnits[] = [];
       eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited));
       conversations.addCitedUnits(wanted, cited);
-      addOwnAiReplyCitedUnits(db, wanted, cited);
+      addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
       retention.addRetainedUnits(wanted, cited);
       documents.purgeText(documentIds, cited);
     },
@@ -5536,7 +5548,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const cited: CitedUnits[] = [];
       eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited), exceptMindId);
       conversations.addCitedUnits(wanted, cited);
-      addOwnAiReplyCitedUnits(db, wanted, cited);
+      addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
       return cited.length > 0;
     },
     cite: (input) => {
@@ -7737,11 +7749,11 @@ export function createCore(adapters: CoreAdapters): Core {
       agents.citationsOf(pairingId, tokens, stored, mindId),
     persistReplyCitations: (pairingId, reply, mindId) =>
       agents.persistReplyCitations(pairingId, reply, mindId),
-    releaseReplyEvidence: (turnIds) => {
-      for (const turnId of turnIds) {
-        ownAiChecks.stopReply(turnId);
-        retention.release("check-result", replyTargetId(turnId));
-      }
+    stopReplyChecks: (turnIds) => {
+      for (const turnId of turnIds) ownAiChecks.stopReply(turnId);
+    },
+    releaseReplyRetention: (turnIds) => {
+      for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),

@@ -176,8 +176,10 @@ export interface OwnAiConversationsOptions {
     reply: string,
     mindId?: string,
   ): { reply: string; citations: NoteCitation[] };
-  /** Releases retained check evidence for reply turns whose conversation was deleted (#3889). */
-  releaseReplyEvidence?(turnIds: readonly string[]): void;
+  /** Stops running reply checks for deleted turns before/after conversation deletion (#3889). */
+  stopReplyChecks?(turnIds: readonly string[]): void;
+  /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
+  releaseReplyRetention?(turnIds: readonly string[]): void;
   /** The name of a Document the connection reaches, by its id or one of its Passages; else null. */
   documentNamed?(
     pairingId: string,
@@ -251,7 +253,7 @@ interface TurnRow {
   created_at: string;
 }
 
-function parseReplyCitations(raw: string): NoteCitation[] {
+function parseReplyCitations(raw: string, log?: Logger): NoteCitation[] {
   if (!raw || raw === "[]") return [];
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -264,7 +266,10 @@ function parseReplyCitations(raw: string): NoteCitation[] {
         typeof each.quote === "string" &&
         isRecord(each.citation),
     );
-  } catch {
+  } catch (error) {
+    log?.warn("agents.ownAiConversation.replyCitationsMalformed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
     return [];
   }
 }
@@ -284,6 +289,7 @@ const tokensOfReply = (reply: string): string[] => [
 export function eachOwnAiReplyCitation(
   db: Database,
   visit: (citation: CitationFields) => void,
+  log?: Logger,
 ): void {
   const rows = db.all<{ reply: string; reply_citations: string; pairing_id: string }>(
     `SELECT t.reply, t.reply_citations, c.pairing_id
@@ -295,10 +301,16 @@ export function eachOwnAiReplyCitation(
   const tokensByPairing = new Map<string, Set<string>>();
   for (const row of rows) {
     const localTokens = new Set<string>();
-    for (const stored of parseReplyCitations(row.reply_citations)) {
+    for (const stored of parseReplyCitations(row.reply_citations, log)) {
       localTokens.add(stored.token);
       if (stored.citation.documentId) {
-        visit(stored.citation as unknown as CitationFields);
+        visit({
+          documentId: stored.citation.documentId,
+          contentHash: stored.citation.contentHash,
+          pageFrom: stored.citation.pageFrom,
+          pageTo: stored.citation.pageTo,
+          location: stored.citation.location,
+        });
       }
     }
     for (const token of tokensOfReply(row.reply)) {
@@ -350,8 +362,8 @@ export function eachOwnAiReplyCitation(
 }
 
 /** Adds the versions quoted by Note-conversation replies to `cited` (#3889). */
-export function addOwnAiReplyCitedVersions(db: Database, cited: CitedVersions): void {
-  eachOwnAiReplyCitation(db, (citation) => addCitedVersion(citation, cited));
+export function addOwnAiReplyCitedVersions(db: Database, cited: CitedVersions, log?: Logger): void {
+  eachOwnAiReplyCitation(db, (citation) => addCitedVersion(citation, cited), log);
 }
 
 /** Adds the Units quoted by Note-conversation replies in `documentIds` to `cited` (#3889). */
@@ -359,8 +371,9 @@ export function addOwnAiReplyCitedUnits(
   db: Database,
   documentIds: ReadonlySet<string>,
   cited: CitedUnits[],
+  log?: Logger,
 ): void {
-  eachOwnAiReplyCitation(db, (citation) => addCitedUnit(citation, documentIds, cited));
+  eachOwnAiReplyCitation(db, (citation) => addCitedUnit(citation, documentIds, cited), log);
 }
 
 const toCheckDoc = (raw: Uint8Array | null | undefined): Uint8Array | null =>
@@ -855,9 +868,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             [at, at, id],
           );
         }
+        if (deletedTurnIds.length > 0) options.releaseReplyRetention?.(deletedTurnIds);
         return targetIds;
       });
-      if (deletedTurnIds.length > 0) options.releaseReplyEvidence?.(deletedTurnIds);
+      if (deletedTurnIds.length > 0) options.stopReplyChecks?.(deletedTurnIds);
       for (const id of deletedIds) {
         for (const kept of [chosenModes, ownModes, modeBefore, refusedModes, ranOn])
           kept.delete(id);
@@ -2158,7 +2172,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     for (const [key, group] of groups) {
       const stored = new Map<string, NoteCitation>();
       for (const row of group.rows) {
-        for (const each of parseReplyCitations(row.reply_citations)) stored.set(each.token, each);
+        for (const each of parseReplyCitations(row.reply_citations, options.log)) {
+          stored.set(each.token, each);
+        }
       }
       const tokens = [...new Set(group.rows.flatMap((row) => tokensOfReply(row.reply)))];
       foundByScope.set(
@@ -2383,6 +2399,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return hydrateTurns(rows, pairings);
     },
 
+    /** Lightweight lookup of a live landed turn's originating Note id, with no Citation check (#3889). */
+    mindIdOfTurn(turnId: string): string | null {
+      const row = db.get<{ mind_id: string }>(
+        `SELECT t.mind_id
+         FROM own_ai_turns t
+         JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
+         WHERE t.id = ? AND t.deleted_at IS NULL AND t.outcome = 'landed'`,
+        [turnId],
+      );
+      return row?.mind_id || null;
+    },
+
     /** One landed turn for checking its reply through the Note check engine (#3889). */
     turnForCheck(turnId: string): {
       turnId: string;
@@ -2414,7 +2442,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       if (row?.outcome !== "landed" || row.reply.trim() === "") return null;
       const stored = new Map(
-        parseReplyCitations(row.reply_citations).map((each) => [each.token, each]),
+        parseReplyCitations(row.reply_citations, options.log).map((each) => [each.token, each]),
       );
       const tokens = tokensOfReply(row.reply);
       const live =

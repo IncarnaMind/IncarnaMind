@@ -556,4 +556,167 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     expect(versionsAfterDelete).not.toContain(originalHash);
     await afterDelete.close();
   });
+
+  it("lands file-path [cite:/path/file: quote] tags as cant-check rather than not-found and persists them across restart (#3889)", async () => {
+    const run = runner(async () => ({
+      kind: "finished",
+      reply: `External note claim. [cite:/tmp/harbour-notes.md: ${FERRY}]`,
+    }));
+
+    const ctx = await setup(run.adapter);
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "Cite from a local file" });
+    const end = await ctx.waitForEndedTurn(1);
+    expect(end?.state).toBe("landed");
+    expect(end?.citations).toHaveLength(1);
+    expect(end?.citations[0]?.citation).toMatchObject({
+      check: "cant-check",
+      checkReason: null,
+      documentId: "",
+      documentName: "",
+      quote: FERRY,
+    });
+
+    const turnId = end?.turnId ?? "";
+    await ctx.core.close();
+
+    const reopened = await startCore(ctx.dataDir, {
+      canvasFiles: ctx.canvasFiles,
+      ownAi: run.adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    const persisted = (await reopened.noteTurnsForMind(ctx.mindId)).find(
+      (each) => each.id === turnId,
+    );
+    expect(persisted?.citations).toHaveLength(1);
+    expect(persisted?.citations[0]?.citation).toMatchObject({
+      check: "cant-check",
+      checkReason: null,
+      documentId: "",
+      quote: FERRY,
+    });
+    await reopened.close();
+  });
+
+  it("retains Document versions for ClaimCheck marks copied from a checked reply into a Note even after the conversation is deleted (#3889)", async () => {
+    const run = runner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      if (targetId.startsWith("reply:")) {
+        const given = structured<{
+          task: string;
+          sentences: { n: number; text: string }[];
+        }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: targetId } }));
+        const found = structured<{ passages: { passageId: string; text: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "ferry passengers" } }),
+        );
+        const cited = structured<{ citations: { cite?: string }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [{ passageId: found.passages[0]?.passageId ?? "", quote: FERRY }],
+            },
+          }),
+        );
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: targetId,
+              task: given.task,
+              results: given.sentences.map((sentence) => ({
+                n: sentence.n,
+                verdict: "supported",
+                cites: [cited.citations[0]?.cite ?? ""],
+                explanation: "Confirmed in Harbour Report.",
+              })),
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Checked." };
+      }
+      const search = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "search",
+          arguments: { query: "ferry passengers", cited: true },
+        }),
+      );
+      const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+      return { kind: "finished", reply: `${FERRY} ${s1}` };
+    });
+
+    const ctx = await setup(run.adapter);
+    const originalHash = ctx.report.contentHash;
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "How many passengers?" });
+    const turn = await ctx.waitForEndedTurn(1);
+    const conversationId = turn?.conversationId ?? "";
+
+    const started = await ctx.core.checkReplyWithOwnAi(turn?.turnId ?? "");
+    expect(started.kind).toBe("started");
+    await expect.poll(() => ctx.checks.length, { timeout: 5_000 }).toBe(1);
+    const checkedEvent = [...ctx.turns]
+      .reverse()
+      .find((each) => each.turnId === turn?.turnId && each.checkDoc !== null);
+    expect(checkedEvent?.checkDoc).toBeInstanceOf(Uint8Array);
+
+    // Copy the checked reply's ClaimCheck marks into the Note without any Citation nodes, as
+    // happens when the User puts a checked reply in the Note and later removes the conversation.
+    const decoded = readCheckMarks(checkedEvent?.checkDoc as Uint8Array);
+    expect(decoded.marks.length).toBeGreaterThan(0);
+    const noteClient = await connectToMind(ctx.core, ctx.mindId);
+    noteClient.doc.transact(() => {
+      const p = new Y.XmlElement("paragraph");
+      const text = new Y.XmlText();
+      text.insert(0, FERRY, {
+        [`${CLAIM_CHECK_MARK}--carried1`]: {
+          ...decoded.marks[0],
+          id: "carried-claim-1",
+        },
+      });
+      p.insert(0, [text]);
+      noteClient.blocks.insert(noteClient.blocks.length, [p]);
+    });
+    await noteClient.settled();
+
+    // Deleting the conversation releases `reply:<turnId>`; only the Note's own `check-result`
+    // retention keeps `originalHash` alive after the Document changes on disk.
+    await expect
+      .poll(
+        () =>
+          queryDatabase<{ content_hash: string }>(
+            ctx.dataDir,
+            "SELECT content_hash FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
+            [ctx.mindId],
+          ).map((row) => row.content_hash),
+        { timeout: 5_000 },
+      )
+      .toContain(originalHash);
+    await ctx.core.deleteNoteConversation(conversationId);
+    const noteRetentions = queryDatabase<{ owner_id: string; content_hash: string }>(
+      ctx.dataDir,
+      "SELECT owner_id, content_hash FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
+      [ctx.mindId],
+    );
+    expect(noteRetentions.map((row) => row.content_hash)).toContain(originalHash);
+
+    await writeFile(
+      ctx.report.path,
+      "# Harbour Report\n\nUpdated ferry figures: 260,000 passengers in 2026.\n",
+    );
+    await ctx.core.reconcileDocuments();
+    const [updated] = await waitForProcessing(ctx.core, [ctx.report.id]);
+    expect(updated?.contentHash).not.toBe(originalHash);
+    await ctx.core.close();
+
+    const reopened = await startCore(ctx.dataDir, {
+      canvasFiles: ctx.canvasFiles,
+      ownAi: run.adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    const versionsAfterRestart = queryDatabase<{ content_hash: string }>(
+      ctx.dataDir,
+      "SELECT DISTINCT content_hash FROM passages WHERE document_id = ?",
+      [ctx.report.id],
+    ).map((row) => row.content_hash);
+    expect(versionsAfterRestart).toContain(originalHash);
+    await reopened.close();
+  });
 });

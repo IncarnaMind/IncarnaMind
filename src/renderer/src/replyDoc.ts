@@ -8,6 +8,7 @@ import type { Node as ProseMirrorNode, Schema } from "@tiptap/pm/model";
 import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import {
+  CITATION_NODE,
   CLAIM_CHECK_MARK,
   type KeptCitationText,
   MIND_CONTENT_FIELD,
@@ -15,7 +16,7 @@ import {
   type MindCheckRun,
   type NoteCitation,
 } from "../../core/api";
-import type { MarkJSON, NodeJSON } from "../../shared/blockJson";
+import { citationNode, type MarkJSON, type NodeJSON } from "../../shared/blockJson";
 import { citationState, type LiveDocument } from "../../shared/citations";
 import type { NoteFooting } from "../../shared/claimChecks";
 import { readMindCheck } from "../../shared/mindCheck";
@@ -37,9 +38,70 @@ export interface ParsedReply {
   checkRun: MindCheckRun | null;
 }
 
+function matchLiveCitation(
+  attrs: Readonly<Record<string, unknown>> | undefined,
+  citations: readonly NoteCitation[],
+): NoteCitation | null {
+  if (!attrs || citations.length === 0) return null;
+  const passageId = typeof attrs.passageId === "string" ? attrs.passageId : "";
+  const documentId = typeof attrs.documentId === "string" ? attrs.documentId : "";
+  const quote = typeof attrs.quote === "string" ? attrs.quote : "";
+  if (passageId) {
+    const exact = citations.find(
+      (each) => each.citation.passageId === passageId && each.citation.quote === quote,
+    );
+    if (exact) return exact;
+  }
+  if (documentId) {
+    const byDoc = citations.find(
+      (each) => each.citation.documentId === documentId && each.citation.quote === quote,
+    );
+    if (byDoc) return byDoc;
+  }
+  if (!documentId && !passageId) {
+    const byQuote = citations.find(
+      (each) => !each.citation.documentId && each.citation.quote === quote,
+    );
+    if (byQuote) return byQuote;
+  }
+  return null;
+}
+
+/**
+ * Reconciles persisted Citation nodes inside a checked reply's `checkDoc` against the live
+ * reach-filtered `citations` from `citationsNow`: updates live attributes for in-reach Citations
+ * and omits Citations whose Folder was removed from the connection (#3889).
+ */
+function reconcileCheckedCitations(
+  nodes: readonly NodeJSON[],
+  citations: readonly NoteCitation[],
+): NodeJSON[] {
+  const out: NodeJSON[] = [];
+  for (const node of nodes) {
+    if (node.type === CITATION_NODE) {
+      const live = matchLiveCitation(node.attrs, citations);
+      if (!live) continue;
+      const fresh = citationNode(live.citation);
+      const id = typeof node.attrs?.id === "string" ? node.attrs.id : undefined;
+      out.push({
+        ...node,
+        attrs: { ...fresh.attrs, ...(id !== undefined && { id }) },
+      });
+      continue;
+    }
+    if (node.content) {
+      out.push({ ...node, content: reconcileCheckedCitations(node.content, citations) });
+    } else {
+      out.push(node);
+    }
+  }
+  return out;
+}
+
 /**
  * Decodes a reply into ProseMirror form: from its persisted Yjs `checkDoc` once checked (carrying
- * ClaimCheck marks and MindCheckRun settings), else from `replyBlocks(reply, citations)`.
+ * ClaimCheck marks and MindCheckRun settings, with Citation chips reconciled to live reach), else
+ * from `replyBlocks(reply, citations)`.
  */
 export function parseReplyContent(
   reply: string,
@@ -51,13 +113,18 @@ export function parseReplyContent(
     const doc = new Y.Doc();
     try {
       Y.applyUpdate(doc, checkDoc);
-      const root = yXmlFragmentToProseMirrorRootNode(
+      const storedRoot = yXmlFragmentToProseMirrorRootNode(
         doc.getXmlFragment(MIND_CONTENT_FIELD),
         schema,
       );
-      const json = root.toJSON() as { content?: NodeJSON[] };
+      const json = storedRoot.toJSON() as { content?: NodeJSON[] };
+      const blocks = reconcileCheckedCitations(json.content ?? [], citations);
+      const root = schema.nodeFromJSON({
+        type: "doc",
+        content: blocks.length > 0 ? blocks : [{ type: "paragraph" }],
+      });
       const checkRun = readMindCheck(doc.getMap(MIND_SETTINGS_FIELD));
-      return { root, blocks: json.content ?? [], checkRun };
+      return { root, blocks, checkRun };
     } finally {
       doc.destroy();
     }

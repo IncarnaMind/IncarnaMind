@@ -640,15 +640,10 @@ export interface AgentAccess {
   cite(input: AgentCiteInput): Promise<AgentCiteResult>;
   checkCitations(input: AgentCheckInput): Promise<AgentCheckResult>;
   /**
-   * Tokens IncarnaMind gave this connection, each checked against its Document as it is now, as a
-   * change to a Note checks one, with the Citation a Note would hold where its quote is found there;
-   * it records nothing, being no call of the agent's (#3677). A token is read in its Document again
-   * only once that Document's content changed.
-   */
-  /**
    * Checks `tokens` for this pairing against their live Documents without admitting a call or
-   * recording activity (for Note replies, #3677, #3889). `stored` carries any reply-local
-   * unconfirmed Citations persisted on the turn.
+   * recording activity (for Note replies, #3677, #3889). A token is rechecked only when its
+   * Document's content hash changes; `stored` carries reply-local unconfirmed Citations persisted
+   * on the turn.
    */
   citationsNow(
     tokens: readonly string[],
@@ -3984,10 +3979,11 @@ export function createAgentAccess(
         if (saved) {
           const { citation } = saved;
           if (!citation.documentId) {
+            const check = citation.check === "cant-check" ? "cant-check" : "not-found";
             return {
               report: {
                 cite: citeTag(token),
-                check: "not-found" as const,
+                check,
                 document: null,
                 location: null,
                 quote: saved.quote || null,
@@ -4118,7 +4114,7 @@ export function createAgentAccess(
         citations.push({ token, documentName, quote, citation });
         return citeTag(token);
       };
-      const notFoundTag = (quote: string): string =>
+      const unverifiedTag = (check: "not-found" | "cant-check", quote: string): string =>
         keepUnconfirmed(
           {
             passageId: "",
@@ -4129,12 +4125,14 @@ export function createAgentAccess(
             pageTo: null,
             location: null,
             quote,
-            check: "not-found",
+            check,
             checkReason: null,
           },
           "",
           quote,
         );
+      const notFoundTag = (quote: string): string => unverifiedTag("not-found", quote);
+      const cantCheckTag = (quote: string): string => unverifiedTag("cant-check", quote);
       const resolveSentence = (handle: string, index: number): string => {
         const resolved = resolveLiveSentenceHandle(pairing, inScope, handle, index);
         if (resolved.status === "found" && resolved.citation) {
@@ -4179,7 +4177,9 @@ export function createAgentAccess(
             if (citation.check === "found") return citeTag(mint(pairing, citation).token);
             return keepUnconfirmed(citation, citation.documentName, citation.quote);
           }
-          return notFoundTag(tag.quote);
+          // File-path tags cannot be read synchronously during reply persistence; mark them
+          // cannot-check rather than falsely claiming "Quote not found" (#3889).
+          return cantCheckTag(tag.quote);
         })[0] ?? reply;
       return { reply: rewritten, citations };
     },

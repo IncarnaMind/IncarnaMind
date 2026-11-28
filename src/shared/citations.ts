@@ -311,8 +311,12 @@ export function citationState(
     };
   }
   if (!live) {
-    if (own === null && !attributes.contentHash && check === "not-found") {
-      return { check: "not-found", reason, documentId: null, changedAfterCited: false };
+    if (
+      own === null &&
+      !attributes.contentHash &&
+      (check === "not-found" || check === "cant-check")
+    ) {
+      return { check, reason, documentId: null, changedAfterCited: false };
     }
     return { check: "cant-check", reason: "document-removed", documentId: null, changedAfterCited };
   }

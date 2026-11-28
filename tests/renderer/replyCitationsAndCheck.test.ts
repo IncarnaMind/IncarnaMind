@@ -13,11 +13,14 @@ import { Editor, getSchema, type JSONContent } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
 import { DOMParser } from "linkedom";
+import { act, type ComponentType, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   CITATION_NODE,
   CLAIM_CHECK_MARK,
+  type ClaimCheckAttributes,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
@@ -50,9 +53,20 @@ const bridge = {
     recordedAiUse.push(...entries);
   },
 };
+const listCalls = new Set([
+  "listUserQuestions",
+  "listApprovalRequests",
+  "listConsentRequests",
+  "listRegisteredDataFlows",
+  "listFileWriteRequests",
+]);
 const proxy = new Proxy(bridge, {
   get: (target, name) =>
-    name in target ? target[name as keyof typeof target] : () => Promise.resolve(undefined),
+    name in target
+      ? target[name as keyof typeof target]
+      : listCalls.has(String(name))
+        ? () => Promise.resolve([])
+        : () => Promise.resolve(undefined),
 });
 Object.assign(page.defaultView, { [BRIDGE_KEY]: proxy, [FILES_BRIDGE_KEY]: proxy });
 (
@@ -63,7 +77,10 @@ Object.assign(globalThis, {
   document: page,
   HTMLElement: page.defaultView.HTMLElement,
   Element: page.defaultView.Element,
+  Event: page.defaultView.Event,
   Node: page.defaultView.Node,
+  MutationObserver: page.defaultView.MutationObserver,
+  IS_REACT_ACT_ENVIRONMENT: true,
   ResizeObserver: class {
     observe() {}
     unobserve() {}
@@ -581,5 +598,174 @@ describe("Put it in the Note (#3889)", () => {
     });
     dismissReplyCheckProblem("turn-unavailable");
     expect(useReplyChecks.getState().byTurn["turn-unavailable"]).toBeUndefined();
+  });
+
+  test("preserves file-path cant-check Citations as Can't check rather than Document removed (#3889)", () => {
+    const fileCitation: NoteCitation["citation"] = {
+      passageId: "",
+      documentId: "",
+      documentName: "",
+      contentHash: "",
+      pageFrom: null,
+      pageTo: null,
+      location: null,
+      quote: "The ferry carried 212,000 passengers in 2025.",
+      check: "cant-check",
+      checkReason: null,
+    };
+    const state = citationState(fileCitation, [REPORT], []);
+    expect(state).toEqual({
+      check: "cant-check",
+      reason: null,
+      documentId: null,
+      changedAfterCited: false,
+    });
+    const enMsg = badgeMessage(state, fileCitation, tEn);
+    const zhMsg = badgeMessage(state, fileCitation, tZh);
+    expect(enMsg).toEqual({ key: "citation.badge.cantCheck" });
+    expect(tEn(enMsg.key, enMsg.params)).toBe("Can’t check");
+    expect(tZh(zhMsg.key, zhMsg.params)).toBe("无法核对");
+  });
+
+  test("reconciles checked reply Citations against live citations so removing a Folder drops its chips (#3889)", () => {
+    const reply = "The ferry carried 212,000 passengers in 2025. [cite:abc12345]";
+    const checkDoc = makeCheckedReplyDoc(
+      reply,
+      [FOUND_CITATION],
+      [
+        {
+          id: "55555555-5555-5555-5555-555555555555",
+          sentence: "The ferry carried 212,000 passengers in 2025.",
+          verdict: "supported",
+          explanation: "Confirmed in Harbour Report.",
+        },
+      ],
+    );
+    // When the Folder is removed from the connection, citationsNow omits FOUND_CITATION (`citations: []`).
+    const parsed = parseReplyContent(reply, [], checkDoc);
+    const citationNodes: unknown[] = [];
+    parsed.root.descendants((node) => {
+      if (node.type.name === CITATION_NODE) citationNodes.push(node.attrs);
+    });
+    expect(citationNodes).toEqual([]);
+
+    const evaluated = evaluateReplyCheck({
+      reply,
+      citations: [],
+      checkDoc,
+      documents: [REPORT],
+      keptCitationTexts: [],
+      folderId: FOLDER_ID,
+    });
+    expect(evaluated.health.found).toEqual([]);
+  });
+
+  test("ClaimCard keeps actions on read-only Notes outside InReplyContext and suppresses them inside InReplyContext (#3889)", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({ settings: { language: "en", user: { personId: "person" } } } as never);
+    const { InReplyContext } = await import("../../src/renderer/src/editor/mindContext");
+    const cardPath = "../../src/renderer/src/editor/ClaimCheckCard.tsx";
+    const { ClaimCard }: { ClaimCard: ComponentType<Record<string, unknown>> } = await import(
+      cardPath
+    );
+
+    const sentence = "The ferry carried 212,000 passengers in 2025.";
+    const check: ClaimCheckAttributes = {
+      id: "readonly-check",
+      request: "req-1",
+      action: "check-against-documents",
+      state: "not-checked",
+      text: sentence,
+      evidence: null,
+      says: null,
+      unsupported: null,
+      calculation: null,
+      reason: "kept-inside",
+      detail: "Client A",
+      providerId: null,
+      modelId: null,
+      citedCaseUnchecked: false,
+      citedCaseFound: false,
+      scope: { folderId: null, widened: false },
+      versions: [],
+      excluded: [],
+      checkedAt: "2026-11-28T10:00:00.000Z",
+    };
+    const claim = {
+      check,
+      reads: check,
+      from: 0,
+      to: sentence.length,
+      sentence: { from: 0, to: sentence.length, text: sentence },
+      shown: { state: "not-checked" as const, reason: "kept-inside" as const },
+    };
+
+    const readOnlyEditor = new Editor({
+      element: document.createElement("div"),
+      extensions: noteExtensions(),
+      editable: false,
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: sentence }] }],
+      },
+    });
+    onTestFinished(() => readOnlyEditor.destroy());
+
+    const noop = () => undefined;
+    const props: Record<string, unknown> = {
+      rootRef: { current: null },
+      claim,
+      heading: "Not checked",
+      onSourcePickerChange: noop,
+      checking: false,
+      verified: null,
+      cited: [],
+      fixes: false,
+      notFound: false,
+      keep: false,
+      corrections: [],
+      editor: readOnlyEditor,
+      decision: { kind: "none" },
+      added: 0,
+      onAdd: noop,
+      onWiden: noop,
+      onReplace: noop,
+      partCitations: { claim, onAdd: noop, onWiden: noop, onReplace: noop },
+      onCheckAgain: noop,
+      onCheckPart: noop,
+      onUseWording: noop,
+      onOpen: noop,
+      onFix: noop,
+      onFindSources: noop,
+      onSearchWeb: noop,
+      onTurnOnWebSearch: noop,
+      onRemove: noop,
+      onCut: noop,
+      onCutSentence: noop,
+      onKeep: noop,
+      onCorrect: noop,
+      use: false,
+      onUse: noop,
+    };
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    onTestFinished(async () => {
+      await act(() => root.unmount());
+      host.remove();
+    });
+
+    // Outside InReplyContext: a read-only Note copy keeps its card action ("Check again").
+    await act(() => root.render(createElement(ClaimCard, props)));
+    expect(host.querySelector('[data-testid="claim-check-again"]')).not.toBeNull();
+
+    // Inside InReplyContext: the same card suppresses Note-mutating / check actions.
+    await act(() =>
+      root.render(
+        createElement(InReplyContext.Provider, { value: true }, createElement(ClaimCard, props)),
+      ),
+    );
+    expect(host.querySelector('[data-testid="claim-check-again"]')).toBeNull();
   });
 });

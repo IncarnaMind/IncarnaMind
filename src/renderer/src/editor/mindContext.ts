@@ -50,6 +50,9 @@ export const ReplyCitationOpensContext = createContext<((cited: ViewerTarget) =>
   null,
 );
 
+/** True inside a Note-conversation reply, where ClaimCards stay strictly read-only (#3889). */
+export const InReplyContext = createContext<boolean>(false);
+
 /**
  * Whether an editor holds one Answer's Blocks alone, as the assistant's does:
  * its pictures are that Answer's, whatever Block they are in (#2377). Null in

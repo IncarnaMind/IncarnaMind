@@ -1371,12 +1371,24 @@ export function createChecks(options: ChecksOptions) {
     track,
   });
 
+  const activeScopes = new Map<string, string>();
   const scopeMindOf = (targetId: string): string => {
+    const cached = activeScopes.get(targetId);
+    if (cached !== undefined) return cached;
     const turnId = replyTurnIdOf(targetId);
     if (turnId === null) return targetId;
     const scopeMindId = options.replyTarget?.scopeMindId(turnId) ?? null;
     if (!scopeMindId) throw new NotFoundError({ key: "error.mind.notFound" });
     return scopeMindId;
+  };
+  const withScopeMind = <T>(targetId: string, run: () => T): T => {
+    if (replyTurnIdOf(targetId) === null) return run();
+    activeScopes.set(targetId, scopeMindOf(targetId));
+    try {
+      return run();
+    } finally {
+      activeScopes.delete(targetId);
+    }
   };
   const contentForTarget = (targetId: string) =>
     replyTurnIdOf(targetId) !== null && options.replyTarget ? options.replyTarget.content : content;
@@ -1649,8 +1661,23 @@ export function createChecks(options: ChecksOptions) {
     checkMind: (input: unknown) => mindCheck.checkMind(input),
     checkMindOutside: (mindId: string, reach: ReadonlySet<string>, outsideLists?: LibraryLists) =>
       mindCheck.checkOutside(mindId, reach, outsideLists),
-    checkTaskOutside: judgedOutside.task,
-    landJudgedOutside: judgedOutside.land,
+    checkTaskOutside: (
+      mindId: string,
+      reach: ReadonlySet<string>,
+      every = false,
+      agentLibraryVersion?: string | null,
+    ) => withScopeMind(mindId, () => judgedOutside.task(mindId, reach, every, agentLibraryVersion)),
+    landJudgedOutside: (
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agent: string,
+      task: string,
+      judged: Parameters<typeof judgedOutside.land>[4],
+      agentLibraryVersion?: string | null,
+    ) =>
+      withScopeMind(mindId, () =>
+        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion),
+      ),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 
     /** A Document's status changed: a new version has its Folder's Minds checked for contradictions. */
@@ -1853,6 +1880,9 @@ export function createChecks(options: ChecksOptions) {
       retainEvidence(input.mindId);
       return { cite: final };
     },
+
+    /** Updates retained Document versions for any ClaimCheck marks currently in `mindId` (#3889). */
+    retainEvidence,
 
     /** Stops a request: its sentences not checked yet are marked "stopped", and a Note it kept is free. */
     cancel(requestId: string): void {
