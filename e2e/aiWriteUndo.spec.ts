@@ -575,8 +575,8 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
   }
 
   for (const language of ["en", "zh-CN"] as const) {
-    // protects=a change made while a Note-input request still runs is written into the Note as it is made, and nothing to accept or reject is ever on screen while it runs or after; one Undo after the end takes both changes back; Stop part-way leaves the Note as it was (#3885); fails_when=a change waits under Accept all / Reject all or Accept / Reject until the request ends, Undo takes back only part of the request, or a stopped request leaves what it wrote
-    test(`a change made while the request runs is written at once, with nothing to review, and Undo or Stop takes the request back (${language})`, async () => {
+    // protects=a change made while a Note-input request still runs is written into the Note as it is made, and nothing to accept or reject is ever on screen while it runs or after; one Undo after the end takes both changes back; Stop part-way keeps what it wrote, with its line and the one Undo that takes it back, and writes nothing more (ADR-0034, #3885); fails_when=a change waits under Accept all / Reject all or Accept / Reject until the request ends, Undo takes back only part of the request, or a stopped request takes back or leaves waiting what it wrote
+    test(`a change made while the request runs is written at once, with nothing to review, and one Undo takes the request back, stopped or not (${language})`, async () => {
       test.setTimeout(120_000);
       const copy =
         language === "en"
@@ -656,11 +656,16 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await sendNoteAsk(window, copy.ask);
         await expect(frontMind(window)).toContainText(copy.first, { timeout: 30_000 });
         await pointAndClick(window, box.getByTestId("note-ask-stop"));
+        await expect(box.getByTestId("note-ask-stop")).toHaveCount(0);
+        await expect(box.getByTestId("note-ask-undo")).toBeVisible();
+        await expect(frontMind(window)).toContainText(copy.first);
+        await expect(frontMind(window)).not.toContainText(copy.second);
+        await expect(frontMind(window).locator("ins, del, .proposal-node")).toHaveCount(0);
+        expect(await reviewSeen()).toEqual([]);
+        await pointAndClick(window, box.getByTestId("note-ask-undo"));
         await expect(frontMind(window)).not.toContainText(copy.first);
         await expect(frontMind(window)).toContainText(copy.seed);
-        await expect(box.getByTestId("note-ask-stop")).toHaveCount(0);
         expect(await reviewSeen()).toEqual([]);
-        await expect(frontMind(window).locator("ins, del, .proposal-node")).toHaveCount(0);
       } finally {
         await app.close();
       }

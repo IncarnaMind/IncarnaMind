@@ -701,8 +701,8 @@ describe("a change made while the request runs (#3885)", () => {
     }
   });
 
-  // protects=a Note opened while a request asked here still writes in it draws what the request wrote as written, and a Stop draws nothing of it as written, its changes being taken back (#3885); fails_when=a Note opened mid-request shows its changes as waiting, or a stopped request's changes stay drawn as written
-  test("draws them in a Note opened meanwhile, and nothing of them once stopped", async () => {
+  // protects=a Note opened while a request asked here still writes in it draws what the request wrote as written; a Stop keeps it written and applies it as at an end, its line saying what changed, with Undo, and no reply (ADR-0034, #3885); fails_when=a Note opened mid-request shows its changes as waiting, or a stopped request's changes go back to waiting or are never applied
+  test("draws them in a Note opened meanwhile, and applies them on Stop", async () => {
     bridge.start = { kind: "started", pairing: claude, conversationId: "c6", turnId: "t6" };
     await askInNote("m1", { words: "add a summary", quote: "", selection: null });
     const working = { conversationId: "c6", turnId: "t6" };
@@ -714,9 +714,20 @@ describe("a change made while the request runs (#3885)", () => {
     try {
       expect(written(editor)).toEqual(["r6"]);
       tell(event({ ...working, state: "stopped", applied }));
-      expect(written(editor)).toEqual([]);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(applyTurn).not.toHaveBeenCalled();
+      expect(written(editor)).toEqual(["r6"]);
+      expect(waiting(editor)).toEqual([]);
+      expect(useNoteAsks.getState().byConversation.c6).toMatchObject({
+        state: "stopped",
+        changed: 1,
+        reply: "",
+      });
+      await vi.waitFor(() => expect(applyTurn).toHaveBeenCalledOnce());
+      expect(applyTurn).toHaveBeenCalledWith(
+        "t6",
+        expect.objectContaining({ mindId: "m1", requests: ["r6"], wrote: 1 }),
+        expect.any(Function),
+        expect.anything(),
+      );
     } finally {
       unregister();
       editor.destroy();

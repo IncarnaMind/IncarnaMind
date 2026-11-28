@@ -14041,6 +14041,7 @@ export type AgentProblem =
   | "too-many"
   | "invalid"
   | "no-python"
+  | "stopped"
   | "failed";
 
 /** One call an outside agent made, as its activity list shows it. */

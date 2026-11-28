@@ -1938,6 +1938,11 @@ export function createAgentAccess(
     }
   }
 
+  /** Refused once the run a call is part of was stopped while the call read what it needed. */
+  const notStopped = (hears: CallHears | null) => {
+    if (hears?.stopped()) throw new AgentRefusedError("stopped", t("agents.problem.stopped"));
+  };
+
   /** The line that the User has more than the pairing reaches now, read after any wait; null if not. */
   const notShared = (): string | null => {
     try {
@@ -4400,6 +4405,7 @@ export function createAgentAccess(
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
         const readmit = () => {
+          notStopped(hears);
           const next =
             inlineFiles.read.length > 0
               ? stillReaching(
@@ -4815,7 +4821,7 @@ export function createAgentAccess(
     createMind(input) {
       const named = typeof input?.title === "string" ? input.title.trim() : "";
       const unmade: Effect = { action: "write", scope: { kind: "mind", mindId: "" } };
-      return call("create_mind", named, [READ_DOCUMENTS, unmade], async (admitted) => {
+      return call("create_mind", named, [READ_DOCUMENTS, unmade], async (admitted, hears) => {
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
@@ -4824,6 +4830,7 @@ export function createAgentAccess(
         placeToWriteIn(admitted, input?.folderId);
         const visuals = await visualsFor([writtenInput]);
         const inlineFiles = await resolveInlineFileCitations([writtenInput]);
+        notStopped(hears);
         // What the User grants may have changed while the pictures and cited files were read.
         const pairing =
           inlineFiles.read.length > 0

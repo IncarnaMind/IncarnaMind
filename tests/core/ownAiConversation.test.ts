@@ -14,7 +14,7 @@ import { getSchema } from "@tiptap/core";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { type Core, DATABASE_FILE } from "../../src/core";
-import type { OwnAiAsk, OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import type { OwnAiAsk, OwnAiRunner, OwnAiStatus, Pictures } from "../../src/core/adapters";
 import {
   type AgentLaunch,
   ANALYSIS_TABLE_ATTRIBUTE,
@@ -202,6 +202,17 @@ interface Gate {
 }
 
 /** A promise to hold a step at, and how to let it go. */
+/** A PNG of one pixel, as the app's drawer gives an SVG back. */
+const PNG = Uint8Array.from(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  ),
+);
+const TIMETABLE_SVG = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>',
+).toString("base64");
+
 function gate(): Gate {
   let open = () => {};
   const shut = new Promise<void>((resolve) => {
@@ -278,12 +289,14 @@ async function written(
     quietMs,
     held,
     client: agentClient = "claude-code",
+    pictures,
   }: {
     readOnly?: boolean;
     cited?: boolean;
     quietMs?: number;
     held?: Gate;
     client?: "claude-code" | "codex";
+    pictures?: Pictures;
   } = {},
 ) {
   const files = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
@@ -300,7 +313,12 @@ async function written(
     : files;
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { canvasFiles, ownAi, ...(quietMs !== undefined && { ownAiQuietMs: quietMs }) },
+    {
+      canvasFiles,
+      ownAi,
+      ...(quietMs !== undefined && { ownAiQuietMs: quietMs }),
+      ...(pictures && { pictures }),
+    },
     { modelSetUp: false },
   );
   const { core } = started;
@@ -1832,8 +1850,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(shownWithChanges(client)).toEqual([FERRY, "Fares rose by a tenth."]);
   });
 
-  // protects=a later request writing into an empty Note while an earlier request's notes still wait there for the User, no window having applied them, is refused as before, and the waiting notes stay once; fails_when=the later request reads the earlier one's notes as its own and writes beside them
+  // protects=a later request writing into an empty Note while an earlier request's notes still wait there for the User, its run stopped with them told as applied and no window having applied them, is refused as before, and the waiting notes stay once; fails_when=a Stop leaves out of its end what it wrote, or the later request reads the earlier one's notes as its own and writes beside them
   it("refuses a later request's first paragraphs while an earlier one's wait in an empty Note", async () => {
+    const wrote = gate();
     let refused = "";
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -1848,15 +1867,23 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           changes: [{ paragraph: "¶0+", text: "Ana sends the rota by Friday." }],
         },
       });
-      if (run.runs.length === 1) structured(result);
-      else refused = refusal(result);
+      if (run.runs.length === 1) {
+        structured(result);
+        wrote.reached();
+        return untilStopped(agent, request);
+      }
+      refused = refusal(result);
       return { kind: "finished", reply: "" };
     });
     const { core, mindId, client, ended } = await written(run.adapter);
     writeMind(client, [note("")]);
     await client.settled();
     const convId = convOf(await core.askInNote({ mindId, words: "write the notes" }));
-    await ended();
+    await wrote.at;
+    await core.stopInNote(convId);
+    // What it wrote before Stop stays: its end tells it as applied, for the window that asked to
+    // apply with its Undo (ADR-0034).
+    expect(await ended()).toMatchObject({ state: "stopped", applied: [{ mindId }] });
     await core.askInNote({ mindId, words: "write the notes again", conversationId: convId });
     await ended(2);
     expect(refused).toBe(translate("en", "agents.propose.firstWaiting"));
@@ -1864,8 +1891,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(shownWithChanges(client)).toEqual(["+ Ana sends the rota by Friday.", "- "]);
   });
 
-  // protects=a request's change no window applied stays waiting, and the next request reads it truthfully as waiting, not as its own; fails_when=a later run reads another run's change as in the Note
-  it("reads an earlier request's change still waiting as waiting in the next request", async () => {
+  // protects=after Stop the change is told as applied, and while no window has applied it the next request reads it truthfully as waiting, not as its own; fails_when=a later run reads another run's change as in the Note
+  it("reads a stopped request's change as waiting in the next request", async () => {
     let first = true;
     let read = "";
     const run = runner(async (agent, request) => {
@@ -1883,7 +1910,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             changes: [{ paragraph: "¶2", text: "Fares rose by a tenth." }],
           },
         });
-        return { kind: "finished", reply: "" };
+        return untilStopped(agent, request);
       }
       read = structured<{ markdown: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
@@ -1892,7 +1919,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     const { core, mindId, ended } = await written(run.adapter);
     const convId = convOf(await core.askInNote({ mindId, words: "shorten the fares" }));
-    await ended();
+    await expect.poll(() => run.runs.length).toBe(1);
+    await pause(300);
+    await core.stopInNote(convId);
+    expect(await ended()).toMatchObject({ state: "stopped", applied: [{ mindId }] });
     await core.askInNote({ mindId, words: "what does it say now?", conversationId: convId });
     await ended(2);
     expect(read).toContain(`¶2 ${translate("en", "agents.mind.waiting")} ${FARES}`);
@@ -2055,8 +2085,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(shownWithChanges(client)).toEqual([FERRY, FARES]);
   });
 
-  // protects=Stop part-way takes back every change the request made in the Note asked from, a later one over an earlier one's paragraph too, and leaves its change in another Note waiting there (#3885); fails_when=a stopped request leaves what it wrote, or part of it, in the Note asked from, or takes away the change waiting in another Note
-  it("takes back on Stop what the request wrote in the Note asked from, not elsewhere", async () => {
+  // protects=Stop part-way keeps every change the request made in the Note asked from, told as applied, which one Undo takes back, and leaves its change in another Note waiting there (ADR-0034, #3885); fails_when=a stopped request takes back what it wrote, leaves part of it out of its end, or takes away the change waiting in another Note
+  it("keeps on Stop what the request wrote, with one Undo, and its change elsewhere waiting", async () => {
     const wrote = gate();
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -2089,16 +2119,81 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, otherId, client, otherClient, ended } = await written(run.adapter);
     const convId = convOf(await core.askInNote({ mindId, words: "update the fares" }));
     await wrote.at;
-    await client.settled();
-    expect(shownWithChanges(client).join("\n")).toContain("£4");
     await core.stopInNote(convId);
     const end = await ended();
     expect(end).toMatchObject({ state: "stopped" });
     expect(end?.applied.map((each) => each.mindId)).toEqual([mindId, mindId]);
+    const application = await core.applyAskedChanges({
+      answerId: end?.turnId ?? "",
+      mindId,
+      requests: (end?.applied ?? []).map((each) => each.request),
+    });
+    await client.settled();
+    expect(shownWithChanges(client)).toEqual([
+      FERRY,
+      "Fares rose by a tenth, to £4.",
+      "The winter timetable starts in November.",
+    ]);
+    await core.undoAskedChanges(application?.undoId ?? "");
     await client.settled();
     expect(shownWithChanges(client)).toEqual([FERRY, FARES]);
     await otherClient.settled();
     expect(shownWithChanges(otherClient).join("\n")).toContain("{+");
+  });
+
+  // protects=a change still reading its pictures when Stop is pressed is refused once they are read: nothing of it lands, as applied or as waiting, and what the request wrote before Stop stays (ADR-0034, #3885); fails_when=a call in flight at Stop writes into the Note after the request's end
+  it("refuses a change still reading its pictures when Stop is pressed", async () => {
+    const reading = gate();
+    let late: Promise<unknown> = Promise.resolve();
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      expect((await rewrite(agent, mindId, [[FARES, "Fares rose by a tenth."]])).status).toBe(
+        "applied",
+      );
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      late = agent
+        .callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [
+              {
+                paragraph: "¶2+",
+                text: `The winter timetable. ![Timetable](data:image/svg+xml;base64,${TIMETABLE_SVG})`,
+              },
+            ],
+          },
+        })
+        .catch(() => null);
+      return untilStopped(agent, request);
+    });
+    const { core, mindId, client, claude, ended } = await written(run.adapter, {
+      pictures: {
+        async png() {
+          reading.reached();
+          await reading.shut;
+          return PNG;
+        },
+      },
+    });
+    const convId = convOf(await core.askInNote({ mindId, words: "update the fares" }));
+    await reading.at;
+    await core.stopInNote(convId);
+    expect(await ended()).toMatchObject({ state: "stopped", applied: [{ mindId }] });
+    reading.open();
+    await late;
+    await expect
+      .poll(async () =>
+        (await core.listAgentActivity(claude.pairing.id)).find(
+          (each) => each.tool === "propose_changes" && each.outcome !== "done",
+        ),
+      )
+      .toMatchObject({ outcome: "refused", problem: "stopped" });
+    await client.settled();
+    expect(shownWithChanges(client)).toEqual([FERRY, "Fares rose by [-ten percent-]{+a tenth+}."]);
   });
 
   // protects=a Stop pressed while a request's checks run, before its run has begun, stops it as it begins and starts nothing of the User's agent: the line shows the request working, with Stop, the moment it is sent (#3677); fails_when=the request starts after its checks and runs on as if Stop was never pressed

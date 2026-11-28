@@ -8754,6 +8754,7 @@ export const en = {
     "This note changed after the agent read it. Read it again, then propose the changes again.",
   "agents.problem.waiting":
     "{paragraph} already has changes waiting in IncarnaMind. Accept or reject them there first.",
+  "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
   "agents.problem.busy": "IncarnaMind is writing {paragraph} now. Try again once it’s done.",
   // Why a change built on an older version of a note was refused (#3371): its true cause.
   "agents.problem.changedByYou":
@@ -9191,6 +9192,7 @@ export const en = {
   "agents.reason.changed": "the note had changed since it read it",
   "agents.reason.waiting": "a paragraph had changes waiting",
   "agents.reason.too-many": "it had reached its limit for the hour",
+  "agents.reason.stopped": "you stopped it",
   "agents.reason.no-python": "this computer can’t run code for it",
   "agents.connect.title": "Let {agent} read your Documents?",
   "agents.connect.body":

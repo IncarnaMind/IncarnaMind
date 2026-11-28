@@ -7,6 +7,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  focusSettled,
   frontMind,
   launchApp,
   pointAndClick,
@@ -231,6 +232,7 @@ for (const [language, words] of Object.entries(LANGUAGES) as [
       const typed = language === "en" ? "Checked with the crew." : "已和船员核对。";
       // The Note's empty first paragraph, which the change replaces, is drawn as gone already (#3885).
       await pointAndClick(window, frontMind(window).locator(".mind-editor > :visible").last());
+      await focusSettled(window, frontMind(window).getByTestId("mind-editor"));
       await window.keyboard.press("End");
       await window.keyboard.press("Enter");
       await window.keyboard.type(typed);

@@ -379,12 +379,11 @@ const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedMi
 function heard(event: NoteTurnEvent): void {
   keepTrail(event);
   const asking = askedHere.get(event.turnId);
-  if (asking && (event.state === "working" || event.state === "stopped")) {
+  if (asking && event.state === "working") {
     // A request sent into a run from another Note writes in the Note the run was asked from.
     asking.mindId = event.mindId;
-    // Stopped, it leaves nothing it wrote: the core takes that back (#3885).
     asking.writing = event.applied.filter((each) => !each.own);
-    drawWriting(asking.writing, event.state === "working");
+    drawWriting(asking.writing, true);
   }
   const changedHere = changedInNote(event);
   if (event.state !== "working") {
@@ -409,21 +408,16 @@ function heard(event: NoteTurnEvent): void {
       (was.startedAt === null || event.startedAt >= was.startedAt));
   if (!shown) {
     // Not the line's, an ended request asked here still has its changes applied.
-    if (event.state === "stopped") {
-      askedHere.delete(event.turnId);
-      askedTab.delete(event.turnId);
-      sentHere.delete(event.turnId);
-    } else if (event.state !== "working") applyEnded(event);
+    if (event.state !== "working") applyEnded(event);
     return;
   }
   // A turn that ended stays ended: nothing of it said later takes it back to working.
   if (was?.turnId === event.turnId && was.state !== "working" && event.state === "working") return;
-  // Stopped, the request leaves nothing behind: no line, no reply (#3677).
-  if (event.state === "stopped") {
-    askedHere.delete(event.turnId);
-    askedTab.delete(event.turnId);
-    sentHere.delete(event.turnId);
+  // Stopped, the request leaves no reply (#3677); what it wrote here before Stop stays, with its
+  // line and Undo, as at an end (ADR-0034).
+  if (event.state === "stopped" && changedHere === 0) {
     putConversation(event.conversationId, null);
+    applyEnded(event);
     return;
   }
   putConversation(event.conversationId, {
@@ -437,7 +431,7 @@ function heard(event: NoteTurnEvent): void {
     startedAt: event.startedAt,
     problem: event.problem,
     versions: null,
-    reply: event.reply,
+    reply: event.state === "stopped" ? "" : event.reply,
     changed: changedHere,
     waiting: event.waiting,
     made: event.made,
