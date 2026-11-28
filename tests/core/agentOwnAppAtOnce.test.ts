@@ -5,6 +5,7 @@
  * and pre-existing AI Note title handling (#3839).
  */
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { OpenNoteEditor } from "../../src/core/adapters";
@@ -12,6 +13,7 @@ import { createElement } from "../../src/core/answers/blocks";
 import {
   type AgentNoteChange,
   BLOCK_ID_ATTRIBUTE,
+  CITATION_NODE,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
@@ -19,6 +21,7 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { changeFact } from "../../src/renderer/src/changeFacts";
 import { INLINE_CODE_MARK } from "../../src/shared/aiText";
 import { ownTextRemoved } from "../../src/shared/askedChanges";
@@ -37,6 +40,7 @@ import {
   waitingChanges,
 } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, heading, note, readMind } from "../helpers/minds";
@@ -82,11 +86,16 @@ const linesOf = (client: MindClient) => {
   return lines;
 };
 
-async function paired(language: "en" | "zh-CN", openNoteEditor?: OpenNoteEditor) {
-  const started = await startAgentsCore(
-    replyingModel(),
-    openNoteEditor ? { agents: { openNoteEditor } } : {},
-  );
+async function paired(
+  language: "en" | "zh-CN",
+  openNoteEditor?: OpenNoteEditor,
+  options?: { withCanvasFiles?: boolean },
+) {
+  const kept = options?.withCanvasFiles ? await createTempDataFolder() : null;
+  const started = await startAgentsCore(replyingModel(), {
+    ...(openNoteEditor ? { agents: { openNoteEditor } } : {}),
+    ...(kept ? { canvasFiles: createCanvasFiles(join(kept, "Canvases")) } : {}),
+  });
   const { core } = started;
   if (language !== "en") await core.updateSettings({ user: { language } });
   const sources = await createSourceFolder();
@@ -1056,5 +1065,123 @@ describe("outside-app changes to any Note apply at once (#3839)", () => {
       status: "waiting",
       why: translate("en", "agents.propose.heldMostText"),
     });
+  });
+
+  // protects=outside-app immediate propose_changes waits for #3890 file-path citations before calling prepareWrite, re-admits after prepareWrite, and attaches both sentence handles and file citations on immediate apply (#3753, #3839); fails_when=prepareWrite runs before file citation waits, post-prepareWrite revocation still writes, or inline citations fail to attach on immediate apply
+  it("runs #3890 file-citation waits before prepareWrite, re-admits after prepareWrite, and attaches inline citations on immediate apply", async () => {
+    let prepareCalls = 0;
+    let onPrepare: (() => Promise<void>) | null = null;
+    let acceptHook: ((request: string) => Promise<void>) | null = null;
+    const adapter: OpenNoteEditor = {
+      async prepareWrite() {
+        prepareCalls += 1;
+        await onPrepare?.();
+        return { open: true, busy: false, token: `tok-${randomUUID()}` };
+      },
+      async acceptInEditor(input) {
+        await acceptHook?.(input.request);
+        return "applied";
+      },
+    };
+    const { core, agent, coast, pairing } = await paired("en", adapter, { withCanvasFiles: true });
+    const mind = await core.createMind({ title: "Cited Note", folderId: coast.id });
+    const client = await connectToMind(core, mind.id);
+    editMind(client, () => [note(EN_P1), note(EN_P2)]);
+    await client.settled();
+
+    const outside = await createSourceFolder();
+    const missingPath = join(outside, "Missing.md");
+    const harbourQuote = "Berth 4 opens at 06:00 daily.";
+    const harbourPath = await writeSourceFile(
+      outside,
+      "Harbour.md",
+      `# Harbour\n\n${harbourQuote}\n`,
+    );
+
+    const read1 = structured<{ version: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+    );
+    // 1. Failing file-citation wait refuses before touching prepareWrite.
+    const missingRes = await agent.callTool({
+      name: "propose_changes",
+      arguments: {
+        mindId: mind.id,
+        version: read1.version,
+        changes: [{ paragraph: "¶2+", text: `Berth opens early [cite:${missingPath}: missing].` }],
+      },
+    });
+    expect(refusal(missingRes)).toBeTruthy();
+    expect(prepareCalls).toBe(0);
+
+    // 2. Valid file-path citation + cited:true sentence handle apply immediately via acceptInEditor.
+    const searched = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "search",
+        arguments: { query: "Spring tides happen twice", cited: true },
+      }),
+    );
+    const springHandle =
+      searched.passages
+        .map((each) => each.text)
+        .join("\n")
+        .match(/(\[cite:[a-z2-9]{6}\.\d+\]) Spring tides happen/)?.[1] ?? "";
+    expect(springHandle).toBeTruthy();
+
+    acceptHook = async (request) => {
+      await client.settled();
+      await core.saveCheckpoint(mind.id, "accept");
+      client.doc.transact(() => {
+        resolveProposals(client.blocks, (ref) => ref.request === request, "accept");
+      }, "editor");
+      await client.settled();
+    };
+    const applied = structured<
+      Proposed & { citations: { check: string; quote: string | null }[]; uncited: string[] }
+    >(
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: read1.version,
+          changes: [
+            {
+              paragraph: "¶2+",
+              text: `Spring tides occur twice a month ${springHandle} while berth 4 opens early [cite:${harbourPath}: ${harbourQuote}].`,
+            },
+          ],
+        },
+      }),
+    );
+    expect(prepareCalls).toBe(1);
+    expect(applied).toMatchObject({ status: "applied", waiting: 0, uncited: [] });
+    expect(applied.citations.filter((each) => each.check === "found")).toHaveLength(2);
+    await client.settled();
+    const attachedQuotes: string[] = [];
+    readMind(client).descendants((node) => {
+      if (node.type.name === CITATION_NODE && typeof node.attrs.quote === "string") {
+        attachedQuotes.push(node.attrs.quote);
+      }
+    });
+    expect(attachedQuotes).toEqual([
+      "Spring tides happen twice a month, at new moon and full moon.",
+      harbourQuote,
+    ]);
+
+    // 3. Revoking write permission while prepareWrite awaits refuses after prepareWrite without writing.
+    onPrepare = async () => {
+      await core.updateAgent(pairing.id, { propose: false });
+    };
+    const revoked = await agent.callTool({
+      name: "propose_changes",
+      arguments: {
+        mindId: mind.id,
+        version: applied.version,
+        changes: [{ paragraph: "¶3+", text: "Should not land after revoke." }],
+      },
+    });
+    expect(refusal(revoked)).toBe(translate("en", "agents.problem.read-only"));
+    await client.settled();
+    expect(pendingProposals(client.blocks)).toEqual([]);
+    expect(linesOf(client)).not.toContain("Should not land after revoke.");
   });
 });
