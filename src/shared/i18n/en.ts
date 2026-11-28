@@ -8810,7 +8810,6 @@ export const en = {
     "No change was kept for sentence {sentences}: it holds the character that stands for a Citation or figure in the sentence. To give one, report that sentence again with the same verdict and only the words around it.",
   "agents.check.changeTooLong":
     "No change was kept for sentence {sentences}: it is longer than one sentence can be ({max} characters). To give one, report that sentence again with the same verdict and a change of that sentence alone.",
-  // A result whose explanation isn't in the note's language, not marked the first time (#3886).
   "agents.check.explainInChinese":
     "Not marked yet, as the explanation given is in English and the note is in Chinese: sentence {sentences}. Report the same task and results again, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.explainInEnglish":

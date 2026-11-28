@@ -128,8 +128,8 @@ export interface LandedCheck {
   /** Each change given that wasn't kept, and why. */
   changesNotKept: { n: number; why: ChangeNotKept }[];
   /**
-   * Results whose card would explain them in another language than the Note's (#3886), not
-   * marked, with that language: the first time a sentence's is, so the agent writes it again.
+   * The results not marked because their explanation is in another language than the Note's, the
+   * first time a sentence's is, with the Note's language for the agent to write them in (#3886).
    */
   explainIn: { language: Language; sentences: number[] } | null;
 }
