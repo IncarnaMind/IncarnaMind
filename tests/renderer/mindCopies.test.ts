@@ -51,7 +51,7 @@ vi.mock("../../src/renderer/src/core", () => ({
   },
 }));
 
-const { openMindCopy } = await import("../../src/renderer/src/mindCopies");
+const { openMindCopy, setComposingGate } = await import("../../src/renderer/src/mindCopies");
 
 const textOf = (state: Uint8Array) => {
   const doc = new Y.Doc();
@@ -84,6 +84,7 @@ async function openCopy(dataDir: string) {
     mindId: mind.id,
     failures,
     held,
+    localText: () => doc.getXmlFragment(MIND_CONTENT_FIELD).toString(),
     type: (words: string) => text.insert(text.length, words),
   };
 }
@@ -145,5 +146,66 @@ describe("A window's copy after a change the core couldn't take (#1119)", () => 
     );
 
     expect(bridge.calls).toBe(2);
+  });
+
+  // protects=a throwing beforeApply hook logs a warning and still applies live and deferred mind.update packets (#3839); fails_when=an exception in beforeApply drops core updates or strands queued updates
+  test("a throwing beforeApply logs a warning and still applies live and deferred updates", async () => {
+    const dataDir = await createTempDataFolder();
+    const copy = await openCopy(dataDir);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    let composing = false;
+    let resume: (() => void) | null = null;
+    try {
+      setComposingGate({
+        isComposing: () => composing,
+        onceNotComposing: (_id, run) => {
+          resume = run;
+          return () => {
+            if (resume === run) resume = null;
+          };
+        },
+        beforeApply: () => {
+          throw new Error("detached view");
+        },
+      });
+
+      const remote = new Y.Doc();
+      Y.applyUpdate(remote, (await copy.core.openMind(copy.mindId)).state);
+      const appendRemote = async (suffix: string) => {
+        const before = Y.encodeStateVector(remote);
+        const para = remote.getXmlFragment(MIND_CONTENT_FIELD).get(0);
+        if (!(para instanceof Y.XmlElement)) throw new Error("Missing paragraph.");
+        const text = para.get(0);
+        if (!(text instanceof Y.XmlText)) throw new Error("Missing text.");
+        text.insert(text.length, suffix);
+        await copy.core.applyMindUpdate(copy.mindId, Y.encodeStateAsUpdate(remote, before));
+      };
+
+      // Live mind.update: beforeApply throws, warning is logged, update still lands in local copy.
+      await appendRemote(" LIVE");
+      await vi.waitFor(() => expect(copy.localText()).toBe("<paragraph>BASE LIVE</paragraph>"));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(copy.mindId),
+        expect.objectContaining({ message: "detached view" }),
+      );
+
+      // Deferred drain after composition ends: beforeApply throws, queued update still lands.
+      composing = true;
+      await appendRemote(" DEFERRED");
+      expect(copy.localText()).toBe("<paragraph>BASE LIVE</paragraph>");
+      composing = false;
+      const drain = resume as (() => void) | null;
+      if (!drain) throw new Error("Expected composition resume callback.");
+      drain();
+      await vi.waitFor(() =>
+        expect(copy.localText()).toBe("<paragraph>BASE LIVE DEFERRED</paragraph>"),
+      );
+      expect(warn.mock.calls.length).toBeGreaterThanOrEqual(2);
+      remote.destroy();
+    } finally {
+      setComposingGate(null);
+      warn.mockRestore();
+      copy.core.close();
+    }
   });
 });
