@@ -7691,6 +7691,7 @@ export function createCore(adapters: CoreAdapters): Core {
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
     checkGrant: (pairingId, mindId) => agents.checkGrant(pairingId, mindId),
+    ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
@@ -7706,6 +7707,7 @@ export function createCore(adapters: CoreAdapters): Core {
     askable: (mindId) => agents.askable(mindId),
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
+    ensureReachable: () => agents.ensureReachable(),
     citationsOf: (pairingId, tokens) => agents.citationsOf(pairingId, tokens),
     persistReplyCitations: (pairingId, reply) => agents.persistReplyCitations(pairingId, reply),
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
