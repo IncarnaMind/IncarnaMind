@@ -7110,4 +7110,47 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
       again.close();
     }
   });
+
+  // protects=when the local agent socket cannot open during askInNote startup, the error is logged with its path and socket problem before falling back to link (#1741); fails_when=the unreachable-socket failure is silently swallowed with no log entry
+  it("logs the socket problem when askInNote falls back to link on an unreachable agent socket", async () => {
+    const baseRun = runner(async () => ({ kind: "finished", reply: "Ready." }));
+    const { core, mindId, dataDir } = await written(baseRun.adapter);
+    core.close();
+
+    const warnings: { event: string; fields: Record<string, unknown> | undefined }[] = [];
+    const unusableSocket =
+      process.platform === "win32"
+        ? "\\\\.\\pipe\\bad name with spaces"
+        : join(dataDir, "a".repeat(120), "agents.sock");
+    const baseAgents = await agentsAdapter(dataDir);
+    const probeRun = runner(async () => ({ kind: "finished", reply: "Never called." }));
+    const again = startCore(dataDir, {
+      ownAi: probeRun.adapter,
+      agents: { ...baseAgents, socketPath: unusableSocket },
+      log: {
+        info: () => undefined,
+        warn: (event, fields) =>
+          warnings.push({ event, fields: fields as Record<string, unknown> }),
+        error: () => undefined,
+      },
+    });
+    try {
+      const start = await again.askInNote({ mindId, words: "Ask with unreachable socket" });
+      expect(start).toEqual({ kind: "link" });
+      expect(probeRun.runs).toHaveLength(0);
+      expect(warnings).toContainEqual({
+        event: "agents.ownAiConversation.socketUnreachable",
+        fields: {
+          path: "note",
+          problem:
+            process.platform === "win32"
+              ? "error.agent.socketUntrusted"
+              : "error.agent.socketTooLong",
+          error: "InvalidInputError",
+        },
+      });
+    } finally {
+      again.close();
+    }
+  });
 });

@@ -15,6 +15,7 @@ import type {
   OwnAiCheckProblem,
   OwnAiCheckStart,
 } from "../api";
+import { TranslatableError } from "../errors";
 import { CHECK_RUN_TOOLS } from "./askedChecks";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
@@ -138,7 +139,15 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if (options.ensureReachable) {
         try {
           await options.ensureReachable();
-        } catch {
+        } catch (error) {
+          if (!options.lifetime.aborted) {
+            options.log.warn("agents.ownCheck.socketUnreachable", {
+              path: "check",
+              problem:
+                error instanceof TranslatableError ? (error.wording?.key ?? "unknown") : "unknown",
+              error: error instanceof Error ? error.name : "unknown",
+            });
+          }
           return { kind: "link" };
         }
       }

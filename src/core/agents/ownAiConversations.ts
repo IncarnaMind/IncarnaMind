@@ -905,7 +905,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (status.kind === "ready" && options.ensureReachable) {
         try {
           await options.ensureReachable();
-        } catch {
+        } catch (error) {
+          if (!options.lifetime.aborted) {
+            options.log.warn("agents.ownAiConversation.socketUnreachable", {
+              path: "note",
+              problem:
+                error instanceof TranslatableError ? (error.wording?.key ?? "unknown") : "unknown",
+              error: error instanceof Error ? error.name : "unknown",
+            });
+          }
           reachable = false;
         }
       }
