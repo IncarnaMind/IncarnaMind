@@ -45,6 +45,7 @@ import {
 } from "../../shared/citations";
 import { CHANGE_CHARS, givenChange } from "../../shared/claimChange";
 import { formatFullDateTime } from "../../shared/dates";
+import { unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import { LIBRARY_FACTS, libraryRow, sourceWords } from "../../shared/libraryFacts";
 import { isListedMind } from "../../shared/listedMinds";
@@ -5105,14 +5106,19 @@ export function createAgentAccess(
           ...(explainIn
             ? [
                 t(EXPLAIN_IN_LINES[explainIn.language], {
-                  sentences: explainIn.sentences.join(", "),
+                  sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
                 }),
               ]
             : []),
           ...NOT_KEPT_LINES.flatMap(([why, key]) => {
             const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
             return sentences.length > 0
-              ? [t(key, { sentences: sentences.join(", "), max: CHANGE_CHARS })]
+              ? [
+                  t(key, {
+                    sentences: unitsOf(sentences.map(String), deps.language()),
+                    max: CHANGE_CHARS,
+                  }),
+                ]
               : [];
           }),
         ];

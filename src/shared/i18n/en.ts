@@ -8811,9 +8811,9 @@ export const en = {
     "No change was kept for sentence {sentences}: it is longer than one sentence can be ({max} characters). To give one, report that sentence again with the same verdict and a change of that sentence alone.",
   // A result whose explanation isn't in the note's language, not marked the first time (#3886).
   "agents.check.explainInChinese":
-    "Sentence {sentences} isn’t marked yet: its explanation is in English, and the note is in Chinese. Report it again with the same task and result, its explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
+    "Not marked yet, as the explanation given is in English and the note is in Chinese: sentence {sentences}. Report the same task and results again, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.explainInEnglish":
-    "Sentence {sentences} isn’t marked yet: its explanation is in Chinese, and the note is in English. Report it again with the same task and result, its explanation one plain sentence in English; a quote, title or name can stay as its Document writes it.",
+    "Not marked yet, as the explanation given is in Chinese and the note is in English: sentence {sentences}. Report the same task and results again, each explanation one plain sentence in English; a quote, title or name can stay as its Document writes it.",
   // An outside agent writes a new note (#3306).
   "agents.note.writtenBy": "Written by {name}, {when}",
   // A note an outside agent wrote or changed, said where the Library's work shows (#3371).

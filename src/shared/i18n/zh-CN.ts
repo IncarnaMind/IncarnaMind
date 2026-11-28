@@ -8238,9 +8238,9 @@ export const zhCN = {
   "agents.check.changeTooLong":
     "第 {sentences} 句的修改没有保留：它比一句话能有的长度更长（{max} 个字符）。如需给出修改，请为这句重新交回同样的结论，只改这一句。",
   "agents.check.explainInChinese":
-    "第 {sentences} 句还没有标记：说明是英文，而这篇笔记是中文。用同一个 task 再交回这句的结果，结论和引用不变，explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+    "第 {sentences} 句还没有标记：说明是英文，而这篇笔记是中文。请用同一个 task 再交回同样的结果，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.explainInEnglish":
-    "第 {sentences} 句还没有标记：说明是中文，而这篇笔记是英文。用同一个 task 再交回这句的结果，结论和引用不变，explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+    "第 {sentences} 句还没有标记：说明是中文，而这篇笔记是英文。请用同一个 task 再交回同样的结果，结论和引用不变，每条 explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.note.writtenBy": "{name} 写入，{when}",
   "agents.note.wrote": "{name} 新建了笔记“{mind}”",
   "agents.note.changed.one": "{name} 修改了“{mind}”中的 1 个段落",
