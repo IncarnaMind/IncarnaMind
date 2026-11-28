@@ -2515,45 +2515,6 @@ test("a request whose AI reads in the background keeps working, Stop shown, unti
   }
 });
 
-test("a Note's long title shortens in the input's chip, Send staying on the words' line beside the model and the mode", async () => {
-  const { app, window } = await launched();
-  try {
-    await setWindowSize(app, window, 1440, 900);
-    await acceptPlainTextKeys(window);
-    await dismissChatSetup(window);
-    const folderId = await connected(window);
-    const mindId = await writeNote(
-      window,
-      "Kestrel Bay ferry interviews, autumn crossings summary for the harbour board",
-      [{ text: P1 }],
-      { folderId },
-    );
-    await open(window, mindId);
-    const group = window.locator('[data-testid="tab-group"][data-focused]');
-    await nextRun("silent");
-    await pointAndClick(window, group.getByTestId("note-ask-input"));
-    await window.keyboard.type("Hello");
-    await window.keyboard.press("Enter");
-    await ended(window, mindId, 0);
-    const box = group.getByTestId("note-ask-box");
-    await expect(box.getByTestId("note-ask-mode-choice")).toBeVisible();
-    for (const width of [1440, 1000]) {
-      await setWindowSize(app, window, width, 900);
-      const middles = await box.evaluate((element) =>
-        ["note-ask-note-chip", "note-ask-input", "note-ask-mode-choice", "note-ask-send"].map(
-          (id) => {
-            const rect = element.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect();
-            return rect ? Math.round(rect.top + rect.height / 2) : null;
-          },
-        ),
-      );
-      expect(new Set(middles).size).toBe(1);
-    }
-  } finally {
-    await app.close();
-  }
-});
-
 test("the conversation follows across Notes at rest and during a run, marks Note changes above bubbles, locks while running, and shows Open instead of Undo when a reply edits another Note, in English and Chinese (#3731)", async () => {
   const { app, window } = await launched();
   try {

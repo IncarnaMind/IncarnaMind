@@ -3206,14 +3206,12 @@
       white-space: nowrap;
     }
   }
-  /* The Note (and selection, if any) the request is about, before the words (#3731). From no
-     width up, as the words are, so a long title shortens rather than pushing Send to a line of its
-     own; it grows no wider than its words, and the words take the rest. */
+  /* The Note (and selection, if any) the request is about, before the words (#3731). */
   .note-ask-input-about {
     display: flex;
-    flex: 1 1 0;
+    flex: 0 1 auto;
     min-width: 0;
-    max-width: max-content;
+    max-width: 55%;
   }
   /* The target Note chip (and any selection quote), before the words; its × makes it about the whole Note. */
   .note-ask-input-quote {
