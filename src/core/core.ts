@@ -7196,6 +7196,7 @@ export function createCore(adapters: CoreAdapters): Core {
         (run, rows) => organizeReview.propose(run, rows),
         (key, values) => translate(settings.get().language, key, values),
         {
+          proposeTags: (run, rows) => organizeReview.proposeTags(run, rows),
           offeredFolders: () => organizeReview.offeredFolders(),
           embedding: embedding.model,
         },

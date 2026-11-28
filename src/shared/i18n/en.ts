@@ -9027,11 +9027,19 @@ export const en = {
   "agents.sorting.left.other":
     "The last {count} of your {total} Suggestions weren’t taken, to keep this call short: send them again in another call.",
   "agents.sorting.moreWaiting.one":
-    "1 more Document still waits to be organized. Call list_sorting again for the next batch and reuse the listed Folders by folderId where they fit rather than creating new ones.",
+    "1 more Document still waits to be organized. Call list_sorting again for the next batch; reuse a listed Folder by folderId where it fits, or name a new Folder if none does.",
   "agents.sorting.moreWaiting.other":
-    "{count} more Documents still wait to be organized. Call list_sorting again for the next batch and reuse the listed Folders by folderId where they fit rather than creating new ones.",
+    "{count} more Documents still wait to be organized. Call list_sorting again for the next batch; reuse listed Folders by folderId where they fit, or name a new Folder if 3 or more share an area that fits none.",
+  "agents.sorting.moreTags.one":
+    "1 more Document already has a Folder and needs Tags only. Call list_sorting again, then send only documentId, version, and tagIds in propose_sorting—never folderId or newFolder (skip it if no listed Tag fits).",
+  "agents.sorting.moreTags.other":
+    "{count} more Documents already have Folders and need Tags only. Call list_sorting for the next batch, then send only documentId, version, and tagIds in propose_sorting for Documents matching a listed Tag—never folderId or newFolder.",
+  "agents.sorting.tagsOnlyNote":
+    "These Documents already have suggested Folders and need Tags only. In propose_sorting, send only documentId, version, and tagIds for Documents matching a listed Tag—do not send folderId or newFolder.",
   "agents.sorting.invalid":
     "The Documents or choices have changed. List the waiting Documents again and use their current Folders and Tags.",
+  "agents.sorting.invalidItem":
+    "Proposal for Document {id} had an invalid or outdated {field}. List the waiting Documents again and use their current ids, versions, Folders and Tags.",
   "agents.activity.list_sorting": "Read Documents waiting to be organized",
   "agents.activity.propose_sorting": "Suggested Folders and Tags",
   "organizeReview.agent": "Suggested by {agent}",

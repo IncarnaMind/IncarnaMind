@@ -363,6 +363,8 @@ export function createAgentServer(
         folders: z.array(choice),
         tags: z.array(choice),
         next: z.string().nullable(),
+        tagsOnly: z.literal(true).optional(),
+        note: z.string().optional(),
       }),
       annotations: READ_ONLY,
     },

@@ -734,22 +734,22 @@ describe("outside agents", () => {
     expect((await useTag(hidden.id)).isError).toBe(true);
   });
 
-  // protects=top-level proposed Folders stay top-level when reused for a Document already in a Folder, list_sorting never writes Suggestions, deleted cursors resume at the next Document, and skipped omissions reset on a new request (#2737); fails_when=a top-level offer nests under a Document's current Folder, list_sorting writes Suggestions, a deleted cursor restarts from the start, or an abandoned request hides Documents from the next request
+  // protects=top-level proposed Folders stay top-level when reused for a Document already in a Folder, list_sorting never writes Suggestions, deleted cursors resume at the next Document, omitted Documents stop retrying after MAX_OMISSIONS and reset on a new request, and an empty sample pool advances to unsampled Documents (#2737); fails_when=a top-level offer nests under a Document's current Folder, list_sorting writes Suggestions, a deleted cursor restarts from the start, an abandoned request hides Documents from the next request, or an empty sample pool stalls
   it("keeps list_sorting read-only, preserves top-level offered Folder parentId, and resumes past deleted cursors", async () => {
     const { core } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
     const sources = await createSourceFolder();
     const existingFolder = await core.createLibraryGroup({ name: "Inbox", description: "" });
     const files: string[] = [];
-    for (let at = 1; at <= 52; at++) {
+    for (let at = 1; at <= 205; at++) {
       files.push(
         await writeSourceFile(
           sources,
-          `Dock ${String(at).padStart(2, "0")}.md`,
-          `# Dock ${at}\n\n${"harbour quay breakwater tide gauge mooring seawall ".repeat(10)}item ${at}.`,
+          `Dock ${String(at).padStart(3, "0")}.md`,
+          `# Dock ${at}\n\n${"harbour quay breakwater tide gauge mooring seawall ".repeat(6)}item ${at}.`,
         ),
       );
     }
-    const added = await addAndProcess(core, files, 120_000);
+    await addAndProcess(core, files, 180_000);
     await core.setAgentsEnabled(true);
     const { launch } = await core.connectAgent({ name: "Claude Code", folderIds: [ALL_SHARED_ID] });
     const agent = await connectLegacyAgent(launch);
@@ -764,11 +764,8 @@ describe("outside agents", () => {
       if (batch.next === null) break;
       after = batch.next;
     }
+    expect(sampleDocs).toHaveLength(SORTING_MOST);
     const sampleIds = new Set(sampleDocs.map((d) => d.id));
-    // File one unsampled Document into Inbox as the User; still waiting for Tags so it stays in list_sorting.
-    const inInbox = added.find((d) => !sampleIds.has(d.id));
-    if (!inInbox) throw new Error("Expected an unsampled Document.");
-    await core.assignDocumentGroup(inInbox.id, existingFolder.id);
 
     // Submit fewer than half the sample so propagation does not run; next list_sorting stays read-only.
     const first = sampleDocs[0];
@@ -784,38 +781,78 @@ describe("outside agents", () => {
       await agent.callTool({ name: "list_sorting", arguments: {} }),
     );
     expect((await core.getOrganizeReview()).items.length).toBe(beforeList);
-    // Omitted 39 sampled docs were skipped during this request.
-    expect(round2.total).toBe(52 - sampleDocs.length);
+    // Omitted Round-1 sample Documents stay waiting so small areas can group in Round 2.
+    expect(round2.total).toBe(204);
 
-    // Offered top-level Folder picked for a Document in Inbox stays top-level (parentId: null).
-    const offered = round2.folders.find((f) => f.name === "Top harbour");
-    const inboxRow = round2.documents.find((d) => d.id === inInbox.id);
-    expect(offered).toBeDefined();
-    expect(inboxRow).toBeDefined();
-    if (offered && inboxRow) {
-      await agent.callTool({
-        name: "propose_sorting",
-        arguments: {
-          proposals: [{ documentId: inboxRow.id, version: inboxRow.version, folderId: offered.id }],
-        },
-      });
-      const review = await core.getOrganizeReview();
-      expect(
-        review.folders.filter((f) => f.name === "Top harbour").every((f) => f.parentId === null),
-      ).toBe(true);
-    }
-
-    // Draining the request finishes with empty documents, and a new request resets skipped so omitted docs return.
-    const drained = structured<SortingBatch>(
+    // File one unsampled Document from Round 2 into Inbox as the User; still waiting for Tags.
+    const inInbox = round2.documents.find((d) => !sampleIds.has(d.id));
+    if (!inInbox) throw new Error("Expected an unsampled Document in Round 2.");
+    await core.assignDocumentGroup(inInbox.id, existingFolder.id);
+    const round2Fresh = structured<SortingBatch>(
       await agent.callTool({ name: "list_sorting", arguments: {} }),
     );
-    expect(drained.documents).toEqual([]);
+
+    // Offered top-level Folder picked for a Document in Inbox stays top-level (parentId: null).
+    const offered = round2Fresh.folders.find((f) => f.name === "Top harbour");
+    const inboxRow = round2Fresh.documents.find((d) => d.id === inInbox.id);
+    expect(offered).toBeDefined();
+    expect(inboxRow?.folderId).toBe(existingFolder.id);
+    if (!offered || !inboxRow) throw new Error("Expected offered Folder and Inbox row.");
+    await agent.callTool({
+      name: "propose_sorting",
+      arguments: {
+        proposals: [{ documentId: inboxRow.id, version: inboxRow.version, folderId: offered.id }],
+      },
+    });
+    const review = await core.getOrganizeReview();
+    expect(
+      review.folders.filter((f) => f.name === "Top harbour").every((f) => f.parentId === null),
+    ).toBe(true);
+    expect(review.items.find((i) => i.documentId === inboxRow.id)?.placement).toEqual({
+      kind: "newFolder",
+      newFolderId: offered.id,
+    });
+
+    // Omitted unfiled Documents move behind fresh Documents so strays don't block progress, and a
+    // fresh request without submitting resets omissions so they return to the front.
+    const round2Ids = new Set(round2Fresh.documents.map((d) => d.id));
+    const round3 = structured<SortingBatch>(
+      await agent.callTool({ name: "list_sorting", arguments: {} }),
+    );
+    expect(round3.total).toBe(203);
+    expect(round3.documents.some((d) => round2Ids.has(d.id))).toBe(false);
     const restarted = structured<SortingBatch>(
       await agent.callTool({ name: "list_sorting", arguments: {} }),
     );
-    expect(restarted.total).toBe(50);
+    expect(restarted.total).toBe(203);
+    expect(restarted.documents.some((d) => round2Ids.has(d.id))).toBe(true);
 
-    // Deleting a cursor Document in natural order (<= 48 Documents) resumes after its id rather than restarting at 0.
+    // Empty sample-pool recovery: if every sampled Document leaves the waiting set before
+    // propagation while unsampled Documents still wait, list_sorting advances past the sample.
+    const { launch: launch2 } = await core.connectAgent({
+      name: "Second Agent",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent2 = await connectLegacyAgent(launch2);
+    const sample2: SortingBatch["documents"] = [];
+    let after2: string | undefined;
+    for (let page = 0; page < 5; page++) {
+      const batch = structured<SortingBatch>(
+        await agent2.callTool({ name: "list_sorting", arguments: after2 ? { after: after2 } : {} }),
+      );
+      sample2.push(...batch.documents);
+      if (batch.next === null) break;
+      after2 = batch.next;
+    }
+    expect(sample2).toHaveLength(SORTING_MOST);
+    for (const doc of sample2) await core.deleteDocument(doc.id);
+    const recovered = structured<SortingBatch>(
+      await agent2.callTool({ name: "list_sorting", arguments: {} }),
+    );
+    expect(recovered.total).toBe(203 - SORTING_MOST);
+    expect(recovered.documents.length).toBeGreaterThan(0);
+
+    // Deleting a cursor Document in natural order (<= 200 Documents) resumes after its id rather than restarting at 0.
     const { core: smallCore } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
     const smallSources = await createSourceFolder();
     const smallFiles: string[] = [];
@@ -1039,8 +1076,8 @@ describe("outside agents", () => {
     expect((await core.getLibrary()).groups).toEqual([]);
   }, 120_000);
 
-  // protects=past SAMPLE (48) Documents, list_sorting serves a proportional 40-Document sample across pages within READ_PART_TOKENS, propagates unanimous clear Folder placements locally as IncarnaMind's own Suggestions with no copied Tags and never touching User-filed Documents, exposes scoped proposed Folders in Round 2 (never across another pairing's wall), never loops on omitted outliers, and Confirm + one Undo reverts every Document (agent and copied rows alike) cleanly (#2737); fails_when=large Libraries copy Tags to unread Documents, attribute copied rows to the agent, refile a User-filed Document, leak proposed Folders across pairings, loop on skipped Documents, create Folders before Confirm, or fail clean Undo
-  it("sample, propagate clear clusters, reuse scoped proposed Folders, and undo cleanly past 48 Documents", async () => {
+  // protects=past LARGE_SORTING_FROM (200) Documents, list_sorting serves a proportional 40-Document sample within READ_PART_TOKENS, propagates unanimous clear Folder placements locally as IncarnaMind's own Suggestions with zero copied Tags and never touching User-filed Documents, exposes scoped proposed Folders in Round 2 (never across another pairing's wall), serves copied rows in compact batches so the model assigns their kind Tags while preserving origin="library" and suggested Folders, makes a single requested Document reachable via read_request, never returns an empty page while unsampled Documents wait, and Confirm + one Undo reverts Folders and Tags cleanly (#2737); fails_when=large Libraries copy Tags in code, attribute copied Folders to the agent, refile a User-filed Document, leak proposed Folders across pairings, hide a requested single Document, stall on an empty sample pool, create Folders before Confirm, or fail clean Undo
+  it("sample, propagate clear Folders, tag copied rows via model batches, respect requested scope, and undo cleanly past 200 Documents", async () => {
     const { core } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
     const sources = await createSourceFolder();
     const privateFolder = await core.createLibraryGroup({
@@ -1077,28 +1114,28 @@ describe("outside agents", () => {
       },
     ];
     const files: string[] = [];
+    // 66 * 3 = 198 themed docs + 2 boundary + 4 strays + 1 user-filed (Harbour 66) = 204 waiting (> 200).
     for (const theme of themes) {
-      for (let at = 1; at <= 18; at++) {
+      for (let at = 1; at <= 66; at++) {
         files.push(
           await writeSourceFile(
             sources,
             `${theme.prefix} ${at}.md`,
-            `# ${theme.prefix} ${at}\n\n${`${theme.body} item${at}. `.repeat(12)}`,
+            `# ${theme.prefix} ${at}\n\n${`${theme.body} item${at}. `.repeat(8)}`,
           ),
         );
       }
     }
-    // Two boundary Documents mixing two themes so they stay below CLEAR and test Round 2 reuse.
     files.push(
       await writeSourceFile(
         sources,
-        "Harbour 19.md",
-        "# Harbour 19\n\nharbour quay breakwater orchard apple pruning blossom tide gauge harvest",
+        "Harbour 67.md",
+        "# Harbour 67\n\nharbour quay breakwater orchard apple pruning blossom tide gauge harvest",
       ),
       await writeSourceFile(
         sources,
-        "Bakery 19.md",
-        "# Bakery 19\n\nbakery sourdough flour harbour quay mooring vessel yeast oven seawall",
+        "Bakery 67.md",
+        "# Bakery 67\n\nbakery sourdough flour harbour quay mooring vessel yeast oven seawall",
       ),
     );
     for (let at = 1; at <= 4; at++) {
@@ -1115,23 +1152,46 @@ describe("outside agents", () => {
       "Walled note.md",
       "# Walled secret\n\nConfidential walled project budget.",
     );
-    await addAndProcess(core, [...files, wallFile], 120_000);
+    await addAndProcess(core, [...files, wallFile], 180_000);
     const allDocs = await core.listDocuments();
     const walledDoc = allDocs.find((d) => d.name === "Walled note");
-    const userFiledDoc = allDocs.find((d) => d.name === "Harbour 18");
-    if (!walledDoc || !userFiledDoc) throw new Error("Missing walled or user-filed Document");
+    const userFiledDoc = allDocs.find((d) => d.name === "Harbour 66");
+    const singleTargetDoc = allDocs.find((d) => d.name === "Stray 4");
+    if (!walledDoc || !userFiledDoc || !singleTargetDoc)
+      throw new Error("Missing walled, user-filed, or target Document");
     await core.assignDocumentGroup(walledDoc.id, privateFolder.id);
     await core.assignDocumentGroup(userFiledDoc.id, userKeptFolder.id);
 
     await core.setAgentsEnabled(true);
-    const { launch } = await core.connectAgent({ name: "Claude Code", folderIds: [ALL_SHARED_ID] });
+    const mainConn = await core.connectAgent({ name: "Claude Code", folderIds: [ALL_SHARED_ID] });
     const { launch: wallLaunch } = await core.connectAgent({
       name: "Walled Agent",
       folderIds: [privateFolder.id],
     });
-    const agent = await connectLegacyAgent(launch);
+    const agent = await connectLegacyAgent(mainConn.launch);
     const walledAgent = await connectLegacyAgent(wallLaunch);
 
+    // 1. Requested single-Document organize reaches that Document directly without large-Library sampling.
+    const targetedConn = await core.connectAgent({
+      name: "Targeted Agent",
+      folderIds: [ALL_SHARED_ID],
+    });
+    await core.askAgent({
+      pairingId: targetedConn.pairing.id,
+      mindId: null,
+      ask: { kind: "organize", target: { ids: [singleTargetDoc.id] } },
+      openChat: true,
+    });
+    const targetedAgent = await connectLegacyAgent(targetedConn.launch);
+    await targetedAgent.callTool({ name: "read_request", arguments: {} });
+    const targetedBatch = structured<SortingBatch>(
+      await targetedAgent.callTool({ name: "list_sorting", arguments: {} }),
+    );
+    expect(targetedBatch.documents.map((d) => d.id)).toEqual([singleTargetDoc.id]);
+    expect(targetedBatch.total).toBe(1);
+    expect(targetedBatch.next).toBeNull();
+
+    // 2. Whole-Library (> 200 Documents) serves a proportional 40-Document sample in Round 1.
     const round1Docs: SortingBatch["documents"] = [];
     let after: string | undefined;
     for (let page = 0; page < 5; page++) {
@@ -1141,7 +1201,7 @@ describe("outside agents", () => {
       });
       expect(estimateTokens(resultText(res))).toBeLessThanOrEqual(READ_PART_TOKENS);
       const batch = structured<SortingBatch>(res);
-      expect(batch.total).toBe(60);
+      expect(batch.total).toBe(204);
       round1Docs.push(...batch.documents);
       if (batch.next === null) break;
       after = batch.next;
@@ -1166,40 +1226,67 @@ describe("outside agents", () => {
     const taken1 = structured<{ waiting: number; left?: string }>(
       await agent.callTool({ name: "propose_sorting", arguments: { proposals: round1Proposals } }),
     );
-    // Propagation wrote more items than the agent submitted directly.
     expect(taken1.waiting).toBeGreaterThan(round1Proposals.length);
     const reviewAfterRound1 = await core.getOrganizeReview();
     const copiedAfterRound1 = reviewAfterRound1.items.filter((i) => i.origin === "library");
     expect(copiedAfterRound1.length).toBeGreaterThan(0);
-    // Copied rows carry IncarnaMind's origin (no agent name), zero copied Tags, and never touch a User-filed Document.
+    // Copied rows start with IncarnaMind's origin, zero copied Tags, and never touch User-filed Docs.
     expect(copiedAfterRound1.every((i) => i.agent === undefined && i.tags.length === 0)).toBe(true);
     expect(copiedAfterRound1.some((i) => i.documentId === userFiledDoc.id)).toBe(false);
     expect((await core.getLibrary()).groups.map((g) => g.id).sort()).toEqual(
       [privateFolder.id, userKeptFolder.id].sort(),
     );
 
-    // A pairing inside a separate wall never sees proposed Folders from outside its scope.
+    // Walled pairing never sees or accepts proposed Folders from outside its scope.
     const wallBatch = structured<SortingBatch>(
       await walledAgent.callTool({ name: "list_sorting", arguments: {} }),
     );
     expect(wallBatch.folders.map((f) => f.id)).toEqual([privateFolder.id]);
+    const outsideOffered = reviewAfterRound1.folders[0];
+    const walledItem = wallBatch.documents[0];
+    if (!outsideOffered || !walledItem) throw new Error("Expected outside offer and walled doc.");
+    const refusedCrossWall = await walledAgent.callTool({
+      name: "propose_sorting",
+      arguments: {
+        proposals: [
+          { documentId: walledItem.id, version: walledItem.version, folderId: outsideOffered.id },
+        ],
+      },
+    });
+    expect(refusedCrossWall.isError).toBe(true);
 
-    // Drain any remaining uncertain Documents using offered folderIds; skip Strays without looping.
+    // 3. Drain remaining unfiled Documents AND then tag copied rows in compact model batches.
+    const copiedIds = new Set(copiedAfterRound1.map((i) => i.documentId));
+    let sawCopiedTagBatch = false;
     let drained = false;
-    for (let step = 0; step < 4; step++) {
-      const next = structured<SortingBatch>(
-        await agent.callTool({ name: "list_sorting", arguments: {} }),
-      );
+    for (let step = 0; step < 12; step++) {
+      const res = await agent.callTool({ name: "list_sorting", arguments: {} });
+      expect(estimateTokens(resultText(res))).toBeLessThanOrEqual(READ_PART_TOKENS);
+      const next = structured<SortingBatch>(res);
       if (next.documents.length === 0) {
         drained = true;
         break;
       }
       const folderByName = new Map(next.folders.map((f) => [f.name, f.id]));
-      for (const theme of themes) expect(folderByName.has(theme.folder)).toBe(true);
+      const inTagPass = next.documents.every((d) => copiedIds.has(d.id));
+      if (inTagPass) {
+        sawCopiedTagBatch = true;
+        expect(next.folders).toEqual([]);
+        expect(next.tagsOnly).toBe(true);
+        expect(next.note).toBeTruthy();
+      } else {
+        for (const theme of themes) expect(folderByName.has(theme.folder)).toBe(true);
+      }
       const batchProposals = next.documents.flatMap((doc) => {
         if (doc.id === userFiledDoc.id) return [];
         const theme = themeFor(doc.name);
         if (!theme) return [];
+        if (inTagPass) {
+          // Copied Documents are still unfiled before Confirm (folderId is null); omitting
+          // folderId keeps geometry's suggested Folder while the model supplies kind Tags.
+          expect(doc.folderId).toBeNull();
+          return [{ documentId: doc.id, version: doc.version, tagIds: [theme.kind] }];
+        }
         const folderId = folderByName.get(theme.folder);
         return folderId
           ? [{ documentId: doc.id, version: doc.version, folderId, tagIds: [theme.kind] }]
@@ -1220,16 +1307,15 @@ describe("outside agents", () => {
       }
     }
     expect(drained).toBe(true);
-    // Starting a new request after the first finished resets the skipped list so omitted Documents can be seen again.
-    const nextRequest = structured<SortingBatch>(
-      await agent.callTool({ name: "list_sorting", arguments: {} }),
-    );
-    expect(
-      nextRequest.documents.every((d) => d.name.startsWith("Stray") || d.id === userFiledDoc.id),
-    ).toBe(true);
+    expect(sawCopiedTagBatch).toBe(true);
 
+    // Copied rows kept origin="library" AND now carry the model-assigned kind Tags!
     const review = await core.getOrganizeReview();
     expect(review.folders.map((f) => f.name).sort()).toEqual(themes.map((t) => t.folder).sort());
+    const copiedNow = review.items.filter((i) => copiedIds.has(i.documentId));
+    expect(copiedNow.length).toBe(copiedIds.size);
+    expect(copiedNow.every((i) => i.origin === "library" && i.tags.length === 1)).toBe(true);
+
     const confirmed = await core.confirmOrganizeReview(review.items.map((i) => i.id));
     const afterConfirm = await core.getLibrary();
     expect(afterConfirm.groups.map((g) => g.name).sort()).toEqual(
@@ -1241,7 +1327,7 @@ describe("outside agents", () => {
     for (const theme of themes) {
       const group = afterConfirm.groups.find((g) => g.name === theme.folder);
       const members = afterConfirm.assignments.filter((a) => a.groupId === group?.id);
-      const expected = theme.prefix === "Bakery" ? 19 : 18;
+      const expected = theme.prefix === "Bakery" ? 67 : 66;
       expect(members).toHaveLength(expected);
     }
 
@@ -1251,6 +1337,8 @@ describe("outside agents", () => {
     expect(afterUndo.groups.map((g) => g.id).sort()).toEqual(
       [privateFolder.id, userKeptFolder.id].sort(),
     );
+    const afterUndoDocs = await core.listDocuments();
+    expect(afterUndoDocs.every((d) => d.tags.length === 0)).toBe(true);
     const expectedLooseIds = allDocs
       .filter((d) => d.id !== walledDoc.id && d.id !== userFiledDoc.id)
       .map((d) => d.id)
@@ -1266,9 +1354,8 @@ describe("outside agents", () => {
     expect(afterUndo.assignments.find((a) => a.documentId === userFiledDoc.id)?.groupId).toBe(
       userKeptFolder.id,
     );
-    // Undo brings every row (agent and IncarnaMind-copied alike) back to open Suggestions.
     expect((await core.getOrganizeReview()).items).toHaveLength(review.items.length);
-  }, 180_000);
+  }, 240_000);
 
   // protects=a new Folder an agent suggests for a Document in a Folder bound to a folder on disk is proposed inside that Folder, made there only at Confirm, and the Document filed in it, as the Library's own Organize of a Folder makes its subfolders (#3610); fails_when=the new Folder is proposed at the top level, which would take the Document out of its Project, or anything is made before Confirm
   it("suggest a new Folder for a Document in a Project inside the Project", async () => {

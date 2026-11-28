@@ -1739,6 +1739,12 @@ export function createAgentAccess(
   const rechecked = new Map<string, { hash: string | null; now: CitationRecheck }>();
   /** This connection read a request the User made from IncarnaMind: what it makes then opens in front. */
   let askedFromIncarnaMind = false;
+  /** Target subset of Documents from the latest organize request read on this connection (#2737). */
+  let requestedSorting:
+    | { kind: "selected"; ids: ReadonlySet<string> }
+    | { kind: "folder"; folderIds: ReadonlySet<string> }
+    | { kind: "loose" }
+    | null = null;
   const opened = (item: AgentOpened["item"]) => deps.opened({ item, front: askedFromIncarnaMind });
   const pictureLimit = { max: NOTE_PICTURE_LIMITS.bytes / (1024 * 1024) };
   const reasonOf = (left: VisualRefused) =>
@@ -1784,9 +1790,23 @@ export function createAgentAccess(
   function sortingScope(pairing: AdmittedPairing) {
     const reached = reachedFolders(deps, pairing);
     if (!reached.size) throw new AgentRefusedError("no-folders", t("agents.problem.no-folders"));
+    let documents: string[];
+    if (requestedSorting?.kind === "selected") {
+      const allowed = new Set(documentsForPairing(deps, pairing, [...reached], reached));
+      documents = [...requestedSorting.ids].filter((id) => allowed.has(id));
+    } else if (requestedSorting?.kind === "folder") {
+      const folders = [...requestedSorting.folderIds].filter((id) => reached.has(id));
+      documents = folders.length > 0 ? documentsForPairing(deps, pairing, folders, reached) : [];
+    } else if (requestedSorting?.kind === "loose") {
+      documents = reached.has(NOT_IN_A_FOLDER_ID)
+        ? documentsForPairing(deps, pairing, [NOT_IN_A_FOLDER_ID], reached)
+        : [];
+    } else {
+      documents = documentsForPairing(deps, pairing, [...reached], reached);
+    }
     return {
       pairingId: pairing.id,
-      documents: documentsForPairing(deps, pairing, [...reached], reached),
+      documents,
       shareTagNames: pairing.shareTagNames === true,
       folders: deps
         .folders()
@@ -2829,15 +2849,19 @@ export function createAgentAccess(
     looking: Looking,
   ) {
     let scope: string;
+    let nextTarget: typeof requestedSorting = null;
     if (target === "selected") {
+      const ids = looking.documents.map((doc) => doc.id);
+      nextTarget = { kind: "selected", ids: new Set(ids) };
       scope = t("agents.ask.organize.selected", {
-        ids: JSON.stringify(looking.documents.map((doc) => doc.id)),
+        ids: JSON.stringify(ids),
       });
     } else {
       const reached = reachedFolders(deps, pairing);
       if (target === "loose") {
         if (!reached.has(NOT_IN_A_FOLDER_ID))
           throw new AgentRefusedError("outside-scope", t("agents.problem.requestOutOfReach"));
+        nextTarget = { kind: "loose" };
         scope = t("agents.ask.organize.loose");
       } else {
         const folder = looking.folders[0]?.id;
@@ -2846,10 +2870,11 @@ export function createAgentAccess(
         const children = deps
           .foldersInside(folder)
           .filter((id) => id !== folder && reached.has(id));
+        nextTarget = { kind: "folder", folderIds: new Set([folder]) };
         scope = t("agents.ask.organize.folder", { folder, folders: JSON.stringify(children) });
       }
     }
-    return t("agents.ask.request.organize", { scope });
+    return { text: t("agents.ask.request.organize", { scope }), target: nextTarget };
   }
 
   /**
@@ -3376,6 +3401,7 @@ export function createAgentAccess(
     listSorting(after) {
       return call("list_sorting", "", [READ_DOCUMENTS], (pairing) => {
         const result = deps.sorting.list(sortingScope(pairing), after);
+        if (result.total === 0 && result.documents.length === 0) requestedSorting = null;
         return {
           result,
           count: result.documents.length,
@@ -4248,15 +4274,19 @@ export function createAgentAccess(
           deps.requests.markRead(chosen.id);
           throw new AgentRefusedError("not-found", t("agents.problem.requestNoteDeleted"));
         }
-        const request =
+        const organized =
           looking && chosen.named?.organize
             ? sortingRequest(pairing, chosen.named.organize, looking)
-            : [chosen.text, looking ? lookingText(looking, t) : ""]
-                .filter((part) => part !== "")
-                .join("\n\n");
+            : null;
+        const request = organized
+          ? organized.text
+          : [chosen.text, looking ? lookingText(looking, t) : ""]
+              .filter((part) => part !== "")
+              .join("\n\n");
         const read = deps.requests.markRead(chosen.id, request);
         if (!read) return none;
         askedFromIncarnaMind = true;
+        requestedSorting = organized ? organized.target : null;
         // As the line named it: the Note, else the Document in front.
         const title =
           chosen.mindId !== null
