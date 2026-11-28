@@ -562,15 +562,18 @@ function readOwnTurn(
         return undefined;
       }
       background.hear(msg);
-      if (
-        (msg.type === "system" && msg.subtype === "init") ||
-        !["system", "result"].includes(String(msg.type))
-      ) {
-        // A turn of Claude Code's own begins, or goes on: its result is the one to end with.
+      if (msg.type === "system" && msg.subtype === "init") {
+        // A turn of Claude Code's own begins: its result is the one to end with.
         last = null;
         clearTimeout(settling);
         settling = undefined;
       } else if (msg.type === "system") settleLater();
+      else if (msg.type !== "result") {
+        // Words or a tool's result, of a turn begun without an init line or of a helper's: the
+        // wait starts again at the next system line.
+        clearTimeout(settling);
+        settling = undefined;
+      }
       if (msg.type === "result") {
         const origin = object(msg.origin);
         // Before the prompt was taken, a resumed conversation answers what an earlier turn left

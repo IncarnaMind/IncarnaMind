@@ -3239,6 +3239,33 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     expect(run.end).toEqual({ kind: "finished", reply: `${first}\n\nIt printed late-bg.` });
   });
 
+  // protects=a helper's own lines after the result the turn read on past don't keep it from ending: once the task ended and Claude Code takes it up in no turn of its own, the run ends with the words read so far a moment later; fails_when=the request stays working until the stall or the run's time bound
+  it("ends at the settle with the words read so far after a helper's lines and a task never taken up", async () => {
+    const helper = { parent_tool_use_id: "toolu_01Y2a1UDVDr3XssTgdiyqZZY" };
+    useClaude({
+      run: replaying(
+        await background([
+          {
+            type: "assistant",
+            ...helper,
+            message: { role: "assistant", content: [{ type: "text", text: "Reading the logs." }] },
+          },
+          {
+            type: "user",
+            ...helper,
+            message: { role: "user", content: [{ type: "tool_result", content: "late-bg" }] },
+          },
+          ...COMMAND_ENDED,
+        ]),
+      ),
+    });
+    const began = performance.now();
+    const run = await converse({ settleMs: 300 });
+    const [first] = await resultsOf("asked-meanwhile");
+    expect(run.end).toEqual({ kind: "finished", reply: first });
+    expect(performance.now() - began).toBeLessThan(10_000);
+  }, 90_000);
+
   // protects=a conversation resumed after a turn whose helper was stopped first answers that helper's end with an empty result, before it takes the prompt (recorded): the run reads on to the prompt's own answer; fails_when=the follow-up ends at that empty result and shows "Worked for 3s" with no reply
   it("doesn't end a resumed conversation at the empty answer to an earlier turn's stopped helper", async () => {
     useClaude({ run: replaying(await recorded("resumed-after-stop")) });
