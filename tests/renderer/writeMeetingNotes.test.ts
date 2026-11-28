@@ -189,6 +189,13 @@ describe("Write notes", () => {
     expect(check).not.toHaveBeenCalled();
   });
 
+  // protects=a request held behind a reply running went: the conversation shows it and it runs once that reply ends, so the press counts as sent and its line goes, with nothing by the link (#3896); fails_when=the press says it wasn't sent while the conversation holds it, or it also goes by the link
+  test("“sent”, held behind a reply running, counts as sent", async () => {
+    ask.mockResolvedValue("sent");
+    expect(await writeMeetingNotes(meeting, WORDS)).toBe(true);
+    expect(link).not.toHaveBeenCalled();
+  });
+
   // protects=a request refused at once ("problem") isn't sent: the line above the input says why and what to do, and nothing else runs (#3762); fails_when=Write notes reports it sent, asks by the link, or runs the Check
   test("“problem” is not sent, and nothing else runs", async () => {
     ask.mockResolvedValue("problem");

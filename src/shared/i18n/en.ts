@@ -1512,6 +1512,7 @@ export const en = {
     "A change waiting for you covers these words. Accept or reject it first.",
   "claim.change.title": "Suggested change",
   "claim.askToFix": "Ask {agent} to fix it",
+  "claim.fixing": "{agent} is fixing this sentence…",
   "claim.group.otherwise": "Says otherwise",
   "claim.group.so": "Says so",
   "claim.quotes.show": "Show quotes",
@@ -7357,6 +7358,7 @@ export const en = {
   "meetings.bar.more": "More for the recording",
   "meetings.foot.writeNotes": "Write notes",
   "meetings.foot.writeNotesRequest": "Write the notes from the call",
+  "meetings.memo.writeNotesRequest": "Write the notes from the recording",
   "meetings.foot.tip":
     "Transcribing on this computer. The Transcript opens here. Tell everyone you’re recording.",
   "meetings.foot.tipCloud":
@@ -9419,6 +9421,12 @@ export const en = {
   "noteAsk.done.held.one": "1 change waits for you in this note.",
   "noteAsk.done.held.other": "{count} changes wait for you in this note.",
   "noteAsk.busy": "{agent} is still working on your last request. Stop it to ask something else.",
+  // A check card's fix, as the User would type it in the Note's input (#3896).
+  "agents.ask.inNote.fix":
+    "This sentence in my note {verdict}. Correct it from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentence}{quote}",
+  "agents.ask.inNote.quote": "\n\nMy Documents say: {quote}",
+  "agents.ask.inNote.fixAll":
+    "These {count} sentences in my note need a look. Correct each from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentences}",
   "noteAsk.readOnly": "{agent} may only read. Let it propose changes?",
   "noteAsk.allow": "Allow",
   "noteAsk.showConversation": "Show conversation",

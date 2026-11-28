@@ -44,8 +44,8 @@ import { unreadFiguresOf } from "../../../shared/unreadFigures";
 import { verificationOf } from "../../../shared/verification";
 import { savedPageSource } from "../../../shared/webSource";
 import { useAddedDocuments } from "../addedDocuments";
+import { askToFix, useFixingSentence } from "../askAboutNote";
 import {
-  askAgent,
   askedAbout,
   askFirstAgent,
   useAgentRequests,
@@ -104,6 +104,7 @@ import { useFade } from "../motion";
 import { useNotices } from "../notices";
 import { citationStepOpen } from "../nudges";
 import { openCited } from "../openCited";
+import { useBackgroundAgent, useNoteAgentName } from "../ownAiInNote";
 import { ownAiOnlyNow } from "../ownAiPanel";
 import { acceptChange, changeToMake } from "../ownChange";
 import { useQuotedWordsOnPage } from "../quotedWordsOnPage";
@@ -389,8 +390,14 @@ export function ClaimMark({
   // The one test ⌘K and Accept ask too, so Accept is offered only where it works (#3715).
   const placed = readOnly ? { ok: false as const } : changeToMake(editor, mindId, claim);
   const ownChange = placed.ok ? placed.change : null;
-  const label = ownNoteOnly ? t("claim.ownNote") : t("claim.mark.label", { state: heading });
   const agents = useAgentsToAsk(mindId);
+  // With the Note's own input, its fix goes into the Note's conversation, on the AI that runs it (#3896).
+  const noteAgent = useBackgroundAgent(mindId);
+  const noteAgentName = useNoteAgentName(mindId);
+  const askable = useMemo(
+    () => (noteAgent ? [{ ...noteAgent, name: noteAgentName }] : agents),
+    [noteAgent, noteAgentName, agents],
+  );
   const requests = useAgentRequests(mindId);
   const asked = askedAbout(
     requests,
@@ -398,6 +405,13 @@ export function ClaimMark({
     claim.check.id,
     comparableSentence(claim.sentence.text),
   );
+  const fixingInNote = useFixingSentence(mindId, claim.check.id);
+  const fixingBy = readOnly ? null : fixingInNote;
+  const label = fixingBy
+    ? t("claim.fixing", { agent: fixingBy })
+    : ownNoteOnly
+      ? t("claim.ownNote")
+      : t("claim.mark.label", { state: heading });
 
   /** `now`: the keyboard's focus shows or hides the card at once; the pointer waits (#3102). */
   const hold = useCallback((source: string, on: boolean, now = false) => {
@@ -530,6 +544,7 @@ export function ClaimMark({
         type="button"
         data-testid="claim-mark"
         data-check={mark}
+        data-fixing={fixingBy ? true : undefined}
         data-claim={claim.check.id}
         data-open={open || undefined}
         data-guided={guided || undefined}
@@ -600,7 +615,11 @@ export function ClaimMark({
           <FirstReadingIcon verdict={leaning.verdict} className="margin-check-icon" />
         ) : (
           shown && (
-            <ClaimMarkIcon state={mark} ownNoteOnly={ownNoteOnly} className="margin-check-icon" />
+            <ClaimMarkIcon
+              state={fixingBy ? "checking" : mark}
+              ownNoteOnly={ownNoteOnly}
+              className="margin-check-icon"
+            />
           )
         )}
         {shown && plus && <span aria-hidden="true">+</span>}
@@ -789,16 +808,18 @@ export function ClaimMark({
                 applyFigure(editor, mindId, doc, claim);
                 done(true);
               }}
-              ask={readOnly || askVerdictOf(editor, claim) === null ? [] : agents}
+              ask={readOnly || askVerdictOf(editor, claim) === null || fixingBy ? [] : askable}
               askFirst={noModel || fileOnly}
               fileOnly={fileOnly}
               asked={
-                asked &&
-                t(asked.read ? "agents.ask.read" : "agents.ask.waiting", { agent: asked.agent })
+                fixingBy
+                  ? t("claim.fixing", { agent: fixingBy })
+                  : asked &&
+                    t(asked.read ? "agents.ask.read" : "agents.ask.waiting", { agent: asked.agent })
               }
               onAsk={(agent) => {
                 const sentence = askedSentenceOf(editor, claim);
-                if (sentence) void askAgent(agent, mindId, { kind: "fix", sentences: [sentence] });
+                if (sentence) void askToFix(agent, mindId, editor.state, [sentence]);
                 done();
               }}
             />

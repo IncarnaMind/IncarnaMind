@@ -236,6 +236,10 @@ const askedTab = new Map<string, string>();
 /** What this window sent into a running request, by its turn, for when its AI takes it (#3765). */
 const sentHere = new Map<string, NoteAsked>();
 
+/** What this window asked of each request `ask` holds until its reply ends. */
+export const heldAsked = (ask: NoteAsk): NoteAsked[] =>
+  ask.held.flatMap((turnId) => sentHere.get(turnId) ?? []);
+
 /** By turn: the changes of a turn asked here that ended, being applied in this window. */
 const applying = new Map<string, Promise<void>>();
 
