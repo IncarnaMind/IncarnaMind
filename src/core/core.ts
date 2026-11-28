@@ -87,10 +87,15 @@ import {
   serviceOf,
 } from "./agents";
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
+import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
-import { createOwnAiConversations, type OwnAiLiveMeeting } from "./agents/ownAiConversations";
+import {
+  createOwnAiConversations,
+  type OwnAiConversations,
+  type OwnAiLiveMeeting,
+} from "./agents/ownAiConversations";
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
 import { createAgentSetup } from "./agents/setup";
@@ -106,6 +111,7 @@ import { createAiSdkAnswerEngine, createAnswers } from "./answers";
 import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
+import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
 import { checkedSentences, keepsAView } from "./answers/checks/sentences";
 import { judgedNow, readingOf } from "./answers/checks/standing";
@@ -3350,8 +3356,18 @@ export function createCore(adapters: CoreAdapters): Core {
         })),
     });
   };
+  let replyTurns: OwnAiConversations | null = null;
+  const replyContent = createReplyContent({
+    turn: (turnId) => replyTurns?.turnForCheck(turnId) ?? null,
+    saveCheckDoc: (turnId, bytes) => replyTurns?.saveCheckDoc(turnId, bytes),
+    turnIdOf: replyTurnIdOf,
+  });
   const checks = createChecks({
     repliesOut,
+    replyTarget: {
+      content: replyContent,
+      scopeMindId: (turnId) => replyTurns?.turnForCheck(turnId)?.mindId ?? null,
+    },
     // The call a Transcript's Passage is from, for an Answer asked in a Note that holds a call (#3005).
     callMark: (callIn, documentId) => {
       const own = callIn === null ? null : noteCallOf(callIn);
@@ -7680,11 +7696,14 @@ export function createCore(adapters: CoreAdapters): Core {
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
     checkGrant: (pairingId, mindId) => agents.checkGrant(pairingId, mindId),
+    replyCheckGrant: (pairingId, turnId, scopeMindId) =>
+      agents.replyCheckGrant(pairingId, turnId, scopeMindId),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
     onActivity: (listener) => events.on("agents.activity", listener),
     ended: (end) => events.emit("agents.ownCheck", end),
+    replyEnded: (end) => events.emit("agents.replyCheck", end),
     titleOf: hostedTitleOf,
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
@@ -7695,8 +7714,14 @@ export function createCore(adapters: CoreAdapters): Core {
     askable: (mindId) => agents.askable(mindId),
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
-    citationsOf: (pairingId, tokens) => agents.citationsOf(pairingId, tokens),
+    citationsOf: (pairingId, tokens, stored) => agents.citationsOf(pairingId, tokens, stored),
     persistReplyCitations: (pairingId, reply) => agents.persistReplyCitations(pairingId, reply),
+    releaseReplyEvidence: (turnIds) => {
+      for (const turnId of turnIds) {
+        ownAiChecks.stopReply(turnId);
+        retention.release("check-result", replyTargetId(turnId));
+      }
+    },
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
@@ -7721,6 +7746,7 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
   });
+  replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
   const claudeCodeInstall = createClaudeCodeInstallController({
     installer: adapters.claudeCodeInstaller,
@@ -10258,6 +10284,26 @@ export function createCore(adapters: CoreAdapters): Core {
       return ownAiChecks.check(mindId, pairingId);
     },
     stopOwnAiCheck: async (mindId) => ownAiChecks.stop(mindId),
+    async checkReplyWithOwnAi(turnId, pairingId) {
+      if (
+        typeof turnId !== "string" ||
+        turnId === "" ||
+        (pairingId !== undefined && typeof pairingId !== "string")
+      ) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      const turn = ownAiConversations.turnForCheck(turnId);
+      if (!turn || turn.citations.length === 0) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      return ownAiChecks.checkReply(turn, pairingId);
+    },
+    stopReplyCheck: async (turnId) => {
+      if (typeof turnId !== "string" || turnId === "") {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      ownAiChecks.stopReply(turnId);
+    },
     askInNote: (input) => ownAiConversations.ask(input),
     stopInNote: async (conversationId) => {
       if (typeof conversationId !== "string")

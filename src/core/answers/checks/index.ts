@@ -44,6 +44,7 @@ import { folderScope, oneFolderOf } from "../../../shared/searchScope";
 import { namePartCitations } from "../../../shared/signOffs";
 import { judgesUnreliably } from "../../../shared/smallModel";
 import { recordCheckUnread } from "../../../shared/unreadFiles";
+import { replyTurnIdOf } from "../../agents/askedChecks";
 import {
   type ChatModelChoice,
   type ChatReadiness,
@@ -91,6 +92,7 @@ import {
   InvalidInputError,
   isRecord,
   LocalModeError,
+  NotFoundError,
 } from "../../errors";
 import type { Language } from "../../language";
 import type { LibraryLists } from "../../library/lists";
@@ -233,6 +235,11 @@ export interface ChecksOptions
   /** What a check reads of the Library as it runs, as text that differs whenever that does. */
   libraryState(): string;
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  /** Note conversation replies checked through the same outside-agent checker (#3889). */
+  replyTarget?: {
+    content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+    scopeMindId(turnId: string): string | null;
+  };
   /** What contradiction watch needs besides (#112). */
   watch: Pick<
     WatchOptions,
@@ -854,8 +861,8 @@ export function createChecks(options: ChecksOptions) {
    * Keeps the text of the evidence every check in the Mind shows, a worked-out
    * figure's inputs included, and lets go of the rest (#79).
    */
-  function retainEvidence(mindId: string): void {
-    const inventory = content.read(mindId, (blocks) => {
+  function retainEvidenceOn(target: Pick<MindContent, "read">, ownerId: string): void {
+    const inventory = target.read(ownerId, (blocks) => {
       const marks = markedSentences(blocks);
       const versions = marks.flatMap(({ check }): RetainVersion[] =>
         restsOn(check).flatMap((evidence) =>
@@ -876,12 +883,16 @@ export function createChecks(options: ChecksOptions) {
       return { versions, complete: marks.every((mark) => mark.partsComplete) };
     });
     if (!inventory.complete) {
-      options.watch.log.warn("checks.evidenceInventoryIncomplete", { mindId });
+      options.watch.log.warn("checks.evidenceInventoryIncomplete", { mindId: ownerId });
     }
-    options.retention.retain("check-result", mindId, [
+    options.retention.retain("check-result", ownerId, [
       ...inventory.versions,
-      ...(!inventory.complete ? options.retention.retainedBy("check-result", mindId) : []),
+      ...(!inventory.complete ? options.retention.retainedBy("check-result", ownerId) : []),
     ]);
+  }
+
+  function retainEvidence(mindId: string): void {
+    retainEvidenceOn(content, mindId);
   }
 
   /** What a sentence cites, each Document named as it is now. */
@@ -1360,17 +1371,37 @@ export function createChecks(options: ChecksOptions) {
     track,
   });
 
+  const scopeMindOf = (targetId: string): string => {
+    const turnId = replyTurnIdOf(targetId);
+    if (turnId === null) return targetId;
+    const scopeMindId = options.replyTarget?.scopeMindId(turnId) ?? null;
+    if (!scopeMindId) throw new NotFoundError({ key: "error.mind.notFound" });
+    return scopeMindId;
+  };
+  const contentForTarget = (targetId: string) =>
+    replyTurnIdOf(targetId) !== null && options.replyTarget ? options.replyTarget.content : content;
+  const judgedContent: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> = {
+    read: (targetId, look) => contentForTarget(targetId).read(targetId, look),
+    edit: (targetId, change) => contentForTarget(targetId).edit(targetId, change),
+    readSettings: (targetId, look) => contentForTarget(targetId).readSettings(targetId, look),
+    editSettings: (targetId, change) => contentForTarget(targetId).editSettings(targetId, change),
+  };
+
+  const { libraryLists } = options;
   const judgedOutside = createJudgedOutside({
-    content,
-    scopeOf: (mindId, allDocuments) => scopeOf(mindId, allDocuments),
+    content: judgedContent,
+    scopeOf: (targetId, allDocuments) => scopeOf(scopeMindOf(targetId), allDocuments),
     documentVersions: options.watch.documentVersions,
-    ...(options.libraryLists && { libraryLists: options.libraryLists }),
+    ...(libraryLists && {
+      libraryLists: (targetId) => libraryLists(targetId === null ? null : scopeMindOf(targetId)),
+    }),
     searched,
     citedOutside: (documentId) =>
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
-    requireMind: options.requireMind,
-    withResult: noteResult,
-    retainEvidence,
+    requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
+    withResult: (check, result, at, blocks, targetId, sourceText) =>
+      noteResult(check, result, at, blocks, scopeMindOf(targetId), sourceText),
+    retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
     now: options.now,
   });
 

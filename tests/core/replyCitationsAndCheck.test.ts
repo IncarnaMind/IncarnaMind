@@ -1,0 +1,493 @@
+/**
+ * Note-input replies that answer from the User's Documents (#3889):
+ * 1. Every Citation a reply carries is verified in core against its live Passage with no model
+ *    turn: sentence handles (`cited: true`) and inline `[cite:passageId: quote]` tags land as
+ *    found Citations; unfound or unknown Citations stay as `check: "not-found"` (never silently
+ *    dropped, and never leaking out-of-scope Document info); non-Document replies carry none.
+ * 2. Pressing Check runs the same sealed `check_mind_yourself` / `report_check` flow through the
+ *    User's own AI on `reply:<turnId>` (with no built-in model set up), persists `ClaimCheck`
+ *    marks + `MindCheckRun` into `own_ai_turns.check_doc`, survives restart, stops cleanly, and
+ *    wipes `reply_citations`, `check_doc`, and `"check-result"` retention when the conversation is
+ *    deleted.
+ */
+
+import { join } from "node:path";
+import { getSchema } from "@tiptap/core";
+import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
+import { beforeAll, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { InvalidInputError } from "../../src/core";
+import type { OwnAiRunner } from "../../src/core/adapters";
+import {
+  type AgentLaunch,
+  CLAIM_CHECK_MARK,
+  MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
+  type NoteTurnEvent,
+  type ReplyCheckEnd,
+} from "../../src/core/api";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { readMindCheck } from "../../src/shared/mindCheck";
+import {
+  agentsAdapter,
+  buildAgentShim,
+  connectLegacyAgent,
+  startAgentsCore,
+} from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { note, writeMind } from "../helpers/minds";
+
+const FERRY = "The ferry carried 212,000 passengers in 2025.";
+const RAMP = "A second ramp at Kestrel Bay is scheduled for 2027.";
+const SECRET = "Project Pelican budget is 9,400,000 pounds.";
+
+interface Agent {
+  callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
+}
+type RunRequest = Parameters<OwnAiRunner["run"]>[0];
+type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
+
+const structured = <T>(result: unknown): T => {
+  const { isError, structuredContent, content } = result as {
+    isError?: boolean;
+    structuredContent?: unknown;
+    content?: { text?: string }[];
+  };
+  expect(isError ?? false, content?.[0]?.text).toBe(false);
+  return structuredContent as T;
+};
+
+const refusal = (result: unknown): string => {
+  const { isError, content } = result as { isError?: boolean; content?: { text?: string }[] };
+  expect(isError).toBe(true);
+  return content?.[0]?.text ?? "";
+};
+
+const mindIdOf = (request: RunRequest) => request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+
+function runner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>) {
+  const runs: RunRequest[] = [];
+  const adapter: OwnAiRunner = {
+    installed: async () => true,
+    status: async () => ({ kind: "ready" }),
+    choosesModes: (client) => client === "claude-code",
+    async purge() {
+      return true;
+    },
+    async run(request) {
+      runs.push(request);
+      request.started?.();
+      return act(await connectLegacyAgent(request.server as AgentLaunch), request);
+    },
+  };
+  return { adapter, runs };
+}
+
+function gate() {
+  let open = () => {};
+  const shut = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  let reached = () => {};
+  const at = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  return { shut, open: () => open(), at, reached: () => reached() };
+}
+
+/** Sets up two Folders ("Harbour" in scope, "Vault" out of scope), a Note, and Claude Code with no built-in model. */
+async function setup(ownAi: OwnAiRunner) {
+  const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
+  const started = await startAgentsCore(
+    checkingModel({}, []),
+    { canvasFiles, ownAi },
+    { modelSetUp: false },
+  );
+  const { core, dataDir } = started;
+  const sources = await createSourceFolder();
+  const [report, vaultDoc] = await addAndProcess(core, [
+    await writeSourceFile(
+      sources,
+      "Harbour Report.md",
+      `# Harbour Report\n\n${FERRY}\n\n${RAMP}\n`,
+    ),
+    await writeSourceFile(sources, "Vault Memo.md", `# Vault Memo\n\n${SECRET}\n`),
+  ]);
+  if (!report || !vaultDoc) throw new Error("Documents weren't added.");
+  const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+  const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
+  await core.assignDocumentGroup(report.id, harbour.id);
+  await core.assignDocumentGroup(vaultDoc.id, vault.id);
+  await core.setAgentsEnabled(true);
+  const claude = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [harbour.id],
+    propose: true,
+  });
+  const mind = await core.createMind({ title: "Harbour notes", folderId: harbour.id });
+  const client = await connectToMind(core, mind.id);
+  writeMind(client, [note("Drafting the annual review.")]);
+  await client.settled();
+
+  const turns: NoteTurnEvent[] = [];
+  core.on("agents.noteTurn", (event) => turns.push(event));
+  const checks: ReplyCheckEnd[] = [];
+  core.on("agents.replyCheck", (event) => checks.push(event));
+
+  const waitForEndedTurn = (count = 1) =>
+    expect
+      .poll(() => turns.filter((each) => each.state !== "working").length, { timeout: 5_000 })
+      .toBeGreaterThanOrEqual(count)
+      .then(() => turns.filter((each) => each.state !== "working")[count - 1]);
+
+  const vaultPassages = queryDatabase<{ id: string }>(
+    dataDir,
+    "SELECT id FROM passages WHERE document_id = ?",
+    [vaultDoc.id],
+  );
+  const vaultPassageId = vaultPassages[0]?.id ?? "";
+
+  return {
+    ...started,
+    core,
+    dataDir,
+    canvasFiles,
+    report,
+    vaultDoc,
+    vaultPassageId,
+    harbour,
+    claude,
+    mindId: mind.id,
+    turns,
+    checks,
+    waitForEndedTurn,
+  };
+}
+
+function readCheckMarks(bytes: Uint8Array) {
+  const schema = getSchema(noteExtensions());
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, bytes);
+    const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
+    const marks: Record<string, unknown>[] = [];
+    root.descendants((node) => {
+      for (const mark of node.marks) {
+        if (mark.type.name === CLAIM_CHECK_MARK) marks.push(mark.attrs as Record<string, unknown>);
+      }
+    });
+    const run = readMindCheck(doc.getMap(MIND_SETTINGS_FIELD));
+    return { text: root.textContent, marks, run };
+  } finally {
+    doc.destroy();
+  }
+}
+
+describe("Note-input reply Citations and on-press Check (#3889)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  it("verifies sentence handles and inline quotes against live Passages, keeps not-found chips without dropping or leaking out-of-scope Docs, and survives restart", async () => {
+    let vaultPassageId = "";
+    const run = runner(async (agent) => {
+      const search = structured<{
+        passages: { passageId: string; text: string }[];
+      }>(
+        await agent.callTool({
+          name: "search",
+          arguments: { query: "ferry passengers ramp", cited: true },
+        }),
+      );
+      const passage = search.passages[0];
+      expect(passage).toBeDefined();
+      const handleMatch = passage?.text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*212,000/);
+      const firstHandle = handleMatch?.[1] ?? "";
+      expect(firstHandle).not.toBe("");
+      return {
+        kind: "finished",
+        reply: [
+          `The ferry carried 212,000 passengers in 2025. ${firstHandle}`,
+          `The second ramp is due in 2027. [cite:${passage?.passageId ?? ""}: ${RAMP}]`,
+          `Traffic doubled in 2026. [cite:${passage?.passageId ?? ""}: Traffic doubled in 2026.]`,
+          "Unknown handle claim. [cite:zzzzzz.9]",
+          `Out-of-scope claim. [cite:${vaultPassageId}: ${SECRET}]`,
+          "Invented minted token ignored. [cite:k3x9a2b7]",
+        ].join("\n\n"),
+      };
+    });
+
+    const ctx = await setup(run.adapter);
+    vaultPassageId = ctx.vaultPassageId;
+    expect(vaultPassageId).not.toBe("");
+
+    const start = await ctx.core.askInNote({
+      mindId: ctx.mindId,
+      words: "What does the report say about passengers and the ramp?",
+    });
+    expect(start.kind).toBe("started");
+    const end = await ctx.waitForEndedTurn(1);
+    expect(end?.state).toBe("landed");
+    expect(end?.citations).toHaveLength(5);
+
+    const byQuote = (fragment: string) =>
+      end?.citations.find((each) => each.quote.includes(fragment));
+
+    // 1. Sentence handle -> found
+    expect(byQuote("212,000")?.citation).toMatchObject({
+      check: "found",
+      documentId: ctx.report.id,
+      documentName: "Harbour Report",
+    });
+    // 2. Inline exact passage quote -> found
+    expect(byQuote("scheduled for 2027")?.citation).toMatchObject({
+      check: "found",
+      documentId: ctx.report.id,
+    });
+    // 3. In-scope inline mismatched quote -> kept as not-found (never dropped!)
+    const badInScope = byQuote("Traffic doubled in 2026.");
+    expect(badInScope?.citation).toMatchObject({
+      check: "not-found",
+      documentId: ctx.report.id,
+      documentName: "Harbour Report",
+    });
+    expect(badInScope?.token).toMatch(/^r[a-z0-9]{9}$/);
+    // 4. Unknown sentence handle -> kept as not-found with empty documentId (no leak)
+    const unknownHandle = end?.citations.find((each) => each.quote === "");
+    expect(unknownHandle?.citation).toMatchObject({
+      check: "not-found",
+      documentId: "",
+      documentName: "",
+    });
+    // 5. Out-of-scope inline passage quote -> kept as not-found with empty documentId (zero leak of Vault doc)
+    const outOfScope = byQuote(SECRET);
+    expect(outOfScope?.citation).toMatchObject({
+      check: "not-found",
+      documentId: "",
+      documentName: "",
+      passageId: "",
+    });
+    // 6. Invented 8-char minted-style token is NOT treated as a Citation
+    expect(end?.citations.find((each) => each.token === "k3x9a2b7")).toBeUndefined();
+
+    // Restart core on the same data folder and verify both minted and synthetic not-found Citations hydrate identically
+    const turnId = end?.turnId ?? "";
+    await ctx.core.close();
+
+    const reopened = await startCore(ctx.dataDir, {
+      canvasFiles: ctx.canvasFiles,
+      ownAi: run.adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    const persisted = await reopened.noteTurnsForMind(ctx.mindId);
+    const turn = persisted.find((each) => each.id === turnId);
+    expect(turn?.citations).toHaveLength(5);
+    expect(turn?.citations.filter((each) => each.citation.check === "found")).toHaveLength(2);
+    expect(turn?.citations.filter((each) => each.citation.check === "not-found")).toHaveLength(3);
+    expect(turn?.citations.find((each) => each.quote.includes(SECRET))?.citation).toMatchObject({
+      check: "not-found",
+      documentId: "",
+    });
+  });
+
+  it("checks a cited reply on press via sealed CheckRun, lands ClaimCheck marks across restart, refuses other targets and uncited replies, and wipes on delete", async () => {
+    let askCount = 0;
+    let otherMindRefusal = "";
+    const run = runner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      if (targetId.startsWith("reply:")) {
+        // Sealed check run: trying to check the parent Note instead of `reply:<turnId>` must be refused.
+        otherMindRefusal = refusal(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: ctx.mindId } }),
+        );
+        const given = structured<{
+          task: string;
+          sentences: { n: number; text: string }[];
+        }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: targetId } }));
+        expect(given.sentences.length).toBeGreaterThanOrEqual(2);
+
+        const found = structured<{
+          passages: { passageId: string; text: string }[];
+        }>(await agent.callTool({ name: "search", arguments: { query: "ferry passengers ramp" } }));
+        const passage = found.passages[0];
+        const cited = structured<{ citations: { cite?: string }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [{ passageId: passage?.passageId ?? "", quote: FERRY }],
+            },
+          }),
+        );
+        const token = cited.citations[0]?.cite ?? "";
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: targetId,
+              task: given.task,
+              results: given.sentences.map((sentence, index) => ({
+                n: sentence.n,
+                verdict: index === 0 ? "supported" : "contradicted",
+                cites: [token],
+                explanation:
+                  index === 0 ? "The report gives 212,000." : "The report says 2027, not 2029.",
+              })),
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Checked." };
+      }
+
+      askCount += 1;
+      if (askCount === 1) {
+        return { kind: "finished", reply: "Hey! How can I help with your notes?" };
+      }
+      const search = structured<{
+        passages: { passageId: string; text: string }[];
+      }>(
+        await agent.callTool({
+          name: "search",
+          arguments: { query: "ferry passengers ramp", cited: true },
+        }),
+      );
+      const text = search.passages[0]?.text ?? "";
+      const s1 = text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*212,000/)?.[1] ?? "";
+      const s2 = text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*2027/)?.[1] ?? "";
+      return {
+        kind: "finished",
+        reply: `The ferry carried 212,000 passengers in 2025. ${s1} The second ramp opens in 2029. ${s2}`,
+      };
+    });
+
+    const ctx = await setup(run.adapter);
+
+    // 1. Non-Document reply carries no Citations and cannot be checked.
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "hey" });
+    const greeting = await ctx.waitForEndedTurn(1);
+    expect(greeting?.citations).toEqual([]);
+    expect(greeting?.checkDoc).toBeNull();
+    await expect(ctx.core.checkReplyWithOwnAi(greeting?.turnId ?? "")).rejects.toThrow(
+      InvalidInputError,
+    );
+    expect(run.runs).toHaveLength(1);
+
+    // 2. Cited reply carries Citations, nothing checked automatically (ADR-0032).
+    await ctx.core.askInNote({
+      mindId: ctx.mindId,
+      words: "Summarize passengers and ramp timeline",
+    });
+    const citedTurn = await ctx.waitForEndedTurn(2);
+    expect(citedTurn?.citations).toHaveLength(2);
+    expect(citedTurn?.checkDoc).toBeNull();
+    expect(run.runs).toHaveLength(2);
+
+    // 3. Pressing Check starts the sealed check run on `reply:<turnId>`.
+    const started = await ctx.core.checkReplyWithOwnAi(citedTurn?.turnId ?? "");
+    expect(started).toMatchObject({ kind: "started", pairing: { id: ctx.claude.pairing.id } });
+    await expect.poll(() => ctx.checks.length, { timeout: 5_000 }).toBe(1);
+    expect(ctx.checks[0]).toMatchObject({
+      turnId: citedTurn?.turnId,
+      conversationId: citedTurn?.conversationId,
+      mindId: ctx.mindId,
+      outcome: "landed",
+      problem: null,
+    });
+    expect(otherMindRefusal).not.toBe("");
+
+    // Updated agents.noteTurn carries persisted checkDoc bytes with both ClaimCheck marks & MindCheckRun.
+    const checkedEvent = [...ctx.turns]
+      .reverse()
+      .find((each) => each.turnId === citedTurn?.turnId && each.checkDoc !== null);
+    expect(checkedEvent?.checkDoc).toBeInstanceOf(Uint8Array);
+    const decoded = readCheckMarks(checkedEvent?.checkDoc as Uint8Array);
+    expect(decoded.marks.map((mark) => mark.state)).toEqual(["supported", "contradicted"]);
+    expect(decoded.run).not.toBeNull();
+    expect(decoded.run?.stop).toBeNull();
+
+    // Evidence retention was created for `reply:<turnId>`.
+    const retentionsBefore = queryDatabase<{ owner_id: string }>(
+      ctx.dataDir,
+      "SELECT owner_id FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
+      [`reply:${citedTurn?.turnId ?? ""}`],
+    );
+    expect(retentionsBefore.length).toBeGreaterThan(0);
+
+    // 4. Restart persists checkDoc and citations identically.
+    const conversationId = citedTurn?.conversationId ?? "";
+    const turnId = citedTurn?.turnId ?? "";
+    await ctx.core.close();
+
+    const reopened = await startCore(ctx.dataDir, {
+      canvasFiles: ctx.canvasFiles,
+      ownAi: run.adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    const persisted = (await reopened.noteTurnsForMind(ctx.mindId)).find(
+      (each) => each.id === turnId,
+    );
+    expect(persisted?.citations).toHaveLength(2);
+    expect(persisted?.checkDoc).toBeInstanceOf(Uint8Array);
+    const afterRestart = readCheckMarks(persisted?.checkDoc as Uint8Array);
+    expect(afterRestart.marks.map((mark) => mark.state)).toEqual(["supported", "contradicted"]);
+
+    // 5. Deleting the conversation wipes reply_citations, check_doc, and releases evidence retentions.
+    await reopened.deleteNoteConversation(conversationId);
+    const rows = queryDatabase<{ reply_citations: string; check_doc: Uint8Array | null }>(
+      ctx.dataDir,
+      "SELECT reply_citations, check_doc FROM own_ai_turns WHERE id = ?",
+      [turnId],
+    );
+    expect(rows).toEqual([{ reply_citations: "[]", check_doc: null }]);
+    const retentionsAfter = queryDatabase<{ owner_id: string }>(
+      ctx.dataDir,
+      "SELECT owner_id FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
+      [`reply:${turnId}`],
+    );
+    expect(retentionsAfter).toEqual([]);
+  });
+
+  it("stops an active reply check cleanly via stopReplyCheck", async () => {
+    const checkStarted = gate();
+    const run = runner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      if (targetId.startsWith("reply:")) {
+        checkStarted.reached();
+        await new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          request.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { kind: "finished", reply: "" };
+      }
+      const search = structured<{
+        passages: { text: string }[];
+      }>(
+        await agent.callTool({
+          name: "search",
+          arguments: { query: "ferry passengers", cited: true },
+        }),
+      );
+      const s1 = search.passages[0]?.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/)?.[0] ?? "";
+      return { kind: "finished", reply: `${FERRY} ${s1}` };
+    });
+
+    const ctx = await setup(run.adapter);
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "How many passengers?" });
+    const turn = await ctx.waitForEndedTurn(1);
+    const started = await ctx.core.checkReplyWithOwnAi(turn?.turnId ?? "");
+    expect(started.kind).toBe("started");
+    await checkStarted.at;
+
+    await ctx.core.stopReplyCheck(turn?.turnId ?? "");
+    await expect.poll(() => ctx.checks.length, { timeout: 5_000 }).toBe(1);
+    expect(ctx.checks[0]).toMatchObject({
+      turnId: turn?.turnId,
+      outcome: "stopped",
+      problem: null,
+    });
+  });
+});

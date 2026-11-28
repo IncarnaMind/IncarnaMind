@@ -95,6 +95,7 @@ import {
   type Mind,
   NOT_IN_A_FOLDER_ID,
   NOTE_TAB_NODE,
+  type NoteCitation,
 } from "../api";
 import { citedTokens } from "../canvases/markers";
 import type { CheckRecord } from "../checkRecord";
@@ -122,7 +123,13 @@ import {
   type CanvasToolDeps,
   createCanvasTools,
 } from "./canvases";
-import { type AgentCitation, type AgentCitations, CITATION_TOKEN, citeTag } from "./citations";
+import {
+  type AgentCitation,
+  type AgentCitations,
+  CITATION_TOKEN,
+  citeTag,
+  randomCiteCode,
+} from "./citations";
 import type { FileCiting } from "./citedFiles";
 import {
   createDeckEditTools,
@@ -626,8 +633,14 @@ export interface AgentAccess {
    * it records nothing, being no call of the agent's (#3677). A token is read in its Document again
    * only once that Document's content changed.
    */
+  /**
+   * Checks `tokens` for this pairing against their live Documents without admitting a call or
+   * recording activity (for Note replies, #3677, #3889). `stored` carries any reply-local
+   * unconfirmed Citations persisted on the turn.
+   */
   citationsNow(
     tokens: readonly string[],
+    stored?: ReadonlyMap<string, NoteCitation>,
   ): { report: AgentCheckedCitation; citation: Citation | null }[];
   /**
    * The name of a Document this connection reaches, by its id or by one of its Passages, for the
@@ -680,11 +693,18 @@ export interface AgentAccess {
   readDeck(input: ReadDeckToolInput): Promise<object>;
   /** Proposes targeted changes to named shapes, cells, notes or chart series of a deck (#149 part 2). */
   proposeDeckChanges(input: ProposeDeckChangesInput): Promise<object>;
-  /** Resolves confirmed sentence handles in a completed Note reply into durable Citation tokens (#3753). */
-  persistReplyCitations(reply: string): string;
+  /** Resolves sentence handles and inline quotes in a completed Note reply into durable tokens (#3753, #3889). */
+  persistReplyCitations(reply: string): PersistedReplyCitations;
 }
 
 export { AgentRefusedError } from "./refusals";
+
+/** A completed Note reply after resolving inline handles and quotes into durable Citation tokens (#3889). */
+export interface PersistedReplyCitations {
+  reply: string;
+  /** Unconfirmed, not-found or cant-check reply Citations stored beside minted tokens. */
+  citations: NoteCitation[];
+}
 
 // ---------------------------------------------------------------------------
 // Limits
@@ -2835,11 +2855,18 @@ export function createAgentAccess(
     return mind;
   };
 
-  /** The Note a check by the agent's own model takes: one it wrote, or one the User asked it to check. */
+  /**
+   * The Note (or reply check target, #3889) a check by the agent's own model takes: one it wrote,
+   * or one the User asked it to check.
+   */
   const noteToCheck = (pairing: AdmittedPairing, mindId: unknown): Mind => {
     if (grant?.kind === "check") {
       if (mindId !== grant.mindId) {
         throw new AgentRefusedError("invalid", t("agents.problem.checkRun"));
+      }
+      if (grant.reply) {
+        const scopeMind = mindInScope(pairing, grant.reply.scopeMindId);
+        return { ...scopeMind, id: grant.mindId };
       }
       return mindInScope(pairing, grant.mindId);
     }
@@ -3710,10 +3737,11 @@ export function createAgentAccess(
       });
     },
 
-    citationsNow(tokens) {
+    citationsNow(tokens, stored) {
       const pairing = deps.reachOf(pairingId);
       const inScope = new Set(scopeOf(pairing, undefined));
       const live = deps.liveDocuments();
+      const liveById = new Map(live.map((document) => [document.id, document]));
       const hashes = new Map(live.map((document) => [document.id, document.contentHash]));
       const recheck = (kept: AgentCitation) => {
         const hash = hashes.get(kept.documentId) ?? null;
@@ -3732,11 +3760,15 @@ export function createAgentAccess(
             sentence[1],
             Number(sentence[2]),
           );
-          if (resolved.status === "found" && resolved.citation && resolved.passage) {
+          if (resolved.citation && resolved.passage) {
+            const check =
+              resolved.status === "found" || resolved.status === "cant-check"
+                ? resolved.status
+                : "not-found";
             return {
               report: {
                 cite: citeTag(token),
-                check: "found" as const,
+                check,
                 document: resolved.citation.documentName,
                 location: label(
                   resolved.citation.location,
@@ -3763,45 +3795,268 @@ export function createAgentAccess(
             citation: null,
           };
         }
-        const { report, found } = checkToken(pairing, inScope, live, token, recheck);
-        return { report, citation: found };
+        const kept = deps.citations.find(pairing.id, token);
+        if (kept) {
+          if (usable(inScope, kept.documentId)) {
+            const { report, found } = checkToken(pairing, inScope, live, token, recheck);
+            if (found) return { report, citation: found };
+            const now = recheck(kept);
+            const check = now.check === "cant-check" ? "cant-check" : "not-found";
+            return {
+              report,
+              citation: {
+                passageId: kept.passageId,
+                documentId: kept.documentId,
+                documentName: withShownName(kept, live).documentName,
+                contentHash: kept.contentHash,
+                pageFrom: kept.pageFrom,
+                pageTo: kept.pageTo,
+                location: kept.location,
+                quote: kept.quote,
+                check,
+                checkReason: now.checkReason,
+              },
+            };
+          }
+          // A deleted Document keeps its stored quote as not-found ("Document removed"), whereas a
+          // live Document moved outside this connection's Folders stays hidden (#3889).
+          if (!liveById.has(kept.documentId)) {
+            return {
+              report: {
+                cite: citeTag(token),
+                check: "cant-check" as const,
+                document: kept.documentName,
+                location: label(
+                  kept.location,
+                  kept.pageFrom,
+                  kept.pageTo,
+                  kept.documentId,
+                  kept.quote,
+                ),
+                quote: kept.quote,
+                changed: false,
+              },
+              citation: {
+                passageId: kept.passageId,
+                documentId: kept.documentId,
+                documentName: kept.documentName,
+                contentHash: kept.contentHash,
+                pageFrom: kept.pageFrom,
+                pageTo: kept.pageTo,
+                location: kept.location,
+                quote: kept.quote,
+                check: "cant-check" as const,
+                checkReason: "document-removed" as const,
+              },
+            };
+          }
+          return {
+            report: {
+              cite: citeTag(token),
+              check: "unknown" as const,
+              document: null,
+              location: null,
+              quote: null,
+              changed: false,
+            },
+            citation: null,
+          };
+        }
+        const saved = stored?.get(token);
+        if (saved) {
+          const { citation } = saved;
+          if (!citation.documentId) {
+            return {
+              report: {
+                cite: citeTag(token),
+                check: "not-found" as const,
+                document: null,
+                location: null,
+                quote: saved.quote || null,
+                changed: false,
+              },
+              citation,
+            };
+          }
+          if (usable(inScope, citation.documentId)) {
+            const now = deps.recheck({
+              documentId: citation.documentId,
+              quote: citation.quote ?? saved.quote,
+              pageFrom: citation.pageFrom,
+              pageTo: citation.pageTo,
+              location: citation.location,
+            });
+            const check =
+              now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
+            const documentName =
+              liveById.get(citation.documentId)?.name ??
+              citation.documentName ??
+              saved.documentName;
+            const liveCitation: Citation =
+              check === "found" && now.contentHash !== null
+                ? {
+                    ...citation,
+                    passageId: now.passageId ?? citation.passageId,
+                    documentName,
+                    contentHash: now.contentHash,
+                    pageFrom: now.pageFrom,
+                    pageTo: now.pageTo,
+                    location: now.location ?? citation.location,
+                    check: "found",
+                    checkReason: null,
+                  }
+                : {
+                    ...citation,
+                    documentName,
+                    check,
+                    checkReason: now.checkReason,
+                  };
+            return {
+              report: {
+                cite: citeTag(token),
+                check,
+                document: documentName,
+                location: label(
+                  liveCitation.location,
+                  liveCitation.pageFrom,
+                  liveCitation.pageTo,
+                  citation.documentId,
+                  saved.quote,
+                ),
+                quote: saved.quote,
+                changed: now.contentHash !== null && now.contentHash !== citation.contentHash,
+              },
+              citation: liveCitation,
+            };
+          }
+          if (!liveById.has(citation.documentId)) {
+            return {
+              report: {
+                cite: citeTag(token),
+                check: "cant-check" as const,
+                document: citation.documentName ?? saved.documentName,
+                location: label(
+                  citation.location,
+                  citation.pageFrom,
+                  citation.pageTo,
+                  citation.documentId,
+                  saved.quote,
+                ),
+                quote: saved.quote,
+                changed: false,
+              },
+              citation: {
+                ...citation,
+                check: "cant-check" as const,
+                checkReason: "document-removed" as const,
+              },
+            };
+          }
+        }
+        return {
+          report: {
+            cite: citeTag(token),
+            check: "unknown" as const,
+            document: null,
+            location: null,
+            quote: null,
+            changed: false,
+          },
+          citation: null,
+        };
       });
     },
 
     /**
-     * Resolves any confirmed sentence handles in a completed Note conversation reply into durable
-     * SQLite-backed Citation tokens before the reply is persisted (#3753).
+     * Resolves sentence handles and inline quotes in a completed Note conversation reply into
+     * durable Citation tokens before the reply is persisted (#3753, #3889). Confirmed quotes are
+     * minted in `agent_citations`; unfound or cant-check quotes get reply-local tokens so they
+     * render as not-found / cant-check chips instead of being silently dropped.
      */
-    persistReplyCitations(reply: string): string {
-      if (!reply.includes("[cite:")) return reply;
+    persistReplyCitations(reply: string): PersistedReplyCitations {
+      if (!reply.includes("[cite:")) return { reply, citations: [] };
       const pairing = deps.reachOf(pairingId);
       const inScope = new Set(scopeOf(pairing, undefined));
-      return (
-        rewriteInlineQuoteTags([reply], (tag) => {
-          if (tag.kind === "sentence") {
-            const resolved = resolveLiveSentenceHandle(pairing, inScope, tag.handle, tag.index);
-            return resolved.status === "found" && resolved.citation
-              ? citeTag(mint(pairing, resolved.citation).token)
-              : tag.raw;
+      const citations: NoteCitation[] = [];
+      const usedTokens = new Set<string>();
+      const syntheticToken = () => {
+        for (;;) {
+          const token = `r${randomCiteCode(9)}`;
+          if (!usedTokens.has(token)) {
+            usedTokens.add(token);
+            return token;
           }
+        }
+      };
+      const keepUnconfirmed = (citation: Citation, documentName: string, quote: string): string => {
+        const token = syntheticToken();
+        citations.push({ token, documentName, quote, citation });
+        return citeTag(token);
+      };
+      const notFoundTag = (quote: string): string =>
+        keepUnconfirmed(
+          {
+            passageId: "",
+            documentId: "",
+            documentName: "",
+            contentHash: "",
+            pageFrom: null,
+            pageTo: null,
+            location: null,
+            quote,
+            check: "not-found",
+            checkReason: null,
+          },
+          "",
+          quote,
+        );
+      const resolveSentence = (handle: string, index: number): string => {
+        const resolved = resolveLiveSentenceHandle(pairing, inScope, handle, index);
+        if (resolved.status === "found" && resolved.citation) {
+          return citeTag(mint(pairing, resolved.citation).token);
+        }
+        if (
+          (resolved.status === "cant-check" || resolved.status === "not-found") &&
+          resolved.citation
+        ) {
+          return keepUnconfirmed(
+            resolved.citation,
+            resolved.citation.documentName,
+            resolved.citation.quote,
+          );
+        }
+        return notFoundTag("");
+      };
+      const rewritten =
+        rewriteInlineQuoteTags([reply], (tag) => {
+          if (tag.kind === "malformed") return null;
+          if (tag.kind === "sentence") return resolveSentence(tag.handle, tag.index);
           if (tag.kind === "sentence-list") {
             const minted: string[] = [];
             const seenTokens = new Set<string>();
             for (const ref of tag.refs) {
-              const resolved = resolveLiveSentenceHandle(pairing, inScope, ref.handle, ref.index);
-              if (resolved.status === "found" && resolved.citation) {
-                const tok = citeTag(mint(pairing, resolved.citation).token);
-                if (!seenTokens.has(tok)) {
-                  seenTokens.add(tok);
-                  minted.push(tok);
-                }
+              const tok = resolveSentence(ref.handle, ref.index);
+              if (!seenTokens.has(tok)) {
+                seenTokens.add(tok);
+                minted.push(tok);
               }
             }
-            return minted.length > 0 ? minted.join(" ") : tag.raw;
+            return minted.length > 0 ? minted.join(" ") : notFoundTag("");
           }
-          return tag.raw;
-        })[0] ?? reply
-      );
+          if (tag.kind === "passage") {
+            if (tag.ref === "" || tag.quote === "" || tag.quote.length > MAX_QUOTE_CHARS) {
+              return notFoundTag(tag.quote);
+            }
+            const passage = findPassageInScope(pairing, inScope, tag.ref);
+            if (!passage || deps.notCited(passage.passageId)) return notFoundTag(tag.quote);
+            const citation = deps.citing.citeQuote(passage.passageId, tag.quote);
+            if (!citation) return notFoundTag(tag.quote);
+            if (citation.check === "found") return citeTag(mint(pairing, citation).token);
+            return keepUnconfirmed(citation, citation.documentName, citation.quote);
+          }
+          return notFoundTag(tag.quote);
+        })[0] ?? reply;
+      return { reply: rewritten, citations };
     },
 
     documentNamed({ documentId, passageId }) {
@@ -4680,11 +4935,13 @@ export function createAgentAccess(
       const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];
       return call("check_mind_yourself", known ? mindName(known) : "", effects, async (pairing) => {
         const mind = noteToCheck(pairing, input?.mindId);
+        const scopeMindId =
+          grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
         const found = deps.checkTask(
           mind.id,
           checkReach(pairing),
           input?.again === true,
-          libraryVersionOf(pairing, mind.id),
+          libraryVersionOf(pairing, scopeMindId),
         );
         if (!found.ok) throw notJudged(found.reason, mind);
         workOut.checks(pairing.id, mind.id);
@@ -4695,6 +4952,14 @@ export function createAgentAccess(
             result: { ...given, how: howToJudge(mind.folderId) },
             count: sentences.length,
             documentIds: [],
+          };
+        }
+        if (grant?.kind === "check" && grant.reply) {
+          return {
+            result: { ...given, how: t("agents.check.nothingLeft") },
+            count: 0,
+            documentIds: [],
+            effects,
           };
         }
         // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
@@ -4801,13 +5066,15 @@ export function createAgentAccess(
             },
           ];
         });
+        const scopeMindId =
+          grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
         const landed = deps.landJudged(
           mind.id,
           inScope,
           pairing.name,
           task,
           judged,
-          libraryVersionOf(pairing, mind.id),
+          libraryVersionOf(pairing, scopeMindId),
         );
         // A report on sentences that changed since is refused, and the ask stands, as the refusal
         // tells the agent to take them again: the User may go on writing while their AI checks.

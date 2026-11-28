@@ -3744,6 +3744,9 @@
   .note-column-notice {
     text-align: center;
   }
+  .note-ask-reply-frame {
+    position: relative;
+  }
   .note-column-reply {
     display: flex;
     flex-direction: column;
@@ -3755,12 +3758,23 @@
   }
   .note-column-reply-foot {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 6px 12px;
     min-height: 28px;
     font-size: var(--text-small);
     line-height: 16px;
     color: var(--color-ink-meta);
+  }
+  .note-column-reply-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+  }
+  .reply-check {
+    display: inline-flex;
+    align-items: center;
   }
   .note-column-reply-meta {
     display: inline-flex;

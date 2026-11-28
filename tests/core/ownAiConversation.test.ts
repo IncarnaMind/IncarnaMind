@@ -716,7 +716,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       expect.objectContaining({ kind: "own", action: { kind: "other", value: "ToolSearch" } }),
     );
     expect(run.runs[0]?.prompt).toContain(
-      "Your reply is shown to the User: plain words, no Tool names, ids or paths, in their words' language, else in English.",
+      "Your reply is shown to the User inside IncarnaMind: plain words, no Tool names, raw ids or paths, in their words' language, else in English.",
     );
   });
 
@@ -2382,19 +2382,37 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(turn?.reply).toContain(`[cite:${turn?.citations[0]?.token}]`);
     expect(turn?.citations.map((each) => each.token)).not.toContain("k3x9a2b7");
 
-    // Checked again against the Document as it is now: deleted, changed, or out of the
-    // connection's reach, it is no Citation any more.
+    // Checked again against the Document as it is now (#3889): deleted or changed keeps the
+    // Citation with its non-found status instead of silently dropping it; moved out of the
+    // connection's reach still withholds it so reach boundaries stay sealed.
     const citationsNow = async (each: Awaited<ReturnType<typeof written>>, convId: string) =>
       (await each.core.noteConversation(convId))[0]?.citations ?? [];
     await here.core.deleteDocument(here.reportId);
-    expect(await citationsNow(here, hereConv)).toEqual([]);
+    expect(await citationsNow(here, hereConv)).toEqual([
+      expect.objectContaining({
+        documentName: "Report",
+        quote: FERRY,
+        citation: expect.objectContaining({
+          check: "cant-check",
+          checkReason: "document-removed",
+        }),
+      }),
+    ]);
 
     const changed = await written(run.adapter);
     const changedRes = await cited(changed);
     expect(changedRes.turn?.citations).toHaveLength(1);
     await writeSourceFile(changed.sources, "Report.md", "# Report\n\nThe ferry ran all year.\n");
     await addAndProcess(changed.core, [join(changed.sources, "Report.md")]);
-    expect(await citationsNow(changed, changedRes.convId)).toEqual([]);
+    expect(await citationsNow(changed, changedRes.convId)).toEqual([
+      expect.objectContaining({
+        documentName: "Report",
+        quote: FERRY,
+        citation: expect.objectContaining({
+          check: "not-found",
+        }),
+      }),
+    ]);
 
     const moved = await written(run.adapter);
     const movedRes = await cited(moved);

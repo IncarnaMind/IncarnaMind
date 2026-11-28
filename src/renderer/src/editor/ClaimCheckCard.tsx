@@ -362,14 +362,17 @@ export function ClaimMark({
     mindId,
     useContext(ConversationIdContext),
   );
+  const readOnly = !editor.isEditable;
   const decision =
-    (state === "supported" || awaiting) && claim.kind !== "chart"
+    !readOnly && (state === "supported" || awaiting) && claim.kind !== "chart"
       ? citationDecision(editor.state, claim, onPage)
       : NO_DECISION;
   const rows = claimPartRows(claim.reads);
-  const plus = rows
-    ? (state === "supported" || awaiting) && citesMore(editor.state, claim, rows, onPage)
-    : decision.kind === "add";
+  const plus =
+    !readOnly &&
+    (rows
+      ? (state === "supported" || awaiting) && citesMore(editor.state, claim, rows, onPage)
+      : decision.kind === "add");
   const added = useAddedDocuments((store) => store.byMind[mindId]?.[claim.check.id]?.length ?? 0);
   const heading = t(checkStateKey(editor, claim));
   const editing = useEdits((store) => store.pending[mindId] !== undefined);
@@ -377,13 +380,13 @@ export function ClaimMark({
   // The Note checks a file an agent handed over: no change to its words reaches the file, which is
   // the agent's to fix, so asking it is the card's first action (#3493).
   const fileOnly = useHandedFile(mindId, doc) !== null;
-  const fixable = !noModel && !fileOnly && offersFixSentence(editor, claim);
+  const fixable = !readOnly && !noModel && !fileOnly && offersFixSentence(editor, claim);
   // A check or an Edit with AI under way would write over the words a correction changes. With a
   // model, the model writes them, as Fix the sentence: pasted in by code they broke 33 of 48 (#3383).
   const corrections =
-    running || editing || fixable || fileOnly ? [] : correctionsFor(editor, claim);
+    readOnly || running || editing || fixable || fileOnly ? [] : correctionsFor(editor, claim);
   // The one test ⌘K and Accept ask too, so Accept is offered only where it works (#3715).
-  const placed = changeToMake(editor, mindId, claim);
+  const placed = readOnly ? { ok: false as const } : changeToMake(editor, mindId, claim);
   const ownChange = placed.ok ? placed.change : null;
   const label = ownNoteOnly ? t("claim.ownNote") : t("claim.mark.label", { state: heading });
   const agents = useAgentsToAsk(mindId);
@@ -674,9 +677,9 @@ export function ClaimMark({
               checking={state === "checking" || running}
               verified={verificationOf(doc)?.documentId ?? null}
               cited={citationsOf(editor.state, claim)}
-              fixes={!fileOnly && offersFixes(editor, claim)}
-              notFound={offersNotFound(editor, claim)}
-              keep={offersKeepAsView(editor, claim)}
+              fixes={!readOnly && !fileOnly && offersFixes(editor, claim)}
+              notFound={!readOnly && offersNotFound(editor, claim)}
+              keep={!readOnly && offersKeepAsView(editor, claim)}
               corrections={corrections}
               editor={editor}
               decision={decision}
@@ -780,12 +783,12 @@ export function ClaimMark({
                 acceptChange(editor, mindId, doc, claim, !noModel);
                 done(true);
               }}
-              use={!fileOnly && offersUseFigure(editor, claim)}
+              use={!readOnly && !fileOnly && offersUseFigure(editor, claim)}
               onUse={() => {
                 applyFigure(editor, mindId, doc, claim);
                 done(true);
               }}
-              ask={askVerdictOf(editor, claim) === null ? [] : agents}
+              ask={readOnly || askVerdictOf(editor, claim) === null ? [] : agents}
               askFirst={noModel || fileOnly}
               fileOnly={fileOnly}
               asked={
@@ -1421,10 +1424,13 @@ export function ClaimCard({
           onOpen();
         }
       : null;
-  const addable = rows.flatMap((row) =>
-    row.decisions.some(({ decision }) => decision.kind === "add") ? [row.part] : [],
-  );
-  const offersDocuments = notFound && verified === null && mindId !== null;
+  const canEdit = editor.isEditable;
+  const addable = canEdit
+    ? rows.flatMap((row) =>
+        row.decisions.some(({ decision }) => decision.kind === "add") ? [row.part] : [],
+      )
+    : [];
+  const offersDocuments = canEdit && notFound && verified === null && mindId !== null;
   const menuButton = () =>
     rootRef.current?.querySelector<HTMLElement>('[data-testid="check-menu"]') ?? null;
   const asks = ask.map(
@@ -1440,48 +1446,54 @@ export function ClaimCard({
   );
   // Where the User's own AI is asked first, Search all Documents is on the line that says no
   // Passage was found, not a button (#3715).
-  const searchOnLine = nothingFound && !partsShown && searchesAll && askFirst && ask.length > 0;
+  const searchOnLine =
+    canEdit && nothingFound && !partsShown && searchesAll && askFirst && ask.length > 0;
   // Its Answer's judgement read only its Citations: a check in the Note searches for the rest
   // first, before its words are changed to what a Citation says (#2809).
-  const searchFirst = state === "unsupported" && check.citedOnly === true && fixes;
+  const searchFirst = canEdit && state === "unsupported" && check.citedOnly === true && fixes;
   const actions = (
     [
-      accept && {
-        key: "accept-change",
-        testId: "claim-accept-change",
-        icon: CheckLineIcon,
-        label: t("claim.acceptChange"),
-        primary: true,
-        keys: "Meta+Enter Control+Enter",
-        onClick: accept,
-      },
-      ...(askFirst ? asks : []),
-      addable.length >= 2 && {
-        key: "add-all",
-        testId: "claim-parts-add-all",
-        icon: QuoteIcon,
-        label: t("claim.addAllAsCitations"),
-        menuOnly: true,
-        onClick: () => partCitations.onAdd(addable),
-      },
-      cuttable && {
-        key: "cut",
-        testId: "claim-cut",
-        icon: CutIcon,
-        danger: true,
-        label: t("claim.cutUnsupported"),
-        primary: true,
-        onClick: onCut,
-      },
-      sole && {
-        key: "correct",
-        testId: "claim-correct",
-        icon: PencilLineIcon,
-        label: correctionLabel(sole.correction, t),
-        primary: true,
-        onClick: () => onCorrect(sole.span),
-      },
-      use &&
+      canEdit &&
+        accept && {
+          key: "accept-change",
+          testId: "claim-accept-change",
+          icon: CheckLineIcon,
+          label: t("claim.acceptChange"),
+          primary: true,
+          keys: "Meta+Enter Control+Enter",
+          onClick: accept,
+        },
+      ...(canEdit && askFirst ? asks : []),
+      canEdit &&
+        addable.length >= 2 && {
+          key: "add-all",
+          testId: "claim-parts-add-all",
+          icon: QuoteIcon,
+          label: t("claim.addAllAsCitations"),
+          menuOnly: true,
+          onClick: () => partCitations.onAdd(addable),
+        },
+      canEdit &&
+        cuttable && {
+          key: "cut",
+          testId: "claim-cut",
+          icon: CutIcon,
+          danger: true,
+          label: t("claim.cutUnsupported"),
+          primary: true,
+          onClick: onCut,
+        },
+      canEdit &&
+        sole && {
+          key: "correct",
+          testId: "claim-correct",
+          icon: PencilLineIcon,
+          label: correctionLabel(sole.correction, t),
+          primary: true,
+          onClick: () => onCorrect(sole.span),
+        },
+      canEdit &&
+        use &&
         calculation && {
           key: "use",
           testId: "claim-use-figure",
@@ -1517,7 +1529,8 @@ export function ClaimCard({
           onOpen();
         },
       },
-      (fixable || differs) &&
+      canEdit &&
+        (fixable || differs) &&
         !fileOnly && {
           key: "fix",
           testId: "claim-fix",
@@ -1527,7 +1540,8 @@ export function ClaimCard({
           disabled: fixable && noteRunning,
           onClick: onFix,
         },
-      searchesAll &&
+      canEdit &&
+        searchesAll &&
         !searchOnLine && {
           key: "search-all",
           testId: "claim-search-all",
@@ -1536,7 +1550,8 @@ export function ClaimCard({
           primary: !(cuttable || check.citedOnly),
           onClick: () => onCheckAgain(true),
         },
-      offersDocuments &&
+      canEdit &&
+        offersDocuments &&
         mindId && {
           key: "choose-citation",
           testId: "claim-choose-citation",
@@ -1546,7 +1561,8 @@ export function ClaimCard({
           onClick: () => requestCitationPicker(check.id),
           render: () => <ChooseCitationAction mindId={mindId} claim={claim} onChosen={onOpen} />,
         },
-      notFound &&
+      canEdit &&
+        notFound &&
         verified === null && {
           key: "cut-sentence",
           testId: "claim-cut-sentence",
@@ -1555,22 +1571,25 @@ export function ClaimCard({
           label: t("claim.cutSentence"),
           onClick: onCutSentence,
         },
-      (fixes || notFound || keep) && {
-        key: "keep",
-        testId: "claim-keep",
-        icon: MineLineIcon,
-        label: t("claim.keepAsWritten"),
-        keep: true,
-        onClick: onKeep,
-      },
-      findSourcesOffered && {
-        key: "search-web",
-        testId: "claim-search-web",
-        icon: FindSourcesLineIcon,
-        label: t("claim.searchWeb"),
-        onClick: () => (webSearchOn || ownAiOnlyNow() ? onSearchWeb() : setWebOffShown(true)),
-      },
-      state === "unsupported" &&
+      canEdit &&
+        (fixes || notFound || keep) && {
+          key: "keep",
+          testId: "claim-keep",
+          icon: MineLineIcon,
+          label: t("claim.keepAsWritten"),
+          keep: true,
+          onClick: onKeep,
+        },
+      canEdit &&
+        findSourcesOffered && {
+          key: "search-web",
+          testId: "claim-search-web",
+          icon: FindSourcesLineIcon,
+          label: t("claim.searchWeb"),
+          onClick: () => (webSearchOn || ownAiOnlyNow() ? onSearchWeb() : setWebOffShown(true)),
+        },
+      canEdit &&
+        state === "unsupported" &&
         !fixes && {
           key: "remove",
           testId: "claim-remove",
@@ -1580,42 +1599,46 @@ export function ClaimCard({
           onClick: onRemove,
         },
       // Checked again, a ✓ waiting on its found Passage gets the same answer: adding it is the way (#3019).
-      (state === "needs-recheck" ||
-        searchFirst ||
-        (state === "not-checked" &&
-          added === 0 &&
-          !lineAction &&
-          !described &&
-          !awaiting &&
-          !ownConclusion &&
-          !leftOut)) && {
-        key: "check-again",
-        testId: "claim-check-again",
-        icon: RetryLineIcon,
-        label: t("claim.checkAgain"),
-        primary: true,
-        onClick: () => onCheckAgain(),
-      },
-      ownView && {
-        key: "check-again",
-        testId: "claim-check-again",
-        icon: RetryLineIcon,
-        label: t("claim.checkAgain"),
-        onClick: () => onCheckAgain(),
-      },
-      ...(askFirst ? [] : asks),
+      canEdit &&
+        (state === "needs-recheck" ||
+          searchFirst ||
+          (state === "not-checked" &&
+            added === 0 &&
+            !lineAction &&
+            !described &&
+            !awaiting &&
+            !ownConclusion &&
+            !leftOut)) && {
+          key: "check-again",
+          testId: "claim-check-again",
+          icon: RetryLineIcon,
+          label: t("claim.checkAgain"),
+          primary: true,
+          onClick: () => onCheckAgain(),
+        },
+      canEdit &&
+        ownView && {
+          key: "check-again",
+          testId: "claim-check-again",
+          icon: RetryLineIcon,
+          label: t("claim.checkAgain"),
+          onClick: () => onCheckAgain(),
+        },
+      ...(canEdit && !askFirst ? asks : []),
     ] as (CardAction | false | null | undefined | "" | 0)[]
   ).filter((action): action is CardAction => Boolean(action));
   // A fix that belongs to one part sits with that part when the card has another fix (#2869); a
   // part that is the whole sentence has no row of its own, so its fix leads the card's (#3715).
   const cardFix = actions.some((action) => action.primary && !action.menuOnly);
-  const fixesApart = !soleRow && (partFixes.length >= 2 || (partFixes.length === 1 && cardFix));
+  const effectivePartFixes = canEdit ? partFixes : [];
+  const fixesApart =
+    !soleRow && (effectivePartFixes.length >= 2 || (effectivePartFixes.length === 1 && cardFix));
   const { buttons, menu } = splitActions(
-    fixesApart ? actions : [...partFixes.map(({ fix }) => fix), ...actions],
+    fixesApart ? actions : [...effectivePartFixes.map(({ fix }) => fix), ...actions],
   );
   const buttonKeys = new Set(buttons.map((action) => action.key));
   const menuActions: CardAction[] = [
-    ...(signable.length > 0
+    ...(canEdit && signable.length > 0
       ? [
           {
             key: "sign",
@@ -1691,7 +1714,7 @@ export function ClaimCard({
       id={check.id}
       actions={menuActions}
       about={about}
-      findSources={findSourcesOffered ? onFindSources : undefined}
+      findSources={canEdit && findSourcesOffered ? onFindSources : undefined}
     />
   );
 
@@ -1768,15 +1791,18 @@ export function ClaimCard({
     fineHidden > 0
       ? { count: fineHidden, open: fineOpen, onToggle: () => toggleQuotes(FINE) }
       : null;
-  const chooseCitation = offersDocuments && mindId && !buttonKeys.has("choose-citation") && (
-    <ChooseCitationAction
-      mindId={mindId}
-      claim={claim}
-      onChosen={onOpen}
-      offer={false}
-      anchor={menuButton}
-    />
-  );
+  const chooseCitation = canEdit &&
+    offersDocuments &&
+    mindId &&
+    !buttonKeys.has("choose-citation") && (
+      <ChooseCitationAction
+        mindId={mindId}
+        claim={claim}
+        onChosen={onOpen}
+        offer={false}
+        anchor={menuButton}
+      />
+    );
 
   const problem: { text: string; testId: string } | null =
     reason !== null

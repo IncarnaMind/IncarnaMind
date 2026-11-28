@@ -909,9 +909,10 @@ for (const language of ["en", "zh-CN"] as const) {
           quote,
           changed: true,
         });
-        // Found, it is the Citation a Note would hold, with the Document's place (#3765): where the
-        // quote is now, for the window to open the Transcript at its line (#3762).
-        expect(now?.citation?.quote ?? null).toBe(check === "found" ? quote : null);
+        // Found or not-found, citationsNow keeps the Citation so a reply's chip shows its live
+        // state rather than silently dropping (#3765, #3889); found carries the live location.
+        expect(now?.citation?.quote ?? null).toBe(quote);
+        expect(now?.citation?.check ?? null).toBe(check);
         expect(
           now?.citation
             ? {
@@ -933,7 +934,9 @@ for (const language of ["en", "zh-CN"] as const) {
                 pageTo: 1,
                 location: expect.objectContaining({ kind: "time" }),
               }
-            : null,
+            : expect.objectContaining({
+                documentId: "tides",
+              }),
         );
       },
     );

@@ -4966,6 +4966,7 @@ export const en = {
   "citation.badge.notFound.on": "Quote not found on {location}",
   "citation.badge.notFound.in": "Quote not found in {location}",
   "citation.badge.notFound.document": "Quote not found in {document}",
+  "citation.badge.notFound.unknown": "Quote not found",
   "citation.badge.found.transcript": "Quote found in the transcript at {location}",
   "citation.badge.notFound.transcript": "Quote not found in the transcript at {location}",
   "citation.badge.found.screen": "Read from the shared screen",
@@ -9452,6 +9453,7 @@ export const en = {
   "noteColumn.moveLeft": "Move to the left",
   "noteColumn.moveDown": "Move back under the note",
   "noteColumn.copy": "Copy",
+  "noteColumn.putInNote": "Put it in the Note",
   // A request sent: send the same words again, or put them back in the input to change them.
   "noteColumn.sendAgain": "Send again",
   "noteColumn.edit": "Edit",
