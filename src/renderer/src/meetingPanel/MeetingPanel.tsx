@@ -149,7 +149,9 @@ export function MeetingPanel() {
     return bridge.onKeys(setHeld);
   }, []);
 
+  const hasMeeting = Boolean(meeting);
   useLayoutEffect(() => {
+    if (!hasMeeting) return;
     const element = root.current;
     if (!element) return;
     const tell = () => {
@@ -160,7 +162,7 @@ export function MeetingPanel() {
     const observer = new ResizeObserver(tell);
     observer.observe(element);
     return () => observer.disconnect();
-  });
+  }, [hasMeeting]);
 
   const togglePin = useCallback(
     (help: MeetingHelp) =>
@@ -439,7 +441,7 @@ function Panel({
         onFieldTaken={onFieldTaken}
         notes={notes}
       />
-      <Thread meeting={meeting} pinned={pinned} onPin={onPin} />
+      <Thread key={meeting.id} meeting={meeting} pinned={pinned} onPin={onPin} />
     </section>
   );
 }
