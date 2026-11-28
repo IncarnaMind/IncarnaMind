@@ -94,6 +94,11 @@ export interface CallHears {
   asked(made: AskedInFront): void;
   /** The call, as its activity row records it. */
   called(call: RunCall): void;
+  /**
+   * Whether the User stopped the run, or it is over: a call still reading when it was stopped
+   * writes nothing (ADR-0034, #3885).
+   */
+  stopped(): boolean;
   /** The call ended, however it ended. */
   ended(): void;
 }

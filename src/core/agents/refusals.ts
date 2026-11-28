@@ -15,6 +15,13 @@ export class AgentRefusedError extends Error {
   }
 }
 
+/** A call whose run the User stopped while it read what it needed: it writes nothing. */
+export class StoppedCall extends AgentRefusedError {
+  constructor(message: string) {
+    super("failed", message);
+  }
+}
+
 /**
  * A refusal of something the call named that the pairing doesn't reach, or that isn't there: the
  * answer that reads as "nothing is there", so it is told with the line that the User has more
