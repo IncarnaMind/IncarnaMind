@@ -3568,9 +3568,10 @@ export function createCore(adapters: CoreAdapters): Core {
       },
       // A reloaded page keeps its id and its Notes open, so a column change still waits for it.
       { calls: ["watchComparisonMind"], gone: (clientId) => comparisons.forgetWindow(clientId) },
-      // A reloaded page shows no editor open, so its held messages wait for none (#3765).
+      // A reloaded page shows no editor open, so its held messages wait for none (#3765), and has
+      // forgotten the requests it asked, whose changes it would apply once they end (#3901).
       {
-        calls: ["editHeldInNote"],
+        calls: ["editHeldInNote", "askInNote"],
         gone: (clientId) => ownAiConversations.windowGone(clientId),
         reloaded: (clientId) => ownAiConversations.windowGone(clientId),
       },

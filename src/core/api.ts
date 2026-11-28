@@ -13591,6 +13591,11 @@ export interface NoteRequestInput {
   intoRunning?: boolean;
   /** Permission mode chosen on a blank conversation before its first turn (#3731). */
   mode?: NoteMode;
+  /**
+   * The asking window's own id: that window applies the request's changes in the Note asked from
+   * once it ends, and every other window draws them as written meanwhile (#3901).
+   */
+  clientId?: string;
 }
 
 /**
@@ -13882,6 +13887,11 @@ export interface NoteTurnEvent {
   endedAtAsk?: true;
   /** The messages the User sent meanwhile that IncarnaMind holds for the Note, oldest first (#3765). */
   held: string[];
+  /**
+   * The window that asked, by its own id, which applies the request's changes in the Note asked
+   * from once it ends; null once that window is gone, or when none was named (#3901).
+   */
+  askedIn: string | null;
 }
 
 /**

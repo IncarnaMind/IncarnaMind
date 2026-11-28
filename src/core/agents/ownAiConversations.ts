@@ -387,6 +387,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const running = new Map<string, Running>();
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
+  /** By turn, until it ends: the window that asked, while it is open (#3901). */
+  const askers = new Map<string, string>();
   const heldIds = (conversationId: string) =>
     (held.get(conversationId) ?? []).map((each) => each.turnId);
   const unhold = (conversationId: string, turnId: string): Held | null => {
@@ -427,6 +429,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return false;
     }
     held.delete(conversationId);
+    for (const id of ids) askers.delete(id);
     return true;
   };
   /** By conversation, the end of its last request every window was told, while none runs. */
@@ -613,10 +616,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         modeNew: false,
         queued: [],
         held: heldIds(turn.conversationId),
+        askedIn: askers.get(turn.turnId) ?? null,
         ...rest,
         ...outcome,
         reply,
       };
+      askers.delete(turn.turnId);
       lastEnded.set(turn.conversationId, told);
       options.turned(told);
       options.changed?.(turn.conversationId);
@@ -756,6 +761,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     const intoRunning = input.intoRunning === true;
+    const askedIn = input.clientId === undefined ? null : words(input.clientId, 200) || null;
     if (input.mode !== undefined && !(NOTE_MODES as readonly string[]).includes(input.mode)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
@@ -805,6 +811,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           editors: new Set(),
         },
       ]);
+      if (askedIn !== null) askers.set(turnId, askedIn);
       toldHeld(conversationId);
       options.changed?.(conversationId);
       return { kind: "sent", pairing, conversationId, turnId };
@@ -984,6 +991,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       touchNote(conversation.id, mindId, noteTitle, at);
     });
+    if (askedIn !== null) askers.set(turnId, askedIn);
     const run = begin({
       mindId,
       pairing,
@@ -1224,6 +1232,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       modeNew,
       queued: sent.map((each) => each.turnId),
       held: heldIds(conversation.id),
+      askedIn: askers.get(of.turnId) ?? null,
       ...rest,
     });
     const tell = (each: NoteTurnEvent) => {
@@ -2098,6 +2107,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         throw new TranslatableError({ key: "error.noteAsk.notDiscarded" });
       }
       options.changed?.(conversationId);
+      askers.delete(turnId);
       if (!wasHeld) return;
       unhold(conversationId, turnId);
       toldHeld(conversationId);
@@ -2166,8 +2176,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return true;
     },
 
-    /** A window closed, crashed or began again: each editor it had open is closed, as by Cancel. */
+    /**
+     * A window closed, crashed or began again: each editor it had open is closed, as by Cancel, and
+     * no request it asked has a window to apply its changes any more (#3901).
+     */
     windowGone(clientId: string): void {
+      const left = new Set<string>();
+      for (const [turnId, asker] of askers) {
+        if (asker !== clientId) continue;
+        askers.delete(turnId);
+        left.add(turnId);
+      }
+      for (const run of running.values()) {
+        if (left.has(run.live.turnId())) run.live.told();
+      }
       for (const [conversationId, list] of [...held]) {
         if (list.filter((each) => each.editors.delete(clientId)).length === 0) continue;
         toldHeld(conversationId);

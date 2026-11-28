@@ -2088,6 +2088,59 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(shownWithChanges(client)).toEqual([FERRY, FARES]);
   });
 
+  // protects=every window hears which window asked a request, and so applies its changes once it ends, while it runs and at its end; once that window closes or its page starts again mid-run, every window hears at once that none will, and a request asked with no window named names none (#3901); fails_when=a second window can't tell whether the window that asked will apply the changes it draws as written
+  it.each(["windowGone", "windowReloaded"] as const)(
+    "tells every window which window applies a request's changes, and when it is gone (%s)",
+    async (gone) => {
+      const wrote = gate();
+      const run = runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        expect((await rewrite(agent, mindId, [[FARES, "Fares rose by a tenth."]])).status).toBe(
+          "applied",
+        );
+        wrote.reached();
+        await wrote.shut;
+        return { kind: "finished", reply: "" };
+      });
+      const { core, mindId, turns, ended } = await written(run.adapter);
+      const asked = { mindId, words: "update the fares", clientId: "window-a" };
+      core.windowCalled(1, "askInNote", asked);
+      const start = await core.askInNote(asked);
+      const turnId = idOf(start);
+      await wrote.at;
+      await expect
+        .poll(() => turns.filter((each) => each.turnId === turnId).at(-1)?.applied.length)
+        .toBe(1);
+      expect(turns.filter((each) => each.turnId === turnId).map((each) => each.askedIn)).toEqual(
+        turns.filter((each) => each.turnId === turnId).map(() => "window-a"),
+      );
+      expect(await core.noteTurnNow(convOf(start))).toMatchObject({
+        askedIn: "window-a",
+      });
+      core[gone](1);
+      expect(turns.at(-1)).toMatchObject({ turnId, state: "working", askedIn: null });
+      wrote.open();
+      expect(await ended()).toMatchObject({ turnId, state: "landed", askedIn: null });
+    },
+  );
+
+  // protects=a request whose window stays open names it at its end, and one asked with no window named names none (#3901); fails_when=the end tells no window to apply the changes, or names one that never asked
+  it("names the window that asked at the request's end, and none when none was named", async () => {
+    const run = runner(async (agent, request) => {
+      if (run.runs.length === 1) {
+        await rewrite(agent, mindIdOf(request), [[FARES, "Fares rose by a tenth."]]);
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, ended } = await written(run.adapter);
+    const convId = convOf(
+      await core.askInNote({ mindId, words: "update the fares", clientId: "window-a" }),
+    );
+    expect(await ended()).toMatchObject({ state: "landed", askedIn: "window-a" });
+    await core.askInNote({ mindId, words: "and again", conversationId: convId });
+    expect(await ended(2)).toMatchObject({ state: "landed", askedIn: null });
+  });
+
   // protects=Stop part-way keeps every change the request made in the Note asked from, told as applied, which one Undo takes back, and leaves its change in another Note waiting there (ADR-0034, #3885); fails_when=a stopped request takes back what it wrote, leaves part of it out of its end, or takes away the change waiting in another Note
   it("keeps on Stop what the request wrote, with one Undo, and its change elsewhere waiting", async () => {
     const wrote = gate();

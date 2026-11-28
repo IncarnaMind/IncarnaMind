@@ -130,6 +130,7 @@ const {
   writingAsAsked,
 } = await import("../../src/renderer/src/ownAiInNote");
 const { useNotices } = await import("../../src/renderer/src/notices");
+const { clientId } = await import("../../src/renderer/src/clientId");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { appliedIn, pendingIn, ProposalReview } = await import(
   "../../src/renderer/src/editor/proposalReview"
@@ -160,6 +161,7 @@ const event = (rest: Partial<NoteTurnEvent>): NoteTurnEvent => ({
   modeNew: false,
   queued: [],
   held: [],
+  askedIn: null,
   ...rest,
 });
 const tell = (each: NoteTurnEvent) => {
@@ -207,7 +209,7 @@ describe("the input at a Note's foot (#3627)", () => {
   // protects=the label follows the request: working, what the agent is doing, then what it did; the changes it made in the Note asked from are applied once, through the assistant's own path, with what the line counts; fails_when=the label doesn't follow, the changes aren't applied, or they are applied twice
   test("follows a request, and applies its changes once in the window that asked", async () => {
     expect(await askInNote("m1", { words: "shorter", quote: "", selection: null })).toBe("started");
-    expect(bridge.asked).toEqual([{ mindId: "m1", words: "shorter" }]);
+    expect(bridge.asked).toEqual([{ mindId: "m1", words: "shorter", clientId }]);
     expect(ask()).toMatchObject({ state: "working", agent: "Claude Code" });
     const reading = { kind: "call", tool: "read_mind", summary: "Ferry notes", count: 1 } as const;
     tell(event({ doing: reading }));
@@ -342,6 +344,7 @@ describe("the input at a Note's foot (#3627)", () => {
       words: "bold",
       quote: "ferry",
       selection,
+      clientId,
     });
     expect(ask()).toMatchObject({ state: "working", turnId: "t2" });
   });
@@ -368,7 +371,7 @@ describe("the input at a Note's foot (#3627)", () => {
     const turn = { id: "t5", request: "and add a title" };
     await Promise.all([sendUnsent("c1", "m1", turn), sendUnsent("c1", "m1", turn)]);
     expect(bridge.asked).toEqual([
-      { mindId: "m1", conversationId: "c1", words: "and add a title" },
+      { mindId: "m1", conversationId: "c1", words: "and add a title", clientId },
     ]);
   });
 
@@ -732,5 +735,62 @@ describe("a change made while the request runs (#3885)", () => {
       unregister();
       editor.destroy();
     }
+  });
+
+  // protects=a window that didn't ask, with the same Note open, draws a running request's changes as written from their first frame, keeps them so through its end while the window that asked applies them, Stop included, and never applies them itself; a change in another Note, or one not asked for, still waits (#3901); fails_when=a second window shows a running or just-ended request's changes with Accept and Reject, or applies them too
+  test("draws another window's running request as written, through its end", async () => {
+    const { doc, editor } = openNote();
+    const unregister = registerMindEditor("m1", editor);
+    try {
+      const working = { conversationId: "c7", turnId: "t7", askedIn: "window-a" };
+      tell(event({ ...working }));
+      proposed(doc, "r7");
+      proposed(doc, "unasked7", { asked: false });
+      expect(written(editor)).toEqual(["r7"]);
+      expect(waiting(editor)).toEqual(["unasked7"]);
+      const applied = [{ mindId: "m1", request: "r7", changed: 0, added: 1, tables: 0 }];
+      tell(event({ ...working, applied }));
+      for (const state of ["stopped", "landed"] as const) {
+        tell(event({ ...working, state, applied }));
+        expect(written(editor)).toEqual(["r7"]);
+        expect(waiting(editor)).toEqual(["unasked7"]);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(applyTurn).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+      editor.destroy();
+    }
+  });
+
+  // protects=once the window that asked is gone, a request's changes still draw as written while it runs, and show as waiting once it ends, as no window will apply them; so do they where the request ended with no window named (#3901); fails_when=changes nobody will apply stay drawn as written after the request ends
+  test("draws them as waiting once the request ends with no window to apply them", () => {
+    const { doc, editor } = openNote();
+    const unregister = registerMindEditor("m1", editor);
+    try {
+      const working = { conversationId: "c8", turnId: "t8", askedIn: "window-a" };
+      const applied = [{ mindId: "m1", request: "r8", changed: 0, added: 1, tables: 0 }];
+      tell(event({ ...working }));
+      proposed(doc, "r8");
+      tell(event({ ...working, applied }));
+      tell(event({ ...working, applied, askedIn: null }));
+      expect(written(editor)).toEqual(["r8"]);
+      tell(event({ ...working, applied, askedIn: null, state: "landed" }));
+      expect(written(editor)).toEqual([]);
+      expect(waiting(editor)).toEqual(["r8"]);
+      // A working word told late, after the end, draws nothing as written again.
+      tell(event({ ...working, applied, askedIn: null }));
+      expect(waiting(editor)).toEqual(["r8"]);
+    } finally {
+      unregister();
+      editor.destroy();
+    }
+  });
+
+  // protects=a request asked from this window names this window to the core, which tells every window that it applies the request's changes (#3901); fails_when=the core can't tell which window applies them
+  test("names the window it was asked from", async () => {
+    bridge.start = { kind: "started", pairing: claude, conversationId: "c9", turnId: "t9" };
+    await askInNote("m1", { words: "add a summary", quote: "", selection: null });
+    expect(bridge.asked.at(-1)?.clientId).toBe(clientId);
   });
 });
