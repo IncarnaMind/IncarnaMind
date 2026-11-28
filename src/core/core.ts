@@ -3574,12 +3574,20 @@ export function createCore(adapters: CoreAdapters): Core {
     now: () => adapters.now?.() ?? new Date(),
   });
   retainCheckEvidence = (mindId) => {
-    if (
-      content.isLoaded(mindId) &&
-      content.read(mindId, (blocks) => blocks.doc !== null && hasPendingMindChanges(blocks.doc))
-    )
-      return;
-    checks.retainEvidence(mindId);
+    try {
+      if (
+        content.isLoaded(mindId) &&
+        content.read(mindId, (blocks) => blocks.doc !== null && hasPendingMindChanges(blocks.doc))
+      )
+        return;
+      checks.retainEvidence(mindId);
+    } catch (error) {
+      // Runs inside mindContent's save transaction; bad check-mark evidence must never fail a save.
+      (adapters.log ?? silentLogger).warn("checks.retainEvidence.failed", {
+        mindId,
+        error: error instanceof Error ? error.name : String(error),
+      });
+    }
   };
 
   /** What an earlier run, or a check that threw, left as if something still worked on it. */

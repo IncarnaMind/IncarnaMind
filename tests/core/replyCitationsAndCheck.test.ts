@@ -29,6 +29,7 @@ import {
 } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { checkKeyOf } from "../../src/shared/markKeys";
 import { readMindCheck } from "../../src/shared/mindCheck";
 import {
   agentsAdapter,
@@ -717,6 +718,116 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
       [ctx.report.id],
     ).map((row) => row.content_hash);
     expect(versionsAfterRestart).toContain(originalHash);
+    await reopened.close();
+  });
+
+  it("still saves a Note, preserves existing retention, and logs a warning when a ClaimCheck mark holds invalid retention evidence (#3889)", async () => {
+    const run = runner(async () => ({ kind: "finished", reply: "" }));
+    const ctx = await setup(run.adapter);
+    const originalHash = ctx.report.contentHash;
+    const noteClient = await connectToMind(ctx.core, ctx.mindId);
+
+    const validEvidence = {
+      passageId: null,
+      documentId: ctx.report.id,
+      documentName: "Harbour Report",
+      contentHash: originalHash,
+      pageFrom: null,
+      pageTo: null,
+      location: null,
+      quote: FERRY,
+      check: "found",
+      checkReason: null,
+    };
+    const baseMark = {
+      request: "req-1",
+      action: "find-support",
+      state: "supported",
+      text: FERRY,
+      scope: { folderId: ctx.harbour.id, widened: false },
+      versions: [{ documentId: ctx.report.id, contentHash: originalHash }],
+      excluded: [],
+      checkedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    noteClient.doc.transact(() => {
+      const p = new Y.XmlElement("paragraph");
+      const text = new Y.XmlText();
+      text.insert(0, FERRY, {
+        [checkKeyOf("valid-claim-1")]: {
+          ...baseMark,
+          id: "valid-claim-1",
+          evidence: validEvidence,
+        },
+      });
+      p.insert(0, [text]);
+      noteClient.blocks.insert(noteClient.blocks.length, [p]);
+    });
+    await noteClient.settled();
+
+    const retainedBefore = queryDatabase<{ content_hash: string }>(
+      ctx.dataDir,
+      "SELECT content_hash FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
+      [ctx.mindId],
+    ).map((row) => row.content_hash);
+    expect(retainedBefore).toContain(originalHash);
+
+    const unsavedEvents: unknown[] = [];
+    ctx.core.on("minds.unsaved", (state) => {
+      if (state) unsavedEvents.push(state);
+    });
+
+    const savedWithBadMark = "User text saved alongside invalid check evidence.";
+    noteClient.doc.transact(() => {
+      const p = new Y.XmlElement("paragraph");
+      const text = new Y.XmlText();
+      text.insert(0, savedWithBadMark, {
+        [checkKeyOf("bad-claim-1")]: {
+          ...baseMark,
+          id: "bad-claim-1",
+          evidence: {
+            ...validEvidence,
+            pageFrom: 0,
+            pageTo: 0,
+          },
+        },
+      });
+      p.insert(0, [text]);
+      noteClient.blocks.insert(noteClient.blocks.length, [p]);
+    });
+    await noteClient.settled();
+
+    const followUpText = "Follow-up edit still saves.";
+    noteClient.doc.transact(() => {
+      const p = new Y.XmlElement("paragraph");
+      p.insert(0, [new Y.XmlText(followUpText)]);
+      noteClient.blocks.insert(noteClient.blocks.length, [p]);
+    });
+    await noteClient.settled();
+
+    expect(unsavedEvents).toEqual([]);
+    expect(ctx.log.lines).toContain(
+      `warn checks.retainEvidence.failed ${JSON.stringify({ mindId: ctx.mindId, error: "InvalidInputError" })}`,
+    );
+
+    const retainedAfter = queryDatabase<{ content_hash: string }>(
+      ctx.dataDir,
+      "SELECT content_hash FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
+      [ctx.mindId],
+    ).map((row) => row.content_hash);
+    expect(retainedAfter).toContain(originalHash);
+
+    await ctx.core.close();
+
+    const reopened = await startCore(ctx.dataDir, {
+      canvasFiles: ctx.canvasFiles,
+      ownAi: run.adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    const { state } = await reopened.openMind(ctx.mindId);
+    const decoded = readCheckMarks(state);
+    expect(decoded.text).toContain(savedWithBadMark);
+    expect(decoded.text).toContain(followUpText);
     await reopened.close();
   });
 });
