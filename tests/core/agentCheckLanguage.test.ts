@@ -1,15 +1,20 @@
 /**
  * The card of a sentence the User's own AI checked explains its mark in the Note's language
- * (#3886). The AI writes the explanation; IncarnaMind only confirms its language, and the first
- * time a result's is another, leaves it unmarked and tells the AI which ones to report again.
+ * (#3886). The AI writes the explanation; IncarnaMind only confirms its language, marks every result
+ * as given, and the first time in a check a result's is another, tells the AI which ones to report
+ * again to replace them.
  */
 
 import { beforeAll, describe, expect, it } from "vitest";
+import type { OwnAiRunner } from "../../src/core/adapters";
+import { ASKED_CHECK_MS } from "../../src/core/agents/askedChecks";
 import { explanationLanguage } from "../../src/core/answers/checks/explanations";
+import type { OwnAiCheckEnd } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { manualClock } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
@@ -117,12 +122,13 @@ async function cited(agent: Agent, query: string, quote: string): Promise<string
   return found;
 }
 
-/** Each marked sentence's state and the explanation its card shows. */
+/** Each marked sentence's state and the explanation its card shows: one mark to a sentence. */
 async function cards(core: Awaited<ReturnType<typeof paired>>["core"], mindId: string) {
   const client = await connectToMind(core, mindId);
   await client.settled();
-  return new Map(
-    claimSpans(readMind(client)).map((span) => [
+  const spans = claimSpans(readMind(client));
+  const shown = new Map(
+    spans.map((span) => [
       span.sentence.text,
       {
         state: span.check.state,
@@ -130,6 +136,8 @@ async function cards(core: Awaited<ReturnType<typeof paired>>["core"], mindId: s
       },
     ]),
   );
+  expect(shown.size).toBe(spans.length);
+  return shown;
 }
 
 const nOf = (given: Task, text: string) => given.sentences.find((each) => each.text === text)?.n;
@@ -139,8 +147,8 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     await buildAgentShim();
   }, 60_000);
 
-  // protects=a Chinese User can read why their AI marked a sentence; fails_when=an English explanation lands on a Chinese Note's card, or a Chinese one that quotes English titles, names, units or a quote in quotation marks is refused
-  it("in a Chinese Note, leaves an English explanation unmarked and names it, and marks Chinese ones that quote English", async () => {
+  // protects=a Chinese User can read why their AI marked a sentence; fails_when=an English explanation stays on a Chinese Note's card after the AI was asked once, or a Chinese one that quotes English titles, names, units or a quote in quotation marks is asked for again
+  it("in a Chinese Note, asks again for an English explanation by name, and not for Chinese ones that quote English", async () => {
     const { core, agent, mindId, given } = await paired(
       [SPRING_ZH, NEAP_ZH, PENGUINS_ZH].join("\n\n"),
     );
@@ -160,10 +168,17 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: 2, verdict: "contradicted", cites: [largest], explanation: title },
       { n: 3, verdict: "not found", explanation: quote },
     ]);
-    expect(first).toMatchObject({ marked: 2, unconfirmed: [], unreported: [] });
+    expect(first).toMatchObject({ marked: 3, unconfirmed: [], unreported: [] });
     expect(first.next).toBe(inChinese(1));
     expect(await cards(core, mindId)).toEqual(
       new Map([
+        [
+          SPRING_ZH,
+          {
+            state: "supported",
+            explains: "The Documents show spring tides come twice a month (《潮汐》).",
+          },
+        ],
         [NEAP_ZH, { state: "contradicted", explains: title }],
         [PENGUINS_ZH, { state: "unsupported", explains: quote }],
       ]),
@@ -181,7 +196,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
   });
 
   // protects=a check always ends, with the User keeping every mark, when the AI writes the same language twice; fails_when=the second explanation in English is refused again, so the check loops, or the sentence is left without its mark
-  it("marks a result as it is given once its explanation was asked for again, and asks only once", async () => {
+  it("asks only once in a check, and keeps the explanation sent again as it is", async () => {
     const { core, agent, mindId, given } = await paired([SPRING_ZH, NEAP_ZH].join("\n\n"));
     const twice = await cited(agent, "大潮 每月 两次", "大潮每月出现两次");
     const english = "The Document says spring tides come twice a month.";
@@ -190,8 +205,11 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: 1, verdict: "supported", cites: [twice], explanation: english },
       { n: 2, verdict: "not found", explanation: "文档没有提到小潮。" },
     ]);
-    expect(first).toMatchObject({ marked: 1, next: inChinese(1) });
-    expect((await cards(core, mindId)).get(SPRING_ZH)).toBeUndefined();
+    expect(first).toMatchObject({ marked: 2, next: inChinese(1) });
+    expect((await cards(core, mindId)).get(SPRING_ZH)).toEqual({
+      state: "supported",
+      explains: english,
+    });
 
     const second = await report(agent, mindId, given.task, [
       { n: 1, verdict: "supported", cites: [twice], explanation: english },
@@ -208,6 +226,36 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     expect(left.sentences).toEqual([]);
   });
 
+  // protects=a later check of a sentence asks again once for its explanation, even after an earlier check never sent it again; fails_when=the earlier ask, never answered, keeps the later check from asking
+  it("asks once in each check, so a later check of the same sentence asks again", async () => {
+    const { core, agent, mindId, given } = await paired([SPRING_ZH, NEAP_ZH].join("\n\n"));
+    const twice = await cited(agent, "大潮 每月 两次", "大潮每月出现两次");
+    const results = [
+      { n: nOf(given, SPRING_ZH), verdict: "supported", cites: [twice], explanation: ENGLISH },
+      { n: nOf(given, NEAP_ZH), verdict: "not found", explanation: "文档没有提到小潮。" },
+    ];
+    expect(await report(agent, mindId, given.task, results)).toMatchObject({
+      next: inChinese(1),
+    });
+
+    const later = structured<Task>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again: true } }),
+    );
+    expect(later.sentences.map(({ text }) => text)).toEqual([SPRING_ZH, NEAP_ZH]);
+    expect(await report(agent, mindId, later.task, results)).toMatchObject({
+      marked: 2,
+      next: inChinese(1),
+    });
+    expect(await report(agent, mindId, later.task, results)).toMatchObject({
+      marked: 2,
+      next: null,
+    });
+    expect((await cards(core, mindId)).get(SPRING_ZH)).toEqual({
+      state: "supported",
+      explains: ENGLISH,
+    });
+  });
+
   // protects=one answer names every result to send again, listed as the User's language lists numbers; fails_when=a sentence is left out, so its mark never comes, or Chinese gets a comma-separated list
   it("names every result to explain again in one answer, listed as the interface's language lists them", async () => {
     const { core, agent, mindId, given } = await paired([SPRING_ZH, NEAP_ZH].join("\n\n"));
@@ -219,7 +267,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: 2, verdict: "not found", explanation: "The Documents say nothing of neap tides." },
     ]);
     expect(first).toMatchObject({
-      marked: 0,
+      marked: 2,
       next: translate("zh-CN", "agents.check.explainInChinese", { sentences: "1、2" }),
     });
     const again = await report(agent, mindId, given.task, [
@@ -229,8 +277,8 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
     expect(again).toMatchObject({ marked: 2, next: null });
   });
 
-  // protects=an English User can read why their AI marked a sentence; fails_when=a Chinese explanation lands on an English Note's card, or an English one quoting Chinese words is refused
-  it("in an English Note, leaves a Chinese explanation unmarked and names it, and marks English ones that quote Chinese", async () => {
+  // protects=an English User can read why their AI marked a sentence; fails_when=a Chinese explanation on an English Note's card isn't asked for again, or an English one quoting Chinese words is
+  it("in an English Note, asks again for a Chinese explanation by name, and not for English ones that quote Chinese", async () => {
     const { core, agent, mindId, given } = await paired([SPRING, NEAP, PENGUINS].join("\n\n"));
     const twice = await cited(agent, "spring tides twice", "Spring tides happen twice a month");
     const largest = await cited(
@@ -250,11 +298,12 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       },
       { n: 3, verdict: "not found", explanation: "《潮汐》 says nothing of penguins." },
     ]);
-    expect(first).toMatchObject({ marked: 2, unconfirmed: [], unreported: [] });
+    expect(first).toMatchObject({ marked: 3, unconfirmed: [], unreported: [] });
     expect(first.next).toBe(inEnglish(2));
     expect(await cards(core, mindId)).toEqual(
       new Map([
         [SPRING, { state: "supported", explains: quoted }],
+        [NEAP, { state: "contradicted", explains: "文档写的是大潮的潮差最大。" }],
         [PENGUINS, { state: "unsupported", explains: "《潮汐》 says nothing of penguins." }],
       ]),
     );
@@ -278,7 +327,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
         text === SPRING ? "No Document says so." : "文档里没有这句话。",
       ),
     );
-    expect(reportedZh).toMatchObject({ marked: 4, unconfirmed: [], unreported: [] });
+    expect(reportedZh).toMatchObject({ marked: 5, unconfirmed: [], unreported: [] });
     expect(reportedZh.next).toBe(inChinese(nOf(zh.given, SPRING)));
 
     const en = await paired([SPRING, NEAP, PENGUINS, GULLS_ZH].join("\n\n"));
@@ -290,12 +339,12 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
         text === GULLS_ZH ? "文档没有提到海鸥。" : "The Documents say nothing of it.",
       ),
     );
-    expect(reportedEn).toMatchObject({ marked: 3, unconfirmed: [], unreported: [] });
+    expect(reportedEn).toMatchObject({ marked: 4, unconfirmed: [], unreported: [] });
     expect(reportedEn.next).toBe(inEnglish(nOf(en.given, GULLS_ZH)));
   });
 
-  // protects=a result whose card shows no explanation in another language is marked at once; fails_when=a result with none, an empty one, one that is only a quote, or one no card shows is held back for its language
-  it("marks a result with no explanation, an empty one, only a quote, or one its card doesn't show", async () => {
+  // protects=a result whose card shows no explanation in another language isn't asked for again; fails_when=a result with none, an empty one, one that is only a quote, or one no card shows is asked for again for its language
+  it("asks nothing again of a result with no explanation, an empty one, only a quote, or one its card doesn't show", async () => {
     const { core, agent, mindId, given } = await paired(
       [SPRING_ZH, NEAP_ZH, PENGUINS_ZH, GULLS_ZH, WRITTEN_ZH, SEALS_ZH].join("\n\n"),
     );
@@ -311,7 +360,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
       { n: 5, verdict: "nothing to check", explanation: "It only says when the note was written." },
       { n: 6, verdict: "not found", explanation: "The Documents say nothing of seals." },
     ]);
-    expect(reported).toMatchObject({ marked: 4, unconfirmed: [4], unreported: [] });
+    expect(reported).toMatchObject({ marked: 5, unconfirmed: [4], unreported: [] });
     expect(reported.next?.split("\n").slice(1)).toEqual([inChinese(6)]);
     expect(await cards(core, mindId)).toEqual(
       new Map([
@@ -319,6 +368,7 @@ describe("a card's explanation is in the Note's language (#3886)", () => {
         [NEAP_ZH, { state: "unsupported", explains: null }],
         [PENGUINS_ZH, { state: "unsupported", explains: onlyQuote }],
         [GULLS_ZH, { state: "not-checked", explains: null }],
+        [SEALS_ZH, { state: "unsupported", explains: "The Documents say nothing of seals." }],
       ]),
     );
   });
@@ -329,7 +379,7 @@ describe("a check the User asks of their own AI, on a Chinese Note they wrote (#
     await buildAgentShim();
   }, 60_000);
 
-  // protects=the AI the User asked may send again the explanation IncarnaMind asked for in the Note's language; fails_when=the first report ends the ask, so the corrected one is refused and the sentence stays unmarked
+  // protects=the AI the User asked may send again the explanation IncarnaMind asked for in the Note's language; fails_when=the first report ends the ask, so the corrected one is refused and the card keeps the other language
   it("keeps the ask until the agent reports again what it was asked to explain in Chinese", async () => {
     const { core } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
     const sources = await createSourceFolder();
@@ -364,7 +414,7 @@ describe("a check the User asks of their own AI, on a Chinese Note they wrote (#
         { n: spring, verdict: "supported", cites: [twice], explanation: "It says twice a month." },
         { n: penguins, verdict: "not found", explanation: "文档没有提到企鹅。" },
       ]),
-    ).toMatchObject({ marked: 1, next: inChinese(spring) });
+    ).toMatchObject({ marked: 2, next: inChinese(spring) });
 
     expect(
       await report(agent, mind.id, given.task, [
@@ -381,6 +431,105 @@ describe("a check the User asks of their own AI, on a Chinese Note they wrote (#
       arguments: { mindId: mind.id },
     })) as { isError?: boolean };
     expect(ended.isError).toBe(true);
+  });
+});
+
+/** A Note the User wrote in Chinese, in a Folder their Claude Code reaches, with no model set up. */
+async function written(adapters: Parameters<typeof startAgentsCore>[1] = {}) {
+  const { core } = await startAgentsCore(checkingModel({}), adapters, { modelSetUp: false });
+  const sources = await createSourceFolder();
+  const [tides] = await addAndProcess(core, [await writeSourceFile(sources, "潮汐.md", TIDES_ZH)]);
+  if (!tides) throw new Error("The tides weren't added.");
+  const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+  await core.assignDocumentGroup(tides.id, coast.id);
+  await core.setAgentsEnabled(true);
+  const { pairing, launch } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [coast.id],
+    propose: true,
+  });
+  const mind = await core.createMind({ title: "潮汐笔记", folderId: coast.id });
+  const client = await connectToMind(core, mind.id);
+  writeMind(client, [note(SPRING_ZH), note(PENGUINS_ZH)]);
+  await client.settled();
+  return { core, pairing, launch, mindId: mind.id };
+}
+
+/** One report on a Chinese Note: spring explained in English, the penguins in Chinese. */
+async function reportedOnce(agent: Agent, mindId: string) {
+  const given = structured<Task>(
+    await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+  );
+  const twice = await cited(agent, "大潮 每月 两次", "大潮每月出现两次");
+  const reported = await report(agent, mindId, given.task, [
+    { n: nOf(given, SPRING_ZH), verdict: "supported", cites: [twice], explanation: ENGLISH },
+    { n: nOf(given, PENGUINS_ZH), verdict: "not found", explanation: "文档没有提到企鹅。" },
+  ]);
+  return { given, reported };
+}
+
+const ENGLISH = "It says twice a month.";
+
+describe("a check that ends without reporting again what it was asked to explain (#3886)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=a check of the User's own Claude Code that ends without the resend leaves every sentence its mark, the explanation as sent; fails_when=the result asked about is left unmarked, so the sentence reads as never checked
+  it("keeps every mark when the User's own Claude Code ends its check without reporting again", async () => {
+    const reports: Reported[] = [];
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      purge: async () => true,
+      choosesModes: (client) => client === "claude-code",
+      status: async () => ({ kind: "ready" }),
+      async run(request) {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        reports.push((await reportedOnce(agent, mindId)).reported);
+        return { kind: "finished", reply: "" };
+      },
+    };
+    const { core, mindId } = await written({ ownAi });
+    const ends: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheck", (end) => ends.push(end));
+
+    expect((await core.checkWithOwnAi(mindId)).kind).toBe("started");
+    await expect.poll(() => ends.length).toBe(1);
+    expect(ends[0]?.outcome).toBe("landed");
+    expect(reports).toEqual([expect.objectContaining({ marked: 2, unreported: [] })]);
+    expect(reports[0]?.next).toBe(inChinese(1));
+    expect(await cards(core, mindId)).toEqual(
+      new Map([
+        [SPRING_ZH, { state: "supported", explains: ENGLISH }],
+        [PENGUINS_ZH, { state: "unsupported", explains: "文档没有提到企鹅。" }],
+      ]),
+    );
+  });
+
+  // protects=a check the User asked that ends without the resend keeps every mark, and its ask ends as any ask does; fails_when=the sentence asked about is left unmarked, or the ask stands for good
+  it("keeps every mark on a check the User asked, and the ask ends at its time", async () => {
+    const clock = manualClock();
+    const { core, pairing, launch, mindId } = await written({ now: clock.now });
+    const agent = await connectLegacyAgent(launch);
+    await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+
+    const { reported } = await reportedOnce(agent, mindId);
+    expect(reported).toMatchObject({ marked: 2, unreported: [], next: inChinese(1) });
+    expect((await cards(core, mindId)).get(SPRING_ZH)).toEqual({
+      state: "supported",
+      explains: ENGLISH,
+    });
+
+    clock.advance(ASKED_CHECK_MS + 1);
+    const over = (await agent.callTool({
+      name: "check_mind_yourself",
+      arguments: { mindId },
+    })) as { isError?: boolean };
+    expect(over.isError).toBe(true);
+    expect((await cards(core, mindId)).size).toBe(2);
   });
 });
 

@@ -128,8 +128,8 @@ export interface LandedCheck {
   /** Each change given that wasn't kept, and why. */
   changesNotKept: { n: number; why: ChangeNotKept }[];
   /**
-   * The results not marked because their explanation is in another language than the Note's, the
-   * first time a sentence's is, with the Note's language for the agent to write them in (#3886).
+   * The results marked with an explanation in another language than the Note's, the first time in
+   * this check a sentence's is, with the Note's language to report them again in (#3886).
    */
   explainIn: { language: Language; sentences: number[] } | null;
 }
@@ -247,9 +247,6 @@ const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">
 
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
 const TASKS_KEPT = 200;
-/** The sentences most lately asked to be explained again: more than any check under way asks. */
-const ASKED_AGAIN_KEPT = 2000;
-
 /** The language a card explains a Note's results in, when an explanation's grammar can tell it. */
 function explainedLanguageOf(blocks: Y.XmlFragment): Language | null {
   const language = mindTextLanguage(blocks);
@@ -260,6 +257,13 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
   if (explanation === null || language === null) return false;
   const written = explanationLanguage(explanation);
   return written !== null && written !== language;
+}
+
+interface GivenTask {
+  mindId: string;
+  sentences: readonly GivenSentence[];
+  /** The sentences whose explanation this check asked for again in the Note's language (#3886). */
+  explainAsked: Set<string>;
 }
 
 interface GivenSentence {
@@ -349,7 +353,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
 
   // A report lands on the sentences its task gave, not on those still without a result: the
   // agent's own earlier report on the task changes which those are, never the task (#3432).
-  const given = new Map<string, { mindId: string; sentences: readonly GivenSentence[] }>();
+  const given = new Map<string, GivenTask>();
   const keep = (task: string, mindId: string, sentences: readonly Line[]) => {
     given.delete(task);
     given.set(task, {
@@ -360,6 +364,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         text,
         said,
       })),
+      explainAsked: new Set(),
     });
     for (const oldest of given.keys()) {
       if (given.size <= TASKS_KEPT) break;
@@ -415,19 +420,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
 
   const skippedOf = (mindId: string) =>
     new Set(content.readSettings(mindId, readMindCheck)?.skipped ?? []);
-
-  // Asked once, a sentence's next explanation in another language is marked as it is given: the
-  // User keeps the mark and the check never loops on it (#3886).
-  const askedAgain = new Set<string>();
-  const firstAsk = (key: string): boolean => {
-    if (askedAgain.has(key)) return false;
-    askedAgain.add(key);
-    for (const oldest of askedAgain) {
-      if (askedAgain.size <= ASKED_AGAIN_KEPT) break;
-      askedAgain.delete(oldest);
-    }
-    return true;
-  };
 
   return {
     /** The sentences with no result that stands, or with `every` all it judges, to judge again (#3541). */
@@ -504,6 +496,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const stillOpen = (sentence: Line) =>
           open.some((each) => each.element === sentence.element && each.from === sentence.from);
         const language = explainedLanguageOf(blocks);
+        // Each result lands as it is given, so a check that ends here leaves no sentence without
+        // its mark; an explanation in another language is asked for again once in a check (#3886).
+        const kept = given.get(task);
+        const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
         const unconfirmed: number[] = [];
         const explainAgain: number[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
@@ -550,16 +546,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (result.verdict === "not-checked" && result.reason !== "library-unsettled") {
             unconfirmed.push(each.n);
           }
-          const asked = `${mindId}\u0000${lineId(sentence)}`;
+          const id = lineId(sentence);
           if (
+            explainAsked &&
+            !explainAsked.has(id) &&
             result.verdict !== "not-checked" &&
-            inOtherLanguage(each.explanation, language) &&
-            firstAsk(asked)
+            inOtherLanguage(each.explanation, language)
           ) {
+            explainAsked.add(id);
             explainAgain.push(each.n);
-            continue;
           }
-          askedAgain.delete(asked);
           const mark: ClaimCheckAttributes = {
             id: randomUUID(),
             request,
