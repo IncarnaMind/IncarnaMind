@@ -1791,27 +1791,33 @@ export function createAgentAccess(
     const reached = reachedFolders(deps, pairing);
     if (!reached.size) throw new AgentRefusedError("no-folders", t("agents.problem.no-folders"));
     let documents: string[];
+    let targetKey: string;
     if (requestedSorting?.kind === "selected") {
       const allowed = new Set(documentsForPairing(deps, pairing, [...reached], reached));
       documents = [...requestedSorting.ids].filter((id) => allowed.has(id));
+      targetKey = `selected:${[...requestedSorting.ids].sort().join(",")}`;
     } else if (requestedSorting?.kind === "folder") {
       const folders = [...requestedSorting.folderIds].filter((id) => reached.has(id));
       documents = folders.length > 0 ? documentsForPairing(deps, pairing, folders, reached) : [];
+      targetKey = `folder:${[...requestedSorting.folderIds].sort().join(",")}`;
     } else if (requestedSorting?.kind === "loose") {
       documents = reached.has(NOT_IN_A_FOLDER_ID)
         ? documentsForPairing(deps, pairing, [NOT_IN_A_FOLDER_ID], reached)
         : [];
+      targetKey = "loose";
     } else {
       documents = documentsForPairing(deps, pairing, [...reached], reached);
+      targetKey = "all";
     }
     return {
       pairingId: pairing.id,
+      targetKey,
       documents,
       shareTagNames: pairing.shareTagNames === true,
       folders: deps
         .folders()
         .filter((f) => reached.has(f.id))
-        .map(({ id, name }) => ({ id, name })),
+        .map(({ id, name, parentId }) => ({ id, name, parentId })),
     };
   }
 
@@ -3401,7 +3407,6 @@ export function createAgentAccess(
     listSorting(after) {
       return call("list_sorting", "", [READ_DOCUMENTS], (pairing) => {
         const result = deps.sorting.list(sortingScope(pairing), after);
-        if (result.total === 0 && result.documents.length === 0) requestedSorting = null;
         return {
           result,
           count: result.documents.length,

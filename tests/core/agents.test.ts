@@ -1190,6 +1190,33 @@ describe("outside agents", () => {
     expect(targetedBatch.documents.map((d) => d.id)).toEqual([singleTargetDoc.id]);
     expect(targetedBatch.total).toBe(1);
     expect(targetedBatch.next).toBeNull();
+    // An empty list_sorting does not clear the requested target and widen scope to unrelated Documents.
+    const targetedDoc = targetedBatch.documents[0];
+    const targetedTag = targetedBatch.tags[0];
+    if (!targetedDoc || !targetedTag) throw new Error("Expected targeted Document and Tag.");
+    const targetedSubmit = await targetedAgent.callTool({
+      name: "propose_sorting",
+      arguments: {
+        proposals: [
+          { documentId: targetedDoc.id, version: targetedDoc.version, tagIds: [targetedTag.id] },
+        ],
+      },
+    });
+    expect(targetedSubmit.isError).not.toBe(true);
+    expect(
+      structured<SortingBatch>(
+        await targetedAgent.callTool({ name: "list_sorting", arguments: {} }),
+      ).documents,
+    ).toEqual([]);
+    expect(
+      structured<SortingBatch>(
+        await targetedAgent.callTool({ name: "list_sorting", arguments: {} }),
+      ).documents,
+    ).toEqual([]);
+    const singleItem = (await core.getOrganizeReview()).items.find(
+      (i) => i.documentId === singleTargetDoc.id,
+    );
+    if (singleItem) await core.discardOrganizeReview([singleItem.id]);
 
     // 2. Whole-Library (> 200 Documents) serves a proportional 40-Document sample in Round 1.
     const round1Docs: SortingBatch["documents"] = [];
@@ -1201,7 +1228,7 @@ describe("outside agents", () => {
       });
       expect(estimateTokens(resultText(res))).toBeLessThanOrEqual(READ_PART_TOKENS);
       const batch = structured<SortingBatch>(res);
-      expect(batch.total).toBe(204);
+      expect(batch.total).toBe(203);
       round1Docs.push(...batch.documents);
       if (batch.next === null) break;
       after = batch.next;
@@ -1254,6 +1281,16 @@ describe("outside agents", () => {
       },
     });
     expect(refusedCrossWall.isError).toBe(true);
+
+    // Changing the scope's Document list mid-session (deleting an unrelated Document) must not
+    // discard pending copied-Tag work for Documents that remain in reach.
+    const transientFile = await writeSourceFile(
+      sources,
+      "Transient.md",
+      "# Transient\n\nTemporary note removed mid-session.",
+    );
+    const [transientDoc] = await addAndProcess(core, [transientFile], 30_000);
+    if (transientDoc) await core.deleteDocument(transientDoc.id);
 
     // 3. Drain remaining unfiled Documents AND then tag copied rows in compact model batches.
     const copiedIds = new Set(copiedAfterRound1.map((i) => i.documentId));

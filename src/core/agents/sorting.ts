@@ -5,6 +5,7 @@ import { estimateTokens, head } from "../answers/context";
 import type { DocumentKind } from "../api";
 import { InvalidInputError } from "../errors";
 import type { Language } from "../language";
+import { ORGANIZE_PASSAGES } from "../library/excerpt";
 import {
   bestClustering,
   CLEAR,
@@ -45,17 +46,17 @@ const SAMPLE_CLUSTERS_MAX = 12;
 const MIN_EXCERPT_TOKENS = 60;
 const MIN_TAG_EXCERPT_TOKENS = 35;
 const HARD_MIN_EXCERPT_TOKENS = 20;
-const EXCERPT_PASSAGES = 6;
 /** How many separate rounds a Document may be served and omitted before stopping retries. */
 const MAX_OMISSIONS = 2;
 
 type Choice = { id: string; name: string };
+type FolderScopeChoice = Choice & { parentId?: string | null };
 type Waiting = {
   id: string;
   name: string;
   kind: DocumentKind;
-  version: string;
   folderId: string | null;
+  version: string;
 };
 type WaitingRow = Waiting & {
   content_hash: string | null;
@@ -68,8 +69,9 @@ type CopiedWaitingRow = WaitingRow & {
 };
 type Scope = {
   pairingId: string;
+  targetKey?: string;
   documents: string[];
-  folders: Choice[];
+  folders: FolderScopeChoice[];
   shareTagNames: boolean;
 };
 
@@ -309,8 +311,10 @@ export function createAgentSorting(
     );
   }
 
+  // Key sessions by pairing + organize target so deleting or adding an unrelated Document
+  // mid-session does not drop pending copied-Tag work; each call intersects with current reach.
   const scopeKeyOf = (scope: Scope) =>
-    targetHash(JSON.stringify([scope.pairingId, ...[...scope.documents].sort()]));
+    targetHash(JSON.stringify([scope.pairingId, scope.targetKey ?? "all"]));
 
   const isSkipped = (session: LargeSession, id: string, version: string) => {
     const rec = session.omittedCount.get(id);
@@ -348,7 +352,12 @@ export function createAgentSorting(
     return options.offeredFolders().filter((folder) => {
       if (folder.parentNewFolderId !== null) return false;
       if (folder.parentId !== null && !liveIds.has(folder.parentId)) return false;
-      if (scope.folders.some((live) => sameName(live.name, folder.name))) return false;
+      if (
+        scope.folders.some(
+          (live) => (live.parentId ?? null) === folder.parentId && sameName(live.name, folder.name),
+        )
+      )
+        return false;
       return !!db.get(
         `SELECT 1 FROM organize_review_items i
          WHERE i.folder_id = ? AND i.placement = 'newFolder'
@@ -360,9 +369,10 @@ export function createAgentSorting(
   }
 
   function folderChoices(scope: Scope, includeOffered: boolean): Choice[] {
-    if (!includeOffered) return scope.folders;
+    const live = scope.folders.map(({ id, name }) => ({ id, name }));
+    if (!includeOffered) return live;
     const offered = scopedOfferedFolders(scope).map(({ id, name }) => ({ id, name }));
-    return [...scope.folders, ...offered];
+    return [...live, ...offered];
   }
 
   function choices(scope: Scope): Choice[] {
@@ -452,12 +462,12 @@ export function createAgentSorting(
         id: row.id,
         name: row.name,
         kind: row.kind,
-        version: row.version,
         folderId: row.folderId,
+        version: row.version,
       };
       const passages = db.all<{ text: string }>(
         "SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position LIMIT ?",
-        [row.id, BigInt(EXCERPT_PASSAGES)],
+        [row.id, BigInt(ORGANIZE_PASSAGES)],
       );
       const fullText = excerptFromPassages(
         passages.map((p) => p.text),
@@ -631,10 +641,16 @@ export function createAgentSorting(
                 }
               }
             } else if (session.roundKind === "tags") {
-              // Compact tag batches let the model skip Documents that fit no listed Tag; once the
-              // model submits for a served batch and asks for the next, mark omitted ones done.
-              for (const servedId of session.servedVersions.keys()) {
-                session.needsKindTags.delete(servedId);
+              // Compact tag batches let the model skip Documents that fit no listed Tag; retire
+              // only versions actually shown so a Document renamed mid-batch stays eligible.
+              const liveCopied = new Map(
+                pendingCopiedTags(scope, session).map((row) => [row.id, row.version]),
+              );
+              for (const [servedId, servedVersion] of session.servedVersions) {
+                const liveVersion = liveCopied.get(servedId);
+                if (liveVersion === undefined || liveVersion === servedVersion) {
+                  session.needsKindTags.delete(servedId);
+                }
               }
             }
             session.servedVersions.clear();
@@ -761,7 +777,7 @@ export function createAgentSorting(
         };
       }
 
-      return buildBatch(all, after, all.length, scope.folders, choices(scope));
+      return buildBatch(all, after, all.length, folderChoices(scope, false), choices(scope));
     },
 
     /** What it took, and the Documents of the proposals it took. */
