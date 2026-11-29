@@ -233,17 +233,35 @@ export interface SteeringNames {
   own(): readonly string[];
   /** A command's words that name one of them. */
   named: RegExp;
+  /**
+   * Where under its folders it only keeps a record of what it did, as a session's log or a result
+   * it saved to read back: in a path, its parts joined by "/", or in a command's words.
+   */
+  records?: RegExp;
 }
 
 // The AI's own home, which may not be the one IncarnaMind's process has.
 const FROM_HOME = /^~/;
+
+// A ".." in a path can climb from a record to a steering file beside it.
+const CLIMBS = /(?:^|[\\/\s"'=`(:;|&<>])\.\.(?:$|[\\/\s"'`;|&<>()])/;
 
 /**
  * Whether files and commands reach what an AI reads as its own, by its `names`: a file of them
  * written in the conversation's folder, or in its own home, steers every later request there.
  */
 export function steeringOf(names: SteeringNames) {
+  const recorded = (path: string) => {
+    const parts = path.split(/[\\/]/);
+    if (!names.records || parts.some((part) => /^[. ]+$/.test(part))) return false;
+    return names.records.test(parts.map(asFound).join("/"));
+  };
+  const unrecorded = (command: string) =>
+    names.records && !CLIMBS.test(command)
+      ? command.replace(new RegExp(names.records.source, `${names.records.flags}g`), " ")
+      : command;
   const asNamed = (path: string) => {
+    if (recorded(path)) return false;
     const parts = path.split(/[\\/]/).map(asFound);
     return names.files.has(parts.at(-1) ?? "") || parts.some((part) => names.folders.has(part));
   };
@@ -292,6 +310,7 @@ export function steeringOf(names: SteeringNames) {
     const compared = found.map(asCompared);
     const reached = readings.some((real) => {
       if (real === null || asNamed(real)) return true;
+      if (recorded(real)) return false;
       const at = asCompared(real);
       return compared.some((place) => at === place || at.startsWith(`${place}${sep}`));
     });
@@ -323,7 +342,10 @@ export function steeringOf(names: SteeringNames) {
      */
     names(command: string): boolean {
       const folded = command.normalize("NFKC").replace(UNSEEN_IN_NAMES, "");
-      return names.named.test(folded) || names.named.test(folded.replace(/["'`\\]/g, ""));
+      return (
+        names.named.test(unrecorded(folded)) ||
+        names.named.test(unrecorded(folded.replace(/["'`\\]/g, "")))
+      );
     },
   };
 }
@@ -402,6 +424,10 @@ const steeringLists = (
         ].join("|"),
         "i",
       ),
+      // A session's log, and what it keeps for one (results it saved, its helpers' logs), each in
+      // projects/<folder>/; that folder's memory steers.
+      records:
+        /\.claude[\\/]projects[\\/][^\s"'\x60;|&<>()\\/]+[\\/](?!memory[. ]*(?:[:\\/\s"'\x60;|&<>()]|$))[^\s"'\x60;|&<>()\\/*?[{]+/i,
     },
   ],
   [

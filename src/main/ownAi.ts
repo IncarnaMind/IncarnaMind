@@ -63,19 +63,9 @@ const MAX_RUN_BYTES = 8 * 1024 * 1024;
 /** As much of the agent's last reply as the Note's label and its conversation show. */
 const MAX_REPLY_CHARS = 4000;
 
-/**
- * A result's words, no more than the reply may hold: of the words of several results joined, the
- * last is kept whole and the earlier give way (#3897).
- */
-const replyOf = (result: Record<string, unknown>) => {
-  const replies = Array.isArray(result.replies)
-    ? result.replies.map(String)
-    : [String(result.result ?? "")];
-  let from = 0;
-  while (from < replies.length - 1 && replies.slice(from).join("\n\n").length > MAX_REPLY_CHARS)
-    from += 1;
-  return replies.slice(from).join("\n\n").slice(0, MAX_REPLY_CHARS);
-};
+/** A result's words, no more than the reply may hold. */
+const replyOf = (result: Record<string, unknown>) =>
+  String(result.result ?? "").slice(0, MAX_REPLY_CHARS);
 /**
  * How long a run may send nothing that shows it getting anywhere before it is stopped as stalled
  * (#3677). While it works it sends a tick about every second as it thinks, and its words and Tool

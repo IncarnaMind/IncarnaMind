@@ -338,10 +338,9 @@ app.on("browser-window-created", (_event, created) => {
   const contentsId = created.webContents.id;
   created.on("closed", () => core?.windowGone(contentsId));
   created.webContents.on("render-process-gone", () => core?.windowGone(contentsId));
-  created.webContents.on("did-start-navigation", (details) => {
-    if (!details.isMainFrame || details.isSameDocument) return;
-    core?.windowReloaded(contentsId);
-  });
+  // Once the new page is in, never as one starts: will-navigate below cancels a link the page
+  // follows only after it started (#3947).
+  created.webContents.on("did-navigate", () => core?.windowReloaded(contentsId));
 });
 let startupComplete = false;
 let instanceReady = false;

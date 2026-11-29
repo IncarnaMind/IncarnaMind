@@ -581,6 +581,23 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     }
   });
 
+  // protects=Claude Code's own question tool, whose card is choices to pick that IncarnaMind's yes-or-no card can't show, is left out of the conversation at start, in its first turn and its next, so the AI asks in its reply and the User answers in the input; any other tool of its own stays; fails_when=the AI calls it, IncarnaMind refuses it, and the AI asks again in its reply after a refused step (#3947)
+  it("leaves Claude Code's own question tool out of the conversation", async () => {
+    useClaude({ run: session([init(["Bash", "mcp__incarnamind__read_mind"]), done]) });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+    try {
+      for (const resume of [false, true]) {
+        await ask(conversations, resume);
+        const [, args] = launch.mock.calls.at(-1) ?? [];
+        const at = args.indexOf("--disallowedTools");
+        expect(args.slice(at, at + 2)).toEqual(["--disallowedTools", "AskUserQuestion"]);
+        expect(args.filter((arg: string) => arg === "--disallowedTools")).toHaveLength(1);
+      }
+    } finally {
+      await rm(conversations, { recursive: true, force: true });
+    }
+  });
+
   // protects=a conversation Claude Code no longer has (its own sweep, or the User's) is told apart from other failures, from what Claude Code 2.1.330 prints at once, before reading the request, so the core starts a new one; fails_when=it reads as a plain failure and every later request at that Note fails
   it("says a conversation Claude Code no longer has is lost", async () => {
     useClaude({
@@ -1981,6 +1998,116 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
       "goes on",
       "goes on",
     ]);
+  });
+
+  // protects=what Claude Code keeps under ~/.claude/projects/ as a record (a result it saved to read back, a session's log, a helper's log) isn't its steering: a command or a file tool on one goes on unasked and its card says nothing of steering, in every path shape (from ~, whole, quoted with a space, Windows); its memory beside them, a command that also names its settings, a climb out of a record by "..", a whole project folder or a pattern over one, and the conversation's own .claude still ask (#3947); fails_when=the AI reading the long result it was told to read stops to ask the User, under a card that says the file changes how Claude Code behaves from now on
+  it("lets Claude Code read its own saved results and session logs unasked, and still asks for its memory and settings beside them", async () => {
+    const session = "0b6c2f4e-3d1a-4c5b-9e8f-7a6b5c4d3e2f";
+    const project = join(homedir(), ".claude", "projects", "-Users-ada-Own-AI-conversations-1f2e");
+    const saved = join(project, session, "tool-results", "call_00_y8pcviAzBOD9oy2svuGK3730.txt");
+    const fromHome = `~/.claude/projects/-Users-ada-Own-AI-conversations-1f2e/${session}`;
+    const onWindows = String.raw`C:\Users\Ada\.claude\projects\C--Users-Ada-Notes`;
+    const work = await mkdtemp(join(tmpdir(), "im-steer-"));
+    const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
+    const write = (file_path: string) => ({
+      tool_name: "Write",
+      tool_input: { file_path, content: "x" },
+      cwd: work,
+    });
+    const cases: [string, Record<string, unknown>, string][] = [
+      ["a saved result from ~", bash(`cat ${fromHome}/tool-results/b2vjdd36z.txt`), "goes on"],
+      ["a saved result by its whole path", bash(`head -c 4000 ${saved}`), "goes on"],
+      [
+        "a saved result quoted, in a home with a space",
+        bash(
+          `sed -n 1,80p "/Users/Ada Lovelace/.claude/projects/-Users-Ada-Lovelace-Notes/${session}/tool-results/b56ecnq1z.txt"`,
+        ),
+        "goes on",
+      ],
+      [
+        "a saved result on Windows",
+        {
+          tool_name: "PowerShell",
+          tool_input: {
+            command: `Get-Content "${onWindows}\\${session}\\tool-results\\btbd616ge.txt"`,
+          },
+        },
+        "goes on",
+      ],
+      ["a session's log", bash(`wc -l ${fromHome}.jsonl`), "goes on"],
+      ["a helper's log", bash(`tail -n 5 ${fromHome}/subagents/agent-a5661.jsonl`), "goes on"],
+      ["a saved result by a file tool", write(saved), "goes on"],
+      [
+        "a folder of the conversation's named projects",
+        bash("cat projects/claude/notes.md"),
+        "goes on",
+      ],
+      [
+        "its memory beside them",
+        bash("echo note >> ~/.claude/projects/-Users-ada-Notes/memory/MEMORY.md"),
+        "ask",
+      ],
+      ["its memory by a file tool", write(join(project, "memory", "MEMORY.md")), "ask"],
+      [
+        "its memory spelt as Windows opens it",
+        {
+          tool_name: "PowerShell",
+          tool_input: { command: `Add-Content ${onWindows}\\memory.\\MEMORY.md "x"` },
+        },
+        "ask",
+      ],
+      [
+        "a saved result and its settings in one command",
+        bash(`cat ${fromHome}/tool-results/b2vjdd36z.txt > ~/.claude/settings.json`),
+        "ask",
+      ],
+      ["a climb out of a record", bash(`cp hooks.json ${fromHome}/../../settings.json`), "ask"],
+      [
+        "into a record, then a climb",
+        bash(`cd ${fromHome} && cp hooks.json ../../../settings.json`),
+        "ask",
+      ],
+      [
+        "a climb out of a record by a file tool",
+        write([project, session, "..", "..", "..", "settings.json"].join(sep)),
+        "ask",
+      ],
+      [
+        "a whole project folder, its memory in it",
+        bash("rm -rf ~/.claude/projects/-Users-ada-Notes"),
+        "ask",
+      ],
+      [
+        "a pattern over a project folder",
+        bash("rm -rf ~/.claude/projects/-Users-ada-Notes/*"),
+        "ask",
+      ],
+      [
+        "the conversation's own .claude",
+        write(join(work, ".claude", "settings.local.json")),
+        "ask",
+      ],
+    ];
+    const { answers } = await useHookAnswers(cases.map(([, call]) => call)).finally(() =>
+      rm(work, { recursive: true, force: true }),
+    );
+    expect(cases.map(([name], index) => [name, answers[index]])).toEqual(
+      cases.map(([name, , said]) => [name, said]),
+    );
+
+    const commands = [
+      `cat ${fromHome}/tool-results/b2vjdd36z.txt`,
+      `echo x >> ${project}/memory/a.md`,
+    ];
+    useClaude({
+      run: asking(commands.map((command) => ({ tool_name: "Bash", input: { command } }))),
+    });
+    const asked: OwnAiAsk[] = [];
+    await converse(async (question) => {
+      asked.push(question);
+      return "deny";
+    });
+    expect(asked.map(({ action }) => action.steers ?? null)).toEqual([null, "claude-code"]);
   });
 
   // protects=a steering file is known by its name in any case (macOS's and Windows's disks open claude.md as CLAUDE.md), with a look-alike letter a disk folds (the long s, U+017F, is s) or a character an older Mac disk leaves out of names, as Windows opens it (dots or spaces at a part's end, a stream after a colon), where a symbolic link by another name really leads, a link to a folder not there yet too, as a hard link, in a command whatever quotes or backslashes are in its name, and the User's own servers in .claude.json; the path walked as given and folded; where a steering name of the folder or a folder above it, or ~/.claude, really is, a link to a file not written yet too; it asks where the walk can't tell (a loop, past its limit, through /proc or /dev/fd, on another computer) and every tool it asks for is one the hook's matcher names; a file or command that only looks alike, and one on a drive with nothing on it, goes on; fails_when=under "Allow all edits" Claude Code writes claude.md, .Claude/settings.local.json, CLAUDE.md. or CLAUDE.md::$DATA, CLAUDE<U+200B>.md, a link to CLAUDE.md or ~/.claude.json, or runs mv draft.md claude.md, unasked
@@ -3590,6 +3717,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
         end,
         steps: steps.filter((step) => step.kind === "taken" || step.kind === "answered"),
         background: steps.filter((step) => step.kind === "background"),
+        said: steps.flatMap((step) => (step.kind === "said" ? [step.text.trim()] : [])),
       };
     } finally {
       await rm(conversations, { recursive: true, force: true });
@@ -3597,13 +3725,14 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
   };
   const SESSION = "6e4a2c8b-0d1f-4e3a-9b5c-7d9f1a3c5e7b";
 
-  // protects=a turn whose AI put a helper agent and a command in the background (Claude Code 2.1.332's task_started with is_backgrounded, background_tasks_changed, then task_notification and a turn of its own for each, recorded) reads on past each result until the last task's result is answered, quiet for seconds meanwhile without counting as a stall, and its reply is the words of every result; fails_when=it ends at the first result and the helpers are killed before they report, as the summary never reaching the Note was, or the silence while a command runs in the background is stopped as a stall
+  // protects=a turn whose AI put a helper agent and a command in the background (Claude Code 2.1.332's task_started with is_backgrounded, background_tasks_changed, then task_notification and a turn of its own for each, recorded) reads on past each result until the last task's result is answered, quiet for seconds meanwhile without counting as a stall; its reply is the last result's words, and the words of the results before, said while the work went on, are steps (#3947); fails_when=it ends at the first result and the helpers are killed before they report, as the summary never reaching the Note was, the silence while a command runs in the background is stopped as a stall, or the reply and the line after the run start with "Both are running in the background now"
   it("reads on until every task it started in the background has finished and been answered", async () => {
     useClaude({ run: replaying(await recorded("helper-and-command"), 2_000) });
     const run = await converse({ stallMs: 1_500, settleMs: 300 });
     const results = await resultsOf("helper-and-command");
     expect(results).toHaveLength(4);
-    expect(run.end).toEqual({ kind: "finished", reply: results.join("\n\n") });
+    expect(run.end).toEqual({ kind: "finished", reply: results[3] });
+    expect(run.said).toEqual(expect.arrayContaining(results.slice(0, 3)));
     expect(run.steps).toEqual([]);
   }, 30_000);
 
@@ -3614,7 +3743,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     const results = await resultsOf("finished-together");
     expect(results).toHaveLength(3);
     expect(results[1]).toBe("");
-    expect(run.end).toEqual({ kind: "finished", reply: `${results[0]}\n\n${results[2]}` });
+    expect(run.end).toEqual({ kind: "finished", reply: results[2] });
   }, 20_000);
 
   // protects=a task that ends while a turn still goes is taken into that turn as a replayed message naming the task's run, and that turn's result answers it: the run ends there, at once, and the replay is never read as the echo of a request sent meanwhile; fails_when=the run waits for a turn that never comes, or a notification is counted as the User's message taken
@@ -3626,7 +3755,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     expect(run.steps).toEqual([]);
   });
 
-  // protects=a message the User sends while the AI's command runs in the background is taken and answered, and the run reads on to the answer of the command it started, both words that reply; fails_when=the second request's answer is lost, or the run ends with the command still running
+  // protects=a message the User sends while the AI's command runs in the background is taken and answered, and the run reads on to the answer of the command it started, which is the reply, its answer to the message a step before it (#3947); fails_when=the second request's answer is lost, or the run ends with the command still running
   it("answers a message sent meanwhile and still reads on to the background command's result", async () => {
     useClaude({ run: replaying(await recorded("asked-meanwhile")) });
     const run = await converse({ later: true });
@@ -3635,7 +3764,8 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       { kind: "answered", end: { kind: "finished", reply: first } },
       { kind: "taken", id: "b1" },
     ]);
-    expect(run.end).toEqual({ kind: "finished", reply: `${second}\n\n${third}` });
+    expect(run.end).toEqual({ kind: "finished", reply: third });
+    expect(run.said).toContain(second);
   });
 
   // protects=a message the User sends after the first request's result came, while its command still runs in the background, closes that request with its own words before it is taken, and its own reply holds none of them; fails_when=the first request's words land in the second's reply and the first closes with no reply
@@ -3647,7 +3777,8 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       { kind: "answered", end: { kind: "finished", reply: first } },
       { kind: "taken", id: "b1" },
     ]);
-    expect(run.end).toEqual({ kind: "finished", reply: `${second}\n\n${third}` });
+    expect(run.end).toEqual({ kind: "finished", reply: third });
+    expect(run.said).toContain(second);
   });
 
   /**
@@ -3724,7 +3855,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     expect(run.end).toEqual({ kind: "finished", reply: first });
   });
 
-  // protects=a result read on past that is an error isn't part of the reply: the words of the results around it are; fails_when=the reply reads "API Error: …" among the AI's own words
+  // protects=a result read on past that is an error is never the reply: the last result of the AI's own words is; fails_when=the reply reads "API Error: …" as the AI's own words
   it("keeps an error's words out of the reply it reads on to", async () => {
     useClaude({
       run: replaying(
@@ -3736,21 +3867,20 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       ),
     });
     const run = await converse();
-    const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: `${first}\n\nIt printed late-bg.` });
+    expect(run.end).toEqual({ kind: "finished", reply: "It printed late-bg." });
   });
 
-  // protects=of results joined past the reply's length, the last is kept whole and the earlier give way; fails_when=the last words, the answer the User waited for, are the ones cut
-  it("keeps the last result's words whole when the joined reply is too long", async () => {
+  // protects=the reply is the last result's words alone, cut at the reply's length, whatever the words before it were; fails_when=the earlier words take the reply's room, or the answer the User waited for is the one cut away
+  it("keeps the last result's words as the reply, cut at the reply's length", async () => {
     const lines = await background([
       ...COMMAND_ENDED,
-      resultOf("b".repeat(2_000), { origin: ANSWERED_COMMAND }),
+      resultOf("b".repeat(5_000), { origin: ANSWERED_COMMAND }),
     ]);
     const first = lines[7];
     lines[7] = { ...first, message: { ...first.message, result: "a".repeat(3_000) } };
     useClaude({ run: replaying(lines) });
     const run = await converse();
-    expect(run.end).toEqual({ kind: "finished", reply: "b".repeat(2_000) });
+    expect(run.end).toEqual({ kind: "finished", reply: "b".repeat(4_000) });
   });
 
   // protects=a turn of Claude Code's own that begins without an init line, after a result read on past with nothing running, isn't cut at the settle: its activity holds the wait off until its own result; fails_when=the request ends a moment in, at the earlier result, and the later turn's answer is lost
@@ -3772,8 +3902,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       ),
     });
     const run = await converse({ settleMs: 300 });
-    const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: `${first}\n\nIt printed late-bg.` });
+    expect(run.end).toEqual({ kind: "finished", reply: "It printed late-bg." });
   });
 
   // protects=a helper's own lines after the result the turn read on past don't keep it from ending: once the task ended and Claude Code takes it up in no turn of its own, the run ends with the words read so far a moment later; fails_when=the request stays working until the stall or the run's time bound
@@ -3823,7 +3952,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       const run = await converse();
       const results = await resultsOf(fixture);
       expect(results).toHaveLength(count);
-      expect(run.end).toEqual({ kind: "finished", reply: results.join("\n\n") });
+      expect(run.end).toEqual({ kind: "finished", reply: results.at(-1) });
     },
   );
 
@@ -3856,10 +3985,11 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       end: { kind: "finished", reply: "Started it in the background." },
       steps: [],
       background: [{ kind: "background", reply: "Started it in the background." }],
+      said: [],
     });
   });
 
-  // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included, and keeps the words it had answered with, as the time bound does (#3903); fails_when=background work goes on after Stop, or the answer already read is lost
+  // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included, and keeps the last words it had answered with, as the time bound does (#3903, #3947); fails_when=background work goes on after Stop, or the answer already read is lost
   it.skipIf(process.platform === "win32")(
     "ends everything when stopped while work goes on in the background",
     async () => {
@@ -3870,10 +4000,10 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       const going = converse({ signal: stop.signal });
       // The tree is looked up as the run goes; Stop comes once the child is there.
       setTimeout(() => stop.abort(), 2_500);
-      const [first = ""] = await resultsOf("helper-and-command");
+      const results = await resultsOf("helper-and-command");
       const { end } = await going;
       expect(end).toMatchObject({ kind: "finished", backgroundStopped: true });
-      expect(end.kind === "finished" && end.reply.startsWith(first)).toBe(true);
+      expect(results.slice(0, -1)).toContain(end.kind === "finished" ? end.reply : null);
       const pid = Number(await readFile(marker, "utf8"));
       const alive = () => {
         try {
