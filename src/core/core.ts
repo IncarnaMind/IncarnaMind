@@ -7765,6 +7765,7 @@ export function createCore(adapters: CoreAdapters): Core {
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     stillReading: (mindId) => checks.stillReading(mindId),
+    toJudge: (mindId) => checks.toJudgeOutside(mindId),
     onReachChange: onHostedReachChange,
     onActivity: (listener) => events.on("agents.activity", listener),
     ended: (end) => events.emit("agents.ownCheck", end),

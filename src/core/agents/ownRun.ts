@@ -90,6 +90,8 @@ export interface OwnAiChecksOptions {
   heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
   /** None of the Note's Documents is read yet, and some are being read. */
   stillReading(mindId: string): boolean;
+  /** About how many of the Note's sentences hold no result yet. */
+  toJudge?(mindId: string): number;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   onActivity(listener: (activity: AgentActivity) => void): () => void;
@@ -217,8 +219,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   /**
    * Starts the run, settled once the request is about to reach the agent's model, or once the run
    * ended before: "link" when the agent can't be held to IncarnaMind's Tools as it is. A Note's
-   * check starts more runs beside it once its first draw says how many sentences there are; it ends
-   * as the last of them ends.
+   * check starts more runs beside it as it starts, by how many sentences are to judge, and more as
+   * its draws count them; it ends as the last of them ends.
    */
   function launch(
     runner: OwnAiRunner,
@@ -275,8 +277,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           done: Math.min(share.reported.size, total),
           total,
         });
-        const wanted = Math.min(MOST_RUNS, Math.ceil(total / SENTENCES_A_RUN));
-        while (begun && !stopped() && share.left > 0 && runs < wanted) runOne();
+        if (share.left > 0) runsFor(total);
       }
     });
     const offReach = options.onReachChange(() => {
@@ -301,6 +302,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         share.left += 1;
       }
       return share.left > 0;
+    };
+
+    /** Starts runs beside those running, one for each few of `total` sentences, up to a bound. */
+    const runsFor = (total: number) => {
+      const wanted = Math.min(MOST_RUNS, Math.ceil(total / SENTENCES_A_RUN));
+      while (begun && !stopped() && runs < wanted) runOne();
     };
 
     /** Every sentence the check drew has a result, and none is left to draw. */
@@ -370,6 +377,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             if (!first) return;
             begun = true;
             told({ kind: "started", pairing });
+            // A run takes seconds to start: started once the first draw counted the sentences, the
+            // runs beside it kept a long Note's first marks waiting (#3946).
+            if (share && options.toJudge) runsFor(options.toJudge(target.scopeMindId));
           },
         })
         .catch((error: unknown): OwnAiEnd => {

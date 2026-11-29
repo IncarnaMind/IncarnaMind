@@ -220,6 +220,21 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
     expect(Math.max(...log.bytes)).toBeLessThan(40_000);
   });
 
+  // protects=a long Note's check starts every run it needs as it starts, so its first marks wait on no run's first draw; fails_when=the runs beside the first start only once it has drawn
+  it("starts the runs a long Note needs as it starts", async () => {
+    const startedBeside: number[] = [];
+    const run = runner(async (agent, request) => {
+      startedBeside.push(run.runs.length);
+      return judging({ drawn: [], bytes: [] })(agent, request);
+    });
+    const { core, mindId, ended, marks } = await written(run.adapter, STATIONS);
+
+    await core.checkWithOwnAi(mindId);
+    expect((await ended())[0]?.outcome).toBe("landed");
+    expect(startedBeside).toEqual(run.runs.map(() => Math.ceil(STATIONS.length / 15)));
+    expect(await marks()).toEqual(STATIONS.map((line) => [line, "supported"]));
+  });
+
   // protects=each sentence comes with the Passage a search for it finds, its [cite:…] after each of the Passage's sentences, so the agent cites without searching; fails_when=a drawn sentence comes without its Passage, or the Passage's Citations can't be reported as given
   it("gives each sentence the Passage that holds it, whose Citations a report takes as they are", async () => {
     const lines = STATIONS.slice(0, 5);

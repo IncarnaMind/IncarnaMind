@@ -1746,6 +1746,7 @@ export function createChecks(options: ChecksOptions) {
       ),
     giveBackOutside: (mindId: string, task: string, share: CheckShare) =>
       judgedOutside.giveBack(task, share, mindId),
+    toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 
     /** A Document's status changed: a new version has its Folder's Minds checked for contradictions. */
