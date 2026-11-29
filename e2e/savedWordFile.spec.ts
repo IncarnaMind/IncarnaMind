@@ -208,3 +208,125 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 }
+
+/** Single press at `aim` (no retry), then clicks `item` in the opened conversation menu (#3795). */
+async function pressMoveAt(
+  window: Page,
+  aim: { x: number; y: number },
+  item: "conversation-move-left" | "conversation-move-down",
+) {
+  await window.mouse.click(aim.x, aim.y);
+  const target = window.getByTestId(item);
+  await expect(target).toBeVisible();
+  await pointAndClick(window, target);
+}
+
+async function boxCenter(window: Page, selector: string) {
+  const box = await window.locator(selector).first().boundingBox();
+  if (!box) throw new Error(`Missing ${selector}`);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2, top: Math.round(box.y) };
+}
+
+test("moving an upward conversation to the left keeps its header still and takes one press across the Word file hand-over", async () => {
+  const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
+  await stepTo(0);
+  const { app, window, words, group } = await noteInFront("en", "word-wait-gated");
+  try {
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    const panel = group.getByTestId("note-ask-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.locator(".note-column-bubble")).toBeVisible();
+
+    await stepTo(1);
+    await expect(panel).toContainText("Saving your note as a Word file.");
+    const beforeHandOver = await boxCenter(
+      window,
+      '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
+    );
+
+    // During hand-over ("Checking: …" tab opens behind).
+    await stepTo(2);
+    await expect(window.locator('[role="tab"]')).toHaveCount(2, { timeout: 15_000 });
+    const duringHandOver = await boxCenter(
+      window,
+      '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
+    );
+    expect(Math.abs(duringHandOver.top - beforeHandOver.top)).toBeLessThanOrEqual(1);
+
+    // As its Saved file card appears: header does not shift, and a single press aimed before the
+    // hand-over opens the menu and moves the conversation to the left column while the run goes on.
+    await stepTo(3);
+    await expect(panel.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`, {
+      timeout: 15_000,
+    });
+    const afterCard = await boxCenter(
+      window,
+      '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
+    );
+    expect(Math.abs(afterCard.top - beforeHandOver.top)).toBeLessThanOrEqual(1);
+
+    await pressMoveAt(window, beforeHandOver, "conversation-move-left");
+    const column = window.getByTestId("note-column");
+    await expect(column).toBeVisible();
+    await expect(column.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a conversation at the left stays still across the Word file hand-over and moves back under the note cleanly", async () => {
+  const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
+  await stepTo(0);
+  const { app, window, words, group } = await noteInFront("en", "word-wait-gated");
+  try {
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    await fromConversationMenu(window, group, "conversation-move-left");
+    const column = window.getByTestId("note-column");
+    await expect(column).toBeVisible();
+
+    await stepTo(1);
+    await expect(column).toContainText("Saving your note as a Word file.");
+    const beforeHandOver = await boxCenter(
+      window,
+      '[data-testid="note-column"] [data-testid="conversation-name"]',
+    );
+
+    await stepTo(2);
+    await expect(window.locator('[role="tab"]')).toHaveCount(2, { timeout: 15_000 });
+    const duringHandOver = await boxCenter(
+      window,
+      '[data-testid="note-column"] [data-testid="conversation-name"]',
+    );
+    expect(Math.abs(duringHandOver.top - beforeHandOver.top)).toBeLessThanOrEqual(1);
+
+    await stepTo(3);
+    await expect(column.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`, {
+      timeout: 15_000,
+    });
+    const afterCard = await boxCenter(
+      window,
+      '[data-testid="note-column"] [data-testid="conversation-name"]',
+    );
+    expect(Math.abs(afterCard.top - beforeHandOver.top)).toBeLessThanOrEqual(1);
+
+    await pressMoveAt(window, beforeHandOver, "conversation-move-down");
+    const panel = group.getByTestId("note-ask-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`);
+
+    // Finishing the run while open upward also keeps the header still under the pointer.
+    const beforeEnd = await boxCenter(
+      window,
+      '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
+    );
+    await stepTo(4);
+    await expect(panel).toContainText(words.reply, { timeout: 15_000 });
+    const afterEnd = await boxCenter(
+      window,
+      '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
+    );
+    expect(Math.abs(afterEnd.top - beforeEnd.top)).toBeLessThanOrEqual(1);
+  } finally {
+    await app.close();
+  }
+});

@@ -4074,6 +4074,11 @@
       mask-image: linear-gradient(to bottom, transparent, #000 20px);
     }
   }
+  /* Hold full 40vh height while a request runs upward so the top row never shifts under a press (#3795). */
+  .note-ask-panel[data-steady] > .note-ask-panel-body {
+    flex: none;
+    height: 40vh;
+  }
   /*
    * The newest request sent here starts under the top row, with room under it for its steps and
    * reply, once the turns overflow: the turns above scroll away (NoteConversationBody).

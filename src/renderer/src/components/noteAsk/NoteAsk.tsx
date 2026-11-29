@@ -53,7 +53,7 @@ import { ConversationMenu } from "./ConversationMenu";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
-import { drawnNoteAskBox } from "./noteAskBox";
+import { drawnNoteAskBox, nextUpwardSteady, type UpwardSteady } from "./noteAskBox";
 import { ASKS_NOTHING, QuestionCard } from "./OwnAsk";
 
 /**
@@ -144,6 +144,22 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   // Upward, it opens once its turns are read, whole in one step: an empty box growing a moment
   // later would cover what the User had scrolled into view, and a change's bar docked above it.
   const shownOpen = open && (!upward || turns !== null);
+  const [upwardSteady, setUpwardSteady] = useState<UpwardSteady>({
+    steady: false,
+    conversationId,
+  });
+  const nextSteady = nextUpwardSteady(upwardSteady, {
+    upwardOpen: upward && shownOpen,
+    going,
+    conversationId,
+  });
+  if (
+    nextSteady.steady !== upwardSteady.steady ||
+    nextSteady.conversationId !== upwardSteady.conversationId
+  ) {
+    setUpwardSteady(nextSteady);
+  }
+  const steady = nextSteady.steady;
   const [question] = ask?.state === "working" ? ask.questions : [];
   // Folded, a question shows its card in the box, which grows over the Note as the conversation
   // does upward, and goes back once it is answered (#3653).
@@ -426,7 +442,11 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
             </p>
           </div>
         ) : upward && shownOpen && turns ? (
-          <div data-testid="note-ask-panel" className="note-ask-panel">
+          <div
+            data-testid="note-ask-panel"
+            data-steady={steady || undefined}
+            className="note-ask-panel"
+          >
             <PanelHead
               mindId={mindId}
               pairingId={pairingId}
