@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, type TestInfo, test } from "@playwright/test";
 import { appLink } from "../src/shared/appLinks";
 import { buildPdf } from "../tests/helpers/pdf";
+import { processRunning } from "../tests/helpers/processRunning";
 import { paragraph, run, tracked, wordFile } from "../tests/helpers/word";
 import {
   acceptPlainTextKeys,
@@ -600,6 +601,117 @@ test("A Note's own-AI conversation shows the same turns in two windows (#3937)",
     expect(await win2View.getByTestId("note-column-reply").first().textContent()).toBe(
       await win1View.getByTestId("note-column-reply").first().textContent(),
     );
+  } finally {
+    await app.close();
+  }
+});
+
+test("A Note's OpenCode conversation shares live state across two windows and stops from either (#3937)", async () => {
+  test.skip(process.platform === "win32", "The stand-in for OpenCode uses a POSIX shell script.");
+  test.setTimeout(180_000);
+  await writeFile(
+    join(bin, "opencode"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeOpenCode.mjs")}" "$@"\n`,
+  );
+  await chmod(join(bin, "opencode"), 0o755);
+  const { app, window: win1 } = await launchApp(dataDir, {
+    home,
+    ownOpenCode: join(bin, "opencode"),
+    extraEnv: {
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+    },
+  });
+  await acceptPlainTextKeys(win1);
+  try {
+    await dismissChatSetup(win1);
+    const docPath = join(sources, "Harbour.md");
+    await writeFile(docPath, "# Harbour\n\nThe 07:40 crossing runs late most weeks.\n");
+    const noteId = await (await coreOf(win1)).evaluate(async (api, file) => {
+      const folder = await api.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+      await api.addDocuments([file], { groupId: folder.id });
+      await api.setAgentsEnabled(true);
+      await api.connectAgent({
+        name: "OpenCode",
+        client: "opencode",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      return (await api.createMind({ title: "OpenCode harbour memo", folderId: folder.id })).id;
+    }, docPath);
+    await expectReadyDocuments(win1, 1);
+    await openKestrelNote(win1, noteId);
+
+    const win2 = await waitForAppWindow(app, () => runCommand(win1, "window.new", "New Window"));
+    await openKestrelNote(win2, noteId);
+
+    // 1. First request in Window 1: consent approved in Window 1 dismisses in Window 2 too, and both show the same reply.
+    await writeFile(join(bin, "mode"), "conv-planted");
+    await pointAndClick(
+      win1,
+      win1.locator('[data-testid="tab-group"][data-focused]').getByTestId("note-ask-input"),
+    );
+    await win1.keyboard.type("Summarize the harbour crossings.");
+    await win1.keyboard.press("Enter");
+    const consent = win1.getByTestId("consent-dialog");
+    await expect(consent).toBeVisible({ timeout: 20_000 });
+    await pointAndClick(win1, consent.getByTestId("consent-allow"));
+    await expect(consent).toBeHidden({ timeout: 15_000 });
+    await expect(win2.getByTestId("consent-dialog")).toBeHidden({ timeout: 15_000 });
+
+    const win1Toggle = win1
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-conversation-toggle");
+    await expect(win1Toggle).toBeVisible({ timeout: 30_000 });
+    const win1View = win1.getByTestId("note-ask-panel").or(win1.getByTestId("note-column")).first();
+    if (!(await win1View.isVisible())) await pointAndClick(win1, win1Toggle);
+    await expect(win1View.getByTestId("note-column-reply")).toHaveCount(1, { timeout: 30_000 });
+
+    const win2Toggle = win2
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-conversation-toggle");
+    await expect(win2Toggle).toBeVisible({ timeout: 20_000 });
+    const win2View = win2.getByTestId("note-ask-panel").or(win2.getByTestId("note-column")).first();
+    if (!(await win2View.isVisible())) await pointAndClick(win2, win2Toggle);
+    await expect(win2View.getByTestId("note-column-reply")).toHaveCount(1, { timeout: 20_000 });
+    expect(await win2View.getByTestId("note-column-reply").first().textContent()).toBe(
+      await win1View.getByTestId("note-column-reply").first().textContent(),
+    );
+
+    // 2. Live running OpenCode request started in Window 1 shows Stop in both windows; stopping from Window 2 ends it cleanly.
+    await writeFile(join(bin, "mode"), "conv-wait-running");
+    await pointAndClick(
+      win1,
+      win1.locator('[data-testid="tab-group"][data-focused]').getByTestId("note-ask-input"),
+    );
+    await win1.keyboard.type("Hold while we test Stop.");
+    await win1.keyboard.press("Enter");
+    const win1Stop = win1
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-stop");
+    const win2Stop = win2
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-stop");
+    await expect(win1Stop).toBeVisible({ timeout: 20_000 });
+    await expect(win2Stop).toBeVisible({ timeout: 20_000 });
+
+    let pids: number[] = [];
+    await expect
+      .poll(
+        async () => {
+          try {
+            pids = JSON.parse(await readFile(join(bin, "pids.json"), "utf8")) as number[];
+            return pids.length;
+          } catch {
+            return 0;
+          }
+        },
+        { timeout: 20_000 },
+      )
+      .toBeGreaterThan(0);
+    await pointAndClick(win2, win2Stop);
+    await expect(win2Stop).toBeHidden({ timeout: 20_000 });
+    await expect(win1Stop).toBeHidden({ timeout: 20_000 });
+    await expect.poll(() => pids.filter(processRunning), { timeout: 10_000 }).toEqual([]);
   } finally {
     await app.close();
   }

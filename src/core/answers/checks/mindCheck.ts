@@ -49,7 +49,9 @@ import type {
   FindMindClaimsResult,
   MindCheckEarly,
   MindCheckPlan,
+  NoteCheckRunningEvent,
   RunningCheckAction,
+  RunningNoteCheck,
   RunStop,
   TextStretch,
 } from "../../api";
@@ -162,6 +164,8 @@ export interface MindCheckOptions extends RunChecksOptions {
     action?: RunningCheckAction,
   ): { signal: AbortSignal; done(): void };
   isRunning(requestId: string): boolean;
+  /** Emitted when a Note Check starts, changes phase, or finishes so every open window follows it (#3937). */
+  onRunning?(event: NoteCheckRunningEvent): void;
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
   /** What a check reads of the Library as it runs, as text that differs whenever that does. */
@@ -252,6 +256,8 @@ export function createMindCheck(options: MindCheckOptions) {
     running: boolean;
     /** The window went while the run was on: no watch will follow, so the claims end frees the Note. */
     windowGone: boolean;
+    /** Current visible action while held, emitted continuously across phases (#3937). */
+    action: RunningCheckAction;
     /** Ends its wait for the Documents to be read (`waitForCheckDocuments`), while it waits. */
     waiting?: AbortController;
   }
@@ -268,6 +274,7 @@ export function createMindCheck(options: MindCheckOptions) {
       if (held.requestId === requestId) {
         held.waiting?.abort();
         checking.delete(mindId);
+        options.onRunning?.({ mindId, requestId, action: held.action, running: false });
       }
   };
 
@@ -1053,14 +1060,22 @@ export function createMindCheck(options: MindCheckOptions) {
       const held = checking.get(parsed.mindId);
       if (held && held.requestId !== parsed.requestId) return { kind: "running" };
       const planning = held === undefined;
-      if (planning)
+      if (planning) {
         checking.set(parsed.mindId, {
           requestId: parsed.requestId,
           clientId: null,
           running: false,
           windowGone: false,
+          action: "whole-mind",
         });
-      const tracked = options.track(parsed.requestId, parsed.mindId, "whole-mind");
+        options.onRunning?.({
+          mindId: parsed.mindId,
+          requestId: parsed.requestId,
+          action: "whole-mind",
+          running: true,
+        });
+      }
+      const tracked = options.track(parsed.requestId, parsed.mindId);
       try {
         return await findClaims(parsed, tracked.signal);
       } finally {
@@ -1097,7 +1112,11 @@ export function createMindCheck(options: MindCheckOptions) {
           typeof input.clientId === "string" && input.clientId !== "" ? input.clientId : null,
         running: false,
         windowGone: false,
+        action: held?.action ?? "whole-mind",
       });
+      if (!held) {
+        options.onRunning?.({ mindId, requestId, action: "whole-mind", running: true });
+      }
       return true;
     },
 
@@ -1117,7 +1136,9 @@ export function createMindCheck(options: MindCheckOptions) {
       }
       const waiting = new AbortController();
       held.waiting = waiting;
-      const tracked = options.track(requestId, mindId, "reading");
+      held.action = "reading";
+      options.onRunning?.({ mindId, requestId, action: "reading", running: true });
+      const tracked = options.track(requestId, mindId);
       const stop = AbortSignal.any([tracked.signal, waiting.signal]);
       try {
         return await options.documentsRead(stop, mindId, input.allDocuments === true);
@@ -1125,7 +1146,12 @@ export function createMindCheck(options: MindCheckOptions) {
         tracked.done();
         if (held.waiting === waiting) held.waiting = undefined;
         // Stopped while it waits, as a run unwinds: the Note is free for the next Check.
-        if (tracked.signal.aborted) release(requestId);
+        if (tracked.signal.aborted) {
+          release(requestId);
+        } else if (checking.get(mindId) === held) {
+          held.action = "whole-mind";
+          options.onRunning?.({ mindId, requestId, action: "whole-mind", running: true });
+        }
       }
     },
 
@@ -1141,12 +1167,27 @@ export function createMindCheck(options: MindCheckOptions) {
           else {
             held.waiting?.abort();
             checking.delete(mindId);
+            options.onRunning?.({
+              mindId,
+              requestId: held.requestId,
+              action: held.action,
+              running: false,
+            });
           }
         }
     },
 
     /** Frees the Note a request kept, whether or not it ran (#2240). */
     release,
+
+    /** Held Note Checks right now, for windows opening mid-check or during another window's price question (#3937). */
+    heldChecks(): RunningNoteCheck[] {
+      return [...checking].map(([mindId, held]) => ({
+        mindId,
+        requestId: held.requestId,
+        action: held.action,
+      }));
+    },
 
     /** See `CoreApi.checkMind`. `reach`: see `check`. */
     async checkMind(
@@ -1168,8 +1209,17 @@ export function createMindCheck(options: MindCheckOptions) {
         clientId: held?.clientId ?? null,
         running: true,
         windowGone: held?.windowGone ?? false,
+        action: "whole-mind",
       });
-      const tracked = options.track(parsed.requestId, parsed.mindId, "whole-mind");
+      if (!held || held.action !== "whole-mind") {
+        options.onRunning?.({
+          mindId: parsed.mindId,
+          requestId: parsed.requestId,
+          action: "whole-mind",
+          running: true,
+        });
+      }
+      const tracked = options.track(parsed.requestId, parsed.mindId);
       try {
         return await check(parsed, tracked.signal, reach, outsideLists);
       } finally {
@@ -1177,7 +1227,7 @@ export function createMindCheck(options: MindCheckOptions) {
         const current = checking.get(parsed.mindId);
         if (current?.requestId === parsed.requestId) {
           // The claims end hands the window its hold back: the watch it runs next is covered too.
-          if (current.clientId === null || current.windowGone) checking.delete(parsed.mindId);
+          if (current.clientId === null || current.windowGone) release(parsed.requestId);
           else checking.set(parsed.mindId, { ...current, running: false });
         }
       }

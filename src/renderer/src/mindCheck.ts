@@ -29,6 +29,7 @@ import { mindCheckOf, observeMindCheck } from "../../shared/mindCheck";
 import { isClaim } from "../../shared/sentences";
 import { forgetAsked } from "./askedAgent";
 import { askToCheck } from "./askYourAi";
+import { claimCheckHold, onHeldCheckEnded, releaseCheckHold } from "./checkHoldSync";
 import {
   dismissCheckProblem,
   setCheckCardOpen,
@@ -158,12 +159,20 @@ async function settleAskedNote(mindId: string, answer: "declined" | "closed"): P
 }
 
 async function releaseHold(requestId: string): Promise<void> {
+  releaseCheckHold(requestId);
   try {
     await core.cancelCheck(requestId);
   } catch (error) {
     console.warn(`Couldn't free the Note a Check kept while it was planned (${requestId}).`, error);
   }
 }
+
+onHeldCheckEnded((mindId, requestId) => {
+  const asking = useMindCheck.getState().asking[mindId];
+  if (asking?.requestId !== requestId) return;
+  clearAsk(mindId);
+  settle(requestId, { kind: "cancelled" });
+});
 
 /** How a Check the window started ended: its result, a failure, or the question it asked. */
 type CheckEnd = CheckMindResult | { kind: "threw"; error: unknown };
@@ -371,11 +380,13 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
   // An earlier question about this Note, and the Note with it, gives way first.
   await freeAskedNote(mindId);
   const requestId = crypto.randomUUID();
+  claimCheckHold(requestId);
   let held = false;
   let keeps = false;
   let ranCheck = false;
   try {
     if (!(await core.holdMindCheck({ requestId, mindId, clientId }))) {
+      releaseCheckHold(requestId);
       setCheckProblem(mindId, { kind: "running" });
       showCheckCard(mindId);
       return { kind: "running" };
@@ -415,7 +426,8 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
     // The User's own AI says how its check goes once asked, and a run took the running state over.
     endReading(mindId, requestId);
     // A shown question keeps the Note for the run it asks for, and a run frees its own hold at its end.
-    if (held && !keeps && !ranCheck) await releaseHold(requestId);
+    if (!held) releaseCheckHold(requestId);
+    else if (!keeps && !ranCheck) await releaseHold(requestId);
   }
 }
 

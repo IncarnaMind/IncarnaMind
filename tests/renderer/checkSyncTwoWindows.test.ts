@@ -45,6 +45,11 @@ import {
   useAgentAsked,
 } from "../../src/renderer/src/askedAgent";
 import {
+  claimCheckHold,
+  onHeldCheckEnded,
+  releaseCheckHold,
+} from "../../src/renderer/src/checkHoldSync";
+import {
   heardCheckRunning,
   hydrateRunningChecks,
   resetCheckSync,
@@ -134,6 +139,66 @@ describe("running check sync across windows (#3937)", () => {
       running: false,
     });
     expect(useChecks.getState().running["mind-4"]).toBeUndefined();
+  });
+
+  // protects=stopping a remote Check during contradiction watch cancels both the held Note Check request and the contradiction watch request (#3937); fails_when=stopCheck cancels only the first requestId in remoteByMind
+  it("cancels every active remote request for a Mind when Stop is pressed during contradiction watch", () => {
+    heardCheckRunning({
+      mindId: "mind-watch",
+      requestId: "req-hold",
+      action: "whole-mind",
+      running: true,
+    });
+    heardCheckRunning({
+      mindId: "mind-watch",
+      requestId: "req-watch",
+      action: "contradiction-watch",
+      running: true,
+    });
+
+    stopCheck("mind-watch");
+    expect(cancelCheck).toHaveBeenCalledWith("req-hold");
+    expect(cancelCheck).toHaveBeenCalledWith("req-watch");
+    expect(cancelCheck).toHaveBeenCalledTimes(2);
+  });
+
+  // protects=Window A ignores its own hold broadcast while showing its price question, and clears that question if Window B stops the held Check (#3937); fails_when=Window A shows running over its own price question or never hears Window B stop it
+  it("ignores own hold broadcast during price question and notifies when another window stops it", () => {
+    const ended: Array<{ mindId: string; requestId: string }> = [];
+    const unsubscribe = onHeldCheckEnded((mindId, requestId) => ended.push({ mindId, requestId }));
+    try {
+      claimCheckHold("req-price-ask");
+      heardCheckRunning({
+        mindId: "mind-ask",
+        requestId: "req-price-ask",
+        action: "whole-mind",
+        running: true,
+      });
+      // Window A stays free to show its own price question instead of running.
+      expect(useChecks.getState().running["mind-ask"]).toBeUndefined();
+
+      // Window B stops the held Check -> Window A receives ended notification to close its price question.
+      heardCheckRunning({
+        mindId: "mind-ask",
+        requestId: "req-price-ask",
+        action: "whole-mind",
+        running: false,
+      });
+      expect(ended).toEqual([{ mindId: "mind-ask", requestId: "req-price-ask" }]);
+
+      // Normal local release does not trigger remote-ended notification.
+      claimCheckHold("req-local-release");
+      releaseCheckHold("req-local-release");
+      heardCheckRunning({
+        mindId: "mind-ask",
+        requestId: "req-local-release",
+        action: "whole-mind",
+        running: false,
+      });
+      expect(ended).toHaveLength(1);
+    } finally {
+      unsubscribe();
+    }
   });
 
   // protects=an own-AI background check started in Window 1 shows in Window 2 with Stop and Stop from either ends it cleanly (#3937); fails_when=Window 2 misses agents.ownCheckStarted or doesn't clear on agents.ownCheck stopped

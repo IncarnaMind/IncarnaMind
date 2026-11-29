@@ -193,4 +193,31 @@ describe("multi-window application menu and system dialogs (#3937)", () => {
     await dialogPromise;
     expect(systemDialogOpen(win1 as unknown as BrowserWindow)).toBe(false);
   });
+
+  // protects=Close Window (Shift+Cmd+W) never closes a background app window when a non-app window (e.g. the floating call panel) is focused (#3937); fails_when=window.close falls back to the last-used app window and drops its tabs
+  it("does not close a background app window when a floating panel is focused", () => {
+    const win1 = fakeWindow(201);
+    const win2 = fakeWindow(202);
+    const panelWin = fakeWindow(203);
+    installAppMenu("en", {
+      developer: false,
+      windows: () => [win1, win2] as unknown as BrowserWindow[],
+      newWindow: vi.fn(),
+      quit: vi.fn(),
+    });
+    const closeItem = submenuOf("File").find((item) => item.id === "window.close");
+    expect(closeItem?.enabled).toBe(true);
+
+    // Floating call panel focused: neither app window closes.
+    electronState.focused = panelWin;
+    closeItem?.click?.({} as never, undefined, {} as Electron.KeyboardEvent);
+    expect(win1.closed).toBe(false);
+    expect(win2.closed).toBe(false);
+
+    // Focusing an app window closes only that window.
+    electronState.focused = win2;
+    closeItem?.click?.({} as never, undefined, {} as Electron.KeyboardEvent);
+    expect(win1.closed).toBe(false);
+    expect(win2.closed).toBe(true);
+  });
 });

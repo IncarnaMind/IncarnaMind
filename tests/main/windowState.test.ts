@@ -11,6 +11,7 @@ import {
   cascadeWindowPlace,
   createWindowStore,
   keepWindowPlace,
+  openSavedWindows,
   parseWindowFile,
   savedWindows,
 } from "../../src/main/windowState";
@@ -416,5 +417,72 @@ describe("multi-window window.json v2 (#3937)", () => {
       { id: "main", x: 40, y: 40, width: 1200, height: 760, maximized: false },
       { id: "win-b", x: 200, y: 120, width: 1100, height: 720, maximized: false },
     ]);
+  });
+
+  // protects=Windows session-end (shutdown/sign-out, no before-quit) and update restarts that close windows before before-quit preserve every open window and layout (#3937); fails_when=closing the first window drops its layout or a second markQuitting overwrites window.json with fewer windows
+  it("preserves both open windows across Windows session-end and update quitAndInstall without before-quit", () => {
+    const store = createWindowStore(dataDir);
+    const winA = new Window();
+    winA.bounds = { x: 40, y: 40, width: 1200, height: 760 };
+    const winB = new Window();
+    winB.bounds = { x: 200, y: 120, width: 1100, height: 720 };
+    const closedEvents: Array<{ id: string; keptLayout: boolean }> = [];
+
+    store.track("main", winA.electronWindow(), { ...winA.bounds, maximized: false }, (info) =>
+      closedEvents.push({ id: "main", ...info }),
+    );
+    store.track("win-b", winB.electronWindow(), { ...winB.bounds, maximized: false }, (info) =>
+      closedEvents.push({ id: "win-b", ...info }),
+    );
+
+    // Windows session-end fires on a window with no Electron before-quit event.
+    winA.emit("session-end");
+    winA.emit("close");
+    winA.emit("closed");
+    // A late markQuitting (e.g. before-quit firing after quitAndInstall closed winA) must not overwrite [main, win-b] with [win-b].
+    store.markQuitting();
+    winB.emit("close");
+    winB.emit("closed");
+
+    expect(closedEvents).toEqual([
+      { id: "main", keptLayout: true },
+      { id: "win-b", keptLayout: true },
+    ]);
+    expect(savedWindows(dataDir, FALLBACK, MIN).map((each) => each.id)).toEqual(["main", "win-b"]);
+  });
+
+  // protects=reopening from 0 windows after open-at-login opens every saved window without overwriting window.json on the first (#3937); fails_when=only the first window reopens or tracking the first window drops the rest from window.json
+  it("reopens every saved window from 0 windows without dropping the rest", () => {
+    writeFileSync(
+      join(dataDir, "window.json"),
+      JSON.stringify({
+        version: 2,
+        windows: [
+          { id: "main", bounds: { x: 40, y: 40, width: 1200, height: 760 }, maximized: false },
+          { id: "win-2", bounds: { x: 200, y: 120, width: 1100, height: 720 }, maximized: false },
+        ],
+      }),
+    );
+    const store = createWindowStore(dataDir);
+    const opened: Array<{ id: string; save: boolean; focus: boolean }> = [];
+    const first = openSavedWindows(dataDir, FALLBACK, MIN, (place, options) => {
+      opened.push({ id: place.id, ...options });
+      const win = new Window();
+      win.bounds = {
+        x: place.x ?? 0,
+        y: place.y ?? 0,
+        width: place.width,
+        height: place.height,
+      };
+      store.track(place.id, win.electronWindow(), place, undefined, { save: options.save });
+      return place.id;
+    });
+
+    expect(first).toBe("main");
+    expect(opened).toEqual([
+      { id: "main", save: false, focus: true },
+      { id: "win-2", save: true, focus: false },
+    ]);
+    expect(savedWindows(dataDir, FALLBACK, MIN).map((each) => each.id)).toEqual(["main", "win-2"]);
   });
 });

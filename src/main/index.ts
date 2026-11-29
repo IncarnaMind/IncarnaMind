@@ -97,6 +97,7 @@ import { canReopenAfterUpdate, registerUpdateCheck, startAutoUpdates } from "./u
 import {
   cascadeWindowPlace,
   createWindowStore,
+  openSavedWindows,
   savedWindows,
   type WindowPlace,
 } from "./windowState";
@@ -394,11 +395,14 @@ const appWindows = () => {
 const listeningWindows = () =>
   BrowserWindow.getAllWindows().filter((window) => !isCaptureWindow(window));
 
-/** Reopens the last-closed window with its saved id, place and tabs (#3937). */
-function reopenLastWindow(): BrowserWindow {
-  const [last] = savedWindows(app.getPath("userData"), DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE);
-  const target = last ?? { id: "main", ...DEFAULT_WINDOW_SIZE, maximized: false };
-  return createWindow({ id: target.id, place: target, focus: true });
+/** Reopens every window kept in `window.json` (the last-closed window, or every window after open-at-login; #3937). */
+function reopenSavedWindows(): BrowserWindow {
+  return openSavedWindows(
+    app.getPath("userData"),
+    DEFAULT_WINDOW_SIZE,
+    MIN_WINDOW_SIZE,
+    (place, { save, focus }) => createWindow({ id: place.id, place, save, focus }),
+  );
 }
 
 /** Opens a fresh window on Home, cascaded from the front window so they never stack exactly (#3937). */
@@ -413,7 +417,7 @@ function showFront(): BrowserWindow | null {
   const [front] = appWindows();
   if (!front) {
     // Before the core is there, the start in progress makes the first window itself.
-    return core ? reopenLastWindow() : null;
+    return core ? reopenSavedWindows() : null;
   }
   if (front.isMinimized()) front.restore();
   front.show();
@@ -507,7 +511,7 @@ function exposeCore(core: Core): void {
       if (closingForUpdate) return;
       const [target] = appWindows();
       if (!target) {
-        const window = reopenLastWindow();
+        const window = reopenSavedWindows();
         window.webContents.once("did-finish-load", () => {
           if (!window.isDestroyed()) window.webContents.send(EVENT_CHANNEL, name, payload);
         });
@@ -641,7 +645,10 @@ function createWindow(options?: {
   watchSummaryClosing(window, async () => (await core?.getSettings())?.language ?? "en");
   reopenAfterCrash(window);
   appEnd.watchSessionEnd(window, {
-    store: () => core?.sessionEnding() ?? { count: 0, minds: [] },
+    store: () => {
+      windowStore.markQuitting();
+      return core?.sessionEnding() ?? { count: 0, minds: [] };
+    },
     record: (unsaved) => {
       if (instance.kind !== "owner") return;
       if (unsaved.count > 0) instance.owner.sessionEnded(unsaved);
@@ -926,6 +933,7 @@ app.whenReady().then(async () => {
       settleQuit,
       (error, language, reopens) => {
         closingForUpdate = true;
+        windowStore.markQuitting();
         logger.exception("app.updateInstallFailed", error);
         let recoveryId: string | undefined;
         try {
@@ -970,6 +978,7 @@ app.whenReady().then(async () => {
       },
       (reopens) => {
         closingForUpdate = true;
+        windowStore.markQuitting();
         appEnd.asking("update");
         if (instance.kind === "owner") instance.owner.installing(reopens);
       },
@@ -984,6 +993,7 @@ app.whenReady().then(async () => {
           reopens,
         );
         closingForUpdate = true;
+        windowStore.markQuitting();
         instance.owner.quitting();
         for (const window of BrowserWindow.getAllWindows()) window.hide();
       },
@@ -993,13 +1003,18 @@ app.whenReady().then(async () => {
   };
 
   app.on("activate", () => {
-    if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) reopenLastWindow();
+    if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
+      reopenSavedWindows();
+    }
   });
 
   // A Meeting saves what it has before the computer sleeps, and records again when it wakes.
   powerMonitor.on("suspend", () => core?.systemSleeping());
   powerMonitor.on("resume", () => core?.systemAwake());
-  powerMonitor.on("shutdown", () => appEnd.asking("os"));
+  powerMonitor.on("shutdown", () => {
+    windowStore.markQuitting();
+    appEnd.asking("os");
+  });
   appEnd.watchSignals();
   served.resolve();
   startupComplete = true;

@@ -170,6 +170,27 @@ export function savedWindows(
   return entries.map((entry) => ({ id: entry.id, ...placeFromSaved(entry, fallback, minimum) }));
 }
 
+/**
+ * Opens every window kept in `window.json`, flushing the file only once the last is tracked so
+ * opening the first never overwrites the rest (#3937). Returns the first window (focused).
+ */
+export function openSavedWindows<W>(
+  dataDir: string,
+  fallback: { width: number; height: number },
+  minimum: { width: number; height: number },
+  open: (place: SavedWindowPlace, options: { save: boolean; focus: boolean }) => W,
+): W {
+  const [firstPlace, ...rest] = savedWindows(dataDir, fallback, minimum);
+  const first = open(firstPlace ?? { id: "main", ...fallback, maximized: false }, {
+    save: rest.length === 0,
+    focus: true,
+  });
+  rest.forEach((place, index) => {
+    open(place, { save: index === rest.length - 1, focus: false });
+  });
+  return first;
+}
+
 /** Where a New Window opens relative to the front window: never directly on top when room allows (#3937). */
 export function cascadeWindowPlace(
   from: BrowserWindow | null,
@@ -316,13 +337,16 @@ export function createWindowStore(dataDir: string) {
     schedule(SAVE_DELAY_MS);
   };
 
+  const markQuitting = (): void => {
+    if (quitting) return;
+    quitting = true;
+    saveAt = undefined;
+    flushOpen();
+  };
+
   return {
     /** Called once quit is confirmed (not prevented): preserves every currently open window. */
-    markQuitting(): void {
-      quitting = true;
-      saveAt = undefined;
-      flushOpen();
-    },
+    markQuitting,
 
     /** Registers an app window; invokes `onClosed` after close with whether its layout is kept. */
     track(
@@ -351,6 +375,8 @@ export function createWindowStore(dataDir: string) {
       for (const event of ["resize", "move", "maximize", "unmaximize"] as const) {
         window.on(event as "resize", saveSoon);
       }
+      // On Windows shutdown/sign-out Electron fires no `before-quit`; preserve every open window first.
+      window.on("session-end", markQuitting);
       window.on("close", () => {
         refresh(entry);
       });

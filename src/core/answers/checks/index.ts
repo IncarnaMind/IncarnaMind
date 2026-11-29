@@ -1970,11 +1970,14 @@ export function createChecks(options: ChecksOptions) {
 
     /** Built-in Note Checks running right now, for windows opening mid-check (#3937). */
     runningChecks(): RunningNoteCheck[] {
-      const active: RunningNoteCheck[] = [];
+      const active = new Map<string, RunningNoteCheck>();
+      for (const held of mindCheck.heldChecks()) active.set(held.requestId, held);
       for (const [requestId, entry] of running) {
-        if (entry.action) active.push({ mindId: entry.mindId, requestId, action: entry.action });
+        if (entry.action && !active.has(requestId)) {
+          active.set(requestId, { mindId: entry.mindId, requestId, action: entry.action });
+        }
       }
-      return active;
+      return [...active.values()];
     },
 
     /** Stops a request: its sentences not checked yet are marked "stopped", and a Note it kept is free. */

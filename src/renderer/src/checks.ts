@@ -25,6 +25,7 @@ import {
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { parseQuotedWords, type QuotedWordsOnPage, quotedWordsAt } from "../../shared/citations";
 import { INLINE_NODE } from "../../shared/sentences";
+import { endOwnedCheckHold, isCheckHoldOwned, resetCheckHolds } from "./checkHoldSync";
 import { core } from "./core";
 import { citationDecision, citationsOf, partDecisions } from "./editor/alreadyCited";
 import { citationInsertionPoint } from "./editor/citationInsertion";
@@ -175,8 +176,8 @@ export function setCheckRunning(mindId: string, running: CheckRunning | null): v
 
 /** Follows a built-in Check running in another window so both windows show progress and Stop (#3937). */
 export function heardCheckRunning(event: NoteCheckRunningEvent): void {
-  if (localRequests.has(event.requestId)) return;
   if (event.running) {
+    if (localRequests.has(event.requestId) || isCheckHoldOwned(event.requestId)) return;
     let remote = remoteByMind.get(event.mindId);
     if (!remote) {
       remote = new Map();
@@ -196,6 +197,8 @@ export function heardCheckRunning(event: NoteCheckRunningEvent): void {
     });
     return;
   }
+  if (endOwnedCheckHold(event.mindId, event.requestId)) return;
+  if (localRequests.has(event.requestId)) return;
   const remote = remoteByMind.get(event.mindId);
   if (remote) {
     remote.delete(event.requestId);
@@ -207,7 +210,7 @@ export function heardCheckRunning(event: NoteCheckRunningEvent): void {
 /** Seeds built-in Checks already running when a window opens (#3937). */
 export function hydrateRunningChecks(list: readonly RunningNoteCheck[]): void {
   for (const each of list) {
-    if (localRequests.has(each.requestId)) continue;
+    if (localRequests.has(each.requestId) || isCheckHoldOwned(each.requestId)) continue;
     heardCheckRunning({ ...each, running: true });
   }
 }
@@ -217,6 +220,7 @@ export function resetCheckSync(): void {
   localRequests.clear();
   localByMind.clear();
   remoteByMind.clear();
+  resetCheckHolds();
 }
 
 /** A check of what the assistant wrote in a Mind began or ended (#2830): its badge shows it while nothing else runs. */
@@ -468,7 +472,13 @@ export function stopCheck(mindId: string): void {
   const running = all[mindId];
   if (!running) return;
   const written = background[mindId] ?? [];
-  for (const requestId of written.includes(running.requestId) ? written : [running.requestId]) {
+  const remote = remoteByMind.get(mindId);
+  const ids = written.includes(running.requestId)
+    ? written
+    : remote && !localByMind.has(mindId)
+      ? [...remote.keys()]
+      : [running.requestId];
+  for (const requestId of ids) {
     void core.cancelCheck(requestId);
   }
   // A Check waiting for its Documents has sent nothing yet: it ends here, and the steps after its

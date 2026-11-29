@@ -312,7 +312,10 @@ function buildMenu(): void {
           label: t("menu.closeWindow"),
           accelerator: "Shift+CmdOrCtrl+W",
           enabled: hasWindow,
-          click: () => front()?.close(),
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused && !focused.isDestroyed() && windows().includes(focused)) focused.close();
+          },
         },
         {
           id: "window.closeAll",
