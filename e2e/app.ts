@@ -1644,8 +1644,54 @@ export async function recordMeeting(window: Page): Promise<Locator> {
 export async function openMeetingSheet(window: Page): Promise<Locator> {
   const sheet = window.getByTestId("meeting-sheet");
   if (await sheet.isVisible()) return sheet;
+  // A press on the chevron once left the sheet down on Windows (#1741): what the press reached and
+  // whether the chevron ever said the sheet was up are kept for the next time.
+  await window.evaluate(() => {
+    const kept = globalThis as unknown as { sheetPress?: string[] };
+    if (kept.sheetPress) kept.sheetPress.length = 0;
+    else kept.sheetPress = [];
+    const seen = kept.sheetPress;
+    const start = performance.now();
+    const at = () => Math.round(performance.now() - start);
+    const named = (node: EventTarget | null) =>
+      node instanceof Element
+        ? (node.closest("[data-testid]")?.getAttribute("data-testid") ?? node.tagName)
+        : String(node);
+    const press = (event: Event) => {
+      const { clientX, clientY } = event as MouseEvent;
+      seen.push(`${at()} ms ${event.type} on ${named(event.target)} at ${clientX},${clientY}`);
+    };
+    for (const type of ["pointerdown", "pointerup", "click"]) {
+      document.addEventListener(type, press, { capture: true, once: true });
+    }
+    const chevron = new MutationObserver((changes) => {
+      for (const { target } of changes) {
+        if (named(target) !== "meeting-foot-transcript") continue;
+        const value = (target as Element).getAttribute("aria-expanded");
+        seen.push(`${at()} ms the chevron's aria-expanded=${value}`);
+      }
+    });
+    chevron.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["aria-expanded"],
+      subtree: true,
+    });
+    setTimeout(() => chevron.disconnect(), 10_000);
+  });
   await pointAndClick(window, window.getByTestId("meeting-foot-transcript"));
-  await expect(sheet).toBeVisible();
+  try {
+    await expect(sheet).toBeVisible();
+  } catch (error) {
+    const seen = await window.evaluate(
+      () => (globalThis as unknown as { sheetPress?: string[] }).sheetPress ?? [],
+    );
+    console.log(`The press on the Transcript's chevron:\n${seen.join("\n")}`);
+    await test.info().attach("transcript chevron press", {
+      body: seen.join("\n"),
+      contentType: "text/plain",
+    });
+    throw error;
+  }
   return sheet;
 }
 
@@ -3099,6 +3145,34 @@ export async function expectInputRows(box: Locator): Promise<void> {
 }
 
 /**
+ * The middle of what shows of an element, inside the window and everything that clips it, as its
+ * offset from the element's top left, and whether all of it shows; null when none of it does.
+ */
+function shownMiddle(target: Locator): Promise<{ x: number; y: number; whole: boolean } | null> {
+  return target.evaluate(
+    (element) =>
+      new Promise<{ x: number; y: number; whole: boolean } | null>((resolve) => {
+        const watch = new IntersectionObserver(([entry]) => {
+          watch.disconnect();
+          if (!entry) return resolve(null);
+          const own = entry.boundingClientRect;
+          if (own.width === 0 || own.height === 0) {
+            return resolve({ x: own.width / 2, y: own.height / 2, whole: true });
+          }
+          const shown = entry.intersectionRect;
+          if (!entry.isIntersecting || shown.width < 1 || shown.height < 1) return resolve(null);
+          resolve({
+            x: shown.left + shown.width / 2 - own.left,
+            y: shown.top + shown.height / 2 - own.top,
+            whole: shown.width >= own.width - 1 && shown.height >= own.height - 1,
+          });
+        });
+        watch.observe(element);
+      }),
+  );
+}
+
+/**
  * Slides the mouse onto an element, in steps, as a person does, and clicks it:
  * with the left button, or the right to open its menu.
  */
@@ -3117,8 +3191,10 @@ export async function pointAndClick(
   // may undo part of it), so scroll once and aim where it comes to rest, as a person would.
   // A list that redraws as the click begins swaps the element for an equal one: look again.
   let scrolled = false;
+  let scrolledAgain = false;
   let centered = false;
   let box: Awaited<ReturnType<Locator["boundingBox"]>> = null;
+  let aim = { x: 0, y: 0 };
   await expect(async () => {
     if (!scrolled) {
       // The selection menu is placed beside its words inside the window: scrolling the page
@@ -3150,16 +3226,25 @@ export async function pointAndClick(
       throw new Error("The element is out of the window.");
     }
     if (!held) throw new Error("The element is still moving.");
+    // What scrolls it can cut most of it away, as the tab strip, resting on whole tabs, can undo
+    // the scroll that brought a tab in (#1741): a person brings it in again, and presses what shows.
+    const shown = await shownMiddle(target);
+    if (!shown || (!shown.whole && !scrolledAgain)) {
+      if (shown) scrolledAgain = true;
+      scrolled = false;
+      throw new Error("What scrolls the element cuts it: it is brought into view again.");
+    }
+    aim = shown;
     // Scrolled only just into view, it may lie under what floats at the view's edge, such as the
     // check's badge at a page's foot: a person scrolls it out from under that, once, before pressing.
     const covered =
       !centered &&
-      (await target.evaluate((element) => {
+      (await target.evaluate((element, aim) => {
         if (element.closest(".viewer-selection-menu")) return false;
         const at = element.getBoundingClientRect();
-        const hit = document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2);
+        const hit = document.elementFromPoint(at.left + aim.x, at.top + aim.y);
         return hit !== null && !element.contains(hit) && !hit.contains(element);
-      }));
+      }, aim));
     if (covered) {
       centered = true;
       await target.evaluate((element) => element.scrollIntoView({ block: "center" }));
@@ -3169,19 +3254,16 @@ export async function pointAndClick(
     if (!box) throw new Error("The element isn't visible.");
   }).toPass();
   if (!box) throw new Error("The element isn't visible.");
-  const { x: left, y: top, width, height } = box;
-  let x = left + width / 2;
-  let y = top + height / 2;
+  const { x: left, y: top } = box;
+  let x = left + aim.x;
+  let y = top + aim.y;
   await window.mouse.move(x, y, { steps: 8 });
   // A line that arrives at a Note's foot while the pointer travels moves what is above it: the
   // person looks again, and aims where the element now is.
   const now = await target.boundingBox();
-  if (
-    now &&
-    (Math.abs(now.x + now.width / 2 - x) > 1 || Math.abs(now.y + now.height / 2 - y) > 1)
-  ) {
-    x = now.x + now.width / 2;
-    y = now.y + now.height / 2;
+  if (now && (Math.abs(now.x + aim.x - x) > 1 || Math.abs(now.y + aim.y - y) > 1)) {
+    x = now.x + aim.x;
+    y = now.y + aim.y;
     await window.mouse.move(x, y, { steps: 4 });
   }
   for (const key of modifiers) await window.keyboard.down(key);
