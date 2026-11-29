@@ -4235,8 +4235,11 @@
       mask-image: linear-gradient(to bottom, transparent, #000 20px);
     }
   }
-  /* Hold the upward body's current height while the User is at the panel, its menu, or top row (#3795). */
-  .note-ask-panel[data-held] > .note-ask-panel-body {
+  /*
+   * Hold the upward body's current height while the User is at the panel, its menu, or top row
+   * (#3795); not while a question of the AI's asks in it, which grows it to show whole (#3942).
+   */
+  .note-ask-panel[data-held] > .note-ask-panel-body:not(:has(.own-ask-card)) {
     flex: none;
     height: var(--held-body-height);
   }
@@ -4254,10 +4257,12 @@
   }
   .own-ask-panel .note-ask-panel-body {
     --scroll-head: 10px;
-    /*
-     * Past the conversation's height as far as the card needs to show whole, up to the Note's top:
-     * both measured by the card (`useRoom`, #3942).
-     */
+  }
+  /*
+   * While a question of the AI's asks in it, past the conversation's height as far as the card
+   * needs to show whole, up to the Note's top: both measured by the card (`useFit`, #3942).
+   */
+  .note-ask-panel-body:has(.own-ask-card) {
     max-height: min(max(40vh, var(--own-ask-least, 0px)), var(--own-ask-limit, 100vh));
   }
   /* A question from the User's own command-line AI in a Note's conversation (#3653). */
@@ -4270,6 +4275,28 @@
   }
   .own-ask-card .approval-title {
     align-items: flex-start;
+  }
+  /* Short of room (#3942): the AI's purpose on one line, then the heading and it on one together. */
+  .own-ask-card[data-tight] .own-ask-purpose {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .own-ask-card:is([data-tight="2"], [data-tight="3"]) {
+    .approval-head {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .approval-title {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+    .own-ask-purpose {
+      flex: 1 1 0;
+      min-width: 30%;
+      margin-left: 0;
+    }
   }
   /* What the AI wants to do, in one line (#3942): the rest of it in its tooltip. */
   .own-ask-headline {
@@ -4385,8 +4412,7 @@
       text-underline-offset: 3px;
     }
   }
-  /* Nothing a card asks about scrolls in a box of its own: the card's one view, and the line at its
-     edge that says what is past it, cover all of it. */
+  /* Nothing a card asks about scrolls in a box of its own: the card's one view covers all of it. */
   .own-ask-card .own-ask-args {
     /* An input's name takes at most 40% of the row, so a long one leaves its value room. */
     grid-template-columns: fit-content(40%) minmax(0, 1fr);
@@ -4422,30 +4448,10 @@
     gap: 8px;
     min-width: 0;
     padding: 10px 16px 12px 32px;
-    /* A card taller than the box it scrolls in keeps its answers at the box's foot: flush with it,
-       since a box's padding would otherwise show what scrolls under them. */
-    position: sticky;
-    bottom: calc(-1 * var(--scroll-foot, 0px));
-    border-radius: 0 0 7px 7px;
-    background: var(--color-sheet);
-  }
-  /*
-   * Where the thing itself runs past the box the card scrolls in: a line at that edge says how many
-   * of its lines are past it. Above, it covers the box's top, flush with it, and takes no room.
-   */
-  .own-ask-more-above {
-    position: sticky;
-    top: calc(-1 * var(--scroll-head, 0px));
-    z-index: 1;
-    height: 0;
-  }
-  .own-ask-more--above {
-    position: absolute;
-    inset: 0 0 auto;
-    padding: 4px 16px 4px 32px;
-    border-bottom: 1px solid var(--color-rule);
-    background: var(--color-sheet);
-    text-align: left;
+    /* Out of sight and out of reach while what the card would do is out of view (#3942). */
+    &[data-unseen] {
+      visibility: hidden;
+    }
   }
   .own-ask-answers {
     display: flex;

@@ -280,12 +280,13 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
         return;
       }
     }
-    // The card never takes the focus: Shift+Tab from the input reaches its answers, on Deny (#3653).
+    // The card never takes the focus: Shift+Tab from the input reaches its answers, on Deny (#3653),
+    // while they are in reach: not while what the card would do is out of view (#3942).
     if (event.key === "Tab" && event.shiftKey && question) {
       const deny = document.querySelector<HTMLButtonElement>(
         `[data-testid="own-ask-card"][data-mind-id="${CSS.escape(mindId)}"] [data-testid="own-ask-deny"]`,
       );
-      if (deny) {
+      if (deny && deny.tabIndex === 0) {
         event.preventDefault();
         deny.focus();
         return;

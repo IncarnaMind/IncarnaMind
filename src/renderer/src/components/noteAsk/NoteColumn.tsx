@@ -196,11 +196,21 @@ const roomForNewest = (element: HTMLElement) => {
 
 function endScroll(element: HTMLDivElement, pinnedTurnId: string | null): number {
   const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
-  if (!pinnedTurnId) return bottom;
-  const running = element.querySelector<HTMLElement>(
-    `[data-turn-id="${CSS.escape(pinnedTurnId)}"]`,
-  );
-  return running ? Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8)) : bottom;
+  const running = pinnedTurnId
+    ? element.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(pinnedTurnId)}"]`)
+    : null;
+  if (running) return Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8));
+  // A question's card taller than the turns' view is reached from its top, past what the AI would
+  // do before its answers (#3942).
+  const card = element.querySelector<HTMLElement>('[data-testid="own-ask-card"]');
+  if (!card) return bottom;
+  const top =
+    card.getBoundingClientRect().top -
+    element.getBoundingClientRect().top -
+    element.clientTop +
+    element.scrollTop -
+    Number.parseFloat(getComputedStyle(element).paddingTop);
+  return Math.min(bottom, Math.max(element.scrollTop, Math.floor(top)));
 }
 
 /**

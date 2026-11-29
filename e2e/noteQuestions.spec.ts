@@ -293,16 +293,139 @@ const unseenOf = (card: Locator) =>
       (value?.getBoundingClientRect().top ?? 0) + Number.parseFloat(style?.paddingTop ?? "0");
     const line = Number.parseFloat(style?.lineHeight ?? "0");
     const box = node.closest(".note-ask-panel-body");
+    const purpose = node.querySelector('[data-testid="own-ask-purpose"]');
     return [
       ...(whole(node.querySelector(".approval-title")) ? [] : ["heading"]),
-      ...(whole(node.querySelector('[data-testid="own-ask-purpose"]')) ? [] : ["purpose"]),
-      ...(drawn(value, first + 2, first + line - 2) ? [] : ["first line"]),
+      ...(purpose && !whole(purpose) ? ["purpose"] : []),
+      ...(value && !drawn(value, first + 2, first + line - 2) ? ["first line"] : []),
       ...[...node.querySelectorAll('[data-testid="own-ask-answers"] button')]
         .filter((button) => !whole(button))
         .map((button) => button.textContent ?? ""),
-      ...(box && box.scrollHeight > box.clientHeight + 1 ? ["the card scrolls"] : []),
+      // The conversation's turns before it scroll, as turns do; the card itself fits its view.
+      ...(box && node.getBoundingClientRect().height > box.clientHeight
+        ? ["the card scrolls"]
+        : []),
     ];
   });
+
+/**
+ * Which of the card's answers the window draws, each told by what is drawn at its centre; and
+ * whether it draws what the card would do with them: a command's box with its first two lines,
+ * else the line that names what it would do, the box of the thing itself with its first two
+ * lines, or two lines of a change.
+ */
+const drawnOf = (card: Locator) =>
+  card.evaluate((node) => {
+    const hits = (part: Element, x: number, y: number) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit !== null && part.contains(hit);
+    };
+    const centre = (part: Element | null) => {
+      const at = part?.getBoundingClientRect();
+      return (
+        part != null &&
+        at !== undefined &&
+        hits(part, (at.left + at.right) / 2, (at.top + at.bottom) / 2)
+      );
+    };
+    const answers = [...node.querySelectorAll('[data-testid="own-ask-answers"] button')]
+      .filter(centre)
+      .map((button) => button.textContent ?? "");
+    const line = (part: Element) => Number.parseFloat(getComputedStyle(part).lineHeight) || 18;
+    /** Whether two lines of `part`, from `from` down, are drawn: all of it where it is shorter. */
+    const twoFrom = (part: Element | null, from: (at: DOMRect) => number) => {
+      if (!part) return false;
+      const at = part.getBoundingClientRect();
+      const tall = line(part);
+      const top = from(at);
+      const ys =
+        at.bottom - top >= 2 * tall
+          ? [top + tall / 2, top + 1.5 * tall]
+          : [(at.top + at.bottom) / 2];
+      return ys.every((y) => hits(part, at.left + 24, y));
+    };
+    const value = node.querySelector('[data-testid="own-ask-value"]');
+    const box = node.querySelector(".own-ask-shown");
+    const boxDrawn =
+      box !== null &&
+      value !== null &&
+      twoFrom(box, (at) => at.top + Number.parseFloat(getComputedStyle(value).paddingTop));
+    if (node.getAttribute("data-kind") === "command") return { answers, named: boxDrawn };
+    const view = node.closest(".note-ask-panel-body")?.getBoundingClientRect();
+    const change = node.querySelector('[data-testid="own-ask-change"]');
+    const named =
+      boxDrawn ||
+      centre(
+        node.querySelector('[data-testid="own-ask-facts"]') ??
+          node.querySelector(".approval-title"),
+      ) ||
+      twoFrom(change, (at) => Math.max(at.top, view?.top ?? 0) + 2);
+    return { answers, named };
+  });
+
+/**
+ * Where an answer of the card is drawn, or reached by Shift+Tab from the Note's input, without what
+ * the card would do drawn with it: as the card appears, then with the box it is in scrolled to its
+ * top, its middle and its end.
+ */
+async function answersWithoutWhatRuns(window: Page, card: Locator): Promise<string[]> {
+  const found: string[] = [];
+  const input = inNote(window, "note-ask-input");
+  for (const [at, share] of [
+    ["as it appears", null],
+    ["top", 0],
+    ["middle", 0.5],
+    ["end", 1],
+  ] as const) {
+    if (share !== null) {
+      await card.evaluate((node, part) => {
+        for (let box = node.parentElement; box; box = box.parentElement) {
+          if (/auto|scroll/.test(getComputedStyle(box).overflowY)) {
+            box.scrollTop = (box.scrollHeight - box.clientHeight) * part;
+            return;
+          }
+        }
+      }, share);
+      // Two frames: one for the scroll's own event, one for what the card draws after it.
+      await window.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      );
+    }
+    const drawn = await drawnOf(card);
+    if (drawn.answers.length > 0 && !drawn.named) {
+      found.push(`${at}: ${drawn.answers.join(", ")} drawn without it`);
+    }
+    await input.focus();
+    await window.keyboard.press("Shift+Tab");
+    const reached = await card.evaluate((node) =>
+      node.querySelector('[data-testid="own-ask-answers"]')?.contains(document.activeElement)
+        ? (document.activeElement?.textContent ?? "")
+        : null,
+    );
+    if (reached !== null && !(await drawnOf(card)).named) {
+      found.push(`${at}: Shift+Tab reached ${reached} without it`);
+    }
+  }
+  await input.focus();
+  return found;
+}
+
+/** Pushes the Note's top down by `by` pixels, as a window too short for the card would. */
+async function pushNoteTop(window: Page, by: number) {
+  await window.evaluate((px) => {
+    let style = document.getElementById("note-top-pushed");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "note-top-pushed";
+      document.head.append(style);
+    }
+    style.textContent = px > 0 ? `.mind-scroller { margin-top: ${px}px; }` : "";
+    globalThis.dispatchEvent(new Event("resize"));
+  }, by);
+  await window.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+}
 
 /** The steps of the AI's own in the conversation, as they read, once at least one shows. */
 async function stepsIn(scope: Locator): Promise<string[]> {
@@ -505,6 +628,9 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     ] as const) {
       await setWindowSize(app, window, width, height);
       await expect.poll(innerHeightOf).toBe(height);
+      await shownLong.evaluate((element) => {
+        element.scrollTop = 0;
+      });
       await expect
         .poll(() =>
           shownLong.evaluate((element) => element.scrollHeight > element.clientHeight + 1),
@@ -523,9 +649,8 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
         await boxOf(card.getByTestId("own-ask-answers")),
       ];
       expect(held.y + held.height).toBeLessThanOrEqual(answersAt.y + 0.5);
-      // What is past the box's edge is in it, a scroll away: nothing is past the answers.
-      await expect(card.getByTestId("own-ask-more-below")).toHaveCount(0);
-      await expect(card.getByTestId("own-ask-more-above")).toHaveCount(0);
+      // What is past the box's edge is in it, a scroll away: nothing scrolls the card.
+      expect([height, await unseenOf(card)]).toEqual([height, []]);
       await shownLong.evaluate((element) => {
         element.scrollTop = element.scrollHeight;
       });
@@ -810,7 +935,7 @@ test("each kind of question shows as a card in the conversation's column, what i
   }
 });
 
-test("a tool's many inputs, shown, scroll in a box of their own that ends at the answers; a long change runs past the folded box, a line at the answers says so, and a press brings the last into view; long names with nowhere to break wrap inside the card", async () => {
+test("a tool's many inputs, shown, scroll in a box of their own that ends at the answers; a long change, shown, grows the folded box up to the Note's top, then scrolls with the card as one piece from its top, its answers drawn only with the change, its last line clear of them at its end; long names with nowhere to break wrap inside the card", async () => {
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -838,7 +963,6 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
       await boxOf(card.getByTestId("own-ask-answers")),
     ];
     expect(held.y + held.height).toBeLessThanOrEqual(answersAt.y + 0.5);
-    await expect(card.getByTestId("own-ask-more-below")).toHaveCount(0);
     await inputs.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
@@ -846,8 +970,8 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
 
-    // A change of twenty lines runs past the box: nothing of it scrolls in a box of its own, a
-    // line at the answers says how much is past them, and a press brings the last into view.
+    // A change of twenty long lines, shown: nothing of it scrolls in a box of its own, and the
+    // folded box grows over the Note, up to its top.
     /** Whether the last line of `part`, inside its padding, shows in the box, clear of the answers. */
     const clearOfAnswers = (part: Locator) =>
       part.evaluate((node) => {
@@ -875,11 +999,13 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
       return 0;
     });
     expect(hiddenInside).toBe(0);
-    const below = card.getByTestId("own-ask-more-below");
-    await expect(below).toHaveText(/^\d+ more lines? below · Show$/);
-    expect(await clearOfAnswers(change)).toBe(false);
-    await pointAndClick(window, below);
-    await expect.poll(() => clearOfAnswers(change)).toBe(true);
+    // Taller than the whole Note, it opens at its top and scrolls as one piece: its answers show
+    // only with the change in view, and at its end its last line is clear of them.
+    await expect.poll(() => unseenOf(card)).toContain("the card scrolls");
+    expect(await unseenOf(card)).not.toContain("heading");
+    expect(await answersWithoutWhatRuns(window, card)).toEqual([]);
+    expect(await clearOfAnswers(change)).toBe(true);
+    expect((await drawnOf(card)).answers).toEqual(["Deny", "Allow once"]);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
 
@@ -911,6 +1037,137 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
     await setWindowSize(app, window, 1440, 900);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
+  } finally {
+    await app.close();
+  }
+});
+
+test("an answer is drawn, and Tab reaches it, only with what the card would do in view: each kind of card at 900 × 560 with the conversation open upward, and where even the Note's height is too little, the card giving up its purpose's lines, then a line of its heading, then a line of its box, then scrolling as one piece from its top", async () => {
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    const kinds = [
+      "ask-twenty",
+      "ask-command",
+      "ask-write",
+      "ask-change",
+      "ask-read",
+      "ask-web",
+      "ask-search",
+      "ask-tool",
+    ];
+
+    // In the conversation open upward: what it would do is in view whenever an answer is, at 900 ×
+    // 560 and where even the Note's height is too little.
+    const panel = group(window).getByTestId("note-ask-panel");
+    for (const mode of kinds) {
+      const before = (await outcomesOf(window, mindId)).length;
+      await ask(window, mode, "Work out the weekday delays");
+      await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+      const card = panel.getByTestId("own-ask-card");
+      await expect(card).toBeVisible();
+      expect([mode, (await drawnOf(card)).named]).toEqual([mode, true]);
+      expect([mode, await answersWithoutWhatRuns(window, card)]).toEqual([mode, []]);
+      await pushNoteTop(window, 250);
+      expect([mode, "limit", (await drawnOf(card)).named]).toEqual([mode, "limit", true]);
+      expect([mode, "limit", await answersWithoutWhatRuns(window, card)]).toEqual([
+        mode,
+        "limit",
+        [],
+      ]);
+      await pushNoteTop(window, 0);
+      await card.evaluate((node) => node.scrollIntoView({ block: "end" }));
+      await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      await ended(window, mindId, before);
+      await fromConversationMenu(window, group(window), "note-ask-fold");
+    }
+
+    // A card that appears in the open conversation where even the Note's height is too little shows
+    // from its top, what it would do in view before its answers.
+    await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    await pushNoteTop(window, 250);
+    for (const mode of ["ask-twenty", "ask-write"]) {
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await ask(window, mode, "Work out the weekday delays");
+      await expect(panel.getByTestId("own-ask-card")).toBeVisible();
+      expect([mode, (await drawnOf(card)).named]).toEqual([mode, true]);
+      expect([mode, await answersWithoutWhatRuns(window, card)]).toEqual([mode, []]);
+      await pushNoteTop(window, 0);
+      await card.evaluate((node) => node.scrollIntoView({ block: "end" }));
+      await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      await ended(window, mindId, before);
+      await pushNoteTop(window, 250);
+    }
+    await pushNoteTop(window, 0);
+    await fromConversationMenu(window, group(window), "note-ask-fold");
+
+    // Held at its height while the pointer is on its top row, the open conversation still grows
+    // over the Note while a card asks, so the card shows whole, and is held at that height again
+    // once it is answered.
+    await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    const body = panel.getByTestId("note-conversation-body");
+    const heightOf = () => body.evaluate((node) => node.getBoundingClientRect().height);
+    await panel.getByTestId("note-ask-panel-head").hover();
+    await expect(panel).toHaveAttribute("data-held", "");
+    const held = await heightOf();
+    let before = (await outcomesOf(window, mindId)).length;
+    await nextRun("ask-twenty");
+    await inNote(window, "note-ask-input").focus();
+    await window.keyboard.type("Work out the weekday delays");
+    await window.keyboard.press("Enter");
+    let card = panel.getByTestId("own-ask-card");
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    await expect(panel).toHaveAttribute("data-held", "");
+    await expect.poll(() => unseenOf(card)).toEqual([]);
+    const grown = await heightOf();
+    expect(grown).toBeGreaterThan(held + 1);
+    await window.keyboard.press("Shift+Tab");
+    await expect(card.getByTestId("own-ask-deny")).toBeFocused();
+    await window.keyboard.press("Enter");
+    await ended(window, mindId, before);
+    await expect(panel).toHaveAttribute("data-held", "");
+    await expect.poll(heightOf).toBeCloseTo(held, 0);
+    await fromConversationMenu(window, group(window), "note-ask-fold");
+
+    // A window too short for the card even over the whole Note: as the Note's top comes down, the
+    // twenty-line command's card gives up the purpose's second line, then the heading's own line,
+    // then a line of its box, and then scrolls as one piece; its answers never show without it.
+    before = (await outcomesOf(window, mindId)).length;
+    card = await ask(window, "ask-twenty", "Work out the weekday delays");
+    const tightOf = async () => Number((await card.getAttribute("data-tight")) ?? "0");
+    let was = 0;
+    for (const by of [0, 60, 90, 110, 130, 150, 250]) {
+      await pushNoteTop(window, by);
+      const tight = await tightOf();
+      expect([by, tight >= was]).toEqual([by, true]);
+      was = tight;
+      expect([by, await answersWithoutWhatRuns(window, card)]).toEqual([by, []]);
+    }
+    expect(was).toBe(3);
+    await expect(card.getByTestId("own-ask-purpose")).toHaveAttribute(
+      "title",
+      "Work out each weekday crossing's average delay and write a table to late.md",
+    );
+    await pushNoteTop(window, 0);
+    await expect(card).not.toHaveAttribute("data-tight");
+    await expect(card.getByTestId("own-ask-purpose")).not.toHaveAttribute("title");
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
+
+    // Each kind of card in that window.
+    for (const mode of kinds) {
+      before = (await outcomesOf(window, mindId)).length;
+      await pushNoteTop(window, 250);
+      card = await ask(window, mode, "Work out the weekday delays");
+      expect([mode, (await drawnOf(card)).named]).toEqual([mode, true]);
+      expect([mode, await answersWithoutWhatRuns(window, card)]).toEqual([mode, []]);
+      await pushNoteTop(window, 0);
+      await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      await ended(window, mindId, before);
+    }
   } finally {
     await app.close();
   }
