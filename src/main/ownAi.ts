@@ -40,8 +40,8 @@ import { quotingNow, sayingNow, writingNow } from "./streamedInput";
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
 export const LOWEST_CLAUDE_CODE = "2.1.248";
 /**
- * As long as a run may work before it is stopped (ADR-0032); the time a question of the AI's waits
- * on the User doesn't count (#3677).
+ * As long as each request may work before it is stopped (ADR-0032, ADR-0034 2026-11-29); the time
+ * a question of the AI's waits on the User doesn't count (#3677, #3815).
  */
 const RUN_MS = 15 * 60_000;
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
@@ -100,8 +100,9 @@ function waitOf(name: string, given: unknown): number {
 }
 
 /**
- * Aborts once a run has worked for `ms`, left out the time `waiting` says it waits on the User,
- * on a clock that stands still while the computer sleeps.
+ * Aborts once a request has worked for `ms`, left out the time `waiting` says it waits on the User,
+ * on a clock that stands still while the computer sleeps; `reset` starts a fresh budget for the
+ * next request (#3815).
  */
 function workingTime(ms: number, waiting: () => boolean) {
   const over = new AbortController();
@@ -399,6 +400,13 @@ export function createOwnAi({
     // The time a question waits on the User isn't the run's, as on Claude Code.
     let waiting = 0;
     const worked = workingTime(runMs, () => waiting > 0);
+    // At most one working-time reset per user-sent message id (#3815).
+    const timeReset = new Set<string>();
+    const resetTimeFor = (id: string) => {
+      if (timeReset.has(id)) return;
+      timeReset.add(id);
+      worked.reset();
+    };
     const signal = AbortSignal.any([request.signal, worked.signal]);
     const asking: typeof own = {
       ...own,
@@ -423,10 +431,8 @@ export function createOwnAi({
         own: asking,
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
-        progress: (step) => {
-          if (step.kind === "taken" || step.kind === "answered") worked.reset();
-          request.progress?.(step);
-        },
+        ...(request.progress && { progress: request.progress }),
+        resetTime: resetTimeFor,
         ...(request.started && { started: request.started }),
         signal,
         maxBytes: maxRunBytes,
@@ -796,6 +802,13 @@ export function createOwnAi({
           { mode: 0o600 },
         );
         const executable = (await resolveCommand(command)) ?? command;
+        // At most one working-time reset per user-sent message id (#3815).
+        const timeReset = new Set<string>();
+        const resetTimeFor = (id: string | undefined) => {
+          if (id === undefined || timeReset.has(id)) return;
+          timeReset.add(id);
+          worked.reset();
+        };
         const result = await runClaudeCodeTurn({
           command: executable,
           cwd,
@@ -829,11 +842,11 @@ export function createOwnAi({
               }),
               ...(own.meanwhile && { meanwhile: own.meanwhile }),
               taken: (id: string) => {
-                worked.reset();
+                resetTimeFor(id);
                 request.progress?.({ kind: "taken", id });
               },
-              answered: (result: Record<string, unknown>) => {
-                worked.reset();
+              answered: (result: Record<string, unknown>, nextId?: string) => {
+                resetTimeFor(nextId);
                 const end = endOf(result);
                 failure = null;
                 written = "";

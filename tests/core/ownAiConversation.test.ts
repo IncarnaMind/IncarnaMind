@@ -8113,6 +8113,17 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       ["third request", "", "landed", "Done later."],
     ]);
 
+    // Start a second newer conversation so History order is observable across discard and restore.
+    const newerStart = await core.askInNote({
+      mindId,
+      words: "separate conversation",
+      conversationId: null,
+    });
+    const newerConvId = convOf(newerStart);
+    await ended(3);
+    const beforeHistory = (await core.noteConversations()).map((each) => [each.id, each.updatedAt]);
+    expect(beforeHistory.map(([id]) => id)).toEqual([newerConvId, convId]);
+
     changed.length = 0;
     await core.discardInNote(convId, unsentId);
     expect(changed).toContain(convId);
@@ -8120,25 +8131,38 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       ["first request", "", "failed", ""],
       ["third request", "", "landed", "Done later."],
     ]);
+    expect((await core.noteConversations()).map((each) => [each.id, each.updatedAt])).toEqual(
+      beforeHistory,
+    );
 
-    // A live or failed turn isn't restored.
-    expect(await core.restoreDiscardedInNote(convId, firstId, "first request")).toBe(false);
+    // A live or failed turn isn't restored; it's already present in the conversation.
+    expect(await core.restoreDiscardedInNote(convId, firstId, "first request")).toBe(
+      "already-restored",
+    );
 
     changed.length = 0;
-    expect(await core.restoreDiscardedInNote(convId, unsentId, "keep this unsent")).toBe(true);
+    expect(await core.restoreDiscardedInNote(convId, unsentId, "keep this unsent")).toBe(
+      "restored",
+    );
     expect(changed).toContain(convId);
     expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
       ["first request", "", "failed", ""],
       ["keep this unsent", "", "unsent", ""],
       ["third request", "", "landed", "Done later."],
     ]);
+    // Neither discard nor restore moves the conversation up the History list (#3815).
+    expect((await core.noteConversations()).map((each) => [each.id, each.updatedAt])).toEqual(
+      beforeHistory,
+    );
 
-    // Once already restored (no longer deleted), restoring again returns false.
-    expect(await core.restoreDiscardedInNote(convId, unsentId, "keep this unsent")).toBe(false);
+    // Once already restored (e.g. Undo pressed in a second window), restoring again says so.
+    expect(await core.restoreDiscardedInNote(convId, unsentId, "keep this unsent")).toBe(
+      "already-restored",
+    );
 
-    // Once the conversation itself is deleted, restoring a discarded message returns false.
+    // Once the conversation itself is deleted, restoring a discarded message says it is gone.
     await core.discardInNote(convId, unsentId);
     await core.deleteNoteConversation(convId);
-    expect(await core.restoreDiscardedInNote(convId, unsentId, "keep this unsent")).toBe(false);
+    expect(await core.restoreDiscardedInNote(convId, unsentId, "keep this unsent")).toBe("gone");
   });
 });

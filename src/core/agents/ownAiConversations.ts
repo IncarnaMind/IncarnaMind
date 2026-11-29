@@ -55,6 +55,7 @@ import {
   type NoteTurn,
   type NoteTurnEvent,
   type NoteTurnProblem,
+  type RestoreDiscardedResult,
 } from "../api";
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import type { Database } from "../storage";
@@ -2409,30 +2410,33 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
     /**
      * Brings back a discarded "Not sent" message in its original place, for Undo (#3815).
-     * False if the conversation is gone or the turn isn't a discarded unsent message.
+     * Leaves the conversation's History order untouched, as `discard` does.
      */
-    restoreDiscarded(conversationId: string, turnId: string, request: string): boolean {
+    restoreDiscarded(
+      conversationId: string,
+      turnId: string,
+      request: string,
+    ): RestoreDiscardedResult {
       const text = words(request, MAX_WORDS);
       if (text === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
-      if (!conversationById(conversationId)) return false;
-      const row = db.get<{ mind_id: string }>(
-        `SELECT mind_id FROM own_ai_turns
-         WHERE id = ? AND conversation_id = ? AND outcome = 'unsent' AND deleted_at IS NOT NULL`,
+      if (!conversationById(conversationId)) return "gone";
+      const row = db.get<{ mind_id: string; outcome: string; deleted_at: string | null }>(
+        `SELECT mind_id, outcome, deleted_at FROM own_ai_turns
+         WHERE id = ? AND conversation_id = ?`,
         [turnId, conversationId],
       );
-      if (!row) return false;
+      if (!row) return "gone";
+      if (row.deleted_at === null) return "already-restored";
+      if (row.outcome !== "unsent") return "gone";
       const at = options.now();
       const mindTitle = options.titleOf(row.mind_id);
       try {
-        db.transaction(() => {
-          db.run(
-            `UPDATE own_ai_turns
-             SET request = ?, mind_title = ?, deleted_at = NULL, updated_at = ?
-             WHERE id = ? AND conversation_id = ? AND outcome = 'unsent' AND deleted_at IS NOT NULL`,
-            [text, mindTitle, at, turnId, conversationId],
-          );
-          touchNote(conversationId, row.mind_id, mindTitle, at);
-        });
+        db.run(
+          `UPDATE own_ai_turns
+           SET request = ?, mind_title = ?, deleted_at = NULL, updated_at = ?
+           WHERE id = ? AND conversation_id = ? AND outcome = 'unsent' AND deleted_at IS NOT NULL`,
+          [text, mindTitle, at, turnId, conversationId],
+        );
       } catch (error) {
         options.log.warn("agents.ownAiConversation.notRestored", {
           turnId,
@@ -2441,7 +2445,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         throw error;
       }
       options.changed?.(conversationId);
-      return true;
+      return "restored";
     },
 
     /**

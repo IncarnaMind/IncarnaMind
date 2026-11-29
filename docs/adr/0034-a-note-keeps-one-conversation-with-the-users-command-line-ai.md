@@ -285,3 +285,13 @@ This amends decisions 3, 5, 7 and 10 as follows:
   1. the User deletes the conversation from History, confirmed once with a permanent-delete dialog;
   2. the connection is removed (`forgetPairing`);
   3. consent for `hosted-agents` is taken back (`forgetPairing`).
+
+## Addendum, 2026-11-29: per-request 15-minute working limit and 8 MiB output cap (#3815)
+
+Decision 4 (lines 95 and 107) and the 2026-11-27 addenda bound the whole run to 15 minutes of working time and 8 MiB of output. When the User sends a follow-up message into a running conversation (#3765), the earlier request's work and output ate into the follow-up's budget, cutting off a late request early.
+
+This amends decision 4 and the 2026-11-27 addenda as follows (for Claude Code and Codex; OpenCode, #3913, has its own runner and is not covered here):
+
+- **Per-request working time and output cap.** Each request the User sends gets its own 15-minute working budget (`RUN_MS`, excluding time paused on a User question) and its own 8 MiB output cap (`MAX_RUN_BYTES`, counting whole messages plus a bounded raw stream limit and an unfinished-line byte limit).
+- **At most one reset per user-sent message, never from internal turns.** Both budgets reset at most once for each message id the User sent into the run — either when the preceding request finishes with that message queued or when the agent echoes that message as taken — and never on a `task-notification` replay or `task-notification` result, a subagent message on another thread, or a repeated result after a missed echo.
+- **What still holds the run.** Each request is still bounded by its 15-minute working limit, the 3-minute (Claude Code) or 6-minute (Codex) no-progress stall limit, the 8 MiB per-request output cap, the pairing's hourly limits, approval cards, and Stop.

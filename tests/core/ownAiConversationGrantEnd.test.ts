@@ -8,10 +8,13 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import type { NoteRequestStart, NoteTurn, NoteTurnEvent } from "../../src/core/api";
+import type { NoteCitation, NoteRequestStart, NoteTurn, NoteTurnEvent } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+
+const FERRY = "The ferry carried 212,000 passengers in 2025.";
 
 let failClose = false;
 
@@ -61,7 +64,35 @@ function gate(): Gate {
 const askedIn = (request: RunRequest) =>
   request.prompt.match(/the User's request: (.*)/)?.[1] ?? "";
 
-const recordOf = (turn: NoteTurn) => [turn.request, turn.outcome, turn.reply];
+const normalizeTokens = (text: string) => text.replace(/\[cite:[^\]]+\]/g, "[cite:<token>]");
+
+const structured = <T>(result: unknown): T => {
+  const { isError, structuredContent, content } = result as {
+    isError?: boolean;
+    structuredContent?: unknown;
+    content?: { text?: string }[];
+  };
+  expect(isError ?? false, content?.[0]?.text).toBe(false);
+  return structuredContent as T;
+};
+
+const citationSummary = (citations: readonly NoteCitation[]) =>
+  citations.map((each) => ({
+    documentName: each.documentName,
+    quote: each.quote,
+    check: each.citation.check,
+  }));
+
+const recordOf = (turn: NoteTurn) => {
+  for (const cited of turn.citations) expect(turn.reply).toContain(`[cite:${cited.token}]`);
+  return {
+    request: turn.request,
+    outcome: turn.outcome,
+    reply: normalizeTokens(turn.reply),
+    problem: turn.problem,
+    citations: citationSummary(turn.citations),
+  };
+};
 
 const convOf = (start: NoteRequestStart) => {
   expect(start.kind === "started" || start.kind === "sent").toBe(true);
@@ -73,7 +104,9 @@ const idOf = (start: NoteRequestStart) => {
   return start.kind === "started" || start.kind === "sent" ? start.turnId : "";
 };
 
-async function setup(act: (request: RunRequest) => Promise<RunEnd>) {
+async function setup(
+  act: (request: RunRequest, citeFerry: () => Promise<string>) => Promise<RunEnd>,
+) {
   const runs: RunRequest[] = [];
   const adapter: OwnAiRunner = {
     installed: async () => true,
@@ -85,8 +118,25 @@ async function setup(act: (request: RunRequest) => Promise<RunEnd>) {
       // Open a live grant connection and call a Tool so `grant.end()` closes it.
       const agent = await connectLegacyAgent(request.server);
       await agent.callTool({ name: "list_minds", arguments: {} });
+      const citeFerry = async () => {
+        const found = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({
+            name: "search",
+            arguments: { query: "ferry passengers 2025" },
+          }),
+        ).passages;
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: { citations: found.map(({ passageId }) => ({ passageId, quote: FERRY })) },
+          }),
+        );
+        const token = citations.find((each) => each.cite !== null)?.cite ?? "";
+        expect(token).toMatch(/^\[cite:[^\]]+\]$/);
+        return token;
+      };
       runs.push(request);
-      return act(request);
+      return act(request, citeFerry);
     },
   };
   const { core, dataDir, log } = await startAgentsCore(
@@ -94,7 +144,13 @@ async function setup(act: (request: RunRequest) => Promise<RunEnd>) {
     { ownAi: adapter },
     { modelSetUp: false },
   );
+  const sources = await createSourceFolder();
+  const [report] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Report.md", `# Report\n\n${FERRY}\n`),
+  ]);
+  if (!report) throw new Error("The report wasn't added.");
   const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+  await core.assignDocumentGroup(report.id, harbour.id);
   await core.setAgentsEnabled(true);
   await core.connectAgent({
     name: "Claude Code",
@@ -114,28 +170,32 @@ const settledSummary = (events: readonly NoteTurnEvent[]) =>
     .map((event) => ({
       state: event.state,
       problem: event.problem,
-      reply: event.reply,
+      reply: normalizeTokens(event.reply),
+      citations: citationSummary(event.citations),
       queued: event.queued.length,
       held: event.held.length,
     }));
+
+const FERRY_CITED = [{ documentName: "Report", quote: FERRY, check: "found" }];
 
 beforeAll(async () => {
   await buildAgentShim();
 }, 60_000);
 
 describe("closing a Note conversation run's grant when grant.end() fails (#3815)", () => {
-  // protects=when grant.end() fails after an earlier request already ended via answered while a second request was taken and ended/failed, both requests keep identical turns, replies, states and events as when grant.end() succeeds (#3815); fails_when=grant.end() throwing overwrites an ended request's reply or state or leaves running stuck
-  it("matches grant.end() success when R1 answered and R2 was taken and failed", async () => {
+  // protects=when grant.end() fails after R1 answered and R2 was taken and finished with a reply and Citation, both requests keep identical turns, replies, stored problems, Citations and events as when grant.end() succeeds (#3815); fails_when=grant.end() throwing overwrites R2's reply, Citations or landed state with failed or leaves running stuck
+  it("matches grant.end() success when R1 answered and R2 was taken and finished with a reply and Citation", async () => {
     const runScenario = async (shouldFailClose: boolean) => {
       failClose = shouldFailClose;
       const listening = gate();
       const mid = gate();
-      const { core, log, mindId, runs, events } = await setup(async (request) => {
+      const { core, log, mindId, runs, events } = await setup(async (request, citeFerry) => {
         if (runs.length === 1) {
+          const cited = await citeFerry();
           request.own?.meanwhile?.((id) => {
             request.progress?.({
               kind: "answered",
-              end: { kind: "finished", reply: "First reply." },
+              end: { kind: "finished", reply: `First reply.${cited}` },
             });
             request.progress?.({ kind: "taken", id });
             mid.reached();
@@ -143,7 +203,7 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
           listening.reached();
           await mid.at;
           await mid.shut;
-          return { kind: "failed", reason: "other" };
+          return { kind: "finished", reply: `Second reply.${cited}` };
         }
         return { kind: "finished", reply: "Third reply." };
       });
@@ -159,17 +219,47 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
       await expect
         .poll(async () => (await core.noteConversation(convId)).map(recordOf))
         .toEqual([
-          ["first", "landed", "First reply."],
-          ["second", "failed", ""],
+          {
+            request: "first",
+            outcome: "landed",
+            reply: "First reply.[cite:<token>]",
+            problem: null,
+            citations: FERRY_CITED,
+          },
+          {
+            request: "second",
+            outcome: "landed",
+            reply: "Second reply.[cite:<token>]",
+            problem: null,
+            citations: FERRY_CITED,
+          },
         ]);
       // A subsequent request starts cleanly (running map wasn't leaked).
       await core.askInNote({ mindId, words: "third", conversationId: convId });
       await expect
         .poll(async () => (await core.noteConversation(convId)).map(recordOf))
         .toEqual([
-          ["first", "landed", "First reply."],
-          ["second", "failed", ""],
-          ["third", "landed", "Third reply."],
+          {
+            request: "first",
+            outcome: "landed",
+            reply: "First reply.[cite:<token>]",
+            problem: null,
+            citations: FERRY_CITED,
+          },
+          {
+            request: "second",
+            outcome: "landed",
+            reply: "Second reply.[cite:<token>]",
+            problem: null,
+            citations: FERRY_CITED,
+          },
+          {
+            request: "third",
+            outcome: "landed",
+            reply: "Third reply.",
+            problem: null,
+            citations: [],
+          },
         ]);
       return {
         turns: (await core.noteConversation(convId)).map(recordOf),
@@ -186,21 +276,22 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
     expect(failed.warned).toBe(true);
   });
 
-  // protects=when grant.end() fails after R1 answered while an untaken message waited, the carry-vs-unsent rule matches grant.end() succeeding (carried on clean finish, unsent on failure) (#3815); fails_when=grant.end() throwing overwrites R1 as failed or drops a carried message to unsent
+  // protects=when grant.end() fails after R1 answered while an untaken message waited, the carry-vs-unsent rule, stored problems and Citations match grant.end() succeeding (carried on clean finish, unsent on failure) (#3815); fails_when=grant.end() throwing overwrites R1 as failed or drops a carried message to unsent
   it.each(["finished", "failed"] as const)(
     "matches grant.end() success when R1 answered and M2 was untaken (%s)",
     async (runOutcome) => {
       const runScenario = async (shouldFailClose: boolean) => {
         failClose = shouldFailClose;
         const waiting = gate();
-        const { core, log, mindId, runs, events } = await setup(async (request) => {
+        const { core, log, mindId, runs, events } = await setup(async (request, citeFerry) => {
           if (runs.length === 1) {
+            const cited = await citeFerry();
             request.own?.meanwhile?.(() => {
               // Do not take M2; let it stay in `sent` untaken.
             });
             request.progress?.({
               kind: "answered",
-              end: { kind: "finished", reply: "First kept." },
+              end: { kind: "finished", reply: `First kept.${cited}` },
             });
             waiting.reached();
             await waiting.shut;
@@ -221,12 +312,36 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
         const expected =
           runOutcome === "finished"
             ? [
-                ["first", "landed", "First kept."],
-                ["untaken second", "landed", "Carried: untaken second"],
+                {
+                  request: "first",
+                  outcome: "landed",
+                  reply: "First kept.[cite:<token>]",
+                  problem: null,
+                  citations: FERRY_CITED,
+                },
+                {
+                  request: "untaken second",
+                  outcome: "landed",
+                  reply: "Carried: untaken second",
+                  problem: null,
+                  citations: [],
+                },
               ]
             : [
-                ["first", "landed", "First kept."],
-                ["untaken second", "unsent", ""],
+                {
+                  request: "first",
+                  outcome: "landed",
+                  reply: "First kept.[cite:<token>]",
+                  problem: null,
+                  citations: FERRY_CITED,
+                },
+                {
+                  request: "untaken second",
+                  outcome: "unsent",
+                  reply: "",
+                  problem: null,
+                  citations: [],
+                },
               ];
         await expect
           .poll(async () => (await core.noteConversation(convId)).map(recordOf), { timeout: 5_000 })
@@ -279,8 +394,14 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
       await expect
         .poll(async () => (await core.noteConversation(convId)).map(recordOf), { timeout: 5_000 })
         .toEqual([
-          ["first", "stopped", ""],
-          ["after stop", "landed", "After stop: after stop"],
+          { request: "first", outcome: "stopped", reply: "", problem: null, citations: [] },
+          {
+            request: "after stop",
+            outcome: "landed",
+            reply: "After stop: after stop",
+            problem: null,
+            citations: [],
+          },
         ]);
       return {
         turns: (await core.noteConversation(convId)).map(recordOf),
@@ -299,18 +420,26 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
     expect(failed.warned).toBe(true);
   });
 
-  // protects=when a single request finishes normally and grant.end() rejects, it still keeps its reply and landed state and does not overwrite them with failed (#3815); fails_when=grant.end() throwing turns a completed request into failed
-  it("matches grant.end() success on a single completed request", async () => {
+  // protects=when a single request finishes with a reply and Citation and grant.end() rejects, it keeps its reply, Citations, problem and landed state (#3815); fails_when=grant.end() throwing turns a completed request into failed or drops Citations
+  it("matches grant.end() success on a single completed request with Citation", async () => {
     const runScenario = async (shouldFailClose: boolean) => {
       failClose = shouldFailClose;
-      const { core, log, mindId, events } = await setup(async () => ({
+      const { core, log, mindId, events } = await setup(async (_request, citeFerry) => ({
         kind: "finished",
-        reply: "Single done.",
+        reply: `Single done.${await citeFerry()}`,
       }));
       const convId = convOf(await core.askInNote({ mindId, words: "once" }));
       await expect
         .poll(async () => (await core.noteConversation(convId)).map(recordOf))
-        .toEqual([["once", "landed", "Single done."]]);
+        .toEqual([
+          {
+            request: "once",
+            outcome: "landed",
+            reply: "Single done.[cite:<token>]",
+            problem: null,
+            citations: FERRY_CITED,
+          },
+        ]);
       return {
         turns: (await core.noteConversation(convId)).map(recordOf),
         settled: settledSummary(events),
@@ -326,14 +455,15 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
     expect(failed.warned).toBe(true);
   });
 
-  // protects=an unexpected throw from converse after an earlier request already ended via answered keeps that earlier request's reply and landed state, marks held messages unsent, and tells windows held is empty (#3815); fails_when=begin().catch overwrites the earlier landed turn to failed
+  // protects=an unexpected throw from converse after an earlier request already ended via answered keeps that earlier request's reply, Citations and landed state, marks held messages unsent, and tells windows held is empty (#3815); fails_when=begin().catch overwrites the earlier landed turn to failed
   it("keeps an earlier landed request when converse throws after answered", async () => {
     failClose = false;
     const ready = gate();
-    const { core, dataDir, log, mindId, events } = await setup(async (request) => {
+    const { core, dataDir, log, mindId, events } = await setup(async (request, citeFerry) => {
+      const cited = await citeFerry();
       request.progress?.({
         kind: "answered",
-        end: { kind: "finished", reply: "Already landed." },
+        end: { kind: "finished", reply: `Already landed.${cited}` },
       });
       ready.reached();
       await ready.shut;
@@ -363,9 +493,27 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
     await expect
       .poll(async () => (await core.noteConversation(convId)).map(recordOf))
       .toEqual([
-        ["first", "landed", "Already landed."],
-        ["held behind", "unsent", ""],
+        {
+          request: "first",
+          outcome: "landed",
+          reply: "Already landed.[cite:<token>]",
+          problem: null,
+          citations: FERRY_CITED,
+        },
+        {
+          request: "held behind",
+          outcome: "unsent",
+          reply: "",
+          problem: null,
+          citations: [],
+        },
       ]);
-    expect(events.at(-1)).toMatchObject({ state: "landed", reply: "Already landed.", held: [] });
+    expect(events.at(-1)).toMatchObject({
+      state: "landed",
+      problem: null,
+      held: [],
+    });
+    expect(normalizeTokens(events.at(-1)?.reply ?? "")).toBe("Already landed.[cite:<token>]");
+    expect(citationSummary(events.at(-1)?.citations ?? [])).toEqual(FERRY_CITED);
   });
 });

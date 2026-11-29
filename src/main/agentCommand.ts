@@ -408,9 +408,9 @@ export interface JsonLines<T> {
    */
   end?(): void;
   signal: AbortSignal;
-  /** The most its whole messages may hold; past it, it is stopped. */
+  /** The most one request's whole messages may hold; past it, the run is stopped. */
   maxBytes: number;
-  /** The most it may print in all, the messages `counted` leaves out included. */
+  /** The most one request may print in raw bytes, the messages `counted` leaves out included. */
   rawMaxBytes: number;
   /** Whether a message counts towards `maxBytes`: one that repeats what whole messages say doesn't. */
   counted?(message: Record<string, unknown>): boolean;

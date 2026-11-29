@@ -906,6 +906,27 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     },
   );
 
+  // protects=a signed-out Codex check tells the User how to sign in to Codex and check again in both languages, without offering Claude Code's Sign in button (#3815); fails_when=a signed-out Codex check leaves the User with no way forward or opens Claude Code sign-in
+  test.each([
+    [
+      "en",
+      "Codex isn’t signed in on this computer. Sign in to Codex, then Check again.",
+      "Check again",
+    ],
+    ["zh-CN", "Codex 尚未在这台电脑上登录。先登录 Codex，再点“再次核对”。", "再次核对"],
+  ] as const)(
+    "a signed-out Codex check gives a clear way forward without Claude Code's Sign in button (%s)",
+    async (language, expectedWords, again) => {
+      user(NO_MODEL, [codex], language);
+      bridge.background = { kind: "problem", pairing: codex, problem: "signed-out" };
+      expect(await askToCheck(MIND)).toBe(true);
+      const { part } = await askedLine();
+      expect(part("checks-asked")?.textContent).toBe(expectedWords);
+      expect(part("checks-asked-sign-in")).toBeNull();
+      expect(part("checks-asked-line-ask")?.textContent).toBe(again);
+    },
+  );
+
   // protects=the Chinese words for an AI that never came; fails_when=Chinese gets English words
   test("says it in Chinese too", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

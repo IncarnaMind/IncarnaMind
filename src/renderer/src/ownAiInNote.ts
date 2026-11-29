@@ -875,8 +875,12 @@ export async function discardUnsentInNote(
       said: (t) => t("noteColumn.discarded"),
       name: (t) => t("undo.name.discardMessage"),
       undo: async () => {
-        const restored = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
-        if (!restored) throw new UndoRefused((t) => t("noteColumn.discarded.gone"), null);
+        const result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+        if (result === "already-restored") {
+          readAgain();
+          throw new UndoRefused((t) => t("noteColumn.discarded.alreadyBack"), null);
+        }
+        if (result === "gone") throw new UndoRefused((t) => t("noteColumn.discarded.gone"), null);
         if (activePairing && useNoteColumns.getState().activeByPairing[activePairing] === null) {
           selectConversation(activePairing, conversationId);
         }

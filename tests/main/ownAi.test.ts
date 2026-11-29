@@ -891,89 +891,182 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     });
   }, 20_000);
 
-  // protects=a background task-notification replay on Claude Code never resets working time (#3815); fails_when=task-notification buys extra time
-  it("never resets working time on a task-notification replay", async () => {
-    useClaude({
-      run: `
-        const lines = require("node:readline").createInterface({ input: process.stdin });
-        const say = (value) => console.log(JSON.stringify(value));
-        lines.on("line", (line) => {
-          const v = JSON.parse(line);
-          if (v.type === "control_request") {
-            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
-              response: { models: [], ...${HOOKS_TAKEN} } } });
-            return;
-          }
-          if (v.type !== "user") return;
-          say({ ...v, isReplay: true });
-          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
-          setTimeout(() => {
-            say({ type: "user", isReplay: true, origin: { kind: "task-notification", runId: "r1" }, message: { role: "user", content: "task done" } });
-            setTimeout(() => say({ type: "result", subtype: "success", is_error: false, result: "Done." }), 800);
-          }, 600);
-        });
-      `,
-    });
-    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
-    try {
-      expect(
-        await createOwnAi({ conversations, runMs: 1_000 }).run({
+  // protects=a background task-notification replay or task-notification result on Claude Code never resets working time even when a user message sits untaken, and a missed echo never buys a second reset (#3815); fails_when=task-notification or a repeated result buys extra time
+  it("never resets working time on a task-notification replay or result, even with an untaken user message", async () => {
+    const runWith = async (mode: "before-answer" | "after-answer-notification" | "missed-echo") => {
+      useClaude({
+        run: `
+          const lines = require("node:readline").createInterface({ input: process.stdin });
+          const say = (value) => console.log(JSON.stringify(value));
+          let first = false;
+          lines.on("line", (line) => {
+            const v = JSON.parse(line);
+            if (v.type === "control_request") {
+              say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+                response: { models: [], ...${HOOKS_TAKEN} } } });
+              return;
+            }
+            if (v.type !== "user") return;
+            if (!first) {
+              first = true;
+              say({ ...v, isReplay: true });
+              say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+              say({ type: "system", subtype: "task_started", task_id: "t1", is_backgrounded: true });
+              say({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "t1" }] });
+              return;
+            }
+            // Second user message arrived on stdin (now in untaken); only echoed at +800ms after
+            // the mid-budget notification/stray result so an unguarded reset lets the run finish.
+            if (${JSON.stringify(mode)} === "before-answer") {
+              setTimeout(() => {
+                say({ type: "user", isReplay: true, origin: { kind: "task-notification", runId: "r1" }, message: { role: "user", content: "task done" } });
+                say({ type: "result", subtype: "success", is_error: false, result: "bg done", origin: { kind: "task-notification", runId: "r1" } });
+                setTimeout(() => {
+                  say({ ...v, isReplay: true });
+                  say({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+                  say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+                }, 700);
+              }, 600);
+            } else if (${JSON.stringify(mode)} === "after-answer-notification") {
+              // R1 answers at once (uses m2's one reset), then a task-notification result fires 600ms later.
+              say({ type: "result", subtype: "success", is_error: false, result: "R1 done." });
+              setTimeout(() => {
+                say({ type: "user", isReplay: true, origin: { kind: "task-notification", runId: "r1" }, message: { role: "user", content: "task done" } });
+                say({ type: "result", subtype: "success", is_error: false, result: "bg done", origin: { kind: "task-notification", runId: "r1" } });
+                setTimeout(() => {
+                  say({ ...v, isReplay: true });
+                  say({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+                  say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+                }, 700);
+              }, 600);
+            } else {
+              // Missed echo: R1 answers once, then a second non-notification result arrives at 600ms while untaken is still non-empty.
+              say({ type: "result", subtype: "success", is_error: false, result: "R1 done." });
+              setTimeout(() => {
+                say({ type: "result", subtype: "success", is_error: false, result: "Stray." });
+                setTimeout(() => {
+                  say({ ...v, isReplay: true });
+                  say({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+                  say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+                }, 700);
+              }, 600);
+            }
+          });
+        `,
+      });
+      const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+      try {
+        return await createOwnAi({ conversations, runMs: 1_000 }).run({
           client: "claude-code",
           server: SERVER,
           tools: "all",
-          own: { ask: async () => "deny" },
+          own: {
+            ask: async () => "deny",
+            meanwhile: (send) => {
+              setTimeout(() => send("m2", "follow up"), 50);
+            },
+          },
           instructions: INSTRUCTIONS,
           prompt: "In their note “Tides” (mindId: m1), the User's request: check",
           conversation: { key: KEY, sessionId: SESSION, resume: false },
           signal: new AbortController().signal,
-        }),
-      ).toEqual({ kind: "failed", reason: "timeout" });
-    } finally {
-      await rm(conversations, { recursive: true, force: true });
-    }
-  }, 20_000);
+        });
+      } finally {
+        await rm(conversations, { recursive: true, force: true });
+      }
+    };
 
-  // protects=a background task-notification replay on Claude Code never resets the output cap (#3815); fails_when=task-notification buys extra bytes
-  it("never resets output caps on a task-notification replay", async () => {
-    useClaude({
-      run: `
-        const lines = require("node:readline").createInterface({ input: process.stdin });
-        const say = (value) => console.log(JSON.stringify(value));
-        lines.on("line", (line) => {
-          const v = JSON.parse(line);
-          if (v.type === "control_request") {
-            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
-              response: { models: [], ...${HOOKS_TAKEN} } } });
-            return;
-          }
-          if (v.type !== "user") return;
-          say({ ...v, isReplay: true });
-          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
-          say({ type: "assistant", message: { content: [{ type: "text", text: "a".repeat(1500) }] } });
-          say({ type: "user", isReplay: true, origin: { kind: "task-notification", runId: "r1" }, message: { role: "user", content: "task done" } });
-          say({ type: "assistant", message: { content: [{ type: "text", text: "b".repeat(1500) }] } });
-          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
-        });
-      `,
+    expect(await runWith("before-answer")).toEqual({ kind: "failed", reason: "timeout" });
+    expect(await runWith("after-answer-notification")).toEqual({
+      kind: "failed",
+      reason: "timeout",
     });
-    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
-    try {
-      expect(
-        await createOwnAi({ conversations, maxRunBytes: 2_600 }).run({
+    expect(await runWith("missed-echo")).toEqual({ kind: "failed", reason: "timeout" });
+  }, 30_000);
+
+  // protects=a background task-notification replay or result on Claude Code never resets the output cap even when a user message sits untaken, and a missed echo never buys a second byte budget (#3815); fails_when=task-notification or a repeated result buys extra bytes
+  it("never resets output caps on a task-notification replay or result, even with an untaken user message", async () => {
+    const runWith = async (mode: "before-answer" | "after-answer-notification" | "missed-echo") => {
+      useClaude({
+        run: `
+          const lines = require("node:readline").createInterface({ input: process.stdin });
+          const say = (value) => console.log(JSON.stringify(value));
+          let first = false;
+          lines.on("line", (line) => {
+            const v = JSON.parse(line);
+            if (v.type === "control_request") {
+              say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+                response: { models: [], ...${HOOKS_TAKEN} } } });
+              return;
+            }
+            if (v.type !== "user") return;
+            if (!first) {
+              first = true;
+              say({ ...v, isReplay: true });
+              say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+              say({ type: "system", subtype: "task_started", task_id: "t1", is_backgrounded: true });
+              say({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "t1" }] });
+              return;
+            }
+            // Second user message arrived on stdin (now in untaken); only echoed after the second
+            // 1500-byte message so an unguarded reset lets the run finish cleanly instead of failing.
+            if (${JSON.stringify(mode)} === "before-answer") {
+              say({ type: "assistant", message: { content: [{ type: "text", text: "a".repeat(1500) }] } });
+              say({ type: "user", isReplay: true, origin: { kind: "task-notification", runId: "r1" }, message: { role: "user", content: "task done" } });
+              say({ type: "result", subtype: "success", is_error: false, result: "bg done", origin: { kind: "task-notification", runId: "r1" } });
+              say({ type: "assistant", message: { content: [{ type: "text", text: "b".repeat(1500) }] } });
+              say({ ...v, isReplay: true });
+              say({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+              say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+            } else if (${JSON.stringify(mode)} === "after-answer-notification") {
+              // R1 answers once (uses m2's one reset), then 1500 bytes + task-notification result + 1500 bytes must still hit the cap.
+              say({ type: "result", subtype: "success", is_error: false, result: "R1 done." });
+              say({ type: "assistant", message: { content: [{ type: "text", text: "a".repeat(1500) }] } });
+              say({ type: "user", isReplay: true, origin: { kind: "task-notification", runId: "r1" }, message: { role: "user", content: "task done" } });
+              say({ type: "result", subtype: "success", is_error: false, result: "bg done", origin: { kind: "task-notification", runId: "r1" } });
+              say({ type: "assistant", message: { content: [{ type: "text", text: "b".repeat(1500) }] } });
+              say({ ...v, isReplay: true });
+              say({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+              say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+            } else {
+              // Missed echo: R1 answers once, then 1500 bytes + stray result + 1500 bytes must still hit the cap.
+              say({ type: "result", subtype: "success", is_error: false, result: "R1 done." });
+              say({ type: "assistant", message: { content: [{ type: "text", text: "a".repeat(1500) }] } });
+              say({ type: "result", subtype: "success", is_error: false, result: "Stray." });
+              say({ type: "assistant", message: { content: [{ type: "text", text: "b".repeat(1500) }] } });
+              say({ ...v, isReplay: true });
+              say({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+              say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+            }
+          });
+        `,
+      });
+      const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+      try {
+        return await createOwnAi({ conversations, maxRunBytes: 2_600 }).run({
           client: "claude-code",
           server: SERVER,
           tools: "all",
-          own: { ask: async () => "deny" },
+          own: {
+            ask: async () => "deny",
+            meanwhile: (send) => {
+              setTimeout(() => send("m2", "follow up"), 50);
+            },
+          },
           instructions: INSTRUCTIONS,
           prompt: "In their note “Tides” (mindId: m1), the User's request: check",
           conversation: { key: KEY, sessionId: SESSION, resume: false },
           signal: new AbortController().signal,
-        }),
-      ).toEqual({ kind: "failed", reason: "other" });
-    } finally {
-      await rm(conversations, { recursive: true, force: true });
-    }
-  }, 20_000);
+        });
+      } finally {
+        await rm(conversations, { recursive: true, force: true });
+      }
+    };
+
+    expect(await runWith("before-answer")).toEqual({ kind: "failed", reason: "other" });
+    expect(await runWith("after-answer-notification")).toEqual({ kind: "failed", reason: "other" });
+    expect(await runWith("missed-echo")).toEqual({ kind: "failed", reason: "other" });
+  }, 30_000);
 
   // protects=Stop after a real late-request reset on Claude Code still ends the run at once (#3815); fails_when=Stop stalls after a reset
   it("still stops immediately on Stop after a late-request reset", async () => {

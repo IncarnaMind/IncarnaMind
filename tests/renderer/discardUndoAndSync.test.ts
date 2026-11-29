@@ -5,7 +5,12 @@
  */
 import { DOMParser } from "linkedom";
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { AgentPairing, NoteConversationSummary, NoteTurn } from "../../src/core/api";
+import type {
+  AgentPairing,
+  NoteConversationSummary,
+  NoteTurn,
+  RestoreDiscardedResult,
+} from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
@@ -24,7 +29,7 @@ const bridge = {
     bridge.discarded.push([conversationId, turnId]);
   },
   restored: [] as [string, string, string][],
-  restoreResult: true,
+  restoreResult: "restored" as RestoreDiscardedResult,
   restoreDiscardedInNote: async (conversationId: string, turnId: string, request: string) => {
     bridge.restored.push([conversationId, turnId, request]);
     return bridge.restoreResult;
@@ -57,7 +62,7 @@ beforeEach(() => {
   listen();
   bridge.discarded = [];
   bridge.restored = [];
-  bridge.restoreResult = true;
+  bridge.restoreResult = "restored";
   bridge.conversations = [];
   useUndo.setState({ done: [], undone: [], line: null, running: null, making: 0, places: [] });
   useNoteColumns.setState({
@@ -99,16 +104,25 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     ]);
   });
 
-  // protects=when the conversation was deleted before Undo, Undo refuses cleanly with plain EN and zh-CN words (#3815); fails_when=Undo silently succeeds or crashes on a deleted conversation
-  test("refuses cleanly on Undo when the conversation is gone, in English and Simplified Chinese", async () => {
+  // protects=when the conversation was deleted or the message was already brought back in another window, Undo refuses with the right EN and zh-CN words for each (#3815); fails_when=Undo blames deletion for an already-restored message or silently succeeds
+  test("says the right thing on Undo when the conversation is gone vs when another window already brought the message back", async () => {
     await discardUnsentInNote("conv-1", { id: "turn-unsent", request: "And add a title" });
-    bridge.restoreResult = false;
+    bridge.restoreResult = "gone";
     await useUndo.getState().undo();
-    const problem = useUndo.getState().line?.problem;
-    expect(problem?.reason(en)).toBe(
+    const gone = useUndo.getState().line?.problem;
+    expect(gone?.reason(en)).toBe(
       "That conversation was deleted, so the message can’t be brought back.",
     );
-    expect(problem?.reason(zh)).toBe("该对话已删除，无法恢复这条消息。");
+    expect(gone?.reason(zh)).toBe("该对话已删除，无法恢复这条消息。");
+
+    await discardUnsentInNote("conv-1", { id: "turn-unsent-2", request: "Already restored" });
+    bridge.restoreResult = "already-restored";
+    const before = useNoteColumns.getState().changed;
+    await useUndo.getState().undo();
+    expect(useNoteColumns.getState().changed).toBeGreaterThan(before);
+    const already = useUndo.getState().line?.problem;
+    expect(already?.reason(en)).toBe("That message is already back.");
+    expect(already?.reason(zh)).toBe("这条消息已经恢复了。");
   });
 
   // protects=another window receiving agents.noteConversationsChanged bumps changed immediately when open and clears stale turnsCache when folded so a discarded message never flashes (#3815); fails_when=the other window waits for another change or flashes a stale discarded turn when re-opening

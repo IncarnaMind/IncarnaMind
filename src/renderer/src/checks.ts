@@ -182,9 +182,10 @@ export function setOpenClaim(place: string, id: string | null): void {
       const { [place]: _gone, ...openClaim } = state.openClaim;
       return { openClaim };
     }
+    const { [place]: _gonePeek, ...restPeeking } = state.peekingClaim;
     return {
-      openClaim: { [place]: id },
-      peekingClaim: state.peekingClaim[place] === id ? { [place]: id } : {},
+      openClaim: { ...state.openClaim, [place]: id },
+      peekingClaim: state.peekingClaim[place] === id ? state.peekingClaim : restPeeking,
     };
   });
 }
@@ -196,10 +197,12 @@ export function setPeekingClaim(place: string, id: string | null): void {
       const { [place]: _gone, ...peekingClaim } = state.peekingClaim;
       return { peekingClaim };
     }
+    const { [place]: _goneOpen, ...restOpen } = state.openClaim;
+    const { [place]: _goneFocus, ...restFocus } = state.focusClaim;
     return {
-      peekingClaim: { [place]: id },
-      openClaim: state.openClaim[place] === id ? { [place]: id } : {},
-      focusClaim: state.focusClaim[place] === id ? { [place]: id } : {},
+      peekingClaim: { ...state.peekingClaim, [place]: id },
+      openClaim: state.openClaim[place] === id ? state.openClaim : restOpen,
+      focusClaim: state.focusClaim[place] === id ? state.focusClaim : restFocus,
     };
   });
 }
