@@ -204,10 +204,10 @@ import {
 } from "./refusals";
 import type { AgentRequests, RequestNamed } from "./requests";
 import {
-  fitWhile,
-  RESULT_BYTES,
-  RESULT_TOKENS,
-  resultFits,
+  DEFAULT_RESULT_BOUND,
+  fitWhile as fitWhileBound,
+  type ResultBound,
+  resultFits as resultFitsBound,
   resultSize,
   safeSlice,
 } from "./resultBound";
@@ -731,6 +731,8 @@ export interface AgentAnswer {
 
 /** Everything an outside agent can do: the methods of the core interface every transport uses. */
 export interface AgentAccess {
+  /** Result-size bound for the connected AI program (#3941). */
+  readonly resultBound?: ResultBound;
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
   readPassages(input: AgentReadInput): Promise<AgentReadResult>;
   cite(input: AgentCiteInput): Promise<AgentCiteResult>;
@@ -1135,6 +1137,8 @@ export interface AgentAccessDeps {
   /** Whether what is written is checked as it lands (Settings › AI), else it waits for the User's Check. */
   checksWritten(): boolean;
   citations: AgentCitations;
+  /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
+  resultBound?(pairingId: string): ResultBound;
   /** The requests the User made of their own AI, kept for each agent to read once (./requests). */
   requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind">;
   /** The checks the User asked of an agent, for a Note it may not have written (./askedChecks). */
@@ -2011,6 +2015,10 @@ export function createAgentAccess(
     lentExamples(reach, pairing, { grant, askedIn }),
   );
   const deps: AgentAccessDeps = { ...reach, lent };
+  const bound = deps.resultBound?.(pairingId) ?? DEFAULT_RESULT_BOUND;
+  const resultFits = (value: object) => resultFitsBound(value, bound);
+  const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
+    fitWhileBound(total, build, bound);
   const passageCites = deps.passageCites ?? createPassageCiteRegistry();
   const t: Say = (key, params) => deps.say(key, params);
   /**
@@ -2497,7 +2505,7 @@ export function createAgentAccess(
       };
     };
     const fits = (cost: { tokens: number; bytes: number }) =>
-      size.tokens + cost.tokens <= RESULT_TOKENS && size.bytes + cost.bytes <= RESULT_BYTES;
+      size.tokens + cost.tokens <= bound.tokens && size.bytes + cost.bytes <= bound.bytes;
     for (let at = position; next === null; at += PART_BATCH) {
       const batch = deps.passagesBetween(documentId, at, at + PART_BATCH - 1);
       const first = batch[0];
@@ -3941,6 +3949,7 @@ export function createAgentAccess(
   };
 
   const handedFileTool = createHandedFileTool({
+    bound,
     deps,
     t,
     call,
@@ -4007,6 +4016,7 @@ export function createAgentAccess(
   });
 
   const deckEditTools = createDeckEditTools({
+    bound,
     t,
     call,
     recheck: (id, needsWrite) => {
@@ -4074,6 +4084,7 @@ export function createAgentAccess(
   });
 
   const canvasTools = createCanvasTools({
+    bound,
     filesByPath: grant === undefined,
     deps: {
       ...deps,
@@ -4350,6 +4361,7 @@ export function createAgentAccess(
     }).result;
 
   return {
+    resultBound: bound,
     search(input, signal) {
       const query = typeof input?.query === "string" ? input.query : "";
       return call("search", query, [READ_DOCUMENTS], async (pairing) => {
@@ -4583,7 +4595,7 @@ export function createAgentAccess(
           const cost = resultSize(answer);
           const tokens = size.tokens + cost.tokens + 1;
           const bytes = size.bytes + cost.bytes + 1;
-          if (citations.length > 0 && (tokens > RESULT_TOKENS || bytes > RESULT_BYTES)) {
+          if (citations.length > 0 && (tokens > bound.tokens || bytes > bound.bytes)) {
             left = list.length - at;
             return false;
           }
@@ -5353,7 +5365,7 @@ export function createAgentAccess(
 
     listSorting(after) {
       return call("list_sorting", "", [READ_DOCUMENTS], (pairing) => {
-        const result = deps.sorting.list(sortingScope(pairing), after);
+        const result = deps.sorting.list(sortingScope(pairing), after, bound);
         return {
           result,
           count: result.documents.length,

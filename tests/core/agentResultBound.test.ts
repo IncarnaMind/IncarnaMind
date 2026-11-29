@@ -13,8 +13,11 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { createAgentServer } from "../../src/core/agents/mcp";
 import {
+  DEFAULT_RESULT_BOUND,
+  fitWhile,
   RESULT_BYTES,
   RESULT_TOKENS,
+  resultBoundFor,
   resultFits,
   resultSize,
   safeSlice,
@@ -294,15 +297,28 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     const emoji = "a😀b";
     expect(safeSlice(emoji, 2)).toBe("a");
     expect(safeSlice(emoji, 3)).toBe("a😀");
+
+    // Bound is a per-client value (all start at DEFAULT_RESULT_BOUND in #3941; #3970 tunes per client).
+    for (const client of ["claude-code", "codex", "opencode", null, undefined] as const) {
+      expect(resultBoundFor(client)).toEqual(DEFAULT_RESULT_BOUND);
+    }
+    const narrow = { tokens: 100, bytes: 400 };
+    expect(resultFits({ text: "a".repeat(380) }, narrow)).toBe(true);
+    expect(resultFits({ text: "a".repeat(420) }, narrow)).toBe(false);
+    expect(fitWhile(500, (n) => ({ text: "a".repeat(n) }), narrow).count).toBe(389);
   });
 
-  // protects=any oversized Tool result logs only tool name and sizes via agents.resultOverBound, never content; fails_when=oversized callback isn't called or leaks payload text
+  // protects=any oversized Tool result logs only tool name and sizes via agents.resultOverBound, never content, honoring the connected AI program's resultBound; fails_when=oversized callback isn't called, ignores resultBound, or leaks payload text
   it("logs only tool name and sizes if any result ever exceeds the bound", async () => {
     const secret = "SECRET_CANARY_PAYLOAD_999";
     const huge = `${secret} ${"x".repeat(RESULT_BYTES + 2_000)}`;
     const logged: { tool: string; size: Measured }[] = [];
     const access = {
+      resultBound: { tokens: 100, bytes: 400 },
       readRequest: async () => ({ mindId: null, title: "", request: huge }),
+      listMinds: async () => ({
+        folders: [{ id: "f", name: "x".repeat(450), documents: 0, documentList: [], minds: [] }],
+      }),
     } as unknown as AgentAccess;
     const { server } = createAgentServer(access, "0.0.0", false, (tool, size) => {
       logged.push({ tool, size });
@@ -313,10 +329,14 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     const client = new Client({ name: "test", version: "0.0.0" });
     await client.connect(pairTransport(toServer, toClient));
     const res = await client.callTool({ name: "read_request", arguments: {} });
+    await client.callTool({ name: "list_minds", arguments: {} });
     expect((res as { isError?: boolean }).isError ?? false).toBe(false);
-    expect(logged).toHaveLength(1);
+    expect(logged).toHaveLength(2);
     expect(logged[0]?.tool).toBe("read_request");
     expect(logged[0]?.size.bytes).toBeGreaterThan(RESULT_BYTES);
+    expect(logged[1]?.tool).toBe("list_minds");
+    expect(logged[1]?.size.bytes).toBeGreaterThan(400);
+    expect(logged[1]?.size.bytes).toBeLessThan(RESULT_BYTES);
     expect(JSON.stringify(logged)).not.toContain(secret);
     await client.close();
   });

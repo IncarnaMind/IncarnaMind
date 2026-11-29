@@ -21,7 +21,14 @@ import type { AdmittedPairing } from "./access";
 import type { AgentCitation } from "./citations";
 import { CITATION_OR_HANDLE_EXACT, CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { AgentRefusedError } from "./refusals";
-import { fitWhile, RESULT_BYTES, resultFits, safeSlice } from "./resultBound";
+import {
+  DEFAULT_RESULT_BOUND,
+  fitWhile,
+  RESULT_BYTES,
+  type ResultBound,
+  resultFits,
+  safeSlice,
+} from "./resultBound";
 
 const READS_DOCUMENTS: Effect = { action: "read", scope: { kind: "documents" } };
 const WRITES_LIBRARY: Effect = { action: "write", scope: { kind: "library" } };
@@ -52,6 +59,8 @@ export interface DeckDocumentInfo {
 }
 
 export interface DeckEditToolContext {
+  /** Result-size bound for the connected AI program (#3941). */
+  bound?: ResultBound;
   t(key: MessageKey, params?: MessageParams): string;
   call<T>(
     tool: AgentToolName,
@@ -243,6 +252,7 @@ function boundDeckResult(
   totalSlides: number,
   fromShape: number,
   t: DeckEditToolContext["t"],
+  bound: ResultBound = DEFAULT_RESULT_BOUND,
 ): Record<string, unknown> {
   const [headSlide, ...tailSlides] = slides;
   const effectiveSlides =
@@ -270,7 +280,7 @@ function boundDeckResult(
       slides: effectiveSlides.slice(0, keptCount),
     };
   };
-  const fitted = fitWhile(effectiveSlides.length, buildWhole);
+  const fitted = fitWhile(effectiveSlides.length, buildWhole, bound);
   const [first, ...afterFirst] = effectiveSlides;
   if (fitted.count > 0 || !first) return fitted.result;
 
@@ -306,7 +316,7 @@ function boundDeckResult(
       slides: [{ ...first, notes, shapes: first.shapes.slice(0, shapeCount) }],
     };
   };
-  const byShapes = fitWhile(first.shapes.length, (shapeCount) => buildSlide(shapeCount));
+  const byShapes = fitWhile(first.shapes.length, (shapeCount) => buildSlide(shapeCount), bound);
   if (byShapes.count > 0) return byShapes.result;
 
   // A single shape (or speaker notes) alone exceeds the bound: clip its text/rows/notes so it fits.
@@ -354,7 +364,7 @@ function boundDeckResult(
       ],
     };
   };
-  return fitWhile(RESULT_BYTES, buildClipped).result;
+  return fitWhile(bound.bytes, buildClipped, bound).result;
 }
 
 /**
@@ -510,6 +520,7 @@ export function createDeckEditTools(context: DeckEditToolContext) {
           structure.slideCount,
           fromShape,
           context.t,
+          context.bound ?? DEFAULT_RESULT_BOUND,
         );
         const keptSlides = Array.isArray(result.slides) ? result.slides.length : 0;
         return {
@@ -725,14 +736,21 @@ export function createDeckEditTools(context: DeckEditToolContext) {
               }),
             };
           };
+          const bound = context.bound ?? DEFAULT_RESULT_BOUND;
           let result = buildProposed(allOverflow.length, unfoundCitations.length);
-          if (!resultFits(result)) {
-            const keptUnfound = fitWhile(unfoundCitations.length, (u) =>
-              buildProposed(Math.min(allOverflow.length, 5), u),
+          if (!resultFits(result, bound)) {
+            const keptUnfound = fitWhile(
+              unfoundCitations.length,
+              (u) => buildProposed(Math.min(allOverflow.length, 5), u),
+              bound,
             ).count;
-            result = fitWhile(allOverflow.length, (o) => buildProposed(o, keptUnfound)).result;
-            if (!resultFits(result)) {
-              result = fitWhile(unfoundCitations.length, (u) => buildProposed(0, u)).result;
+            result = fitWhile(
+              allOverflow.length,
+              (o) => buildProposed(o, keptUnfound),
+              bound,
+            ).result;
+            if (!resultFits(result, bound)) {
+              result = fitWhile(unfoundCitations.length, (u) => buildProposed(0, u), bound).result;
             }
           }
           return {

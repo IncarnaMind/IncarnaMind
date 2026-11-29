@@ -21,7 +21,7 @@ import { tokensOutsideText } from "../canvases/markers";
 import { networkReferences } from "../canvases/references";
 import type { AdmittedPairing } from "./access";
 import { AgentRefusedError, MAX_PATH_CHARS, NotReachedError, text, whole } from "./refusals";
-import { fitWhile } from "./resultBound";
+import { DEFAULT_RESULT_BOUND, fitWhile, type ResultBound } from "./resultBound";
 
 /** The most versions, first publishes and updates together, one pairing publishes in an hour. */
 export const MAX_CANVAS_VERSIONS_AN_HOUR = 60;
@@ -100,6 +100,8 @@ interface Done<T> {
 export interface CanvasToolContext {
   /** Whether a Canvas may name files by their paths: not for a run IncarnaMind started (ADR-0034). */
   filesByPath: boolean;
+  /** Result-size bound for the connected AI program (#3941). */
+  bound?: ResultBound;
   deps: CanvasToolDeps;
   t(key: MessageKey, params?: MessageParams): string;
   call<T>(
@@ -331,7 +333,12 @@ export function createCanvasTools(context: CanvasToolContext) {
           };
         };
         // A Canvas in Chinese holds fewer characters a part than one in English (#3941).
-        return { result: fitWhile(CANVAS_PAGE_CHARS, part).result, count: 1, documentIds: [] };
+        const bound = context.bound ?? DEFAULT_RESULT_BOUND;
+        return {
+          result: fitWhile(CANVAS_PAGE_CHARS, part, bound).result,
+          count: 1,
+          documentIds: [],
+        };
       });
     },
 

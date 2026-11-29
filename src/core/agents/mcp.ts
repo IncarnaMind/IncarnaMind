@@ -38,7 +38,7 @@ import {
   READ_PART_TOKENS,
 } from "./access";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
-import { resultFits, resultSize } from "./resultBound";
+import { DEFAULT_RESULT_BOUND, resultFits, resultSize } from "./resultBound";
 
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
@@ -238,6 +238,7 @@ export function createAgentServer(
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
   const tool = (name: AgentToolName) => name;
+  const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
   const answer = async (name: AgentToolName, run: () => Promise<object>) => {
     let result: object;
     try {
@@ -245,7 +246,7 @@ export function createAgentServer(
     } catch (error) {
       return refused(error);
     }
-    if (!resultFits(result)) oversized(name, resultSize(result));
+    if (!resultFits(result, bound)) oversized(name, resultSize(result));
     return ok(result);
   };
 

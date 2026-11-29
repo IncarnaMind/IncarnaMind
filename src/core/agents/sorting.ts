@@ -25,7 +25,13 @@ import { BATCH_EXCERPT_TOKENS, excerptFromPassages, kindId, kindOfId } from "../
 import { kindName } from "../tags/kinds";
 import { READ_PART_TOKENS } from "./access";
 import { AgentRefusedError } from "./refusals";
-import { fitWhile, RESULT_BYTES, RESULT_TOKENS, resultSize, safeSlice } from "./resultBound";
+import {
+  DEFAULT_RESULT_BOUND,
+  fitWhile,
+  type ResultBound,
+  resultSize,
+  safeSlice,
+} from "./resultBound";
 
 /**
  * The most Documents one normal list_sorting answer holds and one propose_sorting call takes. An
@@ -433,6 +439,7 @@ export function createAgentSorting(
     maxDocs = SORTING_MOST,
     minExcerpt = MIN_EXCERPT_TOKENS,
     extra: { tagsOnly?: true; note?: string } = {},
+    bound: ResultBound = DEFAULT_RESULT_BOUND,
   ): SortingBatch {
     let start = 0;
     if (after !== "") {
@@ -464,7 +471,7 @@ export function createAgentSorting(
     let size = { tokens: base.tokens, bytes: base.bytes };
     const perDocBudget =
       compact && pageRows.length > 0
-        ? Math.floor((Math.min(READ_PART_TOKENS, RESULT_TOKENS) - size.tokens) / pageRows.length)
+        ? Math.floor((Math.min(READ_PART_TOKENS, bound.tokens) - size.tokens) / pageRows.length)
         : null;
     const documents: SortingBatch["documents"] = [];
     for (const row of pageRows) {
@@ -500,24 +507,26 @@ export function createAgentSorting(
       let cost = resultSize(doc);
       if (
         documents.length > 0 &&
-        (size.tokens + cost.tokens + 1 > RESULT_TOKENS ||
-          size.bytes + cost.bytes + 1 > RESULT_BYTES)
+        (size.tokens + cost.tokens + 1 > bound.tokens || size.bytes + cost.bytes + 1 > bound.bytes)
       ) {
         break;
       }
       if (
         documents.length === 0 &&
-        (size.tokens + cost.tokens + 1 > RESULT_TOKENS ||
-          size.bytes + cost.bytes + 1 > RESULT_BYTES)
+        (size.tokens + cost.tokens + 1 > bound.tokens || size.bytes + cost.bytes + 1 > bound.bytes)
       ) {
-        const fitted = fitWhile(text.length, (chars) => ({
-          ...extra,
-          documents: [{ ...publicRow, text: safeSlice(text, chars) }],
-          total,
-          folders,
-          tags,
-          next: slice.length > 1 ? publicRow.id : null,
-        }));
+        const fitted = fitWhile(
+          text.length,
+          (chars) => ({
+            ...extra,
+            documents: [{ ...publicRow, text: safeSlice(text, chars) }],
+            total,
+            folders,
+            tags,
+            next: slice.length > 1 ? publicRow.id : null,
+          }),
+          bound,
+        );
         doc = fitted.result.documents[0] ?? { ...publicRow, text: "" };
         cost = resultSize(doc);
       }
@@ -632,7 +641,7 @@ export function createAgentSorting(
   }
 
   return {
-    list(scope: Scope, after = ""): SortingBatch {
+    list(scope: Scope, after = "", bound: ResultBound = DEFAULT_RESULT_BOUND): SortingBatch {
       if (typeof after !== "string" || after.length > 100) throw refuse();
       const key = scopeKeyOf(scope);
       const all = allWaiting(scope.documents);
@@ -731,6 +740,10 @@ export function createAgentSorting(
               choices(scope),
               true,
               session.sampleIds,
+              SORTING_MOST,
+              MIN_EXCERPT_TOKENS,
+              {},
+              bound,
             );
             if (after === "") session.servedVersions.clear();
             for (const doc of batch.documents) session.servedVersions.set(doc.id, doc.version);
@@ -767,6 +780,10 @@ export function createAgentSorting(
             choices(scope),
             true,
             order,
+            SORTING_MOST,
+            MIN_EXCERPT_TOKENS,
+            {},
+            bound,
           );
           if (after === "") session.servedVersions.clear();
           for (const doc of batch.documents) session.servedVersions.set(doc.id, doc.version);
@@ -801,13 +818,26 @@ export function createAgentSorting(
           TAG_BATCH_MOST,
           MIN_TAG_EXCERPT_TOKENS,
           { tagsOnly: true, note: say("agents.sorting.tagsOnlyNote") },
+          bound,
         );
         if (after === "") session.servedVersions.clear();
         for (const doc of batch.documents) session.servedVersions.set(doc.id, doc.version);
         return batch;
       }
 
-      return buildBatch(all, after, all.length, folderChoices(scope, false), choices(scope));
+      return buildBatch(
+        all,
+        after,
+        all.length,
+        folderChoices(scope, false),
+        choices(scope),
+        false,
+        undefined,
+        SORTING_MOST,
+        MIN_EXCERPT_TOKENS,
+        {},
+        bound,
+      );
     },
 
     /** What it took, and the Documents of the proposals it took. */

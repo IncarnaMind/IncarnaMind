@@ -81,6 +81,7 @@ import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
 import { createAgentRequests, type KeptRequest } from "./requests";
+import { resultBoundFor } from "./resultBound";
 import {
   AgentEndpointError,
   type AgentListener,
@@ -679,6 +680,7 @@ export function createAgents(options: AgentsOptions) {
   const accessDeps: AgentAccessDeps = {
     ...options.access,
     admit,
+    resultBound: (id) => resultBoundFor(findPairing(id)?.client),
     reachOf,
     record,
     notesWrittenSince,

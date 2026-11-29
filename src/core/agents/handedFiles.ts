@@ -16,7 +16,13 @@ import { NOT_IN_A_FOLDER_ID } from "../api";
 import { isInside } from "../documents/files";
 import type { AdmittedPairing } from "./access";
 import { AgentRefusedError, MAX_PATH_CHARS, text } from "./refusals";
-import { fitWhile, resultFits, safeSlice } from "./resultBound";
+import {
+  DEFAULT_RESULT_BOUND,
+  fitWhile,
+  type ResultBound,
+  resultFits,
+  safeSlice,
+} from "./resultBound";
 
 /** The largest file one hand-over reads. */
 export const MAX_HANDED_BYTES = 50 * 1024 * 1024;
@@ -168,6 +174,8 @@ export interface HandedFileToolDeps {
 }
 
 export interface HandedFileToolContext {
+  /** Result-size bound for the connected AI program (#3941). */
+  bound?: ResultBound;
   deps: HandedFileToolDeps;
   t(key: MessageKey, params?: MessageParams): string;
   call<T>(
@@ -383,18 +391,25 @@ export function createHandedFileTool(context: HandedFileToolContext) {
           const left = handedLeft(check.claims.length - claimCount, allDiffer.length - differCount);
           return { ...base, claims, formulas, ...(left !== undefined && { left }) };
         };
+        const bound = context.bound ?? DEFAULT_RESULT_BOUND;
         let handed = buildHanded(allClaims.length, allDiffer.length);
-        if (!resultFits(handed)) {
+        if (!resultFits(handed, bound)) {
           // Fit claims first, leaving room for differing formulas if both are large (#3941).
-          const keptDiffer = fitWhile(allDiffer.length, (differCount) =>
-            buildHanded(Math.min(allClaims.length, 5), differCount),
+          const keptDiffer = fitWhile(
+            allDiffer.length,
+            (differCount) => buildHanded(Math.min(allClaims.length, 5), differCount),
+            bound,
           ).count;
-          handed = fitWhile(allClaims.length, (claimCount) =>
-            buildHanded(claimCount, keptDiffer),
+          handed = fitWhile(
+            allClaims.length,
+            (claimCount) => buildHanded(claimCount, keptDiffer),
+            bound,
           ).result;
-          if (!resultFits(handed)) {
-            handed = fitWhile(allDiffer.length, (differCount) =>
-              buildHanded(0, differCount),
+          if (!resultFits(handed, bound)) {
+            handed = fitWhile(
+              allDiffer.length,
+              (differCount) => buildHanded(0, differCount),
+              bound,
             ).result;
           }
         }
