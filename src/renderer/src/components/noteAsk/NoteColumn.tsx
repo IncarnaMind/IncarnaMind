@@ -265,6 +265,15 @@ const roomForNewest = (element: HTMLElement) => {
   element.style.setProperty("--newest-room", `${room}px`);
 };
 
+function endScroll(element: HTMLDivElement, pinnedTurnId: string | null): number {
+  const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+  if (!pinnedTurnId) return bottom;
+  const running = element.querySelector<HTMLElement>(
+    `[data-turn-id="${CSS.escape(pinnedTurnId)}"]`,
+  );
+  return running ? Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8)) : bottom;
+}
+
 /**
  * The conversation's turns, `turns` as read while it is open (null until then), newest in view,
  * scrolling in their own place: the column's body, or the panel that opens upward inside the
@@ -320,6 +329,9 @@ export function NoteConversationBody({
     turns?.find((turn) => ASKS_NOTHING.has(trails[turn.id]?.mode ?? turn.mode ?? ""))?.id ?? null;
 
   const atEnd = useRef(true);
+  const pinnedRunningTurn = useRef<string | null>(null);
+  pinnedRunningTurn.current =
+    going && ask?.turnId && turns?.some((each, i) => i > ranAt && isHeld(each)) ? ask.turnId : null;
   const shown = useRef({
     conversationId: null as string | null,
     mindId: "",
@@ -357,7 +369,7 @@ export function NoteConversationBody({
       const target = Math.max(0, turn.offsetTop - 8);
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     } else if (atEnd.current) {
-      const target = Math.max(0, element.scrollHeight - element.clientHeight);
+      const target = endScroll(element, pinnedRunningTurn.current);
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     }
     markScrolled(element);
@@ -382,7 +394,7 @@ export function NoteConversationBody({
     };
     const observer = new ResizeObserver(() => {
       roomForNewest(element);
-      const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+      const bottom = endScroll(element, pinnedRunningTurn.current);
       if (atEnd.current && Math.abs(element.scrollTop - bottom) > 1) element.scrollTop = bottom;
     });
     observer.observe(element);
@@ -420,12 +432,9 @@ export function NoteConversationBody({
           questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
           first={turn.id === firstOwn}
           modeLine={turn.id === modeTurn}
-          newest={
-            index === turns.length - 1 &&
-            (ask?.turnId === turn.id ||
-              (ask?.queued.includes(turn.id) ?? false) ||
-              (ask?.held.includes(turn.id) ?? false))
-          }
+          // Only the active turn claims the viewport's room; a message held or queued behind a
+          // running request stays below it so the running request remains in view (#3919).
+          newest={index === turns.length - 1 && ask?.turnId === turn.id}
           oldest={turn.outcome === "held" && turn.id === turns.find(isHeld)?.id}
           // The reply's one action, Accept all or Undo, is under the last reply, as the line's is,
           // and appears only when the edited Note is the one in front (#3731).
