@@ -61,6 +61,11 @@ const bridge = {
   stopOwnAiCheck: async (mindId: string) => {
     bridge.stopped.push(mindId);
   },
+  signInOpened: 0,
+  openClaudeCodeSignIn: async () => {
+    bridge.signInOpened += 1;
+    return { kind: "signing-in" };
+  },
   /** Whether the User's command line is on this computer, as the core finds it (#3627). */
   runsHere: [] as string[],
   ownAiRunsHere: async () => bridge.runsHere,
@@ -893,30 +898,39 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     },
   );
 
-  // protects=a run that can't start or fails says why in plain words, in English and Chinese, with Check again, which runs it in the background again; fails_when=a failure leaves the line checking, says nothing of why, or Check again opens the link
+  // protects=a run that can't start or fails says why in plain words, in English and Chinese, naming no terminal when signed out and offering Sign in beside Check again, which runs it in the background again (#3815); fails_when=a failure leaves the line checking, names a terminal, omits Sign in, or Check again opens the link
   test.each([
     [
       "en",
-      "Claude Code isn’t signed in: sign in to it in a terminal, then Check again.",
+      "Claude Code isn’t signed in on this computer.",
       "Claude Code stopped: your Claude plan or API key has reached its limit. Try again later.",
+      "Sign in",
       "Check again",
     ],
     [
       "zh-CN",
-      "Claude Code 尚未登录：在终端中登录后，再点“核对”。",
+      "Claude Code 尚未在这台电脑上登录。",
       "Claude Code 已停止：你的 Claude 订阅或 API 密钥已达用量上限。稍后再试。",
+      "登录",
       "再次核对",
     ],
   ] as const)(
-    "a run that can't start or fails says why, with Check again (%s)",
-    async (language, signedOut, limit, again) => {
+    "a run that can't start or fails says why, with Sign in and Check again (%s)",
+    async (language, signedOut, limit, signIn, again) => {
+      bridge.signInOpened = 0;
       user(NO_MODEL, [claude], language);
       bridge.background = { kind: "problem", pairing: claude, problem: "signed-out" };
       expect(await askToCheck(MIND)).toBe(true);
       const { part } = await askedLine();
       expect(part("checks-asked")?.textContent).toBe(signedOut);
+      expect(part("checks-asked")?.textContent).not.toMatch(/terminal|终端/i);
       expect(part("checks-asked")?.dataset.state).toBe("failed");
+      expect(part("checks-asked-sign-in")?.textContent).toBe(signIn);
       expect(part("checks-asked-line-ask")?.textContent).toBe(again);
+
+      await act(async () => part("checks-asked-sign-in")?.click());
+      await act(async () => undefined);
+      expect(bridge.signInOpened).toBe(1);
 
       bridge.background = { kind: "started", pairing: claude };
       await act(async () => part("checks-asked-line-ask")?.click());
@@ -934,6 +948,28 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
           });
       });
       expect(part("checks-asked")?.textContent).toBe(limit);
+      expect(part("checks-asked-sign-in")).toBeNull();
+    },
+  );
+
+  // protects=a signed-out Codex check tells the User how to sign in to Codex and check again in both languages, without offering Claude Code's Sign in button (#3815); fails_when=a signed-out Codex check leaves the User with no way forward or opens Claude Code sign-in
+  test.each([
+    [
+      "en",
+      "Codex isn’t signed in on this computer. Sign in to Codex, then Check again.",
+      "Check again",
+    ],
+    ["zh-CN", "Codex 尚未在这台电脑上登录。先登录 Codex，再点“再次核对”。", "再次核对"],
+  ] as const)(
+    "a signed-out Codex check gives a clear way forward without Claude Code's Sign in button (%s)",
+    async (language, expectedWords, again) => {
+      user(NO_MODEL, [codex], language);
+      bridge.background = { kind: "problem", pairing: codex, problem: "signed-out" };
+      expect(await askToCheck(MIND)).toBe(true);
+      const { part } = await askedLine();
+      expect(part("checks-asked")?.textContent).toBe(expectedWords);
+      expect(part("checks-asked-sign-in")).toBeNull();
+      expect(part("checks-asked-line-ask")?.textContent).toBe(again);
     },
   );
 

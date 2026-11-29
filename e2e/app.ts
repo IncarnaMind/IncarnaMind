@@ -336,6 +336,8 @@ export interface LaunchOptions {
   ownAi?: string;
   /** The command that stands in for the User's Codex the same way (#3639). */
   ownCodex?: string;
+  /** The command that stands in for the User's OpenCode in a Note's conversation (#3653). */
+  ownOpenCode?: string;
   /** Documents wait to be read until the test lets them go (`releaseReading`, #3906). Test build only. */
   holdReading?: boolean;
   /**
@@ -450,6 +452,7 @@ export async function launchApp(
     ownAi,
     claudeInstaller,
     ownCodex,
+    ownOpenCode,
     holdReading = false,
     extraEnv,
     extraArgs = [],
@@ -515,6 +518,7 @@ export async function launchApp(
     INCARNAMIND_TEST_OWN_AI: ownAi,
     INCARNAMIND_TEST_CLAUDE_INSTALLER: claudeInstaller,
     INCARNAMIND_TEST_OWN_CODEX: ownCodex,
+    INCARNAMIND_TEST_OWN_OPENCODE: ownOpenCode,
     INCARNAMIND_TEST_HOLD_READING: holdReading ? "1" : undefined,
     ...extraEnv,
   });

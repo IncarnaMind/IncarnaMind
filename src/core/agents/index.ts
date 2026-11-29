@@ -115,8 +115,11 @@ export const HOSTED_FLOW_SENDS: readonly DataKind[] = [
   "own-ai-context",
 ];
 
-/** The agents IncarnaMind can start for a check, by the client their pairing was set up for. */
-export const HOSTED_CLIENTS: readonly string[] = ["claude-code", "codex"];
+/** The agents IncarnaMind can start in the background, by the client their pairing was set up for. */
+export const HOSTED_CLIENTS: readonly string[] = ["claude-code", "codex", "opencode"];
+
+/** Agents whose connect sheet agrees to running them in the background at connect time. */
+const HOSTED_ON_CONNECT: readonly string[] = ["claude-code", "codex"];
 
 /**
  * What connecting each of them agrees to, by the line its connect sheet shows: Codex's names the
@@ -528,7 +531,7 @@ export function createAgents(options: AgentsOptions) {
    */
   const chooseFlows = (pairing: { id: string; name: string }, client: string | null) =>
     options.consent.choose(
-      HOSTED_CLIENTS.includes(client ?? "") ? ["agents", "hosted-agents"] : ["agents"],
+      HOSTED_ON_CONNECT.includes(client ?? "") ? ["agents", "hosted-agents"] : ["agents"],
       serviceOf(pairing),
       HOSTED_UNNAMED[client ?? ""],
     );

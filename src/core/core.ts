@@ -10385,6 +10385,15 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       ownAiConversations.discard(conversationId, turnId);
     },
+    restoreDiscardedInNote: async (conversationId, turnId, request) => {
+      if (
+        typeof conversationId !== "string" ||
+        typeof turnId !== "string" ||
+        typeof request !== "string"
+      )
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      return ownAiConversations.restoreDiscarded(conversationId, turnId, request);
+    },
     sendNowInNote: async (conversationId, turnId) => {
       if (typeof conversationId !== "string" || typeof turnId !== "string")
         throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -10474,7 +10483,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ownAiRunsHere: async () => {
       const runner = adapters.ownAi;
       if (!runner) return [];
-      const clients = ["claude-code", "codex"] as const;
+      const clients = ["claude-code", "codex", "opencode"] as const;
       const here = await Promise.all(clients.map((client) => runner.installed(client)));
       return clients.filter((_, at) => here[at]);
     },

@@ -200,6 +200,9 @@ const testOwnAiStallMs =
 /** Test-only launch flag: the same for the User's Codex (#3639), so no test starts the computer's own `codex`. */
 const testOwnCodex =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_CODEX : undefined;
+/** Test-only launch flag: the same for the User's OpenCode (#3653), so no test starts the computer's own `opencode`. */
+const testOwnOpenCode =
+  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_OPENCODE : undefined;
 /** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
 const testOwnAiRunMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
@@ -1209,10 +1212,11 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
           }),
         }
       : {
-          ...((testOwnAi || testOwnCodex) && {
+          ...((testOwnAi || testOwnCodex || testOwnOpenCode) && {
             ownAi: createOwnAi({
               command: testOwnAi ?? null,
               codexCommand: testOwnCodex ?? null,
+              opencodeCommand: testOwnOpenCode ?? null,
               conversations: join(dataDir, "Own AI conversations"),
               ...(testOwnAiStallMs > 0 && {
                 stallMs: testOwnAiStallMs,

@@ -3697,6 +3697,10 @@ export const zhCN = {
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话；以及你向通话助手提的问题。Codex 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
   "consent.data.own-ai-context.codex":
     "在笔记的对话里，Codex 按它自己的设置加入的内容：你在它自己文件夹里的 AGENTS.md、你的技能，以及你自己的服务器、应用、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用它的记忆",
+  "consent.data.note-requests.opencode":
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。OpenCode 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
+  "consent.data.own-ai-context.opencode":
+    "在笔记的对话里，OpenCode 按它自己的设置加入的内容：你的全局 OpenCode 配置、说明和技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用对话文件夹里的项目配置",
   "consent.data.own-ai-context":
     "在笔记的对话里，Claude Code 按它自己的设置加入的内容：你的 CLAUDE.md 文件、它的记忆、你的技能，以及你自己的服务器、连接器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.source-quotes":
@@ -8099,6 +8103,7 @@ export const zhCN = {
   "consent.flow.hosted-agents": "在后台运行你的 AI",
   "consent.flow.hosted-agents.purpose":
     "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
+  "consent.flow.hosted-agents.purpose.opencode": "在你于笔记底部提问时，在这台电脑上启动 OpenCode",
   "consent.flow.agent-install": "安装 Claude Code",
   "consent.flow.agent-install.purpose": "从 Anthropic 下载并安装 Claude Code 到你的用户文件夹",
   "consent.data.installer-request":
@@ -8651,6 +8656,8 @@ export const zhCN = {
     "只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话。它只能使用 IncarnaMind，做其他事会被 IncarnaMind 停下。",
   "agents.connect.codexInstructions":
     "这样运行时，Codex 也会读取你自己的说明文件，即 Codex 文件夹里的 AGENTS.md（如有 AGENTS.override.md，则改读它）。",
+  "agents.connect.opencodeServers":
+    "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
   "agents.connect.details": "详情",
   "agents.connect.fileChange": "IncarnaMind 会在 {path} 中添加以下内容：",
   "agents.connect.backup": "它会把该文件现在的样子保留一份在 {path}，直到你断开连接。",
@@ -8746,7 +8753,9 @@ export const zhCN = {
   "agents.asked.short.failed": "{agent}已停止",
   "agents.asked.short.unavailable": "无法核对",
   "agents.ownCheck.openSettings": "打开设置",
-  "agents.ownCheck.problem.signed-out": "{agent} 尚未登录：在终端中登录后，再点“核对”。",
+  "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
+  "agents.ownCheck.problem.signed-out.other":
+    "{agent} 尚未在这台电脑上登录。先登录 {agent}，再点“再次核对”。",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} 版本过旧：请更新到 {lowest} 或更高版本，再点“核对”。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
@@ -8871,6 +8880,7 @@ export const zhCN = {
   "noteColumn.model": "这篇笔记的对话所用的模型",
   "noteAsk.modelNone": "模型",
   "noteAsk.modelBusy": "这次请求结束后可以换模型",
+  "noteAsk.model.opencodeHosted": "运行在 OpenCode 的服务器（opencode.ai）",
   "noteAsk.mode.title": "{agent} 行动前",
   "noteAsk.mode.default": "先询问",
   "noteAsk.mode.default.about": "笔记和资料库之外的事，都先问你。",
@@ -8898,6 +8908,10 @@ export const zhCN = {
   "noteColumn.waiting": "等待中",
   "noteColumn.notSent": "未发送",
   "noteColumn.discard": "舍弃",
+  "noteColumn.discarded": "已舍弃这条消息。",
+  "noteColumn.discarded.alreadyBack": "这条消息已经恢复了。",
+  "noteColumn.discarded.gone": "该对话已删除，无法恢复这条消息。",
+  "undo.name.discardMessage": "舍弃消息",
   "noteColumn.sendNow": "立即发送",
   "noteColumn.edit.message": "编辑消息",
   "noteColumn.edit.cancel": "取消",
@@ -9078,6 +9092,7 @@ export const zhCN = {
   "noteAsk.problem.too-old":
     "{agent} {found} 版本过旧，需要 {lowest} 或更高版本。更新后再发送一次。",
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
+  "noteAsk.problem.bad-config": "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.plan-limit": "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",

@@ -17,6 +17,7 @@ export function AskAgentLine({
   label,
   onAsk,
   onContinue,
+  before,
   setUp,
   testId,
   className = "",
@@ -28,6 +29,8 @@ export function AskAgentLine({
   onAsk(agent: AgentPairing): void;
   /** The same ask, for the chat the User has open in the first agent's app (#3588). */
   onContinue?(agent: AgentPairing): void;
+  /** Primary action before asking again, such as Sign in when the agent is signed out (#3815). */
+  before?: ProblemAction;
   /** Setting up a model after it; none where the User's own AI is already the way. */
   setUp?: ProblemAction;
   testId: string;
@@ -50,6 +53,7 @@ export function AskAgentLine({
       <MetaLine
         as="div"
         parts={[
+          before && <LineAction key="before" action={before} />,
           <span key="ask" className="inline-flex items-center gap-0.5">
             <LineAction
               ref={ask}
