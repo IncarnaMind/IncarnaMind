@@ -352,7 +352,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
                 table: {
                   columns: ["Depot", "Q3", "Prior", "Notes", "Routes", "Schedule"],
                   rows: bigRows,
-                  totalRows: bigRows.length,
+                  rowCount: bigRows.length,
+                  columnCount: 6,
                 },
               })),
             ],
