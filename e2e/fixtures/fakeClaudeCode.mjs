@@ -13,7 +13,8 @@
 // ("plan", "timetable", "explain" and "summary" answer in Chinese to a request in Chinese); "fix"
 // rewrites the sentences a request quotes as its ".fix" file says, once its ".step" reaches 2;
 // "summary-two" writes the summary's heading and first paragraph, waits until the mode file's
-// ".step" reaches 1, then adds a second paragraph after them; "summary-long" writes a summary of
+// ".step" reaches 1, then adds a second paragraph after them, keeping what each change was told in
+// the mode file's ".told"; "summary-long" writes a summary of
 // six interviews, four list items each, keeping what its change was told in the mode file's
 // ".told", and "shorten" then takes out every item but the first two; "shorten-stale" does so on
 // what the summary was told, with no read first (#3917);
@@ -917,17 +918,21 @@ async function run(message) {
       return;
     }
     if (mode === "summary-two") {
+      const told = [];
       // Each change at the Note's end, as the instructions say for a note with named paragraphs.
       const atEnd = async (text) => {
         const read = await use("read_mind", { mindId, named: true });
         const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
           Number(each[1]),
         );
-        await use("propose_changes", {
-          mindId,
-          version: read?.version,
-          changes: [{ paragraph: `¶${Math.max(0, ...names)}+`, text }],
-        });
+        told.push(
+          await use("propose_changes", {
+            mindId,
+            version: read?.version,
+            changes: [{ paragraph: `¶${Math.max(0, ...names)}+`, text }],
+          }),
+        );
+        writeFileSync(`${modeFile}.told`, JSON.stringify(told));
       };
       await atEnd(
         chinese
