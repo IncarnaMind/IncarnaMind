@@ -4,7 +4,7 @@
  * Documents on the User's model, the Note carries the marks, and the agent gets back each claim
  * that needs a look with what the Document says.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
@@ -15,6 +15,7 @@ import {
   type AnswerAnalysis,
 } from "../../src/core/api";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { checkRows, noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noAnalysisOutput } from "../../src/shared/analysis";
@@ -33,6 +34,7 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
+import { xlsxOf } from "../helpers/office";
 
 const TIDES = [
   "# Tides",
@@ -1835,5 +1837,88 @@ describe("an outside agent has its Note checked (#3317)", () => {
       claims: [{ sentence: CLAIM, result: "not-checked", reason: "library-unsettled" }],
     });
     expect(calls).toHaveLength(1);
+  });
+
+  // protects=check_mind_yourself delivers ordered workbook sheet context (`sheets`) for handed-over workbooks while omitting it for plain Notes, and carries the own-AI judging rules (#3506); fails_when=a workbook check task drops sheet unit/notes context, a plain Note gains unexpected `sheets`, or `how` drops the sheet/sources/qualifier/change rules.
+  it("includes ordered workbook sheets context in check_mind_yourself for handed-over workbooks and omits it for plain Notes (#3506)", async () => {
+    const sources = await createSourceFolder();
+    const { core } = await startAgentsCore(
+      scriptedModel(() => ({ text: "" })),
+      {
+        canvasFiles: createCanvasFiles(join(sources, "canvases")),
+      },
+    );
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Report.md",
+        "# Report\n\nExpected 2026 growth is about 5%.\n",
+      ),
+    ]);
+    if (!doc) throw new Error("Missing Report.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "Finance", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const wbPath = join(sources, "outlook.xlsx");
+    writeFileSync(
+      wbPath,
+      xlsxOf([
+        {
+          name: "Summary",
+          rows: [
+            ["GBP m unless stated. Benchmarks are working assumptions."],
+            ["Metric", "Value"],
+            ["Expected revenue growth 2026", "5.0%"],
+          ],
+        },
+        {
+          name: "Sources",
+          rows: [
+            ["#", "Source", "Used for"],
+            [1, "Report.md", "Board outlook of about 5% growth"],
+          ],
+        },
+      ]),
+    );
+
+    const handed = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: wbPath } }),
+    );
+    const wbTask = structured<{
+      task: string;
+      how: string;
+      sentences: { n: number; text: string }[];
+      sheets?: string[];
+    }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: handed.mindId } }));
+
+    expect(wbTask.sheets).toHaveLength(2);
+    expect(wbTask.sheets?.[0]).toContain('Sheet "Summary":');
+    expect(wbTask.sheets?.[0]).toContain("GBP m unless stated");
+    expect(wbTask.sheets?.[1]).toContain('Sheet "Sources":');
+    expect(wbTask.sheets?.[1]).toContain("Board outlook of about 5% growth");
+    expect(wbTask.how).toContain("When `sheets` are included");
+    expect(wbTask.how).toContain("source or reference list");
+    expect(wbTask.how).toContain("never to another table");
+    expect(wbTask.how).toContain("always give `change` when contradicted");
+
+    const { mindId: noteId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Plain note", folderId: folder.id, markdown: "Growth is about 5%." },
+      }),
+    );
+    const noteTask = structured<{ sheets?: string[] }>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
+    );
+    expect(noteTask.sheets).toBeUndefined();
   });
 });

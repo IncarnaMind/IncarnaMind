@@ -628,6 +628,12 @@ export function createAgentServer(
             column: z.string().optional().describe("A table cell's column heading."),
           }),
         ),
+        sheets: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "For a workbook, each sheet's text (titles, units, notes and headings) as context.",
+          ),
         checked: checkedNote.optional().describe("With no sentence left, the Note's results."),
       }),
       annotations: READ_ONLY,
