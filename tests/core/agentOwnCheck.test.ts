@@ -7,16 +7,27 @@
 
 import { writeFile } from "node:fs/promises";
 import type { JSONContent } from "@tiptap/core";
+import { EditorState } from "@tiptap/pm/state";
 import { beforeAll, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { type ClaimCheckAttributes, MIND_SETTINGS_FIELD } from "../../src/core";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
+import { everySentence, markSentence } from "../../src/core/answers/checks/sentences";
+import { fingerprintOf, legacyWorkbookStandsOn } from "../../src/core/answers/checks/standing";
+import { placeChange } from "../../src/renderer/src/editor/changePlacement";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
+import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
+import { changeView } from "../../src/shared/checkChange";
+import { citationState } from "../../src/shared/citations";
 import { checkedWith, claimCheckShown } from "../../src/shared/claimChecks";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { versionsWithLibrary } from "../../src/shared/libraryFacts";
+import { sentenceKey, writeMindCheck } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
 import { INLINE_NODE } from "../../src/shared/sentences";
+import { verificationOf } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import {
@@ -25,9 +36,11 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
+import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
+import { xlsxPackage } from "../helpers/office";
 
 const TIDES = [
   "# Tides",
@@ -51,7 +64,7 @@ interface Task {
   title: string;
   task: string;
   how: string;
-  sentences: { n: number; text: string }[];
+  sentences: { n: number; text: string; row?: string; column?: string }[];
 }
 
 interface Reported {
@@ -1169,5 +1182,593 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     ]);
     if (harbour) await core.assignDocumentGroup(harbour.id, coast.id);
     expect((await task(agent, mindId)).sentences.map((each) => each.text)).toEqual([TOPICS, DATES]);
+  });
+
+  // protects=an own-AI check of a verified workbook marks each value cell rather than column 0 so figure changes land cleanly and accept edits only that cell across all 6 cases (#3920); fails_when=changes are refused with not-once, marks sit on column 0, merged/text/multi-error rows fail, or pre-#3920 col-0 marks lose standing or show unchecked
+  describe("verified workbook per-cell own-AI checks (#3920)", () => {
+    const applyPlaced = (
+      doc: ReturnType<typeof readMind>,
+      claim: ReturnType<typeof claimsOf>["claims"][number],
+    ) => {
+      const state = EditorState.create({ doc });
+      const placed = placeChange(state, claim);
+      expect(placed.ok).toBe(true);
+      if (!placed.ok) throw new Error(`Refused: ${placed.why}`);
+      let tr = state.tr;
+      for (const edit of [...placed.edits].reverse()) {
+        tr = tr.insertText(edit.text, edit.from, edit.to);
+      }
+      return tr.doc;
+    };
+
+    const tableRowsOf = (doc: ReturnType<typeof readMind>): string[][] => {
+      const blocks: JSONContent[] = doc.toJSON().content ?? [];
+      const table = blocks.find((node) => node.type === "table");
+      return (table?.content ?? []).map((row) =>
+        (row.content ?? []).map((cell) => cell.content?.[0]?.content?.[0]?.text ?? ""),
+      );
+    };
+
+    async function workbookEnv(sourceBody: string) {
+      const { core } = await startAgentsCore(checkingModel({}, []), undefined, {
+        modelSetUp: false,
+      });
+      const sources = await createSourceFolder();
+      const [doc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Source.md", sourceBody),
+      ]);
+      if (!doc) throw new Error("Source document wasn't added.");
+      const folder = await core.createLibraryGroup({ name: "Audit", description: "Audit." });
+      await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      const askCheck = (mindId: string) =>
+        core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+      const citeQuote = async (query: string, quote: string): Promise<string> => {
+        const { passages } = structured<{ passages: { passageId: string; document: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query } }),
+        );
+        const fromSource = passages.filter((each) => each.document === "Source");
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: { citations: fromSource.map(({ passageId }) => ({ passageId, quote })) },
+          }),
+        );
+        const found = citations.find((each) => each.cite !== null)?.cite;
+        if (!found) throw new Error(`Quote not cited: ${quote}`);
+        return found;
+      };
+      const shownClaimsOf = async (
+        mindId: string,
+        client: Awaited<ReturnType<typeof connectToMind>>,
+      ) => {
+        await client.settled();
+        const docs = await core.listDocuments();
+        const { lines } = await core.judgedWithNow(mindId);
+        return claimsOf(readMind(client), {
+          footing: "not-yet-known",
+          versions: new Map(docs.map((each) => [each.id, each.contentHash])),
+          folderId: folder.id,
+          scope: null,
+          judgedNow: new Map(Object.entries(lines)),
+        }).claims;
+      };
+      return { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf };
+    }
+
+    it("Case 1 & Case 2: marks figure cells in column 2 (B2) and later columns with duplicate row values (E5), landing changes on each cell only", async () => {
+      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+        await workbookEnv(
+          [
+            "# Budget & Margins",
+            "",
+            "Rent for 2026 is 15000.",
+            "Margin in Q1 is 18%, Q2 is 12%, Q3 is 14%, and Q4 is 15%.",
+          ].join("\n"),
+        );
+      const book = new WorkbookBuilder();
+      book
+        .sheet("Summary")
+        .text("A1", "Metric")
+        .text("B1", "Q1")
+        .text("C1", "Q2")
+        .text("D1", "Q3")
+        .text("E1", "Q4")
+        .text("A2", "Rent")
+        .number("B2", 14000)
+        .text("A3", "Staff")
+        .number("B3", 100)
+        .text("A4", "Power")
+        .number("B4", 200)
+        .text("A5", "Margin")
+        .text("B5", "18%")
+        .text("C5", "12%")
+        .text("D5", "14%")
+        .text("E5", "18%");
+      const path = await writeSourceFile(sources, "Budget.xlsx", book.xlsx());
+      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Summary" });
+      if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+      const mindId = verified.mind.id;
+      await askCheck(mindId);
+
+      const given = await task(agent, mindId);
+      const b2 = given.sentences.find((each) => each.row === "Rent" && each.column === "Q1");
+      const b5 = given.sentences.find((each) => each.row === "Margin" && each.column === "Q1");
+      const e5 = given.sentences.find((each) => each.row === "Margin" && each.column === "Q4");
+      expect(b2).toMatchObject({ text: "14000", row: "Rent", column: "Q1" });
+      expect(b5).toMatchObject({ text: "18%", row: "Margin", column: "Q1" });
+      expect(e5).toMatchObject({ text: "18%", row: "Margin", column: "Q4" });
+      if (!b2 || !b5 || !e5) throw new Error("Expected workbook units missing.");
+
+      const rentCite = await citeQuote("Rent 15000", "Rent for 2026 is 15000.");
+      const marginCite = await citeQuote(
+        "Margin Q1 Q4 15%",
+        "Margin in Q1 is 18%, Q2 is 12%, Q3 is 14%, and Q4 is 15%.",
+      );
+      const handled = new Set([1, b2.n, b5.n, e5.n]);
+      const reported = structured<Reported>(
+        await report(agent, mindId, given.task, [
+          { n: 1, verdict: "nothing to check" },
+          {
+            n: b2.n,
+            verdict: "contradicted",
+            cites: [rentCite],
+            explanation: "Rent is 15000, not 14000.",
+            change: { replace: "14000", with: "15000" },
+          },
+          { n: b5.n, verdict: "supported", cites: [marginCite] },
+          {
+            n: e5.n,
+            verdict: "contradicted",
+            cites: [marginCite],
+            explanation: "Q4 margin is 15%, not 18%.",
+            change: { replace: "18%", with: "15%" },
+          },
+          ...given.sentences
+            .filter((each) => !handled.has(each.n))
+            .map((each) => ({ n: each.n, verdict: "nothing to check" })),
+        ]),
+      );
+      expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
+
+      const client = await connectToMind(core, mindId);
+      const claims = await shownClaimsOf(mindId, client);
+      expect(claims.map((each) => [each.sentence.text, each.check.change])).toEqual([
+        ["14000", { replace: "14000", with: "15000" }],
+        ["18%", undefined],
+        ["18%", { replace: "18%", with: "15%" }],
+      ]);
+      const [rentClaim, , q4Claim] = claims;
+      if (!rentClaim || !q4Claim || !rentClaim.check.change || !q4Claim.check.change) {
+        throw new Error("Expected cell changes missing.");
+      }
+      expect(changeView(rentClaim.sentence.text, rentClaim.check.change)).not.toBeNull();
+      expect(changeView(q4Claim.sentence.text, q4Claim.check.change)).not.toBeNull();
+
+      const afterB2 = applyPlaced(readMind(client), rentClaim);
+      expect(tableRowsOf(afterB2)[1]).toEqual(["Rent", "15000", "", "", ""]);
+      const afterE5 = applyPlaced(readMind(client), q4Claim);
+      expect(tableRowsOf(afterE5)[4]).toEqual(["Margin", "18%", "12%", "14%", "15%"]);
+    });
+
+    it("Case 3: merged cells (horizontal figure, vertical figure, merged label) mark anchors only and land changes on each anchor", async () => {
+      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+        await workbookEnv(
+          [
+            "# Merged Schedule",
+            "",
+            "Margin is 40%.",
+            "Tax rate is 21%.",
+            "Gross profit is 550.",
+          ].join("\n"),
+        );
+      const inline = (ref: string, words: string) =>
+        `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
+      const mergedXlsx = xlsxPackage({
+        sheets: [
+          {
+            name: "Merged",
+            xml: [
+              "<sheetData>",
+              `<row r="1">${inline("A1", "Metric")}${inline("B1", "2026")}${inline("C1", "2027")}${inline("D1", "2028")}</row>`,
+              `<row r="2">${inline("A2", "Margin")}${inline("B2", "42%")}</row>`,
+              `<row r="3">${inline("A3", "Tax rate")}${inline("B3", "25%")}</row>`,
+              `<row r="4">${inline("A4", "Tax note")}${inline("C4", "Standard")}</row>`,
+              `<row r="5">${inline("A5", "Gross profit")}<c r="C5"><v>500</v></c></row>`,
+              "</sheetData>",
+              '<mergeCells count="3"><mergeCell ref="B2:D2"/><mergeCell ref="B3:B4"/><mergeCell ref="A5:B5"/></mergeCells>',
+            ].join(""),
+          },
+        ],
+      });
+      const path = await writeSourceFile(sources, "Merged.xlsx", mergedXlsx);
+      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Merged" });
+      if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+      const mindId = verified.mind.id;
+      await askCheck(mindId);
+
+      const given = await task(agent, mindId);
+      expect(given.sentences).toEqual([
+        { n: 1, text: "Merged" },
+        { n: 2, text: "42%", row: "Margin", column: "2026" },
+        { n: 3, text: "25%", row: "Tax rate", column: "2026" },
+        { n: 4, text: "Standard", row: "Tax note", column: "2027" },
+        { n: 5, text: "500", row: "Gross profit", column: "2027" },
+      ]);
+
+      const reported = structured<Reported>(
+        await report(agent, mindId, given.task, [
+          { n: 1, verdict: "nothing to check" },
+          {
+            n: 2,
+            verdict: "contradicted",
+            cites: [await citeQuote("Margin 40%", "Margin is 40%.")],
+            explanation: "Margin is 40%.",
+            change: { replace: "42%", with: "40%" },
+          },
+          {
+            n: 3,
+            verdict: "contradicted",
+            cites: [await citeQuote("Tax rate 21%", "Tax rate is 21%.")],
+            explanation: "Tax rate is 21%.",
+            change: { replace: "25%", with: "21%" },
+          },
+          { n: 4, verdict: "nothing to check" },
+          {
+            n: 5,
+            verdict: "contradicted",
+            cites: [await citeQuote("Gross profit 550", "Gross profit is 550.")],
+            explanation: "Gross profit is 550.",
+            change: { replace: "500", with: "550" },
+          },
+        ]),
+      );
+      expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
+
+      const client = await connectToMind(core, mindId);
+      const claims = await shownClaimsOf(mindId, client);
+      expect(claims.map((each) => each.sentence.text)).toEqual(["42%", "25%", "500"]);
+      const [marginClaim, taxClaim, profitClaim] = claims;
+      if (!marginClaim || !taxClaim || !profitClaim) throw new Error("Anchor claims missing.");
+      expect(tableRowsOf(applyPlaced(readMind(client), marginClaim))[1]).toEqual([
+        "Margin",
+        "40%",
+        "",
+        "",
+      ]);
+      expect(tableRowsOf(applyPlaced(readMind(client), taxClaim))[2]).toEqual([
+        "Tax rate",
+        "21%",
+        "",
+        "",
+      ]);
+      expect(tableRowsOf(applyPlaced(readMind(client), profitClaim))[4]).toEqual([
+        "Gross profit",
+        "",
+        "550",
+        "",
+      ]);
+    });
+
+    it("Case 4: a row with two wrong figures gets two independent marks and accepting one leaves the sibling cell untouched", async () => {
+      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+        await workbookEnv("# Revenue\n\nRevenue is 110 in Q1, 150 in Q2, and 220 in Q3.\n");
+      const book = new WorkbookBuilder();
+      book
+        .sheet("Rev")
+        .text("A1", "Line")
+        .text("B1", "Q1")
+        .text("C1", "Q2")
+        .text("D1", "Q3")
+        .text("A2", "Costs")
+        .number("B2", 50)
+        .text("A3", "Revenue")
+        .number("B3", 100)
+        .number("C3", 150)
+        .number("D3", 200);
+      const path = await writeSourceFile(sources, "Revenue.xlsx", book.xlsx());
+      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Rev" });
+      if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+      const mindId = verified.mind.id;
+      await askCheck(mindId);
+
+      const given = await task(agent, mindId);
+      const b3 = given.sentences.find((each) => each.row === "Revenue" && each.column === "Q1");
+      const c3 = given.sentences.find((each) => each.row === "Revenue" && each.column === "Q2");
+      const d3 = given.sentences.find((each) => each.row === "Revenue" && each.column === "Q3");
+      if (!b3 || !c3 || !d3) throw new Error("Revenue cells missing.");
+
+      const revCite = await citeQuote(
+        "Revenue 110 150 220",
+        "Revenue is 110 in Q1, 150 in Q2, and 220 in Q3.",
+      );
+      const revHandled = new Set([1, b3.n, c3.n, d3.n]);
+      const reported = structured<Reported>(
+        await report(agent, mindId, given.task, [
+          { n: 1, verdict: "nothing to check" },
+          {
+            n: b3.n,
+            verdict: "contradicted",
+            cites: [revCite],
+            explanation: "Q1 revenue is 110.",
+            change: { replace: "100", with: "110" },
+          },
+          { n: c3.n, verdict: "supported", cites: [revCite] },
+          {
+            n: d3.n,
+            verdict: "contradicted",
+            cites: [revCite],
+            explanation: "Q3 revenue is 220.",
+            change: { replace: "200", with: "220" },
+          },
+          ...given.sentences
+            .filter((each) => !revHandled.has(each.n))
+            .map((each) => ({ n: each.n, verdict: "nothing to check" })),
+        ]),
+      );
+      expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
+
+      const client = await connectToMind(core, mindId);
+      const claims = await shownClaimsOf(mindId, client);
+      expect(
+        claims.map((each) => [each.sentence.text, each.shown.state, each.check.change]),
+      ).toEqual([
+        ["100", "contradicted", { replace: "100", with: "110" }],
+        ["150", "supported", undefined],
+        ["200", "contradicted", { replace: "200", with: "220" }],
+      ]);
+      const [firstWrong, , secondWrong] = claims;
+      if (!firstWrong || !secondWrong) throw new Error("Wrong claims missing.");
+
+      // Accepting B3 changes only B3, leaving A3 ("Revenue"), C3 ("150") and D3 ("200") untouched.
+      const afterB3 = applyPlaced(readMind(client), firstWrong);
+      expect(tableRowsOf(afterB3)[2]).toEqual(["Revenue", "110", "150", "200"]);
+      // Accepting D3 independently changes only D3.
+      const afterD3 = applyPlaced(readMind(client), secondWrong);
+      expect(tableRowsOf(afterD3)[2]).toEqual(["Revenue", "100", "150", "220"]);
+    });
+
+    it("Case 5: text-only sheet sends { row, column } for non-numeric value cells, lands changes, leaves nothing-to-check unmarked, and keeps single-column notes no-text", async () => {
+      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+        await workbookEnv("# Lease\n\nOnly the tenant may terminate on written notice.\n");
+      const inline = (ref: string, words: string) =>
+        `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
+      const textXlsx = xlsxPackage({
+        sheets: [
+          {
+            name: "Terms",
+            xml: [
+              "<sheetData>",
+              `<row r="1">${inline("A1", "Topic")}${inline("B1", "Reference")}${inline("C1", "Summary")}</row>`,
+              `<row r="2">${inline("A2", "Break clause")}${inline("B2", "Internal draft")}${inline("C2", "Either party may terminate on written notice.")}</row>`,
+              "</sheetData>",
+            ].join(""),
+          },
+          {
+            name: "Notes",
+            xml: [
+              "<sheetData>",
+              `<row r="1">${inline("A1", "Notes")}</row>`,
+              `<row r="2">${inline("A2", "Prepared for internal review.")}</row>`,
+              "</sheetData>",
+            ].join(""),
+          },
+        ],
+      });
+      const path = await writeSourceFile(sources, "TextTerms.xlsx", textXlsx);
+      expect(await core.verifyDocument({ path, folderId: folder.id, sheet: "Notes" })).toEqual({
+        ok: false,
+        reason: "no-text",
+      });
+
+      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Terms" });
+      if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+      const mindId = verified.mind.id;
+      await askCheck(mindId);
+
+      const given = await task(agent, mindId);
+      expect(given.sentences).toEqual([
+        { n: 1, text: "Terms" },
+        { n: 2, text: "Internal draft", row: "Break clause", column: "Reference" },
+        {
+          n: 3,
+          text: "Either party may terminate on written notice.",
+          row: "Break clause",
+          column: "Summary",
+        },
+      ]);
+
+      const leaseCite = await citeQuote(
+        "tenant terminate written notice",
+        "Only the tenant may terminate on written notice.",
+      );
+      const reported = structured<Reported>(
+        await report(agent, mindId, given.task, [
+          { n: 1, verdict: "nothing to check" },
+          { n: 2, verdict: "nothing to check" },
+          {
+            n: 3,
+            verdict: "contradicted",
+            cites: [leaseCite],
+            explanation: "Only the tenant may terminate.",
+            change: { replace: "Either party", with: "Only the tenant" },
+          },
+        ]),
+      );
+      expect(reported).toMatchObject({ marked: 1, unreported: [], next: null });
+      await askCheck(mindId);
+      expect((await task(agent, mindId)).sentences).toEqual([]);
+
+      const client = await connectToMind(core, mindId);
+      const claims = await shownClaimsOf(mindId, client);
+      expect(claims).toHaveLength(1);
+      const [clauseClaim] = claims;
+      expect(clauseClaim?.sentence.text).toBe("Either party may terminate on written notice.");
+      if (!clauseClaim?.check.change) throw new Error("Clause change missing.");
+      expect(changeView(clauseClaim.sentence.text, clauseClaim.check.change)).not.toBeNull();
+      expect(tableRowsOf(applyPlaced(readMind(client), clauseClaim))[1]).toEqual([
+        "Break clause",
+        "Internal draft",
+        "Only the tenant may terminate on written notice.",
+      ]);
+    });
+
+    it("Case 6: a pre-#3920 col-0 workbook mark stays standing with 0 pending and healthy Note health, then transitions cleanly to per-cell marks after an edit", async () => {
+      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+        await workbookEnv("# Plan\n\nRent is 14000 in 2026 and 14000 in 2027.\n");
+      const book = new WorkbookBuilder();
+      book
+        .sheet("Plan")
+        .text("A1", "Item")
+        .text("B1", "2026")
+        .text("C1", "2027")
+        .text("A2", "Rent")
+        .number("B2", 14000)
+        .number("C2", 14000)
+        .text("A3", "Total")
+        .formula("B3", "SUM(B2:B2)", 14000)
+        .formula("C3", "SUM(C2:C2)", 14000);
+      const path = await writeSourceFile(sources, "PlanLegacy.xlsx", book.xlsx());
+      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Plan" });
+      if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+      const mindId = verified.mind.id;
+
+      const client = await connectToMind(core, mindId);
+      await client.settled();
+      const verification = verificationOf(client.doc);
+      if (!verification?.workbook) throw new Error("Workbook verification missing.");
+      const blocks = client.doc.getXmlFragment("blocks");
+      const rentLabel = everySentence(blocks, { headings: true }).find(
+        (each) => each.text === "Rent",
+      );
+      if (!rentLabel) throw new Error("Rent label missing.");
+      const legacy = legacyWorkbookStandsOn(rentLabel, verification);
+      if (!legacy) throw new Error("Legacy row claim missing.");
+
+      const legacyCheck: ClaimCheckAttributes = {
+        id: "legacy-a2",
+        request: "req-yesterday",
+        action: "check-against-documents",
+        state: "supported",
+        reason: null,
+        detail: null,
+        providerId: null,
+        modelId: "Claude Code",
+        text: "Rent",
+        evidence: null,
+        says: "Rent is 14000 in both years.",
+        unsupported: null,
+        calculation: null,
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        scope: { folderId: folder.id, widened: false },
+        versions: [],
+        excluded: [],
+        checkedAt: "2026-11-28T09:00:00.000Z",
+        outside: true,
+        judgedWith: fingerprintOf(legacy),
+      };
+      client.doc.transact(() => {
+        markSentence(rentLabel.element, rentLabel.from, rentLabel.to, legacyCheck);
+        writeMindCheck(client.doc.getMap(MIND_SETTINGS_FIELD), {
+          at: "2026-11-28T09:00:00.000Z",
+          sentences: 1,
+          stop: null,
+          skipped: [sentenceKey("Plan")],
+          unexamined: [],
+        });
+      });
+      await client.settled();
+
+      // Standing: col-0 mark stays supported, check_mind_yourself has 0 pending, Note health is not unchecked.
+      const beforeClaims = await shownClaimsOf(mindId, client);
+      expect(beforeClaims.map((each) => [each.sentence.text, each.shown.state])).toEqual([
+        ["Rent", "supported"],
+      ]);
+      await askCheck(mindId);
+      const beforeTask = structured<
+        Task & { checked?: { supported: number; needLook: number; notChecked: number } }
+      >(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+      expect(beforeTask.sentences).toEqual([]);
+      expect(beforeTask.checked).toMatchObject({ supported: 1, needLook: 0, notChecked: 0 });
+
+      const docs = await core.listDocuments();
+      const beforeHealth = noteHealth(readMind(client), {
+        claims: beforeClaims,
+        workbook: verification.workbook,
+        citationCheck: (attributes) => citationState(attributes, docs, []).check,
+      });
+      expect(beforeHealth.toCheck).toEqual([]);
+      expect(checkRows(beforeHealth).some(({ row }) => row === "toCheck")).toBe(false);
+
+      // Edit B2 ("14000" -> "15000"): old A2 mark turns needs-recheck, and check_mind_yourself queues B2 and C2.
+      client.doc.transact(() => {
+        const b2 = everySentence(blocks, { headings: true }).find((each) => each.text === "14000");
+        const textNode = b2?.element.toArray()[0];
+        if (!(textNode instanceof Y.XmlText)) throw new Error("B2 text node missing.");
+        textNode.delete(0, textNode.length);
+        textNode.insert(0, "15000");
+      });
+      await client.settled();
+
+      const staleClaims = await shownClaimsOf(mindId, client);
+      expect(staleClaims.map((each) => [each.sentence.text, each.shown])).toEqual([
+        ["Rent", { state: "needs-recheck", why: "context" }],
+      ]);
+      const staleHealth = noteHealth(readMind(client), {
+        claims: staleClaims,
+        workbook: verification.workbook,
+        citationCheck: (attributes) => citationState(attributes, docs, []).check,
+      });
+      expect(staleHealth.toCheck.length).toBeGreaterThan(0);
+
+      await askCheck(mindId);
+      const recheckTask = await task(agent, mindId);
+      expect(recheckTask.sentences).toEqual([
+        { n: 1, text: "15000", row: "Rent", column: "2026" },
+        { n: 2, text: "14000", row: "Rent", column: "2027" },
+      ]);
+
+      const rentCite = await citeQuote(
+        "Rent 14000 2026 2027",
+        "Rent is 14000 in 2026 and 14000 in 2027.",
+      );
+      const rechecked = structured<Reported>(
+        await report(agent, mindId, recheckTask.task, [
+          {
+            n: 1,
+            verdict: "contradicted",
+            cites: [rentCite],
+            explanation: "2026 rent is 14000.",
+            change: { replace: "15000", with: "14000" },
+          },
+          { n: 2, verdict: "supported", cites: [rentCite] },
+        ]),
+      );
+      expect(rechecked).toMatchObject({ marked: 2, unreported: [], next: null });
+
+      // Old col-0 mark on A2 is cleared; per-cell marks sit on B2 and C2 only.
+      const afterClaims = await shownClaimsOf(mindId, client);
+      expect(
+        afterClaims.map((each) => [each.sentence.text, each.shown.state, each.check.change]),
+      ).toEqual([
+        ["15000", "contradicted", { replace: "15000", with: "14000" }],
+        ["14000", "supported", undefined],
+      ]);
+      await askCheck(mindId);
+      expect((await task(agent, mindId)).sentences).toEqual([]);
+      const afterHealth = noteHealth(readMind(client), {
+        claims: afterClaims,
+        workbook: verification.workbook,
+        citationCheck: (attributes) => citationState(attributes, docs, []).check,
+      });
+      expect(afterHealth.toCheck).toEqual([]);
+    });
   });
 });

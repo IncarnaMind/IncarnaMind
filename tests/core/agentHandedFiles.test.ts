@@ -325,8 +325,8 @@ describe("files an outside agent hands over", () => {
     });
   });
 
-  // protects=with no model set up, the agent checks a workbook it handed over as IncarnaMind's check reads one: each row whole with its headings, its verdict landing on the row, and the next version's rows with their new figures (#3412); fails_when=the agent is given each cell alone, a verdict on a row leaves its cells to check, or the next version gives a row with the figure it had before
-  it("gives the agent a workbook's rows whole to check itself with no model, each verdict landing on its row", async () => {
+  // protects=with no model set up, the agent checks a workbook it handed over cell by cell with its row and column headings, each verdict landing on its cell, and the next version's cells with their new figures (#3412, #3920); fails_when=a cell loses its headings, a verdict on a cell leaves it to check, or the next version gives a cell with the figure it had before
+  it("gives the agent a workbook's value cells with headings to check itself with no model, each verdict landing on its cell", async () => {
     const { core, coast, writer, files } = await started();
     for (const provider of await core.listChatProviders()) {
       await core.deleteChatProvider(provider.id);
@@ -349,14 +349,15 @@ describe("files an outside agent hands over", () => {
     const first = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
     expect(first.status).toBe("not-checked");
     const ownCheck = async (mindId: string | null) =>
-      structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
-      );
+      structured<{
+        task: string;
+        sentences: { n: number; text: string; row?: string; column?: string }[];
+      }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
     const given = await ownCheck(first.mindId);
-    expect(given.sentences.map((each) => each.text)).toEqual([
-      "Inputs",
-      "Rent — 2026: 14000",
-      "Moorings — 2026: 2500",
+    expect(given.sentences).toEqual([
+      { n: 1, text: "Inputs" },
+      { n: 2, text: "14000", row: "Rent", column: "2026" },
+      { n: 3, text: "2500", row: "Moorings", column: "2026" },
     ]);
 
     const { passages } = structured<{ passages: { passageId: string; document: string }[] }>(
@@ -397,10 +398,10 @@ describe("files an outside agent hands over", () => {
     await writeFile(path, budget(2200));
     const second = structured<Handed>(await handOver(agent, { path }));
     expect(second).toMatchObject({ version: 2, status: "not-checked" });
-    expect((await ownCheck(second.mindId)).sentences.map((each) => each.text)).toEqual([
-      "Inputs",
-      "Rent — 2026: 14000",
-      "Moorings — 2026: 2200",
+    expect((await ownCheck(second.mindId)).sentences).toEqual([
+      { n: 1, text: "Inputs" },
+      { n: 2, text: "14000", row: "Rent", column: "2026" },
+      { n: 3, text: "2200", row: "Moorings", column: "2026" },
     ]);
   });
 
@@ -423,9 +424,10 @@ describe("files an outside agent hands over", () => {
     const path = join(files, "Harbour budget.xlsx");
     await writeFile(path, book.xlsx());
     const first = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
-    const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: first.mindId } }),
-    );
+    const given = structured<{
+      task: string;
+      sentences: { n: number; text: string; row?: string; column?: string }[];
+    }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: first.mindId } }));
     const { passages } = structured<{ passages: { passageId: string; document: string }[] }>(
       await agent.callTool({ name: "search", arguments: { query: "rent moorings 2026" } }),
     );
@@ -468,14 +470,16 @@ describe("files an outside agent hands over", () => {
       { n: 3, verdict: "contradicted", cites: [moorings], explanation: "2200." },
     ]);
     expect(onOneQuote.sentences).toEqual([]);
-    const again = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+    const again = structured<{
+      task: string;
+      sentences: { n: number; text: string; row?: string; column?: string }[];
+    }>(
       await agent.callTool({
         name: "check_mind_yourself",
         arguments: { mindId: first.mindId, again: true },
       }),
     );
-    const row = (text: string) =>
-      again.sentences.find((each) => each.text.startsWith(text))?.n ?? 0;
+    const row = (label: string) => again.sentences.find((each) => each.row === label)?.n ?? 0;
     const onSeveral = await reportAndCount(again.task, [
       { n: row("Rent"), verdict: "supported", cites: [rent, moorings] },
       {

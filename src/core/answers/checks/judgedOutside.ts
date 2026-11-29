@@ -54,8 +54,15 @@ import {
   type SelectedSentence,
   unmarkSentence,
 } from "./sentences";
-import { fileCheckLines, judgedWithOf, type Reader, readingOf } from "./standing";
+import {
+  fileCheckLines,
+  judgedWithOf,
+  legacyCoveredRows,
+  type Reader,
+  readingOf,
+} from "./standing";
 import type { MindCheckScope } from "./verify";
+import { workbookCellHeadings } from "./verifyTables";
 
 export type JudgedVerdict =
   | "supported"
@@ -284,26 +291,45 @@ interface Line extends SelectedSentence {
   always: boolean;
 }
 
+const matchesClaim = (
+  line: SelectedSentence,
+  claims: NonNullable<Verification["claims"]>,
+  perCellWorkbook: boolean,
+): boolean => {
+  if (
+    claims.some(
+      (claim) =>
+        claim.blockId === line.blockId &&
+        claim.text === line.text &&
+        (claim.occurrence ?? 0) === line.occurrence,
+    )
+  ) {
+    return true;
+  }
+  if (!perCellWorkbook) return false;
+  // A workbook sorted before per-cell claims (#3920) recorded its row claims on column 0.
+  const cell = line.element.parent;
+  const row = cell instanceof Y.XmlElement ? cell.parent : null;
+  if (!(row instanceof Y.XmlElement && row.nodeName === "tableRow")) return false;
+  const first = row.toArray()[0];
+  const anchor = first instanceof Y.XmlElement ? first.toArray()[0] : null;
+  const anchorId = anchor instanceof Y.XmlElement ? anchor.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
+  return typeof anchorId === "string" && claims.some((claim) => claim.blockId === anchorId);
+};
+
 /**
  * The lines a check of the Note judges: a file's as its check reads them (`fileCheckLines`), each
- * table row whole with its headings; a Note's own every sentence, as the Note counts them.
+ * table row whole with its headings (or per cell for a workbook); a Note's own every sentence, as
+ * the Note counts them.
  */
 function linesOf(blocks: Y.XmlFragment): { verification: Verification | null; lines: Line[] } {
   const verification = blocks.doc ? verificationOf(blocks.doc) : null;
   if (verification) {
     const { claims } = verification;
+    const perCellWorkbook = verification.workbook?.typedBlocks !== undefined;
     const lines = fileCheckLines(blocks, verification)
       // Once the check has sorted the file, a line it found no claim in is no check's.
-      .filter(
-        (line) =>
-          claims === null ||
-          claims.some(
-            (claim) =>
-              claim.blockId === line.blockId &&
-              claim.text === line.text &&
-              (claim.occurrence ?? 0) === line.occurrence,
-          ),
-      )
+      .filter((line) => claims === null || matchesClaim(line, claims, perCellWorkbook))
       .map((line) => ({ ...line, key: sentenceKey(line.said), always: false }));
     return { verification, lines };
   }
@@ -330,22 +356,28 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     lines: readonly Line[],
     skipped: ReadonlySet<string>,
     reader: Reader,
+    verification: Verification | null,
   ): Line[] => {
     const marks = markedSentences(blocks);
     const reading = readingOf(blocks, reader);
-    return lines.filter(
-      (sentence) =>
-        !(skipped.has(sentence.key) && !sentence.always) &&
-        !marks.some(
-          ({ element, from, to, check }) =>
-            element === sentence.element &&
-            from < sentence.to &&
-            to > sentence.from &&
-            check.text === sentence.text &&
-            isSettled(check) &&
-            reading.ofSentence(sentence, check).state !== "needs-recheck",
-        ),
-    );
+    const coveredRows = legacyCoveredRows(blocks, verification, reader);
+    return lines.filter((sentence) => {
+      if (skipped.has(sentence.key) && !sentence.always) return false;
+      if (coveredRows.size > 0) {
+        const cell = sentence.element.parent;
+        const row = cell instanceof Y.XmlElement ? cell.parent : null;
+        if (row instanceof Y.XmlElement && coveredRows.has(row)) return false;
+      }
+      return !marks.some(
+        ({ element, from, to, check }) =>
+          element === sentence.element &&
+          from < sentence.to &&
+          to > sentence.from &&
+          check.text === sentence.text &&
+          isSettled(check) &&
+          reading.ofSentence(sentence, check).state !== "needs-recheck",
+      );
+    });
   };
 
   const nameOf = (sentences: readonly Line[]) =>
@@ -441,19 +473,21 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const { verification, lines } = linesOf(blocks);
         const sentences = every
           ? lines.filter((sentence) => !(skipped.has(sentence.key) && !sentence.always))
-          : pending(blocks, lines, skipped, scope.reader);
+          : pending(blocks, lines, skipped, scope.reader, verification);
         const grids = new Map<Y.XmlElement, TableLayout>();
         const task = nameOf(sentences);
         keep(task, mindId, sentences);
+        const perCellWorkbook = verification?.workbook?.typedBlocks !== undefined;
         return {
           ok: true,
           value: {
             task,
             sentences: sentences.map((sentence, index) => ({
               n: index + 1,
-              text: sentence.said,
-              // A file's row is given whole with its headings.
-              ...(verification === null && cellHeadings(sentence.element, grids)),
+              text: perCellWorkbook ? sentence.text : sentence.said,
+              ...(perCellWorkbook
+                ? workbookCellHeadings(sentence.element)
+                : verification === null && cellHeadings(sentence.element, grids)),
             })),
           },
         };
@@ -494,9 +528,24 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const taskBlockIds = new Set<string>();
       const landed = content.edit(mindId, (blocks): Judged<LandedCheck> => {
         const { verification, lines } = linesOf(blocks);
-        const open = pending(blocks, lines, skipped, scope.reader);
+        const open = pending(blocks, lines, skipped, scope.reader, verification);
         const sentences = sentencesOf(task, mindId, lines, open);
         if (!sentences) return { ok: false, reason: "changed" };
+        const clearLegacyAnchor = (sentence: Line) => {
+          if (verification?.workbook?.typedBlocks === undefined) return;
+          const cell = sentence.element.parent;
+          const row = cell instanceof Y.XmlElement ? cell.parent : null;
+          if (!(row instanceof Y.XmlElement && row.nodeName === "tableRow")) return;
+          const first = row.toArray()[0];
+          if (!(first instanceof Y.XmlElement) || first === cell) return;
+          const anchor = first.toArray()[0];
+          if (!(anchor instanceof Y.XmlElement)) return;
+          for (const mark of markedSentences(blocks)) {
+            if (mark.element === anchor && mark.check.judgedWith !== undefined) {
+              unmarkSentence(mark.element, mark.from, mark.to, "check-against-documents");
+            }
+          }
+        };
         const stillOpen = (sentence: Line) =>
           open.some((each) => each.element === sentence.element && each.from === sentence.from);
         const language = explainedLanguageOf(blocks);
@@ -532,6 +581,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 sentence.to,
                 "check-against-documents",
               );
+              clearLegacyAnchor(sentence);
               landedResult.add(each.n);
             }
             continue;
@@ -602,6 +652,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(change && { change }),
             ...(otherwise.length > 0 && { otherwise }),
           });
+          clearLegacyAnchor(sentence);
           marked++;
           landedResult.add(each.n);
         }
@@ -664,7 +715,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 check.state === "not-checked" &&
                 readingAfter.ofSentence(sentence, check).state !== "needs-recheck",
             );
-          for (const sentence of pending(blocks, lines, skipped, scope.reader)) {
+          for (const sentence of pending(blocks, lines, skipped, scope.reader, verification)) {
             if (!needsCheck(sentence, sentence.always) || outsideNotChecked(sentence)) continue;
             pendingKeys.add(sentence.key);
             const blockIds = blockIdsOf(sentence.element);
