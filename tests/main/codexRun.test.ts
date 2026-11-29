@@ -173,6 +173,8 @@ describe("a check run on the User's own Codex (#3639)", () => {
     );
     expect(value(exec.args, "history.persistence")).toBe('"none"');
     expect(value(exec.args, "project_doc_max_bytes")).toBe("0");
+    // Codex's own 12,000 tokens of one Tool result would cut the middle out of a long Note's check task (#3948).
+    expect(Number(value(exec.args, "tool_output_token_limit"))).toBeGreaterThanOrEqual(100_000);
     expect(JSON.parse(value(exec.args, "developer_instructions") ?? '""')).toBe(INSTRUCTIONS);
     // Codex chooses its own default model, as it would with nothing set.
     expect(value(exec.args, "model")).toBeUndefined();
