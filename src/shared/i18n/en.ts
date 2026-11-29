@@ -9422,6 +9422,8 @@ export const en = {
   "noteAsk.pill.thinking": "Thinking",
   "noteAsk.pill.compacting": "Condensing the conversation so far",
   "noteAsk.pill.quiet": "Still waiting for {agent}…",
+  // A request that has answered and waits on work its AI put in the background (#3903).
+  "noteAsk.pill.background.command": "Running a command in the background. Stop ends it.",
   "noteAsk.open": "Open “{title}”",
   "noteAsk.seconds": "{count}s",
   "noteAsk.doing.read_passages.any": "Reading your Documents",

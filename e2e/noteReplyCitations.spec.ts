@@ -442,3 +442,167 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     await app.close();
   }
 });
+
+test("a reply kept when the run's time ran out with a server still running in the background offers Check and Put it in the Note, with the line saying it was stopped; one with no words offers neither, in English and Chinese (#3903)", async () => {
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: {
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+      INCARNAMIND_TEST_OWN_AI_RUN_MS: "4000",
+    },
+  });
+  await acceptPlainTextKeys(window);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    const folderId = await connectDocs(window, "Kestrel Bay", EN_DOCS);
+    const mindId = await writeNote(
+      window,
+      "Harbour notes",
+      [{ text: "Draft notes for the quarterly review." }],
+      { folderId },
+    );
+    await openMind(window, "Kestrel Bay", mindId);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const input = group.getByTestId("note-ask-input");
+    const handle = group.getByTestId("note-ask-handle-toggle");
+    const panelToggle = group.getByTestId("note-ask-conversation-toggle");
+    const panel = group.getByTestId("note-ask-panel");
+    const editor = frontMind(window).locator(".ProseMirror");
+
+    await nextRun("cited-reply-server");
+    let before = (await outcomesOf(window, mindId)).length;
+    await pointAndClick(window, input);
+    await window.keyboard.type(
+      "Start a preview server, then tell me why the early ferry runs late",
+    );
+    await window.keyboard.press("Enter");
+    await expect(group.getByTestId("note-ask-stop")).toBeVisible();
+    await waitTurnEnded(window, mindId, before);
+    const pillCheck = group
+      .getByTestId("note-ask-pill")
+      .getByTestId("reply-check")
+      .getByTestId("note-check");
+    await expect(pillCheck.locator(".note-check-count")).toHaveText("2");
+    await pointAndClick(window, handle);
+    const kept = panel.getByTestId("note-column-turn").last();
+    await expect(kept.getByTestId("note-column-reply")).toContainText(
+      "The 07:40 crossing leaves late most weeks",
+    );
+    await expect(kept.getByTestId("note-column-background-stopped")).toHaveText(
+      "Claude Code was still working in the background, so that work was stopped.",
+    );
+    await expect(kept.getByTestId("reply-check").getByTestId("note-check")).toHaveAttribute(
+      "data-state",
+      "check",
+    );
+    await expect(kept.getByTestId("note-column-put-in-note")).toHaveText("Put it in the note");
+    await motionSettled(window);
+    await capture(window, "3903-kept-at-limit-en-1440");
+    await setLanguage(window, "zh-CN");
+    await expect(kept.getByTestId("note-column-background-stopped")).toHaveText(
+      "Claude Code 的后台任务仍在运行，已停止。",
+    );
+    await motionSettled(window);
+    await capture(window, "3903-kept-at-limit-zh-1440");
+    await setLanguage(window, "en");
+    await pointAndClick(window, kept.getByTestId("note-column-put-in-note"));
+    await expect(panel).toHaveCount(0);
+    await expect(editor).toContainText("07:40 crossing leaves late most weeks");
+    await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(2);
+    await pointAndClick(window, frontMind(window).getByTestId("applied-undo"));
+    await expect(editor).not.toContainText("07:40 crossing leaves late most weeks");
+
+    await nextRun("silent-server");
+    before = (await outcomesOf(window, mindId)).length;
+    await pointAndClick(window, input);
+    await window.keyboard.type("Start the preview server again");
+    await window.keyboard.press("Enter");
+    await waitTurnEnded(window, mindId, before);
+    await expect(group.getByTestId("note-ask-pill").getByTestId("reply-check")).toHaveCount(0);
+    if ((await panel.count()) === 0) await pointAndClick(window, handle);
+    const none = panel.getByTestId("note-column-turn").last();
+    await expect(none.getByTestId("note-column-background-stopped")).toBeVisible();
+    await expect(none.getByTestId("note-column-reply")).toHaveCount(0);
+    await expect(none.getByTestId("reply-check")).toHaveCount(0);
+    await expect(none.getByTestId("note-column-put-in-note")).toHaveCount(0);
+    await motionSettled(window);
+    await capture(window, "3903-nothing-kept-at-limit-en-1440");
+    await pointAndClick(window, panelToggle);
+  } finally {
+    await app.close();
+  }
+});
+
+test("while a server it started in the background runs on after its answer, the reply shows at once and the line says a command still runs and Stop ends it; Stop keeps the reply, in English and Chinese (#3903)", async () => {
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  await acceptPlainTextKeys(window);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    const folderId = await connectDocs(window, "Kestrel Bay", EN_DOCS);
+    const mindId = await writeNote(
+      window,
+      "Harbour notes",
+      [{ text: "Draft notes for the quarterly review." }],
+      { folderId },
+    );
+    await openMind(window, "Kestrel Bay", mindId);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const input = group.getByTestId("note-ask-input");
+    const handle = group.getByTestId("note-ask-handle-toggle");
+    const panel = group.getByTestId("note-ask-panel");
+    const line = group.getByTestId("note-ask-pill-text");
+
+    await nextRun("cited-reply-server");
+    const before = (await outcomesOf(window, mindId)).length;
+    await pointAndClick(window, input);
+    await window.keyboard.type(
+      "Start a preview server, then tell me why the early ferry runs late",
+    );
+    await window.keyboard.press("Enter");
+    await expect(line).toHaveText("Running a command in the background. Stop ends it.");
+    await expect(group.getByTestId("note-ask-stop")).toBeVisible();
+    await motionSettled(window);
+    await capture(window, "3903-wait-folded-en-1440");
+    await pointAndClick(window, handle);
+    const working = panel.getByTestId("note-column-turn").last();
+    await expect(working.getByTestId("note-column-reply")).toContainText(
+      "The 07:40 crossing leaves late most weeks",
+    );
+    await expect(working.getByTestId("note-column-live")).toContainText(
+      "Running a command in the background. Stop ends it.",
+    );
+    await motionSettled(window);
+    await capture(window, "3903-wait-open-en-1440");
+    await setLanguage(window, "zh-CN");
+    await expect(working.getByTestId("note-column-live")).toContainText(
+      "正在后台运行命令，可按“停止”结束。",
+    );
+    await motionSettled(window);
+    await capture(window, "3903-wait-open-zh-1440");
+    await setLanguage(window, "en");
+
+    await pointAndClick(window, group.getByTestId("note-ask-stop"));
+    await waitTurnEnded(window, mindId, before);
+    const kept = panel.getByTestId("note-column-turn").last();
+    await expect(kept.getByTestId("note-column-reply")).toContainText(
+      "The 07:40 crossing leaves late most weeks",
+    );
+    await expect(kept.getByTestId("note-column-background-stopped")).toBeVisible();
+    await expect(kept.getByTestId("reply-check").getByTestId("note-check")).toHaveAttribute(
+      "data-state",
+      "check",
+    );
+    await expect(kept.getByTestId("note-column-put-in-note")).toBeVisible();
+    await motionSettled(window);
+    await capture(window, "3903-after-stop-en-1440");
+  } finally {
+    await app.close();
+  }
+});
