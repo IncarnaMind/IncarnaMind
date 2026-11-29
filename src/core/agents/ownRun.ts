@@ -320,8 +320,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         offReach();
         await grant.end();
         running.delete(target.targetId);
-        // Every sentence holds a result once its marks landed: the check is done, however the run
-        // ended after them (#3955).
+        // Once every sentence of its task has its result, the check is done, however the run ended
+        // after them (#3955).
         const done =
           end.kind === "failed" && landed && !lost && !signal.aborted && leftToJudge() === 0;
         const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "marked"> = lost
