@@ -10328,7 +10328,9 @@ export function createCore(adapters: CoreAdapters): Core {
         (await adapters.claudeCodeInstaller.findBinary()) !== null;
       if (!hasBinary) return listed;
       const marked = listed.map((client) =>
-        client.id === "claude-code" ? { ...client, installed: true } : client,
+        client.id === "claude-code"
+          ? { ...client, installed: true, noteConversationReady: true }
+          : client,
       );
       return [
         ...marked.filter((each) => each.installed),
