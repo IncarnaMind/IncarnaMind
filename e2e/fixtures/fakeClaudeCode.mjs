@@ -13,7 +13,10 @@
 // ("plan", "timetable", "explain" and "summary" answer in Chinese to a request in Chinese); "fix"
 // rewrites the sentences a request quotes as its ".fix" file says, once its ".step" reaches 2;
 // "summary-two" writes the summary's heading and first paragraph, waits until the mode file's
-// ".step" reaches 1, then adds a second paragraph after them;
+// ".step" reaches 1, then adds a second paragraph after them; "summary-long" writes a summary of
+// six interviews, four list items each, keeping what its change was told in the mode file's
+// ".told", and "shorten" then takes out every item but the first two; "shorten-stale" does so on
+// what the summary was told, with no read first (#3917);
 // "long" reads the ferry interviews step by step, each step waiting until the number in the mode
 // file's ".step" file reaches it, then answers with Citations; "page" streams its thinking, a read,
 // a quote and a change as partial messages do, held the same way, and writes the change; "lost" finds no conversation to resume, then changes as "change" does; "make" writes
@@ -346,7 +349,8 @@ async function run(message) {
   };
   const sayText = (text) =>
     say({ type: "assistant", message: { content: [{ type: "text", text }] } });
-  if (prompt.startsWith("In their note") && mode === "queue-step") {
+  const inNote = /^In their (?:untitled )?note\b/.test(prompt);
+  if (inNote && mode === "queue-step") {
     let asked = askedIn(prompt);
     const takeSent = () => {
       for (const each of pending.splice(0)) {
@@ -364,7 +368,7 @@ async function run(message) {
     end(answerTo(asked));
     return;
   }
-  if (prompt.startsWith("In their note") && mode === "queue-turn") {
+  if (inNote && mode === "queue-turn") {
     sayText(chinese ? "正在写回答。" : "Writing the answer.");
     await gate(2 * turns - 1);
     await agent.close();
@@ -385,17 +389,14 @@ async function run(message) {
       each.cite ? (each.cite.startsWith("[cite:") ? each.cite : `[cite:${each.cite}]`) : null,
     );
   };
-  if (prompt.startsWith("In their note") && mode === "plain-greeting") {
+  if (inNote && mode === "plain-greeting") {
     await agent.close();
     end(
       chinese ? "你好！告诉我你想了解什么。" : "Hey! Let me know what you would like to look into.",
     );
     return;
   }
-  if (
-    prompt.startsWith("In their note") &&
-    (mode === "cited-reply-server" || mode === "silent-server")
-  ) {
+  if (inNote && (mode === "cited-reply-server" || mode === "silent-server")) {
     const task = { task_id: "b1", run_id: "r1", task_type: "local_bash" };
     const input = { command: "python3 -m http.server 8761", run_in_background: true };
     say({
@@ -413,13 +414,13 @@ async function run(message) {
     say({ type: "system", subtype: "task_started", ...task, is_backgrounded: true });
     say({ type: "system", subtype: "background_tasks_changed", tasks: [task] });
   }
-  if (prompt.startsWith("In their note") && mode === "silent-server") {
+  if (inNote && mode === "silent-server") {
     await agent.close();
     end("");
     return;
   }
   if (
-    prompt.startsWith("In their note") &&
+    inNote &&
     (mode === "cited-reply" || mode === "cited-reply-bad" || mode === "cited-reply-server")
   ) {
     const found = await use("search", {
@@ -465,7 +466,7 @@ async function run(message) {
     );
     return;
   }
-  if (prompt.startsWith("In their note") && mode === "long") {
+  if (inNote && mode === "long") {
     // Thinks after its reads, as Claude Code sends a tick about every second.
     let ticking = null;
     await gate(1);
@@ -513,7 +514,7 @@ async function run(message) {
     });
     return;
   }
-  if (prompt.startsWith("In their note") && mode === "page") {
+  if (inNote && mode === "page") {
     // Writes a page from the interviews as Claude Code streams one with partial messages (#3677):
     // its thinking summarized, a search and a read, the quotes it cites and the change it writes,
     // each held until the step file reaches the number before it.
@@ -620,7 +621,7 @@ async function run(message) {
     );
     return;
   }
-  if (prompt.startsWith("In their note") && mode === "make") {
+  if (inNote && mode === "make") {
     // Writes a new Note, proposes a change to another Note the spec names, and makes a page.
     const other = readOr(`${modeFile}.other`, "");
     sayText("Writing up the delays as a new note.");
@@ -651,12 +652,30 @@ async function run(message) {
     });
     return;
   }
-  if (prompt.startsWith("In their note")) {
+  if (inNote) {
     if (mode === "word-wait") {
       // Saves the Word file, then works on until it is stopped.
       sayText("Saving your note as a Word file.");
       await use("save_as_word", { mindId });
       sayText("Looking at what else to change.");
+      return;
+    }
+    if (mode === "word-wait-gated") {
+      // Saves the Word file, gated at each hand-over boundary so a spec can press during it (#3795).
+      await gate(1);
+      sayText("Saving your note as a Word file.");
+      await gate(2);
+      await use("save_as_word", { mindId });
+      await gate(3);
+      sayText("Looking at what else to change.");
+      await gate(4);
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: readOr(`${modeFile}.reply`, "") || "I saved your note as a Word file.",
+      });
       return;
     }
     if (mode === "word") {
@@ -764,6 +783,72 @@ async function run(message) {
           origin: { kind: "task-notification", producer: "session-task", runId: "r1" },
         }),
       });
+      return;
+    }
+    if (mode === "examples-check") {
+      const listed = await use("list_minds", {});
+      const searched = await use("search", { query: chinese ? "毛利率" : "gross margin" });
+      await agent.close();
+      const note = listed?.examplesNote || searched?.examplesNote || "";
+      const docs = (listed?.folders ?? []).reduce(
+        (sum, folder) => sum + (folder.documents ?? 0),
+        0,
+      );
+      const hits = (searched?.passages ?? []).length;
+      const reply = note
+        ? chinese
+          ? `未找到你自己的文档（可见 ${docs} 个，命中 ${hits} 段）：${note}`
+          : `No Documents of your own are shared (${docs} visible, ${hits} passages): ${note}`
+        : chinese
+          ? "资料库里还没有任何文档。"
+          : "Your Library has no Documents yet.";
+      say({ type: "result", subtype: "success", is_error: false, result: reply });
+      return;
+    }
+    if (mode === "summary-long") {
+      const people = chinese
+        ? ["周晓雯", "林国栋", "陈思琪", "何俊", "郑可欣", "王磊"]
+        : ["Mara", "Ilya", "Sofia", "Tomas", "Wren", "Odile"];
+      const said = (who, n) =>
+        chinese
+          ? `${who}谈到自助点单机试点的第${n}点：高峰时段排队变短，但老年顾客需要有人在旁边引导，店员的分工也随之改变。`
+          : `${who} made point ${n} about the kiosk pilot: queues at the peak got shorter, but older customers need someone beside the machine, and the staff's work changed with it.`;
+      const markdown = [
+        chinese ? "## 访谈总结" : "## Interview summary",
+        people
+          .map((who) =>
+            [`### ${who}`, [1, 2, 3, 4].map((n) => `- ${said(who, n)}`).join("\n")].join("\n\n"),
+          )
+          .join("\n\n"),
+      ].join("\n\n");
+      const read = await use("read_mind", { mindId, named: true });
+      const told = await use("propose_changes", {
+        mindId,
+        version: read?.version,
+        changes: [{ paragraph: "¶0+", text: markdown }],
+      });
+      writeFileSync(`${modeFile}.told`, JSON.stringify(told ?? {}));
+      await agent.close();
+      end(chinese ? "我已把访谈总结写进笔记。" : "I wrote the interview summary in your note.");
+      return;
+    }
+    if (mode === "shorten" || mode === "shorten-stale") {
+      // Takes out every list item but the first two, the end the User was reading among them.
+      const read =
+        mode === "shorten"
+          ? await use("read_mind", { mindId, named: true })
+          : JSON.parse(readOr(`${modeFile}.told`, "{}"));
+      const items = (read?.markdown ?? "")
+        .split("\n")
+        .filter((line) => /^¶\d+\S* .*(made point|谈到)/.test(line))
+        .map((line) => line.match(/^¶\d+/)?.[0]);
+      await use("propose_changes", {
+        mindId,
+        version: read?.version,
+        changes: items.slice(2).map((paragraph) => ({ paragraph, remove: true })),
+      });
+      await agent.close();
+      end(chinese ? "我已把笔记缩短。" : "I made the note shorter.");
       return;
     }
     if (mode === "summary-two") {

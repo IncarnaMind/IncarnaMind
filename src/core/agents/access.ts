@@ -34,7 +34,7 @@
  */
 
 import * as Y from "yjs";
-import { ownTextLength, waitsForUser } from "../../shared/askedChanges";
+import { ownTextLength, turnWaits, waitsForUser } from "../../shared/askedChanges";
 import type { NodeJSON } from "../../shared/blockJson";
 import { type ProposalSummary, summarizeProposalChanges } from "../../shared/changeSummary";
 import {
@@ -183,12 +183,15 @@ import {
   type CitedToken,
   HANDLE,
   HeldParagraph,
+  type KeptParagraph,
   type NamedChange,
   type NamedNote,
   type NamedOptions,
   namedNote,
   newBlocks,
   proposeNamed,
+  type Settled,
+  settledOf,
 } from "./proposals";
 import {
   AgentRefusedError,
@@ -250,6 +253,8 @@ export interface AgentSearchResult {
   more: boolean;
   /** Present when the User has more than the agent reaches (`holdsMore`): one line, naming nothing. */
   notShared?: string;
+  /** Present when built-in example Documents exist in the Library but aren't lent to this connection (#3918). */
+  examplesNote?: string;
 }
 
 export interface AgentReadInput {
@@ -372,6 +377,8 @@ export interface AgentMindList {
   }[];
   /** As `AgentSearchResult.notShared`. */
   notShared?: string;
+  /** As `AgentSearchResult.examplesNote`. */
+  examplesNote?: string;
 }
 
 /** A Meeting or voice memo a Note holds, as `list_minds` marks the Note (#3384). */
@@ -566,6 +573,8 @@ export interface AgentCheckTask {
   /** How to judge the sentences and hand the results back; with none, that none is left. */
   how: string;
   sentences: { n: number; text: string; row?: string; column?: string }[];
+  /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
+  sheets?: string[];
   /** With no sentence left, the results the Note holds (#3465). */
   checked?: AgentCheckedNote;
 }
@@ -762,6 +771,8 @@ const MAX_DRAFT_CHARS = 100_000;
 export const MAX_CHANGES = 50;
 /** The longest text of one change, in characters. */
 const MAX_CHANGE_CHARS = 20_000;
+/** The most versions of a Note a pairing was told that a change may still be built on. */
+const MAX_TOLD = 8;
 /** The longest name of a Note an agent writes. */
 const MAX_TITLE_CHARS = 200;
 /** The most Notes one pairing writes in an hour. */
@@ -832,6 +843,33 @@ export interface AdmittedPairing {
   createdAt: string;
   /** The User let it propose changes to the Notes in its Folders. */
   propose: boolean;
+}
+
+/**
+ * The versions of a Note a pairing was told, newest last, and its settled version (`settledOf`)
+ * right after the pairing's last change: a change built on one it was told is placed by the Blocks
+ * it named then while the Note's words stand as they were, and is refused for its true cause once
+ * they don't (#3917).
+ */
+export interface ToldVersions {
+  wrote: string | null;
+  told: {
+    version: string;
+    settled: string;
+    kept: ReadonlyMap<string, KeptParagraph>;
+    blocks: ReadonlyMap<number, string>;
+  }[];
+}
+
+/** Lets go what pairings were told of Notes, for a pairing removed or a Note deleted (#3917). */
+export function forgetTold(
+  versions: Map<string, ToldVersions>,
+  gone: (pairingId: string, mindId: string) => boolean,
+): void {
+  for (const key of versions.keys()) {
+    const [pairingId = "", mindId = ""] = key.split("\u0000");
+    if (gone(pairingId, mindId)) versions.delete(key);
+  }
 }
 
 export interface AgentAccessDeps {
@@ -992,11 +1030,8 @@ export interface AgentAccessDeps {
   checkRuns: CheckRuns;
   /** What IncarnaMind worked out for agents, shared by every connection (`createAgentWorkings`). */
   workings: AgentWorkings;
-  /**
-   * Each Note's version right after a pairing's last change to it, by `versionKey`: a change
-   * built on an older version is refused for its true cause, the agent's own change or another's.
-   */
-  versions: Map<string, string>;
+  /** What each pairing was told of each Note, by `versionKey`, shared by every connection. */
+  versions: Map<string, ToldVersions>;
   /** Pairing-scoped sentence Citation handles shared across connections (#3753). */
   passageCites?: PassageCiteRegistry;
   /** `CHECK_WAIT_MS`, unless a test waits less. */
@@ -1765,6 +1800,36 @@ export function holdsMore(
         !examples.has(mind.id) &&
         !pairingReaches(deps, pairing, mind, reached),
     );
+}
+
+/**
+ * Whether live, un-walled built-in example Documents exist in the Library while this pairing
+ * reaches no Documents of its own (#3918): lets the AI explain why the sidebar counts examples
+ * without changing what is lent or triggering `notShared` (which sends the User to Settings).
+ */
+function hasUnlentExamples(
+  deps: AgentAccessDeps,
+  pairing: AdmittedPairing,
+  reached: ReadonlySet<string> = reachedFolders(deps, pairing),
+): boolean {
+  const examples = deps.exampleNotes();
+  if (examples.length === 0) return false;
+  if ((deps.lent?.(pairing).documentIds.length ?? 0) > 0) return false;
+  if (documentsForPairing(deps, pairing, [...reached], reached).length > 0) return false;
+  const walled = (folderId: string | null) => folderId !== null && deps.wallOf(folderId) !== null;
+  const minds = new Map(deps.minds().map((mind) => [mind.id, mind]));
+  const walls = deps
+    .folders()
+    .filter((folder) => walled(folder.id))
+    .map((folder) => folder.id);
+  const behindWalls = new Set(walls.length === 0 ? [] : deps.documentsIn(walls));
+  for (const mindId of examples) {
+    const mind = minds.get(mindId);
+    if (!mind || walled(mind.folderId)) continue;
+    const docs = (deps.exampleDocuments(mindId) ?? []).filter((id) => !behindWalls.has(id));
+    if (docs.length > 0 && deps.documentsNamed(docs).length > 0) return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -3001,20 +3066,85 @@ export function createAgentAccess(
     return folder;
   };
 
-  /** One page of a Mind's text from `offset`, ending at a paragraph's end where one is near. */
+  const PIPE_TABLE_SEP = /^\|(?:\s*:?-{3,}:?\s*\|)+\s*$/;
+
+  const pipeTableAt = (
+    markdown: string,
+    pos: number,
+  ): { start: number; end: number; headerEnd: number; header: string } | null => {
+    const prevGap = markdown.lastIndexOf("\n\n", Math.max(0, pos - 1));
+    const start = prevGap === -1 ? 0 : prevGap + 2;
+    const nextGap = markdown.indexOf("\n\n", start);
+    const end = nextGap === -1 ? markdown.length : nextGap;
+    if (pos < start || pos > end) return null;
+    const firstNl = markdown.indexOf("\n", start);
+    if (firstNl === -1 || firstNl >= end) return null;
+    const secondNl = markdown.indexOf("\n", firstNl + 1);
+    const headerEnd = secondNl === -1 || secondNl > end ? end : secondNl;
+    const firstLine = markdown.slice(start, firstNl);
+    const secondLine = markdown.slice(firstNl + 1, headerEnd);
+    if (!firstLine.startsWith("|") || !PIPE_TABLE_SEP.test(secondLine)) return null;
+    return { start, end, headerEnd, header: `${firstLine}\n${secondLine}` };
+  };
+
+  /**
+   * One page of a Mind's text from `offset`, ending at a paragraph or complete table row, never
+   * splitting a `¶N` paragraph name, and repeating a pipe table's header on continuation pages (#3918).
+   */
   const page = (mind: Mind, markdown: string, offset: number): AgentMindText => {
-    let end = Math.min(markdown.length, offset + MIND_PAGE_CHARS);
+    const startTable = offset > 0 ? pipeTableAt(markdown, offset) : null;
+    const continuesTable =
+      startTable !== null &&
+      offset > startTable.headerEnd &&
+      (markdown[offset] === "\n" ? offset + 1 : offset) < startTable.end;
+    const bodyStart = continuesTable && markdown[offset] === "\n" ? offset + 1 : offset;
+    const prefix = continuesTable && startTable ? `${startTable.header}\n` : "";
+    const budget = Math.max(1, MIND_PAGE_CHARS - prefix.length);
+    let end = Math.min(markdown.length, bodyStart + budget);
     if (end < markdown.length) {
       // At a paragraph's end, if there is one in the last quarter of the page.
       const paragraph = markdown.lastIndexOf("\n\n", end);
-      if (paragraph > offset + (MIND_PAGE_CHARS * 3) / 4) end = paragraph;
+      if (paragraph > bodyStart + (budget * 3) / 4) {
+        end = paragraph;
+      } else {
+        const endTable = pipeTableAt(markdown, end);
+        if (endTable !== null && end > endTable.start && end < endTable.end) {
+          const rowEnd = markdown.lastIndexOf("\n", end);
+          if (rowEnd <= endTable.headerEnd) {
+            if (endTable.start > bodyStart) {
+              end =
+                endTable.start >= 2 && markdown.slice(endTable.start - 2, endTable.start) === "\n\n"
+                  ? endTable.start - 2
+                  : endTable.start;
+            } else {
+              const firstRowEnd = markdown.indexOf("\n", endTable.headerEnd + 1);
+              end = firstRowEnd === -1 ? markdown.length : firstRowEnd;
+            }
+          } else if (rowEnd > bodyStart) {
+            end = rowEnd;
+          } else {
+            const nextRowEnd = markdown.indexOf("\n", bodyStart);
+            end = nextRowEnd === -1 ? markdown.length : nextRowEnd;
+          }
+        }
+      }
+      // Never split a `¶N` paragraph name across pages.
+      if (end < markdown.length && end > bodyStart) {
+        const pilcrow = markdown.lastIndexOf("¶", end - 1);
+        if (pilcrow > bodyStart && end - pilcrow <= 16) {
+          const between = markdown.slice(pilcrow + 1, end);
+          if (/^\d*[✓✗]?$/.test(between) && /^[\d✓✗ ]/.test(markdown[end] ?? "")) {
+            end = pilcrow;
+          }
+        }
+      }
     }
     const folder = deps.folders().find((each) => each.id === mind.folderId);
     return {
       mindId: mind.id,
       title: mind.title || mind.autoTitle || t("mind.untitled"),
       folder: folder?.name ?? "",
-      markdown: markdown.slice(offset, end),
+      markdown: `${prefix}${markdown.slice(bodyStart, end)}`,
       offset,
       nextOffset: end < markdown.length ? end : null,
     };
@@ -3033,6 +3163,31 @@ export function createAgentAccess(
   });
 
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
+
+  /** Keeps the version a pairing is told of a Note, the Blocks it names and its settled version. */
+  const told = (key: string, note: NamedNote, settled: Settled, wrote?: true) => {
+    const live = new Set(deps.minds().map((mind) => mind.id));
+    forgetTold(deps.versions, (_, mindId) => !live.has(mindId));
+    const kept = deps.versions.get(key);
+    const blocks = new Map(
+      note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
+    );
+    deps.versions.set(key, {
+      wrote: wrote ? settled.version : (kept?.wrote ?? null),
+      told: [
+        ...(kept?.told ?? []).filter((each) => each.version !== note.version),
+        { version: note.version, settled: settled.version, kept: settled.kept, blocks },
+      ].slice(-MAX_TOLD),
+    });
+  };
+
+  /** Whether the pairing reaches a Citation's Document, as `namedWords` reads it. */
+  const reachesIn =
+    (inScope: ReadonlySet<string>, live: readonly LiveDocument[]) =>
+    (attributes: Record<string, unknown>) => {
+      const kept = citationOf(attributes);
+      return inScope.has(liveDocumentOf(kept, live)?.id ?? kept.documentId);
+    };
 
   /**
    * How an agent reads a Note by name: each Citation of its Folders that was found as its
@@ -3561,8 +3716,17 @@ export function createAgentAccess(
         }
         if (documentIds.length === 0) {
           const line = notShared();
+          const examplesLine = hasUnlentExamples(deps, pairing)
+            ? t("agents.read.examplesNotShared")
+            : null;
           return {
-            result: { passages: [], page, more: false, ...(line !== null && { notShared: line }) },
+            result: {
+              passages: [],
+              page,
+              more: false,
+              ...(line !== null && { notShared: line }),
+              ...(examplesLine !== null && { examplesNote: examplesLine }),
+            },
             count: 0,
             documentIds: [],
           };
@@ -4575,8 +4739,15 @@ export function createAgentAccess(
           });
         }
         const line = holdsMore(deps, pairing, reached) ? t("agents.notShared") : null;
+        const examplesLine = hasUnlentExamples(deps, pairing, reached)
+          ? t("agents.read.examplesNotShared")
+          : null;
         return {
-          result: { folders, ...(line !== null && { notShared: line }) },
+          result: {
+            folders,
+            ...(line !== null && { notShared: line }),
+            ...(examplesLine !== null && { examplesNote: examplesLine }),
+          },
           count: folders.reduce((sum, folder) => sum + folder.minds.length, 0),
           documentIds: [],
         };
@@ -4612,9 +4783,11 @@ export function createAgentAccess(
               });
         if (input?.named === true) {
           const naming = namingOf(own);
-          const note = deps.mindBlocks(mind.id, (blocks) =>
-            namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
-          );
+          const { note, settled } = deps.mindBlocks(mind.id, (blocks) => ({
+            note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
+            settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
+          }));
+          told(versionKey(pairing, mind.id), note, settled);
           return {
             result: { ...page(mind, note.text, offset), version: note.version, next },
             count: 1,
@@ -4848,20 +5021,77 @@ export function createAgentAccess(
             }),
           );
         };
-        const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
-          const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
-          if (note.version !== version) {
-            // Its own last change gave the Note the version it has now: nothing else changed it.
-            const cause =
-              deps.versions.get(key) === note.version ? "changedByYou" : "changedByUser";
+        const reaches = reachesIn(inScope, deps.liveDocuments());
+        // Built on a version it was told, the change goes where the Blocks it named then are now,
+        // while the Note's words stand as they were then: its own change landing, a window saving
+        // the Note again or a Check moved it on, not the User (#3917). A paragraph it changes must
+        // still be as much the User's, and cite only what the pairing reaches, as it was then.
+        const builtOnTold = (blocks: Y.XmlFragment, note: NamedNote): AskedChange[] => {
+          const kept = deps.versions.get(key);
+          const then = kept?.told.find((each) => each.version === version);
+          if (!then && note.version === version) return resolvedAsked;
+          const settled = settledOf(blocks, pairing.id, reaches);
+          // A version still current holds the words it was told; an older one must settle as it.
+          if (!then || (note.version !== version && then.settled !== settled.version)) {
+            // Its own last change left the Note's words as they are now: nothing else changed them.
+            const cause = kept?.wrote === settled.version ? "changedByYou" : "changedByUser";
             throw new AgentRefusedError("changed", t(`agents.problem.${cause}`));
           }
+          const now = new Map(
+            note.paragraphs.map((paragraph) => [
+              paragraph.blockId,
+              Number(paragraph.name.slice(1)),
+            ]),
+          );
+          const titled = then.blocks.has(0);
+          return resolvedAsked.map((change) => {
+            if (change.n === null) return change;
+            const blockId = then.blocks.get(change.n);
+            if (blockId === undefined) {
+              // "¶0+" adds at the top, in a Note with no title as in one with nothing yet (#3747).
+              if (change.n === 0 && change.kind === "add") return change;
+              throw new AgentRefusedError(
+                "invalid",
+                then.blocks.size === 0
+                  ? t("agents.propose.noParagraphs", { name: change.name })
+                  : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
+                      name: change.name,
+                      count: then.blocks.size - (titled ? 1 : 0),
+                    }),
+              );
+            }
+            if (change.kind !== "add") {
+              const was = then.kept.get(blockId);
+              const is = settled.kept.get(blockId);
+              if (was?.users !== is?.users) {
+                throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
+              }
+              if (was?.reach !== is?.reach) {
+                throw new AgentRefusedError("changed", t("agents.problem.citedOutOfReach"));
+              }
+            }
+            const n = now.get(blockId);
+            // With the words as they were, only its own change can have taken the paragraph out.
+            if (n === undefined)
+              throw new AgentRefusedError("changed", t("agents.problem.changedByYou"));
+            return { ...change, n };
+          });
+        };
+        const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
+          const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
+          const changes = builtOnTold(blocks, note);
           if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) {
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
-          const placed = placeChanges(resolvedAsked, note, t);
+          const placed = placeChanges(changes, note, t);
           return { note, placed };
         };
+        /** The Note as the call leaves it, as it tells the agent so. */
+        const leftAs = (blocks: Y.XmlFragment) => ({
+          now: namedNote(blocks, namedWords(pairing, inScope, []), naming),
+          settled: settledOf(blocks, pairing.id, reaches),
+          waitingInNote: waitingChanges(blocks, forUser),
+        });
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;
         if (immediate && resolvedAsked.some((each) => each.kind !== "add")) {
@@ -4982,7 +5212,24 @@ export function createAgentAccess(
                 tables: after.tables - before.tables,
               }
             : null;
-          const now = namedNote(blocks, namedWords(pairing, inScope, []), naming);
+          // Applied in the Note once the request ends, as the window that asked decides it then:
+          // unless they rewrite most of the User's own text, or no window is left to (#3917).
+          const holds =
+            askedHere && blocks.doc
+              ? hears?.applies?.() === false
+                ? ("window" as const)
+                : turnWaits(blocks.doc, requestOwn, mind.id)
+                  ? ("most" as const)
+                  : null
+              : null;
+          // The request's earlier changes here, told they applied, now wait with this one.
+          const earlier =
+            holds === null
+              ? 0
+              : waitingChanges(
+                  blocks,
+                  (each) => each.request !== request && requestOwn.has(each.request),
+                );
           return {
             ...proposed,
             kinds,
@@ -4990,8 +5237,9 @@ export function createAgentAccess(
             aiUse,
             stateVector,
             moved,
-            now,
-            waitingInNote: waitingChanges(blocks, forUser),
+            holds,
+            earlier,
+            ...leftAs(blocks),
           };
         };
         let written: ReturnType<typeof write>;
@@ -5032,10 +5280,7 @@ export function createAgentAccess(
                 throw error;
               }
               if (editorOutcome === "applied") {
-                const refreshed = deps.mindBlocks(mind.id, (blocks) => ({
-                  now: namedNote(blocks, namedWords(pairing, inScope, []), naming),
-                  waitingInNote: waitingChanges(blocks, forUser),
-                }));
+                const refreshed = deps.mindBlocks(mind.id, leftAs);
                 written = { ...staged, ...refreshed };
                 appliedInEditor = true;
                 appliedNow = true;
@@ -5049,10 +5294,7 @@ export function createAgentAccess(
                       recordProposalRequest(blocks.doc, request, { ...rest, held: true });
                     }
                   }
-                  return {
-                    now: namedNote(blocks, namedWords(pairing, inScope, []), naming),
-                    waitingInNote: waitingChanges(blocks, forUser),
-                  };
+                  return leftAs(blocks);
                 });
                 written = { ...staged, ...refreshed };
               } else if (editorOutcome === "failed") {
@@ -5070,10 +5312,7 @@ export function createAgentAccess(
                   return accepted > 0 ? ("applied" as const) : ("changed" as const);
                 });
                 if (confirmed === "applied") {
-                  const refreshed = deps.mindBlocks(mind.id, (blocks) => ({
-                    now: namedNote(blocks, namedWords(pairing, inScope, []), naming),
-                    waitingInNote: waitingChanges(blocks, forUser),
-                  }));
+                  const refreshed = deps.mindBlocks(mind.id, leftAs);
                   written = { ...staged, ...refreshed };
                   appliedInEditor = true;
                   appliedNow = true;
@@ -5117,7 +5356,7 @@ export function createAgentAccess(
         if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           deps.recordAiUse?.(written.aiUse);
         }
-        deps.versions.set(key, written.now.version);
+        told(key, written.now, written.settled, true);
         // A Note the agent wrote, asked from at its foot, took the change already: the line counts it.
         const ownFront =
           own && madeFor !== null && appliedNow && (step !== null || appliedInEditor);
@@ -5158,13 +5397,26 @@ export function createAgentAccess(
           ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
           : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
-        const applied = appliedNow || askedHere;
+        const applied = appliedNow || (askedHere && written.holds === null);
         return {
           result: {
             mindId: mind.id,
             status: applied ? "applied" : "waiting",
-            waiting: applied ? 0 : written.waiting,
-            ...(held && { why: t("agents.propose.heldMostText") }),
+            waiting: applied ? 0 : written.waiting + written.earlier,
+            ...((held || written.holds === "most") && {
+              why: t(
+                written.earlier > 0
+                  ? "agents.propose.heldMostTextWithEarlier"
+                  : "agents.propose.heldMostText",
+              ),
+            }),
+            ...(written.holds === "window" && {
+              why: t(
+                written.earlier > 0
+                  ? "agents.propose.windowGoneWithEarlier"
+                  : "agents.propose.windowGone",
+              ),
+            }),
             ...(!held &&
               front !== null &&
               !askedHere && { why: t("agents.propose.outsideSelection") }),
@@ -5354,8 +5606,14 @@ export function createAgentAccess(
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
-          const { task, sentences } = found.value;
-          const given = { mindId: mind.id, title: mindName(mind), task, sentences };
+          const { task, sentences, sheets } = found.value;
+          const given = {
+            mindId: mind.id,
+            title: mindName(mind),
+            task,
+            sentences,
+            ...(sheets && { sheets }),
+          };
           if (sentences.length > 0) {
             return {
               result: { ...given, how: howToJudge(mind.folderId) },

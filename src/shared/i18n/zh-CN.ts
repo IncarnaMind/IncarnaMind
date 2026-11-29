@@ -8187,6 +8187,7 @@ export const zhCN = {
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
   "agents.notShared":
     "用户在 IncarnaMind 中还有未共享给你的内容。如果用户问的内容不在这里，请告诉用户可以在“设置 → AI”中共享更多内容给你。",
+  "agents.read.examplesNotShared": "资料库里有自带的示例文档，但只在示例笔记内共享。",
   "agents.problem.chat-not-ready":
     "IncarnaMind 还没有可用的 AI 模型。在“设置 › AI”中设置一个，或改为搜索并引用。",
   "agents.problem.chat-consent":
@@ -8217,6 +8218,8 @@ export const zhCN = {
   "agents.problem.changed": "智能体读取后，这篇笔记有了改动。重新读取，再提出修改。",
   "agents.problem.waiting": "{paragraph} 已有修订待处理。先在 IncarnaMind 中接受或拒绝。",
   "agents.problem.busy": "IncarnaMind 正在写入 {paragraph}。写完后再试。",
+  "agents.problem.citedOutOfReach":
+    "这一段引用的文档你已无法读取。用 named 重新读取笔记，再做你的修改。",
   "agents.problem.changedByYou":
     "你读取这篇笔记后，你自己的修改让它有了新版本。用 propose_changes 返回的 version，或用 named 重新读取笔记，再做这次修改。",
   "agents.problem.changedByUser":
@@ -8339,6 +8342,12 @@ export const zhCN = {
     "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",
   "agents.propose.heldMostText":
     "它在笔记里等用户确认：这会改写用户自己写的大部分内容，由用户选择应用或放弃。",
+  "agents.propose.windowGone":
+    "它在笔记里等用户确认：用户提出请求的窗口已经关闭或重新加载，由用户在笔记里接受或拒绝这些修订。",
+  "agents.propose.heldMostTextWithEarlier":
+    "它和你在本次请求中先前的修改一起在笔记里等用户确认：这些修改合起来会改写用户自己写的大部分内容，由用户选择应用或放弃。",
+  "agents.propose.windowGoneWithEarlier":
+    "它和你在本次请求中先前的修改一起在笔记里等用户确认：用户提出请求的窗口已经关闭或重新加载，由用户在笔记里接受或拒绝这些修订。",
   "agents.propose.ownOutsideSelection":
     "{paragraph} 已有你在本次请求中对用户选中文字的修改，请求结束后写入笔记。超出这些文字的修改要等用户确认，不能替换它：只改选中的文字，单独调用一次。",
   "agents.propose.firstAdd":
@@ -8788,6 +8797,17 @@ export const zhCN = {
   "noteAsk.doing.run_analysis": "正在计算数字",
   "noteAsk.doing.publish_canvas": "正在制作页面",
   "noteAsk.doing.save_as_word": "正在生成 Word 文件“{summary}”",
+  "noteAsk.doing.show_citation": "正在显示引用",
+  "noteAsk.doing.list_sorting": "正在查看你的资料库",
+  "noteAsk.doing.propose_sorting": "正在整理你的资料库",
+  "noteAsk.doing.check_mind": "正在核对笔记",
+  "noteAsk.doing.report_check": "正在保存核对结果",
+  "noteAsk.doing.read_canvas": "正在读页面",
+  "noteAsk.doing.read_request": "正在读你的请求",
+  "noteAsk.doing.hand_over_file": "正在将文件加入资料库",
+  "noteAsk.doing.read_deck": "正在读演示文稿",
+  "noteAsk.doing.propose_deck_changes": "正在修改演示文稿",
+  "noteAsk.doing.reply": "正在回复",
   "noteAsk.stopped": "已停止。",
   "noteAsk.fresh": "已开始新的对话：之前的对话已清除。",
   "noteAsk.renewed": "已开始新的对话：{agent} 在更新后重新开始。",
@@ -8863,7 +8883,7 @@ export const zhCN = {
   "noteAsk.model.opencodeHosted": "运行在 OpenCode 的服务器（opencode.ai）",
   "noteAsk.mode.title": "{agent} 行动前",
   "noteAsk.mode.default": "先询问",
-  "noteAsk.mode.default.about": "除了读取，都先问你。",
+  "noteAsk.mode.default.about": "笔记和资料库之外的事，都先问你。",
   "noteAsk.mode.auto": "自主执行",
   "noteAsk.mode.auto.about": "不问你直接做；安全检查会拦下看起来有风险的操作。",
   "noteAsk.mode.plan": "只做计划",
@@ -9038,6 +9058,17 @@ export const zhCN = {
   "noteAsk.did.run_analysis": "计算了数字",
   "noteAsk.did.publish_canvas": "制作了页面",
   "noteAsk.did.save_as_word": "生成了 Word 文件“{summary}”",
+  "noteAsk.did.show_citation": "显示了引用",
+  "noteAsk.did.list_sorting": "查看了你的资料库",
+  "noteAsk.did.propose_sorting": "整理了你的资料库",
+  "noteAsk.did.ask": "搜索了你的文档",
+  "noteAsk.did.check_mind": "核对了笔记",
+  "noteAsk.did.report_check": "保存了核对结果",
+  "noteAsk.did.read_canvas": "读了页面",
+  "noteAsk.did.read_request": "读了你的请求",
+  "noteAsk.did.hand_over_file": "将文件加入了资料库",
+  "noteAsk.did.read_deck": "读了演示文稿",
+  "noteAsk.did.propose_deck_changes": "修改了演示文稿",
   "noteAsk.did.other": "调用了 IncarnaMind",
   "noteAsk.wholeNote": "改为针对整篇笔记",
   "noteAsk.command": "提问，或描述对这篇笔记的修改…",

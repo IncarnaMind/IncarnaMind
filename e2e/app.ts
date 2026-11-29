@@ -20,6 +20,7 @@ import * as Y from "yjs";
 import type { EmbeddingModelSource, SystemCalendarEvent } from "../src/core/adapters";
 import { AGENT_CLIENT_DEFINITIONS } from "../src/core/agents/clients";
 import {
+  type AgentLaunch,
   type AssistantPlace,
   CHOSEN_PROVIDER_FLOWS,
   type CoreBridge,
@@ -1562,6 +1563,66 @@ export async function claudeCodeInHome(home: string): Promise<void> {
     `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
     { mode: 0o755 },
   );
+}
+
+/**
+ * A Folder, "Kestrel Bay", holding one report from `sources`, with Claude Code connected to it and
+ * let propose changes, as a Note's conversation uses it.
+ */
+export async function connectClaudeCode(
+  window: Page,
+  sources: string,
+): Promise<{ folderId: string; pairingId: string; launch: AgentLaunch }> {
+  const report = join(sources, "Annual report 2025.md");
+  await writeFile(
+    report,
+    "# Annual report 2025\n\nIn 2025 the harbour handled 1,240 ship calls.\n",
+  );
+  const made = await window.evaluate(async (path) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+    await bridge.addDocuments([path], { groupId: folder.id });
+    await bridge.setAgentsEnabled(true);
+    const claude = await bridge.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    return { folderId: folder.id, pairingId: claude.pairing.id, launch: claude.launch };
+  }, report);
+  await expectReadyDocuments(window, 1);
+  return made;
+}
+
+/** Opens a Note from "Kestrel Bay" in the sidebar, as `connectClaudeCode` makes it. */
+export async function openKestrelNote(window: Page, mindId: string): Promise<void> {
+  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
+  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
+    await pointAndClick(window, folderRow);
+  }
+  await pointAndClick(
+    window,
+    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
+  );
+  await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
+}
+
+/** The input at the foot of the Note in front. */
+export const noteAskBox = (window: Page): Locator =>
+  window.locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask"]');
+
+/** Types a request into the input at the front Note's foot and sends it. */
+export async function askInNote(
+  window: Page,
+  words: string,
+): Promise<{ box: Locator; input: Locator }> {
+  const box = noteAskBox(window);
+  const input = box.getByTestId("note-ask-input");
+  await pointAndClick(window, input);
+  await window.keyboard.type(words);
+  await window.keyboard.press("Enter");
+  return { box, input };
 }
 
 /**

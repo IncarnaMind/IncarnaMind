@@ -237,8 +237,10 @@ dialog.showMessageBoxSync = (options) => {
 };
 const relaunch = app.relaunch.bind(app);
 app.relaunch = (options) => {
-  record("relaunch", { options, dataHeld: dataHeld() });
-  relaunch(options);
+  // A relaunched copy's stderr is not kept, so it can't tell the spec a port it picked (#3594).
+  const relaunched = options?.args ? { ...options, args: options.args.map(nextPortArg) } : options;
+  record("relaunch", { options: relaunched, dataHeld: dataHeld() });
+  relaunch(relaunched);
 };
 autoUpdater.quitAndInstall = () => {
   installRequests += 1;
@@ -305,13 +307,17 @@ function afterFile(name, use) {
   consume();
 }
 
+function nextPortArg(arg) {
+  return arg.startsWith("--remote-debugging-port=")
+    ? `--remote-debugging-port=${process.env.INCARNAMIND_TEST_UPDATE_NEXT_PORT}`
+    : arg;
+}
+
 function successorArgs() {
   const args = process.argv.slice(1).map((arg) => {
     if (arg === process.env.INCARNAMIND_TEST_APP_DIR)
       return process.env.INCARNAMIND_TEST_UPDATED_APP_DIR || arg;
-    return arg.startsWith("--remote-debugging-port=")
-      ? `--remote-debugging-port=${process.env.INCARNAMIND_TEST_UPDATE_NEXT_PORT}`
-      : arg;
+    return nextPortArg(arg);
   });
   if (process.platform === "win32") args.push("--updated");
   return args;

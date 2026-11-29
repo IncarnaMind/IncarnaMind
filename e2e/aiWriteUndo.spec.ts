@@ -4,21 +4,24 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
-import type { AgentLaunch, CitationAttributes, CoreBridge } from "../src/core/api";
+import type { CitationAttributes, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { paragraphStart } from "../src/shared/sentenceChanges";
 import {
   acceptPlainTextKeys,
   addDocuments,
+  askInNote,
   useLocalChatModel as chooseScriptedModel,
   clickEditItem,
+  connectClaudeCode,
   createDataFolder,
   dismissChatSetup,
-  expectReadyDocuments,
   frontMind,
   launchApp,
   newMind,
+  noteAskBox,
+  openKestrelNote,
   openPageMenu,
   paletteOffers,
   pointAndClick,
@@ -27,7 +30,6 @@ import {
   secondWindow,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 
@@ -68,55 +70,6 @@ const nextRun = (mode: string) => writeFile(join(bin, "mode"), mode);
 const setStep = (step: number) => writeFile(join(bin, "mode.step"), String(step));
 const undoKey = (window: Page) => window.keyboard.press("ControlOrMeta+z");
 const redoKey = (window: Page) => window.keyboard.press("ControlOrMeta+Shift+z");
-
-async function connectClaude(
-  window: Page,
-): Promise<{ folderId: string; pairingId: string; launch: AgentLaunch }> {
-  const report = join(sources, "Annual report 2025.md");
-  await writeFile(
-    report,
-    "# Annual report 2025\n\nIn 2025 the harbour handled 1,240 ship calls.\n",
-  );
-  const made = await window.evaluate(async (path) => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const folder = await bridge.createLibraryGroup({ name: "Kestrel Bay", description: "" });
-    await bridge.addDocuments([path], { groupId: folder.id });
-    await bridge.setAgentsEnabled(true);
-    const claude = await bridge.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: [folder.id],
-      propose: true,
-    });
-    return { folderId: folder.id, pairingId: claude.pairing.id, launch: claude.launch };
-  }, report);
-  await expectReadyDocuments(window, 1);
-  return made;
-}
-
-async function openMind(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
-  await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
-}
-
-const noteAskBox = (window: Page) =>
-  window.locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask"]');
-
-async function sendNoteAsk(window: Page, text: string) {
-  const box = noteAskBox(window);
-  const input = box.getByTestId("note-ask-input");
-  await pointAndClick(window, input);
-  await window.keyboard.type(text);
-  await window.keyboard.press("Enter");
-  return { box, input };
-}
 
 /**
  * Every control that reviews a change, noted in the window the moment any of them is drawn: what
@@ -204,9 +157,9 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await dismissChatSetup(window);
         await setLanguage(window, language);
         await setWindowSize(app, window, 1440, 900);
-        const { folderId } = await connectClaude(window);
+        const { folderId } = await connectClaudeCode(window, sources);
         const mindId = await writeNote(window, copy.title, [{ text: copy.seed }], { folderId });
-        await openMind(window, mindId);
+        await openKestrelNote(window, mindId);
 
         // Type just before sending (no delay) so Yjs captureTimeout would merge if unguarded.
         await pointAndClick(window, frontMind(window).locator("p").last());
@@ -216,7 +169,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await expect(frontMind(window)).toContainText(copy.before);
 
         await nextRun("summary");
-        const { box, input } = await sendNoteAsk(window, copy.ask);
+        const { box, input } = await askInNote(window, copy.ask);
         await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
           timeout: 30_000,
         });
@@ -352,13 +305,13 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
     try {
       await dismissChatSetup(window);
       await setWindowSize(app, window, 1440, 900);
-      const { folderId } = await connectClaude(window);
+      const { folderId } = await connectClaudeCode(window, sources);
       const noteA = await writeNote(window, "Hidden target", [{ text: "Alpha seed." }], {
         folderId,
       });
       const noteB = await writeNote(window, "Other tab", [{ text: "Beta seed." }], { folderId });
 
-      await openMind(window, noteA);
+      await openKestrelNote(window, noteA);
       await pointAndClick(window, frontMind(window).locator("p").last());
       await window.keyboard.press("End");
       await window.keyboard.press("Enter");
@@ -367,13 +320,13 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
 
       await setStep(0);
       await nextRun("summary-gated");
-      const { box } = await sendNoteAsk(window, "Add a summary");
+      const { box } = await askInNote(window, "Add a summary");
       await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "working", {
         timeout: 20_000,
       });
 
       // Switch to Note B while Note A's request is still running.
-      await openMind(window, noteB);
+      await openKestrelNote(window, noteB);
       // Let Note A's AI finish while Note A's tab is hidden.
       await setStep(1);
       await expect
@@ -398,7 +351,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
       await expect(frontMind(window)).not.toContainText("Temporary beta edit.");
 
       // Return to Note A: AI write is there; Cmd+Z undoes AI first, then User's older typing.
-      await openMind(window, noteA);
+      await openKestrelNote(window, noteA);
       await expect(frontMind(window)).toContainText("Ferry interviews");
       await pointAndClick(window, frontMind(window).locator("p").first());
 
@@ -431,13 +384,13 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
     try {
       await dismissChatSetup(window);
       await setWindowSize(app, window, 1440, 900);
-      const { folderId, launch } = await connectClaude(window);
+      const { folderId, launch } = await connectClaudeCode(window, sources);
       const seedNote = await writeNote(window, "Starter", [{ text: "Start line." }], { folderId });
-      await openMind(window, seedNote);
+      await openKestrelNote(window, seedNote);
 
       // Part A: AI creates a Note via Note input, User types in it, then AI edits via Note input.
       await nextRun("write");
-      const { box: writeBox } = await sendNoteAsk(window, "Write this up as a new note");
+      const { box: writeBox } = await askInNote(window, "Write this up as a new note");
       await expect(writeBox.getByTestId("note-ask-open")).toBeVisible({ timeout: 30_000 });
       await pointAndClick(window, writeBox.getByTestId("note-ask-open"));
       await expect(frontMind(window)).toContainText(
@@ -453,7 +406,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
       await expect(frontMind(window)).toContainText("User typed in AI note.");
 
       await nextRun("summary");
-      const { box: ownBox, input: ownInput } = await sendNoteAsk(window, "Add a summary");
+      const { box: ownBox, input: ownInput } = await askInNote(window, "Add a summary");
       await expect(ownBox.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
         timeout: 30_000,
       });
@@ -564,17 +517,17 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await dismissChatSetup(window);
         await setLanguage(window, language);
         await setWindowSize(app, window, 1440, 900);
-        const { folderId } = await connectClaude(window);
+        const { folderId } = await connectClaudeCode(window, sources);
         const mindId = await writeNote(
           window,
           copy.title,
           copy.paragraphs.map((text) => ({ text })),
           { folderId },
         );
-        await openMind(window, mindId);
+        await openKestrelNote(window, mindId);
 
         await nextRun("change-quiet");
-        const { box } = await sendNoteAsk(window, copy.ask);
+        const { box } = await askInNote(window, copy.ask);
         await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
           timeout: 30_000,
         });
@@ -632,14 +585,14 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await dismissChatSetup(window);
         await setLanguage(window, language);
         await setWindowSize(app, window, 1440, 900);
-        const { folderId } = await connectClaude(window);
+        const { folderId } = await connectClaudeCode(window, sources);
         const mindId = await writeNote(window, copy.title, [{ text: copy.seed }], { folderId });
-        await openMind(window, mindId);
+        await openKestrelNote(window, mindId);
         const reviewSeen = await watchReview(window);
 
         await setStep(0);
         await nextRun("summary-two");
-        const { box } = await sendNoteAsk(window, copy.ask);
+        const { box } = await askInNote(window, copy.ask);
         const pill = box.getByTestId("note-ask-pill");
         await expect(frontMind(window)).toContainText(copy.first, { timeout: 30_000 });
         await expect(pill).toHaveAttribute("data-state", "working");
@@ -659,7 +612,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
 
         await setStep(0);
         await nextRun("summary-two");
-        await sendNoteAsk(window, copy.ask);
+        await askInNote(window, copy.ask);
         await expect(frontMind(window)).toContainText(copy.first, { timeout: 30_000 });
         await pointAndClick(window, box.getByTestId("note-ask-stop"));
         await expect(box.getByTestId("note-ask-stop")).toHaveCount(0);
@@ -708,19 +661,19 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await dismissChatSetup(window);
         await setLanguage(window, language);
         await setWindowSize(app, window, 1440, 900);
-        const { folderId } = await connectClaude(window);
+        const { folderId } = await connectClaudeCode(window, sources);
         const mindId = await writeNote(window, copy.title, [{ text: copy.seed }], { folderId });
-        await openMind(window, mindId);
+        await openKestrelNote(window, mindId);
         const other = await secondWindow(app);
         await setWindowSize(app, other, 1440, 900);
-        await openMind(other, mindId);
+        await openKestrelNote(other, mindId);
         const reviewSeen = await watchReview(window);
         const reviewSeenThere = await watchReview(other);
         const otherBox = noteAskBox(other);
 
         await setStep(0);
         await nextRun("summary-two");
-        const { box } = await sendNoteAsk(window, copy.ask);
+        const { box } = await askInNote(window, copy.ask);
         await expect(frontMind(other)).toContainText(copy.first, { timeout: 30_000 });
         await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "working");
         expect(await reviewSeenThere()).toEqual([]);
@@ -757,7 +710,7 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await expect(other.getByTestId("conversation-name")).toHaveCount(0);
         await setStep(0);
         await nextRun("summary-two");
-        await sendNoteAsk(window, copy.ask);
+        await askInNote(window, copy.ask);
         await expect(frontMind(other)).toContainText(copy.first, { timeout: 30_000 });
         await pointAndClick(other, otherBox.getByTestId("note-ask-stop"));
         await expect(box.getByTestId("note-ask-undo")).toBeVisible({ timeout: 30_000 });

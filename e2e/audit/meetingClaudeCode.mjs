@@ -184,7 +184,8 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     say({ type: "result", subtype: "success", is_error: false, result });
   };
 
-  if (prompt.startsWith("In their note") && mode.startsWith("ask")) {
+  const inNote = /^In their (?:untitled )?note\b/.test(prompt);
+  if (inNote && mode.startsWith("ask")) {
     sayText(words === WORDS.zh ? "正在读转写稿。" : "Reading the Transcript.");
     const passages = await transcript();
     const cites = [];
@@ -192,7 +193,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     await end(words.answer(cites.map((each) => (each ? ` ${each}` : ""))));
     return;
   }
-  if (prompt.startsWith("In their note") && mode.startsWith("notes")) {
+  if (inNote && mode.startsWith("notes")) {
     sayText(
       words === WORDS.zh ? "正在读转写稿和你的笔记。" : "Reading the Transcript and your notes.",
     );

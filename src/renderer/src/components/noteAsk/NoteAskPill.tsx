@@ -1,13 +1,10 @@
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { type ReactNode, useEffect, useState } from "react";
-import type { AgentToolName, NoteDoing } from "../../../../core/api";
-import type { MessageKey } from "../../../../shared/i18n";
 
 type Translate = ReturnType<typeof useT>;
 
 import { mindName } from "../../../../shared/naming";
-import { latestReasoning } from "../../answerSteps";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
 import { CheckOnLine } from "../../editor/CheckButton";
@@ -29,35 +26,8 @@ import { useAppStore } from "../../store";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
-import { ownDoingWords } from "./ownAskWords";
+import { doingOf } from "./ownAskWords";
 import { ReplyCheckButton } from "./ReplyCheckButton";
-
-/** What the pill says of each Tool while it runs, with what the call names as `{summary}`. */
-const DOING: Partial<Record<AgentToolName, MessageKey>> = {
-  read_mind: "noteAsk.doing.read_mind",
-  list_minds: "noteAsk.doing.list_minds",
-  search: "noteAsk.doing.search",
-  read_passages: "noteAsk.doing.read_passages",
-  cite: "noteAsk.doing.cite",
-  check_citations: "noteAsk.doing.cite",
-  propose_changes: "noteAsk.doing.propose_changes",
-  create_mind: "noteAsk.doing.create_mind",
-  run_analysis: "noteAsk.doing.run_analysis",
-  calculate: "noteAsk.doing.run_analysis",
-  publish_canvas: "noteAsk.doing.publish_canvas",
-  update_canvas: "noteAsk.doing.publish_canvas",
-  save_as_word: "noteAsk.doing.save_as_word",
-};
-
-/** What the pill says of a call as it starts, before it names what it reads or writes. */
-const STARTED: Partial<Record<AgentToolName, MessageKey>> = {
-  read_mind: "noteAsk.doing.read_mind.any",
-  search: "noteAsk.doing.search.any",
-  read_passages: "noteAsk.doing.read_passages.any",
-  propose_changes: "noteAsk.doing.propose_changes.any",
-  create_mind: "noteAsk.doing.create_mind.any",
-  save_as_word: "noteAsk.doing.save_as_word.any",
-};
 
 /** The seconds appear once a request has run this long, as the User's AI app shows them. */
 const SECONDS_FROM = 3;
@@ -106,9 +76,20 @@ function Naming({
   );
 }
 
+const liveMindTitle = (
+  minds: readonly { id: string; title: string; autoTitle: string }[],
+  mindId: string,
+  fallback: string,
+  t: Translate,
+) => {
+  const live = minds.find((each) => each.id === mindId);
+  return (live && mindName(live)) || fallback || t("mind.untitled");
+};
+
 /** What the AI did, in IncarnaMind's words, for a reply that says nothing of it. */
 function Facts({ ask, mindId }: { ask: NoteAsk; mindId: string }) {
   const t = useT();
+  const minds = useAppStore((state) => state.minds);
   const { made, waiting } = elsewhereOf(ask, mindId);
   const named = useNamedChanges((state) => (ask.turnId ? state.byTurn[ask.turnId] : undefined));
   const changed =
@@ -130,7 +111,7 @@ function Facts({ ask, mindId }: { ask: NoteAsk; mindId: string }) {
             title,
           })
         }
-        title={each.title}
+        title={liveMindTitle(minds, each.mindId, each.title, t)}
         onOpen={() => showWaitingChanges(each.mindId)}
       />
     )),
@@ -138,7 +119,7 @@ function Facts({ ask, mindId }: { ask: NoteAsk; mindId: string }) {
       <Naming
         key={`made-${each.mindId}`}
         said={(title) => t("noteAsk.done.wrote", { title })}
-        title={each.title}
+        title={liveMindTitle(minds, each.mindId, each.title, t)}
         onOpen={() => openNote(each.mindId)}
       />
     )),
@@ -150,74 +131,6 @@ function Facts({ ask, mindId }: { ask: NoteAsk; mindId: string }) {
         : t("noteAsk.done.nothing", { agent: ask.agent })}
     </span>
   );
-}
-
-/** The last line of what the AI wrote, as one line; null when it wrote none. */
-const lastLineOf = (text: string): string | null =>
-  text
-    .split(/\n/)
-    .map((line) => firstWordsOf(line))
-    .filter(Boolean)
-    .at(-1) ?? null;
-
-/**
- * Why a request that has answered still works: a command it left running in the background, which
- * its words may not say, and that Stop ends it (#3903); else its own words, which say what its
- * helper does.
- */
-export const backgroundWords = (
-  t: Translate,
-  doing: Extract<NoteDoing, { kind: "background" }>,
-): string =>
-  doing.command
-    ? t("noteAsk.pill.background.command")
-    : (lastLineOf(doing.reply) ?? t("noteAsk.pill.working"));
-
-/**
- * What a running request is doing, in the AI's own words where it wrote some; else in plain words,
- * never the name of a tool or a server, a path or a command.
- */
-function doingOf(ask: NoteAsk, t: Translate): ReactNode {
-  const { doing } = ask;
-  if (doing?.kind === "background") return backgroundWords(t, doing);
-  if (ask.quiet) return t("noteAsk.pill.quiet", { agent: ask.agent });
-  if (doing?.kind === "own") return ownDoingWords(t, doing.action);
-  if (doing === null) return t("noteAsk.pill.working");
-  if (doing.kind === "thinking") {
-    // The summary as the assistant's step line shows a provider's (#1076).
-    const latest = latestReasoning(doing.summary);
-    return latest === "" ? t("noteAsk.pill.thinking") : `${t("noteAsk.pill.thinking")} · ${latest}`;
-  }
-  if (doing.kind === "compacting") return t("noteAsk.pill.compacting");
-  if (doing.kind === "writing") {
-    const words = firstWordsOf(doing.text);
-    const any = STARTED[doing.tool];
-    if (words !== "") return t("noteAsk.doing.writing", { words });
-    return any ? t(any) : t("noteAsk.pill.working");
-  }
-  if (doing.kind === "quoting") return t("noteAsk.doing.cite.from", { document: doing.document });
-  if (doing.kind === "said") return lastLineOf(doing.text) ?? t("noteAsk.pill.working");
-  const key = DOING[doing.tool];
-  if (!key) return t("noteAsk.pill.working");
-  if (doing.summary === "" && key !== "noteAsk.doing.list_minds" && key !== "noteAsk.doing.cite") {
-    // A call as it starts, before it names what it reads or writes.
-    const any = STARTED[doing.tool];
-    return any ? t(any) : t("noteAsk.pill.working");
-  }
-  if (doing.tool === "read_passages" && ask.documentsFound > 1) {
-    return t("noteAsk.doing.read_passages.of", {
-      n: doing.count,
-      total: Math.max(ask.documentsFound, doing.count),
-      summary: doing.summary,
-    });
-  }
-  if (doing.tool === "read_passages" && doing.count > 1) {
-    return t("noteAsk.doing.read_passages.counted", {
-      summary: doing.summary,
-      count: doing.count,
-    });
-  }
-  return t(key, { summary: doing.summary, agent: ask.agent });
 }
 
 /** Seconds since `startedAt`, counting each second while `counting`. */
@@ -474,7 +387,7 @@ export function EndAction({
         onClick={() => (other.waits ? showWaitingChanges(other.mindId) : openNote(other.mindId))}
         className="note-ask-pill-action note-ask-pill-open-note"
       >
-        {t("noteAsk.open", { title: other.title })}
+        {t("noteAsk.open", { title: liveMindTitle(minds, other.mindId, other.title, t) })}
       </button>
     );
   }
@@ -506,7 +419,7 @@ export function EndAction({
         onClick={() => (other.waits ? showWaitingChanges(other.mindId) : openNote(other.mindId))}
         className="note-ask-pill-action note-ask-pill-open-note"
       >
-        {t("noteAsk.open", { title: other.title })}
+        {t("noteAsk.open", { title: liveMindTitle(minds, other.mindId, other.title, t) })}
       </button>
     );
   }

@@ -12,6 +12,7 @@ import type { ClaimCheckShown } from "../../../shared/claimChecks";
 import { type CalculatedSources, retainedCheck } from "../../../shared/figureRuns";
 import { shownNumber } from "../../../shared/figureSchedule";
 import { formulaText } from "../../../shared/formula";
+import { plainMarkdownQuote } from "../../../shared/readableQuote";
 import { sourceText } from "../../../shared/sources";
 import { buttonStyle } from "../components/ui";
 import { useLanguage, useT } from "../i18n";
@@ -336,6 +337,8 @@ function CalculationQuote({ citation }: { citation: Citation }) {
   const language = useLanguage();
   const documents = useAppStore((state) => state.documents);
   const scanned = useScannedQuote(citation);
+  const isMarkdown = documents.find((each) => each.id === citation.documentId)?.kind === "markdown";
+  const quote = isMarkdown ? plainMarkdownQuote(citation.quote) : citation.quote;
   const state = citationState(citation, documents);
   const badge = badgeMessage(state, citation, t);
   return (
@@ -354,11 +357,7 @@ function CalculationQuote({ citation }: { citation: Citation }) {
       </p>
       {scanned && <ScanLine scanned={scanned} />}
       <blockquote>
-        {scanned ? (
-          <QuoteWithUnsureWords quote={citation.quote} unsure={scanned.unsure} />
-        ) : (
-          citation.quote
-        )}
+        {scanned ? <QuoteWithUnsureWords quote={citation.quote} unsure={scanned.unsure} /> : quote}
       </blockquote>
     </>
   );

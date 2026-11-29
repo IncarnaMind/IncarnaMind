@@ -5,10 +5,15 @@
  * acts (#3762).
  */
 import { describe, expect, test } from "vitest";
-import type { NoteAction, NoteSuggested } from "../../src/core/api";
+import { AGENT_TOOLS, type NoteAction, type NoteSuggested } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import {
+  AGENT_DID,
+  AGENT_DOING,
+  AGENT_STARTED,
   ASKS_NOTHING,
+  backgroundWords,
+  doingOf,
   lastingWords,
   ownDoingWords,
   saidInReply,
@@ -127,7 +132,7 @@ describe("the line above the input while the User's AI uses a tool of its own", 
             "Searching the web",
             "Using a tool",
             "Using a skill",
-            "Using a tool",
+            "Working",
           ]
         : [
             "正在运行命令",
@@ -138,10 +143,95 @@ describe("the line above the input while the User's AI uses a tool of its own", 
             "正在联网搜索",
             "正在调用工具",
             "正在使用技能",
-            "正在调用工具",
+            "处理中",
           ],
     );
   });
+
+  // protects=every IncarnaMind Tool has a plain localized working and completed step label in both English and Chinese (#3918); fails_when=any Tool falls back to a raw name or leaves an unfilled placeholder
+  test.each(["en", "zh-CN"] as const)(
+    "maps all 25 IncarnaMind Tools to plain step labels, %s",
+    (language) => {
+      const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+        translate(language, key, params);
+      for (const tool of AGENT_TOOLS) {
+        const doing = t(AGENT_DOING[tool], { summary: "Report", agent: "Claude Code" });
+        const did = t(AGENT_DID[tool], { summary: "Report", agent: "Claude Code" });
+        for (const line of [doing, did]) {
+          expect(line, `${language} ${tool}`).not.toBe("");
+          expect(line, `${language} ${tool}`).not.toContain(tool);
+          expect(line, `${language} ${tool}`).not.toMatch(/\{[a-z]+\}|mcp__/);
+        }
+        const started = AGENT_STARTED[tool];
+        if (started) {
+          const startLine = t(started);
+          expect(startLine).not.toBe("");
+          expect(startLine).not.toContain(tool);
+        }
+      }
+    },
+  );
+
+  // protects=the working line never prints raw thinking, raw intermediate prose, partial citation tokens, or non-command background reply text in EN or ZH (#3918); fails_when=internals leak onto the working line
+  test.each(["en", "zh-CN"] as const)(
+    "renders structured working-line labels with zero raw internals, %s (#3918)",
+    (language) => {
+      const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+        translate(language, key, params);
+      const base = { quiet: false, agent: "Claude Code", documentsFound: 0 };
+      expect(
+        doingOf(
+          {
+            ...base,
+            doing: {
+              kind: "thinking",
+              summary: "Listing minds and checking ¶35 against version 1zjm9i7qh1k",
+            },
+          },
+          t,
+        ),
+      ).toBe(t("noteAsk.pill.thinking"));
+      expect(
+        doingOf(
+          {
+            ...base,
+            doing: {
+              kind: "writing",
+              tool: "propose_changes",
+              text: "Overtime fell from 152 hours to 114 hours. [c",
+            },
+          },
+          t,
+        ),
+      ).toBe(t("noteAsk.doing.propose_changes.any"));
+      expect(
+        doingOf(
+          {
+            ...base,
+            doing: {
+              kind: "said",
+              text: "Calling read_mind on mindId 12345678-1234-1234-1234-1234567890ab",
+            },
+          },
+          t,
+        ),
+      ).toBe(t("noteAsk.doing.reply"));
+      expect(
+        backgroundWords(t, {
+          kind: "background",
+          reply: "Still checking ¶35 in ~/Documents/secret.md",
+          command: false,
+        }),
+      ).toBe(t("noteAsk.pill.working"));
+      expect(
+        backgroundWords(t, {
+          kind: "background",
+          reply: "Server started on port 8761",
+          command: true,
+        }),
+      ).toBe(t("noteAsk.pill.background.command"));
+    },
+  );
 });
 
 describe("the AI a file on the card steers", () => {

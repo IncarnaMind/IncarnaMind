@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Core, Document } from "../../src/core";
+import { quoteInUnits } from "../../src/shared/locations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 
@@ -19,12 +20,10 @@ const PAGE = [
   "operate scheme, is to be settled. The office and the council co-operate daily.",
 ].join("\n");
 
-async function setUp(contents = PAGE) {
+async function setUp(contents = PAGE, name = "Harbour.txt") {
   const core = startCore(await createTempDataFolder());
   const sources = await createTempDataFolder();
-  const [document] = await addAndProcess(core, [
-    await writeSourceFile(sources, "Harbour.txt", contents),
-  ]);
+  const [document] = await addAndProcess(core, [await writeSourceFile(sources, name, contents)]);
   return { core, document: document as Document };
 }
 
@@ -106,4 +105,51 @@ describe("A Citation's quote, read as words", () => {
       expect(await read(core, document, quote)).toBe(shown);
     },
   );
+
+  // protects=Markdown quotes show as plain words on Citation cards while verification and opening still use the raw Markdown text (#3918); fails_when=asterisks leak into readableQuote for .md files, plain .txt files lose asterisks, or raw Markdown quotes stop matching the Document's units
+  test("Markdown quotes read without markup while verification and opening keep the raw text (#3918)", async () => {
+    const md = [
+      "# 访谈：周晓雯",
+      "",
+      "**职位：** 西湖店店长",
+      "**Role:** Dispatcher, Marlow Point depot",
+      "Literal foo_bar_baz and 2 * 3 = 6.",
+    ].join("\n");
+    const { core, document } = await setUp(md, "Interview.md");
+
+    expect(await read(core, document, "**职位：** 西湖店店长")).toBe("职位： 西湖店店长");
+    expect(await read(core, document, "**Role:** Dispatcher, Marlow Point depot")).toBe(
+      "Role: Dispatcher, Marlow Point depot",
+    );
+    expect(await read(core, document, "Literal foo_bar_baz and 2 * 3 = 6.")).toBe(
+      "Literal foo_bar_baz and 2 * 3 = 6.",
+    );
+
+    // Verification & viewer opening still match on raw Markdown source text.
+    const zhCheck = await core.recheckCitation({
+      mindId: null,
+      documentId: document.id,
+      pageFrom: 1,
+      pageTo: 1,
+      quote: "**职位：** 西湖店店长",
+    });
+    const enCheck = await core.recheckCitation({
+      mindId: null,
+      documentId: document.id,
+      pageFrom: 1,
+      pageTo: 1,
+      quote: "**Role:** Dispatcher, Marlow Point depot",
+    });
+    expect(zhCheck).toMatchObject({ check: "found" });
+    expect(enCheck).toMatchObject({ check: "found" });
+    const opened = await core.readDocumentText(document.id);
+    expect(quoteInUnits(opened.pages, "**职位：** 西湖店店长")).not.toBeNull();
+    expect(quoteInUnits(opened.pages, "**Role:** Dispatcher, Marlow Point depot")).not.toBeNull();
+
+    // Non-Markdown files keep literal asterisks verbatim.
+    const plain = await setUp("**Role:** Dispatcher, Marlow Point depot", "Plain.txt");
+    expect(await read(plain.core, plain.document, "**Role:** Dispatcher, Marlow Point depot")).toBe(
+      "**Role:** Dispatcher, Marlow Point depot",
+    );
+  });
 });

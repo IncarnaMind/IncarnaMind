@@ -1106,7 +1106,9 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     const logged = log.lines.length;
     written.length = 0;
 
+    const reading = holdNext(next.read, document.path);
     (await restart()).close();
+    reading.open();
     await vi.waitFor(() =>
       expect(notFinished(log.lines.slice(logged))).toEqual([
         expect.stringContaining('"why":"closed"'),
@@ -1126,7 +1128,9 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     await writeFile(document.path, before);
     const logged = log.lines.length;
 
+    const reading = holdNext(next.read, document.path);
     (await restart()).close();
+    reading.open();
     await vi.waitFor(() =>
       expect(notFinished(log.lines.slice(logged))).toEqual([
         expect.stringContaining('"why":"closed"'),
