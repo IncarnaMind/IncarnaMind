@@ -62,7 +62,7 @@ const BAD_DOC_NAME = "Corrupt harbour scan";
 
 function longReportMarkdown(): string {
   const sections = Array.from(
-    { length: 45 },
+    { length: 150 },
     (_, index) =>
       `## Section ${index + 1}: Pier ${index + 1} crossing observations\n\n` +
       `During week ${index + 1} of the autumn timetable at Kestrel Bay, the 07:40 ferry crossing ` +
@@ -302,11 +302,13 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     const visibleFailed = column.getByTestId("note-column-failed-steps");
     await expect(visibleFailed).toBeVisible();
     await expect(visibleFailed).toContainText(`Couldn’t read “${BAD_DOC_NAME}”`);
+    await expect(visibleFailed).not.toContainText("denied");
     await capture(window, "reply-done-collapsed-with-failure-en");
 
     await setLanguage(window, "zh-CN");
     await expect(doneToggle).toHaveText(/^用时 \d+ 秒$/);
     await expect(visibleFailed).toContainText(`无法读取“${BAD_DOC_NAME}”`);
+    await expect(visibleFailed).not.toContainText("已拒绝");
     await capture(window, "reply-done-collapsed-with-failure-zh");
     await setLanguage(window, "en");
 
@@ -320,6 +322,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await expect(column.getByTestId("note-column-steps-list")).toContainText(
       "Changed “Harbour notes”",
     );
+    await expect(column.getByTestId("note-column-steps-list")).not.toContainText("couldn’t finish");
     await expect(column.getByTestId("note-column-steps-list")).not.toContainText("%");
     await expect(column.getByTestId("note-column-steps-list")).not.toContainText("it is long");
     await capture(window, "reply-done-steps-open-en");

@@ -1780,7 +1780,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (step.state === "refused") taken.by = "refused";
         if (step.state === "done" || step.state === "failed") {
           delete taken.going;
-          if (step.state === "failed") taken.failed = true;
+          if (
+            step.state === "failed" &&
+            taken.by !== "deny" &&
+            taken.by !== "refused" &&
+            taken.by !== "stopped" &&
+            taken.by !== "closed"
+          ) {
+            taken.failed = true;
+          }
           if (now.calls === 0 && !ownGoing(now)) now.doing = { kind: "thinking" };
         } else if (step.state === "going") {
           now.calledSince = true;

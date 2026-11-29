@@ -12,9 +12,12 @@ export type GroupedStepRow =
 
 type CallStep = Extract<NoteStep, { kind: "call" }>;
 
-/** Whether a step failed or a Document could not be read (#3940). */
+const NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
+
+/** Whether a step failed or a Document could not be read (#3940); user-denied or stopped own steps are not failures. */
 export const isFailedStep = (step: NoteStep): boolean =>
-  (step.kind === "call" && step.done === false) || (step.kind === "own" && step.failed === true);
+  (step.kind === "call" && step.done === false) ||
+  (step.kind === "own" && step.failed === true && !(step.by && NOT_RUN.has(step.by)));
 
 const isSuccessfulRead = (step: NoteStep): step is CallStep =>
   step.kind === "call" && step.tool === "read_passages" && step.done !== false;

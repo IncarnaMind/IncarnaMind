@@ -146,15 +146,23 @@ describe("groupNoteSteps (#3940)", () => {
       action: { kind: "command", value: "python3 broken.py" },
       failed: true,
     };
+    const deniedOwn: NoteStep = {
+      kind: "own",
+      action: { kind: "command", value: "python3 declined.py" },
+      by: "deny",
+      failed: true,
+    };
     const steps: NoteStep[] = [
       readDoc("d1", "Good doc 1"),
       unreadable,
       retriedUnreadable,
       readDoc("d2", "Good doc 2"),
       failedOwn,
+      deniedOwn,
     ];
     expect(isFailedStep(unreadable)).toBe(true);
     expect(isFailedStep(failedOwn)).toBe(true);
+    expect(isFailedStep(deniedOwn)).toBe(false);
     expect(isFailedStep(readDoc("d1", "Good doc 1"))).toBe(false);
     expect(groupNoteSteps(steps)).toEqual([
       { kind: "reads", documents: [{ key: "id:d1", documentId: "d1", summary: "Good doc 1" }] },
@@ -162,6 +170,7 @@ describe("groupNoteSteps (#3940)", () => {
       { kind: "step", step: retriedUnreadable },
       { kind: "reads", documents: [{ key: "id:d2", documentId: "d2", summary: "Good doc 2" }] },
       { kind: "step", step: failedOwn },
+      { kind: "step", step: deniedOwn },
     ]);
     expect(failedStepsOf(steps)).toEqual([unreadable, failedOwn]);
   });
