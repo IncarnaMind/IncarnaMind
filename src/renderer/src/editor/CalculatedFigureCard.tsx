@@ -17,7 +17,7 @@ import { buttonStyle } from "../components/ui";
 import { useLanguage, useT } from "../i18n";
 import { openCited } from "../openCited";
 import { useAppStore } from "../store";
-import { QuoteWithUnsureWords, ScanLine, useScannedQuote } from "./citationScan";
+import { QuoteWithUnsureWords, ScanLine, useReadableQuote, useScannedQuote } from "./citationScan";
 import { useCitedOrigin } from "./mindContext";
 import { SignOffLine, SignOffToggle } from "./SignOff";
 
@@ -336,6 +336,7 @@ function CalculationQuote({ citation }: { citation: Citation }) {
   const language = useLanguage();
   const documents = useAppStore((state) => state.documents);
   const scanned = useScannedQuote(citation);
+  const quote = useReadableQuote(citation);
   const state = citationState(citation, documents);
   const badge = badgeMessage(state, citation, t);
   return (
@@ -354,11 +355,7 @@ function CalculationQuote({ citation }: { citation: Citation }) {
       </p>
       {scanned && <ScanLine scanned={scanned} />}
       <blockquote>
-        {scanned ? (
-          <QuoteWithUnsureWords quote={citation.quote} unsure={scanned.unsure} />
-        ) : (
-          citation.quote
-        )}
+        {scanned ? <QuoteWithUnsureWords quote={citation.quote} unsure={scanned.unsure} /> : quote}
       </blockquote>
     </>
   );

@@ -9,7 +9,6 @@ import {
   askAgainInNote,
   discardInNote,
   editRequest,
-  firstWordsOf,
   isGoing,
   type NoteAsk,
   type NoteTrail,
@@ -35,46 +34,14 @@ import { SidebarToggle } from "../SidebarToggle";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { HeldMessage } from "./HeldMessage";
-import { backgroundWords, EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
+import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
-import { saidInReply } from "./ownAskWords";
+import { AGENT_DID, AGENT_DOING, AGENT_STARTED, backgroundWords, saidInReply } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
 
 type Translate = ReturnType<typeof useT>;
-
-/** Each Tool's step, while it is the one going and once it is done. */
-const DOING: Partial<Record<string, MessageKey>> = {
-  read_mind: "noteAsk.doing.read_mind",
-  list_minds: "noteAsk.doing.list_minds",
-  search: "noteAsk.doing.search",
-  read_passages: "noteAsk.doing.read_passages",
-  cite: "noteAsk.doing.cite",
-  check_citations: "noteAsk.doing.cite",
-  propose_changes: "noteAsk.doing.propose_changes",
-  create_mind: "noteAsk.doing.create_mind",
-  run_analysis: "noteAsk.doing.run_analysis",
-  calculate: "noteAsk.doing.run_analysis",
-  publish_canvas: "noteAsk.doing.publish_canvas",
-  update_canvas: "noteAsk.doing.publish_canvas",
-  save_as_word: "noteAsk.doing.save_as_word",
-};
-const DID: Partial<Record<string, MessageKey>> = {
-  read_mind: "noteAsk.did.read_mind",
-  list_minds: "noteAsk.did.list_minds",
-  search: "noteAsk.did.search",
-  read_passages: "noteAsk.did.read_passages",
-  cite: "noteAsk.did.cite",
-  check_citations: "noteAsk.did.cite",
-  propose_changes: "noteAsk.did.propose_changes",
-  create_mind: "noteAsk.did.create_mind",
-  run_analysis: "noteAsk.did.run_analysis",
-  calculate: "noteAsk.did.run_analysis",
-  publish_canvas: "noteAsk.did.publish_canvas",
-  update_canvas: "noteAsk.did.publish_canvas",
-  save_as_word: "noteAsk.did.save_as_word",
-};
 
 /** The Tools whose steps make or change a Note the User may open. */
 const MAKES = new Set(["create_mind", "propose_changes", "save_as_word"]);
@@ -89,13 +56,21 @@ function readsOf(steps: readonly NoteStep[]) {
 }
 
 const stepText = (step: NoteStep, t: Translate, going: boolean): string => {
-  if (step.kind === "said") return firstWordsOf(step.text);
-  if (step.kind === "own") return step.action.value;
+  if (step.kind === "said") return t(going ? "noteAsk.doing.reply" : "noteAsk.did.reply");
+  if (step.kind === "own") {
+    return step.action.kind === "other" && step.by === undefined
+      ? t("noteAsk.pill.working")
+      : step.action.value;
+  }
   if (!going && step.tool === "read_passages" && step.part !== undefined) {
     return t("noteColumn.readPart", { summary: step.summary, part: step.part });
   }
-  const key = (going ? DOING : DID)[step.tool];
-  return key ? t(key, { summary: step.summary, agent: "" }) : t("noteAsk.did.other");
+  if (going && step.summary === "") {
+    const started = AGENT_STARTED[step.tool];
+    if (started) return t(started);
+  }
+  const key = (going ? AGENT_DOING : AGENT_DID)[step.tool];
+  return t(key, { summary: step.summary, agent: "" });
 };
 
 /** "claude-sonnet-5-5" as people say it: "Sonnet 5.5". */
@@ -134,7 +109,7 @@ function foldedOf(trail: NoteTrail, t: Translate): string {
 /** One step as a line of the conversation: a step of the AI's own, or a Tool call or its words. */
 function StepLine({ step, going }: { step: NoteStep; going: boolean }) {
   const t = useT();
-  if (step.kind === "own") {
+  if (step.kind === "own" && (step.action.kind !== "other" || step.by !== undefined)) {
     return (
       <OwnStepText
         action={step.action}
@@ -994,6 +969,8 @@ function MadeCard({ step }: { step: NoteStep }) {
   if (kind === "file") return step.file ? <SavedFileCard file={step.file} /> : null;
   const mindId =
     step.mindId ?? minds.find((each) => kind === "note" && each.title === step.summary)?.id;
+  const live = mindId ? minds.find((each) => each.id === mindId) : undefined;
+  const title = (live && mindName(live)) || step.summary || t("mind.untitled");
   const what =
     kind === "note"
       ? t("noteColumn.made.note")
@@ -1013,7 +990,7 @@ function MadeCard({ step }: { step: NoteStep }) {
         <MindLineIcon />
       </span>
       <span className="note-column-made-text">
-        <span className="note-column-made-title">{step.summary}</span>
+        <span className="note-column-made-title">{title}</span>
         <span className="note-column-made-kind">{what}</span>
       </span>
       <span className="note-column-made-open">{t("noteColumn.made.open")}</span>
@@ -1104,7 +1081,7 @@ function LiveSteps({
               <span />
               <span />
             </span>
-            {going?.kind === "own" ? (
+            {going?.kind === "own" && (going.action.kind !== "other" || going.by !== undefined) ? (
               <OwnStepText action={going.action} by={going.by} going className="min-w-0 flex-1" />
             ) : (
               <span className="min-w-0 flex-1 truncate">

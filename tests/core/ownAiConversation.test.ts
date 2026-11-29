@@ -469,7 +469,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
   });
 
-  // protects=while a request runs, every window hears when it started and what it is doing: the AI's own words for a step, standing through that step's calls; thinking once it thinks again after them; and a call with what it names (the Document a reading read) when it said nothing for it; fails_when=the line can only show the last Tool's name, the AI's words flash and go, or no Document is named
+  // protects=while a request runs, every window hears when it started and structured step labels for what it is doing (never raw intermediate prose or thinking), with the Document a reading read (#3918); fails_when=raw prose appears in doing, a call is suppressed by earlier prose, or no Document is named
   it("tells what the run is doing as it goes", async () => {
     const pause = () => new Promise((resolve) => setTimeout(resolve, 300));
     const run = runner(async (agent, request) => {
@@ -496,15 +496,16 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const working = turns.filter((turn) => turn.state === "working");
     expect(working[0]?.startedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
     const doings = working.map((turn) => turn.doing);
-    expect(doings).not.toContainEqual({ kind: "said", text: "I" });
-    expect(doings).not.toContainEqual(expect.objectContaining({ kind: "call", tool: "search" }));
     expect(doings).toEqual(
       expect.arrayContaining([
-        { kind: "said", text: "Reading the report" },
+        { kind: "said", text: "" },
         { kind: "thinking" },
         { kind: "call", tool: "read_passages", summary: "Report", count: 1 },
       ]),
     );
+    for (const doing of doings) {
+      expect(JSON.stringify(doing)).not.toContain("Reading the report");
+    }
     // Its steps, in order, for the conversation: its own lines and each call, the reading naming
     // its Document; and how many Documents its searches found, for "Reading 1 of 1".
     const last = working.at(-1);
@@ -517,7 +518,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(last?.documentsFound).toBe(1);
   });
 
-  // protects=with no words of the AI's own between its steps, the line moves with each step it takes, from the step itself: a call as it starts, what it names once its input is whole, thinking once it has ended, then the reply's first words; and the AI isn't asked to write a line before each step, which made each request slower (#3753); fails_when=the line stands on one step while the AI takes the next, or the instructions ask for a line before each step again
+  // protects=with no words of the AI's own between its steps, the line moves with each step it takes, from the step itself: a call as it starts, what it names once its input is whole, thinking once it has ended, then writing the reply; and the AI isn't asked to write a line before each step, which made each request slower (#3753, #3918); fails_when=the line stands on one step while the AI takes the next, or the instructions ask for a line before each step again
   it("moves the line with each step when the AI writes nothing between them", async () => {
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -563,7 +564,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       { kind: "call", tool: "propose_changes", summary: "", count: 0 },
       { kind: "call", tool: "propose_changes", summary: "Ferry notes", count: 1 },
       { kind: "thinking" },
-      { kind: "said", text: "I changed the fares to twelve percent." },
+      { kind: "said", text: "" },
     ].map((step) => JSON.stringify(step));
     let from = 0;
     for (const step of steps) {
@@ -574,8 +575,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(run.runs[0]?.instructions).not.toMatch(/before each step/i);
   });
 
-  // protects=the line says what the AI is at from what its stream carries: the words of its thinking, which a tick keeps, the paragraph of a change it writes, and the Document of the quote it writes by its name, only one the connection reaches; once IncarnaMind's call has ended it says the AI is thinking, never the call (#3677); fails_when=the line stands still while the stream carries words, names a Document the connection doesn't reach, or names as going on a call that has ended
-  it("says what the AI thinks, writes and quotes, and that it thinks once a call has ended", async () => {
+  // protects=the working line uses structured step labels without raw thinking text or raw draft body, names a quoted Document only when reachable, and returns to thinking once a call ends (#3677, #3918); fails_when=raw thinking or partial body text leaks into doing, an unreachable Document is named, or a finished call stays on the line
+  it("says what the AI thinks, writes and quotes without leaking raw text (#3918)", async () => {
     let inReach = "";
     let outOfReach = "";
     const run = runner(async (agent, request) => {
@@ -598,7 +599,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       request.progress?.({
         kind: "writing",
         tool: "propose_changes",
-        text: "The ferry carried 212,000 passengers.",
+        text: "The ferry carried 212,000 passengers. [c",
       });
       await pause(300);
       return { kind: "finished", reply: "Done." };
@@ -625,10 +626,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       .filter((doing, at, all) => JSON.stringify(doing) !== JSON.stringify(all[at - 1]));
     const steps = [
       { kind: "thinking" },
-      { kind: "thinking", summary: "**Weighing the ferry figures**\n\nComparing the two years." },
       { kind: "call", tool: "cite", summary: "", count: 0 },
       { kind: "quoting", document: "Report" },
-      { kind: "writing", tool: "propose_changes", text: "The ferry carried 212,000 passengers." },
+      { kind: "writing", tool: "propose_changes", text: "" },
     ].map((step) => JSON.stringify(step));
     const lines = doings.map((doing) => JSON.stringify(doing));
     let from = 0;
@@ -637,15 +637,17 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       expect(at, `${step} after ${lines.slice(0, from).join(", ")}`).toBeGreaterThanOrEqual(from);
       from = at + 1;
     }
-    expect(doings).not.toContainEqual(expect.objectContaining({ kind: "call", tool: "search" }));
+    for (const line of lines) {
+      expect(line).not.toMatch(/Weighing the ferry figures|212,000|\[c/);
+    }
     expect(doings.filter((doing) => doing?.kind === "quoting")).toEqual([
       { kind: "quoting", document: "Report" },
     ]);
   });
 
-  // protects=the AI's latest thought stays on the line through the calls it led to and the start of its next stretch of thinking, until a newer thought or its own words to the User take its place (#3677); fails_when=a call a tenth of a second long, after a thought that came whole as its thinking ended, leaves the line on a bare Thinking for the seconds the AI thinks next
-  it("keeps the AI's latest thought through the calls it led to, until a newer thought or its words", async () => {
-    const thought = "I need wider coverage, so I'll run several searches at once.";
+  // protects=raw thinking summaries never appear in doing across calls or subsequent thinking stretches (#3918); fails_when=raw reasoning text leaks into any working-line event
+  it("never carries raw thinking text onto the working line (#3918)", async () => {
+    const thought = "Listing the minds and checking ¶35 against version 1zjm9i7qh1k.";
     const run = runner(async (agent, request) => {
       request.progress?.({ kind: "thinking", text: "" });
       request.progress?.({ kind: "thinking", text: thought });
@@ -656,6 +658,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       request.progress?.({ kind: "thinking" });
       await pause(300);
       request.progress?.({ kind: "said", text: "The ferry carried 212,000 passengers." });
+      await pause(300);
       request.progress?.({ kind: "tool", name: "search" });
       await agent.callTool({ name: "search", arguments: { query: "ferry crew" } });
       await pause(300);
@@ -666,19 +669,12 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, turns, ended } = await written(run.adapter);
     await core.askInNote({ mindId, words: "what does the report say about the ferry?" });
     await ended();
-    const doings = turns
-      .filter((turn) => turn.state === "working")
-      .map((turn) => turn.doing)
-      .filter((doing, at, all) => JSON.stringify(doing) !== JSON.stringify(all[at - 1]));
-    const kept = { kind: "thinking", summary: thought };
-    const said = { kind: "said", text: "The ferry carried 212,000 passengers." };
-    const from = doings.findIndex((doing) => JSON.stringify(doing) === JSON.stringify(kept));
-    const to = doings.findIndex((doing) => JSON.stringify(doing) === JSON.stringify(said));
-    expect(from).toBeGreaterThanOrEqual(0);
-    expect(to).toBeGreaterThan(from);
-    expect(doings.slice(from + 1, to)).not.toContainEqual({ kind: "thinking" });
-    expect(doings.slice(to + 1)).toContainEqual({ kind: "thinking" });
-    expect(doings.slice(to + 1)).not.toContainEqual(kept);
+    const doings = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
+    expect(doings).toContainEqual({ kind: "thinking" });
+    expect(doings).toContainEqual({ kind: "said", text: "" });
+    for (const doing of doings) {
+      expect(JSON.stringify(doing)).not.toMatch(/Listing the minds|¶35|1zjm9i7qh1k|212,000/);
+    }
   });
 
   // protects=a request asks Claude Code's sign-in before each run: signed out, nothing starts and the line says so at once, which a run ending as signed out takes twice as long to say (#3677); fails_when=a signed-out request starts a run first, or the sign-in is asked once and then taken as given
@@ -728,9 +724,11 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await core.askInNote({ mindId, words: "what do my notes say about the ferry?" });
     await ended();
     const doings = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
-    expect(doings).toContainEqual({ kind: "said", text: "Reading your ferry notes" });
+    expect(doings).toContainEqual({ kind: "said", text: "" });
     for (const doing of doings) {
-      expect(JSON.stringify(doing)).not.toMatch(/read_mind|mindId|ToolSearch|~\/Documents/);
+      expect(JSON.stringify(doing)).not.toMatch(
+        /read_mind|mindId|ToolSearch|~\/Documents|Reading your ferry notes/,
+      );
     }
     // The steps keep what it did, for the conversation.
     expect(turns.at(-1)?.steps).toContainEqual(
@@ -761,7 +759,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await ended()).toMatchObject({ state: "landed", quiet: false });
     const working = turns.filter((turn) => turn.state === "working");
     const quiet = working.findIndex((turn) => turn.quiet);
-    expect(working[quiet]?.doing).toEqual({ kind: "said", text: "Reading the report" });
+    expect(working[quiet]?.doing).toEqual({ kind: "said", text: "" });
     expect(quietAt - saidAt).toBeGreaterThanOrEqual(280);
     expect(working.slice(quiet + 1).some((turn) => !turn.quiet)).toBe(true);
   });
@@ -6660,6 +6658,39 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.instructions).toMatch(/plain question[\s\S]*without changing any Note/i);
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
     expect(request?.prompt).not.toContain("the User asks:");
+
+    // An untitled Note (empty title & autoTitle) never passes a synthetic "Untitled" name to the AI,
+    // and live titles refresh at turn close (#3918).
+    let renamedId = "";
+    let renameCore: Core | null = null;
+    const untitledRun = runner(async (agent, req) => {
+      const targetId = mindIdOf(req);
+      expect(req.prompt).toContain(`In their untitled note (mindId: ${targetId})`);
+      expect(req.prompt).not.toContain("“Untitled”");
+      expect(req.prompt).not.toContain("“未命名”");
+      expect(req.instructions).toContain("never “Untitled”");
+      const created = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Draft summary",
+            markdown: "# Wayline pilot summary\n\nOvertime fell.",
+          },
+        }),
+      );
+      renamedId = created.mindId;
+      await renameCore?.renameMind(renamedId, "Wayline pilot summary");
+      return { kind: "finished", reply: "Wrote the summary into Wayline pilot summary." };
+    });
+    const second = await written(untitledRun.adapter);
+    renameCore = second.core;
+    const blank = await second.core.createMind({
+      folderId:
+        (await second.core.listMinds()).find((mind) => mind.id === second.mindId)?.folderId ?? null,
+    });
+    await second.core.askInNote({ mindId: blank.id, words: "Summarise the report" });
+    const closed = await second.ended();
+    expect(closed?.made).toEqual([{ mindId: renamedId, title: "Wayline pilot summary" }]);
 
     await core.applyAskedChanges({
       answerId: end?.turnId ?? "",

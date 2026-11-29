@@ -3154,7 +3154,9 @@ export function createDocuments(options: DocumentsOptions) {
       const ranges = quoteInUnits(units, cleanQuote(input.quote));
       const lines = asShown && OWN_LINES.has(row.kind) ? "keep" : "join";
       return ranges && ranges.length > 0
-        ? readableQuote(joinUnits(units).text, ranges, lines)
+        ? readableQuote(joinUnits(units).text, ranges, lines, {
+            markdown: row.kind === "markdown",
+          })
         : null;
     },
 

@@ -209,7 +209,7 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await nextRun("wait");
     await send("Make it shorter");
     await expect(pill).toHaveAttribute("data-state", "working");
-    await expect(box.getByTestId("note-ask-pill-text")).toHaveText("Looking at your note");
+    await expect(box.getByTestId("note-ask-pill-text")).toHaveText("Writing reply");
     await expect(box.getByTestId("note-ask-seconds")).toHaveText(/^\d+s$/, { timeout: 10_000 });
     const stop = box.getByTestId("note-ask-stop");
     await expect(stop).toBeVisible();

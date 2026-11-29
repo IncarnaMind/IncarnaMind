@@ -346,7 +346,8 @@ async function run(message) {
   };
   const sayText = (text) =>
     say({ type: "assistant", message: { content: [{ type: "text", text }] } });
-  if (prompt.startsWith("In their note") && mode === "queue-step") {
+  const inNote = /^In their (?:untitled )?note\b/.test(prompt);
+  if (inNote && mode === "queue-step") {
     let asked = askedIn(prompt);
     const takeSent = () => {
       for (const each of pending.splice(0)) {
@@ -364,7 +365,7 @@ async function run(message) {
     end(answerTo(asked));
     return;
   }
-  if (prompt.startsWith("In their note") && mode === "queue-turn") {
+  if (inNote && mode === "queue-turn") {
     sayText(chinese ? "正在写回答。" : "Writing the answer.");
     await gate(2 * turns - 1);
     await agent.close();
@@ -385,17 +386,14 @@ async function run(message) {
       each.cite ? (each.cite.startsWith("[cite:") ? each.cite : `[cite:${each.cite}]`) : null,
     );
   };
-  if (prompt.startsWith("In their note") && mode === "plain-greeting") {
+  if (inNote && mode === "plain-greeting") {
     await agent.close();
     end(
       chinese ? "你好！告诉我你想了解什么。" : "Hey! Let me know what you would like to look into.",
     );
     return;
   }
-  if (
-    prompt.startsWith("In their note") &&
-    (mode === "cited-reply-server" || mode === "silent-server")
-  ) {
+  if (inNote && (mode === "cited-reply-server" || mode === "silent-server")) {
     const task = { task_id: "b1", run_id: "r1", task_type: "local_bash" };
     const input = { command: "python3 -m http.server 8761", run_in_background: true };
     say({
@@ -413,13 +411,13 @@ async function run(message) {
     say({ type: "system", subtype: "task_started", ...task, is_backgrounded: true });
     say({ type: "system", subtype: "background_tasks_changed", tasks: [task] });
   }
-  if (prompt.startsWith("In their note") && mode === "silent-server") {
+  if (inNote && mode === "silent-server") {
     await agent.close();
     end("");
     return;
   }
   if (
-    prompt.startsWith("In their note") &&
+    inNote &&
     (mode === "cited-reply" || mode === "cited-reply-bad" || mode === "cited-reply-server")
   ) {
     const found = await use("search", {
@@ -465,7 +463,7 @@ async function run(message) {
     );
     return;
   }
-  if (prompt.startsWith("In their note") && mode === "long") {
+  if (inNote && mode === "long") {
     // Thinks after its reads, as Claude Code sends a tick about every second.
     let ticking = null;
     await gate(1);
@@ -513,7 +511,7 @@ async function run(message) {
     });
     return;
   }
-  if (prompt.startsWith("In their note") && mode === "page") {
+  if (inNote && mode === "page") {
     // Writes a page from the interviews as Claude Code streams one with partial messages (#3677):
     // its thinking summarized, a search and a read, the quotes it cites and the change it writes,
     // each held until the step file reaches the number before it.
@@ -620,7 +618,7 @@ async function run(message) {
     );
     return;
   }
-  if (prompt.startsWith("In their note") && mode === "make") {
+  if (inNote && mode === "make") {
     // Writes a new Note, proposes a change to another Note the spec names, and makes a page.
     const other = readOr(`${modeFile}.other`, "");
     sayText("Writing up the delays as a new note.");
@@ -651,7 +649,7 @@ async function run(message) {
     });
     return;
   }
-  if (prompt.startsWith("In their note")) {
+  if (inNote) {
     if (mode === "word-wait") {
       // Saves the Word file, then works on until it is stopped.
       sayText("Saving your note as a Word file.");

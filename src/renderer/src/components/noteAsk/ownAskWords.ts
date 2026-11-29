@@ -3,12 +3,87 @@
  * AI a file there steers, and of what the line above the input says it does with a tool of its own
  * (#3762).
  */
-import type { NoteAction, NoteKept, NoteRule, NoteSuggested } from "../../../../core/api";
+import type {
+  AgentToolName,
+  NoteAction,
+  NoteDoing,
+  NoteKept,
+  NoteRule,
+  NoteSuggested,
+} from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
 
 type Translate = ReturnType<typeof useT>;
+
+/** What the working line says of each IncarnaMind Tool while it runs, with `{summary}` where named. */
+export const AGENT_DOING: Record<AgentToolName, MessageKey> = {
+  search: "noteAsk.doing.search",
+  read_passages: "noteAsk.doing.read_passages",
+  cite: "noteAsk.doing.cite",
+  check_citations: "noteAsk.doing.cite",
+  show_citation: "noteAsk.doing.show_citation",
+  list_sorting: "noteAsk.doing.list_sorting",
+  propose_sorting: "noteAsk.doing.propose_sorting",
+  list_minds: "noteAsk.doing.list_minds",
+  read_mind: "noteAsk.doing.read_mind",
+  ask: "noteAsk.doing.search.any",
+  propose_changes: "noteAsk.doing.propose_changes",
+  create_mind: "noteAsk.doing.create_mind",
+  check_mind: "noteAsk.doing.check_mind",
+  check_mind_yourself: "noteAsk.doing.check_mind",
+  report_check: "noteAsk.doing.report_check",
+  calculate: "noteAsk.doing.run_analysis",
+  run_analysis: "noteAsk.doing.run_analysis",
+  publish_canvas: "noteAsk.doing.publish_canvas",
+  read_canvas: "noteAsk.doing.read_canvas",
+  update_canvas: "noteAsk.doing.publish_canvas",
+  read_request: "noteAsk.doing.read_request",
+  hand_over_file: "noteAsk.doing.hand_over_file",
+  save_as_word: "noteAsk.doing.save_as_word",
+  read_deck: "noteAsk.doing.read_deck",
+  propose_deck_changes: "noteAsk.doing.propose_deck_changes",
+};
+
+/** What the working line says of a call as it starts, before it names what it reads or writes. */
+export const AGENT_STARTED: Partial<Record<AgentToolName, MessageKey>> = {
+  read_mind: "noteAsk.doing.read_mind.any",
+  search: "noteAsk.doing.search.any",
+  read_passages: "noteAsk.doing.read_passages.any",
+  propose_changes: "noteAsk.doing.propose_changes.any",
+  create_mind: "noteAsk.doing.create_mind.any",
+  save_as_word: "noteAsk.doing.save_as_word.any",
+};
+
+/** What the conversation step list says of each IncarnaMind Tool once it is done. */
+export const AGENT_DID: Record<AgentToolName, MessageKey> = {
+  search: "noteAsk.did.search",
+  read_passages: "noteAsk.did.read_passages",
+  cite: "noteAsk.did.cite",
+  check_citations: "noteAsk.did.cite",
+  show_citation: "noteAsk.did.show_citation",
+  list_sorting: "noteAsk.did.list_sorting",
+  propose_sorting: "noteAsk.did.propose_sorting",
+  list_minds: "noteAsk.did.list_minds",
+  read_mind: "noteAsk.did.read_mind",
+  ask: "noteAsk.did.ask",
+  propose_changes: "noteAsk.did.propose_changes",
+  create_mind: "noteAsk.did.create_mind",
+  check_mind: "noteAsk.did.check_mind",
+  check_mind_yourself: "noteAsk.did.check_mind",
+  report_check: "noteAsk.did.report_check",
+  calculate: "noteAsk.did.run_analysis",
+  run_analysis: "noteAsk.did.run_analysis",
+  publish_canvas: "noteAsk.did.publish_canvas",
+  read_canvas: "noteAsk.did.read_canvas",
+  update_canvas: "noteAsk.did.publish_canvas",
+  read_request: "noteAsk.did.read_request",
+  hand_over_file: "noteAsk.did.hand_over_file",
+  save_as_word: "noteAsk.did.save_as_word",
+  read_deck: "noteAsk.did.read_deck",
+  propose_deck_changes: "noteAsk.did.propose_deck_changes",
+};
 
 const DOING: Record<NoteAction["kind"], MessageKey> = {
   command: "noteAsk.doing.own.command",
@@ -19,7 +94,7 @@ const DOING: Record<NoteAction["kind"], MessageKey> = {
   search: "noteAsk.doing.own.search",
   tool: "noteAsk.doing.own.tool",
   skill: "noteAsk.doing.own.skill",
-  other: "noteAsk.doing.own.tool",
+  other: "noteAsk.pill.working",
 };
 
 /**
@@ -28,6 +103,52 @@ const DOING: Record<NoteAction["kind"], MessageKey> = {
  * the conversation's and its question card's to show, whole (#3762).
  */
 export const ownDoingWords = (t: Translate, action: NoteAction): string => t(DOING[action.kind]);
+
+/**
+ * Why a request that has answered still works: a command it left running in the background, which
+ * Stop ends (#3903); otherwise a plain working line.
+ */
+export const backgroundWords = (
+  t: Translate,
+  doing: Extract<NoteDoing, { kind: "background" }>,
+): string => t(doing.command ? "noteAsk.pill.background.command" : "noteAsk.pill.working");
+
+/** What a running request is doing, as a plain localized step label, never raw text or internals. */
+export function doingOf(
+  ask: { doing: NoteDoing | null; quiet: boolean; agent: string; documentsFound: number },
+  t: Translate,
+): string {
+  const { doing } = ask;
+  if (doing?.kind === "background") return backgroundWords(t, doing);
+  if (ask.quiet) return t("noteAsk.pill.quiet", { agent: ask.agent });
+  if (doing?.kind === "own") return ownDoingWords(t, doing.action);
+  if (doing === null) return t("noteAsk.pill.working");
+  if (doing.kind === "thinking") return t("noteAsk.pill.thinking");
+  if (doing.kind === "compacting") return t("noteAsk.pill.compacting");
+  if (doing.kind === "writing") {
+    const started = AGENT_STARTED[doing.tool];
+    return started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent: ask.agent });
+  }
+  if (doing.kind === "quoting") return t("noteAsk.doing.cite.from", { document: doing.document });
+  if (doing.kind === "said") return t("noteAsk.doing.reply");
+  const key = AGENT_DOING[doing.tool];
+  const started = AGENT_STARTED[doing.tool];
+  if (doing.summary === "" && started) return t(started);
+  if (doing.tool === "read_passages" && ask.documentsFound > 1) {
+    return t("noteAsk.doing.read_passages.of", {
+      n: doing.count,
+      total: Math.max(ask.documentsFound, doing.count),
+      summary: doing.summary,
+    });
+  }
+  if (doing.tool === "read_passages" && doing.count > 1) {
+    return t("noteAsk.doing.read_passages.counted", {
+      summary: doing.summary,
+      count: doing.count,
+    });
+  }
+  return t(key, { summary: doing.summary, agent: ask.agent });
+}
 
 const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
   "claude-code": "Claude Code",
