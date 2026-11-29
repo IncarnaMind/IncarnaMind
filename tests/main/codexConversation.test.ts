@@ -208,7 +208,9 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     const [opened] = await sent("thread/start");
     expect(opened).toEqual({
       cwd: folder,
-      developerInstructions: INSTRUCTIONS,
+      developerInstructions: expect.stringMatching(
+        /^You are asked from a Note in IncarnaMind\.\n\n/,
+      ),
       config: {
         mcp_servers: {
           incarnamind: { command: SERVER.command, enabled: false },
@@ -223,6 +225,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
         project_doc_max_bytes: 0,
         history: { persistence: "none" },
         features: { memories: false },
+        tool_output_token_limit: 200_000,
       },
     });
     // The thread is kept out of Codex's memories before anything of the Note reaches it.
@@ -449,6 +452,25 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       kind: "failed",
       reason: "lost-conversation",
     });
+  });
+
+  // protects=a new thread and a continued one alike let what one of Codex's `exec` scripts prints reach its model whole: Codex 0.170.0 keeps 10,000 tokens of it unless the script's first line asks for more, which the model is told after IncarnaMind's own instructions, and 12,000 in what the model is given unless the thread's setting raises it to as much (#3948); fails_when=a continued conversation loses either, or the setting is less than the model is told to ask for
+  it("lets what one of Codex's scripts prints reach its model whole, in a new thread and a continued one", async () => {
+    await mode("");
+    expect(await converse().ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(await converse({ resume: true }).ended).toEqual({ kind: "finished", reply: "Done." });
+    const opened = [...(await sent("thread/start")), ...(await sent("thread/resume"))];
+    expect(opened).toHaveLength(2);
+    for (const { developerInstructions, config } of opened) {
+      const [own, codex] = String(developerInstructions).split("\n\n");
+      expect(own).toBe(INSTRUCTIONS);
+      expect(codex).toMatch(
+        /^Codex gives you at most 10,000 tokens of what one `exec` script prints/,
+      );
+      const asked = Number(/`\/\/ @exec: \{"max_output_tokens": (\d+)\}`/.exec(String(codex))?.[1]);
+      expect(asked).toBeGreaterThan(100_000);
+      expect(config).toMatchObject({ tool_output_token_limit: asked });
+    }
   });
 
   // protects=a thread kept for the conversation whose folder in Codex is another's is never resumed, as a new conversation starts instead, and never deleted with it; fails_when=an id written into IncarnaMind's file resumes or deletes a thread of the User's own

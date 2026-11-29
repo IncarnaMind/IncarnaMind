@@ -128,6 +128,11 @@ function listenForEnd(): void {
   window.addEventListener("dragenter", followPointer);
   window.addEventListener("drop", dropAnywhere);
   window.addEventListener("dragend", endDrag);
+  // A drag released over another window can blur this one without firing dragend on all platforms (#3937).
+  window.addEventListener("blur", () => {
+    if (dragging !== null || lifted !== null) endDrag();
+    else clear();
+  });
   // A drag from another app that is cancelled, or leaves the window, gets no dragend here.
   window.addEventListener("dragleave", (event) => {
     if (event.relatedTarget === null) endDrag();

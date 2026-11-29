@@ -176,6 +176,45 @@ describe("an agent reading a Document", () => {
     ).toBe("found");
   });
 
+  // protects=each part of a long Document, English or Chinese, read with its Citation tokens, reaches a Codex of the User's own whole when its script prints one part: within the 10,000 tokens Codex 0.170.0 keeps of what one script prints when nothing raises it, counted as Codex counts (UTF-8 bytes / 4 of the structuredContent), and still within the part size Claude Code is given (#3948); fails_when=a part grows past what Codex keeps of it
+  it("reads every part within what Codex keeps of one script's output, in English and Chinese", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const source = await createSourceFolder();
+    await writeSourceFile(source, "Long interview.txt", interview(800));
+    await writeSourceFile(
+      source,
+      "长访谈.txt",
+      Array.from({ length: 800 }, (_, at) =>
+        at % 2 === 0
+          ? `林晓：第${at + 1}个问题，关于${PLACES[at % PLACES.length]}的门店：第${at + 3}周发生了什么？`
+          : `周敏：第${at + 2}周我们从${PLACES[(at * 5) % PLACES.length]}收回了${at * 7 + 11}顶帐篷，其中${at + 4}顶的撑杆套破了。`,
+      ).join("\n"),
+    );
+    const documents = await linkWithoutFolderAndProcess(core, source);
+    const shared = await core.createLibraryGroup({ name: "Interviews", description: "" });
+    for (const each of documents) await core.assignDocumentGroup(each.id, shared.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({ name: "Codex", folderIds: [shared.id] });
+    const agent = await connectLegacyAgent(launch);
+    const codexTokens = (value: unknown) =>
+      Math.ceil(Buffer.byteLength(JSON.stringify(value), "utf8") / 4);
+    for (const document of documents) {
+      let parts = 0;
+      let from: string | null = null;
+      let args: Record<string, unknown> = { documentId: document.id, cited: true };
+      do {
+        const result = await agent.callTool({ name: "read_passages", arguments: args });
+        expect(result.isError ?? false).toBe(false);
+        expect(estimateTokens(resultText(result))).toBeLessThanOrEqual(READ_PART_TOKENS);
+        expect(codexTokens(result.structuredContent)).toBeLessThanOrEqual(10_000);
+        parts++;
+        from = (result.structuredContent as Read).next;
+        args = { from, cited: true };
+      } while (from !== null);
+      expect(parts).toBeGreaterThanOrEqual(2);
+    }
+  });
+
   // protects=reading on reaches only what reading around a Passage does: a Document outside the share is refused as before, from its start or from one of its Passages, and one unshared between two parts stops there; fails_when=reading on from a Passage passes over the pairing's Folders
   it("reads nothing more than before: outside the share is refused, from its start or from any Passage of it", async () => {
     const { core, read, own, long, kept } = await library();

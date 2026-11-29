@@ -22,6 +22,7 @@ import type {
   OrganizeTarget,
   OwnAiCheckEnd,
   OwnAiCheckProblem,
+  OwnAiCheckStarted,
 } from "../../core/api";
 import { hasListName } from "./components/agents/agentWords";
 import { core } from "./core";
@@ -198,12 +199,37 @@ function ended(end: OwnAiCheckEnd): void {
   );
 }
 
+/** A background own-AI check started in any window: show it as working with Stop in all windows (#3937). */
+export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
+  listen();
+  put(keyOf({ kind: "check", mindId: started.mindId }), {
+    agent: started.pairing,
+    for: { kind: "check", mindId: started.mindId },
+    copied: false,
+    state: "working",
+    at: started.at,
+    seen: true,
+    background: true,
+  });
+}
+
+/** Seeds background own-AI checks already running when a window opens (#3937). */
+export function hydrateOwnAiChecks(list: readonly OwnAiCheckStarted[]): void {
+  for (const each of list) heardOwnCheckStarted(each);
+}
+
 function listen(): void {
   if (listening) return;
   listening = true;
   core.on("agents.activity", heard);
+  core.on("agents.ownCheckStarted", heardOwnCheckStarted);
   core.on("agents.ownCheck", ended);
   useAppStore.subscribe(forgetChecks);
+}
+
+/** Subscribes at window startup so checks started in another window show here too (#3937). */
+export function installAskedAgent(): void {
+  listen();
 }
 
 /**
