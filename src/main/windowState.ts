@@ -7,9 +7,39 @@
  * file, a damaged file or a newer version never loses the main window's tabs
  * and never throws at start.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type BrowserWindow, type Rectangle, screen } from "electron";
+
+export interface WindowFileFs {
+  writeFileSync: typeof writeFileSync;
+  renameSync: typeof renameSync;
+  unlinkSync: typeof unlinkSync;
+}
+
+const DEFAULT_FS: WindowFileFs = { writeFileSync, renameSync, unlinkSync };
+
+/** Replaces `window.json` atomically via a same-directory temp file so a failed write keeps the previous snapshot (#3937). */
+function writeWindowFile(
+  dataDir: string,
+  payload: unknown,
+  fsOps: WindowFileFs = DEFAULT_FS,
+): void {
+  const target = join(dataDir, FILE);
+  const temp = join(dataDir, `${FILE}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    fsOps.writeFileSync(temp, JSON.stringify(payload));
+    fsOps.renameSync(temp, target);
+  } catch {
+    try {
+      fsOps.unlinkSync(temp);
+    } catch {
+      // Temp file may not have been created.
+    }
+    // Not worth failing over: windows keep the earlier snapshot or open at default size.
+  }
+}
 
 const FILE = "window.json";
 const VERSION = 2;
@@ -191,6 +221,34 @@ export function openSavedWindows<W>(
   return first;
 }
 
+/**
+ * Shows a prepared window on `ready-to-show`: the front window takes focus and updates MRU/menu,
+ * while later restored windows show without activating or stealing focus/MRU order (#3937).
+ */
+export function showPreparedWindow(
+  window: Pick<BrowserWindow, "show" | "showInactive" | "focus" | "maximize">,
+  options: {
+    maximized: boolean;
+    focus: boolean;
+    stealAppFocus: boolean;
+    onFocused(): void;
+    stealFocus(): void;
+  },
+): void {
+  if (options.focus) {
+    if (options.maximized) window.maximize();
+    window.show();
+    if (options.stealAppFocus) {
+      window.focus();
+      options.stealFocus();
+    }
+    options.onFocused();
+  } else {
+    window.showInactive();
+    if (options.maximized) window.maximize();
+  }
+}
+
 /** Where a New Window opens relative to the front window: never directly on top when room allows (#3937). */
 export function cascadeWindowPlace(
   from: BrowserWindow | null,
@@ -235,11 +293,7 @@ export function keepWindowPlace(window: BrowserWindow, dataDir: string): void {
       bounds: window.getNormalBounds(),
       maximized: window.isMaximized(),
     };
-    try {
-      writeFileSync(join(dataDir, FILE), JSON.stringify(saved));
-    } catch {
-      // Not worth failing over: the window opens at its default size next time.
-    }
+    writeWindowFile(dataDir, saved);
   };
   const saveWhenQuiet = () => {
     pending = false;
@@ -277,7 +331,7 @@ export function keepWindowPlace(window: BrowserWindow, dataDir: string): void {
  * drops a closed window while another stays open, keeps the last-closed window so reopening
  * restores its tabs, and keeps every open window across an app quit.
  */
-export function createWindowStore(dataDir: string) {
+export function createWindowStore(dataDir: string, fsOps: WindowFileFs = DEFAULT_FS) {
   const open = new Map<string, { window: BrowserWindow; last: SavedWindowEntry }>();
   let quitting = false;
   let pending = false;
@@ -296,11 +350,7 @@ export function createWindowStore(dataDir: string) {
   const writeEntries = (windows: SavedWindowEntry[]) => {
     if (windows.length === 0) return;
     const payload: SavedWindowFileV2 = { version: VERSION, windows };
-    try {
-      writeFileSync(join(dataDir, FILE), JSON.stringify(payload));
-    } catch {
-      // Not worth failing over: windows open at default size next time.
-    }
+    writeWindowFile(dataDir, payload, fsOps);
   };
 
   const flushOpen = () => {
@@ -375,6 +425,20 @@ export function createWindowStore(dataDir: string) {
       for (const event of ["resize", "move", "maximize", "unmaximize"] as const) {
         window.on(event as "resize", saveSoon);
       }
+      // Keep the window the User last focused first in window.json so restart focuses it first (#3937).
+      window.on("focus", () => {
+        const current = open.get(id);
+        if (!current || current.window !== window || quitting) return;
+        const firstKey = open.keys().next().value;
+        if (firstKey === id) return;
+        const reordered = new Map([[id, current]]);
+        for (const [key, value] of open) {
+          if (key !== id) reordered.set(key, value);
+        }
+        open.clear();
+        for (const [key, value] of reordered) open.set(key, value);
+        saveSoon();
+      });
       // On Windows shutdown/sign-out Electron fires no `before-quit`; preserve every open window first.
       window.on("session-end", markQuitting);
       window.on("close", () => {

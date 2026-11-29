@@ -46,6 +46,7 @@ import {
 } from "../../src/renderer/src/askedAgent";
 import {
   claimCheckHold,
+  isCheckHoldOwned,
   onHeldCheckEnded,
   releaseCheckHold,
 } from "../../src/renderer/src/checkHoldSync";
@@ -177,14 +178,17 @@ describe("running check sync across windows (#3937)", () => {
       // Window A stays free to show its own price question instead of running.
       expect(useChecks.getState().running["mind-ask"]).toBeUndefined();
 
-      // Window B stops the held Check -> Window A receives ended notification to close its price question.
+      // Window B stops the held Check -> Window A loses hold ownership and receives ended notification.
+      expect(isCheckHoldOwned("req-price-ask")).toBe(true);
       heardCheckRunning({
         mindId: "mind-ask",
         requestId: "req-price-ask",
         action: "whole-mind",
         running: false,
       });
+      expect(isCheckHoldOwned("req-price-ask")).toBe(false);
       expect(ended).toEqual([{ mindId: "mind-ask", requestId: "req-price-ask" }]);
+      expect(useChecks.getState().running["mind-ask"]).toBeUndefined();
 
       // Normal local release does not trigger remote-ended notification.
       claimCheckHold("req-local-release");

@@ -99,6 +99,7 @@ import {
   createWindowStore,
   openSavedWindows,
   savedWindows,
+  showPreparedWindow,
   type WindowPlace,
 } from "./windowState";
 
@@ -374,6 +375,10 @@ function rememberMru(window: BrowserWindow): void {
   if (!window.isDestroyed()) mruWindows.unshift(window);
 }
 
+function appendMru(window: BrowserWindow): void {
+  if (!window.isDestroyed() && !mruWindows.includes(window)) mruWindows.push(window);
+}
+
 function forgetMru(window: BrowserWindow): void {
   const index = mruWindows.indexOf(window);
   if (index !== -1) mruWindows.splice(index, 1);
@@ -601,8 +606,10 @@ function createWindow(options?: {
       webviewTag: true,
     },
   });
+  const shouldFocus = options?.focus !== false;
   windowIds.set(window, id);
-  rememberMru(window);
+  if (shouldFocus) rememberMru(window);
+  else appendMru(window);
   const contentsId = window.webContents.id;
   allowCanvases(window, () => core, logger);
   window.on("focus", () => {
@@ -611,14 +618,16 @@ function createWindow(options?: {
   });
   window.once("ready-to-show", () => {
     if (closingForUpdate) return;
-    if (place.maximized) window.maximize();
-    window.show();
-    if (options?.focus) {
-      window.focus();
-      app.focus({ steal: true });
-    }
-    rememberMru(window);
-    setFocusedMenuWindow(window);
+    showPreparedWindow(window, {
+      maximized: place.maximized,
+      focus: shouldFocus,
+      stealAppFocus: options?.focus === true,
+      onFocused: () => {
+        rememberMru(window);
+        setFocusedMenuWindow(window);
+      },
+      stealFocus: () => app.focus({ steal: true }),
+    });
     shownWindows.add(window);
     finishStartup();
   });
@@ -790,6 +799,7 @@ app.whenReady().then(async () => {
         id: saved.id,
         place: saved,
         save: index === restSaved.length - 1,
+        focus: false,
       });
     });
   }

@@ -1,6 +1,13 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +21,7 @@ import {
   openSavedWindows,
   parseWindowFile,
   savedWindows,
+  showPreparedWindow,
 } from "../../src/main/windowState";
 
 const mockScreen = vi.hoisted(() => ({
@@ -484,5 +492,117 @@ describe("multi-window window.json v2 (#3937)", () => {
       { id: "win-2", save: true, focus: false },
     ]);
     expect(savedWindows(dataDir, FALLBACK, MIN).map((each) => each.id)).toEqual(["main", "win-2"]);
+  });
+
+  // protects=writing window.json via a temp file + rename leaves the last valid snapshot intact when writing or renaming fails (#3937); fails_when=a failed write truncates window.json or leaves stray temp files behind
+  it("keeps the earlier window.json whole when a later write or rename fails", () => {
+    let failWrite = false;
+    let failRename = false;
+    const store = createWindowStore(dataDir, {
+      writeFileSync(path, data) {
+        if (failWrite) {
+          // Simulate a truncated partial write to the temp file before throwing.
+          writeFileSync(path, '{"version":2,"windows":[');
+          throw new Error("ENOSPC");
+        }
+        writeFileSync(path, data);
+      },
+      renameSync(from, to) {
+        if (failRename) throw new Error("EPERM");
+        renameSync(from, to);
+      },
+      unlinkSync,
+    });
+    const winA = new Window();
+    winA.bounds = { x: 40, y: 40, width: 1200, height: 760 };
+    const winB = new Window();
+    winB.bounds = { x: 200, y: 120, width: 1100, height: 720 };
+    store.track("main", winA.electronWindow(), { ...winA.bounds, maximized: false });
+    store.track("win-b", winB.electronWindow(), { ...winB.bounds, maximized: false });
+    const goodSnapshot = readFileSync(join(dataDir, "window.json"), "utf8");
+    expect(savedWindows(dataDir, FALLBACK, MIN).map((each) => each.id)).toEqual(["main", "win-b"]);
+
+    // Partial write failure leaves window.json untouched and cleans up the temp file.
+    failWrite = true;
+    store.markQuitting();
+    expect(readFileSync(join(dataDir, "window.json"), "utf8")).toBe(goodSnapshot);
+    expect(readdirSync(dataDir)).toEqual(["window.json"]);
+
+    // Rename failure also leaves window.json untouched and cleans up the temp file.
+    failWrite = false;
+    failRename = true;
+    const store2 = createWindowStore(dataDir, {
+      writeFileSync,
+      renameSync() {
+        throw new Error("EPERM");
+      },
+      unlinkSync,
+    });
+    store2.track("win-c", winB.electronWindow(), { ...winB.bounds, maximized: false });
+    expect(readFileSync(join(dataDir, "window.json"), "utf8")).toBe(goodSnapshot);
+    expect(readdirSync(dataDir)).toEqual(["window.json"]);
+  });
+
+  // protects=restart restores the window the User last focused first, and later restored windows open via showInactive without taking focus or changing MRU/menu order (#3937); fails_when=main always steals front from the last-used window or a background restored window calls show()/onFocused()
+  it("restores the last-used window first and opens non-front restored windows without taking focus or changing MRU", () => {
+    const store = createWindowStore(dataDir);
+    const winA = new Window();
+    winA.bounds = { x: 40, y: 40, width: 1200, height: 760 };
+    const winB = new Window();
+    winB.bounds = { x: 200, y: 120, width: 1100, height: 720 };
+    store.track("main", winA.electronWindow(), { ...winA.bounds, maximized: false });
+    store.track("win-b", winB.electronWindow(), { ...winB.bounds, maximized: false });
+
+    // User last used win-b, then quit.
+    winB.emit("focus");
+    store.markQuitting();
+    expect(savedWindows(dataDir, FALLBACK, MIN).map((each) => each.id)).toEqual(["win-b", "main"]);
+
+    // Reopen: win-b is opened with focus:true, main with focus:false; even when main finishes loading after win-b, main opens inactive without touching MRU or menu focus.
+    const calls: string[] = [];
+    const mru: string[] = [];
+    let menuWindow = "";
+    openSavedWindows(dataDir, FALLBACK, MIN, (place, options) => {
+      if (options.focus) mru.unshift(place.id);
+      else mru.push(place.id);
+      return { place, options };
+    });
+    expect(mru).toEqual(["win-b", "main"]);
+
+    const makeMockWin = (id: string) => ({
+      show: () => calls.push(`${id}:show`),
+      showInactive: () => calls.push(`${id}:showInactive`),
+      focus: () => calls.push(`${id}:focus`),
+      maximize: () => calls.push(`${id}:maximize`),
+    });
+
+    // Front window (win-b) finishes loading first.
+    showPreparedWindow(makeMockWin("win-b"), {
+      maximized: false,
+      focus: true,
+      stealAppFocus: true,
+      onFocused: () => {
+        mru.splice(mru.indexOf("win-b"), 1);
+        mru.unshift("win-b");
+        menuWindow = "win-b";
+      },
+      stealFocus: () => calls.push("app:focus"),
+    });
+    // Background restored window (main) finishes loading AFTER win-b.
+    showPreparedWindow(makeMockWin("main"), {
+      maximized: false,
+      focus: false,
+      stealAppFocus: false,
+      onFocused: () => {
+        mru.splice(mru.indexOf("main"), 1);
+        mru.unshift("main");
+        menuWindow = "main";
+      },
+      stealFocus: () => calls.push("app:focus"),
+    });
+
+    expect(calls).toEqual(["win-b:show", "win-b:focus", "app:focus", "main:showInactive"]);
+    expect(mru).toEqual(["win-b", "main"]);
+    expect(menuWindow).toBe("win-b");
   });
 });
