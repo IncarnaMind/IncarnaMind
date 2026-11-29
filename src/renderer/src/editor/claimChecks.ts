@@ -381,6 +381,8 @@ export interface ClaimContext {
   keptInside?: ((documentId: string) => string | null) | null;
   /** What each result that keeps what it was judged with would be judged with now, as the core says (`useJudgedNow`). */
   judgedNow?: ReadonlyMap<string, string> | null;
+  /** Stored check ids matching a pre-#3920 row-anchored workbook claim, from `useJudgedNow`. */
+  legacyMarks?: ReadonlySet<string> | null;
 }
 
 /** A result as it shows now, read as the core reads it, with what its line would be judged with now. */
@@ -769,6 +771,11 @@ export function keptSpans(state: EditorState): readonly KeptMark[] {
   return claimsKey.getState(state)?.kept ?? NONE_KEPT;
 }
 
+/** Stored check ids matching a pre-#3920 row-anchored workbook claim, when the core has read them. */
+export function legacyWorkbookMarks(state: EditorState): ReadonlySet<string> | undefined {
+  return claimsKey.getState(state)?.context.legacyMarks ?? undefined;
+}
+
 /** Compares the checks with the Documents and the Mind's Folder and scope as they are now. */
 export function setClaimContext(view: EditorView, context: ClaimContext): void {
   const now = claimsKey.getState(view.state)?.context;
@@ -783,6 +790,7 @@ export function setClaimContext(view: EditorView, context: ClaimContext): void {
     now.figurePlaces === context.figurePlaces &&
     now.keptInside === context.keptInside &&
     now.judgedNow === context.judgedNow &&
+    now.legacyMarks === context.legacyMarks &&
     now.footing === context.footing
   )
     return;

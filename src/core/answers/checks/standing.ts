@@ -281,6 +281,29 @@ export function judgedNow(blocks: Y.XmlFragment): Map<string, string> {
   return judged;
 }
 
+/**
+ * Stored check ids whose `judgedWith` matches a pre-#3920 row-anchored workbook claim: lets the
+ * renderer distinguish a legacy row mark on an empty-col-0 row from a new per-cell mark (#3920).
+ */
+export function legacyWorkbookMarkIds(blocks: Y.XmlFragment): Set<string> {
+  const ids = new Set<string>();
+  const verification = verificationIn(blocks);
+  if (!verification?.workbook?.typedBlocks) return ids;
+  const marks = markedSentences(blocks).filter(({ check }) => check.judgedWith !== undefined);
+  if (marks.length === 0) return ids;
+  const sentences = everySentence(blocks, { headings: true });
+  for (const { element, from, to, check } of marks) {
+    if (ids.has(check.id)) continue;
+    const sentence = sentences.find(
+      (each) => each.element === element && each.from < to && each.to > from,
+    );
+    if (!sentence || check.text !== sentence.text) continue;
+    const legacy = legacyWorkbookStandsOn(sentence, verification);
+    if (legacy !== null && fingerprintOf(legacy) === check.judgedWith) ids.add(check.id);
+  }
+  return ids;
+}
+
 const SETTLED_LEGACY: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
   "supported",
   "unsupported",

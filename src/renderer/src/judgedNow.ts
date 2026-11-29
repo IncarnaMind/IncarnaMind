@@ -14,11 +14,16 @@ import { useAppStore } from "./store";
  * text comes, the last one stays, as the figure schedule's does. Null for a Note no file check
  * made, whose results keep none.
  */
-export function useJudgedNow(
-  mindId: string,
-  doc: Y.Doc | null,
-): ReadonlyMap<string, string> | null {
-  const [read, setRead] = useState<{ doc: Y.Doc; lines: ReadonlyMap<string, string> } | null>(null);
+export interface JudgedNowReading {
+  lines: ReadonlyMap<string, string>;
+  legacyRows: ReadonlySet<string>;
+}
+
+export function useJudgedNow(mindId: string, doc: Y.Doc | null): JudgedNowReading | null {
+  const [read, setRead] = useState<{
+    doc: Y.Doc;
+    reading: JudgedNowReading;
+  } | null>(null);
   useEffect(() => {
     if (!doc) return;
     const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
@@ -38,7 +43,13 @@ export function useJudgedNow(
         .judgedWithNow(mindId)
         .then((now) => {
           if (active && now.basis === basis && basis === fingerprintOfMind(doc))
-            setRead({ doc, lines: new Map(Object.entries(now.lines)) });
+            setRead({
+              doc,
+              reading: {
+                lines: new Map(Object.entries(now.lines)),
+                legacyRows: new Set(now.legacyRows ?? []),
+              },
+            });
         })
         .catch((error: unknown) => {
           if (active) useAppStore.getState().reportError(error);
@@ -59,5 +70,5 @@ export function useJudgedNow(
       blocks.unobserveDeep(refresh);
     };
   }, [mindId, doc]);
-  return read?.doc === doc ? read.lines : null;
+  return read?.doc === doc ? read.reading : null;
 }

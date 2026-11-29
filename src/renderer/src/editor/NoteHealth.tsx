@@ -41,7 +41,13 @@ import { Counted } from "./Counted";
 import { roomBeside, textUnder } from "./checkCardHold";
 import { type CardStage, rowShownAt } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
-import { coverageOf, keptSpans, sameCoverage, shownClaims } from "./claimChecks";
+import {
+  coverageOf,
+  keptSpans,
+  legacyWorkbookMarks,
+  sameCoverage,
+  shownClaims,
+} from "./claimChecks";
 import { type CheckRow, checkRows, type NoteHealth as Health, noteHealth } from "./healthCounts";
 import { CheckedMore } from "./MindCheckLine";
 import { useRunModel } from "./ModelChip";
@@ -138,6 +144,7 @@ export function useHealth(
             tableShownIn(doc, table.toJSON(), "en", liveVersions(documents), keptInside),
           tableKept: (table) => keptBinding(doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
           workbook: verificationOf(doc)?.workbook ?? null,
+          legacyMarks: legacyWorkbookMarks(editor.state),
         }),
       });
     };

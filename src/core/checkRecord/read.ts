@@ -451,8 +451,9 @@ export function readRecord(sources: RecordSources): {
   const opinions = doc ? resolveOpinions(every, readOpinionSentences(doc)) : [];
   const leftOut = (sentence: SelectedSentence, workbookClaim?: string) =>
     (workbookCells
-      ? (workbookClaim !== undefined && skipped.has(sentenceKey(workbookClaim))) ||
-        skipped.has(sentenceKey(sentence.text))
+      ? workbookClaim !== undefined
+        ? skipped.has(sentenceKey(workbookClaim))
+        : skipped.has(sentenceKey(sentence.text))
       : skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
     opinions.some(
       (each) =>

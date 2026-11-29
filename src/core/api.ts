@@ -8520,6 +8520,8 @@ export interface JudgedWithNow {
   mindId: string;
   basis: string;
   lines: Record<string, string>;
+  /** Stored check ids whose `judgedWith` matches a pre-#3920 row-anchored workbook claim (#3920). */
+  legacyRows?: string[];
 }
 
 export interface FigureScheduleChange extends Omit<FigureSchedule, "rows"> {

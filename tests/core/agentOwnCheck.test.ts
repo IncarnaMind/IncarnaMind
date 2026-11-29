@@ -14,6 +14,7 @@ import { type ClaimCheckAttributes, MIND_SETTINGS_FIELD } from "../../src/core";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { everySentence, markSentence } from "../../src/core/answers/checks/sentences";
 import { fingerprintOf, legacyWorkbookStandsOn } from "../../src/core/answers/checks/standing";
+import { readRecord } from "../../src/core/checkRecord/read";
 import { placeChange } from "../../src/renderer/src/editor/changePlacement";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
@@ -23,6 +24,7 @@ import { changeView } from "../../src/shared/checkChange";
 import { citationState } from "../../src/shared/citations";
 import { checkedWith, claimCheckShown } from "../../src/shared/claimChecks";
 import { FORMULA_VERSION } from "../../src/shared/formula";
+import { translate } from "../../src/shared/i18n";
 import {
   GRANT_LIBRARY_FACTS,
   LIBRARY_FACTS,
@@ -2216,10 +2218,13 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
 
       const docs = await core.listDocuments();
       const standingClaims = await shownClaimsOf(legacyMind.mind.id, client);
+      const { legacyRows } = await core.judgedWithNow(legacyMind.mind.id);
+      expect(legacyRows).toEqual(expect.arrayContaining(["legacy-a2-lib", "legacy-b3"]));
       const standingHealth = noteHealth(readMind(client), {
         claims: standingClaims,
         skipped: new Set(mindCheckOf(client.doc)?.skipped ?? []),
         workbook: verification.workbook,
+        legacyMarks: new Set(legacyRows ?? []),
         citationCheck: (attributes) => citationState(attributes, docs, []).check,
       });
       // Only A2's own library-unsettled mark counts in toCheck; neither B2/C2 nor C3 is added as fresh unchecked.
@@ -2356,6 +2361,235 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         citationCheck: (attributes) => citationState(attributes, docs, []).check,
       });
       expect(health.toCheck).toEqual([]);
+    });
+
+    it("partial per-cell check on an empty-col-0 row keeps unmarked sibling C3 in noteHealth.toCheck, and partial again:true on a standing legacy B3 anchor reports C3 unreported (#3920)", async () => {
+      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+        await workbookEnv("# Schedule\n\nYear 2026 is 200 and year 2027 is 300. Rent is 14000.\n");
+      const inline = (ref: string, words: string) =>
+        `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
+      const verticalMergeXlsx = xlsxPackage({
+        sheets: [
+          {
+            name: "Vert",
+            xml: [
+              "<sheetData>",
+              `<row r="1">${inline("A1", "Item")}${inline("B1", "2026")}${inline("C1", "2027")}</row>`,
+              `<row r="2">${inline("A2", "Rent")}<c r="B2"><v>14000</v></c><c r="C2"><v>14000</v></c></row>`,
+              `<row r="3"><c r="B3"><v>200</v></c><c r="C3"><v>300</v></c></row>`,
+              "</sheetData>",
+              '<mergeCells count="1"><mergeCell ref="A2:A3"/></mergeCells>',
+            ].join(""),
+          },
+        ],
+      });
+      const path = await writeSourceFile(sources, "VertEdge.xlsx", verticalMergeXlsx);
+      const schedCite = await citeQuote(
+        "Year 2026 200 2027 300",
+        "Year 2026 is 200 and year 2027 is 300. Rent is 14000.",
+      );
+
+      // P2-1: New per-cell workbook with B3 marked and C3 still unmarked MUST keep C3 in toCheck.
+      const fresh = await core.verifyDocument({ path, folderId: folder.id, sheet: "Vert" });
+      if (!fresh.ok) throw new Error(`Not verified: ${fresh.reason}`);
+      await askCheck(fresh.mind.id);
+      const freshTask = await task(agent, fresh.mind.id);
+      const partialFresh = structured<Reported>(
+        await report(agent, fresh.mind.id, freshTask.task, [
+          { n: 1, verdict: "nothing to check" },
+          { n: 2, verdict: "supported", cites: [schedCite] },
+          { n: 3, verdict: "supported", cites: [schedCite] },
+          { n: 4, verdict: "supported", cites: [schedCite] },
+        ]),
+      );
+      expect(partialFresh.unreported).toEqual([5]);
+
+      const freshClient = await connectToMind(core, fresh.mind.id);
+      const freshClaims = await shownClaimsOf(fresh.mind.id, freshClient);
+      const freshJudged = await core.judgedWithNow(fresh.mind.id);
+      expect(freshJudged.legacyRows).toBeUndefined();
+      const docs = await core.listDocuments();
+      const freshVerification = verificationOf(freshClient.doc);
+      const withLegacySet = noteHealth(readMind(freshClient), {
+        claims: freshClaims,
+        skipped: new Set(mindCheckOf(freshClient.doc)?.skipped ?? []),
+        workbook: freshVerification?.workbook ?? null,
+        legacyMarks: new Set(freshJudged.legacyRows ?? []),
+        citationCheck: (attributes) => citationState(attributes, docs, []).check,
+      });
+      expect(withLegacySet.toCheck).toHaveLength(1);
+      const withoutLegacySet = noteHealth(readMind(freshClient), {
+        claims: freshClaims,
+        skipped: new Set(mindCheckOf(freshClient.doc)?.skipped ?? []),
+        workbook: freshVerification?.workbook ?? null,
+        citationCheck: (attributes) => citationState(attributes, docs, []).check,
+      });
+      expect(withoutLegacySet.toCheck).toHaveLength(1);
+
+      // P2-2: Standing pre-#3920 legacy row on empty-col-0 B3; partial again:true report landing
+      // ONLY on B3 overwrites B3's legacy mark and MUST surface newly-uncovered C3 in unreported.
+      const legacyMind = await core.verifyDocument({ path, folderId: folder.id, sheet: "Vert" });
+      if (!legacyMind.ok) throw new Error(`Not verified: ${legacyMind.reason}`);
+      const legacyClient = await connectToMind(core, legacyMind.mind.id);
+      await legacyClient.settled();
+      const legacyVerification = verificationOf(legacyClient.doc);
+      if (!legacyVerification?.workbook) throw new Error("Verification missing.");
+      const blocks = legacyClient.doc.getXmlFragment("blocks");
+      const all = everySentence(blocks, { headings: true });
+      const a2 = all.find((each) => each.text === "Rent");
+      const b3 = all.find((each) => each.text === "200");
+      if (!a2 || !b3) throw new Error("Expected cells missing.");
+      const legacyA2 = legacyWorkbookStandsOn(a2, legacyVerification);
+      const legacyB3 = legacyWorkbookStandsOn(b3, legacyVerification);
+      if (!legacyA2 || !legacyB3) throw new Error("Legacy row claims missing.");
+
+      legacyClient.doc.transact(() => {
+        markSentence(a2.element, a2.from, a2.to, {
+          id: "legacy-a2-standing",
+          request: "req-yesterday",
+          action: "check-against-documents",
+          state: "supported",
+          reason: null,
+          detail: null,
+          providerId: null,
+          modelId: "Claude Code",
+          text: "Rent",
+          evidence: null,
+          says: "Rent is 14000.",
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: folder.id, widened: false },
+          versions: [],
+          excluded: [],
+          checkedAt: "2026-11-28T09:00:00.000Z",
+          outside: true,
+          judgedWith: fingerprintOf(legacyA2),
+        });
+        markSentence(b3.element, b3.from, b3.to, {
+          id: "legacy-b3-standing",
+          request: "req-yesterday",
+          action: "check-against-documents",
+          state: "supported",
+          reason: null,
+          detail: null,
+          providerId: null,
+          modelId: "Claude Code",
+          text: "200",
+          evidence: null,
+          says: "2026 is 200 and 2027 is 300.",
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: folder.id, widened: false },
+          versions: [],
+          excluded: [],
+          checkedAt: "2026-11-28T09:00:00.000Z",
+          outside: true,
+          judgedWith: fingerprintOf(legacyB3),
+        });
+        writeMindCheck(legacyClient.doc.getMap(MIND_SETTINGS_FIELD), {
+          at: "2026-11-28T09:00:00.000Z",
+          sentences: 2,
+          stop: null,
+          skipped: [sentenceKey("Vert")],
+          unexamined: [],
+        });
+      });
+      await legacyClient.settled();
+
+      await askCheck(legacyMind.mind.id);
+      const againTask = structured<Task>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: legacyMind.mind.id, again: true },
+        }),
+      );
+      const b3Unit = againTask.sentences.find(
+        (each) => each.text === "200" && each.column === "2026",
+      );
+      const c3Unit = againTask.sentences.find(
+        (each) => each.text === "300" && each.column === "2027",
+      );
+      if (!b3Unit || !c3Unit) throw new Error("Expected B3/C3 units missing.");
+      const landB3Only = structured<Reported>(
+        await report(agent, legacyMind.mind.id, againTask.task, [
+          { n: b3Unit.n, verdict: "supported", cites: [schedCite] },
+        ]),
+      );
+      expect(landB3Only.unreported).toEqual([c3Unit.n]);
+      expect(landB3Only.next).not.toBeNull();
+      expect((await task(agent, legacyMind.mind.id)).sentences).toEqual([
+        { n: 1, text: "300", column: "2027" },
+      ]);
+    });
+
+    it("skipping a workbook sheet heading does not hide an unchecked table cell with the same raw text in noteHealth or readRecord (#3920)", async () => {
+      const { core, folder, sources, agent, askCheck, shownClaimsOf } = await workbookEnv(
+        "# Report\n\nOverview status is Annual revenue summary.\n",
+      );
+      const inline = (ref: string, words: string) =>
+        `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
+      const xlsx = xlsxPackage({
+        sheets: [
+          {
+            name: "Annual revenue summary",
+            xml: [
+              "<sheetData>",
+              `<row r="1">${inline("A1", "Topic")}${inline("B1", "Status")}</row>`,
+              `<row r="2">${inline("A2", "Overview")}${inline("B2", "Annual revenue summary")}</row>`,
+              "</sheetData>",
+            ].join(""),
+          },
+        ],
+      });
+      const path = await writeSourceFile(sources, "SameTextSkip.xlsx", xlsx);
+      const verified = await core.verifyDocument({
+        path,
+        folderId: folder.id,
+        sheet: "Annual revenue summary",
+      });
+      if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+      const mindId = verified.mind.id;
+      await askCheck(mindId);
+
+      const given = await task(agent, mindId);
+      expect(given.sentences).toEqual([
+        { n: 1, text: "Annual revenue summary" },
+        { n: 2, text: "Annual revenue summary", row: "Overview", column: "Status" },
+      ]);
+      // Skip ONLY the sheet heading ("Annual revenue summary"), leaving table cell B2 unchecked.
+      const partial = structured<Reported>(
+        await report(agent, mindId, given.task, [{ n: 1, verdict: "nothing to check" }]),
+      );
+      expect(partial.unreported).toEqual([2]);
+
+      const client = await connectToMind(core, mindId);
+      const claims = await shownClaimsOf(mindId, client);
+      const docs = await core.listDocuments();
+      const verification = verificationOf(client.doc);
+      const health = noteHealth(readMind(client), {
+        claims,
+        skipped: new Set(mindCheckOf(client.doc)?.skipped ?? []),
+        workbook: verification?.workbook ?? null,
+        citationCheck: (attributes) => citationState(attributes, docs, []).check,
+      });
+      expect(health.toCheck).toHaveLength(1);
+
+      const record = readRecord({
+        fragment: client.doc.getXmlFragment("blocks"),
+        language: "en",
+        documents: docs,
+        kept: [],
+        folderId: folder.id,
+        t: (key, params) => translate("en", key, params),
+        model: () => null,
+        readQuote: (attrs) => attrs.quote ?? null,
+        personId: null,
+      });
+      expect(record.notChecked).toBe(1);
     });
   });
 });

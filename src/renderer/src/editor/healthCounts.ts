@@ -113,6 +113,8 @@ export interface SentenceInput {
   tableKept?: (table: ProseMirrorNode) => boolean;
   /** A verified workbook's cells: formulas are worked out by the engine, and standing col-0 legacy marks cover their rows (#3920). */
   workbook?: WorkbookCheck | null;
+  /** Stored check ids matching a pre-#3920 row-anchored workbook claim (`legacyWorkbookMarkIds`). */
+  legacyMarks?: ReadonlySet<string>;
 }
 
 export interface NoteHealthInput extends SentenceInput {
@@ -279,13 +281,28 @@ function eachSentence(
         ) {
           return false;
         }
+        const firstCell = cells[0];
+        const hasLaterValue = cells
+          .slice(1)
+          .some(
+            (c) => c.text !== "" && !(typeof c.blockId === "string" && formulaIds?.has(c.blockId)),
+          );
+        const col0Typed =
+          firstCell !== undefined &&
+          typeof firstCell.blockId === "string" &&
+          typedIds?.has(firstCell.blockId) === true;
         const anchorIndex = cells.findIndex((c) => c.text !== "");
         const anchor = anchorIndex >= 0 ? cells[anchorIndex] : undefined;
+        const isLegacyAnchor = (claim: ShownClaim): boolean => {
+          if (!isStandingRowClaim(claim)) return false;
+          if (typedIds === null) return true;
+          if (input.legacyMarks !== undefined) return input.legacyMarks.has(claim.check.id);
+          return anchorIndex === 0 && (!col0Typed || hasLaterValue);
+        };
         const anchorStanding =
           anchor !== undefined &&
           rowClaims.some(
-            (claim) =>
-              claim.from >= anchor.from && claim.to <= anchor.to && isStandingRowClaim(claim),
+            (claim) => claim.from >= anchor.from && claim.to <= anchor.to && isLegacyAnchor(claim),
           );
         const laterMarked =
           anchorIndex >= 0 &&
@@ -295,21 +312,12 @@ function eachSentence(
         if (anchorStanding && !laterMarked) {
           for (const c of cells.slice(anchorIndex + 1)) skippedCells.add(c.from);
         }
-        const firstCell = cells[0];
         if (typedIds !== null && firstCell !== undefined) {
           const col0Marked = rowClaims.some(
             (claim) => claim.from >= firstCell.from && claim.to <= firstCell.to,
           );
-          if (!col0Marked) {
-            const col0Typed =
-              typeof firstCell.blockId === "string" && typedIds.has(firstCell.blockId);
-            const hasLaterValue = cells
-              .slice(1)
-              .some(
-                (c) =>
-                  c.text !== "" && !(typeof c.blockId === "string" && formulaIds?.has(c.blockId)),
-              );
-            if (!col0Typed || hasLaterValue) skippedCells.add(firstCell.from);
+          if (!col0Marked && (!col0Typed || hasLaterValue)) {
+            skippedCells.add(firstCell.from);
           }
         }
         const rowLabel = cells[0]?.text ?? "";
@@ -409,7 +417,7 @@ function eachSentence(
           const trimmed = words.trim();
           const val = cellInfo.colHeading ? `${cellInfo.colHeading}: ${trimmed}` : trimmed;
           const said = cellInfo.rowLabel ? `${cellInfo.rowLabel} — ${val}` : val;
-          if (skipped.has(sentenceKey(said))) return true;
+          return skipped.has(sentenceKey(said));
         }
         return skipped.has(sentenceKey(words));
       })();

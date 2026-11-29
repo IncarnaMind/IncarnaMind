@@ -803,4 +803,89 @@ describe("The check card's rows (#2831)", () => {
       ["toCheck", 1],
     ]);
   });
+
+  test("workbook health distinguishes per-cell vs legacy empty-col-0 anchor marks and isolates skipped raw heading text from table cells (#3920)", () => {
+    const row = (
+      cells: { type: "tableHeader" | "tableCell"; id?: string; content: JSONContent }[],
+    ) => ({
+      type: "tableRow",
+      content: cells.map((cell) => ({
+        type: cell.type,
+        content: [
+          {
+            type: "paragraph",
+            ...(cell.id ? { attrs: { blockId: cell.id } } : {}),
+            content: cell.content.content,
+          },
+        ],
+      })),
+    });
+    const wb = {
+      sheet: "Vert",
+      range: null,
+      typed: 2,
+      checked: 0,
+      unsaved: 0,
+      unchecked: 0,
+      differs: [],
+      formulaBlocks: [],
+      typedBlocks: ["b3", "c3"],
+    };
+    const doc = docOf(heading("Annual revenue summary"), {
+      type: "table",
+      content: [
+        row([
+          { type: "tableHeader", content: paragraph(text("Item")) },
+          { type: "tableHeader", content: paragraph(text("2026")) },
+          { type: "tableHeader", content: paragraph(text("2027")) },
+        ]),
+        row([
+          { type: "tableCell", id: "a3", content: paragraph() },
+          {
+            type: "tableCell",
+            id: "b3",
+            content: paragraph(
+              checked("200", "supported", null, { id: "mark-b3", judgedWith: "hash" }),
+            ),
+          },
+          { type: "tableCell", id: "c3", content: paragraph(text("300")) },
+        ]),
+        row([
+          { type: "tableCell", id: "a4", content: paragraph(text("Overview")) },
+          { type: "tableCell", id: "b4", content: paragraph(text("Annual revenue summary")) },
+          { type: "tableCell", id: "c4", content: paragraph() },
+        ]),
+      ],
+    });
+    const claims = claimsOf(doc, {
+      footing: "not-yet-known",
+      versions: null,
+      folderId: null,
+      scope: null,
+    }).claims;
+
+    // P2-1 + P2-3: Per-cell mark on empty-col-0 B3 does NOT hide C3, and skipping heading
+    // "Annual revenue summary" does NOT hide table cell B4 ("Overview — 2026: Annual revenue summary").
+    const perCell = noteHealth(doc, {
+      claims,
+      citationCheck: (attributes) => attributes.check,
+      skipped: new Set([sentenceKey("Annual revenue summary")]),
+      workbook: wb,
+      legacyMarks: new Set(),
+    });
+    expect(perCell.toCheck).toHaveLength(2);
+
+    // When B3's id IS in legacyMarks (pre-#3920 row mark) AND B4's qualified claim is skipped, toCheck is 0.
+    const legacy = noteHealth(doc, {
+      claims,
+      citationCheck: (attributes) => attributes.check,
+      skipped: new Set([
+        sentenceKey("Annual revenue summary"),
+        sentenceKey("Overview — 2026: Annual revenue summary"),
+      ]),
+      workbook: wb,
+      legacyMarks: new Set(["mark-b3"]),
+    });
+    expect(legacy.toCheck).toHaveLength(0);
+  });
 });

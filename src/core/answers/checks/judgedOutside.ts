@@ -556,6 +556,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const open = pending(blocks, lines, skipped, scope.reader, verification);
         const sentences = sentencesOf(task, mindId, lines, open);
         if (!sentences) return { ok: false, reason: "changed" };
+        const coveredBefore = legacyCoveredRows(blocks, verification, scope.reader);
         let legacyCleared = false;
         const clearLegacyAnchor = (sentence: Line) => {
           if (verification?.workbook?.typedBlocks === undefined) return;
@@ -563,7 +564,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const row = cell instanceof Y.XmlElement ? cell.parent : null;
           if (!(row instanceof Y.XmlElement && row.nodeName === "tableRow")) return;
           const first = firstNonEmptyCell(row);
-          if (!first || first === cell) return;
+          if (!first) return;
+          if (first === cell) {
+            if (coveredBefore.has(row)) legacyCleared = true;
+            return;
+          }
           const anchor = first.toArray()[0];
           if (!(anchor instanceof Y.XmlElement)) return;
           const anchorSentences =

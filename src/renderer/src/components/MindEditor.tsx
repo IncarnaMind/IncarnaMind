@@ -910,7 +910,8 @@ function MindEditorView({
         figureContexts,
         figurePlaces,
         keptInside,
-        judgedNow,
+        judgedNow: judgedNow?.lines ?? null,
+        legacyMarks: judgedNow?.legacyRows ?? null,
       });
   }, [
     editor,
