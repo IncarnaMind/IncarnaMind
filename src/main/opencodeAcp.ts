@@ -45,8 +45,16 @@ const SAY_EVERY_MS = 1_000;
 const MAX_THOUGHT_CHARS = 4000;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
-const hasInput = (call: Record<string, unknown> | undefined) =>
-  Object.keys(object(call?.rawInput)).length > 0;
+/** Whether `update` changes the input kept of a call, as `mergeOpenCodeToolCall` merges it. */
+const changesInput = (
+  kept: Record<string, unknown> | undefined,
+  update: Record<string, unknown>,
+) => {
+  const input = object(update.rawInput);
+  if (Object.keys(input).length === 0) return false;
+  const before = object(kept?.rawInput);
+  return JSON.stringify({ ...before, ...input }) !== JSON.stringify(before);
+};
 
 /** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
 function acpWriter<T>(stdin: Writable) {
@@ -626,11 +634,11 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       maxBytes: run.maxBytes,
       lineMaxBytes: MAX_LINE_BYTES,
       // What IncarnaMind keeps of OpenCode's messages (#3955): a question while it waits, and each
-      // call of the request as it starts and as its input comes, kept until it ends. A running
-      // call's later updates replace what is kept of it, so they don't count again. The words and
-      // thinking as they come keep at most a few thousand characters; the rest is read and let go:
-      // a call's end and what it returned, what answers IncarnaMind's own requests, every other
-      // update, and another session's.
+      // call of the request as it starts and as its input comes or changes, kept until it ends. A
+      // running call's updates say its input again, with its output so far; each replaces what is
+      // kept of it. The words and thinking as they come keep at most a few thousand characters; the
+      // rest is read and let go: a call's end and what it returned, what answers IncarnaMind's own
+      // requests, every other update, and another session's.
       counted: (message) => {
         const method = text(message.method);
         if (method === "session/request_permission") return true;
@@ -645,7 +653,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         if (kind !== "tool_call_update" || status === "completed" || status === "failed") {
           return false;
         }
-        return hasInput(update) && !hasInput(toolCalls.get(text(update.toolCallId)));
+        return changesInput(toolCalls.get(text(update.toolCallId)), update);
       },
       stallMs: run.stallMs,
       busy: () => {

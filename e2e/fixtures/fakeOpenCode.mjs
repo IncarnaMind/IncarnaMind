@@ -463,7 +463,7 @@ async function runPrompt(promptMode, promptText) {
     }
     sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: build, status: "completed" });
     if (promptMode === "conv-kept-bytes") {
-      // A call's input comes with its first update, as OpenCode sends it.
+      // A call's input comes with its updates, as OpenCode sends it: here in two.
       const toolCallId = "call-long-input";
       sendUpdate({
         sessionUpdate: "tool_call",
@@ -472,6 +472,12 @@ async function runPrompt(promptMode, promptText) {
         kind: "edit",
         status: "pending",
         name: "write",
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "in_progress",
+        rawInput: { filePath: "notes.md" },
       });
       sendUpdate({
         sessionUpdate: "tool_call_update",
