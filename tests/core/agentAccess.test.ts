@@ -138,7 +138,12 @@ function accessAnswering(
       documentsOf: () => new Set(),
     },
     requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
-    askedChecks: { holds: () => false, end: () => undefined },
+    askedChecks: {
+      holds: () => false,
+      end: () => undefined,
+      recordReportRefusal: () => 1,
+      clearReportRefusals: () => undefined,
+    },
     record: () => undefined,
     say: (key, params) => translate("en", key, params),
     language: () => "en",

@@ -181,7 +181,13 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
       ? { words: asked.words, done: 0, total: 0 }
       : null;
   const wholeCheck = wholeCheckStands(checkedAll, health);
-  const stage = cardStageOf({ progress, state, wholeCheck, health, problem });
+  const stage = cardStageOf({
+    progress,
+    state,
+    wholeCheck,
+    health,
+    problem: problem || askedFailed,
+  });
   const shownAsked = asked !== null && !backgroundRun;
   const view = checkButtonOf(
     {

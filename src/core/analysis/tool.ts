@@ -175,18 +175,35 @@ export function rangeInput(
       unit.label?.rows?.includes(read.headingRow),
   );
   const headingLine = heading?.label?.rows?.indexOf(read.headingRow) ?? -1;
+  const lastRow = read.rowNumbers.at(-1) ?? read.headingRow;
+  const readPages = units.flatMap((unit) =>
+    unit.kind === "rows" &&
+    (unit.label?.sheet ?? null) === named &&
+    unit.page !== null &&
+    unit.label?.rows?.some((row) => row >= read.headingRow && row <= lastRow)
+      ? [unit.page]
+      : [],
+  );
+  const pageFrom =
+    heading?.page ?? (readPages.length > 0 ? Math.min(...readPages) : source.pageFrom);
+  const pageTo =
+    pageFrom === null
+      ? null
+      : readPages.length > 0
+        ? Math.max(pageFrom, ...readPages)
+        : Math.max(pageFrom, source.pageTo ?? pageFrom);
   const citation: Citation = {
     passageId: source.passageId,
     documentId: source.documentId,
     documentName: source.documentName,
     contentHash: source.contentHash,
-    pageFrom: source.pageFrom,
-    pageTo: source.pageTo,
+    pageFrom,
+    pageTo,
     location: {
       kind: "rows",
       sheet: named,
       from: read.headingRow,
-      to: read.rowNumbers.at(-1) ?? read.headingRow,
+      to: lastRow,
     },
     quote: heading?.text.split("\n")[headingLine] ?? source.text,
     check: "found",
@@ -203,7 +220,7 @@ export function rangeInput(
   const record: Omit<AnalysisRangeInput, "sha256"> = {
     kind: "range",
     name,
-    citation: heading?.page ? { ...citation, pageFrom: heading.page } : citation,
+    citation,
     range: read.range,
     rows: read.rows.length,
     columns: read.columns.length,

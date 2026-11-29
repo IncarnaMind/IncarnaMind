@@ -1312,9 +1312,11 @@ export function createAgents(options: AgentsOptions) {
       scopeMindId: string,
       stopped?: () => boolean,
     ): { launch: AgentLaunch; end(): Promise<void> } {
+      const targetId = replyTargetId(turnId);
+      askedChecks.withdraw(targetId);
       return grantFor(pairingId, {
         kind: "check",
-        mindId: replyTargetId(turnId),
+        mindId: targetId,
         reply: { turnId, scopeMindId },
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),

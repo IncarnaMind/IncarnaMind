@@ -28,7 +28,7 @@ import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { caseCitations } from "../../../shared/caseCitations";
 import { type LiveDocument, withShownName } from "../../../shared/citations";
-import { keepRecordCites, restsOn, restsOnItsCitation } from "../../../shared/claimChecks";
+import { keepRecordCites, restsOnItsCitation } from "../../../shared/claimChecks";
 import {
   boundedCheck,
   boundedCheckParts,
@@ -37,7 +37,6 @@ import {
   partWithResult,
   resultFromParts,
 } from "../../../shared/claimParts";
-import { isLibraryCitation } from "../../../shared/libraryFacts";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { readRecordCiteChoices, writeRecordCiteChoice } from "../../../shared/recordCiteChoices";
 import { folderScope, oneFolderOf } from "../../../shared/searchScope";
@@ -86,7 +85,7 @@ import type { EstimatedRead } from "../../cost/meter";
 import { depositionMapper } from "../../documents/deposition";
 import type { Evidence, EvidenceScope } from "../../documents/evidence";
 import { parseCheckedDocument } from "../../documents/evidence";
-import type { RetainVersion, VersionRetention } from "../../documents/retention";
+import type { VersionRetention } from "../../documents/retention";
 import type { WindowedPassage } from "../../documents/search";
 import { parseModel, parsePlace } from "../../edits";
 import {
@@ -123,7 +122,7 @@ import {
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { createFastPaths } from "./fastPaths";
-import { createJudgedOutside } from "./judgedOutside";
+import { createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import {
@@ -881,22 +880,7 @@ export function createChecks(options: ChecksOptions) {
   function retainEvidenceOn(target: Pick<MindContent, "read">, ownerId: string): void {
     const inventory = target.read(ownerId, (blocks) => {
       const marks = markedSentences(blocks);
-      const versions = marks.flatMap(({ check }): RetainVersion[] =>
-        restsOn(check).flatMap((evidence) =>
-          // The Library's facts an earlier check quoted are no Document's text to keep (#2525).
-          evidence.documentId && evidence.contentHash && !isLibraryCitation(evidence)
-            ? [
-                {
-                  documentId: evidence.documentId,
-                  contentHash: evidence.contentHash,
-                  pageFrom: evidence.pageFrom,
-                  pageTo: evidence.pageTo,
-                  location: evidence.location,
-                },
-              ]
-            : [],
-        ),
-      );
+      const versions = marks.flatMap(({ check }) => retainedEvidenceOf(check));
       return { versions, complete: marks.every((mark) => mark.partsComplete) };
     });
     if (!inventory.complete) {

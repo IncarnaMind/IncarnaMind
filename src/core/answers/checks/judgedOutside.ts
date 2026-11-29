@@ -8,10 +8,12 @@
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { type ChangeProblem, changeProblem, givenChange } from "../../../shared/claimChange";
+import { restsOn } from "../../../shared/claimChecks";
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
 import {
   GRANT_LIBRARY_FACTS,
+  isLibraryCitation,
   LIBRARY_FACTS,
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
@@ -34,6 +36,7 @@ import {
   type UnsupportedReason,
 } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
+import { type RetainVersion, retainedVersionProblem } from "../../documents/retention";
 import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
@@ -120,9 +123,31 @@ export type NotJudgedReason =
   /** None of the Documents it is checked against has text yet: they are still being read (#3906). */
   | "reading"
   /** The words of a sentence the task gave are not in the Note any more. */
-  | "changed";
+  | "changed"
+  /** A mark in the report holds evidence retention can't keep; nothing was written (#3961). */
+  | "invalid";
 
-export type Judged<T> = { ok: true; value: T } | { ok: false; reason: NotJudgedReason };
+export type Judged<T> =
+  | { ok: true; value: T }
+  | { ok: false; reason: NotJudgedReason; detail?: string };
+
+/** Document versions a check mark's evidence retains, shared with `retainEvidenceOn` (#3961). */
+export function retainedEvidenceOf(check: ClaimCheckAttributes): RetainVersion[] {
+  return restsOn(check).flatMap((evidence) =>
+    // The Library's facts an earlier check quoted are no Document's text to keep (#2525).
+    evidence.documentId && evidence.contentHash && !isLibraryCitation(evidence)
+      ? [
+          {
+            documentId: evidence.documentId,
+            contentHash: evidence.contentHash,
+            pageFrom: evidence.pageFrom,
+            pageTo: evidence.pageTo,
+            location: evidence.location,
+          },
+        ]
+      : [],
+  );
+}
 
 export interface LandedCheck {
   marked: number;
@@ -517,6 +542,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const reported = new Set<number>();
         const landedResult = new Set<number>();
+        type PlannedWrite =
+          | { kind: "skip"; n: number; sentence: Line }
+          | { kind: "mark"; n: number; sentence: Line; mark: ClaimCheckAttributes };
+        const planned: PlannedWrite[] = [];
+        const plannedExplain: string[] = [];
+        const problems: string[] = [];
         let marked = 0;
         for (const each of judged) {
           const sentence = sentences[each.n - 1];
@@ -532,16 +563,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           }
           if (each.verdict === "nothing-to-check") {
             if (sentence.always) unconfirmed.push(each.n);
-            else {
-              skipped.add(sentence.key);
-              unmarkSentence(
-                sentence.element,
-                sentence.from,
-                sentence.to,
-                "check-against-documents",
-              );
-              landedResult.add(each.n);
-            }
+            else planned.push({ kind: "skip", n: each.n, sentence });
             continue;
           }
           // A file cited by path is evidence for the sentence that cites it alone (#3509).
@@ -565,7 +587,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             result.verdict !== "not-checked" &&
             inOtherLanguage(each.explanation, language)
           ) {
-            explainAsked.add(id);
+            plannedExplain.push(id);
             explainAgain.push(each.n);
           }
           const mark: ClaimCheckAttributes = {
@@ -605,13 +627,74 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                       .map((citation) => boundedQuote(citation.quote)),
                   ),
                 ];
-          markSentence(sentence.element, sentence.from, sentence.to, {
+          const fullMark: ClaimCheckAttributes = {
             ...options.withResult(mark, result, at, blocks, mindId, sentence.said),
             ...(change && { change }),
             ...(otherwise.length > 0 && { otherwise }),
-          });
-          marked++;
-          landedResult.add(each.n);
+          };
+          for (const version of retainedEvidenceOf(fullMark)) {
+            const problem = retainedVersionProblem(version);
+            if (problem) {
+              problems.push(`sentence ${each.n}: ${problem}`);
+              break;
+            }
+          }
+          planned.push({ kind: "mark", n: each.n, sentence, mark: fullMark });
+        }
+        // Validate the whole report before writing any mark so no check lands marks and then fails (#3961).
+        const existingProblems: string[] = [];
+        if (problems.length === 0) {
+          for (const existing of markedSentences(blocks)) {
+            const replaced = planned.some(
+              ({ sentence }) =>
+                sentence.element === existing.element &&
+                existing.from < sentence.to &&
+                existing.to > sentence.from,
+            );
+            if (replaced) continue;
+            for (const version of retainedEvidenceOf(existing.check)) {
+              const problem = retainedVersionProblem(version);
+              if (problem) {
+                existingProblems.push(`existing mark: ${problem}`);
+                break;
+              }
+            }
+          }
+        }
+        if (problems.length > 0) {
+          return {
+            ok: false,
+            reason: "invalid",
+            detail: `${problems.join("; ")}. Cite those passages again with cite or run_analysis, then call report_check.`,
+          };
+        }
+        if (existingProblems.length > 0) {
+          return {
+            ok: false,
+            reason: "invalid",
+            detail: `${existingProblems.join("; ")}. Call check_mind_yourself with again: true to replace it, then call report_check.`,
+          };
+        }
+        for (const id of plannedExplain) explainAsked?.add(id);
+        for (const action of planned) {
+          if (action.kind === "skip") {
+            skipped.add(action.sentence.key);
+            unmarkSentence(
+              action.sentence.element,
+              action.sentence.from,
+              action.sentence.to,
+              "check-against-documents",
+            );
+          } else {
+            markSentence(
+              action.sentence.element,
+              action.sentence.from,
+              action.sentence.to,
+              action.mark,
+            );
+            marked++;
+          }
+          landedResult.add(action.n);
         }
         const unreported = sentences.flatMap((sentence, index) =>
           reported.has(index + 1) || !stillOpen(sentence) ? [] : [index + 1],

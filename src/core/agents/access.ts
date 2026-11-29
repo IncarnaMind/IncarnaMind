@@ -1042,7 +1042,7 @@ export interface AgentAccessDeps {
   /** The requests the User made of their own AI, kept for each agent to read once (./requests). */
   requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind">;
   /** The checks the User asked of an agent, for a Note it may not have written (./askedChecks). */
-  askedChecks: Pick<AskedChecks, "holds" | "end">;
+  askedChecks: Pick<AskedChecks, "holds" | "end" | "recordReportRefusal" | "clearReportRefusals">;
   /** Keeps a call for the pairing's activity list, with the request it read. */
   record(activity: Omit<AgentActivity, "id" | "at" | "request">, requestId?: string): void;
   /** A message in the interface language. */
@@ -3022,7 +3022,7 @@ export function createAgentAccess(
       : ownNote(pairing, mindId);
   };
 
-  const notJudged = (reason: NotJudgedReason, mind: Mind): AgentRefusedError => {
+  const notJudged = (reason: NotJudgedReason, mind: Mind, detail?: string): AgentRefusedError => {
     switch (reason) {
       case "beyond-reach":
         return new AgentRefusedError("outside-scope", t("agents.check.beyondReach"));
@@ -3032,8 +3032,47 @@ export function createAgentAccess(
         return stillReading();
       case "changed":
         return new AgentRefusedError("changed", t("agents.check.taskChanged"));
+      case "invalid":
+        return new AgentRefusedError(
+          "invalid",
+          detail ? t("agents.check.invalid", { detail }) : t("agents.problem.invalid"),
+        );
     }
   };
+
+  /**
+   * Stops a `report_check` loop once the same refusal repeats twice on one target (#3961).
+   * A stale-task `"changed"` refusal keys on the task too so a genuine User edit does not trip it.
+   */
+  const withReportRefusal =
+    <T>(
+      targetId: string,
+      taskInput: unknown,
+      run: (pairing: AdmittedPairing, hears: CallHears | null) => Promise<Done<T>> | Done<T>,
+    ) =>
+    async (pairing: AdmittedPairing, hears: CallHears | null): Promise<Done<T>> => {
+      try {
+        return await run(pairing, hears);
+      } catch (error) {
+        if (error instanceof StoppedCall) throw error;
+        const refused = error instanceof AgentRefusedError;
+        if (!refused) deps.reportError(error);
+        const problem = refused ? error.problem : "failed";
+        const message = refused ? error.message : t("agents.problem.failed");
+        const taskKey = typeof taskInput === "string" ? taskInput.trim() : "";
+        const reasonKey =
+          problem === "changed" ? `${problem}\0${taskKey}\0${message}` : `${problem}\0${message}`;
+        if (targetId !== "") {
+          const count = deps.askedChecks.recordReportRefusal(pairing.id, targetId, reasonKey);
+          if (count >= 2) {
+            deps.askedChecks.end(pairing.id, targetId);
+            throw new AgentRefusedError("repeated", `${message} ${t("agents.problem.repeated")}`);
+          }
+        }
+        if (refused) throw error;
+        throw new AgentRefusedError("failed", message);
+      }
+    };
 
   /**
    * Where a new Note goes: the Folder named, of those the pairing reaches, the Folders inside its
@@ -5649,7 +5688,8 @@ export function createAgentAccess(
         READ_DOCUMENTS,
         { action: "write", scope: { kind: "mind", mindId } },
       ];
-      return call("report_check", known ? mindName(known) : "", effects, (pairing, hears) => {
+      const targetId = grant?.kind === "check" ? grant.mindId : mindId;
+      const run = withReportRefusal(targetId, input?.task, (pairing, hears) => {
         notStopped(hears);
         const mind = noteToCheck(pairing, input?.mindId);
         const task = text(input?.task, "task", 200);
@@ -5748,7 +5788,8 @@ export function createAgentAccess(
         );
         // A report on sentences that changed since is refused, and the ask stands, as the refusal
         // tells the agent to take them again: the User may go on writing while their AI checks.
-        if (!landed.ok) throw notJudged(landed.reason, mind);
+        if (!landed.ok) throw notJudged(landed.reason, mind, landed.detail);
+        deps.askedChecks.clearReportRefusals(pairing.id, targetId);
         const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
         // Told to report again what didn't land, the agent keeps the ask until nothing is left.
         const again = unconfirmed.length > 0 || unreported.length > 0;
@@ -5797,6 +5838,7 @@ export function createAgentAccess(
           ],
         };
       });
+      return call("report_check", known ? mindName(known) : "", effects, run);
     },
 
     runAnalysis(input, signal) {

@@ -8789,6 +8789,8 @@ export const en = {
   // An outside agent has a figure worked out by IncarnaMind (#3363).
   "agents.problem.no-python":
     "This computer can’t run code for IncarnaMind, so run_analysis isn’t available. Work a figure out from numbers passages state with calculate; a figure only code could work out stays not found.",
+  "agents.problem.repeated":
+    "This report was refused twice for the same reason, so the check stopped. Don’t send it again.",
   // An outside agent has a note it wrote checked (#3317).
   "agents.check.notYours":
     "Only a note this agent wrote with create_mind can be checked. It didn’t write this one.",
@@ -8812,6 +8814,7 @@ export const en = {
   // An outside agent checks a note it wrote with its own model (#3342).
   "agents.check.taskChanged":
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
+  "agents.check.invalid": "Nothing was marked because this report couldn’t be kept: {detail}",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
   "agents.check.nothingLeft":
     "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
@@ -9232,6 +9235,7 @@ export const en = {
   "agents.reason.waiting": "a paragraph had changes waiting",
   "agents.reason.too-many": "it had reached its limit for the hour",
   "agents.reason.no-python": "this computer can’t run code for it",
+  "agents.reason.repeated": "the same report was refused twice",
   "agents.connect.title": "Let {agent} read your Documents?",
   "agents.connect.body":
     "It can read the Folders you share, with the Folders inside them, and the notes, meetings and Canvases in them, with each meeting’s Transcript and the speakers’ names it holds; with Not in a Folder, also the notes and Canvases it writes there. All your Documents and notes means every Folder, those you make later too, and what is in no Folder, your notes there included, but not the examples: once you ask it something in an example or press Check there with it, it reads that example’s note, with anything you typed in it, and the example’s own Documents, for as long as IncarnaMind keeps that request. A Folder that keeps its work inside it is never part of that, and is shared only on its own. Listing them sends each Folder’s name, internal id and place among them, the name, kind and internal id of each Document in it, each note’s name, internal id and last-change time, with when a meeting started, and each Canvas’s title, internal id, version and last-change time; reading a Canvas sends its HTML and its files’ names, kinds and sizes. IncarnaMind can also run code for it on this computer: over a sheet or CSV file in those Folders, sending it what the code gives, and over the names, kinds, Folders and Tags of what it may read, sending it only the numbers. Everything it lists or reads goes to the AI model {agent} uses, under that service’s terms; some plans may train on it. When you ask it to organize Documents, it can read their opening text and the names and ids of Tags used on Documents in its shared Folders. Its suggestions wait for your confirmation.",
@@ -9401,6 +9405,8 @@ export const en = {
     "{agent} stopped: “Keep everything on this computer” is on.",
   "agents.ownCheck.problem.taken-back":
     "{agent} stopped: running it in the background was turned off in Settings › Privacy.",
+  "agents.ownCheck.problem.refused":
+    "{agent} couldn’t save its check results, so the remaining sentences weren’t checked. Try again.",
   "agents.ownCheck.problem.failed": "{agent} stopped before it finished. Try again.",
   // A check run on Codex stopped by its watch, or ended by its service with no category (#3639).
   "agents.ownCheck.problem.outside":
@@ -9754,6 +9760,8 @@ export const en = {
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
+  "noteAsk.problem.refused":
+    "{agent} couldn’t save its check results, so the remaining sentences weren’t checked. Try again.",
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
   "noteAsk.problem.background-stopped":
     "{agent} was still working in the background, so that work was stopped.",

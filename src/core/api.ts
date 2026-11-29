@@ -13555,6 +13555,8 @@ export type OwnAiCheckProblem =
   | "unreadable"
   /** Its service ended the request with an error it didn't name: a sign-in or a plan's limit, say. */
   | "service"
+  /** A check report was refused twice for the same reason and stopped (#3961). */
+  | "refused"
   | "failed";
 
 /**
@@ -14139,6 +14141,7 @@ export type AgentProblem =
   | "too-many"
   | "invalid"
   | "no-python"
+  | "repeated"
   | "failed";
 
 /** One call an outside agent made, as its activity list shows it. */

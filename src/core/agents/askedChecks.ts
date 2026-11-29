@@ -144,10 +144,20 @@ export const ASKED_CHECK_MS = 30 * 60_000;
 
 export function createAskedChecks(now: () => string) {
   const asked = new Map<string, { pairingId: string; at: number }>();
+  /** Refusal counts per (pairing, target, reason) so a report refused twice for the same reason stops (#3961). */
+  const refusals = new Map<string, Map<string, number>>();
+  const scopeOf = (pairingId: string, mindId: string) => `${pairingId}\u0000${mindId}`;
+  const clearMind = (mindId: string) => {
+    const suffix = `\u0000${mindId}`;
+    for (const key of refusals.keys()) {
+      if (key.endsWith(suffix)) refusals.delete(key);
+    }
+  };
   return {
     /** The User asked `pairingId` to check the Note: the agent asked before it no longer may. */
     asked(pairingId: string, mindId: string): void {
       asked.set(mindId, { pairingId, at: Date.parse(now()) });
+      clearMind(mindId);
     },
     /** Whether the User asked `pairingId` to check the Note, and the ask still stands. */
     holds(pairingId: string, mindId: string): boolean {
@@ -166,6 +176,27 @@ export function createAskedChecks(now: () => string) {
     /** IncarnaMind started an agent for the Note's check (./ownRun): an agent asked before no longer may. */
     withdraw(mindId: string): void {
       asked.delete(mindId);
+      clearMind(mindId);
+    },
+    /** Records a `report_check` refusal for `reason` and returns how many times it occurred. */
+    recordReportRefusal(pairingId: string, mindId: string, reason: string): number {
+      const key = scopeOf(pairingId, mindId);
+      let counts = refusals.get(key);
+      if (!counts) {
+        counts = new Map();
+        refusals.set(key, counts);
+        if (refusals.size > 200) {
+          const oldest = refusals.keys().next().value;
+          if (oldest !== undefined) refusals.delete(oldest);
+        }
+      }
+      const next = (counts.get(reason) ?? 0) + 1;
+      counts.set(reason, next);
+      return next;
+    },
+    /** Clears tracked refusals once a `report_check` succeeds on this Note. */
+    clearReportRefusals(pairingId: string, mindId: string): void {
+      refusals.delete(scopeOf(pairingId, mindId));
     },
   };
 }

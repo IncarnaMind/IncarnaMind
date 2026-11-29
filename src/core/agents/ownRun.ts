@@ -263,6 +263,16 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         lost ??= "beyond-reach";
         stop.abort();
       }
+      if (
+        activity.pairingId === pairing.id &&
+        activity.tool === "report_check" &&
+        activity.outcome === "refused" &&
+        activity.problem === "repeated" &&
+        aboutTarget
+      ) {
+        lost ??= "refused";
+        stop.abort();
+      }
     });
     const offReach = options.onReachChange(() => {
       lost ??= options.heldBack(pairing, target.scopeMindId);
