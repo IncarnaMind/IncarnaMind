@@ -54,7 +54,7 @@ import { ConversationMenu } from "./ConversationMenu";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
-import { drawnNoteAskBox } from "./noteAskBox";
+import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
 import { ASKS_NOTHING, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
 
@@ -325,9 +325,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   // still scrolls up above it.
   useLayoutEffect(() => {
     const box = foot.current ? drawnNoteAskBox(foot.current) : null;
-    const scroller = foot.current
-      ?.closest(".mind-tab-page")
-      ?.querySelector<HTMLElement>(".mind-scroller");
+    const scroller = foot.current ? noteScrollerOf(foot.current) : null;
     if (!floating || !box || !scroller) return;
     const measure = () => {
       const over = scroller.getBoundingClientRect().bottom - box.getBoundingClientRect().top;

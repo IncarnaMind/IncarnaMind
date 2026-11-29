@@ -4254,6 +4254,11 @@
   }
   .own-ask-panel .note-ask-panel-body {
     --scroll-head: 10px;
+    /*
+     * Past the conversation's height as far as the card needs to show whole, up to the Note's top:
+     * both measured by the card (`useRoom`, #3942).
+     */
+    max-height: min(max(40vh, var(--own-ask-least, 0px)), var(--own-ask-limit, 100vh));
   }
   /* A question from the User's own command-line AI in a Note's conversation (#3653). */
   .own-ask-card {

@@ -12,6 +12,7 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { useLanguage, useT } from "../../i18n";
 import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
 import { visible, visibleExactly } from "../../visibleText";
+import { noteScrollerOf } from "./noteAskBox";
 import {
   ASKS_NOTHING,
   factsWords,
@@ -225,9 +226,9 @@ function useOutOfView(
 
 /**
  * How tall the box of the thing itself may be once shown (#3942): what the card leaves of the box
- * it scrolls in, so the card fits there whole, from three lines to twelve. Where it can't, the card
- * scrolls up to the control that shows the box, or to the AI's purpose over a command, and the box
- * takes the room down to the answers.
+ * it scrolls in, so the card shows whole there, from three lines to twelve. Over the Note, where
+ * three would not fit, the box grows over the Note, up to its top, rather than the card scrolling;
+ * only past that does the card scroll, from its top, its answers held at the box's foot.
  */
 function useRoom(
   open: boolean,
@@ -242,6 +243,7 @@ function useRoom(
       setRoom(null);
       return;
     }
+    const note = noteScrollerOf(scroller);
     const size = () => {
       const shown = box.current;
       if (!shown) return;
@@ -252,19 +254,19 @@ function useRoom(
         Number.parseFloat(edges.paddingTop),
         Number.parseFloat(edges.paddingBottom),
       ];
+      const rest = element.getBoundingClientRect().height - shown.getBoundingClientRect().height;
+      if (note) {
+        // Its foot stays put as it grows: it opens upward from the Note's input.
+        const whole = head + rest + Math.min(least, shown.scrollHeight) + foot;
+        const top = scroller.getBoundingClientRect().bottom - note.getBoundingClientRect().top;
+        scroller.style.setProperty("--own-ask-least", `${Math.ceil(whole)}px`);
+        scroller.style.setProperty("--own-ask-limit", `${Math.floor(top)}px`);
+      }
       // A box that grows with what it holds is measured at its most, not at what it holds now nor
       // at the height it is held at while the pointer moves over it (#3795).
-      const cap = Number.parseFloat(edges.maxHeight);
+      const cap = Number.parseFloat(getComputedStyle(scroller).maxHeight);
       const height = Number.isFinite(cap) ? cap : scroller.clientHeight;
-      const at = element.getBoundingClientRect();
-      const rest = at.height - shown.getBoundingClientRect().height;
-      let left = height - head - foot - rest;
-      const control =
-        element.querySelector(".own-ask-show") ?? element.querySelector(".own-ask-purpose");
-      if (left < least && control) {
-        left += head + control.getBoundingClientRect().top - at.top;
-      }
-      const next = Math.round(Math.max(least, Math.min(most, left)));
+      const next = Math.round(Math.max(least, Math.min(most, height - head - foot - rest)));
       setRoom((was) => (was === next ? was : next));
     };
     size();
@@ -275,19 +277,21 @@ function useRoom(
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", size);
+      scroller.style.removeProperty("--own-ask-least");
+      scroller.style.removeProperty("--own-ask-limit");
     };
   }, [open, card, box]);
   useLayoutEffect(() => {
     const element = card.current;
     const scroller = element ? scrollerOf(element) : null;
     if (room === null || !element || !scroller) return;
-    const end =
-      scroller.getBoundingClientRect().top +
-      scroller.clientTop +
-      scroller.clientHeight -
-      Number.parseFloat(getComputedStyle(scroller).paddingBottom);
-    const under = element.getBoundingClientRect().bottom - end;
-    if (under > 1) scroller.scrollBy({ top: Math.ceil(under) });
+    const edges = getComputedStyle(scroller);
+    const view = scroller.getBoundingClientRect().top + scroller.clientTop;
+    const top = view + Number.parseFloat(edges.paddingTop);
+    const end = view + scroller.clientHeight - Number.parseFloat(edges.paddingBottom);
+    const at = element.getBoundingClientRect();
+    const by = at.height > end - top ? at.top - top : Math.max(0, at.bottom - end);
+    if (Math.abs(by) > 1) scroller.scrollBy({ top: Math.round(by) });
   }, [room, card]);
   return room;
 }

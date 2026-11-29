@@ -268,13 +268,49 @@ async function grantsInViewWithButton(card: Locator) {
   }
 }
 
+/**
+ * What of the card the window doesn't draw: its heading, the AI's purpose, the first line of the
+ * command and each answer, each told by what is drawn at its top and its foot; and whether the box
+ * it is in scrolls it.
+ */
+const unseenOf = (card: Locator) =>
+  card.evaluate((node) => {
+    const drawn = (part: Element | null, top: number, bottom: number) => {
+      if (!part) return false;
+      const { left, right } = part.getBoundingClientRect();
+      return [top, bottom].every((y) => {
+        const hit = document.elementFromPoint((left + right) / 2, y);
+        return hit !== null && part.contains(hit);
+      });
+    };
+    const whole = (part: Element | null) => {
+      const at = part?.getBoundingClientRect();
+      return at !== undefined && drawn(part, at.top + 2, at.bottom - 2);
+    };
+    const value = node.querySelector('[data-testid="own-ask-value"]');
+    const style = value ? getComputedStyle(value) : null;
+    const first =
+      (value?.getBoundingClientRect().top ?? 0) + Number.parseFloat(style?.paddingTop ?? "0");
+    const line = Number.parseFloat(style?.lineHeight ?? "0");
+    const box = node.closest(".note-ask-panel-body");
+    return [
+      ...(whole(node.querySelector(".approval-title")) ? [] : ["heading"]),
+      ...(whole(node.querySelector('[data-testid="own-ask-purpose"]')) ? [] : ["purpose"]),
+      ...(drawn(value, first + 2, first + line - 2) ? [] : ["first line"]),
+      ...[...node.querySelectorAll('[data-testid="own-ask-answers"] button')]
+        .filter((button) => !whole(button))
+        .map((button) => button.textContent ?? ""),
+      ...(box && box.scrollHeight > box.clientHeight + 1 ? ["the card scrolls"] : []),
+    ];
+  });
+
 /** The steps of the AI's own in the conversation, as they read, once at least one shows. */
 async function stepsIn(scope: Locator): Promise<string[]> {
   await expect(scope.getByTestId("own-step").first()).toBeVisible();
   return scope.getByTestId("own-step").allTextContents();
 }
 
-test("what the User's own AI asks shows as a card in the folded box, with Claude Code's own three choices, its lasting one whole, on one row or one under another as it lists them; Deny goes as said and becomes a step; the keyboard; a card taller than the box keeps its answers in view", async () => {
+test("what the User's own AI asks shows as a card in the folded box, with Claude Code's own three choices, its lasting one whole, on one row or one under another as it lists them; Deny goes as said and becomes a step; the keyboard; in a low window the box grows over the Note rather than the card scrolling, its heading, the AI's purpose, the command's first line and the answers in view as it appears", async () => {
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -335,20 +371,11 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await setWindowSize(app, window, 900, 760);
     await expect.poll(innerHeightOf).toBe(760);
     await grantsInViewWithButton(card);
+    // In the lowest window, taller than the conversation's height, the box grows over the Note and
+    // the card shows whole: nothing scrolls it.
     await setWindowSize(app, window, 900, 560);
     await expect.poll(innerHeightOf).toBe(560);
-    expect(
-      await card.evaluate((node) => {
-        for (let at = node.parentElement; at; at = at.parentElement) {
-          if (
-            at.scrollHeight > at.clientHeight + 1 &&
-            /(auto|scroll)/.test(getComputedStyle(at).overflowY)
-          )
-            return true;
-        }
-        return false;
-      }),
-    ).toBe(true);
+    await expect.poll(() => unseenOf(card)).toEqual([]);
     await grantsInViewWithButton(card);
     await setWindowSize(app, window, 1440, 900);
     await pointAndClick(window, input);
@@ -427,11 +454,16 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
 
-    // A command of twenty lines keeps each of them, first to last, as it will run. Its box cuts it:
-    // under the box, how many lines it has, heard with the command too; a fade on the edge where
-    // more of it is; and the box scrolls by keyboard.
+    // A command of twenty lines keeps each of them, first to last, as it will run. In the lowest
+    // window, who asks, the AI's purpose, the command's first line and the answers are in view as
+    // the card appears, the command's box the one thing that scrolls. Its box cuts it: under the
+    // box, how many lines it has, heard with the command too; a fade on the edge where more of it
+    // is; and the box scrolls by keyboard.
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(innerHeightOf).toBe(560);
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-twenty", "Work out the weekday delays");
+    expect(await unseenOf(card)).toEqual([]);
     const lines = (await card.getByTestId("own-ask-value").textContent())?.split("\n") ?? [];
     expect([lines.length, lines[0], lines[19]]).toEqual([20, "python3 - <<'EOF'", "EOF"]);
     const twenty = card.locator(".own-ask-shown");
@@ -459,6 +491,7 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-long", "Read the harbour notice");
     await expect(box.getByTestId("own-ask-card")).toBeVisible();
+    expect(await unseenOf(card)).toEqual([]);
     await expect(card.locator(".approval-title")).toHaveText("Claude Code wants to run a command");
     await expect(card.getByTestId("own-ask-purpose")).toHaveText(
       "Claude Code gave no reason for this command",
