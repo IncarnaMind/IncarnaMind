@@ -3639,6 +3639,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    min-width: 0;
   }
   .note-column-bubble {
     align-self: flex-end;
@@ -3789,16 +3790,31 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
+    width: 100%;
     min-width: 0;
   }
   .note-column-fold {
     margin: 0 0 0 -6px;
-    &:hover {
-      background: var(--color-hover);
-    }
     &[aria-expanded="true"] {
       color: var(--color-ink-secondary);
     }
+  }
+  button.note-column-fold:hover {
+    background: var(--color-hover);
+  }
+  .note-column-live-line {
+    gap: 8px;
+    white-space: nowrap;
+  }
+  .note-column-live-line > :is(.note-ask-dots, .note-ask-pill-time, .answer-steps-icon) {
+    flex-shrink: 0;
+  }
+  .note-column-live-text {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .note-column-list {
     display: flex;
@@ -3820,11 +3836,57 @@
     text-overflow: ellipsis;
     color: var(--color-ink-secondary);
   }
-  .note-column-step--now {
-    display: flex;
+  .note-column-step--failed {
+    color: var(--color-ink);
+  }
+  .note-column-list .note-column-step--failed {
+    overflow: visible;
+    white-space: normal;
+  }
+  .note-column-list .note-column-step--failed .own-step-parts {
+    display: inline;
+  }
+  .note-column-failed-list {
+    margin-top: 2px;
+  }
+  .note-column-reads-toggle {
+    display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 4px;
+    min-width: 0;
+    max-width: calc(100% + 6px);
+    margin-left: -6px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: var(--text-ui);
+    line-height: 18px;
+    color: var(--color-ink-secondary);
+    text-align: left;
+    &:hover {
+      background: var(--color-hover);
+    }
+    &[aria-expanded="true"] {
+      color: var(--color-ink);
+    }
+  }
+  .note-column-reads-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    margin: 0;
+    padding: 0 0 0 12px;
+    border-left: 1px solid var(--color-rule);
+    list-style: none;
+  }
+  .note-column-read-doc {
+    min-width: 0;
+    font-size: var(--text-small);
+    line-height: 17px;
     color: var(--color-ink-meta);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .note-column-interrupted,
   .note-column-notice {

@@ -30,13 +30,28 @@ import {
   RetryLineIcon,
   TrashLineIcon,
 } from "../icons";
+import { ProblemMark } from "../ProblemLine";
 import { SidebarToggle } from "../SidebarToggle";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
+import {
+  failedStepsOf,
+  type GroupedDocumentRead,
+  type GroupedStepRow,
+  groupNoteSteps,
+  isFailedStep,
+  liveReadRun,
+} from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
 import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
-import { AGENT_DID, AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
+import {
+  AGENT_DID,
+  AGENT_DOING,
+  AGENT_STARTED,
+  backgroundWords,
+  failedCallText,
+} from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
@@ -46,24 +61,21 @@ type Translate = ReturnType<typeof useT>;
 /** The Tools whose steps make or change a Note the User may open. */
 const MAKES = new Set(["create_mind", "propose_changes", "save_as_word"]);
 
-/** The Documents a run read, each once: how many, and how many only in part. */
-function readsOf(steps: readonly NoteStep[]) {
-  const last = new Map<string, number | undefined>();
-  for (const step of steps) {
-    if (step.kind === "call" && step.documentId) last.set(step.documentId, step.part);
-  }
-  return { count: last.size, part: [...last.values()].filter((each) => each !== undefined).length };
-}
-
 const stepText = (step: NoteStep, t: Translate, going: boolean): string => {
   if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
   if (step.kind === "own") {
+    if (!going && step.failed && step.action.kind === "other" && step.by === undefined) {
+      return t("noteColumn.failed.step");
+    }
     return step.action.kind === "other" && step.by === undefined
       ? t("noteAsk.pill.working")
       : step.action.value;
   }
-  if (!going && step.tool === "read_passages" && step.part !== undefined) {
-    return t("noteColumn.readPart", { summary: step.summary, part: step.part });
+  if (!going && step.done === false) {
+    return failedCallText(step.tool, step.summary, t);
+  }
+  if (!going && step.tool === "read_passages" && step.summary === "") {
+    return t("noteColumn.readDoc.any");
   }
   if (going && step.summary === "") {
     const started = AGENT_STARTED[step.tool];
@@ -96,20 +108,29 @@ const secondsOf = (trail: NoteTrail, waitedMs = 0) =>
 /** How long it worked, the time its questions waited on the User left out. */
 const workedOf = (trail: NoteTrail) => secondsOf(trail, trail.waitedMs);
 
-/** The steps folded to one line: how many Documents it read of those it found, and how long it took. */
-function foldedOf(trail: NoteTrail, t: Translate): string {
-  const seconds = workedOf(trail);
-  const { count, part } = readsOf(trail.steps);
-  if (count === 0) return t("noteColumn.worked", { seconds });
-  const total = Math.max(trail.documentsFound, count);
-  if (part > 0) return t("noteColumn.readOf.part", { n: count, total, part, seconds });
-  return t("noteColumn.readOf", { n: count, total, seconds });
-}
+/** The steps folded to one line after the reply (#3940): how long the request worked. */
+const foldedOf = (trail: NoteTrail, t: Translate): string =>
+  t("noteColumn.worked", { seconds: workedOf(trail) });
 
 /** One step as a line of the conversation: a step of the AI's own, or a Tool call or its words. */
 function StepLine({ step, going }: { step: NoteStep; going: boolean }) {
   const t = useT();
+  const failed = !going && isFailedStep(step);
   if (step.kind === "own" && (step.action.kind !== "other" || step.by !== undefined)) {
+    if (failed) {
+      return (
+        <span className="note-column-step note-column-step--failed">
+          <ProblemMark />
+          <OwnStepText
+            action={step.action}
+            by={step.by}
+            going={false}
+            className="note-column-step-own"
+          />
+          <span className="own-step-by">{` · ${t("noteColumn.step.failed")}`}</span>
+        </span>
+      );
+    }
     return (
       <OwnStepText
         action={step.action}
@@ -119,7 +140,95 @@ function StepLine({ step, going }: { step: NoteStep; going: boolean }) {
       />
     );
   }
-  return <span className="note-column-step">{stepText(step, t, going)}</span>;
+  return (
+    <span className={`note-column-step${failed ? " note-column-step--failed" : ""}`}>
+      {failed && <ProblemMark />}
+      {stepText(step, t, going)}
+    </span>
+  );
+}
+
+/** A run of two or more Document reads, collapsed to one count row that opens to each name (#3940). */
+function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[] }) {
+  const t = useT();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <li className="note-column-step-item">
+      <button
+        type="button"
+        data-testid="note-column-reads-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((was) => !was)}
+        className="note-column-reads-toggle"
+      >
+        <span className="truncate">{t("noteColumn.readDocs", { count: documents.length })}</span>
+        <ChevronRightLineIcon
+          className={`answer-steps-icon ${expanded ? "rotate-90" : ""}`}
+          aria-hidden="true"
+        />
+      </button>
+      {expanded && (
+        <ul data-testid="note-column-reads-list" className="note-column-reads-list">
+          {documents.map((doc) => (
+            <li
+              key={doc.key}
+              data-testid="note-column-read-doc"
+              title={doc.summary || undefined}
+              className="note-column-read-doc"
+            >
+              {doc.summary || t("noteColumn.readDoc.any")}
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** The grouped steps shared by the live working line and the finished turn (#3940). */
+function GroupedStepsList({
+  rows,
+  firstOwn,
+  agent,
+  footer,
+}: {
+  rows: readonly GroupedStepRow[];
+  firstOwn?: NoteStep;
+  agent: string;
+  footer?: ReactNode;
+}) {
+  const t = useT();
+  return (
+    <ol data-testid="note-column-steps-list" className="note-column-list">
+      {rows.map((row, index) => {
+        if (row.kind === "reads") {
+          const [only] = row.documents;
+          if (row.documents.length === 1 && only) {
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: grouped rows append in order
+              <li key={index} className="note-column-step-item">
+                <span className="note-column-step">
+                  {only.summary !== ""
+                    ? t("noteAsk.did.read_passages", { summary: only.summary })
+                    : t("noteColumn.readDoc.any")}
+                </span>
+              </li>
+            );
+          }
+          // biome-ignore lint/suspicious/noArrayIndexKey: grouped rows append in order
+          return <ReadGroupRow key={index} documents={row.documents} />;
+        }
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: grouped rows append in order
+          <li key={index} className="note-column-step-item">
+            {row.step === firstOwn && <FirstOwnLine agent={agent} />}
+            <StepLine step={row.step} going={false} />
+          </li>
+        );
+      })}
+      {footer}
+    </ol>
+  );
 }
 
 /** Whether a step is one the AI took with a tool of its own and didn't ask about. */
@@ -483,6 +592,9 @@ function Turn({
   const steps = trail?.steps ?? [];
   // In-between AI messages are not steps in the finished step list (#3918).
   const finishedSteps = steps.filter((step) => step.kind !== "said");
+  const groupedFinished = groupNoteSteps(steps);
+  const failedSteps = failedStepsOf(finishedSteps);
+  const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
   const made = finishedSteps.filter((step) => madeKind(step) !== null);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
@@ -576,6 +688,7 @@ function Turn({
           }
         />
       )}
+      {state === "working" && <MadeCards steps={made} />}
       {state === "working" && questions[0] && (
         <QuestionCard
           question={questions[0]}
@@ -598,6 +711,19 @@ function Turn({
               ))}
           </ol>
         )}
+      {(state === "stopped" || state === "failed") && trail && failedCallSteps.length > 0 && (
+        <ol
+          data-testid="note-column-failed-steps"
+          className="note-column-list note-column-failed-list"
+        >
+          {failedCallSteps.map((step, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
+            <li key={index} className="note-column-step-item">
+              <StepLine step={step} going={false} />
+            </li>
+          ))}
+        </ol>
+      )}
       {(state === "stopped" || state === "failed") && <MadeCards steps={made} />}
       {state === "stopped" &&
         !stopSaid &&
@@ -647,7 +773,7 @@ function Turn({
         ))}
       {state === "landed" && trail && (
         <div className="note-column-steps">
-          {finishedSteps.length > 0 ? (
+          {groupedFinished.length > 0 ? (
             <>
               <button
                 type="button"
@@ -662,26 +788,36 @@ function Turn({
                   aria-hidden="true"
                 />
               </button>
-              {open && (
-                <ol className="note-column-list">
-                  {finishedSteps.map((step, index) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
-                    <li key={index} className="note-column-step-item">
-                      {first && step === finishedSteps.find(unasked) && (
-                        <FirstOwnLine agent={agent} />
-                      )}
-                      <StepLine step={step} going={false} />
-                    </li>
-                  ))}
-                  {trail.model && (
-                    <li className="note-column-step">
-                      {t("noteColumn.answered", {
-                        model: shortModel(trail.model),
-                        seconds: workedOf(trail),
-                      })}
-                    </li>
-                  )}
-                </ol>
+              {open ? (
+                <GroupedStepsList
+                  rows={groupedFinished}
+                  firstOwn={first ? finishedSteps.find(unasked) : undefined}
+                  agent={agent}
+                  footer={
+                    trail.model ? (
+                      <li className="note-column-step">
+                        {t("noteColumn.answered", {
+                          model: shortModel(trail.model),
+                          seconds: workedOf(trail),
+                        })}
+                      </li>
+                    ) : null
+                  }
+                />
+              ) : (
+                failedSteps.length > 0 && (
+                  <ol
+                    data-testid="note-column-failed-steps"
+                    className="note-column-list note-column-failed-list"
+                  >
+                    {failedSteps.map((step, index) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
+                      <li key={index} className="note-column-step-item">
+                        <StepLine step={step} going={false} />
+                      </li>
+                    ))}
+                  </ol>
+                )
               )}
             </>
           ) : (
@@ -1019,8 +1155,9 @@ function FirstOwnLine({ agent }: { agent: string }) {
 }
 
 /**
- * The steps as they happen: each done one in the past tense, the one going grey and in the
- * present; while the AI's question waits, the waiting line in the going one's place (#3653).
+ * While the AI works, one non-wrapping line of the step under way, the time so far, and a chevron
+ * (#3940); pressing the line opens the grouped steps so far, closed at the start of every request.
+ * While the AI's question waits, the waiting line takes its place (#3653).
  */
 function LiveSteps({
   trail,
@@ -1040,80 +1177,125 @@ function LiveSteps({
 }) {
   const t = useT();
   const announce = useAnnounce(question, agent);
+  const [open, setOpen] = useState(false);
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, []);
-  const thinking = trail.doing?.kind === "thinking";
-  const background = trail.doing?.kind === "background" ? trail.doing : null;
   const last = steps.at(-1) ?? null;
   // A step of its own that waits on the question is listed only once it is answered.
   const shown =
     question && last?.kind === "own" && last.by === undefined ? steps.slice(0, -1) : steps;
-  const done = (thinking || question || background ? shown : shown.slice(0, -1)).filter(
-    (step) => step.kind !== "said",
-  );
-  const going = thinking || question || background ? null : (shown.at(-1) ?? null);
+  const grouped = groupNoteSteps(shown);
+  const canOpen = grouped.length > 0;
+  const firstOwn = first ? shown.find(unasked) : undefined;
   const seconds = secondsOf(trail);
-  const reads = readsOf(steps).count;
-  const total = Math.max(trail.documentsFound, reads);
-  const firstOwn = first ? steps.find(unasked) : undefined;
-  const time =
-    seconds >= 3 ? (
-      <span className="note-ask-pill-time">{t("noteAsk.seconds", { count: seconds })}</span>
-    ) : null;
-  return (
-    <ol data-testid="note-column-live" className="note-column-list">
-      {done.map((step, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
-        <li key={index} className="note-column-step-item">
-          {step === firstOwn && <FirstOwnLine agent={agent} />}
-          <StepLine step={step} going={false} />
-          {madeKind(step) && <MadeCard step={step} />}
-        </li>
-      ))}
-      {words && <li className="note-column-step-item">{words}</li>}
-      {question ? (
-        <li
-          data-testid="own-waiting"
-          className="note-column-step note-column-step--now own-waiting"
-        >
-          <WaitingLine
-            seconds={seconds >= 3 ? t("noteAsk.seconds", { count: seconds }) : null}
-            announce={announce}
-          />
-        </li>
-      ) : (
-        <>
-          {going === firstOwn && going && <FirstOwnLine agent={agent} />}
-          <li className="note-column-step note-column-step--now">
-            <span aria-hidden="true" className="note-ask-dots">
-              <span />
-              <span />
-              <span />
-            </span>
-            {going?.kind === "own" && (going.action.kind !== "other" || going.by !== undefined) ? (
-              <OwnStepText action={going.action} by={going.by} going className="min-w-0 flex-1" />
-            ) : (
-              <span className="min-w-0 flex-1 truncate">
-                {going?.kind === "call" && going.tool === "read_passages" && total > 1
-                  ? t("noteAsk.doing.read_passages.of", {
-                      n: reads,
-                      total,
-                      summary: going.summary,
-                    })
-                  : going
-                    ? stepText(going, t, true)
-                    : background?.command
-                      ? backgroundWords(t, background)
-                      : t(thinking ? "noteAsk.pill.thinking" : "noteAsk.pill.working")}
-              </span>
-            )}
-            {time}
-          </li>
-        </>
+  const timeText = seconds >= 3 ? t("noteAsk.seconds", { count: seconds }) : null;
+  const liveRead = liveReadRun(shown, trail.doing);
+  const { doing } = trail;
+
+  const liveStepLabel = (): ReactNode => {
+    if (liveRead !== null) {
+      return (
+        <span className="note-column-live-text">
+          {liveRead.count > 1
+            ? t("noteColumn.readingDocs", { count: liveRead.count })
+            : liveRead.summary !== ""
+              ? t("noteAsk.doing.read_passages", { summary: liveRead.summary, agent })
+              : t("noteAsk.doing.read_passages.any")}
+        </span>
+      );
+    }
+    if (doing?.kind === "background") {
+      return <span className="note-column-live-text">{backgroundWords(t, doing)}</span>;
+    }
+    if (doing?.kind === "own" && doing.action.kind !== "other") {
+      return <OwnStepText action={doing.action} going className="note-column-live-text" />;
+    }
+    if (doing?.kind === "call") {
+      const started = AGENT_STARTED[doing.tool];
+      const text =
+        doing.summary === "" && started
+          ? t(started)
+          : t(AGENT_DOING[doing.tool], { summary: doing.summary, agent });
+      return <span className="note-column-live-text">{text}</span>;
+    }
+    if (doing?.kind === "writing") {
+      const started = AGENT_STARTED[doing.tool];
+      const text = started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent });
+      return <span className="note-column-live-text">{text}</span>;
+    }
+    if (doing?.kind === "quoting") {
+      return (
+        <span className="note-column-live-text">
+          {t("noteAsk.doing.cite.from", { document: doing.document })}
+        </span>
+      );
+    }
+    if (doing?.kind === "said") {
+      return <span className="note-column-live-text">{t("noteAsk.doing.reply")}</span>;
+    }
+    if (doing?.kind === "compacting") {
+      return <span className="note-column-live-text">{t("noteAsk.pill.compacting")}</span>;
+    }
+    if (doing?.kind === "thinking") {
+      return <span className="note-column-live-text">{t("noteAsk.pill.thinking")}</span>;
+    }
+    if (last?.kind === "own" && last.going && last.action.kind !== "other") {
+      return <OwnStepText action={last.action} going className="note-column-live-text" />;
+    }
+    return <span className="note-column-live-text">{t("noteAsk.pill.working")}</span>;
+  };
+
+  const lineInner = question ? (
+    <WaitingLine seconds={timeText} announce={announce} />
+  ) : (
+    <>
+      <span aria-hidden="true" className="note-ask-dots">
+        <span />
+        <span />
+        <span />
+      </span>
+      {liveStepLabel()}
+      {timeText && (
+        <span data-testid="note-column-live-time" className="note-ask-pill-time">
+          {timeText}
+        </span>
       )}
-    </ol>
+    </>
+  );
+
+  return (
+    <div data-testid="note-column-live" className="note-column-steps">
+      {words}
+      {canOpen ? (
+        <button
+          type="button"
+          data-testid={question ? "own-waiting" : "note-column-live-toggle"}
+          aria-expanded={open}
+          onClick={() => setOpen((was) => !was)}
+          className={`answer-steps-line note-column-fold note-column-live-line${
+            question ? " own-waiting" : ""
+          }`}
+        >
+          {lineInner}
+          <ChevronRightLineIcon
+            className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
+            aria-hidden="true"
+          />
+        </button>
+      ) : (
+        <div
+          data-testid={question ? "own-waiting" : "note-column-live-line"}
+          className={`answer-steps-line note-column-fold note-column-live-line${
+            question ? " own-waiting" : ""
+          }`}
+        >
+          {lineInner}
+        </div>
+      )}
+      {open && canOpen && <GroupedStepsList rows={grouped} firstOwn={firstOwn} agent={agent} />}
+    </div>
   );
 }

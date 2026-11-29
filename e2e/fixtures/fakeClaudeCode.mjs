@@ -466,6 +466,46 @@ async function run(message) {
     );
     return;
   }
+  if (inNote && mode === "many-reads") {
+    const plan = JSON.parse(readFileSync(`${modeFile}.docs`, "utf8"));
+    await gate(1);
+    const readNote = await use("read_mind", { mindId, named: true });
+    await gate(2);
+    let pageRead = await use("read_passages", { documentId: plan.longDocId });
+    if (pageRead?.next) pageRead = await use("read_passages", { from: pageRead.next });
+    if (pageRead?.next) await use("read_passages", { from: pageRead.next });
+    await gate(3);
+    for (const documentId of plan.docIds) {
+      await use("read_passages", { documentId });
+    }
+    await gate(4);
+    await use("read_passages", { documentId: plan.badDocId });
+    const names = [...(readNote?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
+      Number(each[1]),
+    );
+    const paragraph = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
+    await use("propose_changes", {
+      mindId,
+      version: readNote?.version,
+      changes: [
+        {
+          paragraph,
+          text: chinese
+            ? "十份海港记录均指向工作日 07:40 班次的货车装船瓶颈。"
+            : "All ten harbour reports point to the freight-van bottleneck on the 07:40 crossing.",
+        },
+      ],
+    });
+    await gate(5);
+    await ownCall(QUESTIONS.command, true);
+    await agent.close();
+    end(
+      chinese
+        ? "我已读完十份海港文档并更新了笔记；其中一份损坏的扫描件无法读取。"
+        : "I reviewed the ten harbour reports and updated your note; one damaged scan could not be read.",
+    );
+    return;
+  }
   if (inNote && mode === "long") {
     // Thinks after its reads, as Claude Code sends a tick about every second.
     let ticking = null;

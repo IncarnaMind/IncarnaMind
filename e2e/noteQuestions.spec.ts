@@ -797,6 +797,7 @@ test("in the conversation's column, a suggested answer reads in Chinese; a lasti
     await expect(card).toHaveAttribute("data-kind", "command");
     await pointAndClick(window, card.getByTestId("own-ask-once"));
     await expect(column.getByTestId("own-ask-card")).toHaveAttribute("data-kind", "web");
+    await pointAndClick(window, column.getByTestId("own-waiting"));
     await expect(column.getByTestId("note-column-live").getByTestId("own-step")).toContainText(
       "· allowed once",
     );
