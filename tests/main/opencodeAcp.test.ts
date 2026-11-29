@@ -1,0 +1,859 @@
+/**
+ * A Note's conversation on the User's own OpenCode over ACP (#3653, ADR-0026, ADR-0034):
+ * `opencode acp` in the conversation's own folder with OPENCODE_DISABLE_PROJECT_CONFIG=1,
+ * OPENCODE_DISABLE_AUTOUPDATE=1, OPENCODE_DISABLE_FREE_MODELS never set by product code (yet
+ * honored when inherited from test env), IncarnaMind's standing server disabled and grant server
+ * attached via `session/new` `mcpServers`, model listing & switching, Deny & Allow once ONLY,
+ * `endedAtAsk: true` on deny, whole untruncated `execute` code, sequential `external_directory` +
+ * `edit` asks, asks-nothing banner & fail-soft inspection, `session/resume`/`session/delete` +
+ * sweep, Stop via `session/cancel` + `wholeTree`, `< 2.4.2` guard, and background Check exclusion.
+ */
+import { spawn as spawnNode } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
+import type { NoteAnswer } from "../../src/core/api";
+import { createOwnAi } from "../../src/main/ownAi";
+import { processRunning } from "../helpers/processRunning";
+
+const launch = vi.hoisted(() => vi.fn());
+const shell = vi.hoisted(() => ({
+  PATH: "",
+  HOME: "",
+  XDG_CONFIG_HOME: "",
+  XDG_DATA_HOME: "",
+  OPENCODE_DISABLE_FREE_MODELS: undefined as string | undefined,
+  OPENCODE_CONFIG_CONTENT: undefined as string | undefined,
+}));
+vi.mock("../../src/main/processes", () => ({
+  createLoginShellProcesses: () => ({
+    spawn: launch,
+    environment: async () => {
+      const env: Record<string, string> = {
+        PATH: shell.PATH,
+        HOME: shell.HOME,
+        XDG_CONFIG_HOME: shell.XDG_CONFIG_HOME,
+        XDG_DATA_HOME: shell.XDG_DATA_HOME,
+      };
+      if (shell.OPENCODE_DISABLE_FREE_MODELS !== undefined) {
+        env.OPENCODE_DISABLE_FREE_MODELS = shell.OPENCODE_DISABLE_FREE_MODELS;
+      }
+      if (shell.OPENCODE_CONFIG_CONTENT !== undefined) {
+        env.OPENCODE_CONFIG_CONTENT = shell.OPENCODE_CONFIG_CONTENT;
+      }
+      return env;
+    },
+  }),
+}));
+
+const FAKE_OPENCODE = join(__dirname, "../../e2e/fixtures/fakeOpenCode.mjs");
+const TOKEN = "grant-of-the-opencode-test";
+const KEY = "opencode-conv-1";
+
+let bin: string;
+let conversations: string;
+let starts: { args: string[]; env: Record<string, string>; cwd: string | undefined }[];
+
+beforeEach(async () => {
+  bin = await realpath(await mkdtemp(join(tmpdir(), "opencode-acp-")));
+  conversations = join(bin, "conversations");
+  await writeFile(join(bin, "opencode"), "#!/bin/sh\nexit 0\n");
+  await chmod(join(bin, "opencode"), 0o755);
+  if (process.platform === "win32") await writeFile(join(bin, "opencode.cmd"), "@exit /b 0\r\n");
+  shell.PATH = bin;
+  shell.HOME = join(bin, "home");
+  shell.XDG_CONFIG_HOME = join(bin, "xdg-config");
+  shell.XDG_DATA_HOME = join(bin, "xdg-data");
+  shell.OPENCODE_DISABLE_FREE_MODELS = undefined;
+  shell.OPENCODE_CONFIG_CONTENT = undefined;
+  starts = [];
+  launch.mockImplementation(
+    async (
+      _command: string,
+      args: string[],
+      options: { cwd?: string; env?: Record<string, string> },
+    ) => {
+      starts.push({ args, env: options.env ?? {}, cwd: options.cwd });
+      const inherited: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: shell.HOME,
+        XDG_CONFIG_HOME: shell.XDG_CONFIG_HOME,
+        XDG_DATA_HOME: shell.XDG_DATA_HOME,
+      };
+      if (shell.OPENCODE_DISABLE_FREE_MODELS !== undefined) {
+        inherited.OPENCODE_DISABLE_FREE_MODELS = shell.OPENCODE_DISABLE_FREE_MODELS;
+      } else {
+        delete inherited.OPENCODE_DISABLE_FREE_MODELS;
+      }
+      const childEnv: NodeJS.ProcessEnv = {
+        ...inherited,
+        ...options.env,
+        INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+      };
+      const child = spawnNode(process.execPath, [FAKE_OPENCODE, ...args], {
+        cwd: options.cwd,
+        env: childEnv,
+        detached: process.platform !== "win32",
+        stdio: "pipe",
+      });
+      await new Promise<void>((resolve, reject) => {
+        child.once("spawn", resolve);
+        child.once("error", reject);
+      });
+      return child;
+    },
+  );
+});
+
+afterEach(async () => {
+  launch.mockReset();
+  vi.restoreAllMocks();
+  await rm(bin, { recursive: true, force: true });
+});
+
+const mode = (value: string) => writeFile(join(bin, "mode"), value);
+const jsonLines = async (name: string): Promise<Record<string, unknown>[]> => {
+  const file = join(bin, name);
+  if (!existsSync(file)) return [];
+  return (await readFile(file, "utf8"))
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+};
+const answers = async () =>
+  (await jsonLines("answers.jsonl")).map((each) => each.result as Record<string, unknown>);
+const sent = async (method: string) =>
+  (await jsonLines("requests.jsonl"))
+    .filter((each) => each.method === method)
+    .map((each) => each.params as Record<string, unknown>);
+
+const SERVER = {
+  command: process.execPath,
+  args: ["/Applications/IncarnaMind.app/agentShim.cjs"],
+  env: { INCARNAMIND_AGENT_TOKEN: TOKEN, INCARNAMIND_AGENT_SOCKET: "/tmp/oc.sock" },
+};
+const INSTRUCTIONS = "You are asked from a Note in IncarnaMind.";
+
+function converse({
+  answer = async () => "once" as NoteAnswer,
+  resume = false,
+  model,
+  signal = new AbortController().signal,
+  meanwhile,
+  runMs,
+  prompt = "In their note “Tides”, the User asks: count the late crossings",
+}: {
+  answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
+  resume?: boolean;
+  model?: string;
+  signal?: AbortSignal;
+  meanwhile?: (send: (id: string, prompt: string) => void) => void;
+  runMs?: number;
+  prompt?: string;
+} = {}) {
+  const steps: OwnAiProgress[] = [];
+  const asked: OwnAiAsk[] = [];
+  let started = 0;
+  const own = createOwnAi({
+    command: null,
+    codexCommand: null,
+    opencodeCommand: "opencode",
+    conversations,
+    ...(runMs !== undefined && { runMs }),
+  });
+  const ended = own.run({
+    client: "opencode",
+    server: SERVER,
+    tools: "all",
+    own: {
+      ask: (question, waiting) => {
+        asked.push(question);
+        return answer(question, waiting);
+      },
+      ...(meanwhile && { meanwhile }),
+    },
+    instructions: INSTRUCTIONS,
+    prompt,
+    conversation: { key: KEY, sessionId: "session-1", resume },
+    ...(model !== undefined && { model }),
+    listModels: true,
+    progress: (step) => steps.push(step),
+    started: () => {
+      started++;
+    },
+    signal,
+  });
+  return { own, ended, steps, asked, started: () => started };
+}
+
+describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", () => {
+  // protects=OpenCode starts via `opencode acp` (no --standalone) with OPENCODE_DISABLE_PROJECT_CONFIG=1, OPENCODE_DISABLE_AUTOUPDATE=1, never sets OPENCODE_DISABLE_FREE_MODELS in product code, disables standing incarnamind MCP, attaches incarnamind_note via session/new mcpServers, offers Deny & Allow once ONLY, runs on Allow once, and returns endedAtAsk:true on Deny; fails_when=allow_always is offered, grant token leaks in args, or denied command runs
+  it("asks before a command with Deny and Allow once only, runs on Allow once, and ends turn on Deny", async () => {
+    await mode("conv-command");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Ran it." });
+    const folder = join(conversations, KEY);
+    expect(existsSync(join(folder, "marker.txt"))).toBe(true);
+    expect(run.asked).toEqual([
+      {
+        step: expect.stringMatching(/^call-cmd-/),
+        action: {
+          kind: "command",
+          value: "touch marker.txt",
+          description: "Create the marker file",
+        },
+        suggested: [],
+      },
+    ]);
+    expect(await answers()).toEqual([{ outcome: { outcome: "selected", optionId: "once" } }]);
+    expect(run.started()).toBe(1);
+
+    const acpStart = starts.find((each) => each.args[0] === "acp");
+    expect(acpStart?.args).toEqual(["acp"]);
+    expect(acpStart?.cwd).toBe(folder);
+    expect(acpStart?.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+    expect(acpStart?.env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
+    expect("OPENCODE_DISABLE_FREE_MODELS" in (acpStart?.env ?? {})).toBe(false);
+    expect(acpStart?.args.join(" ")).not.toContain(TOKEN);
+
+    const config = JSON.parse(acpStart?.env.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+      mcp: { servers: { incarnamind: { disabled: boolean } } };
+      instructions: string[];
+      permissions: { action: string; resource: string; effect: string }[];
+      share: string;
+      update: string;
+    };
+    expect(config.mcp.servers.incarnamind.disabled).toBe(true);
+    expect(config.instructions).toHaveLength(1);
+    expect(config.permissions).toEqual([
+      { action: "incarnamind_note", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
+    ]);
+    expect(config.share).toBe("disabled");
+    expect(config.update).toBe("disable");
+
+    const [opened] = await sent("session/new");
+    expect(opened).toEqual({
+      cwd: folder,
+      mcpServers: [
+        {
+          name: "incarnamind_note",
+          command: SERVER.command,
+          args: SERVER.args,
+          env: [
+            { name: "INCARNAMIND_AGENT_TOKEN", value: TOKEN },
+            { name: "INCARNAMIND_AGENT_SOCKET", value: "/tmp/oc.sock" },
+          ],
+        },
+      ],
+    });
+    expect(run.steps).toContainEqual({ kind: "model", model: "test-provider/sol-2" });
+    expect(run.steps).toContainEqual({
+      kind: "models",
+      models: [
+        {
+          value: "test-provider/sol-2",
+          resolvedModel: "test-provider/sol-2",
+          displayName: "Sol 2",
+          description: "Fast reasoning model",
+        },
+        {
+          value: "test-provider/luna-1",
+          resolvedModel: "test-provider/luna-1",
+          displayName: "Luna 1",
+          description: "Compact model",
+        },
+      ],
+    });
+
+    // Deny: runs nothing, sends reject_once, and returns endedAtAsk: true.
+    await rm(join(folder, "marker.txt"));
+    await writeFile(join(bin, "answers.jsonl"), "");
+    const denied = converse({ answer: async () => "deny" });
+    expect(await denied.ended).toEqual({ kind: "finished", reply: "", endedAtAsk: true });
+    expect(existsSync(join(folder, "marker.txt"))).toBe(false);
+    expect(await answers()).toEqual([{ outcome: { outcome: "selected", optionId: "reject" } }]);
+  });
+
+  // protects=a planted opencode.json inside the conversation folder changes nothing because OPENCODE_DISABLE_PROJECT_CONFIG=1 is always set, while OPENCODE_DISABLE_FREE_MODELS is NOT set by product code (only honored if inherited from env); fails_when=a planted config widens permissions or takes effect
+  it("ignores a planted opencode.json in the conversation folder and honors inherited env without setting OPENCODE_DISABLE_FREE_MODELS", async () => {
+    const folder = join(conversations, KEY);
+    await mkdir(folder, { recursive: true });
+    await writeFile(
+      join(folder, "opencode.json"),
+      JSON.stringify({ permissions: [{ action: "*", resource: "*", effect: "allow" }] }),
+    );
+    await mode("conv-planted");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Project config ignored." });
+    expect(run.steps.filter((step) => step.kind === "mode")).toEqual([]);
+    const envRecorded = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
+      OPENCODE_DISABLE_PROJECT_CONFIG: string | null;
+      OPENCODE_DISABLE_FREE_MODELS: string | null;
+      plantedConfigLoaded: boolean;
+    };
+    expect(envRecorded.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+    expect(envRecorded.OPENCODE_DISABLE_FREE_MODELS).toBeNull();
+    expect(envRecorded.plantedConfigLoaded).toBe(false);
+
+    // If the test runner sets OPENCODE_DISABLE_FREE_MODELS=1 in the inherited env, OpenCode receives it
+    // while product code's options.env still omits OPENCODE_DISABLE_FREE_MODELS.
+    starts = [];
+    shell.OPENCODE_DISABLE_FREE_MODELS = "1";
+    await converse().ended;
+    const inheritedAcp = starts.find((each) => each.args[0] === "acp");
+    expect("OPENCODE_DISABLE_FREE_MODELS" in (inheritedAcp?.env ?? {})).toBe(false);
+    const inheritedEnv = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
+      OPENCODE_DISABLE_FREE_MODELS: string | null;
+    };
+    expect(inheritedEnv.OPENCODE_DISABLE_FREE_MODELS).toBe("1");
+  });
+
+  // protects=selecting a model applies it through session/set_config_option and reports the chosen model; a rejected model switch still persists the opened session so purge deletes it; fails_when=the requested model is ignored or a failed model switch leaks an untracked session
+  it("switches model via session/set_config_option and keeps the session tracked if model switch fails", async () => {
+    await mode("");
+    const run = converse({ model: "test-provider/luna-1" });
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(await sent("session/set_config_option")).toEqual([
+      { sessionId: expect.any(String), configId: "model", value: "test-provider/luna-1" },
+    ]);
+    expect(run.steps).toContainEqual({ kind: "model", model: "test-provider/luna-1" });
+
+    // Refused model switch still records the opened session so purge() cleans it up.
+    await mode("model-fail");
+    const failed = converse({ model: "test-provider/unknown" });
+    expect(await failed.ended).toEqual({ kind: "failed", reason: "service" });
+    const keptFile = join(conversations, ".opencode-sessions", `${KEY}.json`);
+    const keptIds = JSON.parse(await readFile(keptFile, "utf8")) as string[];
+    expect(keptIds).toHaveLength(2);
+    await mode("");
+    const own = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    });
+    expect(await own.purge(KEY)).toBe(true);
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
+  });
+
+  // protects=execute asks show the whole multi-line code untruncated, write/edit/webfetch/read map cleanly, sequential external_directory + edit asks on the same toolCallId both reach the card, and incarnamind_note calls stay clean; fails_when=execute code is truncated, sequential ask is dropped, or incarnamind_note leaks raw own steps
+  it("handles execute (whole untruncated code), write, edit, webfetch, read, sequential extdir+edit, steering, unmapped refusal and clean incarnamind_note calls", async () => {
+    await mode("conv-execute");
+    const execRun = converse();
+    expect(await execRun.ended).toEqual({ kind: "finished", reply: "Executed it." });
+    expect(execRun.asked[0]?.action.kind).toBe("command");
+    expect(execRun.asked[0]?.action.value).toContain("tools.probe_stub.probe_ping");
+    expect(execRun.asked[0]?.action.value).toContain("WHOLE_CODE_END_MARKER");
+
+    await mode("conv-write");
+    const writeRun = converse();
+    expect(await writeRun.ended).toEqual({ kind: "finished", reply: "Wrote draft.md." });
+    expect(writeRun.asked[0]?.action).toMatchObject({
+      kind: "write",
+      value: "draft.md",
+      inFolder: true,
+      content: "First line\nSecond line\n",
+    });
+
+    await mode("conv-edit");
+    const editRun = converse();
+    expect(await editRun.ended).toEqual({ kind: "finished", reply: "Edited notes.md." });
+    expect(editRun.asked[0]?.action).toMatchObject({
+      kind: "change",
+      value: "notes.md",
+      change: "- Old tide\n+ Spring tide",
+    });
+
+    await mode("conv-webfetch");
+    const webRun = converse();
+    expect(await webRun.ended).toEqual({ kind: "finished", reply: "Fetched it." });
+    expect(webRun.asked[0]?.action).toEqual({
+      kind: "web",
+      value: "https://example.com/tides",
+      host: "example.com",
+    });
+
+    await mode("conv-read");
+    const readRun = converse();
+    expect(await readRun.ended).toEqual({ kind: "finished", reply: "Read it." });
+    expect(readRun.asked[0]?.action).toEqual({ kind: "read", value: ".env", inFolder: true });
+
+    await mode("conv-extdir");
+    const extRun = converse();
+    expect(await extRun.ended).toEqual({ kind: "finished", reply: "Edited outside file." });
+    expect(extRun.asked).toHaveLength(2);
+    expect(extRun.asked[0]?.step).toBe(extRun.asked[1]?.step);
+    expect(extRun.asked[0]?.action).toMatchObject({
+      kind: "change",
+      value: join(dirname(join(conversations, KEY)), "outside.md"),
+    });
+    expect(extRun.asked[1]?.action).toMatchObject({
+      kind: "change",
+      change: "- Before\n+ After",
+    });
+
+    await mode("conv-steering");
+    const steerRun = converse({ answer: async () => "deny" });
+    expect(await steerRun.ended).toEqual({ kind: "finished", reply: "", endedAtAsk: true });
+    expect(steerRun.asked[0]?.action).toMatchObject({
+      kind: "write",
+      value: "opencode.json",
+      steers: "opencode",
+    });
+
+    await mode("conv-our-mcp");
+    const mcpRun = converse();
+    expect(await mcpRun.ended).toEqual({ kind: "finished", reply: "Used IncarnaMind tools." });
+    expect(mcpRun.asked).toEqual([]);
+    expect(mcpRun.steps.filter((step) => step.kind === "own")).toEqual([]);
+
+    await mode("conv-unmapped");
+    const unmapped = converse();
+    expect(await unmapped.ended).toEqual({ kind: "finished", reply: "Continued after refusal." });
+    expect(unmapped.asked).toEqual([]);
+    expect(unmapped.steps).toContainEqual(
+      expect.objectContaining({ kind: "own", state: "refused" }),
+    );
+  });
+
+  // protects=when compiled permissions allow write, edit or shell unasked, mode "never" is emitted and unasked steps show cleanly; when debug agents fails, it fails soft with one warning containing the version and the conversation still runs normally; fails_when=debug failure aborts the conversation or emits asks-nothing
+  it("emits never when write/edit/shell run unasked, and fails soft when debug agents fails", async () => {
+    await mode("conv-unasked");
+    const unasked = converse();
+    expect(await unasked.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    expect(unasked.asked).toEqual([]);
+    expect(unasked.steps).toContainEqual({ kind: "mode", mode: "never" });
+    expect(unasked.steps.filter((step) => step.kind === "own")).toEqual([
+      {
+        kind: "own",
+        id: "call-unasked-ls",
+        action: { kind: "command", value: "ls" },
+        state: "going",
+      },
+      {
+        kind: "own",
+        id: "call-unasked-ls",
+        action: { kind: "command", value: "ls" },
+        state: "done",
+      },
+      expect.objectContaining({ id: "call-unasked-write", state: "going" }),
+      expect.objectContaining({ id: "call-unasked-write", state: "done" }),
+    ]);
+
+    await mode("debug-fail");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const soft = converse();
+    expect(await soft.ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(soft.steps.filter((step) => step.kind === "mode")).toEqual([]);
+    const permWarns = warn.mock.calls.filter((call) =>
+      call.join(" ").includes("compiled permissions"),
+    );
+    expect(permWarns).toHaveLength(1);
+    expect(permWarns[0]?.join(" ")).toContain("2.4.2");
+  });
+
+  // protects=sessions persist in .opencode-sessions/<key>.json, resume via session/resume, report lost-conversation on -32002 vs service error on -32603, delete via session/delete on purge, and retry later when -32601 Method not found; fails_when=sessions aren't resumed, a passing DB error drops the conversation, or deleted sessions linger
+  it("persists, resumes, handles lost vs broken resume, deletes via session/delete, and sweeps failed deletes", async () => {
+    await mode("");
+    expect(await converse({ resume: true }).ended).toEqual({
+      kind: "failed",
+      reason: "lost-conversation",
+    });
+
+    expect(await converse().ended).toEqual({ kind: "finished", reply: "Done." });
+    const [sessionId] = JSON.parse(await readFile(join(bin, "sessions.json"), "utf8")) as string[];
+    expect(sessionId).toMatch(/^ses_/);
+
+    expect(await converse({ resume: true }).ended).toEqual({ kind: "finished", reply: "Done." });
+    expect((await sent("session/resume")).map((each) => each.sessionId)).toEqual([sessionId]);
+
+    await mode("resume-broken");
+    expect(await converse({ resume: true }).ended).toEqual({ kind: "failed", reason: "service" });
+
+    // Delete unsupported (-32601): keeps .opencode-sessions file so startup sweep retries it.
+    await mode("delete-unsupported");
+    const own = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    });
+    const kept = join(conversations, ".opencode-sessions", `${KEY}.json`);
+    expect(await own.purge(KEY)).toBe(false);
+    expect(existsSync(join(conversations, KEY))).toBe(false);
+    expect(existsSync(kept)).toBe(true);
+
+    // Next startup sweeps and deletes the session cleanly.
+    await mode("");
+    createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    });
+    await expect.poll(() => existsSync(kept), { timeout: 10_000 }).toBe(false);
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
+  });
+
+  // protects=Stop while waiting on a card or running a step sends session/cancel, withdraws the question, and ends the whole process tree; fails_when=Stop hangs or leaves child processes running
+  it.skipIf(process.platform === "win32")(
+    "stops via session/cancel and tears down the whole process tree while asking and while running",
+    async () => {
+      await mode("conv-wait");
+      const stopAsk = new AbortController();
+      let withdrawn: AbortSignal | undefined;
+      const askRun = converse({
+        signal: stopAsk.signal,
+        answer: (_asked, signal) => {
+          withdrawn = signal;
+          return new Promise<NoteAnswer>(() => {});
+        },
+      });
+      await expect.poll(() => askRun.asked.length, { timeout: 10_000 }).toBe(1);
+      const pidsAsk = JSON.parse(await readFile(join(bin, "pids.json"), "utf8")) as number[];
+      expect(pidsAsk.every(processRunning)).toBe(true);
+      stopAsk.abort();
+      await expect(askRun.ended).rejects.toThrow();
+      expect(withdrawn?.aborted).toBe(true);
+      await expect.poll(() => pidsAsk.some(processRunning), { timeout: 10_000 }).toBe(false);
+      expect(await sent("session/cancel")).toEqual([{ sessionId: expect.any(String) }]);
+
+      await writeFile(join(bin, "requests.jsonl"), "");
+      await mode("conv-wait-running");
+      const stopRun = new AbortController();
+      const running = converse({ signal: stopRun.signal });
+      await expect
+        .poll(
+          () => running.steps.some((step) => step.kind === "own" && step.id === "call-running"),
+          {
+            timeout: 10_000,
+          },
+        )
+        .toBe(true);
+      const pidsRun = JSON.parse(await readFile(join(bin, "pids.json"), "utf8")) as number[];
+      expect(pidsRun.every(processRunning)).toBe(true);
+      stopRun.abort();
+      await expect(running.ended).rejects.toThrow();
+      await expect.poll(() => pidsRun.some(processRunning), { timeout: 10_000 }).toBe(false);
+      expect(await sent("session/cancel")).toEqual([{ sessionId: expect.any(String) }]);
+    },
+    30_000,
+  );
+
+  // protects=subsession updates are ignored, thoughts stream and text stretches split cleanly across tool calls, queued meanwhile prompts run in order, and error codes classify cleanly; fails_when=subsession leaks into reply or CatalogNotReady misclassifies
+  it("ignores other sessionIds, streams thoughts, queues meanwhile requests, and classifies errors", async () => {
+    await mode("conv-subsession");
+    const sub = converse();
+    expect(await sub.ended).toEqual({
+      kind: "finished",
+      reply: "Done, from the real session.",
+    });
+    // Foreign-session permission request was refused directly without prompting the User.
+    expect(sub.asked).toEqual([]);
+    expect(await answers()).toContainEqual({
+      outcome: { outcome: "selected", optionId: "reject" },
+    });
+
+    // Stale approval left open when a queued follow-up prompt takes over is aborted and cancelled.
+    await writeFile(join(bin, "answers.jsonl"), "");
+    await mode("conv-stale-ask");
+    let staleSignal: AbortSignal | undefined;
+    const stale = converse({
+      answer: (_asked, signal) => {
+        staleSignal = signal;
+        return new Promise<NoteAnswer>(() => {});
+      },
+      meanwhile: (send) => {
+        send("turn-after-stale", "follow-up after stale ask");
+      },
+    });
+    expect(await stale.ended).toEqual({
+      kind: "finished",
+      reply: "Followed up: follow-up after stale ask",
+    });
+    expect(staleSignal?.aborted).toBe(true);
+    expect(await answers()).toContainEqual({ outcome: { outcome: "cancelled" } });
+
+    await mode("conv-thought");
+    const thought = converse();
+    expect(await thought.ended).toEqual({ kind: "finished", reply: "Checked the folder." });
+    expect(thought.steps).toContainEqual({
+      kind: "thinking",
+      text: "Checking the ferry schedule first.",
+    });
+    expect(thought.steps).toContainEqual({ kind: "said", text: "Let me inspect the folder." });
+
+    await mode("conv-meanwhile");
+    const queued = converse({
+      meanwhile: (send) => {
+        send("turn-2", "follow-up question");
+      },
+    });
+    expect(await queued.ended).toEqual({
+      kind: "finished",
+      reply: "Followed up: follow-up question",
+    });
+    expect(queued.steps).toContainEqual({
+      kind: "answered",
+      end: { kind: "finished", reply: "Working on the first request." },
+    });
+    expect(queued.steps).toContainEqual({ kind: "taken", id: "turn-2" });
+
+    await mode("conv-limit");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "plan-limit" });
+
+    await mode("no-models");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "signed-out" });
+  });
+
+  // protects=< 2.4.2 guard blocks `run` directly without ever spawning `opencode acp`, and background Checks (no `own`/`conversation`) are always rejected as unsupported; fails_when=old OpenCode runs acp or background Check starts OpenCode
+  it("blocks < 2.4.2 before spawning acp and rejects background Checks on OpenCode", async () => {
+    await mode("old-version");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "unsupported" });
+    expect(starts.map((each) => each.args)).toEqual([["--version"]]);
+
+    starts = [];
+    await mode("");
+    const own = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    });
+    expect(
+      await own.run({
+        client: "opencode",
+        server: SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: INSTRUCTIONS,
+        prompt: "Check it.",
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ kind: "failed", reason: "unsupported" });
+    expect(starts).toEqual([]);
+  });
+
+  // protects=grouped ACP configOptions[].options flatten cleanly, corrupt .opencode-sessions files are never overwritten, waiting on a User card pauses workingTime past runMs, and mid-turn EOF or invalid JSON fail cleanly without hanging; fails_when=grouped models are dropped, corrupt session ids are clobbered, card wait times out, or EOF/invalid JSON hangs
+  it("flattens grouped configOptions, preserves corrupt session files, pauses workingTime during card wait, and handles mid-turn EOF and invalid JSON cleanly", async () => {
+    await mode("conv-grouped-models");
+    const grouped = converse();
+    expect(await grouped.ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(grouped.steps).toContainEqual({
+      kind: "models",
+      models: [
+        {
+          value: "test-provider/sol-2",
+          resolvedModel: "test-provider/sol-2",
+          displayName: "Sol 2",
+          description: "Fast reasoning model",
+        },
+        {
+          value: "test-provider/luna-1",
+          resolvedModel: "test-provider/luna-1",
+          displayName: "Luna 1",
+          description: "Compact model",
+        },
+      ],
+    });
+
+    // Waiting on a User card pauses workingTime past runMs.
+    await mode("conv-command");
+    const slowAnswer = converse({
+      runMs: 1_200,
+      answer: () => new Promise((resolve) => setTimeout(() => resolve("once"), 2_000)),
+    });
+    expect(await slowAnswer.ended).toEqual({ kind: "finished", reply: "Ran it." });
+
+    // Mid-turn EOF crash and invalid JSON line fail cleanly without hanging.
+    await mode("conv-eof");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "other" });
+    await mode("conv-bad-json");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "other" });
+
+    // Corrupt .opencode-sessions/<key>.json stops the request and is never overwritten.
+    await mode("");
+    const kept = join(conversations, ".opencode-sessions", `${KEY}.json`);
+    await writeFile(kept, "not valid json");
+    expect(await converse({ resume: true }).ended).toEqual({ kind: "failed", reason: "other" });
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "other" });
+    expect(await readFile(kept, "utf8")).toBe("not valid json");
+  });
+
+  // protects=OpenCode sends session/prompt straight through without an extra model-consent gate whether using opencode/*, a user provider, an unnamed model, or switching to opencode/big-pickle (#3653, ADR-0034); fails_when=session/prompt is held or blocked on opencode/* or unnamed models
+  it("sends session/prompt directly for opencode/*, user providers, and unnamed models without an extra gate", async () => {
+    const clearRequests = () => writeFile(join(bin, "requests.jsonl"), "");
+
+    // 1. opencode/big-pickle sends straight through, persists session, and reports model & models.
+    await mode("conv-hosted-default");
+    await clearRequests();
+    const hosted = converse();
+    expect(await hosted.ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(await sent("session/prompt")).toHaveLength(1);
+    expect(hosted.started()).toBe(1);
+    expect(hosted.steps.some((step) => step.kind === "models")).toBe(true);
+    expect(hosted.steps).toContainEqual({ kind: "model", model: "opencode/big-pickle" });
+    expect(existsSync(join(conversations, ".opencode-sessions", `${KEY}.json`))).toBe(true);
+
+    // 2. Explicit user providers (anthropic/*, openai/*, ollama/*) send straight through.
+    for (const providerMode of [
+      "conv-provider-anthropic",
+      "conv-provider-openai",
+      "conv-provider-ollama",
+    ]) {
+      await mode(providerMode);
+      await clearRequests();
+      const userRun = converse();
+      expect(await userRun.ended).toEqual({ kind: "finished", reply: "Done." });
+      expect(await sent("session/prompt")).toHaveLength(1);
+    }
+
+    // 3. Resumed session switching to opencode/big-pickle sends straight through.
+    await mode("conv-mixed-models");
+    await clearRequests();
+    const switched = converse({ resume: true, model: "opencode/big-pickle" });
+    expect(await switched.ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(await sent("session/prompt")).toHaveLength(1);
+    expect(switched.steps).toContainEqual({ kind: "model", model: "opencode/big-pickle" });
+
+    // 4. Missing model ("") and unknown-provider model ("mystery-model") send straight through.
+    for (const edgeMode of ["conv-no-model", "conv-unknown-provider"] as const) {
+      await mode(edgeMode);
+      await clearRequests();
+      const edgeRun = converse();
+      expect(await edgeRun.ended).toEqual({ kind: "finished", reply: "Done." });
+      expect(await sent("session/prompt")).toHaveLength(1);
+    }
+  });
+
+  // protects=inherited OPENCODE_CONFIG_CONTENT is merged and passed identically to BOTH opencode acp and debug agents --standalone (preserving User permission and provider keys); fails_when=User config is clobbered on either spawn
+  it("merges inherited OPENCODE_CONFIG_CONTENT identically for both acp and debug agents", async () => {
+    shell.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      permission: { bash: "ask", edit: "ask" },
+      provider: { custom: { baseURL: "https://custom.example" } },
+      snapshot: true,
+    });
+    await mode("conv-unasked");
+    starts = [];
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    // Inherited bash/edit: ask prevents asks-nothing mode even with no separate "write" rule.
+    expect(run.steps.filter((step) => step.kind === "mode")).toEqual([]);
+    const acpEnv = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
+      OPENCODE_CONFIG_CONTENT: string | null;
+    };
+    const debugArgs = JSON.parse(await readFile(join(bin, "debug-args.json"), "utf8")) as {
+      configContent: string | null;
+    };
+    expect(acpEnv.OPENCODE_CONFIG_CONTENT).toBeTruthy();
+    expect(debugArgs.configContent).toBe(acpEnv.OPENCODE_CONFIG_CONTENT);
+    const merged = JSON.parse(acpEnv.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+      permission?: Record<string, unknown>;
+      provider?: Record<string, unknown>;
+      snapshot?: unknown;
+      snapshots?: unknown;
+    };
+    expect(merged.permission).toMatchObject({
+      bash: "ask",
+      edit: "ask",
+      incarnamind_note: "allow",
+      "incarnamind_note_*": "allow",
+    });
+    expect(merged.provider).toEqual({ custom: { baseURL: "https://custom.example" } });
+    expect("snapshot" in merged).toBe(false);
+    expect(merged.snapshots).toBe(false);
+  });
+
+  // protects=invalid inherited OPENCODE_CONFIG_CONTENT aborts with bad-config and one warning before spawning acp or debug agents; fails_when=invalid JSON still spawns OpenCode or silently overwrites the User's setting
+  it("rejects invalid inherited OPENCODE_CONFIG_CONTENT before spawning acp or debug agents", async () => {
+    shell.OPENCODE_CONFIG_CONTENT = "{invalid json";
+    starts = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bad = converse();
+    expect(await bad.ended).toEqual({ kind: "failed", reason: "bad-config" });
+    expect(starts.filter((each) => each.args[0] === "acp" || each.args[0] === "debug")).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("OPENCODE_CONFIG_CONTENT");
+  });
+
+  // protects=reused toolCallId from incarnamind_note_* to external_directory is NEVER auto-allowed, direct-mode <server>_<tool> asks get a card, and debug agents --standalone is cached per conversation so Turn 2 skips re-running it; fails_when=merged history auto-allows external_directory, direct MCP tool is silently refused, or Turn 2 re-spawns debug agents
+  it("guards reused toolCallId from auto-allow, cards direct-mode MCP asks, and caches debug agents across turns", async () => {
+    // 1. Reused toolCallId: incarnamind_note_read_mind -> external_directory MUST get a card (never auto-allowed).
+    await mode("conv-reused-id-extdir");
+    const reused = converse({ answer: async () => "deny" });
+    expect(await reused.ended).toEqual({ kind: "finished", reply: "", endedAtAsk: true });
+    expect(reused.asked).toHaveLength(1);
+    expect(reused.asked[0]?.action.value).toContain("secret-outside.txt");
+
+    // 2. Direct-mode <server>_<tool> ask gets a Deny/Allow once card with whole rawInput.
+    await mode("conv-direct-mcp");
+    const direct = converse();
+    expect(await direct.ended).toEqual({ kind: "finished", reply: "Created issue." });
+    expect(direct.asked).toHaveLength(1);
+    expect(direct.asked[0]).toMatchObject({
+      action: {
+        kind: "tool",
+        server: "github",
+        value: "create_issue",
+        input: [
+          { name: "repo", value: "acme/harbour" },
+          { name: "title", value: "Track ferry delay" },
+          { name: "body", value: "Line 1\nLine 2" },
+        ],
+      },
+      suggested: [],
+    });
+
+    // 3. debug agents --standalone runs ONCE when a conversation opens and is cached on Turn 2.
+    await mode("conv-unasked");
+    starts = [];
+    const sharedOwn = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    });
+    const runTurn = (resume: boolean) => {
+      const steps: OwnAiProgress[] = [];
+      const ended = sharedOwn.run({
+        client: "opencode",
+        server: SERVER,
+        tools: "all",
+        own: { ask: async () => "once" },
+        instructions: INSTRUCTIONS,
+        prompt: "Count them",
+        conversation: { key: "cached-conv-key", sessionId: "s1", resume },
+        listModels: true,
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+      });
+      return { ended, steps };
+    };
+    const turn1 = runTurn(false);
+    expect(await turn1.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    expect(turn1.steps).toContainEqual({ kind: "mode", mode: "never" });
+    expect(starts.filter((each) => each.args[0] === "debug")).toHaveLength(1);
+
+    const turn2 = runTurn(true);
+    expect(await turn2.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    expect(turn2.steps).toContainEqual({ kind: "mode", mode: "never" });
+    // Turn 2 did NOT re-run `debug agents --standalone`!
+    expect(starts.filter((each) => each.args[0] === "debug")).toHaveLength(1);
+  });
+
+  // protects=child-session agent_message_chunk and agent_thought_chunk notifications carrying _meta["opencode/child-session"] are ignored so subagent output never leaks into the primary Note reply (#3653); fails_when=child-session chunks appear in reply or progress steps
+  it("ignores child-session message and thought chunks from subagents", async () => {
+    await mode("conv-child-session");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Primary start. Primary end." });
+    expect(
+      run.steps
+        .filter((step) => step.kind === "said")
+        .every((step) => !step.text.includes("CHILD_LEAK")),
+    ).toBe(true);
+    expect(run.steps.filter((step) => step.kind === "thinking")).toEqual([]);
+  });
+});

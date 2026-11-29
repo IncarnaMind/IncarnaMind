@@ -241,6 +241,11 @@ function ServiceItem({ group }: { group: ServiceGroup }) {
             {line}
           </DetailsLine>
           <ProviderDataUseNotice service={service} />
+          {service.agentClient === "opencode" && (
+            <p data-testid="data-service-opencode-servers" className="text-ink-meta">
+              {t("agents.connect.opencodeServers")}
+            </p>
+          )}
         </>
       }
       control={
@@ -275,7 +280,7 @@ const waitingStatus = (use: ServiceUse, t: ReturnType<typeof useT>, client?: str
 
 function Uses({
   uses,
-  service: { name: service, agentClient },
+  service: { name, agentClient },
   partly,
   onAllow,
   onStop,
@@ -319,7 +324,7 @@ function Uses({
                 {t("privacy.flows.maker", {
                   model: decision.model.name,
                   maker: decision.maker,
-                  service,
+                  service: name,
                 })}
               </p>
             )}
@@ -332,10 +337,10 @@ function Uses({
                   <span data-testid="data-flow-by-default" className="text-ink-meta">
                     {decidedAt
                       ? t("privacy.flows.byDefault.since", {
-                          service,
+                          service: name,
                           date: formatDate(decidedAt, language),
                         })
-                      : t("privacy.flows.byDefault.unused", { service })}
+                      : t("privacy.flows.byDefault.unused", { service: name })}
                   </span>
                 )}
                 <button

@@ -81,7 +81,7 @@ function Item({
   );
 }
 
-export function ExportMenu({ mindId }: { mindId: string }) {
+export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: string }) {
   const t = useT();
   const language = useLanguage();
   const menu = usePopoverMenu({ focus: "first", align: "end" });
@@ -128,7 +128,13 @@ export function ExportMenu({ mindId }: { mindId: string }) {
   const button = menu.buttonProps.ref;
   useEffect(() => {
     const shown = button.current;
-    if (asked?.mindId !== mindId || !takeExportMenuRequest(mindId) || !shown) return;
+    if (
+      asked?.mindId !== mindId ||
+      (asked.groupId !== undefined && asked.groupId !== groupId) ||
+      !takeExportMenuRequest(mindId, groupId) ||
+      !shown
+    )
+      return;
     // A strip too tight for Export keeps it in the Note's ⋯ (#3765): its menu opens under the ⋯.
     const more = shown.checkVisibility()
       ? null
@@ -136,7 +142,7 @@ export function ExportMenu({ mindId }: { mindId: string }) {
     const box = more?.getBoundingClientRect();
     if (box) openMenuFromRightClick(shown, 0, { x: box.left, y: box.bottom, above: box.top });
     else shown.click();
-  }, [asked, mindId, button]);
+  }, [asked, mindId, groupId, button]);
 
   const run = (id: CommandId) => {
     menu.close();

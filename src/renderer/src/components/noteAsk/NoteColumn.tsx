@@ -7,7 +7,7 @@ import { mindName } from "../../../../shared/naming";
 import { useLanguage, useT } from "../../i18n";
 import {
   askAgainInNote,
-  discardInNote,
+  discardUnsentInNote,
   editRequest,
   isGoing,
   type NoteAsk,
@@ -939,7 +939,7 @@ function NotSent({
         aria-label={t("noteColumn.discard")}
         title={t("noteColumn.discard")}
         onClick={() => {
-          if (conversationId) void discardInNote(conversationId, turn.id).catch(report);
+          if (conversationId) void discardUnsentInNote(conversationId, turn).catch(report);
         }}
         className="note-column-icon"
       >

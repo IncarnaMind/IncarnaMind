@@ -296,9 +296,14 @@ export function useAskedAgent(
   const now = useAgentAsked((state) => (key === null ? undefined : state.byKey[key]));
   if (!now || now.state === "landed") return null;
   const agent = runnerName(now);
+  const problem = now.problem?.problem ?? "failed";
+  const problemKey =
+    problem === "signed-out" && now.agent.client !== "claude-code"
+      ? "agents.ownCheck.problem.signed-out.other"
+      : (`agents.ownCheck.problem.${problem}` as const);
   const words =
     now.state === "failed"
-      ? t(`agents.ownCheck.problem.${now.problem?.problem ?? "failed"}`, {
+      ? t(problemKey, {
           agent,
           found: now.problem?.versions?.found ?? "",
           lowest: now.problem?.versions?.lowest ?? "",

@@ -15,7 +15,15 @@ import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { TOOL_OUTPUT_TOKENS } from "./codex";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import { type Asking, itemActionOf, questionOf, refusalOf } from "./codexAsks";
-import { agentSteering, codexHomeOf, type Places } from "./ownPlaces";
+import {
+  agentSteering,
+  codexHomeOf,
+  opencodeConfigFileOf,
+  opencodeConfigOf,
+  opencodeDataOf,
+  opencodeDbOf,
+  type Places,
+} from "./ownPlaces";
 import { sayingNow } from "./streamedInput";
 
 /**
@@ -126,6 +134,8 @@ export interface CodexConversation {
   model?: string;
   listModels?: boolean;
   progress?(step: OwnAiProgress): void;
+  /** Resets the per-request working-time budget at most once per user-sent message id (#3815). */
+  resetTime?(id: string): void;
   started?(): void;
   signal: AbortSignal;
   maxBytes: number;
@@ -147,6 +157,10 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
     home: environment.HOME || "",
     codexHome: codexHomeOf(environment),
+    opencodeConfig: opencodeConfigOf(environment),
+    opencodeData: opencodeDataOf(environment),
+    opencodeConfigFile: opencodeConfigFileOf(environment),
+    opencodeDb: opencodeDbOf(environment),
   };
   const asking: Asking = {
     places,
@@ -163,6 +177,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   const tree = wholeTree(child, closed, run.processes);
 
   let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
+  let resetBytes = () => {};
   let threadId: string | null = null;
   let turnId: string | null = null;
   let turning = false;
@@ -170,6 +185,14 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   // Requests sent meanwhile (#3765): steered into the turn going, or waiting for the next.
   const queued: { id: string; prompt: string }[] = [];
   const steered = new Map<string, string>();
+  // Each user-sent message gets at most one byte-cap reset (#3815).
+  const knownSent = new Set<string>();
+  const bytesReset = new Set<string>();
+  const claimBytesReset = (id: string): boolean => {
+    if (!knownSent.has(id) || bytesReset.has(id)) return false;
+    bytesReset.add(id);
+    return true;
+  };
   // Codex's own steps going, by their item's id, and its file changes, which its question names.
   const ownSteps = new Map<string, NoteAction>();
   const fileItems = new Map<string, Record<string, unknown>>();
@@ -271,6 +294,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   };
   // One line for every request sent meanwhile: a later one never goes ahead of one still waiting.
   const send = (id: string, prompt: string) => {
+    knownSent.add(id);
     queued.push({ id, prompt });
     flush();
   };
@@ -409,6 +433,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       const client = text(item.clientId);
       if (client === "") return;
       steered.delete(client);
+      if (knownSent.has(client)) run.resetTime?.(client);
       progress?.({ kind: "taken", id: client });
       return;
     }
@@ -501,7 +526,9 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     steered.clear();
     const next = queued.shift();
     if (!next) return end;
+    run.resetTime?.(next.id);
     progress?.({ kind: "answered", end });
+    if (claimBytesReset(next.id)) resetBytes();
     startTurn(next.prompt, next.id);
     return undefined;
   };
@@ -514,6 +541,13 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       maxBytes: run.maxBytes,
       rawMaxBytes: run.maxBytes * RAW_TIMES,
       counted: (message) => !NOT_COUNTED.has(text(message.method)),
+      startsRequest: (message) => {
+        if (text(message.method) !== "item/started") return false;
+        const params = object(message.params);
+        if (threadId === null || params.threadId !== threadId) return false;
+        const item = object(params.item);
+        return item.type === "userMessage" && claimBytesReset(text(item.clientId));
+      },
       stallMs: run.stallMs,
       // A question waits on the User for as long as they take; a command of its own, as a long
       // build, runs as long as Codex's own limit for it lets it.
@@ -525,7 +559,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           [...going.values()].some((at) => at > since)
         );
       },
-      begin(stdin: Writable) {
+      begin(stdin: Writable, reset: () => void) {
+        resetBytes = reset;
         rpc = appServerWriter<OwnAiEnd>(stdin);
         const writer = rpc;
         writer.request("initialize", initializeParams("incarnamind"), (message) => {

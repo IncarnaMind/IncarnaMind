@@ -3915,6 +3915,10 @@ export const en = {
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Codex keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
   "consent.data.own-ai-context.codex":
     "In a note’s conversation, what Codex adds by its own settings: your AGENTS.md in its own folder, your skills, and what your own servers, apps, commands, files and web pages give it, as its settings allow. Its memories are off here",
+  "consent.data.note-requests.opencode":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. OpenCode keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
+  "consent.data.own-ai-context.opencode":
+    "In a note’s conversation, what OpenCode adds by its own settings: your global OpenCode configuration, instructions and skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. Project config in the conversation’s folder is off here",
   "consent.data.own-ai-context":
     "In a note’s conversation, what Claude Code adds by its own settings: your CLAUDE.md files, its memory, your skills, and what your own servers, connectors, commands, files and web pages give it, as its settings allow",
   "consent.data.source-quotes":
@@ -8646,6 +8650,8 @@ export const en = {
   "consent.flow.hosted-agents": "Your AI, run in the background",
   "consent.flow.hosted-agents.purpose":
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
+  "consent.flow.hosted-agents.purpose.opencode":
+    "start OpenCode on this computer when you ask in a note",
   "consent.flow.agent-install": "Install Claude Code",
   "consent.flow.agent-install.purpose":
     "download and install Claude Code from Anthropic into your user folder",
@@ -9259,6 +9265,8 @@ export const en = {
     "Only while no AI model is set up here: nothing opens, no chat is added, and it may use only IncarnaMind, which stops it at anything else.",
   "agents.connect.codexInstructions":
     "In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",
+  "agents.connect.opencodeServers":
+    "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
   "agents.connect.details": "Details",
   "agents.connect.fileChange": "IncarnaMind adds these lines to {path}:",
   "agents.connect.backup":
@@ -9363,8 +9371,9 @@ export const en = {
   "agents.asked.short.failed": "{agent} stopped",
   "agents.asked.short.unavailable": "Couldn’t check",
   "agents.ownCheck.openSettings": "Open Settings",
-  "agents.ownCheck.problem.signed-out":
-    "{agent} isn’t signed in: sign in to it in a terminal, then Check again.",
+  "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
+  "agents.ownCheck.problem.signed-out.other":
+    "{agent} isn’t signed in on this computer. Sign in to {agent}, then Check again.",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} is too old: update to {lowest} or later, then Check again.",
   "agents.ownCheck.problem.no-answer":
@@ -9502,6 +9511,7 @@ export const en = {
   // Before a request here has named its model: the box names none.
   "noteAsk.modelNone": "Model",
   "noteAsk.modelBusy": "The model can be changed once this request ends",
+  "noteAsk.model.opencodeHosted": "Runs on OpenCode’s servers (opencode.ai)",
   // Whether the User's own AI asks before it acts, by the input after the model: each of its
   // modes by Claude Code's own name for it, and a sentence for the two the input offers.
   "noteAsk.mode.title": "Before {agent} acts",
@@ -9535,6 +9545,11 @@ export const en = {
   "noteColumn.waiting": "Waiting",
   "noteColumn.notSent": "Not sent",
   "noteColumn.discard": "Discard",
+  "noteColumn.discarded": "Discarded the message.",
+  "noteColumn.discarded.alreadyBack": "That message is already back.",
+  "noteColumn.discarded.gone":
+    "That conversation was deleted, so the message can’t be brought back.",
+  "undo.name.discardMessage": "Discard message",
   "noteColumn.sendNow": "Send now",
   "noteColumn.edit.message": "Edit message",
   "noteColumn.edit.cancel": "Cancel",
@@ -9724,6 +9739,8 @@ export const en = {
     "{agent} {found} is older than IncarnaMind needs ({lowest} or later). Update it, then send it again.",
   "noteAsk.problem.update":
     "This version of {agent} can’t work in a note. Update it, then send it again.",
+  "noteAsk.problem.bad-config":
+    "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
   "noteAsk.problem.plan-limit":

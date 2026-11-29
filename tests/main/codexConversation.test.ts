@@ -113,12 +113,14 @@ function converse({
   signal = new AbortController().signal,
   meanwhile,
   runMs,
+  maxRunBytes,
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
   resume?: boolean;
   signal?: AbortSignal;
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
+  maxRunBytes?: number;
 } = {}) {
   const steps: OwnAiProgress[] = [];
   const asked: OwnAiAsk[] = [];
@@ -128,6 +130,7 @@ function converse({
     codexCommand: "codex",
     conversations,
     ...(runMs !== undefined && { runMs }),
+    ...(maxRunBytes !== undefined && { maxRunBytes }),
   });
   const ended = own.run({
     client: "codex",
@@ -630,4 +633,99 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     await mode("conv-limit");
     expect(await converse().ended).toEqual({ kind: "failed", reason: "plan-limit" });
   });
+
+  // protects=a late message taken into Codex's running turn or run as the next turn gets its own time limit, never cut short by the requests before it, while a late message that exceeds its own limit still times out and an untaken message never buys the earlier turn more time (#3815); fails_when=a late request times out because of earlier work, or exceeds its own limit without timing out
+  it("counts the working time limit per request across steered and next turns", async () => {
+    // Steered mid-turn: 700ms + 700ms > 1,000ms combined, each within 1,000ms.
+    await mode("conv-steer-slow");
+    const steeredOk = converse({
+      runMs: 1_000,
+      meanwhile: (send) => send("turn-2", "within-limit"),
+    });
+    expect(await steeredOk.ended).toEqual({ kind: "finished", reply: "Answered: within-limit" });
+    expect(steeredOk.steps).toContainEqual({ kind: "taken", id: "turn-2" });
+
+    // Next turn after earlier turn completed (`answered` -> `taken`): 700ms + 700ms > 1,000ms.
+    await mode("conv-next-slow");
+    const nextOk = converse({
+      runMs: 1_000,
+      meanwhile: (send) => send("turn-2", "slow:700"),
+    });
+    expect(await nextOk.ended).toEqual({ kind: "finished", reply: "Answered: slow:700" });
+    expect(nextOk.steps).toContainEqual({
+      kind: "answered",
+      end: { kind: "finished", reply: "First slow." },
+    });
+    expect(nextOk.steps).toContainEqual({ kind: "taken", id: "turn-2" });
+
+    // Late message exceeding its own limit still times out; earlier answer is preserved.
+    await mode("conv-next-slow");
+    const lateOver = converse({
+      runMs: 1_000,
+      meanwhile: (send) => send("turn-2", "slow:1600"),
+    });
+    expect(await lateOver.ended).toEqual({ kind: "failed", reason: "timeout" });
+    expect(lateOver.steps).toContainEqual({
+      kind: "answered",
+      end: { kind: "finished", reply: "First slow." },
+    });
+
+    // An untaken message sent while the first turn works never resets the first turn's limit.
+    await mode("conv-untaken-slow");
+    const untakenOver = converse({
+      runMs: 1_000,
+      meanwhile: (send) => send("turn-2", "never-taken"),
+    });
+    expect(await untakenOver.ended).toEqual({ kind: "failed", reason: "timeout" });
+  }, 20_000);
+
+  // protects=the counted and raw output caps reset per request on Codex so two requests can each print under the cap while one request exceeding its own cap still stops (#3815); fails_when=a late request fails the output cap from earlier turns' bytes or prints past its own cap
+  it("counts the output cap per request across steered turns", async () => {
+    await mode("conv-steer-bytes");
+    const ok = converse({
+      maxRunBytes: 4_500,
+      meanwhile: (send) => send("turn-2", "within"),
+    });
+    expect(await ok.ended).toEqual({ kind: "finished", reply: "Answered: within" });
+    expect(ok.steps).toContainEqual({ kind: "taken", id: "turn-2" });
+
+    await mode("conv-steer-bytes");
+    const over = converse({
+      maxRunBytes: 4_500,
+      meanwhile: (send) => send("turn-2", "over"),
+    });
+    expect(await over.ended).toEqual({ kind: "failed", reason: "other" });
+  }, 20_000);
+
+  // protects=a subagent thread's userMessage with a clientId on the same Codex connection never resets the main request's time limit or output cap (#3815); fails_when=subagent traffic buys the main request extra time or bytes
+  it("never resets time or output caps on a subagent thread's message", async () => {
+    await mode("conv-subagent-time");
+    expect(await converse({ runMs: 1_000 }).ended).toEqual({ kind: "failed", reason: "timeout" });
+
+    await mode("conv-subagent-bytes");
+    expect(await converse({ maxRunBytes: 4_500 }).ended).toEqual({
+      kind: "failed",
+      reason: "other",
+    });
+  }, 20_000);
+
+  // protects=pressing Stop after a late message has reset the request's limit still ends the Codex run at once (#3815); fails_when=a reset stops Stop from aborting immediately
+  it("still ends immediately on Stop after a late request reset", async () => {
+    await mode("conv-steer-slow");
+    const stop = new AbortController();
+    const run = converse({
+      runMs: 10_000,
+      signal: stop.signal,
+      meanwhile: (send) => send("turn-2", "too-long"),
+    });
+    await expect
+      .poll(() => run.steps.some((step) => step.kind === "taken" && step.id === "turn-2"), {
+        timeout: 10_000,
+      })
+      .toBe(true);
+    const at = performance.now();
+    stop.abort();
+    await expect(run.ended).rejects.toMatchObject({ name: "AbortError" });
+    expect(performance.now() - at).toBeLessThan(1_000);
+  }, 20_000);
 });

@@ -14,6 +14,10 @@ const CLIENT_WORDS: Readonly<Record<string, Partial<Record<DataKind, MessageKey>
     "note-requests": "consent.data.note-requests.codex",
     "own-ai-context": "consent.data.own-ai-context.codex",
   },
+  opencode: {
+    "note-requests": "consent.data.note-requests.opencode",
+    "own-ai-context": "consent.data.own-ai-context.opencode",
+  },
 };
 
 /**

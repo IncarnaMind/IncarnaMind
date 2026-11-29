@@ -11,6 +11,7 @@ import {
   AGENT_DID,
   AGENT_DOING,
   AGENT_STARTED,
+  ASKS_NOTHING,
   backgroundWords,
   doingOf,
   lastingWords,
@@ -18,6 +19,7 @@ import {
   saidInReply,
   steersWords,
 } from "../../src/renderer/src/components/noteAsk/ownAskWords";
+import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { translate } from "../../src/shared/i18n";
 
 const said = (language: Language, suggested: NoteSuggested[]) =>
@@ -237,10 +239,55 @@ describe("the AI a file on the card steers", () => {
   test.each([
     ["en", "codex", "This file changes how Codex behaves from now on."],
     ["en", "claude-code", "This file changes how Claude Code behaves from now on."],
+    ["en", "opencode", "This file changes how OpenCode behaves from now on."],
     ["zh-CN", "codex", "这个文件会改变 Codex 以后的行为。"],
     ["zh-CN", "claude-code", "这个文件会改变 Claude Code 以后的行为。"],
+    ["zh-CN", "opencode", "这个文件会改变 OpenCode 以后的行为。"],
   ] as const)("%s, %s's file", (language, agent, words) => {
     expect(steersWords((key, params) => translate(language, key, params), agent)).toBe(words);
+  });
+
+  // protects=OpenCode's asks-nothing mode reuses OwnAsk ASKS_NOTHING "never" key, and OpenCode consent kinds resolve to OpenCode's own words (never Claude Code's or Codex's); fails_when=never is omitted, duplicate key is needed, or consent falls back to Claude Code's wording
+  test("OpenCode asks-nothing mode reuses never and consent data kind keys use OpenCode wording", () => {
+    expect(ASKS_NOTHING.has("never")).toBe(true);
+    expect(translate("en", "ownAsk.mode.never", { agent: "OpenCode" })).toBe(
+      "OpenCode is set never to ask, so here it acts without asking you.",
+    );
+    expect(translate("zh-CN", "ownAsk.mode.never", { agent: "OpenCode" })).toBe(
+      "OpenCode 设为从不询问，所以在这里它不问你就会操作。",
+    );
+    expect(dataKindKey("hosted-agents", "note-requests", "opencode")).toBe(
+      "consent.data.note-requests.opencode",
+    );
+    expect(dataKindKey("hosted-agents", "own-ai-context", "opencode")).toBe(
+      "consent.data.own-ai-context.opencode",
+    );
+    expect(translate("en", "consent.data.own-ai-context.opencode")).not.toContain("Claude Code");
+    expect(translate("en", "consent.data.own-ai-context.opencode")).not.toContain("Codex");
+    expect(translate("zh-CN", "consent.data.own-ai-context.opencode")).toContain(
+      "这里不使用对话文件夹里的项目配置",
+    );
+    for (const language of ["en", "zh-CN"] as const) {
+      const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+        translate(language, key, params);
+      const oc = { quiet: false, agent: "OpenCode", documentsFound: 0 };
+      const cc = { quiet: false, agent: "Claude Code", documentsFound: 0 };
+      for (const doing of [
+        { kind: "call", tool: "read_mind", summary: "Harbour notes", count: 1 } as const,
+        { kind: "call", tool: "propose_changes", summary: "", count: 0 } as const,
+        { kind: "own", action: { kind: "command", value: "ls -la" } } as const,
+        { kind: "own", action: { kind: "other", value: "incarnamind_note_read_mind" } } as const,
+        { kind: "thinking" } as const,
+        { kind: "said", text: "" } as const,
+      ]) {
+        const line = doingOf({ ...oc, doing }, t);
+        expect(line).toBe(doingOf({ ...cc, doing }, t));
+        expect(line).not.toMatch(/read_mind|propose_changes|incarnamind_note|ls -la/);
+      }
+      expect(doingOf({ ...oc, quiet: true, doing: null }, t)).toBe(
+        t("noteAsk.pill.quiet", { agent: "OpenCode" }),
+      );
+    }
   });
 });
 
