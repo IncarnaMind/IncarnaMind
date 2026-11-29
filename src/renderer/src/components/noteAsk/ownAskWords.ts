@@ -273,40 +273,6 @@ function coveredWords(
   return [short ? cut(visible(suggested.text), 32) : visible(suggested.text)];
 }
 
-/**
- * A command's parts of its line (#3942), from what the main process read of its words: every
- * program, and the files and folders it reads where that is all it does, else those its words name
- * and those it writes; where its words couldn't be read, that alone.
- */
-function commandWords(t: Translate, language: string, action: NoteAction): string[] {
-  const { facts } = action;
-  if (facts === undefined) return [t("ownAsk.facts.unread")];
-  const names = (paths: string[]) =>
-    list(
-      language,
-      paths.map((path) => named(t, path)),
-    );
-  const parts: string[] = [];
-  if (facts.programs.length > 0) {
-    parts.push(t("ownAsk.facts.runs", { programs: names(facts.programs) }));
-  }
-  const blocked =
-    action.blocked === undefined || facts.paths.includes(action.blocked) ? [] : [action.blocked];
-  if (facts.whole) {
-    if (facts.paths.length > 0) parts.push(t("ownAsk.facts.reads", { paths: names(facts.paths) }));
-    if (blocked.length > 0) parts.push(t("ownAsk.facts.uses", { paths: names(blocked) }));
-  } else if (facts.paths.length + blocked.length > 0) {
-    parts.push(t("ownAsk.facts.uses", { paths: names([...facts.paths, ...blocked]) }));
-  }
-  if (facts.writes.length > 0) parts.push(t("ownAsk.facts.writes", { paths: names(facts.writes) }));
-  if (action.folder !== undefined) {
-    parts.push(t("ownAsk.facts.in", { folder: folderWords(t, action.folder) }));
-  }
-  if (action.host !== undefined)
-    parts.push(t("ownAsk.facts.site", { host: named(t, action.host) }));
-  return parts.length > 0 ? parts : [t("ownAsk.facts.unread")];
-}
-
 /** A web page by its site and path, and whether its address carries a query. */
 function pageWords(t: Translate, action: NoteAction): string[] {
   try {
@@ -318,16 +284,8 @@ function pageWords(t: Translate, action: NoteAction): string[] {
   }
 }
 
-/**
- * Whether a command's card keeps it behind Show command (#3942): only where its line says all it
- * does. Any other is shown open, as it will run.
- */
-export const commandHidden = (action: NoteAction): boolean =>
-  action.kind === "command" && action.facts?.whole === true;
-
 /** The parts of a card's second line, in order. */
 function partsOf(t: Translate, language: string, action: NoteAction, agent: string): string[] {
-  if (action.kind === "command") return commandWords(t, language, action);
   if (action.kind === "write" || action.kind === "change" || action.kind === "read") {
     // A change of several files names each on a line of its own.
     const files = list(
@@ -356,9 +314,9 @@ function partsOf(t: Translate, language: string, action: NoteAction, agent: stri
 }
 
 /**
- * The card's second line (#3942): only what the ask itself says, never the AI's own words. For a
- * command, what the main process read its words to do; a file by its whole place; a page's site,
- * path and whether its address carries a query; a tool by its name and server. Null when none.
+ * The card's second line (#3942): only what the ask itself says, never the AI's own words: a file by
+ * its whole place; a page's site, path and whether its address carries a query; a tool by its name
+ * and server. Null when none, as for a command, which its card shows whole instead.
  */
 export function factsWords(
   t: Translate,

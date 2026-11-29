@@ -145,11 +145,16 @@ export function placeOf(
 ): { value: string; inFolder: boolean } {
   // The AI names files by their whole path; one it didn't is from where it works.
   const whole = resolve(folders[0] ?? "", path);
+  // A place in the home folder, or the home folder itself, is named from "~", in whatever case the
+  // AI wrote it where the disk ignores case: its whole path names the User's account (#3942).
+  const root = home === "" ? "" : resolve(home);
   const outside = (where: string) => {
-    // The home folder itself is "~": its whole path names the User's account (#3942).
-    if (home !== "" && resolve(where) === resolve(home)) return { value: "~", inFolder: false };
-    const fromHome = home === "" ? null : within(home, where);
-    return { value: fromHome === null ? where : `~${sep}${fromHome}`, inFolder: false };
+    const fromHome =
+      root !== "" && asCompared(where.slice(0, root.length)) === asCompared(root)
+        ? where.slice(root.length)
+        : null;
+    if (fromHome === "") return { value: "~", inFolder: false };
+    return { value: fromHome?.startsWith(sep) ? `~${fromHome}` : where, inFolder: false };
   };
   for (const folder of folders) {
     const from = within(folder, whole);

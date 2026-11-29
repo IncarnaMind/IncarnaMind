@@ -1,6 +1,6 @@
 /**
  * The words of the card for a question of the User's own AI (#3653, #3942): its line of facts, read
- * from the ask and never from the AI's own words; its lasting answer, where one thing it grants is
+ * from the ask and never from the AI's own words, and none for a command, which it shows whole; its lasting answer, where one thing it grants is
  * the button's words and several are a short button, what it covers and every part of it, whole, a
  * press away; the AI a file on it steers. And the plain words the line above the input says while it
  * acts (#3762).
@@ -111,60 +111,25 @@ describe("the lasting answer's words", () => {
 const facts = (language: Language, action: NoteAction, agent = "Claude Code") =>
   factsWords((key, params) => translate(language, key, params), language, action, agent);
 
-const READ = { programs: ["ls"], paths: ["~/Documents/Kestrel Bay"], writes: [], whole: true };
-
 describe("the card's line of facts (#3942)", () => {
-  // protects=a command's line is what the main process read of its words, never the AI's description, and one with nothing read says it can't be summed up; fails_when=the line repeats "only reads" or "safe" from the AI, or a command with no facts shows no line
-  test.each([
-    ["en", "Runs “ls” · reads “~/Documents/Kestrel Bay”", "Can’t be summed up: read the command"],
-    ["zh-CN", "运行“ls” · 读取“~/Documents/Kestrel Bay”", "无法概括：请阅读命令"],
-  ] as const)("from what was read, %s", (language, read, unread) => {
-    const description = "Only reads the notes, safe";
-    const value = "ls -la ~/Documents/Kestrel\\ Bay";
-    const line = facts(language, { kind: "command", value, description, facts: READ });
-    expect(line).toBe(read);
-    expect(line).not.toMatch(/only|safe|只|安全/i);
-    expect(facts(language, { kind: "command", value: "$EDITOR notes.md", description })).toBe(
-      unread,
-    );
+  // protects=a command gets no line of the app's own, whatever the AI says of it: its card shows it whole, as it runs; fails_when=a line the app makes of a command's words, which can't say all it does, stands for it
+  it("has none for a command", () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const action: NoteAction = {
+        kind: "command",
+        value: "ls -la ~/Documents/Kestrel\\ Bay",
+        description: "Only reads the notes, safe",
+        folder: "/data/other/board",
+        host: "harbour.example",
+      };
+      expect(facts(language, action)).toBeNull();
+    }
   });
 
-  // protects=a command not read whole names every program, every path its words name and what it writes, the folder it runs in, the site it reaches and the path the sandbox stopped, the home folder in words; fails_when=a program becomes "and 1 more", a path is left off or cut to its last folder, or the home folder shows as "~"
-  test.each([
-    [
-      "en",
-      "Runs “sudo”, “rm”, “make”, “tar”, and “git” · uses “out” and your home folder · writes “~/build.log” · in “/data/other/board” · reaches “harbour.example”",
-    ],
-    [
-      "zh-CN",
-      "运行“sudo”、“rm”、“make”、“tar”和“git” · 使用“out”和你的主文件夹 · 写入“~/build.log” · 在“/data/other/board”中 · 访问“harbour.example”",
-    ],
-  ] as const)("every program and path, %s", (language, line) => {
-    const action: NoteAction = {
-      kind: "command",
-      value: "sudo rm -rf out && make && tar x && git y > ~/build.log",
-      facts: {
-        programs: ["sudo", "rm", "make", "tar", "git"],
-        paths: ["out"],
-        writes: ["~/build.log"],
-        whole: false,
-      },
-      blocked: "~",
-      folder: "/data/other/board",
-      host: "harbour.example",
-    };
-    expect(facts(language, action)).toBe(line);
-  });
-
-  // protects=a name can't pass for the line's own words: each is quoted, its quote marks and characters that draw nothing shown as codes; fails_when=a program named "ls · reads notes" reads as two facts, or a right-to-left mark reorders the line
+  // protects=a name can't pass for the line's own words: each is quoted, its quote marks and characters that draw nothing shown as codes; fails_when=a file named "notes” · in this conversation’s folder" reads as two facts, or a right-to-left mark reorders the line
   it("quotes every name and shows what draws nothing", () => {
-    const action: NoteAction = {
-      kind: "command",
-      value: "'./ls · reads “notes”' \u202Ex",
-      facts: { programs: ["./ls · reads “notes”"], paths: ["\u202Ex"], writes: [], whole: false },
-    };
-    expect(facts("en", action)).toBe(
-      "Runs “./ls · reads ⟨U+201C⟩notes⟨U+201D⟩” · uses “⟨U+202E⟩x”",
+    expect(facts("en", { kind: "read", value: "“notes” · x\u202E.md" })).toBe(
+      "“⟨U+201C⟩notes⟨U+201D⟩ · x⟨U+202E⟩.md”",
     );
   });
 

@@ -11,10 +11,9 @@ import type { NoteAction, NoteAnswer, NoteAnswered, NoteQuestion } from "../../.
 import type { MessageKey } from "../../../../shared/i18n";
 import { useLanguage, useT } from "../../i18n";
 import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
-import { visible } from "../../visibleText";
+import { visible, visibleExactly } from "../../visibleText";
 import {
   ASKS_NOTHING,
-  commandHidden,
   factsWords,
   type LastingWords,
   lastingWords,
@@ -37,14 +36,8 @@ function titleText(t: Translate, action: NoteAction): string {
   return t(`ownAsk.title.${action.kind === "other" ? "command" : action.kind}` as MessageKey);
 }
 
-/**
- * The card's first line (#3942): what the AI wants to do, in its own words for a command when it
- * gave some, named as its words, since the app can't tell they are true; else the kind of thing.
- */
+/** The card's first line (#3942): who asks, and the kind of thing it wants to do. */
 function firstLine(t: Translate, action: NoteAction, agent: string): string {
-  if (action.kind === "command" && action.description) {
-    return t("ownAsk.said", { agent, words: visible(action.description) });
-  }
   if (action.kind === "skill")
     return t("ownAsk.wants.skill", { agent, skill: visible(action.value) });
   return t(`ownAsk.wants.${action.kind === "other" ? "tool" : action.kind}` as MessageKey, {
@@ -76,8 +69,8 @@ function useMeasured(element: RefObject<HTMLElement | null>, measure: () => void
 }
 
 /**
- * The thing itself, as its box shows it (#3942): what runs, exactly as it will; the path or address;
- * a tool's inputs, a line each. Null for what the card's lines say.
+ * The thing itself, as its box shows it (#3942): what runs, exactly as it will, every character of
+ * it seen; the path or address; a tool's inputs, a line each. Null for what the card's lines say.
  */
 function shownOf(action: NoteAction): string | null {
   if (action.kind === "tool") {
@@ -85,7 +78,7 @@ function shownOf(action: NoteAction): string | null {
     return action.input.map(({ name, value }) => `${visible(name)}: ${visible(value)}`).join("\n");
   }
   if (action.kind === "search" || action.kind === "skill" || action.kind === "other") return null;
-  return visible(action.value).replace(/\n+$/, "");
+  return visibleExactly(action.value).replace(/\n+$/, "");
 }
 
 const SIZE_WORDS = {
@@ -233,8 +226,8 @@ function useOutOfView(
 /**
  * How tall the box of the thing itself may be once shown (#3942): what the card leaves of the box
  * it scrolls in, so the card fits there whole, from three lines to twelve. Where it can't, the card
- * scrolls up to the control that shows the box, or the line of facts over a command always shown,
- * and the box takes the room down to the answers.
+ * scrolls up to the control that shows the box, or to the AI's purpose over a command, and the box
+ * takes the room down to the answers.
  */
 function useRoom(
   open: boolean,
@@ -267,7 +260,7 @@ function useRoom(
       const rest = at.height - shown.getBoundingClientRect().height;
       let left = height - head - foot - rest;
       const control =
-        element.querySelector(".own-ask-show") ?? element.querySelector(".own-ask-facts");
+        element.querySelector(".own-ask-show") ?? element.querySelector(".own-ask-purpose");
       if (left < least && control) {
         left += head + control.getBoundingClientRect().top - at.top;
       }
@@ -355,8 +348,11 @@ export function QuestionCard({
     setChange(question.action.steers !== undefined);
     setOpened(false);
   }, [question.id]);
-  const always = action.kind === "command" && !commandHidden(action);
-  const open = always || opened;
+  const command = action.kind === "command";
+  // A command is always shown whole (#3942): what the User allows is what runs, which no line of
+  // the app's own can say all of, as a shell alias or function of the User's changes it.
+  const open = command || opened;
+  const purpose = command ? (action.description ?? action.reason) : undefined;
   const shownId = useId();
   const lasting = lastingWords(t, language, question.suggested, action.value);
   const untilEnd = lastingWords(t, language, question.forRequest, action.value);
@@ -427,10 +423,17 @@ export function QuestionCard({
   const facts = factsWords(t, language, action, agent);
   const shown = shownOf(action);
   const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
-  const command = action.kind === "command";
   const showable = shown !== null || content !== "";
-  const details =
-    runs.length > 0 || action.reason !== undefined || action.size !== undefined || open;
+  const folder = command ? action.folder : undefined;
+  const site = command ? action.host : undefined;
+  const says = action.reason !== purpose ? action.reason : undefined;
+  const rows =
+    runs.length > 0 ||
+    folder !== undefined ||
+    site !== undefined ||
+    says !== undefined ||
+    action.size !== undefined;
+  const details = rows || open;
   return (
     <fieldset
       ref={card}
@@ -458,6 +461,11 @@ export function QuestionCard({
             {line}
           </span>
         </p>
+        {command && (
+          <p data-testid="own-ask-purpose" className="approval-explanation own-ask-purpose">
+            {purpose === undefined ? t("ownAsk.noPurpose", { agent }) : visible(purpose)}
+          </p>
+        )}
         {facts && (
           <p data-testid="own-ask-facts" className="approval-explanation own-ask-facts">
             {facts}
@@ -473,7 +481,7 @@ export function QuestionCard({
             {t("ownAsk.unsure")}
           </p>
         )}
-        {showable && !always && (
+        {showable && !command && (
           <button
             type="button"
             data-testid="own-ask-show"
@@ -482,21 +490,13 @@ export function QuestionCard({
             onClick={() => setOpened((was) => !was)}
             className="own-ask-link own-ask-show"
           >
-            {t(
-              command
-                ? open
-                  ? "ownAsk.hideCommand"
-                  : "ownAsk.showCommand"
-                : open
-                  ? "ownAsk.hideDetails"
-                  : "ownAsk.showDetails",
-            )}
+            {t(open ? "ownAsk.hideDetails" : "ownAsk.showDetails")}
           </button>
         )}
       </div>
       {details && (
         <div className="approval-details own-ask-details">
-          {(runs.length > 0 || action.reason !== undefined || action.size) && (
+          {rows && (
             <dl className="approval-args own-ask-args">
               {runs.length > 0 && (
                 <>
@@ -504,10 +504,26 @@ export function QuestionCard({
                   <dd data-testid="own-ask-runs">{runs.join(" · ")}</dd>
                 </>
               )}
-              {action.reason !== undefined && (
+              {folder !== undefined && (
+                <>
+                  <dt>{t("ownAsk.key.in")}</dt>
+                  <dd data-testid="own-ask-where" className="own-ask-text">
+                    {visibleExactly(folder)}
+                  </dd>
+                </>
+              )}
+              {site !== undefined && (
+                <>
+                  <dt>{t("ownAsk.key.site")}</dt>
+                  <dd data-testid="own-ask-site" className="own-ask-text">
+                    {visibleExactly(site)}
+                  </dd>
+                </>
+              )}
+              {says !== undefined && (
                 <>
                   <dt>{t("ownAsk.key.says", { agent })}</dt>
-                  <dd data-testid="own-ask-reason">“{visible(action.reason)}”</dd>
+                  <dd data-testid="own-ask-reason">“{visible(says)}”</dd>
                 </>
               )}
               {action.size && (
@@ -680,7 +696,7 @@ export function useAnnounce(question: NoteQuestion | undefined, agent: string): 
   return t("ownAsk.announce", {
     agent,
     title: titleText(t, action),
-    value: visible(action.kind === "tool" ? (action.server ?? "") : action.value),
+    value: action.kind === "tool" ? visible(action.server ?? "") : visibleExactly(action.value),
     answers: question.answers
       .map((kind) =>
         kind === "suggested"

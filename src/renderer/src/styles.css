@@ -4132,8 +4132,9 @@
     overflow-wrap: anywhere;
     user-select: text;
   }
-  /* What the ask itself names (#3942), whole: it is what the User allows, never cut short. */
-  .own-ask-facts {
+  /* What the ask itself names, or the AI's purpose for a command (#3942), whole: never cut short. */
+  .own-ask-facts,
+  .own-ask-purpose {
     overflow-wrap: anywhere;
   }
   /* The thing itself, once shown: past twelve lines, or what the conversation's box leaves it, it scrolls in itself. */

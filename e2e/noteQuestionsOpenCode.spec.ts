@@ -214,12 +214,11 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await expect(consent).not.toContainText("Codex");
     await pointAndClick(window, consent.getByTestId("consent-allow"));
 
-    // 2. Command card, as Claude Code's and Codex's: OpenCode's words for it, what it runs, the
-    // command open, since it doesn't only read; Deny and Allow once ONLY (allow_always omitted), runs
-    // once allowed.
+    // 2. Command card, as Claude Code's and Codex's: OpenCode's purpose for it, the command open;
+    // Deny and Allow once ONLY (allow_always omitted), runs once allowed.
     let card = await cardOf(window);
-    await expect(card.locator(".approval-title")).toHaveText("OpenCode: Create the marker file");
-    await expect(card.getByTestId("own-ask-facts")).toHaveText("Runs “touch” · uses “marker.txt”");
+    await expect(card.locator(".approval-title")).toHaveText("OpenCode wants to run a command");
+    await expect(card.getByTestId("own-ask-purpose")).toHaveText("Create the marker file");
     await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-value")).toHaveText("touch marker.txt");
     expect(await answersOf(card)).toEqual(["Deny", "Allow once"]);
@@ -249,14 +248,14 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     expect(await endedAtAskLine(window)).toBe(stopped);
     expect(await readFile(join(bin, "answers.jsonl"), "utf8")).toContain('"optionId":"reject"');
 
-    // 4. execute tool-server ask: its code isn't a shell's, so the card names no programs from it,
-    // says it can't be summed up, and shows the WHOLE multi-line JS code open, untruncated.
+    // 4. execute tool-server ask: the WHOLE multi-line JS code open, untruncated, as any command,
+    // under the line saying OpenCode gave no reason for it.
     before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-execute", "Check probe stub");
     card = await cardOf(window);
     await expect(card.locator(".approval-title")).toHaveText("OpenCode wants to run a command");
-    await expect(card.getByTestId("own-ask-facts")).toHaveText(
-      "Can’t be summed up: read the command",
+    await expect(card.getByTestId("own-ask-purpose")).toHaveText(
+      "OpenCode gave no reason for this command",
     );
     await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-value")).toContainText("tools.probe_stub.probe_ping");

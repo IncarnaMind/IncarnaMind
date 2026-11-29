@@ -1,5 +1,5 @@
 import { chmod, readdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { processRunning } from "../tests/helpers/processRunning";
@@ -177,13 +177,12 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     await expect(consent).not.toContainText("Claude Code");
     await pointAndClick(window, consent.getByTestId("consent-allow"));
 
-    // What the command runs, outside Codex's sandbox, with Codex's words for why it asks, the
-    // command whole and open, since it doesn't only read, and Codex's own answers.
+    // Codex's own reason for the command as its purpose, that it runs outside Codex's sandbox, the
+    // command whole and open, and Codex's own answers.
     let card = await cardOf(window);
     await expect(card.locator(".approval-title")).toHaveText("Codex wants to run a command");
-    await expect(card.getByTestId("own-ask-facts")).toHaveText("Runs “touch” · uses “marker.txt”");
-    await expect(card.getByTestId("own-ask-reason")).toHaveText("“May I create the marker file?”");
-    await expect(card.locator("dt", { hasText: "Codex says" })).toHaveCount(1);
+    await expect(card.getByTestId("own-ask-purpose")).toHaveText("May I create the marker file?");
+    await expect(card.getByTestId("own-ask-reason")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-runs")).toHaveText("outside Codex’s own sandbox");
     await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-value")).toHaveText("touch marker.txt");
@@ -231,16 +230,14 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     expect(await lastSteps(window)).toEqual(["Ran touch marker.txt · allowed for this request"]);
     expect(await endedAtAskLine(window)).toBe("");
 
-    // A command in another folder that reaches a site says both, and its answer for this request
+    // A command in another folder that reaches a site shows both, and its answer for this request
     // is the site.
     before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-network", "Check the harbour page");
     card = await cardOf(window);
-    await expect(card.getByTestId("own-ask-facts")).toHaveText(
-      new RegExp(
-        `^Runs “curl” · uses “https://example\\.com” · in “/.+/${basename(dirname(folder))}” · reaches “example\\.com”$`,
-      ),
-    );
+    await expect(card.getByTestId("own-ask-value")).toHaveText("curl -sI https://example.com");
+    await expect(card.getByTestId("own-ask-where")).toHaveText(dirname(folder));
+    await expect(card.getByTestId("own-ask-site")).toHaveText("example.com");
     await expect(card.getByTestId("own-ask-runs")).toHaveCount(0);
     expect(await answersOf(card)).toEqual([
       "Deny",

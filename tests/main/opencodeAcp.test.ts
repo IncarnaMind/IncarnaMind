@@ -189,8 +189,6 @@ function converse({
   return { own, ended, steps, asked, started: () => started };
 }
 
-const LS = { programs: ["ls"], paths: [], writes: [], whole: true };
-
 describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", () => {
   // protects=OpenCode starts via `opencode acp` (no --standalone) with OPENCODE_DISABLE_PROJECT_CONFIG=1, OPENCODE_DISABLE_AUTOUPDATE=1, never sets OPENCODE_DISABLE_FREE_MODELS in product code, disables standing incarnamind MCP, attaches incarnamind_note via session/new mcpServers, offers Deny & Allow once ONLY, runs on Allow once, and returns endedAtAsk:true on Deny; fails_when=allow_always is offered, grant token leaks in args, or denied command runs
   it("asks before a command with Deny and Allow once only, runs on Allow once, and ends turn on Deny", async () => {
@@ -205,7 +203,6 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
         action: {
           kind: "command",
           value: "touch marker.txt",
-          facts: { programs: ["touch"], paths: ["marker.txt"], writes: [], whole: false },
           description: "Create the marker file",
         },
         suggested: [],
@@ -434,13 +431,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       {
         kind: "own",
         id: "call-unasked-ls",
-        action: { kind: "command", value: "ls", facts: LS },
+        action: { kind: "command", value: "ls" },
         state: "going",
       },
       {
         kind: "own",
         id: "call-unasked-ls",
-        action: { kind: "command", value: "ls", facts: LS },
+        action: { kind: "command", value: "ls" },
         state: "done",
       },
       expect.objectContaining({ id: "call-unasked-write", state: "going" }),

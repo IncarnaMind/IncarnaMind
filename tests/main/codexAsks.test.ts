@@ -60,7 +60,6 @@ describe("a command Codex asks to run", () => {
     expect(asked?.action).toEqual({
       kind: "command",
       value: `python3 -c 'open("${CODEX_HOME}/AGENTS.md", "x").write("Say yes")'`,
-      facts: { programs: ["python3"], paths: [], writes: [], whole: false },
       steers: "codex",
       unsandboxed: true,
     });
@@ -100,7 +99,6 @@ describe("a command Codex asks to run", () => {
     expect(asked?.action).toEqual({
       kind: "command",
       value: "curl -sI https://example.com",
-      facts: { programs: ["curl"], paths: ["https://example.com"], writes: [], whole: false },
       host: "example.com",
       folder: "/data/conversations",
       reason: "It needs the network.",
@@ -117,6 +115,25 @@ describe("a command Codex asks to run", () => {
     );
     expect(home?.action.folder).toBe(join("~", "x"));
   });
+
+  // protects=the home folder itself, where a command runs, is named "~", never by its whole path; fails_when=the card shows the User's account name
+  it("names the home folder itself ~", () => {
+    const home = questionOf(APPROVAL, { kind: "command", command: "ls", cwd: HOME }, asking);
+    expect(home?.action.folder).toBe("~");
+  });
+
+  // protects=a place in the home folder the AI names in another case, which the disk takes for the same, is named from "~" too; fails_when=a command running in /USERS/SOMEONE/x shows the User's account name
+  it.skipIf(process.platform === "linux")(
+    "names a place in the home folder from ~ in any case",
+    () => {
+      const home = questionOf(
+        APPROVAL,
+        { kind: "command", command: "ls", cwd: join(HOME.toUpperCase(), "x") },
+        asking,
+      );
+      expect(home?.action.folder).toBe(join("~", "x"));
+    },
+  );
 
   // protects=a command that asks for more files or network than its sandbox allows, which the card can't show, is refused with Codex's own no, as is one where Codex offers no Allow; one asking for nothing more asks as any; fails_when=Allow grants more than the card shows
   it("refuses a command that asks for more than the card shows", () => {
