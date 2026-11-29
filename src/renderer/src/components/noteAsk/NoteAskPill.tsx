@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { type ReactNode, useEffect, useState } from "react";
-import type { AgentToolName } from "../../../../core/api";
+import type { AgentToolName, NoteDoing } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 
 type Translate = ReturnType<typeof useT>;
@@ -152,12 +152,21 @@ function Facts({ ask, mindId }: { ask: NoteAsk; mindId: string }) {
   );
 }
 
+/** Why a request that has answered still works: what it put in the background, and that Stop ends it (#3903). */
+export const backgroundWords = (
+  t: Translate,
+  doing: Extract<NoteDoing, { kind: "background" }>,
+  agent: string,
+): string =>
+  t(doing.command ? "noteAsk.pill.background.command" : "noteAsk.pill.background", { agent });
+
 /**
  * What a running request is doing, in the AI's own words where it wrote some; else in plain words,
  * never the name of a tool or a server, a path or a command.
  */
 function doingOf(ask: NoteAsk, t: Translate): ReactNode {
   const { doing } = ask;
+  if (doing?.kind === "background") return backgroundWords(t, doing, ask.agent);
   if (ask.quiet) return t("noteAsk.pill.quiet", { agent: ask.agent });
   if (doing?.kind === "own") return ownDoingWords(t, doing.action);
   if (doing === null) return t("noteAsk.pill.working");

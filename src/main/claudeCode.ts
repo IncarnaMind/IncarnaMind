@@ -80,6 +80,11 @@ export interface ClaudeCodeTurn {
     meanwhile?(send: (id: string, prompt: string) => void): void;
     taken?(id: string): void;
     answered?(result: Record<string, unknown>): void;
+    /**
+     * A result the turn reads on past while work it put in the background still runs (#3903):
+     * the words of the request so far, as it would end with them now.
+     */
+    readOn?(result: Record<string, unknown>): void;
   };
   /** A model alias or name Claude Code offers; absent: its own default. */
   model?: string;
@@ -604,6 +609,7 @@ function readOwnTurn(
         clearTimeout(settling);
         settling = undefined;
         settleLater();
+        if (background.running()) own.readOn?.(whole);
         return undefined;
       }
       turn.onMessage?.(msg);

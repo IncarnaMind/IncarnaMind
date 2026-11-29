@@ -459,6 +459,52 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     expect(retentionsAfter).toEqual([]);
   });
 
+  // protects=a request the run's limit ended with work still in the background keeps the words it had read as a reply that can be checked like any other, its Citations live; one the limit ended before any words has nothing to check (#3903); fails_when=the kept words lose their Citations or refuse the check, or an empty end can be checked
+  it("lets the words a request kept at the run's limit be checked, and nothing when it kept none", async () => {
+    let asked = 0;
+    const run = runner(async (agent, request) => {
+      if (mindIdOf(request).startsWith("reply:")) return { kind: "finished", reply: "Checked." };
+      asked += 1;
+      if (asked === 2) return { kind: "finished", reply: "", backgroundStopped: true };
+      const search = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "search",
+          arguments: { query: "ferry passengers ramp", cited: true },
+        }),
+      );
+      const text = search.passages[0]?.text ?? "";
+      const s1 = text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*212,000/)?.[1] ?? "";
+      const s2 = text.match(/(\[cite:[a-z0-9]{6}\.\d+\])\s*[^\n]*2027/)?.[1] ?? "";
+      return {
+        kind: "finished",
+        reply: `The ferry carried 212,000 passengers in 2025. ${s1} The second ramp opens in 2027. ${s2}`,
+        backgroundStopped: true,
+      };
+    });
+    const ctx = await setup(run.adapter);
+
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "start the preview, then summarise" });
+    const kept = await ctx.waitForEndedTurn(1);
+    expect(kept).toMatchObject({ state: "landed", problem: "background-stopped" });
+    expect(kept?.citations.map((each) => each.citation.check)).toEqual(["found", "found"]);
+    await expect(ctx.core.checkReplyWithOwnAi(kept?.turnId ?? "")).resolves.toMatchObject({
+      kind: "started",
+    });
+    await expect.poll(() => ctx.checks.length, { timeout: 5_000 }).toBe(1);
+
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "start the preview again" });
+    const none = await ctx.waitForEndedTurn(2);
+    expect(none).toMatchObject({
+      state: "landed",
+      problem: "background-stopped",
+      reply: "",
+      citations: [],
+    });
+    await expect(ctx.core.checkReplyWithOwnAi(none?.turnId ?? "")).rejects.toThrow(
+      InvalidInputError,
+    );
+  });
+
   it("stops an active reply check cleanly via stopReplyCheck", async () => {
     const checkStarted = gate();
     const run = runner(async (agent, request) => {
