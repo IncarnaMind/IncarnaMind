@@ -15,13 +15,16 @@ import { readProposalAttribute, readProposalRef } from "../../../shared/proposal
 
 /**
  * The node types that can carry a `proposal` attribute: every Block of a Note, and a tab's start
- * (#3414), which a Proposal adds or removes whole, with a list item, a comparison table, and the
- * inline nodes it adds or removes in a text (see `PROPOSAL_ATTRIBUTE`).
+ * (#3414), which a Proposal adds or removes whole, with a list item, a table's row or cell (#3958),
+ * a comparison table, and the inline nodes it adds or removes in a text (see `PROPOSAL_ATTRIBUTE`).
  */
 export const PROPOSAL_NODE_TYPES = [
   ...NOTE_BLOCK_TYPES,
   NOTE_TAB_NODE,
   "listItem",
+  "tableRow",
+  "tableHeader",
+  "tableCell",
   "comparisonTable",
   "citation",
   "footnote",

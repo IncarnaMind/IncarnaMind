@@ -8971,7 +8971,13 @@ export const en = {
   "agents.propose.formula":
     "In {name}, a Citation sits between two dollar signs, which read as a formula: write it outside them.",
   "agents.propose.table":
-    "The text for {name} has lines that read as a table’s rows but make no table.",
+    "The text for {name} has lines that read as a table’s rows but make no table: send a table with its heading row and a | --- | row under it, or rows alone after one of a table’s cells.",
+  "agents.propose.tableTwice":
+    "{name} changes a table another change in this call changes too: send the table once, whole, to its name.",
+  "agents.propose.tableAndText":
+    "{name} is in a table: send a table alone, which replaces it there, and other text as a change of its own after the table.",
+  "agents.propose.tableMerged":
+    "The table {name} is in has merged cells, so its rows and columns stay as they are: change its cells’ words by their names.",
   "agents.propose.lost":
     "In {name}, a Citation sits where it can’t stay one, such as in a formula or a link’s address: write it after the words it cites.",
   "agents.propose.visualAdded":

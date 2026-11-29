@@ -645,14 +645,15 @@ describe("Markdown blocks from the box at a Note's foot (#3747)", () => {
     // Exact blockId parity between namedNote paragraphs and settledOf kept map (empty cell skipped in both).
     expect([...acceptedSettled.kept.keys()]).toEqual(after.paragraphs.map((p) => p.blockId));
 
-    // Pipe-table rows with ¶N per non-empty cell and preserved empty cell slot.
-    expect(after.text).toContain("| ¶2 Store | ¶3 Status | ¶4 Notes |");
+    // The table's own name on the line before its rows, then a ¶N per non-empty cell and the
+    // empty cell's slot kept (#3958).
+    expect(after.text).toContain("\n\n¶2\n| ¶3 Store | ¶4 Status | ¶5 Notes |");
     expect(after.text).toContain("| --- | --- | --- |");
-    expect(after.text).toContain("| ¶5 West Lake | ¶6 Active | ¶7 A \\| B |");
-    expect(after.text).toContain("| ¶8 East Pier |  | ¶9 Pending |");
+    expect(after.text).toContain("| ¶6 West Lake | ¶7 Active | ¶8 A \\| B |");
+    expect(after.text).toContain("| ¶9 East Pier |  | ¶10 Pending |");
 
     // Rewriting a single cell (including an escaped pipe) updates only that cell and changes settledOf.version.
-    const notesIndex = after.paragraphs.findIndex((p) => p.name === "¶7");
+    const notesIndex = after.paragraphs.findIndex((p) => p.name === "¶8");
     expect(notesIndex).toBeGreaterThan(-1);
     doc.transact(() =>
       proposeNamed(blocks, after, [{ kind: "rewrite", at: notesIndex, text: "A \\| C" }], {
@@ -663,7 +664,7 @@ describe("Markdown blocks from the box at a Note's foot (#3747)", () => {
     doc.transact(() => decideProposals(blocks, () => true, "accept"));
     const updated = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
     expect(updated.paragraphs[notesIndex]?.text).toBe("A | C");
-    expect(updated.text).toContain("| ¶5 West Lake | ¶6 Active | ¶7 A \\| C |");
+    expect(updated.text).toContain("| ¶6 West Lake | ¶7 Active | ¶8 A \\| C |");
     expect(settledOf(blocks, "pairing", () => true).version).not.toBe(acceptedSettled.version);
   });
 
@@ -690,14 +691,14 @@ describe("Markdown blocks from the box at a Note's foot (#3747)", () => {
 
     const read1 = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
     // Cell line break is emitted as <br> (not flattened to a space).
-    expect(read1.text).toContain("| ¶4 Break | ¶5 Line 1<br>Line 2 |");
-    expect(read1.text).toContain("| ¶6 Code | ¶7 x \\| y |");
-    expect(read1.text).toContain("| ¶8 Link | ¶9 doc \\| y |");
+    expect(read1.text).toContain("| ¶5 Break | ¶6 Line 1<br>Line 2 |");
+    expect(read1.text).toContain("| ¶7 Code | ¶8 x \\| y |");
+    expect(read1.text).toContain("| ¶9 Link | ¶10 doc \\| y |");
 
-    const breakIdx = read1.paragraphs.findIndex((p) => p.name === "¶5");
-    const codeIdx = read1.paragraphs.findIndex((p) => p.name === "¶7");
-    const linkIdx = read1.paragraphs.findIndex((p) => p.name === "¶9");
-    const slashIdx = read1.paragraphs.findIndex((p) => p.name === "¶11");
+    const breakIdx = read1.paragraphs.findIndex((p) => p.name === "¶6");
+    const codeIdx = read1.paragraphs.findIndex((p) => p.name === "¶8");
+    const linkIdx = read1.paragraphs.findIndex((p) => p.name === "¶10");
+    const slashIdx = read1.paragraphs.findIndex((p) => p.name === "¶12");
     expect([breakIdx, codeIdx, linkIdx, slashIdx].every((i) => i > -1)).toBe(true);
 
     // Rewrite: cell with <br>, escaped pipe beside a code span, escaped pipe beside a link, and literal \\|.

@@ -1312,8 +1312,8 @@ describe("an outside agent's proposed changes (#352)", () => {
           changes: [
             { paragraph: "¶1", text: "Unverified winter storms close every harbour." },
             { paragraph: "¶2", text: "Unverified ferry schedule." },
-            { paragraph: "¶3", text: "Unverified pier closing." },
-            { paragraph: "¶4", text: "Unverified night sailings." },
+            { paragraph: "¶4", text: "Unverified pier closing." },
+            { paragraph: "¶5", text: "Unverified night sailings." },
           ],
         },
       }),
@@ -1344,7 +1344,9 @@ describe("an outside agent's proposed changes (#352)", () => {
       refusal(
         await propose([fine, { paragraph: "¶1", text: "Costs rose.\n| a | b |\nnot a row" }]),
       ),
-    ).toBe("The text for ¶1 has lines that read as a table’s rows but make no table.");
+    ).toBe(
+      "The text for ¶1 has lines that read as a table’s rows but make no table: send a table with its heading row and a | --- | row under it, or rows alone after one of a table’s cells.",
+    );
     expect(
       refusal(await propose([fine, { paragraph: "¶2+", text: `Costs rose $x ${spring} y$.` }])),
     ).toBe(

@@ -55,7 +55,12 @@ import { versionsWithLibrary } from "../../src/shared/libraryFacts";
 import { mindCheckOf, sentenceKey, writeMindCheck } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
 import { writeOpinionSentences } from "../../src/shared/opinions";
-import { decideProposals, NODE_CHARACTER, recordProposalRequest } from "../../src/shared/proposals";
+import {
+  decideProposals,
+  NODE_CHARACTER,
+  pendingProposals,
+  recordProposalRequest,
+} from "../../src/shared/proposals";
 import { agentSocketAnswers } from "../helpers/agentClients";
 import {
   agentsAdapter,
@@ -8610,13 +8615,15 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
         // Every line of the table on both pages is a complete pipe row and no ¶N name is cut at page edge.
         expect(page1Text.trimEnd().endsWith("|")).toBe(true);
         expect(page1Text).not.toMatch(/¶\d*$/);
+        // Page 2 repeats the table's own name and its heading rows before its next rows (#3958).
         const p2Lines = page2Text.split("\n");
-        expect(p2Lines[0]).toMatch(/^\| ¶\d+ Store \| ¶\d+ Region \| ¶\d+ Notes \|$/);
-        expect(p2Lines[1]).toBe("| --- | --- | --- |");
-        expect(p2Lines[2]).toMatch(/^\| ¶\d+ Store-\d{3} \|/);
+        expect(p2Lines[0]).toBe(page1Text.split("\n").find((line) => /^¶\d+$/.test(line)));
+        expect(p2Lines[1]).toMatch(/^\| ¶\d+ Store \| ¶\d+ Region \| ¶\d+ Notes \|$/);
+        expect(p2Lines[2]).toBe("| --- | --- | --- |");
+        expect(p2Lines[3]).toMatch(/^\| ¶\d+ Store-\d{3} \|/);
 
         // Pick the first data row on page 2 and rewrite its Notes cell.
-        const rowMatch = p2Lines[2]?.match(
+        const rowMatch = p2Lines[3]?.match(
           /^\| ¶\d+ (Store-\d{3}) \| ¶\d+ Region-\d{3} \| (¶\d+) /,
         );
         targetStore = rowMatch?.[1] ?? "";
@@ -8659,5 +8666,156 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       .flatMap((p) => (p.content ?? []).map((t) => t.text ?? ""))
       .join("");
     expect(notesCellText).toBe(`Updated page-2 notes for ${targetStore}`);
+  });
+
+  // protects=in a Note's conversation, rows added after a table's last cell join the table, a later call in the same request replaces the table by its name over those rows, and a table of 210 rows goes by its name in one change (#3958); fails_when=the rows land beside the table, the later call leaves a second table or an empty one, or taking the big table out needs a change per cell
+  it("adds a table's rows, replaces it by its name over them, and takes a 210-row table out by its name (#3958)", async () => {
+    const pipeRows = (rows: string[][]) => rows.map((cells) => `| ${cells.join(" | ")} |`);
+    const small = [
+      ...pipeRows([["Route", "Drops"]]),
+      "| --- | --- |",
+      ...pipeRows([
+        ["Eastbrook", "23"],
+        ["Mill Cross", "17"],
+      ]),
+    ].join("\n");
+    const big = [
+      ...pipeRows([["Store", "Waste"]]),
+      "| --- | --- |",
+      ...pipeRows(Array.from({ length: 210 }, (_, at) => [`Store ${at + 1}`, `${at + 10}`])),
+    ].join("\n");
+    const tableName = (markdown: string) => markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "";
+    const lastCell = (markdown: string) =>
+      [...markdown.matchAll(/\| (¶\d+)✓? [^|]*\|$/gm)].at(-1)?.[1] ?? "";
+    const statuses: string[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const propose = async (changes: Record<string, unknown>[]) => {
+        const { version } = await readNamed(agent, mindId);
+        const done = structured<Proposed>(await change(agent, mindId, version, changes));
+        statuses.push(done.status);
+      };
+      if (run.runs.length === 1) {
+        await propose([{ paragraph: "¶2+", text: `${small}\n\n${big}` }]);
+      } else if (run.runs.length === 2) {
+        const read = await readNamed(agent, mindId);
+        const rows = read.markdown.split("\n\n").find((part) => part.includes("Eastbrook"));
+        const smallName = tableName(rows ?? "");
+        await propose([
+          { paragraph: `${lastCell(rows ?? "")}+`, text: "| Saltgate | 9 |\n| Harrowgate | 12 |" },
+        ]);
+        await propose([
+          {
+            paragraph: smallName,
+            text: [
+              ...pipeRows([["Route", "Drops"]]),
+              "| --- | --- |",
+              ...pipeRows([
+                ["Eastbrook", "23"],
+                ["Saltgate", "11"],
+                ["Harrowgate", "12"],
+              ]),
+            ].join("\n"),
+          },
+        ]);
+      } else {
+        const read = await readNamed(agent, mindId);
+        const parts = read.markdown.split("\n\n");
+        const bigName = tableName(parts.find((part) => part.includes("Store 210")) ?? "");
+        await propose([{ paragraph: bigName, remove: true }]);
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, client, ended } = await written(run.adapter);
+    const tables = () =>
+      ((readMind(client).toJSON().content ?? []) as { type?: string; content?: unknown[] }[])
+        .filter((node) => node.type === "table")
+        .map((table) =>
+          (
+            table.content as { content?: { content?: { content?: { text?: string }[] }[] }[] }[]
+          ).map((row) =>
+            (row.content ?? [])
+              .map((cell) =>
+                (cell.content ?? [])
+                  .flatMap((p) => (p.content ?? []).map((t) => t.text ?? ""))
+                  .join(""),
+              )
+              .join(" | "),
+          ),
+        );
+    await core.askInNote({ mindId, words: "add the route and store tables" });
+    await applyEnd(core, client, mindId, await ended());
+    expect(tables().map((rows) => rows.length)).toEqual([3, 211]);
+
+    await core.askInNote({ mindId, words: "add Saltgate and Harrowgate, drop Mill Cross" });
+    await applyEnd(core, client, mindId, await ended(2));
+    expect(statuses).toEqual(["applied", "applied", "applied"]);
+    expect(tables()[0]).toEqual([
+      "Route | Drops",
+      "Eastbrook | 23",
+      "Saltgate | 11",
+      "Harrowgate | 12",
+    ]);
+    expect(tables()).toHaveLength(2);
+
+    await core.askInNote({ mindId, words: "take the store table out" });
+    await applyEnd(core, client, mindId, await ended(3));
+    expect(statuses).toEqual(["applied", "applied", "applied", "applied"]);
+    expect(tables()).toHaveLength(1);
+    expect(pendingProposals(client.blocks)).toEqual([]);
+  });
+
+  // protects=in a Note's conversation, a row, a column or a table the AI took out reads as gone, as the User sees it (#3958); fails_when=the reading keeps an empty row or an empty table of names the AI took out, which real runs took for one left behind and took out again and again
+  it("reads a row, a column and a table the AI took out as gone (#3958)", async () => {
+    const readings: string[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        await change(agent, mindId, version, [
+          {
+            paragraph: "¶2+",
+            text: "| Route | Drops | Vans |\n| --- | --- | --- |\n| Eastbrook | 23 | 2 |\n| Mill Cross | 17 | 1 |\n| Saltgate | 9 | 1 |",
+          },
+        ]);
+        return { kind: "finished", reply: "" };
+      }
+      let read = await readNamed(agent, mindId);
+      const nameOf = (words: string) =>
+        read.markdown.match(new RegExp(`(¶\\d+) ${words} \\|`))?.[1] ?? "";
+      const table = read.markdown.match(/^¶\d+$/m)?.[0] ?? "";
+      await change(agent, mindId, read.version, [
+        { paragraph: nameOf("Mill Cross"), remove: true },
+        { paragraph: nameOf("17"), remove: true },
+        { paragraph: nameOf("1"), remove: true },
+      ]);
+      read = await readNamed(agent, mindId);
+      const vans = [nameOf("Vans"), nameOf("2"), read.markdown.match(/(¶\d+) 1 \|/)?.[1] ?? ""];
+      await change(
+        agent,
+        mindId,
+        read.version,
+        vans.map((paragraph) => ({ paragraph, remove: true })),
+      );
+      read = await readNamed(agent, mindId);
+      readings.push(read.markdown);
+      await change(agent, mindId, read.version, [{ paragraph: table, remove: true }]);
+      readings.push((await readNamed(agent, mindId)).markdown);
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the route table" });
+    await applyEnd(core, client, mindId, await ended());
+    await core.askInNote({ mindId, words: "drop Mill Cross and the vans, then the table" });
+    await applyEnd(core, client, mindId, await ended(2));
+
+    const [rowAndColumn = "", whole = ""] = readings;
+    expect(rowAndColumn).toMatch(
+      /^¶3\n\| ¶4 Route \| ¶5 Drops \|\n\| --- \| --- \|\n\| ¶7 Eastbrook \| ¶8 23 \|\n\| ¶13 Saltgate \| ¶14 9 \|$/m,
+    );
+    expect(rowAndColumn).not.toContain("✗");
+    expect(whole).toMatch(/^¶3✗$/m);
+    expect(whole).not.toContain("|");
   });
 });

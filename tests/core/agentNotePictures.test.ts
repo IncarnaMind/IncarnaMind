@@ -452,11 +452,11 @@ describe("pictures and charts in a Note an outside agent writes (#3413)", () => 
     // Read by name, the picture, the pipe table, and the chart stand in their place, each named as a paragraph is.
     const { markdown } = changed;
     expect(markdown).toContain(
-      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n| ¶3 Fruit | ¶4 2026 (tonnes) |\n| --- | --- |\n",
+      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n¶3\n| ¶4 Fruit | ¶5 2026 (tonnes) |\n| --- | --- |\n",
     );
-    expect(markdown).toContain("| ¶7 Pears | ¶8 610 [cite:");
+    expect(markdown).toContain("| ¶8 Pears | ¶9 610 [cite:");
     expect(markdown).toMatch(
-      /\n\n¶9 ```chart\n\{"kind":"pie","title":"Share of the harvest"\}\n```$/,
+      /\n\n¶10 ```chart\n\{"kind":"pie","title":"Share of the harvest"\}\n```$/,
     );
     const blocks = await blocksOf(core, made.mindId);
     expect(blocks.map((block) => block.kind)).toEqual([
@@ -647,7 +647,7 @@ describe("an agent replaces or removes a picture or chart by its name (#3429)", 
     );
     const cell = /(¶\d+) 710 (\[cite:[^\]]+\])/.exec(read.markdown);
     const chart = /(¶\d+) ```chart\n/.exec(read.markdown)?.[1];
-    expect(chart).toBe("¶9");
+    expect(chart).toBe("¶10");
     const changed = structured<{ status: string; markdown: string }>(
       await agent.callTool({
         name: "propose_changes",
@@ -676,7 +676,7 @@ describe("an agent replaces or removes a picture or chart by its name (#3429)", 
       kind: "table",
       blockId: blocks[3]?.attrs.id,
     });
-    expect(changed.markdown).toMatch(/¶9 ```chart\n\{"kind":"bar","title":"Tonnes"\}\n```$/);
+    expect(changed.markdown).toMatch(/¶10 ```chart\n\{"kind":"bar","title":"Tonnes"\}\n```$/);
   });
 
   it("refuses a change on a reading from before the User put another file in a picture", async () => {

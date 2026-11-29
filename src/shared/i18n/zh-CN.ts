@@ -8351,7 +8351,14 @@ export const zhCN = {
   "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",
   "agents.propose.formula":
     "{name} 中有引用位于两个美元符号之间，会被当作公式：把它写在美元符号之外。",
-  "agents.propose.table": "{name} 的文字中有几行像表格行，却组不成表格。",
+  "agents.propose.table":
+    "{name} 的文字中有几行像表格行，却组不成表格：发送带表头行、下方有 | --- | 行的表格，或在表格的某个单元格之后只发送这些行。",
+  "agents.propose.tableTwice":
+    "{name} 与这次调用中的另一处修改改动了同一张表格：把整张表格发送一次，发给表格的名称。",
+  "agents.propose.tableAndText":
+    "{name} 在表格中：单独发送一张表格即可在原处替换它，其他文字请在表格之后另作一处修改。",
+  "agents.propose.tableMerged":
+    "{name} 所在的表格有合并的单元格，行和列保持不变：按名称修改单元格中的文字。",
   "agents.propose.lost":
     "{name} 中有引用放在了公式或链接地址这类无法保留引用的地方：把它写在所引用的文字之后。",
   "agents.propose.visualAdded":
