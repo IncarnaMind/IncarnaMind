@@ -85,6 +85,41 @@ export const AGENT_DID: Record<AgentToolName, MessageKey> = {
   propose_deck_changes: "noteAsk.did.propose_deck_changes",
 };
 
+const AGENT_FAILED_NAMED: Partial<Record<AgentToolName, MessageKey>> = {
+  read_passages: "noteColumn.failed.read_passages",
+  read_mind: "noteColumn.failed.read_mind",
+  search: "noteColumn.failed.search",
+  propose_changes: "noteColumn.failed.propose_changes",
+  create_mind: "noteColumn.failed.create_mind",
+  save_as_word: "noteColumn.failed.save_as_word",
+};
+
+const AGENT_FAILED_ANY: Partial<Record<AgentToolName, MessageKey>> = {
+  read_passages: "noteColumn.failed.read_passages.any",
+  read_mind: "noteColumn.failed.read_mind.any",
+  search: "noteColumn.failed.search.any",
+  propose_changes: "noteColumn.failed.propose_changes.any",
+  create_mind: "noteColumn.failed.create_mind.any",
+  save_as_word: "noteColumn.failed.save_as_word.any",
+  calculate: "noteColumn.failed.run_analysis",
+  run_analysis: "noteColumn.failed.run_analysis",
+  publish_canvas: "noteColumn.failed.publish_canvas",
+  update_canvas: "noteColumn.failed.publish_canvas",
+  read_canvas: "noteColumn.failed.read_canvas",
+  read_deck: "noteColumn.failed.read_deck",
+  propose_deck_changes: "noteColumn.failed.propose_deck_changes",
+};
+
+/** Plain localized wording when an IncarnaMind Tool call failed or could not read a Document. */
+export function failedCallText(tool: AgentToolName, summary: string, t: Translate): string {
+  const named = summary !== "" ? AGENT_FAILED_NAMED[tool] : undefined;
+  if (named) return t(named, { summary });
+  const fallback = AGENT_FAILED_ANY[tool];
+  if (fallback) return t(fallback);
+  if (summary !== "") return t("noteColumn.failed.named", { summary });
+  return t("noteColumn.failed.step");
+}
+
 const DOING: Record<NoteAction["kind"], MessageKey> = {
   command: "noteAsk.doing.own.command",
   write: "noteAsk.doing.own.write",
@@ -133,20 +168,10 @@ export function doingOf(
   if (doing.kind === "said") return t("noteAsk.doing.reply");
   const key = AGENT_DOING[doing.tool];
   const started = AGENT_STARTED[doing.tool];
-  if (doing.summary === "" && started) return t(started);
-  if (doing.tool === "read_passages" && ask.documentsFound > 1) {
-    return t("noteAsk.doing.read_passages.of", {
-      n: doing.count,
-      total: Math.max(ask.documentsFound, doing.count),
-      summary: doing.summary,
-    });
-  }
   if (doing.tool === "read_passages" && doing.count > 1) {
-    return t("noteAsk.doing.read_passages.counted", {
-      summary: doing.summary,
-      count: doing.count,
-    });
+    return t("noteColumn.readingDocs", { count: doing.count });
   }
+  if (doing.summary === "" && started) return t(started);
   return t(key, { summary: doing.summary, agent: ask.agent });
 }
 
