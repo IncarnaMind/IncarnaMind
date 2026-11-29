@@ -1,4 +1,4 @@
-import { chmod, readFile, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -68,6 +68,11 @@ test.beforeEach(async () => {
     `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
   );
   await chmod(join(bin, "claude"), 0o755);
+  await writeFile(
+    join(bin, "opencode"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeOpenCode.mjs")}" "$@"\n`,
+  );
+  await chmod(join(bin, "opencode"), 0o755);
 });
 test.afterEach(async () => {
   await app?.close();
@@ -131,20 +136,31 @@ const consented = async (window: Page) =>
 async function launch(
   found: readonly string[],
   language: Language,
-  options: { installer?: InstallerStandIn } = {},
+  options: {
+    installer?: InstallerStandIn;
+    ownOpenCode?: boolean;
+    commandClients?: readonly string[];
+    prepareHome?: () => Promise<void>;
+  } = {},
 ): Promise<Page> {
   for (const id of found) {
     if (id === "claude-code") {
       await installAgent(id, { applications: apps, commands: apps, home }, "command");
       await writeFile(join(home, ".claude.json"), "{}\n");
-    } else await installAgent(id, { applications: apps, commands: apps, home });
+    } else if (options.commandClients?.includes(id)) {
+      await installAgent(id, { applications: apps, commands: apps, home }, "command");
+    } else {
+      await installAgent(id, { applications: apps, commands: apps, home });
+    }
   }
+  await options.prepareHome?.();
   const launched = await launchApp(dataDir, {
     ...STAND_INS,
     firstRunSetup: true,
     home,
     agentApps: [apps],
     ownAi: join(bin, "claude"),
+    ...(options.ownOpenCode && { ownOpenCode: join(bin, "opencode") }),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     ...(options.installer && { claudeInstaller: options.installer.origin }),
   });
@@ -509,6 +525,102 @@ for (const language of LANGUAGES) {
       "claude-desktop",
     ]);
   });
+
+  // protects=choosing OpenCode when found enables Continue, states in one short line each that a Note's conversation is ready now and what pasting the line adds, keeps Continue on after Back, and opens the example with its input (#3968); fails_when=Continue stays disabled for found OpenCode, Set up later stays beside an enabled Continue, either line is missing, or Back re-disables Continue
+  test(`OpenCode found: Continue turns on with ready-now and optional-window lines, advances cleanly (${language})`, async () => {
+    test.setTimeout(180_000);
+    const window = await launch(["opencode"], language, { ownOpenCode: true });
+    const ai = await yourAi(window);
+    expect(await listed(ai)).toEqual(["opencode"]);
+    await expect(ai.getByTestId("setup-app-tick")).toBeChecked();
+    await ai.getByTestId("setup-connect").click();
+
+    const done = ai.getByTestId("setup-done");
+    await expect(done).toBeVisible();
+    await expect(ai.locator("#setup-title + p")).toHaveText(
+      say(language, "setupPage.ai.ready.one"),
+    );
+    const row = done.locator('[data-testid="setup-done-row"][data-client="opencode"]');
+    await expect(row).toHaveAttribute("data-optional", "true");
+    await expect(row).not.toHaveAttribute("data-left", "true");
+    await expect(row.getByTestId("setup-done-ready")).toHaveText(
+      say(language, "setupPage.ai.row.noteReady"),
+    );
+    await expect(row.getByTestId("setup-done-optional")).toHaveText(
+      say(language, "setupPage.ai.row.commandOptional", { agent: "OpenCode" }),
+    );
+    await expect(row.getByTestId("setup-done-copy")).toBeVisible();
+    await expect(row.getByTestId("setup-done-details")).toBeVisible();
+
+    const next = ai.getByTestId("setup-next");
+    await expect(next).toBeEnabled();
+    await expect(ai.getByTestId("setup-skip")).toHaveCount(0);
+    await mainButtonInView(window, next);
+
+    await next.click();
+    const meetings = await atStep(window, "meetings");
+    await meetings.getByTestId("setup-back").click();
+
+    const again = await atStep(window, "ai");
+    const opencodeRow = again.locator('[data-testid="setup-app"][data-value="opencode"]');
+    await expect(opencodeRow.getByTestId("setup-app-connected")).toBeVisible();
+    await expect(opencodeRow.getByTestId("setup-app-waiting")).toHaveCount(0);
+    await expect(again.getByTestId("setup-next")).toBeEnabled();
+
+    await again.getByTestId("setup-next").click();
+    await (await atStep(window, "meetings")).getByTestId("setup-next").click();
+    await expect(window.getByTestId("setup-panel")).toHaveCount(0);
+    await expect(frontMind(window)).toBeVisible();
+    await expect(
+      window.locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]'),
+    ).toBeVisible();
+  });
+
+  // protects=when OpenCode isn't installed, the step says so with how to get it, keeps Continue off if connected uninstalled, and lets the User go on with another choice or Set up later (#3968); fails_when=uninstalled OpenCode says nothing about installing it, enables Continue, or blocks Set up later / switching to another app
+  test(`OpenCode not installed: says how to get it and lets User continue with another choice or Set up later (${language})`, async () => {
+    test.setTimeout(180_000);
+    const window = await launch(["claude-code"], language);
+    const ai = await yourAi(window);
+    await ai.getByTestId("setup-another-app").click();
+    await window.locator('[data-testid="setup-another-app"][data-value="opencode"]').click();
+
+    const notice = window.getByTestId("setup-not-installed");
+    await expect(notice).toHaveText(
+      say(language, "setupPage.ai.notInstalled", { agent: "OpenCode", site: "opencode.ai" }),
+    );
+    await expect(notice.getByTestId("setup-not-installed-link")).toHaveAttribute(
+      "href",
+      "https://opencode.ai/docs/",
+    );
+
+    // Connecting uninstalled OpenCode keeps Continue off and repeats how to get it; Undo switches back to Claude Code.
+    await window.getByTestId("setup-another-allow").click();
+    const row = window.locator('[data-testid="setup-done-row"][data-client="opencode"]');
+    await expect(row.getByTestId("setup-done-not-installed")).toHaveText(
+      say(language, "setupPage.ai.notInstalled", { agent: "OpenCode", site: "opencode.ai" }),
+    );
+    await expect(row.getByTestId("setup-done-install-link")).toHaveAttribute(
+      "href",
+      "https://opencode.ai/docs/",
+    );
+    await expect(window.getByTestId("setup-next")).toBeDisabled();
+    await expect(window.getByTestId("setup-skip")).toBeVisible();
+
+    await window.getByTestId("setup-undo").click();
+    await expect(
+      window.locator('[data-testid="setup-app"][data-value="claude-code"]'),
+    ).toBeVisible();
+    await window.getByTestId("setup-connect").click();
+    await atStep(window, "meetings");
+
+    // Back -> Another app… -> OpenCode -> Set up later also advances cleanly.
+    await window.getByTestId("setup-back").click();
+    await atStep(window, "ai");
+    await window.getByTestId("setup-another-app").click();
+    await window.locator('[data-testid="setup-another-app"][data-value="opencode"]').click();
+    await window.getByTestId("setup-skip").click();
+    await atStep(window, "meetings");
+  });
 }
 
 // protects=Set up later while Claude Code downloads stops the download, and nothing connects it after the User has left the step; fails_when=the install goes on, a browser sign-in opens later out of context, or Claude Code is connected after the User left
@@ -791,5 +903,102 @@ test("the same app allowed again after Back keeps its one connection", async () 
     expect((await agent.listTools()).tools.length).toBeGreaterThan(0);
   } finally {
     await agent.close();
+  }
+});
+
+// protects=every command-line AI whose Note conversation needs no set-up (not only OpenCode) enables Continue when falling back to copy, while a CLI without Note-conversation support still keeps Continue disabled (#3968); fails_when=the rule is hardcoded to OpenCode or leaks to Gemini CLI
+test("capability rule covers Claude Code and Codex CLI copy fallbacks while keeping Gemini CLI blocked", async () => {
+  test.setTimeout(180_000);
+  const closeRunning = async () => {
+    const active = app;
+    app = null;
+    await active?.close();
+  };
+
+  // 1. Claude Code installed with an unreadable ~/.claude.json falls back to copy/command -> Continue ON.
+  let window = await launch(["claude-code"], "en", {
+    prepareHome: async () => {
+      await writeFile(join(home, ".claude.json"), "{not json");
+    },
+  });
+  let ai = await yourAi(window);
+  await ai.getByTestId("setup-connect").click();
+  let row = ai.locator('[data-testid="setup-done-row"][data-client="claude-code"]');
+  await expect(row).toHaveAttribute("data-optional", "true");
+  await expect(row.getByTestId("setup-done-ready")).toHaveText(
+    say("en", "setupPage.ai.row.noteReady"),
+  );
+  await expect(row.getByTestId("setup-done-optional")).toHaveText(
+    say("en", "setupPage.ai.row.commandOptional", { agent: "Claude Code" }),
+  );
+  await expect(ai.getByTestId("setup-next")).toBeEnabled();
+  await ai.getByTestId("setup-next").click();
+  await atStep(window, "meetings");
+  await closeRunning();
+
+  // 2. Codex CLI installed with a dangling ~/.codex/config.toml falls back to copy/settings -> Continue ON.
+  const codexData = await createDataFolder();
+  const codexHome = await realpath(await createDataFolder());
+  const codexApps = await realpath(await createDataFolder());
+  const prev = { dataDir, home, apps };
+  try {
+    dataDir = codexData;
+    home = codexHome;
+    apps = codexApps;
+    window = await launch(["codex"], "en", {
+      commandClients: ["codex"],
+      prepareHome: async () => {
+        await mkdir(join(home, ".codex"), { recursive: true });
+        await symlink(
+          join(home, ".codex", "missing-target.toml"),
+          join(home, ".codex", "config.toml"),
+        );
+      },
+    });
+    ai = await yourAi(window);
+    await ai.getByTestId("setup-connect").click();
+    row = ai.locator('[data-testid="setup-done-row"][data-client="codex"]');
+    await expect(row).toHaveAttribute("data-optional", "true");
+    await expect(row.getByTestId("setup-done-ready")).toHaveText(
+      say("en", "setupPage.ai.row.noteReady"),
+    );
+    await expect(row.getByTestId("setup-done-optional")).toHaveText(
+      say("en", "setupPage.ai.row.settingsOptional", { agent: "the ChatGPT app or Codex" }),
+    );
+    await expect(ai.getByTestId("setup-next")).toBeEnabled();
+    await ai.getByTestId("setup-next").click();
+    await atStep(window, "meetings");
+  } finally {
+    await closeRunning();
+    dataDir = prev.dataDir;
+    home = prev.home;
+    apps = prev.apps;
+    for (const folder of [codexData, codexHome, codexApps]) await removeDataFolder(folder);
+  }
+
+  // 3. Gemini CLI (command setup, NO Note conversation) stays blocked with Continue disabled.
+  const geminiData = await createDataFolder();
+  const geminiHome = await realpath(await createDataFolder());
+  const geminiApps = await realpath(await createDataFolder());
+  try {
+    dataDir = geminiData;
+    home = geminiHome;
+    apps = geminiApps;
+    window = await launch(["gemini-cli"], "en", { commandClients: ["gemini-cli"] });
+    ai = await yourAi(window);
+    await ai.getByTestId("setup-connect").click();
+    row = ai.locator('[data-testid="setup-done-row"][data-client="gemini-cli"]');
+    await expect(row).toHaveAttribute("data-left", "true");
+    await expect(row.getByTestId("setup-done-ready")).toHaveCount(0);
+    await expect(row).toContainText(say("en", "setupPage.ai.row.command"));
+    await expect(ai.getByTestId("setup-next")).toBeDisabled();
+    await ai.getByTestId("setup-skip").click();
+    await atStep(window, "meetings");
+  } finally {
+    await closeRunning();
+    dataDir = prev.dataDir;
+    home = prev.home;
+    apps = prev.apps;
+    for (const folder of [geminiData, geminiHome, geminiApps]) await removeDataFolder(folder);
   }
 });
