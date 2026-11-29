@@ -1325,19 +1325,21 @@ export function createChecks(options: ChecksOptions) {
     if (!reading()) return Promise.resolve(true);
     return new Promise((resolve, reject) => {
       const ended = new AbortController();
-      const settle = (read: boolean) => {
-        if (ended.signal.aborted) return;
+      const end = () => {
+        if (ended.signal.aborted) return false;
         ended.abort();
         off();
-        resolve(read);
+        return true;
+      };
+      const settle = (read: boolean) => {
+        if (end()) resolve(read);
       };
       const off = options.onStatus(() => {
         if (ended.signal.aborted || ends.aborted) return;
         try {
           if (!reading()) settle(true);
         } catch (error) {
-          settle(false);
-          reject(error);
+          if (end()) reject(error);
         }
       });
       ends.addEventListener("abort", () => settle(false), { once: true });
