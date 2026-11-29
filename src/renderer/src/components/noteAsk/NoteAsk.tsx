@@ -1,6 +1,7 @@
 import type { Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   useContext,
@@ -55,6 +56,7 @@ import { NoteAskPill } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox } from "./noteAskBox";
 import { ASKS_NOTHING, QuestionCard } from "./OwnAsk";
+import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
 
 /**
  * The window's column, where it is drawn while it fits beside the tab groups, and whether it follows
@@ -144,6 +146,11 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   // Upward, it opens once its turns are read, whole in one step: an empty box growing a moment
   // later would cover what the User had scrolled into view, and a change's bar docked above it.
   const shownOpen = open && (!upward || turns !== null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const { heldHeight, setMenuOpen } = useHeldUpwardHeight(
+    upward && shownOpen && turns !== null,
+    panelRef,
+  );
   const [question] = ask?.state === "working" ? ask.questions : [];
   // Folded, a question shows its card in the box, which grows over the Note as the conversation
   // does upward, and goes back once it is answered (#3653).
@@ -426,13 +433,24 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
             </p>
           </div>
         ) : upward && shownOpen && turns ? (
-          <div data-testid="note-ask-panel" className="note-ask-panel">
+          <div
+            ref={panelRef}
+            data-testid="note-ask-panel"
+            data-held={heldHeight !== null ? "" : undefined}
+            style={
+              heldHeight !== null
+                ? ({ "--held-body-height": `${heldHeight}px` } as CSSProperties)
+                : undefined
+            }
+            className="note-ask-panel"
+          >
             <PanelHead
               mindId={mindId}
               pairingId={pairingId}
               conversationId={conversationId}
               column={slot !== null}
               onFold={toggle}
+              onMenuOpenChange={setMenuOpen}
             />
             <NoteConversationBody
               mindId={mindId}
@@ -521,12 +539,14 @@ function PanelHead({
   conversationId,
   column,
   onFold,
+  onMenuOpenChange,
 }: {
   mindId: string;
   pairingId: string;
   conversationId: string | null;
   column: boolean;
   onFold(): void;
+  onMenuOpenChange(open: boolean): void;
 }) {
   return (
     <div data-testid="note-ask-panel-head" className="note-ask-panel-head">
@@ -537,6 +557,7 @@ function PanelHead({
         place="upward"
         canMove={column}
         onHide={onFold}
+        onPopoverOpenChange={onMenuOpenChange}
       />
     </div>
   );

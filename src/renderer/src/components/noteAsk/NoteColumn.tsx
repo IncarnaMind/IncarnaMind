@@ -256,10 +256,11 @@ const roomForNewest = (element: HTMLElement) => {
   if (!last?.hasAttribute("data-newest")) return;
   if (element.scrollHeight <= element.clientHeight) return;
   const style = getComputedStyle(element);
-  // Its height once it has grown as far as it may: opened upward, it grows with its turns.
+  const held = element.closest("[data-held]") !== null;
+  // Its height once it has grown as far as it may: opened upward, it grows with its turns unless held.
   const most = Number.parseFloat(style.maxHeight);
   const room =
-    (Number.isNaN(most) ? element.clientHeight : Math.max(most, element.clientHeight)) -
+    (held || Number.isNaN(most) ? element.clientHeight : Math.max(most, element.clientHeight)) -
     Number.parseFloat(style.paddingTop) -
     Number.parseFloat(style.paddingBottom);
   element.style.setProperty("--newest-room", `${room}px`);
