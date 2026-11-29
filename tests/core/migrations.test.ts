@@ -67,6 +67,57 @@ describe("Migrations", () => {
     }
   });
 
+  // protects=a database upgraded to 172 gains the sync-ready agent_file_not_cited table without touching existing Not cited Documents (#3860); fails_when=migration 172 fails on a 171 database, omits sync-ready columns/unique index, or clears existing Not cited marks
+  test("migration 172 creates agent_file_not_cited and leaves pre-existing Not cited Documents untouched (#3860)", async () => {
+    const db = openDatabase(join(await createTempDataFolder(), "not-cited-172.db"));
+    try {
+      migrate(
+        db,
+        migrations.filter((migration) => migration.version < 172),
+      );
+      const at = "2026-11-28T09:00:00.000Z";
+      db.run(
+        `INSERT INTO documents (id, content_hash, name, kind, size, not_cited, status, created_at, updated_at)
+         VALUES ('doc-user', 'hash-user', 'Workings', 'docx', 1, 1, 'ready', ?, ?)`,
+        [at, at],
+      );
+      migrate(db);
+      expect(
+        db.get<{ not_cited: number }>("SELECT not_cited FROM documents WHERE id = 'doc-user'"),
+      ).toEqual({ not_cited: 1 });
+      expect(db.all("SELECT * FROM agent_file_not_cited")).toEqual([]);
+      const columns = db
+        .all<{ name: string }>("PRAGMA table_info(agent_file_not_cited)")
+        .map((row) => row.name);
+      expect(columns).toEqual(["id", "document_id", "created_at", "updated_at", "deleted_at"]);
+      db.run(
+        `INSERT INTO agent_file_not_cited (id, document_id, created_at, updated_at)
+         VALUES ('m1', 'doc-a', ?, ?)`,
+        [at, at],
+      );
+      expect(() =>
+        db.run(
+          `INSERT INTO agent_file_not_cited (id, document_id, created_at, updated_at)
+           VALUES ('m2', 'doc-a', ?, ?)`,
+          [at, at],
+        ),
+      ).toThrow();
+      db.run("UPDATE agent_file_not_cited SET deleted_at = ?, updated_at = ? WHERE id = 'm1'", [
+        at,
+        at,
+      ]);
+      expect(() =>
+        db.run(
+          `INSERT INTO agent_file_not_cited (id, document_id, created_at, updated_at)
+           VALUES ('m2', 'doc-a', ?, ?)`,
+          [at, at],
+        ),
+      ).not.toThrow();
+    } finally {
+      db.close();
+    }
+  });
+
   test("existing remote Connectors keep their OAuth configuration when header metadata is introduced", async () => {
     const db = openDatabase(join(await createTempDataFolder(), "connectors.db"));
     migrate(

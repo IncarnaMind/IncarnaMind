@@ -669,6 +669,7 @@ export function createVerify(options: VerifyOptions) {
     path: string,
     folderId: string | null,
     addFile: AddFile,
+    onCreated?: (mindId: string) => void,
   ): Promise<VerifyDocumentResult> {
     const refusal = await options.wordRefusal(path);
     if (refusal) return { ok: false, reason: "word", refusal };
@@ -677,29 +678,35 @@ export function createVerify(options: VerifyOptions) {
     const { name } = options.document(document.id);
     const made = await options.importWord({ path, folderId, documentId: document.id, name });
     if (!made.ok) return { ok: false, reason: "word", refusal: made.refusal };
-    // Recorded before the rest is written, so an import a quit cut short still verifies.
-    content.edit(made.mind.id, (blocks) => {
-      if (!blocks.doc) return;
-      writeVerification(blocks.doc.getMap(MIND_SETTINGS_FIELD), {
-        documentId: document.id,
-        documentName: name,
-        pages: {},
-        claims: null,
-        comments: false,
+    try {
+      // Recorded before the rest is written, so an import a quit cut short still verifies.
+      content.edit(made.mind.id, (blocks) => {
+        if (!blocks.doc) return;
+        writeVerification(blocks.doc.getMap(MIND_SETTINGS_FIELD), {
+          documentId: document.id,
+          documentName: name,
+          pages: {},
+          claims: null,
+          comments: false,
+        });
       });
-    });
-    if (!(await options.wordWritten(made.mind.id))) {
+      onCreated?.(made.mind.id);
+      if (!(await options.wordWritten(made.mind.id))) {
+        await options.discardWordMind(made.mind.id);
+        return { ok: false, reason: "word", refusal: "unreadable" };
+      }
+      content.edit(made.mind.id, (blocks) => {
+        if (!blocks.doc) return;
+        const ids = blocks.toArray().flatMap((each) => {
+          const id = each instanceof Y.XmlElement ? each.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
+          return typeof id === "string" ? [id] : [];
+        });
+        setTextOrigin(blocks.doc, ids, "checked-document");
+      });
+    } catch (error) {
       await options.discardWordMind(made.mind.id);
-      return { ok: false, reason: "word", refusal: "unreadable" };
+      throw error;
     }
-    content.edit(made.mind.id, (blocks) => {
-      if (!blocks.doc) return;
-      const ids = blocks.toArray().flatMap((each) => {
-        const id = each instanceof Y.XmlElement ? each.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-        return typeof id === "string" ? [id] : [];
-      });
-      setTextOrigin(blocks.doc, ids, "checked-document");
-    });
     return { ok: true, mind: made.mind, documentId: document.id };
   }
 
@@ -896,8 +903,9 @@ export function createVerify(options: VerifyOptions) {
     folderId: string | null,
     chosen: { sheet: unknown; range: unknown; allSheets: boolean },
     addFile: AddFile,
+    onCreated?: (mindId: string) => void,
   ): Promise<VerifyDocumentResult> {
-    if (WORD_FILE.test(path)) return verifyWordFile(path, folderId, addFile);
+    if (WORD_FILE.test(path)) return verifyWordFile(path, folderId, addFile, onCreated);
     if (WORKBOOK_FILE.test(path)) return verifyWorkbookFile(path, folderId, chosen, addFile);
     return verifyPagesFile(path, folderId, addFile);
   }
@@ -1011,12 +1019,18 @@ export function createVerify(options: VerifyOptions) {
       sheet?: string;
       range?: string;
       allSheets?: boolean;
+      /** Called as soon as a Word check Note is created, before waiting on its full import (#3860). */
+      onCreated?: (mindId: string) => void;
     }): Promise<VerifyDocumentResult> {
       const document = options.document(input.documentId);
       if (input.folderId !== null) options.requireFolder(input.folderId);
       const path = await options.filePath(document.id);
-      return verifyFile(path, input.folderId, chosenOf(input), async () =>
-        options.document(document.id),
+      return verifyFile(
+        path,
+        input.folderId,
+        chosenOf(input),
+        async () => options.document(document.id),
+        input.onCreated,
       );
     },
 
