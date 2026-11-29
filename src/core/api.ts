@@ -13937,6 +13937,11 @@ export interface NoteTurnEvent {
   problem: NoteTurnProblem | null;
   /** The AI's reply, as Markdown: whole at the end, and as it is written while it writes. */
   reply: string;
+  /**
+   * At the end of a reply that joins the words of several results (work in the background, #3897),
+   * the last result's: the line above the input shows them (#3947).
+   */
+  newest?: string;
   /** When the request was sent, ISO 8601 UTC: the line counts the seconds from it. */
   startedAt: string;
   applied: NoteChangeApplied[];

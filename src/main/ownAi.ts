@@ -89,6 +89,11 @@ const replyOf = (result: Record<string, unknown>) => {
     from += 1;
   return replies.slice(from).join("\n\n").slice(0, MAX_REPLY_CHARS);
 };
+/** Of a reply that joins the words of several results, the last's, which the line shows (#3947). */
+const newestOf = (result: Record<string, unknown>) =>
+  Array.isArray(result.replies) && result.replies.length > 1
+    ? { newest: String(result.replies.at(-1)).slice(0, MAX_REPLY_CHARS) }
+    : {};
 /**
  * How long a run may send nothing that shows it getting anywhere before it is stopped as stalled
  * (#3677). While it works it sends a tick about every second as it thinks, and its words and Tool
@@ -974,7 +979,7 @@ export function createOwnAi({
       let written = "";
       const endOf = (result: Record<string, unknown>): OwnAiEnd =>
         result.subtype === "success" && result.is_error === false
-          ? { kind: "finished", reply: replyOf(result) }
+          ? { kind: "finished", reply: replyOf(result), ...newestOf(result) }
           : { kind: "failed", reason: failure ?? "other" };
       let toldHeard = 0;
       // The calls of IncarnaMind's Tools sent and not yet answered: the run waits on them silently.
