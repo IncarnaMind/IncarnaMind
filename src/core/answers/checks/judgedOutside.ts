@@ -499,12 +499,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       });
     },
 
-    /** Gives a drawn task's sentences back to `share`, for another draw to take (#3946). */
+    /** Gives a drawn task's sentences with no result yet back to `share`, for another draw (#3946). */
     giveBack(task: string, share: CheckShare, mindId: string): void {
       const kept = given.get(task);
       if (kept?.mindId !== mindId) return;
       for (const each of kept.sentences) {
-        if (share.given.delete(lineId(each))) share.left += 1;
+        const line = lineId(each);
+        if (!share.reported.has(line) && share.given.delete(line)) share.left += 1;
       }
     },
 
