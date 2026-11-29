@@ -145,7 +145,7 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
 
     // Assistant ⋯ → Move assistant submenu (useSubmenu with checked dock item).
     const assistantMore = window.getByTestId("assistant-more");
-    await expect(assistantMore.or(window.getByTestId("assistant-fold"))).toBeVisible();
+    await expect(assistantMore.or(window.getByTestId("assistant-fold")).first()).toBeVisible();
     if (!(await assistantMore.isVisible())) {
       await pointAndClick(window, window.getByTestId("assistant-fold"));
     }
@@ -164,11 +164,10 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
     // Settings PopUpButton (Language picker — usePopoverMenu, focus: checked).
     const settings = await openSettings(window, "general");
     await window.keyboard.press("Tab");
-    const langTrigger = settings.locator('button[aria-haspopup="menu"]').first();
+    const langTrigger = settings.getByTestId("language-choice");
     await expect(langTrigger).toBeVisible();
     await pointAndClick(window, langTrigger);
-    const langMenu = window.locator('[role="menu"]:popover-open').last();
-    await expectNoPointerFocusRing(window, langMenu);
+    await expectNoPointerFocusRing(window, settings.getByTestId("language-choice-menu"));
     await window.keyboard.press("Escape");
     await closeSettings(window);
 
