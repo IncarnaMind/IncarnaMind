@@ -224,15 +224,16 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     }
     const marks = window.locator('[data-testid="claim-mark"]');
     const claimCards = window.getByTestId("claim-card");
-    await pointAndClick(window, marks.nth(0));
+    // Open the lower mark first so its bottom-end card leaves the upper mark unobstructed to hover.
+    await pointAndClick(window, marks.nth(1));
     await expect(claimCards).toHaveCount(1);
-    await expect(marks.nth(0)).toHaveAttribute("data-open", "true");
-    await expect(claimCards.first()).toHaveAttribute("aria-label", /1,240 ship calls/);
-    await marks.nth(1).hover();
     await expect(marks.nth(1)).toHaveAttribute("data-open", "true");
-    await expect(marks.nth(0)).not.toHaveAttribute("data-open", "true");
-    await expect(claimCards).toHaveCount(1);
     await expect(claimCards.first()).toHaveAttribute("aria-label", /pilots went on strike/);
+    await marks.nth(0).hover();
+    await expect(marks.nth(0)).toHaveAttribute("data-open", "true");
+    await expect(marks.nth(1)).not.toHaveAttribute("data-open", "true");
+    await expect(claimCards).toHaveCount(1);
+    await expect(claimCards.first()).toHaveAttribute("aria-label", /1,240 ship calls/);
     await window.mouse.move(10, 10);
     await window.keyboard.press("Escape");
     await expect(claimCards).toHaveCount(0);

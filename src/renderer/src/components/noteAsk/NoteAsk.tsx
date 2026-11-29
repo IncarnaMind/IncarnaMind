@@ -342,13 +342,14 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       const target = event.target;
       if (!(target instanceof Node) || foot.current?.contains(target)) return;
       // A menu's popover; Show conversation at the Note's top right, which folds it itself: folding
-      // here first would have its press open it again; and what stands above or beside the box, a
+      // here first would have its press open it again; what stands above or beside the box, a
       // change's bar, a meeting's control and the cards over it: folding would move it from under
-      // the press.
+      // the press; and the Undo line or pill, so undoing a change made here keeps the conversation
+      // open to show the result (#3815).
       if (
         target instanceof Element &&
         target.closest(
-          '[popover], dialog, [data-testid="note-history-popover"], [data-conversation-toggle], [data-beside-conversation], .change-bar',
+          '[popover], dialog, [data-testid="note-history-popover"], [data-conversation-toggle], [data-beside-conversation], [data-testid="undo-line"], [data-testid="undo-line-here"], [data-testid="undo-pill"], .change-bar',
         )
       )
         return;

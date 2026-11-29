@@ -7,7 +7,9 @@
  *   navigation restores it.
  */
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import {
+  closeSettings,
   createDataFolder,
   dismissChatSetup,
   frontMind,
@@ -19,6 +21,7 @@ import {
   removeDataFolder,
   saveProvider,
   setWindowSize,
+  showCountWhileWriting,
 } from "./app";
 
 let dataDir: string;
@@ -84,8 +87,17 @@ test("two groups showing the same Note: Export… from one group's ⋯ opens tha
     await exportFromMore(right, left);
     await exportFromMore(left, right);
 
-    // Narrow window where Export is tucked inside ⋯: Group 2's ⋯ → Export… still opens Group 2's menu.
-    await setWindowSize(app, window, 900, 760);
+    // Narrow strip in Group 2 where Export is tucked inside ⋯ while both groups stay visible:
+    // Group 2's ⋯ → Export… still opens Group 2's menu, never Group 1's.
+    await setWindowSize(app, window, 1200, 900);
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.changeLayout("main", { type: "resize", widths: [0.76, 0.24] });
+    });
+    await expect(groups).toHaveCount(2);
+    await expect(right.getByTestId("tab-strip")).toHaveAttribute("data-tight", "");
+    await expect(right.getByTestId("export-mind")).toBeHidden();
+    await expect(left.getByTestId("export-mind")).toBeVisible();
     await exportFromMore(right, left);
   } finally {
     await app.close();
@@ -111,7 +123,9 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
       await window.keyboard.press("Backspace");
     };
 
-    // Word count menu (usePopoverMenu, focus: checked).
+    // Word count menu (usePopoverMenu, focus: checked); shown once enabled from ⌘K.
+    await showCountWhileWriting(window);
+    await expect(group.getByTestId("mind-count-button")).toBeVisible();
     await focusEditor();
     await pointAndClick(window, group.getByTestId("mind-count-button"));
     await expectNoPointerFocusRing(window, group.getByTestId("mind-count-menu"));
@@ -131,6 +145,7 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
 
     // Assistant ⋯ → Move assistant submenu (useSubmenu with checked dock item).
     const assistantMore = window.getByTestId("assistant-more");
+    await expect(assistantMore.or(window.getByTestId("assistant-fold"))).toBeVisible();
     if (!(await assistantMore.isVisible())) {
       await pointAndClick(window, window.getByTestId("assistant-fold"));
     }
@@ -155,8 +170,7 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
     const langMenu = window.locator('[role="menu"]:popover-open').last();
     await expectNoPointerFocusRing(window, langMenu);
     await window.keyboard.press("Escape");
-    await window.keyboard.press("Escape");
-    await expect(settings).toBeHidden();
+    await closeSettings(window);
 
     // Show all tabs menu (overflow tabs so the button appears, then open by pointer).
     await setWindowSize(app, window, 900, 760);
