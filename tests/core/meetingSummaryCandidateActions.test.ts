@@ -36,6 +36,7 @@ async function record(
   lines: string[],
   model: NonNullable<CoreAdapters["summarizeWithMeetingAgent"]>,
   speakerSeparator?: CoreAdapters["speakerSeparator"],
+  lineMs?: number,
 ) {
   const dir = await createTempDataFolder();
   const clock = manualClock();
@@ -43,7 +44,7 @@ async function record(
   const { transcriber } = inProcessTranscriber(
     {},
     undefined,
-    createFakeCloud({ voices: 1, lines }),
+    createFakeCloud({ voices: 1, lines, ...(lineMs && { lineMs }) }),
   );
   const adapters = {
     now: clock.now,
@@ -391,14 +392,16 @@ test("a candidate review becomes available only after the final Transcript versi
     ),
   );
   const model = candidateModel(async () => "[]");
-  const { core, meeting, push } = await record([release, question, reply], model);
+  // Lines too short to send unfinished words: their text is told on a timer, which can tell the
+  // saved Transcript by chance (#1741).
+  const { core, meeting, push } = await record([release, question, reply], model, undefined, 400);
   try {
-    push(2500);
+    push(1000);
     await vi.waitFor(async () =>
       expect((await core.listMeetings())[0]?.summary?.items).toEqual([generatedDecision]),
     );
     hold = true;
-    push(4000);
+    push(1500);
     await until(core, meeting.id, (transcript) => transcript.lines >= 3);
     await core.stopMeeting(meeting.id);
     await until(core, meeting.id, (transcript) => transcript.state === "saved");
