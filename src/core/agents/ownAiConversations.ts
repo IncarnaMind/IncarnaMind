@@ -389,6 +389,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const held = new Map<string, Held[]>();
   /** By turn, until it ends: the window that asked, while it is open (#3901). */
   const askers = new Map<string, string>();
+  /**
+   * The requests still being checked, by the window each came from: one whose window goes
+   * meanwhile is asked by none (#3901).
+   */
+  const askingFrom = new Set<{ clientId: string; gone: boolean }>();
   const heldIds = (conversationId: string) =>
     (held.get(conversationId) ?? []).map((each) => each.turnId);
   const unhold = (conversationId: string, turnId: string): Held | null => {
@@ -445,9 +450,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return;
     }
     const last = lastEnded.get(conversationId);
-    if (!last || options.lifetime.aborted) return;
-    const again = { ...last, queued: [], held: heldIds(conversationId) };
-    lastEnded.set(conversationId, again);
+    if (last) tellEndAgain({ ...last, queued: [], held: heldIds(conversationId) });
+  };
+  /** Every window hears again of the conversation's last end, as it is now. */
+  const tellEndAgain = (again: NoteTurnEvent) => {
+    if (options.lifetime.aborted) return;
+    lastEnded.set(again.conversationId, again);
     try {
       options.turned(again);
     } catch (error) {
@@ -732,16 +740,26 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   async function ask(input: NoteRequestInput): Promise<NoteRequestStart> {
     if (!isRecord(input)) throw new InvalidInputError({ key: "error.agent.askRequest" });
     const mindId = words(input.mindId, 200);
-    const asked = (asking.get(mindId) ?? Promise.resolve()).then(() => askNow(input, mindId));
+    const clientId = input.clientId === undefined ? "" : words(input.clientId, 200);
+    const from = clientId === "" ? null : { clientId, gone: false };
+    if (from) askingFrom.add(from);
+    const asked = (asking.get(mindId) ?? Promise.resolve()).then(() =>
+      askNow(input, mindId, () => (from && !from.gone ? from.clientId : null)),
+    );
     const settled = asked.catch(() => undefined);
     asking.set(mindId, settled);
     void settled.then(() => {
+      if (from) askingFrom.delete(from);
       if (asking.get(mindId) === settled) asking.delete(mindId);
     });
     return asked;
   }
 
-  async function askNow(input: NoteRequestInput, mindId: string): Promise<NoteRequestStart> {
+  async function askNow(
+    input: NoteRequestInput,
+    mindId: string,
+    askedIn: () => string | null,
+  ): Promise<NoteRequestStart> {
     // Asked after the one before, IncarnaMind may be quitting by now, its database closed.
     if (options.lifetime.aborted) return { kind: "link" };
     const request = words(input.words, MAX_WORDS);
@@ -761,7 +779,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     const intoRunning = input.intoRunning === true;
-    const askedIn = input.clientId === undefined ? null : words(input.clientId, 200) || null;
     if (input.mode !== undefined && !(NOTE_MODES as readonly string[]).includes(input.mode)) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
@@ -811,7 +828,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           editors: new Set(),
         },
       ]);
-      if (askedIn !== null) askers.set(turnId, askedIn);
+      const asker = askedIn();
+      if (asker !== null) askers.set(turnId, asker);
       toldHeld(conversationId);
       options.changed?.(conversationId);
       return { kind: "sent", pairing, conversationId, turnId };
@@ -991,7 +1009,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       touchNote(conversation.id, mindId, noteTitle, at);
     });
-    if (askedIn !== null) askers.set(turnId, askedIn);
+    const asker = askedIn();
+    if (asker !== null) askers.set(turnId, asker);
     const run = begin({
       mindId,
       pairing,
@@ -2107,9 +2126,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         throw new TranslatableError({ key: "error.noteAsk.notDiscarded" });
       }
       options.changed?.(conversationId);
-      askers.delete(turnId);
       if (!wasHeld) return;
-      unhold(conversationId, turnId);
+      if (unhold(conversationId, turnId)) askers.delete(turnId);
       toldHeld(conversationId);
       // The oldest gone, the next may go now, if no request runs.
       nextHeld(conversationId);
@@ -2181,6 +2199,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * no request it asked has a window to apply its changes any more (#3901).
      */
     windowGone(clientId: string): void {
+      for (const each of askingFrom) {
+        if (each.clientId === clientId) each.gone = true;
+      }
+      // Ended, but not yet applied there: every window hears that no window will.
+      for (const last of [...lastEnded.values()]) {
+        if (last.askedIn === clientId) tellEndAgain({ ...last, askedIn: null });
+      }
       const left = new Set<string>();
       for (const [turnId, asker] of askers) {
         if (asker !== clientId) continue;

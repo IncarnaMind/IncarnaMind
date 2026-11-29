@@ -2124,6 +2124,84 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     },
   );
 
+  // protects=a window that goes before its request starts, while the request is still checked or while it is held behind another, names no window for it, and one that goes after the request ended but before applying its changes has every window told again of that end with no window named (#3901); fails_when=the core names a window that is gone, so the other windows keep the changes looking written with no window to apply them
+  it("names no window that went before the request started, while it was held, or before applying its end", async () => {
+    const checking = gate();
+    let checked = false;
+    const step = gate();
+    const run = runner(async (agent, request) => {
+      if (run.runs.length === 1) {
+        await rewrite(agent, mindIdOf(request), [[FARES, "Fares rose by a tenth."]]);
+        step.reached();
+        await step.shut;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, turns, ended } = await written({
+      ...run.adapter,
+      installed: async () => {
+        if (!checked) {
+          checked = true;
+          checking.reached();
+          await checking.shut;
+        }
+        return true;
+      },
+    });
+    const fromA = { mindId, words: "update the fares", clientId: "window-a" };
+    core.windowCalled(1, "askInNote", fromA);
+    const starting = core.askInNote(fromA);
+    await checking.at;
+    core.windowGone(1);
+    checking.open();
+    const start = await starting;
+    const turnId = idOf(start);
+    await step.at;
+    expect(turns.filter((each) => each.turnId === turnId).map((each) => each.askedIn)).toEqual(
+      turns.filter((each) => each.turnId === turnId).map(() => null),
+    );
+
+    const fromB = { mindId, words: "and the ferry", clientId: "window-b" };
+    core.windowCalled(2, "askInNote", fromB);
+    const held = await core.askInNote(fromB);
+    expect(held).toMatchObject({ kind: "sent" });
+    core.windowGone(2);
+    step.open();
+    expect(await ended(2)).toMatchObject({ turnId: idOf(held), askedIn: null });
+
+    const fromC = {
+      mindId,
+      words: "and once more",
+      clientId: "window-c",
+      conversationId: convOf(start),
+    };
+    core.windowCalled(3, "askInNote", fromC);
+    const last = idOf(await core.askInNote(fromC));
+    expect(await ended(3)).toMatchObject({ turnId: last, state: "landed", askedIn: "window-c" });
+    const told = turns.length;
+    core.windowGone(3);
+    expect(turns.slice(told)).toEqual([
+      expect.objectContaining({ turnId: last, state: "landed", askedIn: null }),
+    ]);
+  });
+
+  // protects=Discard of a turn it can't remove, such as the one running, leaves that request naming the window that asked it (#3901); fails_when=a Discard that removed nothing makes the request name no window, so its changes show as waiting in every other window at its end though the window that asked applies them
+  it("keeps the window that asked when Discard removes nothing", async () => {
+    const step = gate();
+    const run = runner(async (agent, request) => {
+      step.reached();
+      await step.shut;
+      await rewrite(agent, mindIdOf(request), [[FARES, "Fares rose by a tenth."]]);
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, ended } = await written(run.adapter);
+    const start = await core.askInNote({ mindId, words: "update the fares", clientId: "window-a" });
+    await step.at;
+    await core.discardInNote(convOf(start), idOf(start));
+    step.open();
+    expect(await ended()).toMatchObject({ turnId: idOf(start), askedIn: "window-a" });
+  });
+
   // protects=a request whose window stays open names it at its end, and one asked with no window named names none (#3901); fails_when=the end tells no window to apply the changes, or names one that never asked
   it("names the window that asked at the request's end, and none when none was named", async () => {
     const run = runner(async (agent, request) => {

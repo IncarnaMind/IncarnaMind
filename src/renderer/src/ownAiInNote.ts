@@ -241,6 +241,11 @@ const writingNow = new Map<
 >();
 /** The tab a turn asked here came from, so its changes land on that tab's kept history (#3839). */
 const askedTab = new Map<string, string>();
+/**
+ * By conversation, its last request that ended while another window, which asked it, was still
+ * there to apply its changes: drawn as written here meanwhile (#3901).
+ */
+const appliedElsewhere = new Map<string, { turnId: string; writing: NoteChangeApplied[] }>();
 /** What this window sent into a running request, by its turn, for when its AI takes it (#3765). */
 const sentHere = new Map<string, NoteAsked>();
 
@@ -287,7 +292,7 @@ onMindEditorOpen((mindId) => {
 /**
  * What a request's changes look like here as it is heard of: written while it runs; once it ends,
  * still written where the window that asked applies them, here or in another window open now, and
- * waiting again where none will.
+ * waiting again where none will, as when that window goes before it has.
  */
 function drawHeard(event: NoteTurnEvent): void {
   if (event.state === "working") {
@@ -302,11 +307,18 @@ function drawHeard(event: NoteTurnEvent): void {
     drawWriting(writing, true);
     return;
   }
-  const ran = writingNow.get(event.turnId);
+  const elsewhere = appliedElsewhere.get(event.conversationId);
+  const ran =
+    writingNow.get(event.turnId) ?? (elsewhere?.turnId === event.turnId ? elsewhere : null);
   if (!ran) return;
   writingNow.delete(event.turnId);
+  appliedElsewhere.delete(event.conversationId);
   if (askedHere.has(event.turnId)) return;
-  if (event.askedIn !== null && event.askedIn !== clientId) return;
+  if (event.askedIn !== null && event.askedIn !== clientId) {
+    // Until the window that asked applies them; told again should it go first.
+    appliedElsewhere.set(event.conversationId, { turnId: event.turnId, writing: ran.writing });
+    return;
+  }
   drawWriting(ran.writing, false);
 }
 

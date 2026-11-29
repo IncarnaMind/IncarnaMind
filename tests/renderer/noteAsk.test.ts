@@ -787,6 +787,27 @@ describe("a change made while the request runs (#3885)", () => {
     }
   });
 
+  // protects=a request that ended while the window that asked was still there keeps its changes drawn as written here until that window applies them, and shows them as waiting once the core tells again of that end with no window named, as when that window goes first (#3901); fails_when=changes the window that asked never applied stay looking written in another window
+  test("draws them as waiting when the window that asked goes before applying them", () => {
+    const { doc, editor } = openNote();
+    const unregister = registerMindEditor("m1", editor);
+    try {
+      const working = { conversationId: "c10", turnId: "t10", askedIn: "window-a" };
+      const applied = [{ mindId: "m1", request: "r10", changed: 0, added: 1, tables: 0 }];
+      tell(event({ ...working }));
+      proposed(doc, "r10");
+      tell(event({ ...working, applied }));
+      tell(event({ ...working, applied, state: "landed" }));
+      expect(written(editor)).toEqual(["r10"]);
+      tell(event({ ...working, applied, state: "landed", askedIn: null }));
+      expect(written(editor)).toEqual([]);
+      expect(waiting(editor)).toEqual(["r10"]);
+    } finally {
+      unregister();
+      editor.destroy();
+    }
+  });
+
   // protects=a request asked from this window names this window to the core, which tells every window that it applies the request's changes (#3901); fails_when=the core can't tell which window applies them
   test("names the window it was asked from", async () => {
     bridge.start = { kind: "started", pairing: claude, conversationId: "c9", turnId: "t9" };
