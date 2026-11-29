@@ -2,8 +2,8 @@
  * Finding, version-gating and inspecting the User's own OpenCode command line (#3653, ADR-0026):
  * version >= 2.4.2 checked BEFORE `opencode acp` is ever started (so older versions never contact
  * port 49374), `opencode debug agents --standalone` pinned to the v2.4.2 output shape, asks-nothing
- * only when none of write/edit/shell/webfetch asks and all four resolve to allow, and fail-soft
- * handling that logs one warning with the version and never logs raw output or headers.
+ * (`never`) when either edit/write or shell/bash resolves to allow, and fail-soft handling that
+ * logs one warning with the version and never logs raw output or headers.
  */
 import { spawn as spawnNode } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";

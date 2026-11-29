@@ -44,6 +44,7 @@ import { deleteOpenCodeSessions, runOpenCodeConversation } from "./opencodeAcp";
 import { modelsIn } from "./ownAiModels";
 import {
   codexHomeOf,
+  expandHome,
   opencodeConfigFileOf,
   opencodeConfigOf,
   opencodeDataOf,
@@ -662,10 +663,11 @@ export function createOwnAi({
           inspectSignal,
         ) => {
           const env = await processes.environment();
-          const dir = opencodeConfigOf(env);
+          const home = env.HOME || env.USERPROFILE || homedir();
+          const dir = expandHome(opencodeConfigOf(env), home);
           const custom = opencodeConfigFileOf(env);
           const watched = [
-            ...(custom ? [custom] : []),
+            ...(custom ? [expandHome(custom, home)] : []),
             ...(dir ? [join(dir, "opencode.json"), join(dir, "opencode.jsonc")] : []),
           ];
           const stamps = await Promise.all(

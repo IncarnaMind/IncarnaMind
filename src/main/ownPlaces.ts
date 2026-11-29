@@ -354,7 +354,7 @@ export const opencodeDbOf = (
   environment: Readonly<Record<string, string | undefined>>,
 ): string | undefined => environment.OPENCODE_DB?.trim() || undefined;
 
-const expandHome = (value: string, home: string): string =>
+export const expandHome = (value: string, home: string): string =>
   value === "~"
     ? home
     : value.startsWith("~/") || value.startsWith("~\\")
