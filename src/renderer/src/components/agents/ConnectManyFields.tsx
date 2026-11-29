@@ -199,6 +199,7 @@ export function ConnectManyFields({
 
   const claudeCode = selectedClients.find((client) => client.id === "claude-code");
   const codex = selectedClients.find((client) => client.id === "codex");
+  const opencode = selectedClients.find((client) => client.id === "opencode");
 
   return (
     <>
@@ -260,6 +261,11 @@ export function ConnectManyFields({
       {codex && (
         <p data-testid="connect-many-background-codex" className={dialogTextClass}>
           {t("agents.connect.background.codex")}
+        </p>
+      )}
+      {opencode && (
+        <p data-testid="connect-many-opencode-servers" className={dialogTextClass}>
+          {t("agents.connect.opencodeServers")}
         </p>
       )}
       <p className={dialogTextClass}>{t("agents.connectAll.eachOwn")}</p>

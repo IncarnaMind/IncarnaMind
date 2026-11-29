@@ -1,0 +1,96 @@
+/**
+ * OpenCode hosted-model picker description, connect/consent disclosure copy, and model
+ * classification helper (#3653, ADR-0022).
+ */
+import { describe, expect, test } from "vitest";
+import type { Language } from "../../src/core/language";
+import { dataKindKey } from "../../src/renderer/src/dataKinds";
+import { consentPurposeKey, modelDescriptionOf } from "../../src/renderer/src/opencodeHosted";
+import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
+import { isOpenCodeHostedModel } from "../../src/shared/opencodeModel";
+
+const translatorFor = (language: Language) => (key: MessageKey, params?: MessageParams) =>
+  translate(language, key, params);
+
+describe("OpenCode hosted-model detection", () => {
+  // protects=isOpenCodeHostedModel detects opencode/* (case-insensitive) and returns false for user providers or malformed names; fails_when=an opencode/* model is missed or a user provider is misclassified
+  test("classifies opencode/* and user-provider models accurately", () => {
+    expect(isOpenCodeHostedModel("opencode/big-pickle")).toBe(true);
+    expect(isOpenCodeHostedModel("OpenCode/glm-4.7-free")).toBe(true);
+    expect(isOpenCodeHostedModel("  opencode/gpt-5-nano  ")).toBe(true);
+    expect(isOpenCodeHostedModel("opencode/")).toBe(false);
+    expect(isOpenCodeHostedModel("/big-pickle")).toBe(false);
+    expect(isOpenCodeHostedModel("mystery-model")).toBe(false);
+    expect(isOpenCodeHostedModel("")).toBe(false);
+    expect(isOpenCodeHostedModel("anthropic/claude-haiku-5-5")).toBe(false);
+    expect(isOpenCodeHostedModel("openai/gpt-5")).toBe(false);
+    expect(isOpenCodeHostedModel("ollama/llama3")).toBe(false);
+  });
+});
+
+describe("OpenCode connect/consent disclosure and NoteModelChoice copy", () => {
+  // protects=where OpenCode is chosen or consented, plain EN/ZH copy states that with no model set up in OpenCode what is sent and read goes to opencode.ai, purpose uses OpenCode's note-only line, bad-config explains invalid JSON, and data kinds resolve to OpenCode wording; fails_when=disclosure omits opencode.ai or falls back to Claude Code wording
+  test.each(["en", "zh-CN"] as const)(
+    "OpenCode disclosure, purpose, data kinds, and bad-config copy in %s",
+    (language) => {
+      const t = translatorFor(language);
+      expect(t("agents.connect.opencodeServers")).toBe(
+        language === "en"
+          ? "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai)."
+          : "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
+      );
+      expect(t("noteAsk.problem.bad-config")).toBe(
+        language === "en"
+          ? "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON."
+          : "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
+      );
+      expect(
+        t(
+          consentPurposeKey({
+            id: "hosted-agents",
+            service: { id: "agent:oc1", name: "OpenCode", agentClient: "opencode" },
+            sends: [],
+          }),
+        ),
+      ).toBe(
+        language === "en"
+          ? "start OpenCode on this computer when you ask in a note"
+          : "在你于笔记底部提问时，在这台电脑上启动 OpenCode",
+      );
+      expect(
+        consentPurposeKey({
+          id: "hosted-agents",
+          service: { id: "agent:cc1", name: "Claude Code", agentClient: "claude-code" },
+          sends: [],
+        }),
+      ).toBe("consent.flow.hosted-agents.purpose");
+      expect(dataKindKey(null, "note-requests", "opencode")).toBe(
+        "consent.data.note-requests.opencode",
+      );
+      expect(dataKindKey(null, "own-ai-context", "opencode")).toBe(
+        "consent.data.own-ai-context.opencode",
+      );
+    },
+  );
+
+  // protects=NoteModelChoice shows the localized opencode.ai description for opencode/* models and keeps each user provider's own description; fails_when=an opencode/* model hides its opencode.ai host
+  test.each(["en", "zh-CN"] as const)(
+    "NoteModelChoice labels opencode/* models as OpenCode's servers in %s",
+    (language) => {
+      const t = translatorFor(language);
+      expect(
+        modelDescriptionOf({ value: "opencode/big-pickle", description: "Free model" }, t),
+      ).toBe(
+        language === "en"
+          ? "Runs on OpenCode’s servers (opencode.ai)"
+          : "运行在 OpenCode 的服务器（opencode.ai）",
+      );
+      expect(
+        modelDescriptionOf(
+          { value: "anthropic/claude-haiku-5-5", description: "Your Anthropic key" },
+          t,
+        ),
+      ).toBe("Your Anthropic key");
+    },
+  );
+});

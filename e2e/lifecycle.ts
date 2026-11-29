@@ -270,6 +270,15 @@ ConvertTo-Json -InputObject $rows -Compress
 export function listedCopies(tag: string, executable?: string): ListedCopy[] {
   if (!tag || /\s/.test(tag))
     throw new Error("A lifecycle process tag must be one nonempty argument.");
+  return listedProcesses(tag, (args) => hasTag(args, tag), executable);
+}
+
+/** The processes of the app's executables whose command line has `text` and `matches`. */
+function listedProcesses(
+  text: string,
+  matches: (args: string) => boolean,
+  executable?: string,
+): ListedCopy[] {
   const executables = executable
     ? [executable]
     : [mainExecutable(), ...ownedExecutables, process.env.INCARNAMIND_PACKAGED_UPDATED_APP];
@@ -291,7 +300,7 @@ export function listedCopies(tag: string, executable?: string): ListedCopy[] {
         windowsHide: true,
         env: {
           ...process.env,
-          INCARNAMIND_PROCESS_TAG: tag,
+          INCARNAMIND_PROCESS_TAG: text,
           INCARNAMIND_PROCESS_FOLDERS: JSON.stringify(prefixes),
         },
       },
@@ -308,7 +317,7 @@ export function listedCopies(tag: string, executable?: string): ListedCopy[] {
         typeof row.args !== "string"
       )
         throw new Error("The Windows lifecycle process inventory has an invalid row.");
-      return hasTag(row.args, tag) ? [{ pid: row.pid, args: row.args }] : [];
+      return matches(row.args) ? [{ pid: row.pid, args: row.args }] : [];
     });
   }
   const uid = process.getuid?.();
@@ -322,7 +331,7 @@ export function listedCopies(tag: string, executable?: string): ListedCopy[] {
     return pid &&
       Number(owner) === uid &&
       prefixes.some((prefix) => args.startsWith(prefix)) &&
-      hasTag(args, tag)
+      matches(args)
       ? [{ pid: Number(pid), args }]
       : [];
   });
@@ -332,6 +341,59 @@ export const copiesWith = (tag: string, relaunching = false): number[] =>
   listedCopies(tag).flatMap(({ pid, args }) =>
     !args.includes("--type=") || (relaunching && args.includes("--type=relauncher")) ? [pid] : [],
   );
+
+/**
+ * The Chromium helpers still running on `dataDir`: the GPU process, the network service and the
+ * renderers name it in `--user-data-dir`, and they end a moment after their copy's main process.
+ * On Linux the network service then writes its cache index into the folder, so a folder removed
+ * before they have ended comes back (#1741).
+ */
+export const helpersOn = (dataDir: string, executable?: string): ListedCopy[] =>
+  listedProcesses(dataDir, (args) => namesDataFolder(args, dataDir), executable);
+
+/**
+ * Whether a command line, as the system lists it, gives `--user-data-dir` the value `dataDir`. The
+ * list joins arguments with spaces, and on Windows a path with a space is printed quoted: the
+ * whole argument when Node started the copy, the value alone when Chromium started a helper.
+ */
+export function namesDataFolder(args: string, dataDir: string): boolean {
+  const printed = [
+    `--user-data-dir=${dataDir}`,
+    `"--user-data-dir=${dataDir}"`,
+    `--user-data-dir="${dataDir}"`,
+  ];
+  return printed.some((text) => {
+    for (let at = args.indexOf(text); at !== -1; at = args.indexOf(text, at + 1)) {
+      const before = args[at - 1];
+      const after = args[at + text.length];
+      if ((before === undefined || /\s/.test(before)) && (after === undefined || /\s/.test(after)))
+        return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Waits until no helper of a copy runs on `dataDir`. A helper still running would write the folder
+ * back once it was removed, so this fails naming each one, and the caller keeps the folder.
+ */
+export async function waitForHelpersToEnd(
+  dataDir: string,
+  { timeout = 5_000, executable }: { timeout?: number; executable?: string } = {},
+): Promise<void> {
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    const running = helpersOn(dataDir, executable);
+    if (running.length === 0) return;
+    if (performance.now() > deadline)
+      throw new Error(
+        `Helpers still run on the data folder after ${timeout} ms, so it is kept: ${dataDir}\n${running
+          .map(({ pid, args }) => `${pid} ${args}`)
+          .join("\n")}`,
+      );
+    await new Promise((done) => setTimeout(done, 100));
+  }
+}
 
 export function killCopies(tag: string, executable?: string): number[] {
   for (const { pid } of listedCopies(tag, executable)) {

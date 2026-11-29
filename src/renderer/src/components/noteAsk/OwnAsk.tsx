@@ -12,27 +12,14 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { useLanguage, useT } from "../../i18n";
 import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
 import { visible } from "../../visibleText";
-import { lastingWords, steersWords } from "./ownAskWords";
+import { ASKS_NOTHING, lastingWords, steersWords } from "./ownAskWords";
+
+export { ASKS_NOTHING };
 
 type Translate = ReturnType<typeof useT>;
 
 /** Stands for a value inside a sentence, so the value can be drawn as code. */
 const SLOT = "\u0000";
-
-/**
- * The modes of the AI's own that ask nothing (#3653): Claude Code's auto mode and the one that skips
- * every question, and Codex's.
- */
-export const ASKS_NOTHING: ReadonlySet<string> = new Set([
-  "auto",
-  "bypassPermissions",
-  // Codex's approval policy, its full access, and a reviewer of its own that decides in the
-  // User's place.
-  "never",
-  "dangerFullAccess",
-  "auto_review",
-  "guardian_subagent",
-]);
 
 function titleText(t: Translate, action: NoteAction): string {
   if (action.kind === "web") return t("ownAsk.title.web", { host: visible(action.host ?? "") });
