@@ -77,6 +77,7 @@ export function startAutoUpdates(
   installFailed: (error: unknown, language: Language, reopens: boolean) => void,
   installStarted: (reopens: boolean) => void,
   prepareInstall: (targetVersion: string, reopens: boolean) => void,
+  frontWindow?: () => BrowserWindow | null,
 ): void {
   if (!app.isPackaged) return;
   removeOldInstallId();
@@ -96,7 +97,7 @@ export function startAutoUpdates(
   nativeUpdater.on("before-quit-for-update", () => {
     if (preparedReopens !== undefined) beginInstall(preparedReopens);
   });
-  checkForUpdates(core, settleQuit, installFailed, beginInstall, prepare).catch(
+  checkForUpdates(core, settleQuit, installFailed, beginInstall, prepare, frontWindow).catch(
     (error: unknown) => {
       // Offline, rate-limited, or no release yet: the next start tries again.
       console.warn("The update check failed:", error);
@@ -110,6 +111,7 @@ async function checkForUpdates(
   installFailed: (error: unknown, language: Language, reopens: boolean) => void,
   beginInstall: (reopens: boolean) => void,
   prepare: (version: string, reopens: boolean) => boolean,
+  frontWindow?: () => BrowserWindow | null,
 ): Promise<void> {
   if (!(await core.getPrivacySettings()).automaticUpdateChecks) return;
   const { language } = await core.getSettings();
@@ -150,7 +152,7 @@ async function checkForUpdates(
     const { version } = result.updateInfo;
 
     if (!installable) {
-      if (await ask(language, "available", version)) {
+      if (await ask(language, "available", version, frontWindow)) {
         await systemBrowser.open(`${RELEASES_PAGE}/tag/v${version}`);
       }
       return;
@@ -167,7 +169,7 @@ async function checkForUpdates(
     const targetVersion = downloaded?.version;
     if (!targetVersion)
       throw new Error("The update download completed without its target version.");
-    if (await ask(language, "ready", targetVersion)) {
+    if (await ask(language, "ready", targetVersion, frontWindow)) {
       await restartToInstall(
         {
           quitAndInstall() {
@@ -233,6 +235,7 @@ async function ask(
   language: Language,
   prompt: "available" | "ready",
   version: string,
+  frontWindow?: () => BrowserWindow | null,
 ): Promise<boolean> {
   const options = {
     type: "info" as const,
@@ -242,7 +245,9 @@ async function ask(
     defaultId: 0,
     cancelId: 1,
   };
-  const window = BrowserWindow.getAllWindows().find((it) => it.isVisible());
-  const { response } = await showMessageBox(window ?? null, options);
+  const window = frontWindow
+    ? frontWindow()
+    : (BrowserWindow.getAllWindows().find((it) => it.isVisible()) ?? null);
+  const { response } = await showMessageBox(window, options);
   return response === 0;
 }

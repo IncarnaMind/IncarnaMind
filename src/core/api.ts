@@ -4515,6 +4515,10 @@ export interface WindowLayout {
   conversationId: string | null;
   /** Where the window's one assistant sits, outside the groups, and its sizes. */
   assistant: AssistantPlace;
+  /** Whether this window's sidebar is hidden (#3937); falls back to device setting for "main". */
+  sidebarHidden?: boolean;
+  /** This window's sidebar width in CSS pixels (#3937); falls back to device setting for "main". */
+  sidebarWidth?: number;
 }
 
 /**
@@ -4636,7 +4640,9 @@ export type LayoutChange =
   /** Moves, resizes, folds or unfolds the assistant: what is given changes, the rest stays. */
   | { type: "assistant"; place: Partial<AssistantPlace> }
   /** The conversation the assistant shows; null for a New chat (#258). */
-  | { type: "conversation"; conversationId: string | null };
+  | { type: "conversation"; conversationId: string | null }
+  /** This window's sidebar visibility and/or width in CSS pixels (#3937). */
+  | { type: "sidebar"; hidden?: boolean; width?: number };
 
 /**
  * The kinds of Document (ADR-0011): files of PDF, plain text, Markdown, Word
@@ -13567,12 +13573,43 @@ export type OwnAiCheckStart =
       versions?: { found: string; lowest: string };
     };
 
+/** A check on the User's own AI started in the background (#3937). */
+export interface OwnAiCheckStarted {
+  mindId: string;
+  pairing: AgentPairing;
+  at: string;
+}
+
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
 export interface OwnAiCheckEnd {
   mindId: string;
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
   problem: OwnAiCheckProblem | null;
+}
+
+/** Built-in Check actions whose running state is shared across open windows (#3937). */
+export type RunningCheckAction =
+  | Exclude<ClaimCheckAction, "find-support" | "check-against-document">
+  | "whole-mind"
+  | "reading";
+
+/** A built-in Check running on a Note right now, shared across windows (#3937). */
+export interface RunningNoteCheck {
+  mindId: string;
+  requestId: string;
+  action: RunningCheckAction;
+}
+
+/** Event emitted when a built-in Check on a Note starts or finishes (#3937). */
+export interface NoteCheckRunningEvent extends RunningNoteCheck {
+  running: boolean;
+}
+
+/** All checks running across the app right now, so a second window shows them with Stop (#3937). */
+export interface RunningChecks {
+  builtIn: RunningNoteCheck[];
+  ownAi: OwnAiCheckStarted[];
 }
 
 /** A check of a Note-input reply on the User's own AI ended (#3889). */
@@ -16717,6 +16754,8 @@ export interface CoreApi {
   checkWithOwnAi(mindId: string, pairingId?: string): Promise<OwnAiCheckStart>;
   /** Stops the check running on the User's own AI for the Note, if one is: nothing of it lands. */
   stopOwnAiCheck(mindId: string): Promise<void>;
+  /** Lists built-in and own-AI checks running right now so every window shows them with Stop (#3937). */
+  listRunningChecks(): Promise<RunningChecks>;
   /**
    * Checks a landed Note-input reply on the User's own command-line AI, in the background, using
    * the same sentence check a Note runs (ADR-0032, #3889).
@@ -17175,6 +17214,10 @@ export interface CoreEvents {
   "agents.activity": AgentActivity;
   /** A request to the User's own AI was made or read (see `listAgentRequests`). */
   "agents.request": AgentRequest;
+  /** A built-in Check on a Note started or finished (#3937). */
+  "check.running": NoteCheckRunningEvent;
+  /** A check on the User's own AI started in the background (see `checkWithOwnAi`, #3937). */
+  "agents.ownCheckStarted": OwnAiCheckStarted;
   /** A check on the User's own AI ended (see `checkWithOwnAi`). */
   "agents.ownCheck": OwnAiCheckEnd;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
@@ -17720,6 +17763,7 @@ const methods: Record<CoreApiMethod, true> = {
   frontAgent: true,
   checkWithOwnAi: true,
   stopOwnAiCheck: true,
+  listRunningChecks: true,
   checkReplyWithOwnAi: true,
   stopReplyCheck: true,
   askInNote: true,

@@ -180,6 +180,8 @@ export interface FilesBridge {
   logError(report: RendererErrorReport): void;
   /** Calls `listener` with each command chosen in the application menu. Returns how to stop. */
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+  /** Opens a new window on Home, on the same Library (#3937). */
+  openNewWindow(): Promise<void>;
   /** Tells the application menu whether the sidebar is hidden, so View says "Hide Sidebar" or "Show Sidebar". */
   setSidebarHidden(hidden: boolean): void;
   /**
@@ -306,6 +308,8 @@ export const FILES_CHANNELS = {
   runsWithoutSandbox: "files:runsWithoutSandbox",
   takeUnexpectedEnd: "files:takeUnexpectedEnd",
   logError: "files:logError",
+  /** From the page: open a new window on Home (#3937). */
+  openNewWindow: "app:openNewWindow",
   /** From the page: the sidebar is hidden (true) or shown (false), for the View menu's label. */
   sidebarHidden: "app:sidebarHidden",
   /** From the page: the picture viewer is open (true) or closed (false), for the View menu's zoom items. */

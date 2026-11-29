@@ -18,11 +18,14 @@ import {
   type ClaimCheckAttributes,
   type ClaimCheckPart,
   type ClaimPartSpan,
+  type NoteCheckRunningEvent,
   type ProviderError,
+  type RunningNoteCheck,
 } from "../../core/api";
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { parseQuotedWords, type QuotedWordsOnPage, quotedWordsAt } from "../../shared/citations";
 import { INLINE_NODE } from "../../shared/sentences";
+import { endOwnedCheckHold, isCheckHoldOwned, resetCheckHolds } from "./checkHoldSync";
 import { core } from "./core";
 import { citationDecision, citationsOf, partDecisions } from "./editor/alreadyCited";
 import { citationInsertionPoint } from "./editor/citationInsertion";
@@ -137,12 +140,91 @@ export const dismissCheckProblem = (mindId: string) => setFor("problems", mindId
 const backgroundRun = (requestId: string | undefined): CheckRunning | null =>
   requestId === undefined ? null : { requestId, action: "whole-mind" };
 
+/** Request ids started in this window, whose local lifecycle owns `running` transitions (#3937). */
+const localRequests = new Set<string>();
+/** Active local Check started in this window, per Mind (#3937). */
+const localByMind = new Map<string, CheckRunning>();
+/** Active remote Checks started in other windows, per Mind and requestId (#3937). */
+const remoteByMind = new Map<string, Map<string, CheckRunning>>();
+
+function shownRunningOf(mindId: string): CheckRunning | null {
+  const local = localByMind.get(mindId);
+  if (local) return local;
+  const remote = remoteByMind.get(mindId);
+  if (remote) {
+    const first = remote.values().next();
+    if (!first.done) return first.value;
+  }
+  return backgroundRun(useChecks.getState().background[mindId]?.[0]);
+}
+
 /**
- * Records a check of a Mind as running, or as no longer running (null): then a check of what the
- * assistant wrote that still runs there is the one the badge shows.
+ * Records a check of a Mind as running, or as no longer running (null): falls back to any check
+ * still running in another window, then a check of what the assistant wrote.
  */
-export const setCheckRunning = (mindId: string, running: CheckRunning | null) =>
-  setFor("running", mindId, running ?? backgroundRun(useChecks.getState().background[mindId]?.[0]));
+export function setCheckRunning(mindId: string, running: CheckRunning | null): void {
+  const previous = localByMind.get(mindId);
+  if (running) {
+    if (previous && previous.requestId !== running.requestId) {
+      localRequests.delete(previous.requestId);
+    }
+    localByMind.set(mindId, running);
+    localRequests.add(running.requestId);
+  } else if (previous) {
+    localByMind.delete(mindId);
+    localRequests.delete(previous.requestId);
+  }
+  setFor("running", mindId, shownRunningOf(mindId));
+}
+
+/** Follows a built-in Check running in another window so both windows show progress and Stop (#3937). */
+export function heardCheckRunning(event: NoteCheckRunningEvent): void {
+  if (event.running) {
+    if (localRequests.has(event.requestId) || isCheckHoldOwned(event.requestId)) return;
+    let remote = remoteByMind.get(event.mindId);
+    if (!remote) {
+      remote = new Map();
+      remoteByMind.set(event.mindId, remote);
+    }
+    remote.set(event.requestId, { requestId: event.requestId, action: event.action });
+    const next = shownRunningOf(event.mindId);
+    useChecks.setState((state) => {
+      const problems =
+        state.problems[event.mindId]?.kind === "running"
+          ? Object.fromEntries(Object.entries(state.problems).filter(([id]) => id !== event.mindId))
+          : state.problems;
+      return {
+        problems,
+        running: next ? { ...state.running, [event.mindId]: next } : state.running,
+      };
+    });
+    return;
+  }
+  if (endOwnedCheckHold(event.mindId, event.requestId)) return;
+  if (localRequests.has(event.requestId)) return;
+  const remote = remoteByMind.get(event.mindId);
+  if (remote) {
+    remote.delete(event.requestId);
+    if (remote.size === 0) remoteByMind.delete(event.mindId);
+  }
+  setFor("running", event.mindId, shownRunningOf(event.mindId));
+}
+
+/** Seeds built-in Checks already running when a window opens (#3937). */
+export function hydrateRunningChecks(list: readonly RunningNoteCheck[]): void {
+  for (const each of list) {
+    if (localRequests.has(each.requestId) || isCheckHoldOwned(each.requestId)) continue;
+    heardCheckRunning({ ...each, running: true });
+  }
+}
+
+/** Clears tracked remote/local cross-window check state (for tests). */
+export function resetCheckSync(): void {
+  localRequests.clear();
+  localByMind.clear();
+  remoteByMind.clear();
+  resetCheckHolds();
+}
 
 /** A check of what the assistant wrote in a Mind began or ended (#2830): its badge shows it while nothing else runs. */
 export function backgroundCheck(mindId: string, requestId: string, running: boolean): void {
@@ -270,7 +352,7 @@ export async function checkSentences(
   }
   const requestId = crypto.randomUUID();
   setFor("problems", mindId, null);
-  setFor("running", mindId, { requestId, action });
+  setCheckRunning(mindId, { requestId, action });
   let result: CheckSentencesResult | Extract<CheckProblem, { kind: "failed" }>;
   try {
     result = await core.checkSentences({
@@ -296,7 +378,7 @@ export async function checkSentences(
         }),
     };
   } finally {
-    setFor("running", mindId, null);
+    setCheckRunning(mindId, null);
   }
   const waiting =
     result.kind === "waiting" || result.kind === "checked" ? result.waiting : undefined;
@@ -428,12 +510,27 @@ export function stopCheck(mindId: string): void {
   const running = all[mindId];
   if (!running) return;
   const written = background[mindId] ?? [];
-  for (const requestId of written.includes(running.requestId) ? written : [running.requestId]) {
+  const remote = remoteByMind.get(mindId);
+  const ids = written.includes(running.requestId)
+    ? written
+    : remote && !localByMind.has(mindId)
+      ? [...remote.keys()]
+      : [running.requestId];
+  for (const requestId of ids) {
     void core.cancelCheck(requestId);
   }
   // A Check waiting for its Documents has sent nothing yet: it ends here, and the steps after its
   // wait find it gone (#3906).
-  if (running.action === "reading") setCheckRunning(mindId, null);
+  if (running.action === "reading") {
+    if (localRequests.has(running.requestId)) setCheckRunning(mindId, null);
+    else
+      heardCheckRunning({
+        mindId,
+        requestId: running.requestId,
+        action: "reading",
+        running: false,
+      });
+  }
 }
 
 /** Checks a sentence again, as it was checked, or in every Document. */

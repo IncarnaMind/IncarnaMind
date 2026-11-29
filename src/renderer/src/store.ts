@@ -75,6 +75,7 @@ import {
   groupsMerged,
   type LayoutSlice,
   type TabNotice,
+  WINDOW_ID,
 } from "./layoutSlice";
 import { type LibraryBridge, mindToAskIn } from "./libraryBridges";
 import type { WordsInLine } from "./lineNames";
@@ -1289,10 +1290,15 @@ export const useAppStore = create<AppState>()((set, get) => {
           return null;
         });
         // Before the tabs are drawn: a link opens in front, and an empty layout opens Home,
-        // while an open Note the User quit in stays in front (#3819).
+        // while an open Note the User quit in stays in front (#3819, #3937).
         const hasOpenTabs = get().layout?.groups.some((group) => group.tabs.length > 0) ?? false;
         if (linked) showOpened({ item: linked, front: true });
-        else if (!setup.show && launchedBefore && !reloaded && !hasOpenTabs) {
+        else if (
+          !setup.show &&
+          (launchedBefore || WINDOW_ID !== "main") &&
+          !reloaded &&
+          !hasOpenTabs
+        ) {
           await get().openHome({ first: true });
         }
         const read = {

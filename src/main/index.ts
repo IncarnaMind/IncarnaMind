@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -67,7 +68,7 @@ import { isCaptureWindow } from "./meetings/captureWindow";
 import { isGuideWindow, servePermissionGuide } from "./meetings/guide";
 import { isPanelWindow, serveMeetingPanel } from "./meetings/panel";
 import { watchSummaryClosing } from "./meetings/summaryClosing";
-import { installAppMenu } from "./menu";
+import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
 import { createSystemNotifications } from "./notifications";
 import { createOpenNoteEditor } from "./openNoteEditor";
 import { chooseExecutor, createElectronAdapters, homeFolder, systemBrowser } from "./platform";
@@ -93,7 +94,14 @@ import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
 import { guardQuit } from "./unsavedChanges";
 import { canReopenAfterUpdate, registerUpdateCheck, startAutoUpdates } from "./updater";
-import { keepWindowPlace, windowPlace } from "./windowState";
+import {
+  cascadeWindowPlace,
+  createWindowStore,
+  openSavedWindows,
+  savedWindows,
+  showPreparedWindow,
+  type WindowPlace,
+} from "./windowState";
 
 // A test build refuses the real home folder before anything is written. It says why on stderr and
 // exits: a dialog would leave the smoke test waiting.
@@ -351,26 +359,75 @@ const shownWindows = new WeakSet<BrowserWindow>();
 const served = Promise.withResolvers<void>();
 handle(SERVED_CHANNEL, () => served.promise);
 
-/** The app's windows: not the hidden one that records a Meeting's audio, nor the floating panel. */
-const appWindows = () =>
-  BrowserWindow.getAllWindows().filter(
-    (window) => !isCaptureWindow(window) && !isPanelWindow(window) && !isGuideWindow(window),
-  );
+const DEFAULT_WINDOW_SIZE = { width: 1280, height: 800 };
+const MIN_WINDOW_SIZE = { width: 900, height: 560 };
+
+const windowStore = createWindowStore(app.getPath("userData"));
+const mruWindows: BrowserWindow[] = [];
+const windowIds = new WeakMap<BrowserWindow, string>();
+
+const isAppWindow = (window: BrowserWindow) =>
+  !isCaptureWindow(window) && !isPanelWindow(window) && !isGuideWindow(window);
+
+function rememberMru(window: BrowserWindow): void {
+  const index = mruWindows.indexOf(window);
+  if (index !== -1) mruWindows.splice(index, 1);
+  if (!window.isDestroyed()) mruWindows.unshift(window);
+}
+
+function appendMru(window: BrowserWindow): void {
+  if (!window.isDestroyed() && !mruWindows.includes(window)) mruWindows.push(window);
+}
+
+function forgetMru(window: BrowserWindow): void {
+  const index = mruWindows.indexOf(window);
+  if (index !== -1) mruWindows.splice(index, 1);
+}
+
+const windowIdOf = (window: BrowserWindow): string => windowIds.get(window) ?? "main";
+
+/** The app's windows in MRU order (window used last first): never capture, panel or guide windows (#3937). */
+const appWindows = () => {
+  const all = BrowserWindow.getAllWindows().filter(isAppWindow);
+  const ordered = mruWindows.filter((window) => !window.isDestroyed() && all.includes(window));
+  for (const window of all) {
+    if (!ordered.includes(window)) ordered.push(window);
+  }
+  return ordered;
+};
 
 /** The windows that hear the core's events: the app's, and the floating panel during a call. */
 const listeningWindows = () =>
   BrowserWindow.getAllWindows().filter((window) => !isCaptureWindow(window));
+
+/** Reopens every window kept in `window.json` (the last-closed window, or every window after open-at-login; #3937). */
+function reopenSavedWindows(): BrowserWindow {
+  return openSavedWindows(
+    app.getPath("userData"),
+    DEFAULT_WINDOW_SIZE,
+    MIN_WINDOW_SIZE,
+    (place, { save, focus }) => createWindow({ id: place.id, place, save, focus }),
+  );
+}
+
+/** Opens a fresh window on Home, cascaded from the front window so they never stack exactly (#3937). */
+function openNewWindow(): BrowserWindow | null {
+  if (closingForUpdate || !core) return null;
+  const place = cascadeWindowPlace(appWindows()[0] ?? null, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE);
+  return createWindow({ id: randomUUID(), place, focus: true });
+}
 
 function showFront(): BrowserWindow | null {
   if (closingForUpdate) return null;
   const [front] = appWindows();
   if (!front) {
     // Before the core is there, the start in progress makes the first window itself.
-    return core ? createWindow() : null;
+    return core ? reopenSavedWindows() : null;
   }
   if (front.isMinimized()) front.restore();
   front.show();
   front.focus();
+  rememberMru(front);
   app.focus({ steal: true });
   return front;
 }
@@ -450,24 +507,44 @@ function exposeCore(core: Core): void {
     });
   }
   core.onAnyEvent((name, payload) => {
-    // An outside agent asked to show a Citation (#351), or made something for a request the User
-    // made from IncarnaMind (#3534): the app comes in front to show it, in a new window once
-    // loaded if none is open.
-    const brings =
-      name === "agents.citationShown" ||
-      (name === "agents.opened" && payload !== null && "front" in payload && payload.front);
-    if (brings && closingForUpdate) return;
-    if (brings && appWindows().length === 0) {
-      const window = createWindow();
-      window.webContents.once("did-finish-load", () =>
-        window.webContents.send(EVENT_CHANNEL, name, payload),
-      );
+    // An outside agent asked to show a Citation (#351), or made something or opened a link (#3534):
+    // route only to the window used last (or reopen the last layout window if none is open, #3937).
+    if (name === "agents.citationShown" || name === "agents.opened") {
+      const brings =
+        name === "agents.citationShown" ||
+        (payload !== null && "front" in payload && payload.front);
+      if (closingForUpdate) return;
+      const [target] = appWindows();
+      if (!target) {
+        const window = reopenSavedWindows();
+        window.webContents.once("did-finish-load", () => {
+          if (!window.isDestroyed()) window.webContents.send(EVENT_CHANNEL, name, payload);
+        });
+        if (brings) {
+          window.once("ready-to-show", () => {
+            if (!window.isDestroyed()) {
+              window.focus();
+              app.focus({ steal: true });
+            }
+          });
+        }
+        return;
+      }
+      if (!target.isDestroyed()) {
+        if (target.webContents.isLoading()) {
+          target.webContents.once("did-finish-load", () => {
+            if (!target.isDestroyed()) target.webContents.send(EVENT_CHANNEL, name, payload);
+          });
+        } else {
+          target.webContents.send(EVENT_CHANNEL, name, payload);
+        }
+      }
+      if (brings) showFront();
       return;
     }
     for (const window of listeningWindows()) {
       if (!window.isDestroyed()) window.webContents.send(EVENT_CHANNEL, name, payload);
     }
-    if (brings) showFront();
   });
 }
 
@@ -491,15 +568,24 @@ function reopenAfterCrash(window: BrowserWindow): void {
   });
 }
 
-function createWindow(): BrowserWindow {
-  const dataDir = app.getPath("userData");
-  const place = windowPlace(dataDir, { width: 1280, height: 800 }, { width: 900, height: 560 });
+function createWindow(options?: {
+  id?: string;
+  place?: WindowPlace;
+  focus?: boolean;
+  save?: boolean;
+}): BrowserWindow {
+  const id = options?.id ?? "main";
+  const place = options?.place ??
+    savedWindows(app.getPath("userData"), DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE)[0] ?? {
+      ...DEFAULT_WINDOW_SIZE,
+      maximized: false,
+    };
   const window = new BrowserWindow({
     ...(place.x !== undefined && place.y !== undefined ? { x: place.x, y: place.y } : {}),
     width: place.width,
     height: place.height,
-    minWidth: 900,
-    minHeight: 560,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
     show: false,
     title: "IncarnaMind",
     // The frame (DESIGN.md), as the approved canvas has it: the sidebar's colour, which the
@@ -520,28 +606,58 @@ function createWindow(): BrowserWindow {
       webviewTag: true,
     },
   });
+  const shouldFocus = options?.focus !== false;
+  windowIds.set(window, id);
+  if (shouldFocus) rememberMru(window);
+  else appendMru(window);
+  const contentsId = window.webContents.id;
   allowCanvases(window, () => core, logger);
+  window.on("focus", () => {
+    rememberMru(window);
+    setFocusedMenuWindow(window);
+  });
   window.once("ready-to-show", () => {
     if (closingForUpdate) return;
-    if (place.maximized) window.maximize();
-    window.show();
+    showPreparedWindow(window, {
+      maximized: place.maximized,
+      focus: shouldFocus,
+      stealAppFocus: options?.focus === true,
+      onFocused: () => {
+        rememberMru(window);
+        setFocusedMenuWindow(window);
+      },
+      stealFocus: () => app.focus({ steal: true }),
+    });
     shownWindows.add(window);
     finishStartup();
   });
-  keepWindowPlace(window, dataDir);
+  windowStore.track(
+    id,
+    window,
+    place,
+    ({ keptLayout }) => {
+      if (!keptLayout) core?.dropLayout(id);
+    },
+    ...(options?.save !== undefined ? [{ save: options.save }] : []),
+  );
   themeWindow(window, "frame");
   reportFullScreen(window);
   // A Meeting's hidden capture window doesn't keep the app running once its last window
   // closes, where closing the last window quits (Windows, Linux, unless IncarnaMind keeps running
   // in the tray): quitting saves the recording.
   window.on("closed", () => {
+    forgetMru(window);
+    forgetMenuWindow(contentsId);
     if (closingLastWindowQuits(process.platform, keepsRunning()) && appWindows().length === 0)
       appEnd.quit("lastWindow");
   });
   watchSummaryClosing(window, async () => (await core?.getSettings())?.language ?? "en");
   reopenAfterCrash(window);
   appEnd.watchSessionEnd(window, {
-    store: () => core?.sessionEnding() ?? { count: 0, minds: [] },
+    store: () => {
+      windowStore.markQuitting();
+      return core?.sessionEnding() ?? { count: 0, minds: [] };
+    },
     record: (unsaved) => {
       if (instance.kind !== "owner") return;
       if (unsaved.count > 0) instance.owner.sessionEnded(unsaved);
@@ -558,8 +674,8 @@ function createWindow(): BrowserWindow {
     if (event.url !== window.webContents.getURL()) event.preventDefault();
   });
 
-  // The window's name: the core keeps each window's tabs and groups under it.
-  const query: Record<string, string> = { window: "main", ...(testHooks && { testHooks: "1" }) };
+  // The window's name: the core keeps each window's tabs, groups and sidebar under it.
+  const query: Record<string, string> = { window: id, ...(testHooks && { testHooks: "1" }) };
   if (rendererUrl) {
     const url = new URL(rendererUrl);
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
@@ -589,7 +705,13 @@ function installMenuInLanguage(core: Core): void {
   const install = (language: Language) => {
     if (language === shown) return;
     shown = language;
-    installAppMenu(language, { developer, windows: appWindows, quit: appEnd.quit });
+    installAppMenu(language, {
+      developer,
+      windows: appWindows,
+      newWindow: () => void openNewWindow(),
+      openSettings: () => showFrontAndSend(FILES_CHANNELS.menuCommand, "settings.open"),
+      quit: appEnd.quit,
+    });
   };
   install(resolveLanguage("system", app.getPreferredSystemLanguages()));
   core.getSettings().then(
@@ -659,13 +781,27 @@ app.whenReady().then(async () => {
   if (startedWithoutWindow) {
     logger.info("app.startup.openedAtLoginWithoutWindow");
   } else {
-    const first = createWindow();
+    const toRestore = savedWindows(app.getPath("userData"), DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE);
+    const [firstSaved, ...restSaved] = toRestore;
+    const first = createWindow({
+      id: firstSaved?.id ?? "main",
+      ...(firstSaved && { place: firstSaved }),
+      save: restSaved.length === 0,
+    });
     logger.info("app.startup.windowReturned");
     // The core's start holds this thread, for seconds on a slow disk, and the page can neither
     // load nor show while it does (#2104): the window shows its frame first, and the page's calls
     // wait until everything is served.
     await firstPaint(first);
     logger.info("app.startup.windowPainted");
+    restSaved.forEach((saved, index) => {
+      createWindow({
+        id: saved.id,
+        place: saved,
+        save: index === restSaved.length - 1,
+        focus: false,
+      });
+    });
   }
   const held = await storage;
   try {
@@ -680,7 +816,7 @@ app.whenReady().then(async () => {
     core = createCore({
       ...adapters,
       agents: { ...adapters.agents, openNoteEditor },
-      notifications: createSystemNotifications(appWindows),
+      notifications: createSystemNotifications(appWindows, windowIdOf),
       ...callWatching(),
       loginItem: systemLoginItems
         ? createSystemLoginItem({
@@ -720,9 +856,10 @@ app.whenReady().then(async () => {
     () => BrowserWindow.getFocusedWindow() ?? appWindows()[0] ?? null,
     () => appEnd.quit("unsavedChoice"),
   );
-  if (instance.kind === "owner") {
-    app.on("before-quit", (event) => instance.owner.quitting(event.defaultPrevented));
-  }
+  app.on("before-quit", (event) => {
+    if (!event.defaultPrevented) windowStore.markQuitting();
+    if (instance.kind === "owner") instance.owner.quitting(event.defaultPrevented);
+  });
   if (taskKinds.length > 0) {
     const started = core;
     (globalThis as { incarnamindScriptedTask?: unknown }).incarnamindScriptedTask = {
@@ -735,6 +872,7 @@ app.whenReady().then(async () => {
     trusted: isFromOurRenderer,
     logger,
     takeUnexpectedEnd: endsToTell.take,
+    openNewWindow: () => void openNewWindow(),
   });
   serveMeetingPanel(core, {
     rendererUrl,
@@ -805,6 +943,7 @@ app.whenReady().then(async () => {
       settleQuit,
       (error, language, reopens) => {
         closingForUpdate = true;
+        windowStore.markQuitting();
         logger.exception("app.updateInstallFailed", error);
         let recoveryId: string | undefined;
         try {
@@ -849,6 +988,7 @@ app.whenReady().then(async () => {
       },
       (reopens) => {
         closingForUpdate = true;
+        windowStore.markQuitting();
         appEnd.asking("update");
         if (instance.kind === "owner") instance.owner.installing(reopens);
       },
@@ -863,20 +1003,28 @@ app.whenReady().then(async () => {
           reopens,
         );
         closingForUpdate = true;
+        windowStore.markQuitting();
         instance.owner.quitting();
         for (const window of BrowserWindow.getAllWindows()) window.hide();
       },
+      () =>
+        appWindows().find((it) => !it.isDestroyed() && it.isVisible()) ?? appWindows()[0] ?? null,
     );
   };
 
   app.on("activate", () => {
-    if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) createWindow();
+    if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
+      reopenSavedWindows();
+    }
   });
 
   // A Meeting saves what it has before the computer sleeps, and records again when it wakes.
   powerMonitor.on("suspend", () => core?.systemSleeping());
   powerMonitor.on("resume", () => core?.systemAwake());
-  powerMonitor.on("shutdown", () => appEnd.asking("os"));
+  powerMonitor.on("shutdown", () => {
+    windowStore.markQuitting();
+    appEnd.asking("os");
+  });
   appEnd.watchSignals();
   served.resolve();
   startupComplete = true;
