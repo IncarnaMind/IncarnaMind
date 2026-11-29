@@ -12,6 +12,7 @@ import type { OwnAiCheckEnd, OwnAiCheckProgress } from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { citationOf } from "../helpers/citations";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, note, readMind, writeMind } from "../helpers/minds";
@@ -22,7 +23,7 @@ type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
 
 interface Given {
   task?: string;
-  sentences?: { n: number; text: string; passages?: string[] }[];
+  sentences?: { n: number; text: string; passages?: string[]; cited?: string[] }[];
   passages?: { ref: string; passageId: string; text: string }[];
   left?: number;
 }
@@ -104,8 +105,11 @@ function runner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>) {
   return { adapter, runs };
 }
 
-/** A User with no model set up, the stations' log in "Coast", Claude Code, and a Note of `lines`. */
-async function written(ownAi: OwnAiRunner, lines: readonly string[]) {
+/**
+ * A User with no model set up, the stations' log in "Coast", Claude Code, and a Note of `lines`,
+ * each citing its line of the log when `cited`.
+ */
+async function written(ownAi: OwnAiRunner, lines: readonly string[], { cited = false } = {}) {
   const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
   const sources = await createSourceFolder();
   const [log] = await addAndProcess(core, [
@@ -125,7 +129,16 @@ async function written(ownAi: OwnAiRunner, lines: readonly string[]) {
   const client = await connectToMind(core, mind.id);
   writeMind(
     client,
-    lines.map((line) => note(line)),
+    await Promise.all(
+      lines.map(async (line) => {
+        const paragraph = note(line);
+        if (!cited) return paragraph;
+        return {
+          ...paragraph,
+          content: [...(paragraph.content ?? []), await citationOf(core, log, line)],
+        };
+      }),
+    ),
   );
   await client.settled();
   const ends: OwnAiCheckEnd[] = [];
@@ -141,7 +154,14 @@ async function written(ownAi: OwnAiRunner, lines: readonly string[]) {
     await client.settled();
     return claimSpans(readMind(client)).map((span) => [span.sentence.text, span.check.state]);
   };
-  return { core, client, mindId: mind.id, ended, marks, progress };
+  const quoted = async () => {
+    await client.settled();
+    return claimSpans(readMind(client)).map((span) => [
+      span.sentence.text,
+      span.check.parts?.[0]?.evidence[0]?.quote ?? null,
+    ]);
+  };
+  return { core, client, mindId: mind.id, ended, marks, quoted, progress };
 }
 
 describe("a long Note checked on the User's own Claude Code (#3946)", () => {
@@ -197,6 +217,32 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
       expect(texts.some((text) => citeOf(text, sentence.text) !== null)).toBe(true);
     }
     expect(await marks()).toEqual(lines.map((line) => [line, "supported"]));
+  });
+
+  // protects=a sentence that cites its quote comes with that quote's [cite:…], which report_check takes as it is, so the agent copies no token from a Passage's text; fails_when=a drawn sentence's cited is missing, or its token lands on another sentence's quote
+  it("gives each sentence the [cite:…] of the quote it cites, for its result as it is", async () => {
+    const lines = STATIONS.slice(0, 5);
+    const run = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      let { given } = await called(agent, "check_mind_yourself", { mindId });
+      while ((given.sentences ?? []).length > 0 && given.task) {
+        const results = (given.sentences ?? []).map((sentence) => ({
+          n: sentence.n,
+          verdict: "supported",
+          cites: sentence.cited ?? [],
+        }));
+        ({ given } = await called(agent, "report_check", { mindId, task: given.task, results }));
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, ended, marks, quoted } = await written(run.adapter, lines, {
+      cited: true,
+    });
+
+    await core.checkWithOwnAi(mindId);
+    expect((await ended())[0]?.outcome).toBe("landed");
+    expect(await marks()).toEqual(lines.map((line) => [line, "supported"]));
+    expect(await quoted()).toEqual(lines.map((line) => [line, line]));
   });
 
   // protects=a run that stops before it judged every sentence it was given leaves them to one more run, so none is left unmarked; fails_when=the check ends with sentences no run judged

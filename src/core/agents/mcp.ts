@@ -103,6 +103,10 @@ const checkSentence = z.object({
   row: z.string().optional().describe("A table cell's row label."),
   column: z.string().optional().describe("A table cell's column heading."),
   passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
+  cited: z
+    .array(z.string())
+    .optional()
+    .describe("The [cite:…] of each quote it cites, to give in report_check's cites as it is."),
 });
 
 const checkPassage = passageOut.extend({ ref: z.string() });

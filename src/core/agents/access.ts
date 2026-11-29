@@ -573,6 +573,8 @@ export interface AgentCheckSentence {
   column?: string;
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
   passages?: string[];
+  /** The [cite:…] of each quote it cites, as `report_check` takes it. */
+  cited?: string[];
 }
 
 /** A Passage given with a check's sentences, named once by its `ref` for all of them. */
@@ -2456,11 +2458,20 @@ export function createAgentAccess(
     const inScope = new Set(scope);
     return Promise.all(
       task.sentences.map(async (sentence, at) => {
-        const cited = (task.drawn?.cited[at] ?? []).flatMap((quote) => {
+        const quotes = (task.drawn?.cited[at] ?? []).flatMap((quote) => {
           const passage = quote.passageId
             ? findPassageInScope(pairing, inScope, quote.passageId)
             : null;
-          return passage ? [asResult(pairing, passage, keywordTerms(quote.quote), true)] : [];
+          return passage ? [{ quote, passage }] : [];
+        });
+        const cited = quotes.map(({ quote, passage }) =>
+          asResult(pairing, passage, keywordTerms(quote.quote), true),
+        );
+        // Copied from a Passage's text, a sentence's [cite:…] is sometimes the next one's (#3946).
+        const tokens = quotes.flatMap(({ quote, passage }) => {
+          if (deps.notCited(passage.passageId)) return [];
+          const citation = deps.citing.citeQuote(passage.passageId, quote.quote);
+          return citation?.check === "found" ? [citeTag(mint(pairing, citation).token)] : [];
         });
         const found =
           scope.length === 0
@@ -2478,7 +2489,10 @@ export function createAgentAccess(
           )
           .slice(0, SEARCHED_PASSAGES)
           .map((passage) => asResult(pairing, passage, terms, true));
-        return { sentence, passages: [...cited, ...searched] };
+        return {
+          sentence: tokens.length > 0 ? { ...sentence, cited: [...new Set(tokens)] } : sentence,
+          passages: [...cited, ...searched],
+        };
       }),
     );
   };
