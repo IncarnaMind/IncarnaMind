@@ -27,6 +27,7 @@ import {
 } from "../components/ui";
 import { useSubmenu } from "../components/usePopoverMenu";
 import { files } from "../core";
+import { requestExportMenu } from "../exportMenuRequest";
 import { showFileLabelKey } from "../fileInfo";
 import { moveIntoFolder } from "../folderDrag";
 import { useLanguage, useT } from "../i18n";
@@ -72,7 +73,9 @@ export function PageMenu({
   const language = useLanguage();
   const mind = useAppStore((state) => state.minds.find((each) => each.id === mindId));
   const name = (mind && mindName(mind)) || t("mind.untitled");
-  const tabId = useTabPlace()?.tabId;
+  const place = useTabPlace();
+  const tabId = place?.tabId;
+  const groupId = place?.groupId;
   const holder = useRef<HTMLSpanElement>(null);
   const [moving, setMoving] = useState<HTMLElement | null>(null);
   const button = () =>
@@ -114,6 +117,9 @@ export function PageMenu({
               requestAnimationFrame(() => useAppStore.getState().renameTab(tabId)),
           }),
           "mind.moveTo": () => requestAnimationFrame(() => setMoving(button())),
+          ...(groupId && {
+            "mind.exportMenu": () => requestExportMenu(mindId, groupId),
+          }),
         }}
         // The Mind is open on this page: nothing to open, and Style is below.
         without={["mind.open", "mind.openTab"]}

@@ -23,7 +23,7 @@ import { ObjectMenu, useObjectMenu } from "../ObjectMenu";
 import { SidebarToggle } from "../SidebarToggle";
 import { TasksChip } from "../TasksChip";
 import { ExportMenu } from "./ExportMenu";
-import { placeNoteControls } from "./noteControls";
+import { placeNoteControls, useNoteControls } from "./noteControls";
 import { ShowAllTabs } from "./ShowAllTabs";
 import { GroupMenu, StripButton } from "./TabMenus";
 import { splitToTheRight } from "./tabActions";
@@ -79,6 +79,9 @@ export function TabStrip({
       if (shownId) placeNoteControls(shownId, "more", element);
     },
     [shownId],
+  );
+  const noteMoreReady = useNoteControls((state) =>
+    shownId ? state.byTab[shownId]?.moreFilled === true : false,
   );
 
   /** Arrow keys, Home and End move to another tab of the strip and show it, as in any tab list. */
@@ -156,7 +159,7 @@ export function TabStrip({
         <span ref={controls} data-testid="note-controls" className="tab-strip-note" />
       )}
       {/* A viewer pane has no Export and no split; Export is the Note's (#2868). */}
-      {shown?.item.kind === "mind" && <ExportMenu mindId={shown.item.mindId} />}
+      {shown?.item.kind === "mind" && <ExportMenu mindId={shown.item.mindId} groupId={group.id} />}
       {!merged && shown?.item.kind === "mind" && (
         <span className="tab-split">
           <StripButton
@@ -168,10 +171,9 @@ export function TabStrip({
           </StripButton>
         </span>
       )}
-      {/* A Note shown has one ⋯, its own; the group's items are in ⌘K and the tab's menu (#2868, #3766). */}
-      {shown?.item.kind === "mind" ? (
-        <span ref={more} className="contents" />
-      ) : (
+      {/* A Note shown has one ⋯, its own once loaded; until then the strip's ⋯ keeps the group reachable (#2868, #3766, #3815). */}
+      {shown?.item.kind === "mind" && <span ref={more} className="contents" />}
+      {(shown?.item.kind !== "mind" || !noteMoreReady) && (
         <GroupMenu groupId={group.id} merged={merged} />
       )}
     </header>

@@ -1235,7 +1235,8 @@ test("a held message whose run fails is Not sent, with Send, Edit, Copy and Disc
     );
     await expect(panel.getByTestId("note-column-not-sent")).toHaveCount(0);
 
-    // Discard removes one never sent.
+    // Discard removes one never sent, drops it at once in a second window showing the same
+    // conversation, and offers Undo on the existing Undo line to bring it back in both (#3815).
     await stepTo(0);
     await nextRun("limit-gated");
     await send("Once more");
@@ -1246,9 +1247,60 @@ test("a held message whose run fails is Not sent, with Send, Edit, Copy and Disc
     await expect
       .poll(() => outcomesOf(window, mindId), { timeout: 30_000 })
       .toEqual(["failed", "landed", "failed", "unsent"]);
-    await pointAndClick(window, panel.getByTestId("note-column-discard"));
-    await expect(requestsIn(panel)).toHaveText(["Make it shorter", later, "Once more"]);
-    expect(await outcomesOf(window, mindId)).toEqual(["failed", "landed", "failed"]);
+
+    const second = await secondWindow(app);
+    try {
+      await setWindowSize(app, second, 1440, 900);
+      await open(second, mindId);
+      const secondGroup = second.locator('[data-testid="tab-group"][data-focused]');
+      await pointAndClick(second, secondGroup.getByTestId("note-ask-conversation-toggle"));
+      const secondPanel = secondGroup.getByTestId("note-ask-panel");
+      await expect(secondPanel).toBeVisible();
+      await expect(requestsIn(secondPanel)).toHaveText([
+        "Make it shorter",
+        later,
+        "Once more",
+        "Never mind",
+      ]);
+
+      await pointAndClick(window, panel.getByTestId("note-column-discard"));
+      await expect(requestsIn(panel)).toHaveText(["Make it shorter", later, "Once more"]);
+      // Window 2 drops the discarded message at once, without any other change.
+      await expect(requestsIn(secondPanel)).toHaveText(["Make it shorter", later, "Once more"]);
+      expect(await outcomesOf(window, mindId)).toEqual(["failed", "landed", "failed"]);
+
+      // Existing Undo line offers Undo in English and Simplified Chinese.
+      const undoLine = window.getByTestId("undo-line");
+      await expect(undoLine.getByTestId("undo-message")).toHaveText("Discarded the message.");
+      await expect(undoLine.getByTestId("undo-action")).toBeVisible();
+      await setLanguage(window, "zh-CN");
+      await expect(undoLine.getByTestId("undo-message")).toHaveText("已舍弃这条消息。");
+      await setLanguage(window, "en");
+
+      // Undo brings it back in place as Not sent in both windows.
+      await pointAndClick(window, undoLine.getByTestId("undo-action"));
+      await expect(requestsIn(panel)).toHaveText([
+        "Make it shorter",
+        later,
+        "Once more",
+        "Never mind",
+      ]);
+      await expect(panel.getByTestId("note-column-not-sent")).toBeVisible();
+      await expect(requestsIn(secondPanel)).toHaveText([
+        "Make it shorter",
+        later,
+        "Once more",
+        "Never mind",
+      ]);
+      expect(await outcomesOf(window, mindId)).toEqual(["failed", "landed", "failed", "unsent"]);
+
+      // Discard again leaves both windows without it.
+      await pointAndClick(window, panel.getByTestId("note-column-discard"));
+      await expect(requestsIn(panel)).toHaveText(["Make it shorter", later, "Once more"]);
+      await expect(requestsIn(secondPanel)).toHaveText(["Make it shorter", later, "Once more"]);
+    } finally {
+      await second.close();
+    }
   } finally {
     await app.close();
   }
@@ -1378,6 +1430,12 @@ test("the mode by the input names the User's own setting for the AI, offers Asks
       "On its ownActs without asking; a safety check blocks what looks risky.",
     ]);
     await expect(menu.getByTestId("note-ask-mode-default")).toHaveAttribute("aria-checked", "true");
+    // Opened by pointer while the input had the keyboard: checked item draws no focus ring even on hover (#3815).
+    await expect(menu).toHaveAttribute("data-pointer-open", "");
+    const checkedMode = menu.getByTestId("note-ask-mode-default");
+    expect(await checkedMode.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
+    await checkedMode.hover();
+    expect(await checkedMode.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("none");
     await window.keyboard.press("Escape");
 
     // Chosen, the next request starts in it, and the User's setting is offered back.
