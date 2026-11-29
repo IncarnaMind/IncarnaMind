@@ -10,11 +10,14 @@
  *
  * On Unix it also verifies the socket and its parent directory chain before
  * connecting, and checks migrated per-user paths ($XDG_RUNTIME_DIR and
- * `im-<uid>`) ahead of a legacy flat fallback path. On Windows named pipes it
- * retries transient pipe-busy errors with short backoff. When the app isn't
- * open, or the endpoint cannot be verified, the shim answers every request
- * with a plain-word error rather than leaving the agent waiting, and logs a
- * safe diagnostic (never the pairing key) to stderr.
+ * `im-<uid>`) ahead of a legacy flat fallback path. It briefly retries transient
+ * startup/restart unavailability (missing or closing socket, same-account socket
+ * still being restricted to 0600, and Windows pipe-busy errors) with short
+ * bounded backoff, re-verifying the endpoint on every attempt and refusing
+ * untrusted endpoints immediately. When the app still isn't open, or the
+ * endpoint cannot be verified, the shim answers every request with a plain-word
+ * error rather than leaving the agent waiting, and logs a safe diagnostic
+ * (never the pairing key) to stderr.
  *
  * It imports nothing at all but Node built-ins (no child_process, no helpers),
  * so its build is one self-contained file starting in tens of milliseconds:
@@ -33,7 +36,7 @@ const AGENT_CHALLENGE_VERSION = 2;
 const AGENT_HANDSHAKE_MAX_BYTES = 16_384;
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 const MAX_SOCKET_PATH_BYTES = 100;
-const PIPE_BUSY_RETRY_MS = [25, 50, 100, 200, 400] as const;
+const CONNECT_RETRY_MS = [25, 50, 100, 200, 400, 400, 400] as const;
 
 const PER_USER_DIR_RE = /^im-(\d+)$/;
 const FALLBACK_SOCKET_RE = /^incarnamind-[0-9a-f]{16}\.sock$/;
@@ -180,7 +183,11 @@ function verifyUnixDirChain(dir: string, currentUid: number | undefined): Endpoi
   return "ok";
 }
 
-function verifyUnixEndpoint(socketPath: string): { verdict: EndpointVerdict; reason?: string } {
+function verifyUnixEndpoint(socketPath: string): {
+  verdict: EndpointVerdict;
+  reason?: string;
+  retryable?: boolean;
+} {
   const currentUid = process.getuid?.();
   const parentDir = dirname(socketPath);
   const parentName = basename(parentDir);
@@ -232,7 +239,9 @@ function verifyUnixEndpoint(socketPath: string): { verdict: EndpointVerdict; rea
       return { verdict: "untrusted", reason: "socket owned by another account" };
     }
     if ((socketStat.mode & 0o077) !== 0) {
-      return { verdict: "untrusted", reason: "socket permissions too open" };
+      // Newly bound Unix sockets briefly inherit the process umask before chmod(0o600);
+      // re-check without connecting instead of failing immediately during startup.
+      return { verdict: "untrusted", reason: "socket permissions too open", retryable: true };
     }
   }
   return { verdict: "ok" };
@@ -248,6 +257,7 @@ function resolveVerifiedEndpoint(socketPath: string): {
   verdict: EndpointVerdict;
   target: string;
   reason?: string;
+  retryable?: boolean;
 } {
   if (isWindowsPipe(socketPath)) {
     return WINDOWS_PIPE_RE.test(socketPath)
@@ -323,7 +333,20 @@ function isTransientPipeBusy(error: NodeJS.ErrnoException): boolean {
   return error.code === "EBUSY" || error.code === "EAGAIN" || error.code === "EPIPE";
 }
 
-function connectAndAuthenticate(target: string, token: string, attempt = 0): void {
+function isRetryableConnectError(target: string, error: NodeJS.ErrnoException): boolean {
+  return (
+    error.code === "ENOENT" ||
+    error.code === "ECONNREFUSED" ||
+    (isWindowsPipe(target) && isTransientPipeBusy(error))
+  );
+}
+
+function connectAndAuthenticate(
+  socketPath: string,
+  target: string,
+  token: string,
+  attempt: number,
+): void {
   const socket = createConnection(target);
   let connected = false;
   let verified = false;
@@ -394,15 +417,11 @@ function connectAndAuthenticate(target: string, token: string, attempt = 0): voi
   socket.on("error", (error: NodeJS.ErrnoException) => {
     if (failed || verified) return;
     if (!connected) {
-      if (
-        isWindowsPipe(target) &&
-        isTransientPipeBusy(error) &&
-        attempt < PIPE_BUSY_RETRY_MS.length
-      ) {
+      if (isRetryableConnectError(target, error) && attempt < CONNECT_RETRY_MS.length) {
         failed = true;
-        const delay = PIPE_BUSY_RETRY_MS[attempt];
+        const delay = CONNECT_RETRY_MS[attempt];
         socket.destroy();
-        setTimeout(() => connectAndAuthenticate(target, token, attempt + 1), delay);
+        setTimeout(() => connectWithRetry(socketPath, token, attempt + 1), delay);
         return;
       }
       failed = true;
@@ -430,19 +449,31 @@ function connectAndAuthenticate(target: string, token: string, attempt = 0): voi
   });
 }
 
+function connectWithRetry(socketPath: string, token: string, attempt = 0): void {
+  const { verdict, target, reason, retryable } = resolveVerifiedEndpoint(socketPath);
+  if (verdict === "not-open") {
+    if (attempt < CONNECT_RETRY_MS.length) {
+      setTimeout(() => connectWithRetry(socketPath, token, attempt + 1), CONNECT_RETRY_MS[attempt]);
+      return;
+    }
+    refuseEverything(NOT_OPEN);
+  } else if (verdict === "untrusted") {
+    if (retryable && attempt < CONNECT_RETRY_MS.length) {
+      setTimeout(() => connectWithRetry(socketPath, token, attempt + 1), CONNECT_RETRY_MS[attempt]);
+      return;
+    }
+    logDiagnostic(reason ?? "untrusted endpoint", target);
+    refuseEverything(UNVERIFIED_ENDPOINT);
+  } else {
+    connectAndAuthenticate(socketPath, target, token, attempt);
+  }
+}
+
 const token = process.env[AGENT_TOKEN_ENV];
 const socketPath = process.env[AGENT_SOCKET_ENV];
 
 if (!token || !socketPath) {
   refuseEverything(NOT_SET_UP);
 } else {
-  const { verdict, target, reason } = resolveVerifiedEndpoint(socketPath);
-  if (verdict === "not-open") {
-    refuseEverything(NOT_OPEN);
-  } else if (verdict === "untrusted") {
-    logDiagnostic(reason ?? "untrusted endpoint", target);
-    refuseEverything(UNVERIFIED_ENDPOINT);
-  } else {
-    connectAndAuthenticate(target, token);
-  }
+  connectWithRetry(socketPath, token);
 }

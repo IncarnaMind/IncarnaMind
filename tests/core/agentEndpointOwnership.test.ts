@@ -1351,6 +1351,293 @@ describe("outside agent endpoint security and mutual HMAC handshake (#2049, ADR-
         await expect(duringListen).rejects.toMatchObject({ name: "AbortError" });
       },
     );
+
+    it("waits for a pending listen() to emit and close when aborted before listening (#1741)", async () => {
+      const pipePath = "\\\\.\\pipe\\incarnamind-agents-fedcba9876543210";
+      const controller = new AbortController();
+      const state: { emitListening: (() => void) | null; server: FakePipeServer | null } = {
+        emitListening: null,
+        server: null,
+      };
+      let settled = false;
+
+      const listening = listenForAgents(pipePath, () => undefined, {
+        signal: controller.signal,
+        createServer: ((onSocket: (socket: Socket) => void) => {
+          const srv = new FakePipeServer(onSocket, () => undefined);
+          srv.listen = () => {
+            queueMicrotask(() => {
+              state.emitListening = () => {
+                srv.listening = true;
+                srv.emit("listening");
+              };
+            });
+            return srv;
+          };
+          state.server = srv;
+          return srv as unknown as Server;
+        }) as unknown as typeof createServer,
+      }).finally(() => {
+        settled = true;
+      });
+
+      await vi.waitFor(() => expect(state.emitListening).not.toBeNull());
+      controller.abort();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      expect(state.server?.closed).toBe(false);
+
+      state.emitListening?.();
+      await expect(listening).rejects.toMatchObject({ name: "AbortError" });
+      expect(state.server?.closed).toBe(true);
+    });
+  });
+
+  describe("agent shim startup and restart retries (#1741)", () => {
+    it("retries when the app starts shortly after the outside agent connects", async () => {
+      const dataDir = await createTempDataFolder();
+      const keychain = createMemoryKeychain();
+      const adapter = await agentsAdapter(dataDir);
+      const socketPath = agentSocketPath(dataDir);
+
+      const first = startCore(dataDir, { keychain, agents: adapter });
+      await first.setAgentsEnabled(true);
+      const { launch } = await first.connectAgent({ name: "Claude Code" });
+      first.close();
+      await expect.poll(() => agentSocketAnswers(socketPath)).toBe(false);
+
+      const connecting = legacyAgentClient(launch);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      const reopened = startCore(dataDir, { keychain, agents: adapter });
+      const client = await connecting;
+      try {
+        const listed = await client.listTools();
+        expect(listed.tools.some((tool) => tool.name === "search")).toBe(true);
+      } finally {
+        await client.close();
+        reopened.close();
+      }
+    }, 60_000);
+
+    it.skipIf(!isUnix)(
+      "retries past a stale 0600 Unix socket (ECONNREFUSED) until the restarted app rebinds it",
+      async () => {
+        const dataDir = await createTempDataFolder();
+        const keychain = createMemoryKeychain();
+        const adapter = await agentsAdapter(dataDir);
+        const socketPath = agentSocketPath(dataDir);
+
+        const first = startCore(dataDir, { keychain, agents: adapter });
+        await first.setAgentsEnabled(true);
+        const { launch } = await first.connectAgent({ name: "Claude Code" });
+        first.close();
+        await expect.poll(() => agentSocketAnswers(socketPath)).toBe(false);
+
+        // Bind a 0600 Unix socket in a child process and exit without server.close() so it stays on disk stale.
+        const stale = spawnSync(
+          process.execPath,
+          [
+            "-e",
+            `const net = require("node:net"), fs = require("node:fs"); const s = net.createServer(); s.listen(process.argv[1], () => { fs.chmodSync(process.argv[1], 0o600); process.exit(0); });`,
+            socketPath,
+          ],
+          { encoding: "utf8" },
+        );
+        expect(stale.status).toBe(0);
+        expect(existsSync(socketPath)).toBe(true);
+
+        const connecting = legacyAgentClient(launch);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const reopened = startCore(dataDir, { keychain, agents: adapter });
+        const client = await connecting;
+        try {
+          const listed = await client.listTools();
+          expect(listed.tools.some((tool) => tool.name === "search")).toBe(true);
+        } finally {
+          await client.close();
+          reopened.close();
+        }
+      },
+      60_000,
+    );
+
+    it.skipIf(!isUnix)(
+      "waits without connecting while our own socket is mid-chmod, refuses permanently open sockets, and queues post-chmod connections until lstat passes",
+      async () => {
+        const shimPath = await buildAgentShim();
+        const token = "im_secret_mid_chmod_token_never_leaked";
+
+        // 1. A same-account socket that stays 0644 permanently is refused with 0 connections and 0 key bytes sent.
+        const openEndpoint = join(await shortUnixTempDir(), "open-perm.sock");
+        const openDecoy = await startDecoyServer(openEndpoint, { mode: 0o644 });
+        try {
+          const res = await probeBuiltShim(shimPath, {
+            [AGENT_SOCKET_ENV]: openEndpoint,
+            [AGENT_TOKEN_ENV]: token,
+          });
+          expect(openDecoy.connections).toBe(0);
+          expect(openDecoy.received).toBe("");
+          expect((res.reply?.error as { message?: string } | undefined)?.message ?? "").toContain(
+            "Couldn't verify IncarnaMind",
+          );
+          expect(res.stderr).toContain("socket permissions too open");
+          expect(res.stderr).not.toContain(token);
+        } finally {
+          await openDecoy.close();
+        }
+
+        // 1b. A same-account socket that starts at 0755 and is restricted to 0600 shortly after
+        // is not connected to while open, then connects cleanly once 0600.
+        const midChmodEndpoint = join(await shortUnixTempDir(), "mid-chmod.sock");
+        const midChmodServer = await startDecoyServer(midChmodEndpoint, {
+          mode: 0o755,
+          onLine: (_line, socket) => {
+            socket.end(serverUnknownPairingLine());
+          },
+        });
+        try {
+          const probing = probeBuiltShim(shimPath, {
+            [AGENT_SOCKET_ENV]: midChmodEndpoint,
+            [AGENT_TOKEN_ENV]: token,
+          });
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          expect(midChmodServer.connections).toBe(0);
+          await chmod(midChmodEndpoint, 0o600);
+          const res = await probing;
+          expect(midChmodServer.connections).toBe(1);
+          expect((res.reply?.error as { message?: string } | undefined)?.message ?? "").toMatch(
+            /no longer connected/,
+          );
+        } finally {
+          await midChmodServer.close();
+        }
+
+        // 1c. A non-socket file is non-retryable untrusted and refused immediately.
+        const regularFile = join(await shortUnixTempDir(), "not-a-socket.sock");
+        await writeFile(regularFile, "not a socket");
+        const nonSocketRes = await probeBuiltShim(shimPath, {
+          [AGENT_SOCKET_ENV]: regularFile,
+          [AGENT_TOKEN_ENV]: token,
+        });
+        expect(
+          (nonSocketRes.reply?.error as { message?: string } | undefined)?.message ?? "",
+        ).toContain("Couldn't verify IncarnaMind");
+        expect(nonSocketRes.stderr).toContain("endpoint is not a socket");
+
+        // 2. A connection arriving after chmod(0o600) while lstat is still running is queued and served once lstat passes.
+        const queuedPath = join(await shortUnixTempDir(), "queued.sock");
+        let reachedBoundLstat: () => void = () => undefined;
+        let releaseBoundLstat: () => void = () => undefined;
+        const atBoundLstat = new Promise<void>((resolve) => {
+          reachedBoundLstat = resolve;
+        });
+        const holdBoundLstat = new Promise<void>((resolve) => {
+          releaseBoundLstat = resolve;
+        });
+        let chmodDone = false;
+        let servedCount = 0;
+        const queuedListenerPromise = listenForAgents(
+          queuedPath,
+          (socket) => {
+            servedCount += 1;
+            socket.end("OK\n");
+          },
+          {
+            unix: {
+              chmod: async (target, mode) => {
+                await chmod(target, mode);
+                chmodDone = true;
+              },
+              lstat: async (target) => {
+                if (chmodDone && target === queuedPath) {
+                  reachedBoundLstat();
+                  await holdBoundLstat;
+                }
+                return lstat(target);
+              },
+            },
+          },
+        );
+        await atBoundLstat;
+        const clientSock = createConnection(queuedPath);
+        let received = "";
+        clientSock.setEncoding("utf8");
+        const clientDone = new Promise<void>((resolve, reject) => {
+          clientSock.on("data", (chunk: string) => {
+            received += chunk;
+          });
+          clientSock.once("end", () => resolve());
+          clientSock.once("error", reject);
+        });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(servedCount).toBe(0);
+        releaseBoundLstat();
+        const queuedListener = await queuedListenerPromise;
+        try {
+          await clientDone;
+          expect(servedCount).toBe(1);
+          expect(received).toBe("OK\n");
+        } finally {
+          clientSock.destroy();
+          await queuedListener.close();
+        }
+
+        // 3. If lstat rejects after chmod, any queued socket is destroyed without calling onConnection.
+        const rejectedPath = join(await shortUnixTempDir(), "rejected.sock");
+        let reachedRejectLstat: () => void = () => undefined;
+        let releaseRejectLstat: () => void = () => undefined;
+        const atRejectLstat = new Promise<void>((resolve) => {
+          reachedRejectLstat = resolve;
+        });
+        const holdRejectLstat = new Promise<void>((resolve) => {
+          releaseRejectLstat = resolve;
+        });
+        let rejectChmodDone = false;
+        let rejectedServed = 0;
+        const rejectedListenerPromise = listenForAgents(
+          rejectedPath,
+          () => {
+            rejectedServed += 1;
+          },
+          {
+            unix: {
+              chmod: async (target, mode) => {
+                await chmod(target, mode);
+                rejectChmodDone = true;
+              },
+              lstat: async (target) => {
+                if (rejectChmodDone && target === rejectedPath) {
+                  reachedRejectLstat();
+                  await holdRejectLstat;
+                  return {
+                    isDirectory: () => false,
+                    isSocket: () => true,
+                    isSymbolicLink: () => false,
+                    uid: process.getuid?.() ?? 0,
+                    gid: 0,
+                    mode: 0o140644,
+                  };
+                }
+                return lstat(target);
+              },
+            },
+          },
+        );
+        await atRejectLstat;
+        const doomedSock = createConnection(rejectedPath);
+        const doomedClosed = new Promise<void>((resolve) => {
+          doomedSock.once("close", () => resolve());
+          doomedSock.on("error", () => undefined);
+        });
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        releaseRejectLstat();
+        await expect(rejectedListenerPromise).rejects.toMatchObject({ reason: "untrusted" });
+        await doomedClosed;
+        expect(rejectedServed).toBe(0);
+      },
+      60_000,
+    );
   });
 
   describe.skipIf(!hasPasswordlessSudo)(
