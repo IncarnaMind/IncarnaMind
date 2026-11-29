@@ -250,6 +250,8 @@ interface Word {
   value: string;
   /** Whether it starts with a "~" the shell takes for the home folder. */
   fromHome: boolean;
+  /** Whether a redirection opens it, which may write it. */
+  redirected: boolean;
 }
 
 /**
@@ -260,6 +262,7 @@ interface Word {
 function simpleCommandsOf(command: string): Word[][] | null {
   const commands: Word[][] = [[]];
   let word: Word | null = null;
+  let redirecting = false;
   const end = (to: number) => {
     if (word !== null) commands.at(-1)?.push({ ...word, to });
     word = null;
@@ -274,9 +277,19 @@ function simpleCommandsOf(command: string): Word[][] | null {
     } else if (c === "<" || c === ">" || c === "&") {
       if (command.startsWith("<<", i)) return null;
       end(i);
+      redirecting = true;
     } else if ("$`(){}".includes(c)) return null;
     else {
-      word ??= { at: i, to: i, value: "", fromHome: command.startsWith("~/", i) };
+      if (word === null) {
+        word = {
+          at: i,
+          to: i,
+          value: "",
+          fromHome: command.startsWith("~/", i),
+          redirected: redirecting,
+        };
+        redirecting = false;
+      }
       if (c === "\\") {
         i += 1;
         if (command[i] !== "\n") word.value += command[i] ?? "";
@@ -303,8 +316,10 @@ function simpleCommandsOf(command: string): Word[][] | null {
 }
 
 /**
- * Programs that read the files they are given and run nothing else, by their names as a shell
- * runs them: what they write, they write where the command names it.
+ * Programs that read the files they are given and write only to standard output, whatever their
+ * options, by their names as a shell runs them. None runs a script or a command, or writes a file
+ * an option names, as sed's e and w, awk, find, xargs, sort -o, uniq's second file, xxd's, base64
+ * -o and file -C do (#3947).
  */
 const READERS = new Set([
   "cat",
@@ -318,18 +333,14 @@ const READERS = new Set([
   "nl",
   "cut",
   "od",
-  "xxd",
   "hexdump",
   "strings",
   "tac",
   "rev",
-  "uniq",
   "cmp",
   "diff",
-  "base64",
   "ls",
   "stat",
-  "file",
   "md5",
   "md5sum",
   "shasum",
@@ -341,32 +352,11 @@ const READERS = new Set([
 ]);
 
 /**
- * Interpreters that run a script from a file, with the options that keep them to it. The script
- * isn't read: it could write a steering file without the command naming one, as on main.
+ * The words of a simple command that name files it only reads: every word after a reader's name
+ * but one a redirection opens; null for any other command.
  */
-const SCRIPTED: [RegExp, ReadonlySet<string>][] = [
-  [/^python3?(?:\.\d+)?$/, new Set(["-I", "-u", "-B", "-O", "-E", "-s", "-S"])],
-  [/^node$/, new Set()],
-];
-
-/**
- * The words of a simple command that name files it only reads: every word after a reader's name,
- * the files sed only prints lines of, and the arguments of an interpreter's script file; null for
- * any other command.
- */
-function readFilesOf([program, ...rest]: Word[]): Word[] | null {
-  const name = program?.value.toLowerCase() ?? "";
-  if (name === "sed") {
-    const [option, script, ...files] = rest;
-    const prints = option?.value === "-n" && /^\d+(?:,\d+)?p$/.test(script?.value ?? "");
-    return prints ? files : null;
-  }
-  if (READERS.has(name)) return rest;
-  const options = SCRIPTED.find(([named]) => named.test(name))?.[1];
-  const script = rest.findIndex((word) => !word.value.startsWith("-"));
-  const kept = rest.slice(0, script).every((word) => options?.has(word.value));
-  return options !== undefined && script >= 0 && kept ? rest.slice(script + 1) : null;
-}
+const readFilesOf = ([program, ...rest]: Word[]): Word[] | null =>
+  READERS.has(program?.value ?? "") ? rest.filter((word) => !word.redirected) : null;
 
 /**
  * Whether files and commands reach what an AI reads as its own, by its `names`: a file of them

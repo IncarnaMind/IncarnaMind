@@ -2000,7 +2000,7 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
     ]);
   });
 
-  // protects=a command that only reads a Tool result Claude Code saved to read back, named whole from its home, goes on unasked and its card says nothing of steering; everything else under ~/.claude/projects/ asks as on main: a session's or a helper's log, a saved result by a file tool or by a command that does more than read (a pattern, a brace, an expansion, a climb, cd, ln, find, a shell or inline code), a link or a second name on the way, one not there, one under another .claude, and a file a steering name of the conversation's folder leads to (#3947); fails_when=the AI reading the long result it was told to read stops to ask the User, or a command that names a saved result writes Claude Code's memory or settings unasked; no_claim=Windows, where a whole path's backslashes are a POSIX shell's escapes
+  // protects=a command that only reads a Tool result Claude Code saved to read back, named whole from its home, goes on unasked and its card says nothing of steering; everything else under ~/.claude/projects/ asks as on main: a session's or a helper's log, a saved result by a file tool or by a command that does more than read (a pattern, a brace, an expansion, a climb, cd, ln, find, a shell, a script, sed, awk, a program that writes a file it is told, a redirection), a link or a second name on the way, one not there, one under another .claude, and a file a steering name of the conversation's folder leads to (#3947); fails_when=the AI reading the long result it was told to read stops to ask the User, or a command that names a saved result writes Claude Code's memory or settings unasked; no_claim=Windows, where a whole path's backslashes are a POSIX shell's escapes
   it.skipIf(process.platform === "win32")(
     "lets a command read Claude Code's saved Tool results unasked, and asks for everything else in its folder",
     async () => {
@@ -2041,11 +2041,7 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
           bash(`grep -o "union[^.]*\\." "${saved}" | head -5`),
           "goes on",
         ],
-        [
-          "a saved result read by a script",
-          bash(`python3 -I "${join(work, "extract.py")}" "${saved}"`),
-          "goes on",
-        ],
+
         [
           "two reads of saved results, one into the conversation's folder",
           bash(
@@ -2053,7 +2049,7 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
           ),
           "goes on",
         ],
-        ["sed printing lines of one", bash(`sed -n 1,80p ${saved}`), "goes on"],
+
         ["a session's log", bash(`wc -l ~/.claude/projects/${F}/${session}.jsonl`), "ask"],
         [
           "a helper's log",
@@ -2074,6 +2070,31 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
           "ask",
         ],
         ["a saved result piped to a shell", bash(`cat ${saved} | sh`), "ask"],
+        ["sed printing lines of one", bash(`sed -n 1,80p ${saved}`), "ask"],
+        ["sed told a script before its file", bash(`sed -n 1p -e e ${saved}`), "ask"],
+        ["sed told a script after its file", bash(`sed -n 1p ${saved} -e e`), "ask"],
+        ["sed told a long script option", bash(`sed -n 1p --expression=e ${saved}`), "ask"],
+        [
+          "sed told a script file that is a saved result",
+          bash(`sed -n 1p -f ${fromHome}/b2vjdd36z.txt ${saved}`),
+          "ask",
+        ],
+        ["awk over a saved result", bash(`awk '{ print }' ${saved}`), "ask"],
+        ["sort writing a file", bash(`sort -o ids.txt ${saved}`), "ask"],
+        ["uniq writing its second file", bash(`uniq ${saved} ids.txt`), "ask"],
+        ["xxd writing its second file", bash(`xxd -r ${saved} ids.bin`), "ask"],
+        ["base64 writing a file", bash(`base64 -i ${saved} -o ids.txt`), "ask"],
+        ["file compiling one", bash(`file -C -m ${saved}`), "ask"],
+        ["a saved result given to tee", bash(`echo x | tee ${saved}`), "ask"],
+        ["a saved result paged by less", bash(`less ${saved}`), "ask"],
+        [
+          "a saved result given to a script",
+          bash(`python3 -I "${join(work, "extract.py")}" "${saved}"`),
+          "ask",
+        ],
+        ["a saved result given to node", bash(`node ${join(work, "extract.js")} ${saved}`), "ask"],
+        ["a saved result written by a redirection", bash(`cat ids.json > ${saved}`), "ask"],
+        ["a saved result opened by a redirection", bash(`jq . < ${saved}`), "ask"],
         [
           "a saved result to code in the command",
           bash(`python3 -c "import sys; print(sys.argv[1])" ${saved}`),
