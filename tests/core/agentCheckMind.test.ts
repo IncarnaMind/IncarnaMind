@@ -1921,4 +1921,69 @@ describe("an outside agent has its Note checked (#3317)", () => {
     );
     expect(noteTask.sheets).toBeUndefined();
   });
+
+  // protects=the frozen in-app check request holds none of the new own-AI wording from #3506, while check_mind_yourself carries it (#3506); fails_when=any own-AI-only wording leaks into the in-app claim-check prompt.
+  it("keeps the new own-AI judging wording out of in-app check requests (#3506)", async () => {
+    const calls: ModelCall[] = [];
+    const model = scriptedModel(
+      (call) => {
+        calls.push(call);
+        return { text: "Verdict: supported\nExplanation: Stated.\nEvidence: []" };
+      },
+      { generate: (call) => ({ text: sortReply(call.prompt) }) },
+    );
+    const { core } = await startAgentsCore(model);
+    const saved = await core.saveChatProvider({
+      kind: "anthropic",
+      apiKey: "sk-test",
+      modelId: "claude-haiku-5-5",
+    });
+    if (saved.service) await core.allowDataFlow("checks", saved.service.id);
+
+    const sources = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Outlook.md", "# Outlook\n\nGrowth is about 5%.\n"),
+    ]);
+    if (!doc) throw new Error("Missing Outlook.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "Outlook", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const { mindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Check", folderId: folder.id, markdown: "Growth is about 5%." },
+      }),
+    );
+
+    const ownTask = structured<{ how: string }>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+    const ownOnlyPhrases = [
+      "never to another table",
+      "displays an approximate Document figure",
+      "explicitly label as their own assumption",
+      "source or reference list",
+      "When `sheets` are included",
+      "always give `change` when contradicted",
+      "label or qualifier the Passage never states or denies",
+    ];
+    for (const phrase of ownOnlyPhrases) {
+      expect(ownTask.how).toContain(phrase);
+    }
+
+    calls.length = 0;
+    await core.checkMind({ requestId: "in-app-check", mindId, mode: "all" });
+    const inAppText = calls.map((call) => `${call.system ?? ""}\n${call.prompt}`).join("\n");
+    expect(inAppText.length).toBeGreaterThan(0);
+    for (const phrase of ownOnlyPhrases) {
+      expect(inAppText).not.toContain(phrase);
+    }
+  });
 });

@@ -21,12 +21,50 @@ export type OwnVerdict = keyof typeof OWN_VERDICTS;
 
 export const OWN_VERDICT_WORDS = Object.keys(OWN_VERDICTS) as [OwnVerdict, ...OwnVerdict[]];
 
-// Measured with these words (#3342, #3363, #3393, #2525, #2578), sent as they are here.
+/**
+ * Own-AI-only refinements layered onto the shared rules (#3506) so the frozen in-app check's
+ * prompt stays byte-for-byte unchanged while the own-AI check carries these rules.
+ */
+const OWN_RULE_UPDATES: readonly [string, string][] = [
+  [
+    '- An amount is its number together with its unit, currency and scale. A table\'s caption, heading row or unit line gives them to its cells ("in thousands", "(£m)", "单位：万元"). The same amount written another way is the same amount: 1.2 million and 1,200,000; 5% and five per cent; 3.5亿 and 350 million. A sentence that writes a cell\'s digits without the scale its table gives them, or with another unit or currency, states another amount.',
+    '- An amount is its number together with its unit, currency and scale. A table\'s caption, heading row or unit line gives them to its own cells alone, never to another table ("in thousands", "(£m)", "单位：万元"). The same amount written another way is the same amount: 1.2 million and 1,200,000; 5% and five per cent; 3.5亿 and 350 million; and a numeric cell in a table or workbook that displays an approximate Document figure as a plain number (such as 5.0% for "about 5%") states that figure rather than claiming exactness, unless the file\'s own words claim it is exact — a materially different number is still contradicted, and prose claiming exactness is overstated. A sentence that writes a cell\'s digits without the scale its table gives them, or with another unit or currency, states another amount; a sentence that adds a currency or scale the Document never states for that figure or its table states more than the Document does (not supported).',
+  ],
+  [
+    "what they assume or choose to put beside the Documents' facts, the condition they attach to their own conclusion, and words about the Note itself, whatever they name (where its content came from, how it was made, what it uses or leaves out). A Document neither supports nor lacks them: a line naming a source is not supported because the source is among the Documents, nor not found because it is not. Leave them out of the verdict and judge what the sentence states as fact: a fact with the writer's opinion beside it is supported when the Passages state the fact.",
+    "what they explicitly label as their own assumption, estimate or placeholder when no Document contradicts it (including a figure or range the file itself marks as assumed), the condition they attach to their own conclusion, and words about the Note or file itself, whatever they name (where its content came from, how it was made, what it or its tables include, exclude or leave unreconciled, why two verified Document figures use different scopes or bases, or what is missing from the Documents when search confirms no Document states it — if a Document does state what the sentence says is missing, or contradicts an assumption, mark it contradicted). A Document neither supports nor lacks them: a line naming a source is not supported because the source is among the Documents, nor not found because it is not. Leave them out of the verdict and judge what the sentence states as fact: a fact with the writer's opinion, advice, assumption or scope note beside it is supported when the Passages state every factual claim and condition in the sentence — never mark it partly supported solely because the writer's own part is not in the Documents, and always flag it if any stated figure, fact or condition is wrong, dropped or unstated. Facts about outside companies, markets, benchmarks or external standards that are not explicitly labelled as the writer's own assumption remain statements to check, not the writer's own.",
+  ],
+  [
+    "- partly supported: the sentence states more than one thing, the Passages state at least one of them in full, and they say nothing of another: a detail, a name, a date or a reason they don't give.",
+    "- partly supported: the sentence states more than one factual claim, the Passages state at least one of them in full, and they say nothing of another factual claim (a detail, a name, a date, an outside fact or a reason they don't give) — not because the rest of the sentence is the writer's own advice, opinion, assumption or scope note.",
+  ],
+  [
+    "an evaluation, a forecast or a likely cause or result that the writer infers and the facts leave open, a term the writer defines for the Note",
+    "an evaluation, a forecast or a likely cause or result that the writer infers and the facts leave open, an explicitly labelled writer assumption, estimate or placeholder that no Document contradicts (including an assumed figure or range, or an assumption stated under an Assumptions heading), a note that a fact or figure is missing from the Documents when search confirms no Document states it, a term the writer defines for the Note",
+  ],
+  [
+    "A vaguer or partial match isn't support. Where the Document and the sentence could both be true, the verdict is never contradicted: it is overstated, partly supported or not found.",
+    'A vaguer or partial match isn\'t support. Where the Document and the sentence could both be true — including when the sentence adds a label or qualifier the Passage never states or denies (such as "old", "new", "only" or "prior") alongside a different description, or speaks of another period, item or party than the Passage — the verdict is never contradicted: it is overstated, partly supported or not found.',
+  ],
+];
+
+function ownJudgingRules(): string {
+  let text = judgingRules();
+  for (const [from, to] of OWN_RULE_UPDATES) {
+    if (!text.includes(from)) {
+      throw new Error(`Expected base rule fragment in judgingRules(): ${from.slice(0, 60)}`);
+    }
+    text = text.replace(from, to);
+  }
+  return text;
+}
+
+// Measured with these words (#3342, #3363, #3393, #2525, #2578, #3506), sent as they are here.
 export const howToJudge = (folderId: string | null): string =>
   [
     "Judge every sentence below by these rules, one sentence at a time, each on its own.",
     "",
-    judgingRules(),
+    ownJudgingRules(),
     "- library unsettled: the sentence is about the User's Library or files as a collection — even without the word \"Library\" and even if a Passage touches one topic — nothing in the Library's lists or Passages contradicts it, and the lists (names, kinds, Folders, Tags and saved notes only) do not hold enough to settle the whole sentence (such as an unstored file property, what the files cover or are about, or a name with only a close or partial match).",
     "- nothing to check: the sentence says nothing about its subject for a Document to state. It is only about the note or file itself (where its figures come from, a source or reference list line or table row naming a source and what it was used for — even when it mentions a figure or URL taken from that source — what the note covers or leaves out, how or for whom it was written, or a remark on the date the note is being written such as today's date), a greeting, a question, or a bare title. A sentence that states what currency, unit or scale the Documents use for their figures is a factual claim about the Documents, never nothing to check.",
     "When `sheets` are included, they hold the workbook's sheets (titles, unit lines, section headings and notes) as context for the numbered rows to judge: read them to tell each row's units, whether a row sits in a Sources or assumptions section, and whether a plain numeric cell displays an approximate Document outlook (never mark a plain numeric cell overstated solely for displaying \"about 5%\" as 5.0%); judge only the numbered sentences.",
