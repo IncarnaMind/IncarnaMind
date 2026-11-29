@@ -510,7 +510,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           numbers = sentences.map((_, index) => share.next + index);
           share.next += sentences.length;
           if (sentences.length > 0) {
-            // The same sentences drawn again, after a run gave them back, are another run's task.
+            // The same sentences drawn again, after a run gave them back, are another run's task (#3946).
             task = `${task}.${share.tasks.size + 1}`;
             share.tasks.set(task, { numbers, givenBack: false });
             for (const each of sentences) share.held.set(lineId(each), task);
