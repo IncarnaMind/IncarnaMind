@@ -96,7 +96,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: ./.github/actions/packaged-engines
       - if: ${{ !cancelled() }}
-        run: xvfb-run -a npm run test:packaged -- agentConnection.packaged.ts installClaudeCode.packaged.ts openAtLogin.packaged.ts
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24 -nolisten tcp -noreset" npm run test:packaged -- agentConnection.packaged.ts installClaudeCode.packaged.ts openAtLogin.packaged.ts
         env:
           # This runner is thrown away after the job: the login item's check may change its login
           # items (e2e/packaged/openAtLogin.packaged.ts).

@@ -20,7 +20,7 @@ npm run eval         # the retrieval evaluation (see below)
 - Electron has no install script: its binary downloads the first time something loads the `electron` package. electron-vite reads the binary's path without loading it, so `npm run dev` and `npm start` load it first (`predev`, `prestart`); the first run needs the network.
 - On Linux x64, set `ONNXRUNTIME_NODE_INSTALL=skip` when you run `npm install`, or onnxruntime-node also downloads CUDA libraries the app doesn't use.
 - Keep development data apart from your real data folder: `INCARNAMIND_DATA_DIR=/tmp/incarnamind-dev npm run dev`.
-- On Linux with no desktop, run the smoke test on a virtual display, as CI does: `xvfb-run -a --server-args="-screen 0 1920x1080x24" npm run test:smoke`.
+- On Linux with no desktop, run the smoke test on a virtual display, as CI does: `xvfb-run -a --server-args="-screen 0 1920x1080x24 -nolisten tcp -noreset" npm run test:smoke`.
 
 ## Installers
 

@@ -461,8 +461,12 @@ test("lock files that aren't databases are emptied, and the folder is locked all
   await app.close();
 });
 
-const startCopy = (home: string, args: string[], extraEnv: Record<string, string> = {}) =>
-  startLifecycleCopy(dataDir, home, args, extraEnv);
+const startCopy = (
+  home: string,
+  args: string[],
+  extraEnv: Record<string, string> = {},
+  stderrLogPath?: string,
+) => startLifecycleCopy(dataDir, home, args, extraEnv, stderrLogPath);
 
 // protects=a data folder another copy keeps busy starts nothing and says so, in a box the User
 // sees on Linux too (#1493); fails_when=the box is asked for before `ready`, when Linux only
@@ -566,10 +570,21 @@ async function startWhileQuitting(
   const instanceTrace = join(home, "instance-events.jsonl");
   const tag = `--incarnamind-smoke-copy=${randomUUID()}`;
   const ports: number[] = [];
+  const startedCopies: Array<{
+    index: number;
+    pid: number | undefined;
+    port: number;
+    stderrPath: string;
+    exitCode: number | null;
+    signalCode: NodeJS.Signals | null;
+    exitedAt: string | null;
+  }> = [];
   const late = how === "after-release";
   const start = async (extraEnv: Record<string, string> = {}) => {
     const port = await freePort();
+    const index = ports.length;
     ports.push(port);
+    const stderrPath = join(home, `copy-${index}.stderr.log`);
     const copy = startCopy(
       home,
       [
@@ -583,7 +598,23 @@ async function startWhileQuitting(
         INCARNAMIND_TEST_INSTANCE_TRACE: instanceTrace,
         ...extraEnv,
       },
+      stderrPath,
     );
+    const record = {
+      index,
+      pid: copy.pid,
+      port,
+      stderrPath,
+      exitCode: copy.exitCode,
+      signalCode: copy.signalCode,
+      exitedAt: null as string | null,
+    };
+    copy.once("exit", (code, signal) => {
+      record.exitCode = code;
+      record.signalCode = signal;
+      record.exitedAt = new Date().toISOString();
+    });
+    startedCopies.push(record);
     return copy;
   };
   const left = async () => ({
@@ -676,6 +707,19 @@ async function startWhileQuitting(
         events: existsSync(`${mark}.events`) ? await readFile(`${mark}.events`, "utf8") : "",
         attempts: existsSync(attempts) ? await readFile(attempts, "utf8") : "",
         instanceTrace: existsSync(instanceTrace) ? await readFile(instanceTrace, "utf8") : "",
+        copies: await Promise.all(
+          startedCopies.map(async (entry) => ({
+            index: entry.index,
+            pid: entry.pid,
+            port: entry.port,
+            exitCode: entry.exitCode,
+            signalCode: entry.signalCode,
+            exitedAt: entry.exitedAt,
+            stderr: existsSync(entry.stderrPath)
+              ? (await readFile(entry.stderrPath, "utf8")).slice(-16_000)
+              : "",
+          })),
+        ),
       });
       const detailsFile = test
         .info()
