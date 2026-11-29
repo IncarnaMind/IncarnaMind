@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { WrittenCheckProgress } from "../../core/api";
-import { backgroundCheck } from "./checks";
+import { hydrateOwnAiChecks, installAskedAgent } from "./askedAgent";
+import { backgroundCheck, heardCheckRunning, hydrateRunningChecks } from "./checks";
 import { core } from "./core";
 
 /**
@@ -29,8 +30,21 @@ export function heardWrittenProgress(event: WrittenCheckProgress): void {
   backgroundCheck(event.mindId, event.request, event.running);
 }
 
+let checksInstalled = false;
+
 export function installWrittenChecks(): void {
+  if (checksInstalled) return;
+  checksInstalled = true;
   core.on("writtenCheck.progress", heardWrittenProgress);
+  core.on("check.running", heardCheckRunning);
+  installAskedAgent();
+  void core
+    .listRunningChecks()
+    .then(({ builtIn, ownAi }) => {
+      hydrateRunningChecks(builtIn);
+      hydrateOwnAiChecks(ownAi);
+    })
+    .catch(() => undefined);
 }
 
 /** How far the check under `request` is, while it runs; null once it ended, or before its first word. */

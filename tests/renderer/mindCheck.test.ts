@@ -1585,4 +1585,66 @@ describe("The re-check after a figure change", () => {
     expect(useMindCheck.getState().asking.mind).toMatchObject({ unestimated: true, watch: null });
     expect(bridge.checkMind).not.toHaveBeenCalled();
   });
+
+  // protects=stopping a held Check from Window B while Window A awaits estimateRun (cheap auto-start or priced question) or planning cancels cleanly so nothing runs and neither window shows running (#3937); fails_when=checkMind runs or a price question opens after Window B stopped the held Check
+  test("does not run or open a price question when another window stops the held Check during estimate or planning", async () => {
+    const { endOwnedCheckHold, isCheckHoldOwned } = await import(
+      "../../src/renderer/src/checkHoldSync"
+    );
+    const { startCheckAsking, useMindCheck } = await import("../../src/renderer/src/mindCheck");
+
+    // Case 1: B stops while A awaits a cheap estimate that would otherwise auto-start checkMind.
+    let heldRequestId = "";
+    bridge.holdMindCheck.mockImplementation(async ({ requestId }) => {
+      heldRequestId = requestId;
+      return true;
+    });
+    const cheapEstimate = Promise.withResolvers<RunEstimate>();
+    bridge.estimateRun.mockReturnValueOnce(cheapEstimate.promise);
+
+    const startedCheap = startCheckAsking("mind");
+    await vi.waitFor(() => expect(bridge.estimateRun).toHaveBeenCalledTimes(1));
+    expect(isCheckHoldOwned(heldRequestId)).toBe(true);
+
+    // Window B stops the Check -> core ends the held request.
+    expect(endOwnedCheckHold("mind", heldRequestId)).toBe(true);
+    expect(isCheckHoldOwned(heldRequestId)).toBe(false);
+
+    cheapEstimate.resolve({
+      ...estimate,
+      cost: { amount: 0.4, currency: "USD" },
+    });
+    expect(await startedCheap).toEqual({ kind: "cancelled" });
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+    expect(useMindCheck.getState().asking.mind).toBeUndefined();
+    expect(running.current.mind).toBeUndefined();
+
+    // Case 2: B stops while A awaits a priced estimate that would otherwise open the price question.
+    const pricedEstimate = Promise.withResolvers<RunEstimate>();
+    bridge.estimateRun.mockReturnValueOnce(pricedEstimate.promise);
+
+    const startedPriced = startCheckAsking("mind");
+    await vi.waitFor(() => expect(bridge.estimateRun).toHaveBeenCalledTimes(2));
+    expect(endOwnedCheckHold("mind", heldRequestId)).toBe(true);
+
+    pricedEstimate.resolve(estimate);
+    expect(await startedPriced).toEqual({ kind: "cancelled" });
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+    expect(useMindCheck.getState().asking.mind).toBeUndefined();
+    expect(running.current.mind).toBeUndefined();
+
+    // Case 3: B stops while A awaits planMindCheck -> estimateRun and checkMind never run.
+    heldRequestId = "";
+    const delayedPlan = Promise.withResolvers<MindCheckPlan>();
+    bridge.planMindCheck.mockReturnValueOnce(delayedPlan.promise);
+    const startedPlan = startCheckAsking("mind");
+    await vi.waitFor(() => expect(heldRequestId).not.toBe(""));
+    const planningId = heldRequestId;
+    expect(endOwnedCheckHold("mind", planningId)).toBe(true);
+    delayedPlan.resolve(plan);
+    expect(await startedPlan).toEqual({ kind: "cancelled" });
+    expect(bridge.estimateRun).toHaveBeenCalledTimes(2);
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+    expect(useMindCheck.getState().asking.mind).toBeUndefined();
+  });
 });

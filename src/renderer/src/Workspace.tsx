@@ -40,12 +40,14 @@ import { useDragState } from "./dragDrop";
 import { useEscapeToDismiss } from "./escapeDismiss";
 import { useExamplesMenu, useExportMenu } from "./exportMenu";
 import { useT } from "./i18n";
+import { currentTabOf } from "./layoutSlice";
 import type { Words } from "./lineNames";
 import { useMeetingHelpInWindow } from "./meetingHelp";
 import { useMeetingOffers } from "./meetingOffers";
 import { useMeetings } from "./meetings";
 import { importReferenceFile, isReferenceFile } from "./referenceImport";
 import { useAppStore } from "./store";
+import { tabTitle } from "./tabs";
 import { useSidebarSlide } from "./useSidebarSlide";
 import { useWindowWidth } from "./useWindowWidth";
 import "./viewer/viewer.css";
@@ -57,14 +59,24 @@ const SIDEBAR = { min: 165, max: 480 };
 /** What the card keeps beside the sidebar (and an assistant docked beside it), at least. */
 const CARD_MIN = 300;
 
+function useWindowTitle(): void {
+  const t = useT();
+  const title = useAppStore((state) => {
+    const tab = currentTabOf(state.layout);
+    return tab ? `${tabTitle(state, tab.item, t)} — IncarnaMind` : "IncarnaMind";
+  });
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+}
+
 /**
- * Hiding and showing the sidebar (#219): ⌘\ (Ctrl+\) and View > Hide Sidebar
+ * Hiding and showing the sidebar (#219, per window in #3937): ⌘\ (Ctrl+\) and View > Hide Sidebar
  * (the "sidebar.toggle" command; the menu's label follows), the title bar's
- * button, and dragging the divider shut. The User's choice is remembered.
+ * button, and dragging the divider shut. Each window's choice is remembered in its own layout.
  */
 function useSidebarControl(userHidden: boolean, beforeSlide: (shows: boolean) => void) {
-  const previewLayout = useAppStore((state) => state.previewLayout);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const setSidebar = useAppStore((state) => state.setSidebar);
   const hidden = userHidden;
   const state = useRef({ hidden });
   state.current = { hidden };
@@ -80,11 +92,9 @@ function useSidebarControl(userHidden: boolean, beforeSlide: (shows: boolean) =>
         refocus.current = active instanceof HTMLElement && active.closest("#sidebar") !== null;
       }
       beforeSlide(!next);
-      // Updated here before the core confirms, so the sidebar answers at once.
-      previewLayout({ sidebarHidden: next });
-      void updateSettings({ device: { sidebarHidden: next } });
+      void setSidebar({ hidden: next });
     },
-    [previewLayout, updateSettings, beforeSlide],
+    [setSidebar, beforeSlide],
   );
   const toggle = useCallback(() => {
     const active = document.activeElement;
@@ -163,8 +173,8 @@ function useSidebarPeek(hidden: boolean, beforeSlide: (shows: boolean) => void) 
 export function Workspace() {
   const t = useT();
   const device = useAppStore((state) => state.settings?.device);
-  const previewLayout = useAppStore((state) => state.previewLayout);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const layout = useAppStore((state) => state.layout);
+  const setSidebar = useAppStore((state) => state.setSidebar);
   const addDropped = useAppStore((state) => state.addDropped);
 
   useEffect(() => {
@@ -202,14 +212,17 @@ export function Workspace() {
     return (place.folded ? RAIL : SIDE_MIN) + GAP;
   });
   const openSettings = useAppStore((state) => state.openSettings);
+  const sidebarWidth = layout?.sidebarWidth ?? device?.sidebarWidth;
+  const sidebarHidden = layout?.sidebarHidden ?? device?.sidebarHidden ?? false;
+  useWindowTitle();
   useKeymap();
   useMeetingHelpInWindow();
   useEditMenu();
   useEscapeToDismiss();
-  useRememberSidebarWidth(device?.sidebarWidth);
+  useRememberSidebarWidth(sidebarWidth);
   const workbench = useRef<HTMLDivElement>(null);
   const beforeSlide = useSidebarSlide(workbench);
-  const sidebar = useSidebarControl(device?.sidebarHidden ?? false, beforeSlide);
+  const sidebar = useSidebarControl(sidebarHidden, beforeSlide);
   useExportMenu();
   useExamplesMenu();
   const peek = useSidebarPeek(sidebar.hidden, beforeSlide);
@@ -231,8 +244,7 @@ export function Workspace() {
   );
   useHandle(sidebarHandle, control);
 
-  if (!device) return null;
-  const { sidebarWidth } = device;
+  if (!device || sidebarWidth === undefined) return null;
   // What the sidebar may take, with the card's gap and margin and its minimum kept, and the
   // least an assistant docked on a side needs.
   const room = windowWidth - 2 * CARD_GAP - CARD_MIN - assistantBeside;
@@ -283,8 +295,8 @@ export function Workspace() {
             direction={1}
             gap
             testId="sidebar-resize"
-            onPreview={(width) => previewLayout({ sidebarWidth: width })}
-            onCommit={(width) => void updateSettings({ device: { sidebarWidth: width } })}
+            onPreview={(width) => void setSidebar({ width }, { commit: false })}
+            onCommit={(width) => void setSidebar({ width })}
             onCollapse={() => sidebar.setHidden(true)}
           />
         )}

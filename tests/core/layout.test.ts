@@ -1078,6 +1078,41 @@ describe("Tabs and groups", () => {
     expect((await core.getLayout("main")).groups[0]?.tabs).toHaveLength(1);
     await expect(core.getLayout("../main")).rejects.toThrow(InvalidInputError);
   });
+
+  test("each window keeps its own sidebar state inside windowLayout.<windowId>, with main falling back to device settings and dropLayout removing closed windows (#3937)", async () => {
+    const { core, dataDir, mind } = await setUp();
+    await core.updateSettings({ device: { sidebarHidden: true, sidebarWidth: 310 } });
+
+    // Upgrade fallback: "main" inherits device sidebar values until changed; a new window starts with defaults.
+    const mainBefore = await core.getLayout("main");
+    expect(mainBefore.sidebarHidden).toBe(true);
+    expect(mainBefore.sidebarWidth).toBe(310);
+
+    const secondBefore = await core.getLayout("win-2");
+    expect(secondBefore.sidebarHidden).toBe(false);
+    expect(secondBefore.sidebarWidth).toBe(248);
+
+    // Changing sidebar in win-2 leaves main untouched and persists across restart.
+    const alpha = await mind("Alpha");
+    await core.changeLayout("win-2", { type: "open", item: alpha });
+    await core.changeLayout("win-2", { type: "sidebar", hidden: true, width: 200 });
+    expect((await core.getLayout("main")).sidebarWidth).toBe(310);
+    expect((await core.getLayout("win-2")).sidebarHidden).toBe(true);
+    expect((await core.getLayout("win-2")).sidebarWidth).toBe(200);
+    core.close();
+
+    const restarted = startCore(dataDir);
+    expect((await restarted.getLayout("win-2")).sidebarHidden).toBe(true);
+    expect((await restarted.getLayout("win-2")).sidebarWidth).toBe(200);
+    expect((await restarted.getLayout("win-2")).groups[0]?.tabs).toHaveLength(1);
+
+    // Dropping win-2 deletes its saved layout while keeping main intact.
+    restarted.dropLayout("win-2");
+    expect((await restarted.getLayout("win-2")).groups[0]?.tabs).toEqual([]);
+    expect((await restarted.getLayout("win-2")).sidebarHidden).toBe(false);
+    expect((await restarted.getLayout("win-2")).sidebarWidth).toBe(248);
+    expect((await restarted.getLayout("main")).sidebarHidden).toBe(true);
+  });
 });
 
 test("the Figure schedule opens beside its Note, is retained in layout and closes with the Note", async () => {

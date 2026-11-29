@@ -502,6 +502,16 @@ function heard(event: NoteTurnEvent): void {
         ? was.asked
         : (sentHere.get(event.turnId) ?? { words: "", quote: "", selection: null }),
   });
+  // A second window that opened with zero conversations adopts the first one started elsewhere (#3937).
+  const cols = useNoteColumns.getState();
+  if (
+    !was &&
+    (cols.activeByPairing[event.pairingId] ?? null) === null &&
+    cols.adoptFirstByPairing[event.pairingId] &&
+    !cols.draftByMind[event.mindId]?.trim()
+  ) {
+    selectConversation(event.pairingId, event.conversationId);
+  }
   if (event.state !== "working") applyEnded(event);
 }
 
