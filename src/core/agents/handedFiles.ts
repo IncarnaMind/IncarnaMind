@@ -141,6 +141,8 @@ export interface HandOverDone {
   unread: string | null;
   /** Takes back what this hand-over made, for a refusal after it (#3751); nothing new, nothing to do. */
   undo(): Promise<void>;
+  /** Ends any unsettled Not cited mark once the call is accepted (#3860). */
+  settle(): void;
 }
 
 export interface HandedFileToolDeps {
@@ -333,6 +335,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
               documents.every((id) => inScope.has(id)) ? claim : { ...claim, says: null },
           );
         const { also, saved } = await planned.kept();
+        done.settle();
         return {
           ...(saved && { saved }),
           result: {

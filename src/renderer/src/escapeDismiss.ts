@@ -39,21 +39,27 @@ export function useDismissOnEscape(active: boolean, dismiss: () => void): void {
  * Esc closes the newest notice (docs/agents/interaction.md, rule 7: the innermost thing that is
  * open): after everything else has had the key, so a text field, picker or editor that used it
  * (and marked it handled) keeps it, and not while a dialog or menu is open, which closes by
- * its own Esc. Whether one was open is seen before anything handles the key, as a native
- * one closes itself on Esc without marking the key handled. Once, for the window.
+ * its own Esc. Both whether one was open and which notice was newest are seen before anything
+ * handles the key, so a native dialog closing itself without marking the key handled, or a notice
+ * that appears after the keypress, is never dismissed by it. Once, for the window.
  */
 export function useEscapeToDismiss(): void {
   useEffect(() => {
     let covered = false;
+    let newest: { dismiss(): void } | undefined;
     const before = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       covered = dialogOrMenuOpen();
+      newest = showing.at(-1);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
       const wasCovered = covered;
+      const target = newest;
       setTimeout(() => {
-        if (!wasCovered && !event.defaultPrevented) dismissNewest();
+        if (!wasCovered && !event.defaultPrevented && target && showing.at(-1) === target) {
+          target.dismiss();
+        }
       }, 0);
     };
     window.addEventListener("keydown", before, true);

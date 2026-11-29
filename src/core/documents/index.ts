@@ -565,6 +565,8 @@ export interface DocumentsOptions {
   onFound?: (documentId: string) => void;
   /** See `LibraryHooks.handedCopyAt`. */
   handedCopyAt?: (path: string) => string | null;
+  /** Runs inside `setNotCited`'s transaction when the User chooses Not cited or Cite again (#3860). */
+  onNotCitedChoice?: (documentId: string, at: string) => void;
   /** Asks iCloud Drive to download a file an ".icloud" stub stands for. */
   downloadStub?: (path: string) => Promise<void>;
   /**
@@ -3644,16 +3646,23 @@ export function createDocuments(options: DocumentsOptions) {
       if (typeof notCitedInput !== "boolean") {
         throw new InvalidInputError({ key: "error.document.notCitedChoice" });
       }
-      const row = find(id);
-      if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      if ((row.not_cited === 1) !== notCitedInput) {
-        db.run("UPDATE documents SET not_cited = ?, updated_at = ? WHERE id = ?", [
-          notCitedInput ? 1 : 0,
-          now(),
-          id,
-        ]);
-        announce(id);
-      }
+      let changed = false;
+      db.transaction(() => {
+        const row = find(id);
+        if (!row) throw new NotFoundError({ key: "error.document.notFound" });
+        const at = now();
+        // An explicit choice takes ownership away from any unsettled hand-over mark (#3860).
+        options.onNotCitedChoice?.(id, at);
+        if ((row.not_cited === 1) !== notCitedInput) {
+          db.run("UPDATE documents SET not_cited = ?, updated_at = ? WHERE id = ?", [
+            notCitedInput ? 1 : 0,
+            at,
+            id,
+          ]);
+          changed = true;
+        }
+      });
+      if (changed) announce(id);
       const updated = find(id);
       if (!updated) throw new NotFoundError({ key: "error.document.notFound" });
       return toDocument(updated);
