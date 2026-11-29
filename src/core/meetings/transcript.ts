@@ -1643,6 +1643,9 @@ export function createTranscripts(options: TranscriptsOptions) {
     state.problem = null;
     log.info("transcript.saved", { meetingId: state.meetingId, lines: state.cues.length });
     if (options.speakers && !state.memo) state.speakers = "due";
+    // Told now, not once the Document is read: the summary and the window go on from the saved
+    // lines, and the reading can wait its turn behind other Documents (#1741).
+    options.changed();
     await documents.checkNow(state.documentId, file.path);
     if (state.reopened === run && state.speakers !== "due") options.saved?.(state.meetingId);
   }
