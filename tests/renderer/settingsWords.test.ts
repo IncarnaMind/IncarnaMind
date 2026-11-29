@@ -91,6 +91,8 @@ const CONSENT_FACTS = [
   "agents.connect.background",
   "agents.connect.background.codex",
   "agents.connect.codexInstructions",
+  // That OpenCode sends to OpenCode's own servers when no model is set up in it (#3653).
+  "agents.connect.opencodeServers",
   // One-press Claude Code install disclosure, browser sign-in security fact, and plan fallback (#3638).
   "agents.install.disclosure",
   "agents.install.settings.detail",

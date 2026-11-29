@@ -10471,7 +10471,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ownAiRunsHere: async () => {
       const runner = adapters.ownAi;
       if (!runner) return [];
-      const clients = ["claude-code", "codex"] as const;
+      const clients = ["claude-code", "codex", "opencode"] as const;
       const here = await Promise.all(clients.map((client) => runner.installed(client)));
       return clients.filter((_, at) => here[at]);
     },

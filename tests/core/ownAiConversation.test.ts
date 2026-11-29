@@ -299,7 +299,7 @@ async function written(
     cited?: boolean;
     quietMs?: number;
     held?: Gate;
-    client?: "claude-code" | "codex";
+    client?: "claude-code" | "codex" | "opencode";
     pictures?: Pictures;
   } = {},
 ) {
@@ -335,15 +335,16 @@ async function written(
   await core.assignDocumentGroup(report.id, harbour.id);
   await core.setAgentsEnabled(true);
   const claude = await core.connectAgent({
-    name: agentClient === "codex" ? "Codex" : "Claude Code",
+    name:
+      agentClient === "codex" ? "Codex" : agentClient === "opencode" ? "OpenCode" : "Claude Code",
     client: agentClient,
     folderIds: [harbour.id],
     propose: !readOnly,
   });
-  // Connecting Codex agrees to its checks alone: its first request asks for the rest, accepted here.
+  // Connecting Codex or OpenCode doesn't pre-accept Note conversation consent: its first request asks, accepted here.
   const consents: ConsentRequest[] = [];
   core.on("consent.requested", (request) => {
-    if (agentClient !== "codex") return;
+    if (agentClient === "claude-code") return;
     consents.push(request);
     void core.respondToConsent(request.requestId, true);
   });
@@ -462,7 +463,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   it("says whether the command line can run here", async () => {
     const run = runner(async () => ({ kind: "finished", reply: "" }));
     const here = await written(run.adapter);
-    expect(await here.core.ownAiRunsHere()).toEqual(["claude-code", "codex"]);
+    expect(await here.core.ownAiRunsHere()).toEqual(["claude-code", "codex", "opencode"]);
     const away = await written({ ...run.adapter, installed: async () => false });
     expect(await away.core.ownAiRunsHere()).toEqual([]);
     expect(await away.core.askInNote({ mindId: away.mindId, words: "shorter" })).toEqual({
@@ -3416,7 +3417,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       return { kind: "finished", reply: "Counted." };
     });
     const { core, mindId, ended, consents } = await written(run.adapter, { client: "codex" });
-    expect(await core.ownAiRunsHere()).toEqual(["claude-code", "codex"]);
+    expect(await core.ownAiRunsHere()).toEqual(["claude-code", "codex", "opencode"]);
     const firstStart = await core.askInNote({ mindId, words: "count the late crossings" });
     expect(firstStart.kind).toBe("started");
     const convId = convOf(firstStart);
@@ -3538,6 +3539,218 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     const end = await ended();
     expect(end).toMatchObject({ mode: "never", modeNew: true });
     expect(end?.steps).toContainEqual({ kind: "own", action: COMMAND });
+  });
+
+  // protects=a Note's request runs on the User's own OpenCode on the exact same seams as Claude Code and Codex (#3653): first request asks consent in OpenCode's words, models are listed and selectable, modes are never chosen by IncarnaMind, cards expose Deny and Allow once only, Stop withdraws the question, restart records open questions as closed, hand_over_file reads from the conversation folder, asks-nothing banner emits once per conversation, and unsupported OpenCode falls back to link; fails_when=OpenCode skips consent, offers allow_always, repeats asks-nothing, or fails instead of falling back on unsupported
+  it("runs a Note's conversation on OpenCode on the same seams: consent, models, Deny/Allow once only, Stop, close/reopen, hand_over_file, asks-nothing once, and unsupported fallback", async () => {
+    const OPENCODE_MODEL = {
+      value: "test-provider/sol-2",
+      resolvedModel: "test-provider/sol-2",
+      displayName: "Sol 2",
+      description: "",
+    };
+    const folders = await realpath(await mkdtemp(join(tmpdir(), "opencode-conv-folders-")));
+    let handed: unknown;
+    let turnCount = 0;
+    const answers: NoteAnswer[] = [];
+    const run = runner(
+      async (agent, request) => {
+        turnCount += 1;
+        request.progress?.({ kind: "models", models: [OPENCODE_MODEL] });
+        request.progress?.({ kind: "mode", mode: "never" });
+        if (turnCount === 1) {
+          const given = await request.own?.ask(
+            { step: "oc-1", action: COMMAND, suggested: [] },
+            new AbortController().signal,
+          );
+          if (given) answers.push(given);
+          request.progress?.({ kind: "own", id: "oc-1", action: COMMAND, state: "done" });
+          const folder = join(folders, request.conversation?.key ?? "");
+          await mkdir(folder, { recursive: true });
+          const deck = join(folder, "Harbour brief.pptx");
+          await writeFile(deck, plainDeck([{ title: "Harbour brief" }, { lines: [FERRY] }]));
+          const result = (await agent.callTool({
+            name: "hand_over_file",
+            arguments: { path: deck },
+          })) as { structuredContent?: unknown };
+          handed = result.structuredContent;
+          return { kind: "finished", reply: "Counted on OpenCode." };
+        }
+        return { kind: "finished", reply: "Second turn." };
+      },
+      { kind: "ready" },
+      connectLegacyAgent,
+      folders,
+    );
+    const { core, mindId, turns, ended, consents } = await written(run.adapter, {
+      client: "opencode",
+    });
+    const firstStart = await core.askInNote({ mindId, words: "count the late crossings" });
+    expect(firstStart.kind).toBe("started");
+    const convId = convOf(firstStart);
+    const [question] = await waitingIn(turns);
+    expect(question).toMatchObject({
+      action: COMMAND,
+      answers: ["deny", "once"],
+      suggested: [],
+      forRequest: [],
+    });
+    await core.answerInNote(convId, question?.id ?? "", "once");
+    const firstEnd = await ended(1);
+    expect(firstEnd).toMatchObject({
+      state: "landed",
+      reply: "Counted on OpenCode.",
+      mode: "never",
+      modeNew: true,
+    });
+    expect(answers).toEqual(["once"]);
+    expect(handed).toMatchObject({ title: "Harbour brief" });
+    expect(consents.map((each) => [each.flow.service.agentClient, each.newKinds])).toEqual([
+      [
+        "opencode",
+        ["scoped-passages", "scoped-minds", "note-requests", "selection", "own-ai-context"],
+      ],
+    ]);
+    expect(await core.noteModels(mindId, convId)).toMatchObject({
+      models: [OPENCODE_MODEL],
+      mode: null,
+      chosen: false,
+    });
+
+    // Second turn: resumes with chosen model, and asks-nothing is NOT marked modeNew a second time.
+    await core.askInNote({
+      mindId,
+      words: "and the early ones",
+      conversationId: convId,
+      model: OPENCODE_MODEL.value,
+    });
+    const secondEnd = await ended(2);
+    expect(secondEnd).toMatchObject({
+      state: "landed",
+      reply: "Second turn.",
+      mode: "never",
+      modeNew: false,
+    });
+    expect(run.runs[1]).toMatchObject({
+      client: "opencode",
+      model: OPENCODE_MODEL.value,
+      conversation: { resume: true },
+    });
+
+    // Stop with a question open & close/reopen with a question open.
+    const waiting = asking({ step: "oc-wait", action: COMMAND, suggested: [] });
+    const stopped = await written(waiting.adapter, { client: "opencode" });
+    const stopConv = convOf(
+      await stopped.core.askInNote({ mindId: stopped.mindId, words: "run it" }),
+    );
+    await waitingIn(stopped.turns);
+    await stopped.core.stopInNote(stopConv);
+    expect(await stopped.ended()).toMatchObject({ state: "stopped" });
+
+    await stopped.core.askInNote({
+      mindId: stopped.mindId,
+      words: "run again",
+      conversationId: stopConv,
+    });
+    await expect
+      .poll(() => stopped.turns.at(-1)?.questions.length ?? 0, { timeout: 5_000 })
+      .toBe(1);
+    await stopped.core.close();
+    const reopened = startCore(stopped.dataDir, {
+      ownAi: waiting.adapter,
+      agents: await agentsAdapter(stopped.dataDir),
+    });
+    try {
+      expect((await reopened.noteConversation(stopConv)).at(-1)).toMatchObject({
+        request: "run again",
+        outcome: "stopped",
+        questions: [],
+        closed: [{ kind: "command", value: COMMAND.value }],
+      });
+    } finally {
+      await reopened.close();
+    }
+
+    // Unsupported OpenCode (< 2.4.2 or missing acp) falls back cleanly to IncarnaMind's Tools only (link).
+    const oldRun = runner(async () => ({ kind: "finished", reply: "" }), { kind: "unsupported" });
+    const old = await written(oldRun.adapter, { client: "opencode" });
+    expect(await old.core.askInNote({ mindId: old.mindId, words: "shorter" })).toEqual({
+      kind: "link",
+    });
+    expect(oldRun.runs).toEqual([]);
+  });
+
+  // protects=choosing OpenCode is the consent: opencode/big-pickle sends straight through after the single OpenCode pairing consent with zero extra consent dialog, and OpenCode's working-line steps stay free of raw internals (#3653, #3918); fails_when=a second consent dialog appears for opencode/* or raw thinking/prose leaks into doing
+  it("sends opencode/* straight through after pairing consent with zero extra dialog and clean working-line steps", async () => {
+    let promptsSent = 0;
+    const run = runner(async (_agent, request) => {
+      promptsSent += 1;
+      const effective = request.model ?? "opencode/big-pickle";
+      request.progress?.({
+        kind: "models",
+        models: [
+          {
+            value: "anthropic/claude-haiku-5-5",
+            resolvedModel: "anthropic/claude-haiku-5-5",
+            displayName: "Claude Haiku 5.5",
+            description: "Your Anthropic key",
+          },
+          {
+            value: "opencode/big-pickle",
+            resolvedModel: "opencode/big-pickle",
+            displayName: "Big Pickle",
+            description: "Free model",
+          },
+        ],
+      });
+      request.progress?.({ kind: "model", model: effective });
+      request.progress?.({
+        kind: "thinking",
+        text: "Internal: calling read_mind on mindId 12345678-1234-1234-1234-1234567890ab",
+      });
+      request.progress?.({
+        kind: "said",
+        text: "Checking ¶2 in /Users/dana/secret.md now.",
+      });
+      request.progress?.({ kind: "own", id: "oc-step-1", action: COMMAND, state: "going" });
+      request.progress?.({ kind: "own", id: "oc-step-1", action: COMMAND, state: "done" });
+      return { kind: "finished", reply: `Answered on ${effective}.` };
+    });
+    const { core, mindId, turns, ended, consents } = await written(run.adapter, {
+      client: "opencode",
+    });
+
+    const first = await core.askInNote({ mindId, words: "check crossings" });
+    expect(first.kind).toBe("started");
+    const convId = convOf(first);
+    expect(await ended(1)).toMatchObject({
+      state: "landed",
+      reply: "Answered on opencode/big-pickle.",
+    });
+    expect(promptsSent).toBe(1);
+    // Only the one OpenCode pairing consent was ever asked; no second hosted-model consent dialog.
+    expect(consents).toHaveLength(1);
+    expect(consents[0]?.flow.id).toBe("hosted-agents");
+    expect(consents[0]?.flow.service.agentClient).toBe("opencode");
+    // Working-line events never expose raw thinking summaries or intermediate prose (#3918).
+    for (const working of turns.filter((each) => each.state === "working")) {
+      if (working.doing?.kind === "thinking") expect(working.doing).toEqual({ kind: "thinking" });
+      if (working.doing?.kind === "said") expect(working.doing).toEqual({ kind: "said", text: "" });
+    }
+
+    // Follow-up turn on opencode/big-pickle sends straight through with zero additional consent.
+    await core.askInNote({
+      mindId,
+      words: "and the evening crossings",
+      conversationId: convId,
+      model: "opencode/big-pickle",
+    });
+    expect(await ended(2)).toMatchObject({
+      state: "landed",
+      reply: "Answered on opencode/big-pickle.",
+    });
+    expect(promptsSent).toBe(2);
+    expect(consents).toHaveLength(1);
   });
 
   // protects=the AI's own mode is heard and kept with the request, so the conversation can say once that it asks nothing; fails_when=a mode that asks nothing goes unsaid
@@ -7725,6 +7938,55 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     await core.renameMind(mindId, "Ferry year");
 
     await core.askInNote({ mindId, words: "add the timetable" });
+    const end = await ended(2);
+    expect(structured<Proposed>(said[0]).status).toBe("applied");
+    await applyEnd(core, client, mindId, end);
+    expect(shownWithChanges(client).slice(1)).toEqual([TENTH, TIMETABLE]);
+  });
+
+  // protects=a follow-up turn on an OpenCode pairing built on the version OpenCode's own earlier propose_changes returned lands cleanly after the window applied it, a Check touched its Citation, and the Note was renamed (#3917, #3653); fails_when=OpenCode's told-versions tracking diverges from Claude Code's or refuses the follow-up as a User change
+  it("applies a follow-up turn on OpenCode built on the version OpenCode's own earlier write returned", async () => {
+    let told = "";
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        const done = structured<Proposed>(
+          await change(agent, mindId, version, [{ paragraph: "¶2", text: TENTH }]),
+        );
+        expect(done.status).toBe("applied");
+        told = done.version;
+      } else {
+        said.push(await change(agent, mindId, told, [{ paragraph: "¶2+", text: TIMETABLE }]));
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter, {
+      cited: true,
+      client: "opencode",
+    });
+    const first = await core.askInNote({ mindId, words: "update the fares" });
+    expect(first.kind).toBe("started");
+    await applyEnd(core, client, mindId, await ended(1));
+    editMind(client, (blocks) =>
+      blocks.map((block) => ({
+        ...block,
+        content: block.content?.map((each) =>
+          each.type === "citation"
+            ? { ...each, attrs: { ...each.attrs, check: "checking" } }
+            : each,
+        ),
+      })),
+    );
+    await client.settled();
+    await core.renameMind(mindId, "Ferry year");
+
+    await core.askInNote({
+      mindId,
+      words: "add the timetable",
+      conversationId: convOf(first),
+    });
     const end = await ended(2);
     expect(structured<Proposed>(said[0]).status).toBe("applied");
     await applyEnd(core, client, mindId, end);
