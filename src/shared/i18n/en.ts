@@ -1792,6 +1792,7 @@ export const en = {
   "badge.checking": "Checking {done} of {total}",
   "checkButton.checking": "Checking… {done} of {total}",
   "checkButton.checking.uncounted": "Checking…",
+  "checkButton.reading": "Reading…",
   "badge.command.keywords":
     "checks citations health contradicted unsupported claims sentences badge claims and citations",
   "checks.head.notChecked": "Not checked yet",

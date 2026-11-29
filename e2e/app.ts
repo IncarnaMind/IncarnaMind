@@ -335,7 +335,7 @@ export interface LaunchOptions {
   ownAi?: string;
   /** The command that stands in for the User's Codex the same way (#3639). */
   ownCodex?: string;
-  /** PDFs wait to be read until the test lets them go (`releaseReading`, #3906). Needs a test build. */
+  /** Documents wait to be read until the test lets them go (`releaseReading`, #3906). Test build only. */
   holdReading?: boolean;
   /**
    * Origin of a local HTTP server standing in for the one-press Claude Code installer (#3638).
@@ -3527,7 +3527,7 @@ export async function openExample(window: Page): Promise<void> {
   await expect(frontMind(window)).toBeVisible();
 }
 
-/** Lets the PDFs an app launched with `holdReading` holds back be read (#3906). */
+/** Lets the Documents an app launched with `holdReading` holds back be read (#3906). */
 export async function releaseReading(app: ElectronApplication): Promise<void> {
   await app.evaluate(() => {
     const hold = (globalThis as { incarnamindReading?: { release(): void } }).incarnamindReading;

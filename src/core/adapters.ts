@@ -1425,8 +1425,8 @@ export interface CoreAdapters {
    */
   scansAtOnce?: number;
   /**
-   * Test-only (#3906): PDFs wait to be read until this settles, as they wait while a meeting is
-   * recorded, so a smoke test can press Check while the Documents are still being read.
+   * Test-only (#3906): Documents wait to be read until this settles, as they wait while a meeting
+   * is recorded, so a smoke test can press Check while the Documents are still being read.
    */
   readingHeldUntil?: Promise<void>;
   /**

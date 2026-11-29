@@ -481,8 +481,8 @@ function testModelFacts(): Pick<CoreAdapters, "modelFacts"> {
 }
 
 /**
- * Test-only (#3906): with INCARNAMIND_TEST_HOLD_READING=1, PDFs wait to be read until a smoke test
- * lets them go (`globalThis.incarnamindReading.release`). Only a test build honours it.
+ * Test-only (#3906): with INCARNAMIND_TEST_HOLD_READING=1, Documents wait to be read until a smoke
+ * test lets them go (`globalThis.incarnamindReading.release`). Only a test build honours it.
  */
 function testReadingHold(): Pick<CoreAdapters, "readingHeldUntil"> {
   if (import.meta.env.MODE !== "test" || process.env.INCARNAMIND_TEST_HOLD_READING !== "1") {

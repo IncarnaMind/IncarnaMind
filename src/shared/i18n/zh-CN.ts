@@ -1700,6 +1700,7 @@ export const zhCN = {
   "badge.checking": "正在核对 {done}/{total}",
   "checkButton.checking": "正在核对 {done}/{total}…",
   "checkButton.checking.uncounted": "正在核对…",
+  "checkButton.reading": "正在读取…",
   "badge.command.keywords": "核对 引用 矛盾 无依据 说法 句子 说法和引用",
   "checks.head.notChecked": "尚未核对",
   "checks.head.progress": "{done}/{total}",
