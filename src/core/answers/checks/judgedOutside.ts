@@ -27,6 +27,7 @@ import {
   type CheckedVersion,
   type CheckWorking,
   type Citation,
+  type CitedQuote,
   type ClaimChange,
   type ClaimCheckAttributes,
   type ClaimCheckFailure,
@@ -111,6 +112,55 @@ export interface CheckTask {
   sentences: { n: number; text: string; row?: string; column?: string }[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
+  /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
+  drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
+}
+
+/**
+ * One check's sentences shared out to the runs that judge them side by side (#3946): each draw
+ * takes the next sentences in the Note's order that no task holds, numbered on from the last
+ * draw's, so a number names one sentence in the whole check.
+ */
+export interface CheckShare {
+  /** Every sentence the check is to judge, by its line: each one a draw found with no result. */
+  readonly all: Set<string>;
+  /** The task holding each sentence given out, by its line: one task at a time. */
+  readonly held: Map<string, string>;
+  /** Each sentence a result landed for in this check, by its line. */
+  readonly landed: Set<string>;
+  /** Each sentence given out again once its landed result needed a re-check, by its line. */
+  readonly rechecked: Set<string>;
+  /** Each task drawn, with its sentences' numbers, and whether it was given back. */
+  readonly tasks: Map<string, { numbers: number[]; givenBack: boolean }>;
+  /** How many sentences no task holds, as the last draw counted them and give-backs since. */
+  left: number;
+  /** The number the next sentence drawn takes. */
+  next: number;
+}
+
+export const newCheckShare = (): CheckShare => ({
+  all: new Set(),
+  held: new Map(),
+  landed: new Set(),
+  rechecked: new Set(),
+  tasks: new Map(),
+  left: 0,
+  next: 1,
+});
+
+/**
+ * Gives back every sentence a task holds with no result yet, as when every run has ended: true when
+ * any is left to draw.
+ */
+export function releaseUnlanded(share: CheckShare): boolean {
+  for (const [line, task] of share.held) {
+    if (share.landed.has(line)) continue;
+    share.held.delete(line);
+    share.left += 1;
+    const entry = share.tasks.get(task);
+    if (entry) entry.givenBack = true;
+  }
+  return share.left > 0;
 }
 
 export type NotJudgedReason =
@@ -266,10 +316,10 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
 interface GivenTask {
   mindId: string;
   sentences: readonly GivenSentence[];
+  /** Each sentence's number, in `sentences`' order: from 1, or on from a shared check's last draw. */
+  numbers: readonly number[];
   /** The sentences whose explanation this check asked for again in the Note's language (#3886). */
   explainAsked: Set<string>;
-  /** The sentences a result landed on since the task was given (#3955). */
-  judged: Set<string>;
 }
 
 interface GivenSentence {
@@ -327,16 +377,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   /**
    * The sentences with no result that stands for the agent now, in the Note's order: those the
    * Note counts as not checked yet, as the Note's own Check reads them, and those whose result no
-   * longer stands for `reader` (`readingOf`).
+   * longer stands for `reader` (`readingOf`); with no reader, every settled result stands.
    */
   const pending = (
     blocks: Y.XmlFragment,
     lines: readonly Line[],
     skipped: ReadonlySet<string>,
-    reader: Reader,
+    reader: Reader | null,
   ): Line[] => {
     const marks = markedSentences(blocks);
-    const reading = readingOf(blocks, reader);
+    const reading = reader ? readingOf(blocks, reader) : null;
     return lines.filter(
       (sentence) =>
         !(skipped.has(sentence.key) && !sentence.always) &&
@@ -347,9 +397,44 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             to > sentence.from &&
             check.text === sentence.text &&
             isSettled(check) &&
-            reading.ofSentence(sentence, check).state !== "needs-recheck",
+            reading?.ofSentence(sentence, check).state !== "needs-recheck",
         ),
     );
+  };
+
+  /**
+   * Forgets each result a shared check landed whose sentence no longer carries it, or that `reader`
+   * reads as needing a re-check, and lets it be drawn again (#3946): a sentence's line counts the
+   * earlier copies of its words in its paragraph, so deleting a copy, or adding one before it,
+   * gives another copy a judged copy's line.
+   */
+  const unlandMoved = (
+    share: CheckShare,
+    blocks: Y.XmlFragment,
+    lines: readonly Line[],
+    skipped: ReadonlySet<string>,
+    reader: Reader | null,
+  ) => {
+    if (share.landed.size === 0) return;
+    const marks = markedSentences(blocks);
+    const reading = reader ? readingOf(blocks, reader) : null;
+    for (const line of lines) {
+      const id = lineId(line);
+      if (!share.landed.has(id) || (skipped.has(line.key) && !line.always)) continue;
+      const carried = marks.filter(
+        ({ element, from, to, check }) =>
+          element === line.element && from < line.to && to > line.from && check.text === line.text,
+      );
+      const stands = carried.some(
+        ({ check }) => reading?.ofSentence(line, check).state !== "needs-recheck",
+      );
+      // One more run is all a check spends on a result needing a re-check: a Document that changes
+      // again leaves its mark reading so (#3946).
+      if (stands || (carried.length > 0 && share.rechecked.has(id))) continue;
+      if (carried.length > 0) share.rechecked.add(id);
+      share.landed.delete(id);
+      if (share.held.delete(id)) share.left += 1;
+    }
   };
 
   const nameOf = (sentences: readonly Line[]) =>
@@ -360,7 +445,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   // A report lands on the sentences its task gave, not on those still without a result: the
   // agent's own earlier report on the task changes which those are, never the task (#3432).
   const given = new Map<string, GivenTask>();
-  const keep = (task: string, mindId: string, sentences: readonly Line[]) => {
+  const keep = (
+    task: string,
+    mindId: string,
+    sentences: readonly Line[],
+    numbers: readonly number[],
+  ) => {
     given.delete(task);
     given.set(task, {
       mindId,
@@ -370,8 +460,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         text,
         said,
       })),
+      numbers,
       explainAsked: new Set(),
-      judged: new Set(),
     });
     for (const oldest of given.keys()) {
       if (given.size <= TASKS_KEPT) break;
@@ -437,6 +527,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       reach: ReadonlySet<string>,
       every = false,
       agentLibraryVersion?: string | null,
+      draw?: { share: CheckShare; most: number },
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -444,12 +535,29 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
         const { verification, lines } = linesOf(blocks);
-        const sentences = every
+        const open = every
           ? lines.filter((sentence) => !(skipped.has(sentence.key) && !sentence.always))
           : pending(blocks, lines, skipped, scope.reader);
+        if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader);
+        const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
+        const sentences = draw ? notHeld.slice(0, draw.most) : open;
+        let task = nameOf(sentences);
+        let numbers = sentences.map((_, index) => index + 1);
+        if (draw) {
+          const { share } = draw;
+          for (const each of open) share.all.add(lineId(each));
+          numbers = sentences.map((_, index) => share.next + index);
+          share.next += sentences.length;
+          if (sentences.length > 0) {
+            // The same sentences drawn again, after a run gave them back, are another run's task (#3946).
+            task = `${task}.${share.tasks.size + 1}`;
+            share.tasks.set(task, { numbers, givenBack: false });
+            for (const each of sentences) share.held.set(lineId(each), task);
+          }
+          share.left = notHeld.length - sentences.length;
+        }
         const grids = new Map<Y.XmlElement, TableLayout>();
-        const task = nameOf(sentences);
-        keep(task, mindId, sentences);
+        keep(task, mindId, sentences, numbers);
         const sheets = verification?.sheets
           ? Object.entries(verification.sheets)
               .sort(([a], [b]) => Number(a) - Number(b))
@@ -460,25 +568,90 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           value: {
             task,
             sentences: sentences.map((sentence, index) => ({
-              n: index + 1,
+              n: numbers[index] ?? index + 1,
               text: sentence.said,
               // A file's row is given whole with its headings.
               ...(verification === null && cellHeadings(sentence.element, grids)),
             })),
             ...(sheets && sheets.length > 0 && { sheets }),
+            ...(draw && {
+              drawn: {
+                cited: sentences.map((sentence) => sentence.cited),
+                documentIds: [...scope.documentIds],
+              },
+            }),
           },
         };
       });
     },
 
     /**
-     * How many sentences of the task last given for the Note have no result from it yet, or null
-     * when none was given since the app started: whether a check an agent ran left any (#3955).
+     * About how many of the Note's sentences hold no result yet, before an agent's check reads it:
+     * how many runs to start for it at once (#3946).
      */
-    toJudge(mindId: string): number | null {
+    toJudge(mindId: string): number {
       options.requireMind(mindId);
-      const last = [...given.values()].findLast((each) => each.mindId === mindId);
-      return last ? last.sentences.filter((each) => !last.judged.has(lineId(each))).length : null;
+      const skipped = skippedOf(mindId);
+      return content.read(
+        mindId,
+        (blocks) => pending(blocks, linesOf(blocks).lines, skipped, null).length,
+      );
+    },
+
+    /**
+     * Gives back the sentences a drawn task still holds with no result, for another draw (#3946);
+     * sentences another task holds since stay with it.
+     */
+    giveBack(task: string, share: CheckShare): void {
+      const entry = share.tasks.get(task);
+      if (!entry || entry.givenBack) return;
+      entry.givenBack = true;
+      for (const [line, holder] of share.held) {
+        if (holder !== task || share.landed.has(line)) continue;
+        share.held.delete(line);
+        share.left += 1;
+      }
+    },
+
+    /** Keeps a drawn task's first `kept` sentences and gives the rest back, unseen (#3946). */
+    trim(task: string, share: CheckShare, mindId: string, kept: number): void {
+      const entry = share.tasks.get(task);
+      const known = given.get(task);
+      if (!entry || known?.mindId !== mindId) return;
+      for (const each of known.sentences.slice(kept)) {
+        const line = lineId(each);
+        if (share.held.get(line) !== task) continue;
+        share.held.delete(line);
+        share.left += 1;
+      }
+      entry.numbers = entry.numbers.slice(0, kept);
+      given.set(task, {
+        ...known,
+        sentences: known.sentences.slice(0, kept),
+        numbers: known.numbers.slice(0, kept),
+      });
+    },
+
+    /**
+     * How far a shared check has come on the Note as it is now (#3946): of its sentences still in
+     * the Note, how many carry a result it landed.
+     */
+    progress(mindId: string, share: CheckShare): { done: number; total: number } {
+      options.requireMind(mindId);
+      const skipped = skippedOf(mindId);
+      return content.read(mindId, (blocks) => {
+        let done = 0;
+        let total = 0;
+        const { lines } = linesOf(blocks);
+        unlandMoved(share, blocks, lines, skipped, null);
+        for (const line of lines) {
+          const id = lineId(line);
+          if (!share.all.has(id)) continue;
+          total += 1;
+          if (share.landed.has(id)) done += 1;
+        }
+        return { done, total };
+      });
     },
 
     /** Marks the task's sentences with `judged`, the agent `agent` named as the model that judged. */
@@ -489,6 +662,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       task: string,
       judged: readonly JudgedSentence[],
       agentLibraryVersion?: string | null,
+      share?: CheckShare,
     ): Judged<LandedCheck> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -515,6 +689,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const taskBlockIds = new Set<string>();
       const landed = content.edit(mindId, (blocks): Judged<LandedCheck> => {
         const { verification, lines } = linesOf(blocks);
+        if (share) unlandMoved(share, blocks, lines, skipped, scope.reader);
         const open = pending(blocks, lines, skipped, scope.reader);
         const sentences = sentencesOf(task, mindId, lines, open);
         if (!sentences) return { ok: false, reason: "changed" };
@@ -525,6 +700,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // its mark; an explanation in another language is asked for again once in a check (#3886).
         const kept = given.get(task);
         const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
+        const numbers =
+          kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
+        const numberOf = (index: number) => numbers[index] ?? index + 1;
         const unconfirmed: number[] = [];
         const explainAgain: number[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
@@ -532,8 +710,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const landedResult = new Set<number>();
         let marked = 0;
         for (const each of judged) {
-          const sentence = sentences[each.n - 1];
+          const sentence = sentences[numbers.indexOf(each.n)];
           if (!sentence || reported.has(each.n)) continue;
+          // In a shared check a sentence lands from the one task that holds it (#3946).
+          if (share && share.held.get(lineId(sentence)) !== task) continue;
           reported.add(each.n);
           const { worked } = each;
           if (
@@ -626,19 +806,30 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           marked++;
           landedResult.add(each.n);
         }
-        for (const n of landedResult) {
-          const sentence = sentences[n - 1];
-          if (sentence && kept?.mindId === mindId) kept.judged.add(lineId(sentence));
-        }
         const unreported = sentences.flatMap((sentence, index) =>
-          reported.has(index + 1) || !stillOpen(sentence) ? [] : [index + 1],
+          reported.has(numberOf(index)) || !stillOpen(sentence) ? [] : [numberOf(index)],
         );
+        for (const [index, sentence] of sentences.entries()) {
+          if (share && landedResult.has(numberOf(index))) share.landed.add(lineId(sentence));
+        }
         fileCheck = verification !== null;
         if (!fileCheck) {
-          for (const [index, sentence] of sentences.entries()) {
+          // A shared check's record is the check's, not one report's: each of its sentences with no
+          // result yet is still to check, held by another run, given back or never drawn (#3946).
+          const ofCheck = share
+            ? lines.flatMap((sentence) =>
+                share.all.has(lineId(sentence))
+                  ? [{ sentence, done: share.landed.has(lineId(sentence)) }]
+                  : [],
+              )
+            : sentences.map((sentence, index) => ({
+                sentence,
+                done: landedResult.has(numberOf(index)),
+              }));
+          for (const { sentence, done } of ofCheck) {
             const id = lineId(sentence);
             taskSentenceIds.add(id);
-            if (landedResult.has(index + 1)) landedSentenceIds.add(id);
+            if (done) landedSentenceIds.add(id);
             for (const blockId of blockIdsOf(sentence.element)) taskBlockIds.add(blockId);
           }
         }

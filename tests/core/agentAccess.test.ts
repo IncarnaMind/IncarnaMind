@@ -27,6 +27,7 @@ import type { KeptRequest } from "../../src/core/agents/requests";
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import type { OutsideAnswer } from "../../src/core/answers";
 import { createElement } from "../../src/core/answers/blocks";
+import { newCheckShare } from "../../src/core/answers/checks/judgedOutside";
 import type { OutsideCheck } from "../../src/core/answers/checks/mindCheck";
 import { recheckCitation } from "../../src/core/answers/citations";
 import {
@@ -124,6 +125,12 @@ function accessAnswering(
       throw new Error("Not called.");
     },
     landJudged: () => {
+      throw new Error("Not called.");
+    },
+    giveBack: () => {
+      throw new Error("Not called.");
+    },
+    trim: () => {
       throw new Error("Not called.");
     },
     checkRuns: createCheckRuns(),
@@ -1368,6 +1375,140 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
     expect(seenLibVersions).toEqual([versionA, versionB]);
     expect(checked).toMatchObject({ needLook: 0, claims: [] });
     expect(JSON.stringify(checked)).not.toContain("Old count from Before");
+  });
+});
+
+describe("a long Note's draw while what its check reaches changes (#3946)", () => {
+  const NOTE: Mind = {
+    id: "note",
+    title: "Station notes",
+    autoTitle: "",
+    kind: "note",
+    createdAt: AT,
+    updatedAt: AT,
+    folderId: "coast",
+  };
+  const rivers = { ...passageOf("rivers", "Rivers"), text: "Gulls nest on the river cliffs." };
+  /**
+   * A check's draw of one sentence citing Rivers, with what the agent reaches as `reach` gives it
+   * when the draw's search ends.
+   */
+  async function drawn(reach: () => { folderIds: string[]; documents: string[] }) {
+    let searching = false;
+    const now = () =>
+      searching ? reach() : { folderIds: ["coast"], documents: ["tides", "rivers"] };
+    const givenBack: string[] = [];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        admit: (pairingId) => ({
+          id: pairingId,
+          name: "Claude Code",
+          folderIds: now().folderIds,
+          createdAt: AT,
+          propose: false,
+        }),
+        documentsIn: () => now().documents,
+        minds: () => [NOTE],
+        libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
+          libraryLists({
+            source,
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
+            folderOf: new Map(),
+            tagNames: new Map(),
+            notes: mindIds.map((id) => ({ name: id, folderId: null })),
+          }),
+        checkTask: () => ({
+          ok: true,
+          value: {
+            task: "stations.1",
+            sentences: [{ n: 1, text: "Gulls nest on the river cliffs." }],
+            drawn: {
+              cited: [
+                [
+                  {
+                    documentName: "Rivers",
+                    documentId: "rivers",
+                    passageId: "rivers-1",
+                    quote: rivers.text,
+                  },
+                ],
+              ],
+              documentIds: ["tides", "rivers"],
+            },
+          },
+        }),
+        passage: (passageId) => (passageId === "rivers-1" ? rivers : null),
+        citing: {
+          citeQuote: (passageId, quote) => ({
+            passageId,
+            documentId: "rivers",
+            documentName: "Rivers",
+            contentHash: "v1",
+            pageFrom: null,
+            pageTo: null,
+            location: null,
+            quote,
+            check: "found",
+            checkReason: null,
+          }),
+          locate: () => null,
+        },
+        citations: {
+          find: () => null,
+          mint: (pairingId) => ({
+            token: "rv1",
+            pairingId,
+            passageId: "rivers-1",
+            documentId: "rivers",
+            documentName: "Rivers",
+            contentHash: "v1",
+            pageFrom: null,
+            pageTo: null,
+            location: null,
+            quote: rivers.text,
+          }),
+          documentsOf: () => new Set(),
+        },
+        search: async () => {
+          searching = true;
+          return [passageOf("tides", "Tides"), rivers];
+        },
+        giveBack: (task) => {
+          givenBack.push(task);
+        },
+      },
+      { kind: "check", mindId: NOTE.id, tools: CHECK_RUN_TOOLS, share: newCheckShare() },
+    );
+    const result = await access.checkMindYourself({ mindId: NOTE.id }).then(
+      (task) => ({ task, refused: null }),
+      (error: unknown) => ({ task: null, refused: error }),
+    );
+    return { ...result, givenBack };
+  }
+
+  // protects=a draw sends only Passages, and the [cite:…] of quotes in them, of Documents the agent reaches once its search ends, the sentence keeping its place with fewer, and as before when nothing changed; fails_when=a Document the User took from the agent during the search is still sent, or its quote's [cite:…]
+  it("sends nothing of a Document the agent stopped reaching during the draw's search", async () => {
+    const before = await drawn(() => ({ folderIds: ["coast"], documents: ["tides", "rivers"] }));
+    expect(before.task?.passages?.map((each) => each.documentId)).toEqual(["rivers", "tides"]);
+    expect(before.task?.sentences[0]?.cited).toHaveLength(1);
+
+    const after = await drawn(() => ({ folderIds: ["coast"], documents: ["tides"] }));
+    expect(after.refused).toBeNull();
+    expect(after.task?.sentences.map((each) => each.n)).toEqual([1]);
+    expect(after.task?.passages?.map((each) => each.documentId)).toEqual(["tides"]);
+    expect(after.task?.sentences[0]?.cited).toBeUndefined();
+    expect(JSON.stringify(after.task)).not.toMatch(/Rivers|rivers-1|rv1/);
+    expect(after.givenBack).toEqual([]);
+  });
+
+  // protects=a draw whose Note the agent no longer reaches once its search ends is refused as any Tool refuses, and gives its sentences back for another run; fails_when=the draw is sent, or its sentences stay with a run that was refused them
+  it("refuses a draw of a Note the agent stopped reaching during its search, and gives it back", async () => {
+    const after = await drawn(() => ({ folderIds: [], documents: [] }));
+    expect(after.task).toBeNull();
+    expect(after.refused).toBeInstanceOf(AgentRefusedError);
+    expect(after.givenBack).toEqual(["stations.1"]);
   });
 });
 
