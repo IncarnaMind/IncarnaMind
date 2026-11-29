@@ -68,6 +68,7 @@ import {
   hideToken,
   holdsMcpServers,
   type InstallLook,
+  isCommandInstalled,
   isEmptySettings,
   isInstalled,
   mcpServersSnippet,
@@ -774,15 +775,27 @@ export function createAgentSetup(options: AgentSetupOptions) {
         commandFolders: await options.commandFolders(),
       };
       const all = await Promise.all(
-        AGENT_CLIENT_DEFINITIONS.map(async (client) => ({
-          id: client.id,
-          name: client.name,
-          otherNames: [...(client.otherNames ?? [])],
-          chat: client.chat === true,
-          installed: client.id !== "other" && (await isInstalled(client, places, look)),
-          setup: client.setup,
-          skillPath: skillPathsFor(options.home, client.id)[0] ?? null,
-        })),
+        AGENT_CLIENT_DEFINITIONS.map(async (client) => {
+          const commandInstalled =
+            client.noteConversation === true && (await isCommandInstalled(client, places, look));
+          const installed =
+            client.id !== "other" &&
+            (commandInstalled || (await isInstalled(client, places, look)));
+          return {
+            id: client.id,
+            name: client.name,
+            otherNames: [...(client.otherNames ?? [])],
+            chat: client.chat === true,
+            installed,
+            setup: client.setup,
+            skillPath: skillPathsFor(options.home, client.id)[0] ?? null,
+            ...(client.noteConversation && {
+              noteConversation: true,
+              noteConversationReady: commandInstalled,
+            }),
+            ...(client.installUrl && { installUrl: client.installUrl }),
+          };
+        }),
       );
       return [...all.filter((each) => each.installed), ...all.filter((each) => !each.installed)];
     },

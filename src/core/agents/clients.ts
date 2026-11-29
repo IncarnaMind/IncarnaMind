@@ -93,6 +93,13 @@ export interface ClientDefinition {
    * they have, starting none (#3588); none where its documentation gives no such link.
    */
   front?: string;
+  /**
+   * IncarnaMind runs this command-line AI directly for a Note's conversation (ADR-0034), so
+   * asking in a Note needs no settings file or pasted line once the command is on this computer (#3968).
+   */
+  noteConversation?: true;
+  /** Where the User gets this command-line AI when it isn't installed on this computer. */
+  installUrl?: string;
 }
 
 export interface PromptLink {
@@ -140,6 +147,8 @@ export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = [
     id: "claude-code",
     name: "Claude Code",
     setup: "file",
+    noteConversation: true,
+    installUrl: "https://code.claude.com/docs/en/setup",
     command: claudeCodeCommand,
     files: [
       {
@@ -175,6 +184,8 @@ export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = [
     otherNames: ["ChatGPT", "Codex", "OpenAI"],
     chat: true,
     setup: "file",
+    noteConversation: true,
+    installUrl: "https://learn.chatgpt.com/docs/",
     // https://learn.chatgpt.com/docs/reference/commands: `codex://new?prompt=` "doesn't send the
     // prompt automatically". It names no limit: held to Claude Code's, the strictest documented.
     prompt: {
@@ -257,6 +268,8 @@ export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = [
     id: "opencode",
     name: "OpenCode",
     setup: "command",
+    noteConversation: true,
+    installUrl: "https://opencode.ai/docs/",
     command: (launch, platform) =>
       [
         `opencode mcp add ${SERVER_KEY} --global`,
@@ -266,7 +279,10 @@ export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = [
       ].join(" "),
     // Its setup is a line of its command, so its command is what counts, not the desktop app.
     commands: ["opencode"],
-    homePrograms: [[".opencode", "bin", "opencode"]],
+    homePrograms: [
+      [".opencode", "bin", "opencode"],
+      [".opencode", "bin", "opencode.exe"],
+    ],
     // https://opencode.ai/docs/skills/ (global, and the shared and Claude folders it also reads).
     skills: [SHARED_SKILLS, [".config", "opencode", "skills"], [".claude", "skills"]],
   },
@@ -636,6 +652,27 @@ function parsedObject(text: string | null): Record<string, unknown> {
 /** What a command may be called on Windows, where its name carries the kind of file it is. */
 const WINDOWS_COMMAND_ENDINGS = [".exe", ".cmd", ".bat", ".com"];
 
+/** Whether the agent's own command-line program is installed on this computer (`commands` or `homePrograms`). */
+export async function isCommandInstalled(
+  client: ClientDefinition,
+  places: Pick<InstallPlaces, "home" | "platform" | "commandFolders">,
+  look: Pick<InstallLook, "runnable">,
+): Promise<boolean> {
+  const candidates: string[] = [
+    ...(client.commands ?? []).flatMap((command) =>
+      (places.platform === "win32"
+        ? WINDOWS_COMMAND_ENDINGS.map((end) => command + end)
+        : [command]
+      ).flatMap((name) => places.commandFolders.map((folder) => join(folder, name))),
+    ),
+    ...(client.homePrograms ?? []).map((segments) => join(places.home, ...segments)),
+  ];
+  for (const path of candidates) {
+    if (await look.runnable(path)) return true;
+  }
+  return false;
+}
+
 /**
  * Whether the agent is installed: its app, a command of its on the PATH, its program in the home
  * folder, or its extension in an editor. A folder it keeps settings in is no sign, since it stays
@@ -648,26 +685,12 @@ export async function isInstalled(
 ): Promise<boolean> {
   const system =
     places.platform === "darwin" || places.platform === "win32" ? places.platform : "linux";
-  const candidates: { path: string; runs: boolean }[] = [
-    ...(client.installs?.[system] ?? []).flatMap((segments) =>
-      places.applications.map((folder) => ({ path: join(folder, ...segments), runs: false })),
-    ),
-    ...(client.commands ?? []).flatMap((command) =>
-      (places.platform === "win32"
-        ? WINDOWS_COMMAND_ENDINGS.map((end) => command + end)
-        : [command]
-      ).flatMap((name) =>
-        places.commandFolders.map((folder) => ({ path: join(folder, name), runs: true })),
-      ),
-    ),
-    ...(client.homePrograms ?? []).map((segments) => ({
-      path: join(places.home, ...segments),
-      runs: true,
-    })),
-  ];
-  for (const { path, runs } of candidates) {
-    if (await (runs ? look.runnable(path) : look.exists(path))) return true;
+  for (const segments of client.installs?.[system] ?? []) {
+    for (const folder of places.applications) {
+      if (await look.exists(join(folder, ...segments))) return true;
+    }
   }
+  if (await isCommandInstalled(client, places, look)) return true;
   if (!client.extension) return false;
   return extensionInstalled(client.extension, places.home, look);
 }
