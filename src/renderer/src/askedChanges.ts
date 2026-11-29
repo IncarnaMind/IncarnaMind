@@ -22,7 +22,7 @@ import type {
   ConversationMessage,
   TabItem,
 } from "../../core/api";
-import { askedFor } from "../../shared/askedChanges";
+import { requestedRequests } from "../../shared/askedChanges";
 import {
   type AppliedAsked,
   applyArrived,
@@ -428,7 +428,7 @@ export const useArrivingAnswers = (): ReadonlySet<string> =>
   useAskedChanges((state) => state.arriving);
 
 const askedOf = (doc: Y.Doc, row: ChangedMind): Set<string> =>
-  new Set(row.requests.filter((request) => askedFor(doc, request)));
+  requestedRequests(doc, new Set(row.requests));
 
 const OPEN_WAIT_MS = 10_000;
 

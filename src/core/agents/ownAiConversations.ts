@@ -525,6 +525,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const held = new Map<string, Held[]>();
   /** By turn, until it ends: the window that asked, while it is open (#3901). */
   const askers = new Map<string, string>();
+  /** Requests whose window that asked has closed: none is left to apply their changes (#3901). */
+  const windowless = new Set<string>();
   /**
    * The requests still being checked, by the window each came from: one whose window goes
    * meanwhile is asked by none (#3901).
@@ -570,7 +572,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return false;
     }
     held.delete(conversationId);
-    for (const id of ids) askers.delete(id);
+    for (const id of ids) {
+      askers.delete(id);
+      windowless.delete(id);
+    }
     return true;
   };
   /** By conversation, the end of its last request every window was told, while none runs. */
@@ -793,6 +798,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         checkDoc: null,
       };
       askers.delete(turn.turnId);
+      windowless.delete(turn.turnId);
       lastEnded.set(turn.conversationId, told);
       options.turned(told);
       options.changed?.(turn.conversationId);
@@ -2042,6 +2048,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           // Applied in the Note while a request works on it: never between one's end and the next.
           asked: (change) => of.applied.push(change),
           stopped: () => signal.aborted || over,
+          applies: () => !windowless.has(of.turnId),
           called: (call) => heardCall(of, call),
           ended: () => {
             calls -= 1;
@@ -2360,7 +2367,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       options.changed?.(conversationId);
       if (!wasHeld) return;
-      if (unhold(conversationId, turnId)) askers.delete(turnId);
+      if (unhold(conversationId, turnId)) {
+        askers.delete(turnId);
+        windowless.delete(turnId);
+      }
       toldHeld(conversationId);
       // The oldest gone, the next may go now, if no request runs.
       nextHeld(conversationId);
@@ -2443,6 +2453,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       for (const [turnId, asker] of askers) {
         if (asker !== clientId) continue;
         askers.delete(turnId);
+        windowless.add(turnId);
         left.add(turnId);
       }
       for (const run of running.values()) {
