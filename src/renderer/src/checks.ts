@@ -18,7 +18,9 @@ import {
   type ClaimCheckAttributes,
   type ClaimCheckPart,
   type ClaimPartSpan,
+  type NoteCheckRunningEvent,
   type ProviderError,
+  type RunningNoteCheck,
 } from "../../core/api";
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { parseQuotedWords, type QuotedWordsOnPage, quotedWordsAt } from "../../shared/citations";
@@ -134,12 +136,58 @@ export const dismissCheckProblem = (mindId: string) => setFor("problems", mindId
 const backgroundRun = (requestId: string | undefined): CheckRunning | null =>
   requestId === undefined ? null : { requestId, action: "whole-mind" };
 
+/** Request ids started in this window, whose local lifecycle owns `running` transitions (#3937). */
+const localRequests = new Set<string>();
+
 /**
  * Records a check of a Mind as running, or as no longer running (null): then a check of what the
  * assistant wrote that still runs there is the one the badge shows.
  */
-export const setCheckRunning = (mindId: string, running: CheckRunning | null) =>
+export function setCheckRunning(mindId: string, running: CheckRunning | null): void {
+  const before = useChecks.getState().running[mindId];
+  if (running) {
+    localRequests.add(running.requestId);
+  } else if (before) {
+    localRequests.delete(before.requestId);
+  }
   setFor("running", mindId, running ?? backgroundRun(useChecks.getState().background[mindId]?.[0]));
+}
+
+/** Follows a built-in Check running in another window so both windows show progress and Stop (#3937). */
+export function heardCheckRunning(event: NoteCheckRunningEvent): void {
+  if (localRequests.has(event.requestId)) return;
+  if (event.running) {
+    useChecks.setState((state) => {
+      const problems =
+        state.problems[event.mindId]?.kind === "running"
+          ? Object.fromEntries(Object.entries(state.problems).filter(([id]) => id !== event.mindId))
+          : state.problems;
+      return {
+        problems,
+        running: {
+          ...state.running,
+          [event.mindId]: { requestId: event.requestId, action: event.action },
+        },
+      };
+    });
+    return;
+  }
+  const current = useChecks.getState().running[event.mindId];
+  if (current?.requestId !== event.requestId) return;
+  setFor(
+    "running",
+    event.mindId,
+    backgroundRun(useChecks.getState().background[event.mindId]?.[0]),
+  );
+}
+
+/** Seeds built-in Checks already running when a window opens (#3937). */
+export function hydrateRunningChecks(list: readonly RunningNoteCheck[]): void {
+  for (const each of list) {
+    if (localRequests.has(each.requestId)) continue;
+    heardCheckRunning({ ...each, running: true });
+  }
+}
 
 /** A check of what the assistant wrote in a Mind began or ended (#2830): its badge shows it while nothing else runs. */
 export function backgroundCheck(mindId: string, requestId: string, running: boolean): void {
@@ -232,7 +280,7 @@ export async function checkSentences(
   }
   const requestId = crypto.randomUUID();
   setFor("problems", mindId, null);
-  setFor("running", mindId, { requestId, action });
+  setCheckRunning(mindId, { requestId, action });
   let result: CheckSentencesResult | Extract<CheckProblem, { kind: "failed" }>;
   try {
     result = await core.checkSentences({
@@ -258,7 +306,7 @@ export async function checkSentences(
         }),
     };
   } finally {
-    setFor("running", mindId, null);
+    setCheckRunning(mindId, null);
   }
   const waiting =
     result.kind === "waiting" || result.kind === "checked" ? result.waiting : undefined;

@@ -6872,6 +6872,7 @@ export const en = {
   "menu.file": "File",
   "menu.newMind": "New note",
   "menu.newFolder": "New Folder",
+  "menu.newWindow": "New Window",
   "menu.closeTab": "Close Tab",
   "menu.reopenTab": "Reopen Closed Tab",
   "menu.splitRight": "Split to the Right",

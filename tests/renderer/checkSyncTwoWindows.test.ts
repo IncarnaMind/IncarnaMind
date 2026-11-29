@@ -1,0 +1,150 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentPairing, CoreEventListener, CoreEventName } from "../../src/core/api";
+
+const { listeners, cancelCheck, stopOwnAiCheck, listRunningChecks } = vi.hoisted(() => ({
+  listeners: new Map<string, Set<(payload: unknown) => void>>(),
+  cancelCheck: vi.fn(async () => undefined),
+  stopOwnAiCheck: vi.fn(async () => undefined),
+  listRunningChecks: vi.fn(async () => ({ builtIn: [], ownAi: [] })),
+}));
+
+function emit<E extends CoreEventName>(event: E, payload: unknown): void {
+  for (const listener of listeners.get(event) ?? []) listener(payload);
+}
+
+vi.mock("../../src/renderer/src/core", () => ({
+  core: {
+    on: <E extends CoreEventName>(event: E, listener: CoreEventListener<E>) => {
+      const set = listeners.get(event) ?? new Set();
+      set.add(listener as (payload: unknown) => void);
+      listeners.set(event, set);
+      return () => set.delete(listener as (payload: unknown) => void);
+    },
+    cancelCheck,
+    stopOwnAiCheck,
+    listRunningChecks,
+  },
+  files: {},
+}));
+
+const PAIRING: AgentPairing = {
+  id: "pairing-1",
+  name: "Claude Code",
+  client: "claude-code",
+  folderIds: [],
+  propose: false,
+  createdAt: "2026-11-29T00:00:00.000Z",
+  lastUsedAt: null,
+};
+
+import {
+  heardOwnCheckStarted,
+  hydrateOwnAiChecks,
+  installAskedAgent,
+  stopBackgroundCheck,
+  useAgentAsked,
+} from "../../src/renderer/src/askedAgent";
+import {
+  heardCheckRunning,
+  hydrateRunningChecks,
+  setCheckRunning,
+  stopCheck,
+  useChecks,
+} from "../../src/renderer/src/checks";
+
+describe("running check sync across windows (#3937)", () => {
+  afterEach(() => {
+    useChecks.setState({ running: {}, background: {}, problems: {} });
+    useAgentAsked.setState({ byKey: {} });
+    cancelCheck.mockClear();
+    stopOwnAiCheck.mockClear();
+  });
+
+  // protects=a built-in Check running in Window 1 shows in Window 2 with Stop, Stop cancels once and clears both, and Window 1's own reading->checkMind transition is never clobbered (#3937); fails_when=Window 2 misses running state, Stop fails to cancel, or reading end clears Window 1's local hold
+  it("syncs built-in checks across windows without clobbering a local reading transition", () => {
+    // Window 2 hears a remote check start and can stop it.
+    heardCheckRunning({
+      mindId: "mind-1",
+      requestId: "req-remote",
+      action: "whole-mind",
+      running: true,
+    });
+    expect(useChecks.getState().running["mind-1"]).toEqual({
+      requestId: "req-remote",
+      action: "whole-mind",
+    });
+
+    stopCheck("mind-1");
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
+    expect(cancelCheck).toHaveBeenCalledWith("req-remote");
+
+    heardCheckRunning({
+      mindId: "mind-1",
+      requestId: "req-remote",
+      action: "whole-mind",
+      running: false,
+    });
+    expect(useChecks.getState().running["mind-1"]).toBeUndefined();
+
+    // Hydrating a check already running before this window opened shows it immediately.
+    hydrateRunningChecks([{ mindId: "mind-2", requestId: "req-2", action: "whole-mind" }]);
+    expect(useChecks.getState().running["mind-2"]).toEqual({
+      requestId: "req-2",
+      action: "whole-mind",
+    });
+
+    // Local request started in this window (e.g. reading -> checkMind) is not cleared by the reading end event.
+    setCheckRunning("mind-3", { requestId: "req-local", action: "reading" });
+    heardCheckRunning({
+      mindId: "mind-3",
+      requestId: "req-local",
+      action: "reading",
+      running: false,
+    });
+    expect(useChecks.getState().running["mind-3"]).toEqual({
+      requestId: "req-local",
+      action: "reading",
+    });
+    setCheckRunning("mind-3", null);
+    expect(useChecks.getState().running["mind-3"]).toBeUndefined();
+  });
+
+  // protects=an own-AI background check started in Window 1 shows in Window 2 with Stop and Stop from either ends it cleanly (#3937); fails_when=Window 2 misses agents.ownCheckStarted or doesn't clear on agents.ownCheck stopped
+  it("syncs own-AI background checks across windows via events and hydration", async () => {
+    installAskedAgent();
+    emit("agents.ownCheckStarted", {
+      mindId: "mind-1",
+      pairing: PAIRING,
+      at: "2026-11-29T10:00:00.000Z",
+    });
+    expect(useAgentAsked.getState().byKey["mind:mind-1"]).toMatchObject({
+      agent: PAIRING,
+      state: "working",
+      background: true,
+    });
+
+    await stopBackgroundCheck("mind-1");
+    expect(stopOwnAiCheck).toHaveBeenCalledTimes(1);
+    expect(stopOwnAiCheck).toHaveBeenCalledWith("mind-1");
+
+    emit("agents.ownCheck", {
+      mindId: "mind-1",
+      pairingId: PAIRING.id,
+      outcome: "stopped",
+      problem: null,
+    });
+    expect(useAgentAsked.getState().byKey["mind:mind-1"]).toBeUndefined();
+
+    // Hydration for a window opened mid-check.
+    hydrateOwnAiChecks([{ mindId: "mind-2", pairing: PAIRING, at: "2026-11-29T10:01:00.000Z" }]);
+    expect(useAgentAsked.getState().byKey["mind:mind-2"]?.state).toBe("working");
+
+    // Direct helper call also populates working state.
+    heardOwnCheckStarted({
+      mindId: "mind-3",
+      pairing: PAIRING,
+      at: "2026-11-29T10:02:00.000Z",
+    });
+    expect(useAgentAsked.getState().byKey["mind:mind-3"]?.background).toBe(true);
+  });
+});

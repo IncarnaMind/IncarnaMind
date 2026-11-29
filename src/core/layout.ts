@@ -28,6 +28,9 @@ import { InvalidInputError, isRecord, NotFoundError } from "./errors";
  * `change`, so every client sees the same layout and it survives a restart.
  */
 
+/** Default sidebar state for a new window, matching `settings.ts` (#3937). */
+const DEFAULT_SIDEBAR = { hidden: false, width: 248 } as const;
+
 /** What is kept of a window's layout. */
 interface Layout {
   groups: LayoutGroup[];
@@ -35,6 +38,8 @@ interface Layout {
   /** The conversation the assistant shows; null for a New chat (#258). */
   conversationId: string | null;
   assistant: AssistantPlace;
+  sidebarHidden?: boolean;
+  sidebarWidth?: number;
 }
 
 /** Where a tab was in its window: its group, that group's place, and the tab's place in it. */
@@ -447,6 +452,20 @@ export function parseLayoutChange(value: unknown): LayoutChange {
       }
       return { type: "conversation", conversationId };
     }
+    case "sidebar": {
+      const hidden = optionalBoolean(value.hidden, "hidden");
+      let width: number | undefined;
+      if (value.width !== undefined) {
+        const px = readPx(value.width, { min: 0 });
+        if (px === null) throw new InvalidInputError("The sidebar's width is a size in pixels.");
+        width = px;
+      }
+      return {
+        type: "sidebar",
+        ...(hidden !== undefined && { hidden }),
+        ...(width !== undefined && { width }),
+      };
+    }
     default:
       throw new InvalidInputError("That isn't a layout change.");
   }
@@ -491,11 +510,14 @@ function readSavedLayout(value: unknown): Layout | null {
   }
   if (groups.length === 0) return null;
   const focused = groups.find((group) => group.id === value.focusedGroupId) ?? groups[0];
+  const sidebarWidth = readPx(value.sidebarWidth, { min: 0 });
   return {
     groups,
     focusedGroupId: (focused as LayoutGroup).id,
     conversationId: isId(value.conversationId) ? value.conversationId : null,
     assistant: readSavedAssistant(value.assistant),
+    ...(typeof value.sidebarHidden === "boolean" && { sidebarHidden: value.sidebarHidden }),
+    ...(sidebarWidth !== null && { sidebarWidth }),
   };
 }
 
@@ -860,6 +882,10 @@ class WindowState {
       case "conversation":
         layout.conversationId = change.conversationId;
         break;
+      case "sidebar":
+        if (change.hidden !== undefined) layout.sidebarHidden = change.hidden;
+        if (change.width !== undefined) layout.sidebarWidth = change.width;
+        break;
     }
     tidy(layout);
   }
@@ -954,6 +980,9 @@ export interface LayoutDependencies {
   /** Reads and writes a per-device value (the settings' own store). */
   readValue(key: string): unknown;
   writeValue(key: string, value: unknown): void;
+  deleteValue?(key: string): void;
+  /** Device sidebar defaults used as upgrade fallback for "main" when unset in its layout (#3937). */
+  defaultSidebar?(): { hidden: boolean; width: number };
   mindExists(mindId: string): boolean;
   documentExists(documentId: string): boolean;
   canvasExists(canvasId: string): boolean;
@@ -1052,20 +1081,43 @@ export function createLayouts(deps: LayoutDependencies) {
     return state;
   };
 
-  const view = (state: WindowState): WindowLayout => ({
+  const sidebarOf = (windowId: string, layout: Layout) => {
+    const fallback =
+      windowId === "main" ? (deps.defaultSidebar?.() ?? DEFAULT_SIDEBAR) : DEFAULT_SIDEBAR;
+    return {
+      sidebarHidden: layout.sidebarHidden ?? fallback.hidden,
+      sidebarWidth: layout.sidebarWidth ?? fallback.width,
+    };
+  };
+
+  const view = (windowId: string, state: WindowState): WindowLayout => ({
     ...structuredClone(state.layout),
+    ...sidebarOf(windowId, state.layout),
     reopenable: state.closed.length,
   });
 
   const save = (windowId: string, state: WindowState): WindowLayout => {
     deps.writeValue(storageKey(windowId), state.layout);
-    deps.changed(windowId, view(state));
-    return view(state);
+    const snapshot = view(windowId, state);
+    deps.changed(windowId, snapshot);
+    return snapshot;
   };
 
   return {
     get(windowId: unknown): WindowLayout {
-      return view(stateOf(parseWindowId(windowId)));
+      const id = parseWindowId(windowId);
+      return view(id, stateOf(id));
+    },
+
+    drop(windowId: unknown): void {
+      const id = parseWindowId(windowId);
+      windows.delete(id);
+      deps.deleteValue?.(storageKey(id));
+      for (const [ownerId, entries] of gone) {
+        const kept = entries.filter((entry) => entry.windowId !== id);
+        if (kept.length === 0) gone.delete(ownerId);
+        else if (kept.length !== entries.length) gone.set(ownerId, kept);
+      }
     },
 
     change(windowId: unknown, input: unknown): WindowLayout {

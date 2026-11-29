@@ -4098,13 +4098,13 @@ export async function typeWithInputMethod(
 
 /** Sets the sidebar's width, as dragging its edge does (165 is the narrowest), and waits for it. */
 export async function setSidebarWidth(window: Page, width: number): Promise<void> {
-  await window.evaluate(
-    (sidebarWidth) =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-        device: { sidebarWidth },
-      }),
-    width,
-  );
+  await window.evaluate((sidebarWidth) => {
+    const windowId = new URLSearchParams(globalThis.location.search).get("window") ?? "main";
+    return (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.changeLayout(
+      windowId,
+      { type: "sidebar", width: sidebarWidth },
+    );
+  }, width);
   await expect
     .poll(async () => (await window.getByTestId("sidebar").boundingBox())?.width)
     .toBeCloseTo(width, 0);

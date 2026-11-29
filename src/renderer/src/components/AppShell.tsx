@@ -1,8 +1,10 @@
 import { useEffect } from "react";
+import { WINDOW_ID } from "../layoutSlice";
 import { PlusMenuPlaceholder, SidebarHeader } from "./SidebarHeader";
 
-/** The sidebar's width as last shown on this computer, for the shell. */
+/** The sidebar's width as last shown for this window, for the shell. */
 const SIDEBAR_WIDTH_KEY = "incarnamind.sidebarWidth";
+const WINDOW_SIDEBAR_WIDTH_KEY = `${SIDEBAR_WIDTH_KEY}.${WINDOW_ID}`;
 /** The sidebar's width before it is resized (DESIGN.md, Layout). */
 const DEFAULT_SIDEBAR_WIDTH = 248;
 /** The skeleton rows' lengths, as a share of the row, uneven like real names. */
@@ -10,19 +12,24 @@ const SKELETON_ROWS = [62, 48, 70, 40, 56, 66];
 
 function rememberedSidebarWidth(): number {
   try {
-    const width = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
-    return width > 0 ? width : DEFAULT_SIDEBAR_WIDTH;
+    const perWindow = Number(localStorage.getItem(WINDOW_SIDEBAR_WIDTH_KEY));
+    if (perWindow > 0) return perWindow;
+    if (WINDOW_ID === "main") {
+      const legacy = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+      if (legacy > 0) return legacy;
+    }
+    return DEFAULT_SIDEBAR_WIDTH;
   } catch {
     return DEFAULT_SIDEBAR_WIDTH;
   }
 }
 
-/** Remembers the sidebar's width as shown, so the next launch's shell draws it there too. */
+/** Remembers this window's sidebar width as shown, so the next launch's shell draws it there too. */
 export function useRememberSidebarWidth(width: number | undefined): void {
   useEffect(() => {
     if (width === undefined) return;
     try {
-      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
+      localStorage.setItem(WINDOW_SIDEBAR_WIDTH_KEY, String(width));
     } catch {
       // Not remembered: the shell then draws the default width.
     }

@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { create } from "zustand";
 import { type DropProps, draggedIn, type Point, useDropArea } from "../dragDrop";
 import { useT } from "../i18n";
@@ -86,6 +86,13 @@ export function useFileDrop(
       forget();
     };
     window.addEventListener("pointermove", cancelWatch.current, { capture: true, once: true });
+  }, [forget]);
+  useEffect(() => {
+    const onBlur = () => {
+      if (useWindowDrop.getState().zone !== null) forget();
+    };
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
   }, [forget]);
   /** "files", "links" or null: whether the window's drop takes what is dragged, unlike an app drag. */
   const windowTakes = (event: { dataTransfer: DataTransfer | null }) => {

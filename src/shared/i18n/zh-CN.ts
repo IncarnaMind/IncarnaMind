@@ -6450,6 +6450,7 @@ export const zhCN = {
   "menu.file": "文件",
   "menu.newMind": "新建笔记",
   "menu.newFolder": "新建文件夹",
+  "menu.newWindow": "新建窗口",
   "menu.closeTab": "关闭标签页",
   "menu.reopenTab": "重新打开关闭的标签页",
   "menu.splitRight": "向右拆分",

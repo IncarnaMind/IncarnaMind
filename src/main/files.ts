@@ -64,11 +64,13 @@ export interface FileActionsOptions {
   logger: FileLogger;
   /** What ended unexpectedly that the window with this content should say, once (./appEnd). */
   takeUnexpectedEnd(contentsId: number): UnexpectedEnd | null;
+  /** Opens a new app window on Home (#3937). */
+  openNewWindow(): void;
 }
 
 export function serveFileActions(
   core: Core,
-  { dataDir, trusted, logger, takeUnexpectedEnd }: FileActionsOptions,
+  { dataDir, trusted, logger, takeUnexpectedEnd, openNewWindow }: FileActionsOptions,
 ): void {
   const refuseUnknown = (event: IpcMainInvokeEvent) => {
     if (!trusted(event)) throw new Error("Refused a call from an unknown page.");
@@ -443,16 +445,22 @@ export function serveFileActions(
     return takeUnexpectedEnd(event.sender.id);
   });
 
+  handle(FILES_CHANNELS.openNewWindow, (event) => {
+    refuseUnknown(event);
+    openNewWindow();
+  });
+
   ipcMain.on(FILES_CHANNELS.sidebarHidden, (event, hidden: unknown) => {
-    if (trusted(event) && typeof hidden === "boolean") setMenuSidebarHidden(hidden);
+    if (trusted(event) && typeof hidden === "boolean")
+      setMenuSidebarHidden(event.sender.id, hidden);
   });
 
   ipcMain.on(FILES_CHANNELS.pictureViewer, (event, open: unknown) => {
-    if (trusted(event) && typeof open === "boolean") setPictureViewerOpen(open);
+    if (trusted(event) && typeof open === "boolean") setPictureViewerOpen(event.sender.id, open);
   });
 
   ipcMain.on(FILES_CHANNELS.editMenu, (event, state: unknown) => {
-    if (trusted(event) && isEditMenuState(state)) setEditMenu(state);
+    if (trusted(event) && isEditMenuState(state)) setEditMenu(event.sender.id, state);
   });
 
   ipcMain.on(FILES_CHANNELS.paste, (event) => {
@@ -465,7 +473,7 @@ export function serveFileActions(
 
   ipcMain.on(FILES_CHANNELS.exportMenu, (event, mindName: unknown) => {
     if (trusted(event) && (typeof mindName === "string" || mindName === null)) {
-      setExportMenu(mindName);
+      setExportMenu(event.sender.id, mindName);
     }
   });
 

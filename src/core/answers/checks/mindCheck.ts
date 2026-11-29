@@ -49,6 +49,7 @@ import type {
   FindMindClaimsResult,
   MindCheckEarly,
   MindCheckPlan,
+  RunningCheckAction,
   RunStop,
   TextStretch,
 } from "../../api";
@@ -155,7 +156,11 @@ export interface MindCheckOptions extends RunChecksOptions {
     ): { id: string; joinedAt: string }[];
   };
   settleStopped(mindId: string, request: string): void;
-  track(requestId: string, mindId: string): { signal: AbortSignal; done(): void };
+  track(
+    requestId: string,
+    mindId: string,
+    action?: RunningCheckAction,
+  ): { signal: AbortSignal; done(): void };
   isRunning(requestId: string): boolean;
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
@@ -1055,7 +1060,7 @@ export function createMindCheck(options: MindCheckOptions) {
           running: false,
           windowGone: false,
         });
-      const tracked = options.track(parsed.requestId, parsed.mindId);
+      const tracked = options.track(parsed.requestId, parsed.mindId, "whole-mind");
       try {
         return await findClaims(parsed, tracked.signal);
       } finally {
@@ -1112,7 +1117,7 @@ export function createMindCheck(options: MindCheckOptions) {
       }
       const waiting = new AbortController();
       held.waiting = waiting;
-      const tracked = options.track(requestId, mindId);
+      const tracked = options.track(requestId, mindId, "reading");
       const stop = AbortSignal.any([tracked.signal, waiting.signal]);
       try {
         return await options.documentsRead(stop, mindId, input.allDocuments === true);
@@ -1164,7 +1169,7 @@ export function createMindCheck(options: MindCheckOptions) {
         running: true,
         windowGone: held?.windowGone ?? false,
       });
-      const tracked = options.track(parsed.requestId, parsed.mindId);
+      const tracked = options.track(parsed.requestId, parsed.mindId, "whole-mind");
       try {
         return await check(parsed, tracked.signal, reach, outsideLists);
       } finally {

@@ -1,15 +1,42 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BrowserWindow, Rectangle } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { keepWindowPlace } from "../../src/main/windowState";
+import {
+  cascadeWindowPlace,
+  createWindowStore,
+  keepWindowPlace,
+  parseWindowFile,
+  savedWindows,
+} from "../../src/main/windowState";
 
-vi.mock("electron", () => ({ screen: {} }));
+const mockScreen = vi.hoisted(() => ({
+  displays: [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
+  getAllDisplays() {
+    return this.displays;
+  },
+  getPrimaryDisplay() {
+    return this.displays[0];
+  },
+  getDisplayMatching(rect: Rectangle) {
+    return (
+      this.displays.find(
+        ({ workArea }) =>
+          rect.x < workArea.x + workArea.width &&
+          rect.x + rect.width > workArea.x &&
+          rect.y < workArea.y + workArea.height &&
+          rect.y + rect.height > workArea.y,
+      ) ?? this.displays[0]
+    );
+  },
+}));
+
+vi.mock("electron", () => ({ screen: mockScreen }));
 
 const CHILD = fileURLToPath(new URL("../helpers/windowStateChild.mjs", import.meta.url));
 const SOURCE = fileURLToPath(new URL("../../src/main/windowState.ts", import.meta.url));
@@ -200,4 +227,171 @@ describe("the window's saved place", () => {
       expect(window.reads).toBe(1);
     });
   }
+});
+
+describe("multi-window window.json v2 (#3937)", () => {
+  const FALLBACK = { width: 1280, height: 800 };
+  const MIN = { width: 900, height: 560 };
+
+  beforeEach(() => {
+    mockScreen.displays = [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }];
+  });
+
+  it("upgrades an old v1 window.json as main without losing bounds or throwing", () => {
+    writeFileSync(
+      join(dataDir, "window.json"),
+      JSON.stringify({ bounds: { x: 80, y: 90, width: 1200, height: 750 }, maximized: false }),
+    );
+    expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([
+      { id: "main", x: 80, y: 90, width: 1200, height: 750, maximized: false },
+    ]);
+  });
+
+  it("never throws or loses main on damaged, empty, or newer-version window.json files", () => {
+    for (const content of [
+      "{not valid json",
+      "null",
+      "[]",
+      JSON.stringify({ version: 2, windows: [] }),
+      JSON.stringify({ version: 2, windows: [{ id: "../bad", bounds: LATEST, maximized: false }] }),
+      JSON.stringify({ version: 99, futureFormat: { something: true } }),
+    ]) {
+      writeFileSync(join(dataDir, "window.json"), content);
+      expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([
+        { id: "main", ...FALLBACK, maximized: false },
+      ]);
+    }
+    // A newer version that still carries a valid windows array is read safely.
+    expect(
+      parseWindowFile({
+        version: 3,
+        windows: [{ id: "main", bounds: LATEST, maximized: false }],
+      }),
+    ).toEqual([{ id: "main", bounds: LATEST, maximized: false }]);
+  });
+
+  it("restores each window on its own display when still connected, and re-centres an unplugged display", () => {
+    mockScreen.displays = [
+      { workArea: { x: 0, y: 0, width: 1920, height: 1080 } },
+      { workArea: { x: 1920, y: 0, width: 1440, height: 900 } },
+    ];
+    writeFileSync(
+      join(dataDir, "window.json"),
+      JSON.stringify({
+        version: 2,
+        windows: [
+          { id: "main", bounds: { x: 50, y: 50, width: 1200, height: 800 }, maximized: false },
+          { id: "win-2", bounds: { x: 2000, y: 60, width: 1100, height: 760 }, maximized: false },
+        ],
+      }),
+    );
+    expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([
+      { id: "main", x: 50, y: 50, width: 1200, height: 800, maximized: false },
+      { id: "win-2", x: 2000, y: 60, width: 1100, height: 760, maximized: false },
+    ]);
+
+    // Second screen unplugged: win-2 drops off-screen x/y and opens centred on primary.
+    mockScreen.displays = [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }];
+    expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([
+      { id: "main", x: 50, y: 50, width: 1200, height: 800, maximized: false },
+      { id: "win-2", width: 1100, height: 760, maximized: false },
+    ]);
+  });
+
+  it("cascades a new window away from the front window inside the display work area", () => {
+    const first = new Window();
+    first.bounds = { x: 100, y: 100, width: 1280, height: 800 };
+    const place = cascadeWindowPlace(first.electronWindow(), FALLBACK, MIN);
+    expect(place.x).toBe(128);
+    expect(place.y).toBe(128);
+    expect(place.width).toBe(1280);
+    expect(place.height).toBe(800);
+    expect(place.x !== first.bounds.x || place.y !== first.bounds.y).toBe(true);
+
+    // Near bottom-right corner: wraps inside workArea without stacking on first.
+    first.bounds = { x: 640, y: 280, width: 1280, height: 800 };
+    const wrapped = cascadeWindowPlace(first.electronWindow(), FALLBACK, MIN);
+    expect(wrapped.x).toBeGreaterThanOrEqual(0);
+    expect((wrapped.x ?? 0) + wrapped.width).toBeLessThanOrEqual(1920);
+    expect(wrapped.y).toBeGreaterThanOrEqual(0);
+    expect((wrapped.y ?? 0) + wrapped.height).toBeLessThanOrEqual(1080);
+    expect(wrapped.x !== first.bounds.x || wrapped.y !== first.bounds.y).toBe(true);
+
+    // Small screen where the front window fills the entire workArea: still cascades visibly.
+    mockScreen.displays = [{ workArea: { x: 0, y: 0, width: 1024, height: 728 } }];
+    first.bounds = { x: 0, y: 0, width: 1024, height: 728 };
+    const tight = cascadeWindowPlace(first.electronWindow(), FALLBACK, MIN);
+    expect(tight.x).toBe(28);
+    expect(tight.y).toBe(28);
+    expect(tight.width).toBeGreaterThanOrEqual(MIN.width);
+    expect(tight.height).toBeGreaterThanOrEqual(MIN.height);
+    expect((tight.x ?? 0) + tight.width).toBeLessThanOrEqual(1024);
+    expect((tight.y ?? 0) + tight.height).toBeLessThanOrEqual(728);
+  });
+
+  it("drops A's layout when closing A while B stays open, then keeps B when B closes last", () => {
+    const store = createWindowStore(dataDir);
+    const winA = new Window();
+    winA.bounds = { x: 40, y: 40, width: 1200, height: 760 };
+    const winB = new Window();
+    winB.bounds = { x: 200, y: 120, width: 1100, height: 720 };
+    const closedEvents: Array<{ id: string; keptLayout: boolean }> = [];
+
+    store.track("main", winA.electronWindow(), { ...winA.bounds, maximized: false }, (info) =>
+      closedEvents.push({ id: "main", ...info }),
+    );
+    store.track("win-b", winB.electronWindow(), { ...winB.bounds, maximized: false }, (info) =>
+      closedEvents.push({ id: "win-b", ...info }),
+    );
+    expect(savedWindows(dataDir, FALLBACK, MIN).map((each) => each.id)).toEqual(["main", "win-b"]);
+
+    // Close A while B is still open: A's layout is dropped, window.json has [B].
+    winA.emit("close");
+    winA.emit("closed");
+    expect(closedEvents).toEqual([{ id: "main", keptLayout: false }]);
+    expect(savedWindows(dataDir, FALLBACK, MIN).map((each) => each.id)).toEqual(["win-b"]);
+
+    // Close B (last window): B's layout is kept, window.json keeps [B] so reopen brings back B.
+    winB.bounds = { x: 240, y: 150, width: 1120, height: 740 };
+    winB.emit("close");
+    winB.emit("closed");
+    expect(closedEvents).toEqual([
+      { id: "main", keptLayout: false },
+      { id: "win-b", keptLayout: true },
+    ]);
+    expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([
+      { id: "win-b", x: 240, y: 150, width: 1120, height: 740, maximized: false },
+    ]);
+  });
+
+  it("preserves both open windows and their layouts across quit", () => {
+    const store = createWindowStore(dataDir);
+    const winA = new Window();
+    winA.bounds = { x: 40, y: 40, width: 1200, height: 760 };
+    const winB = new Window();
+    winB.bounds = { x: 200, y: 120, width: 1100, height: 720 };
+    const closedEvents: Array<{ id: string; keptLayout: boolean }> = [];
+
+    store.track("main", winA.electronWindow(), { ...winA.bounds, maximized: false }, (info) =>
+      closedEvents.push({ id: "main", ...info }),
+    );
+    store.track("win-b", winB.electronWindow(), { ...winB.bounds, maximized: false }, (info) =>
+      closedEvents.push({ id: "win-b", ...info }),
+    );
+
+    store.markQuitting();
+    winA.emit("close");
+    winA.emit("closed");
+    winB.emit("close");
+    winB.emit("closed");
+
+    expect(closedEvents).toEqual([
+      { id: "main", keptLayout: true },
+      { id: "win-b", keptLayout: true },
+    ]);
+    expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([
+      { id: "main", x: 40, y: 40, width: 1200, height: 760, maximized: false },
+      { id: "win-b", x: 200, y: 120, width: 1100, height: 720, maximized: false },
+    ]);
+  });
 });

@@ -498,6 +498,10 @@ function heard(event: NoteTurnEvent): void {
         ? was.asked
         : (sentHere.get(event.turnId) ?? { words: "", quote: "", selection: null }),
   });
+  // A second window sitting on no conversation adopts a new one started for this pairing (#3937).
+  if (!was && (useNoteColumns.getState().activeByPairing[event.pairingId] ?? null) === null) {
+    selectConversation(event.pairingId, event.conversationId);
+  }
   if (event.state !== "working") applyEnded(event);
 }
 
