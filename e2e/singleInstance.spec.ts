@@ -652,11 +652,20 @@ async function startWhileQuitting(
       });
     }
     if (stallAgain) {
-      await expect.poll(left, { timeout: 20_000 }).toEqual({ copies: 0, windows: 0 });
-      const tried = (await readFile(attempts, "utf8"))
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line) as { pid: number; args: string[] });
+      const triedSoFar = async () =>
+        existsSync(attempts)
+          ? (await readFile(attempts, "utf8"))
+              .trim()
+              .split("\n")
+              .map((line) => JSON.parse(line) as { pid: number; args: string[] })
+          : [];
+      // No copy runs between the stalled copy's exit and the start of the one it opens again (#1741).
+      await expect
+        .poll(async () => ({ tries: (await triedSoFar()).length, ...(await left()) }), {
+          timeout: 20_000,
+        })
+        .toEqual({ tries: 2, copies: 0, windows: 0 });
+      const tried = await triedSoFar();
       expect(tried).toHaveLength(2);
       expect(tried[0]?.args).not.toContain("--started-again-after-stall");
       expect(tried[1]?.args).toContain("--started-again-after-stall");
