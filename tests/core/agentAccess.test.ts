@@ -126,6 +126,9 @@ function accessAnswering(
     landJudged: () => {
       throw new Error("Not called.");
     },
+    giveBack: () => {
+      throw new Error("Not called.");
+    },
     checkRuns: createCheckRuns(),
     workings: createAgentWorkings(),
     handOverTurns: createHandOverTurns(),

@@ -120,7 +120,7 @@ import {
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { createFastPaths } from "./fastPaths";
-import { createJudgedOutside } from "./judgedOutside";
+import { type CheckShare, createJudgedOutside } from "./judgedOutside";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import {
@@ -1727,7 +1727,11 @@ export function createChecks(options: ChecksOptions) {
       reach: ReadonlySet<string>,
       every = false,
       agentLibraryVersion?: string | null,
-    ) => withScopeMind(mindId, () => judgedOutside.task(mindId, reach, every, agentLibraryVersion)),
+      draw?: { share: CheckShare; most: number },
+    ) =>
+      withScopeMind(mindId, () =>
+        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw),
+      ),
     landJudgedOutside: (
       mindId: string,
       reach: ReadonlySet<string>,
@@ -1735,10 +1739,13 @@ export function createChecks(options: ChecksOptions) {
       task: string,
       judged: Parameters<typeof judgedOutside.land>[4],
       agentLibraryVersion?: string | null,
+      share?: CheckShare,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion),
+        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion, share),
       ),
+    giveBackOutside: (mindId: string, task: string, share: CheckShare) =>
+      judgedOutside.giveBack(task, share, mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 
     /** A Document's status changed: a new version has its Folder's Minds checked for contradictions. */

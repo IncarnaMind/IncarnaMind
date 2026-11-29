@@ -13575,6 +13575,14 @@ export interface OwnAiCheckEnd {
   problem: OwnAiCheckProblem | null;
 }
 
+/** How far a check on the User's own AI has come: `done` of the `total` sentences it judges (#3946). */
+export interface OwnAiCheckProgress {
+  mindId: string;
+  pairingId: string;
+  done: number;
+  total: number;
+}
+
 /** A check of a Note-input reply on the User's own AI ended (#3889). */
 export interface ReplyCheckEnd {
   turnId: string;
@@ -17162,6 +17170,7 @@ export interface CoreEvents {
   "agents.request": AgentRequest;
   /** A check on the User's own AI ended (see `checkWithOwnAi`). */
   "agents.ownCheck": OwnAiCheckEnd;
+  "agents.ownCheckProgress": OwnAiCheckProgress;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
   "agents.replyCheck": ReplyCheckEnd;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */

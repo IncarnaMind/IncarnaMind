@@ -74,6 +74,7 @@ import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../ad
 import type { OutsideAnswer } from "../answers";
 import type {
   ChangeNotKept,
+  CheckShare,
   CheckTask,
   Judged,
   JudgedSentence,
@@ -564,6 +565,21 @@ export interface AgentMindCheck extends AgentCheckedNote {
   stopped: string | null;
 }
 
+/** A sentence to judge, with the Passages a check started by IncarnaMind reads first (#3946). */
+export interface AgentCheckSentence {
+  n: number;
+  text: string;
+  row?: string;
+  column?: string;
+  /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
+  passages?: string[];
+}
+
+/** A Passage given with a check's sentences, named once by its `ref` for all of them. */
+export interface AgentCheckPassage extends AgentPassage {
+  ref: string;
+}
+
 /** A Note's sentences that hold no result yet, for the agent to judge with its own model (#3342). */
 export interface AgentCheckTask {
   mindId: string;
@@ -572,7 +588,11 @@ export interface AgentCheckTask {
   task: string;
   /** How to judge the sentences and hand the results back; with none, that none is left. */
   how: string;
-  sentences: { n: number; text: string; row?: string; column?: string }[];
+  sentences: AgentCheckSentence[];
+  /** In a check IncarnaMind started, the Passages its sentences name (#3946). */
+  passages?: AgentCheckPassage[];
+  /** In a check IncarnaMind started, how many sentences are still to be given out after these. */
+  left?: number;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** With no sentence left, the results the Note holds (#3465). */
@@ -616,8 +636,16 @@ export interface AgentReported {
    */
   unconfirmed: number[];
   unreported: number[];
-  /** What to do about those; null when there are none. */
+  /** What to do about those, or with the next sentences; null when there is nothing. */
   next: string | null;
+  /**
+   * In a check IncarnaMind started, the next sentences to judge while any are left, with their
+   * task and Passages, as `check_mind_yourself` gives them (#3946).
+   */
+  task?: string;
+  sentences?: AgentCheckSentence[];
+  passages?: AgentCheckPassage[];
+  left?: number;
 }
 
 /** Code to run over a sheet's or CSV file's rows, or the Library's lists, as `run_analysis` takes it. */
@@ -781,6 +809,20 @@ export const MAX_NOTES_AN_HOUR = 20;
 export const MAX_CHECKS_AN_HOUR = 20;
 /** The most results one `report_check` takes: more than a Note an agent writes holds. */
 const MAX_REPORTED_SENTENCES = 2000;
+
+/**
+ * A check IncarnaMind starts hands out a Note's sentences a few at a time, each with its Passages
+ * found first, so its marks land as it goes (#3946): the first few soon, then more at a time.
+ */
+const FIRST_DRAW = 3;
+const NEXT_DRAW = 10;
+/** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
+const SEARCHED_PASSAGES = 3;
+/**
+ * The most of a drawn task's result, in UTF-8 bytes: Claude Code keeps a tool's result of about
+ * 50 KB in a file, which a sealed check may not read (#3946).
+ */
+const DRAWN_RESULT_BYTES = 36_000;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
 export const MAX_LISTED_DOCUMENTS = 50;
 /** How many times `check_mind` reads its record while what the agent reaches changes under it. */
@@ -1007,6 +1049,7 @@ export interface AgentAccessDeps {
     documentIds: ReadonlySet<string>,
     every?: boolean,
     libraryVersion?: string | null,
+    draw?: { share: CheckShare; most: number },
   ): Judged<CheckTask>;
   /** Marks a task's sentences with what the agent `agent` judged of them. */
   landJudged(
@@ -1016,7 +1059,10 @@ export interface AgentAccessDeps {
     task: string,
     judged: readonly JudgedSentence[],
     libraryVersion?: string | null,
+    share?: CheckShare,
   ): Judged<LandedCheck>;
+  /** Gives a drawn task's sentences back to its share, for another draw to take. */
+  giveBack(mindId: string, task: string, share: CheckShare): void;
   /**
    * What a Note's checks found, sentence by sentence, as its check record lists them for an agent
    * that reaches `reach` and the Library lists at `libraryVersion` (null when it has no grant).
@@ -2395,6 +2441,137 @@ export function createAgentAccess(
         : reading.location,
       text: textShown,
     };
+  };
+
+  /**
+   * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
+   * quote and the best a search of the Note's Documents finds for their words, each with its
+   * [cite:…].
+   */
+  const withPassages = async (
+    pairing: AdmittedPairing,
+    task: CheckTask,
+  ): Promise<{ sentence: AgentCheckSentence; passages: AgentPassage[] }[]> => {
+    const scope = task.drawn?.documentIds ?? [];
+    const inScope = new Set(scope);
+    return Promise.all(
+      task.sentences.map(async (sentence, at) => {
+        const cited = (task.drawn?.cited[at] ?? []).flatMap((quote) => {
+          const passage = quote.passageId
+            ? findPassageInScope(pairing, inScope, quote.passageId)
+            : null;
+          return passage ? [asResult(pairing, passage, keywordTerms(quote.quote), true)] : [];
+        });
+        const found =
+          scope.length === 0
+            ? []
+            : await deps.search(sentence.text, scope, {
+                maxPassages: SEARCHED_PASSAGES,
+                maxDocuments: SEARCHED_PASSAGES,
+                candidates: 30,
+              });
+        const terms = keywordTerms(sentence.text);
+        const searched = found
+          .filter((passage) => inScope.has(passage.documentId))
+          .sort(
+            (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
+          )
+          .slice(0, SEARCHED_PASSAGES)
+          .map((passage) => asResult(pairing, passage, terms, true));
+        return { sentence, passages: [...cited, ...searched] };
+      }),
+    );
+  };
+
+  const utf8 = new TextEncoder();
+  const bytesOf = (value: unknown) => utf8.encode(JSON.stringify(value)).length;
+
+  /** Names each Passage once, as many sentences as fit `room` bytes, one at least. */
+  const fitted = (
+    found: readonly { sentence: AgentCheckSentence; passages: AgentPassage[] }[],
+    room: number,
+  ) => {
+    const refs = new Map<string, string>();
+    const passages: AgentCheckPassage[] = [];
+    const sentences: AgentCheckSentence[] = [];
+    let used = 0;
+    for (const { sentence, passages: read } of found) {
+      const added: AgentCheckPassage[] = [];
+      const named: string[] = [];
+      for (const passage of read) {
+        const known =
+          refs.get(passage.passageId) ??
+          added.find((each) => each.passageId === passage.passageId)?.ref;
+        const ref = known ?? `P${refs.size + added.length + 1}`;
+        if (!known) added.push({ ref, ...passage });
+        if (!named.includes(ref)) named.push(ref);
+      }
+      const given = { ...sentence, passages: named };
+      const size = bytesOf(given) + added.reduce((sum, each) => sum + bytesOf(each), 0);
+      if (sentences.length > 0 && used + size > room) break;
+      used += size;
+      sentences.push(given);
+      for (const each of added) {
+        refs.set(each.passageId, each.ref);
+        passages.push(each);
+      }
+    }
+    return { sentences, passages };
+  };
+
+  /**
+   * The task this connection was last given in a check IncarnaMind started: asking again for
+   * sentences gives back those of it that have no result yet, so none is left with no run.
+   */
+  let heldTask: string | null = null;
+
+  /**
+   * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
+   * their Passages; a draw too long for `room` bytes gives back those that don't fit.
+   */
+  const drawShared = async (
+    pairing: AdmittedPairing,
+    mindId: string,
+    share: { of: CheckShare; draws: number },
+    every: boolean,
+    room: number,
+  ): Promise<
+    Judged<{
+      task: string;
+      sentences: AgentCheckSentence[];
+      passages: AgentCheckPassage[];
+      sheets?: string[];
+    }>
+  > => {
+    const take = (most: number) =>
+      deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
+        share: share.of,
+        most,
+      });
+    const drawn = take(share.draws === 0 ? FIRST_DRAW : NEXT_DRAW);
+    if (!drawn.ok || drawn.value.sentences.length === 0) {
+      return drawn.ok
+        ? { ok: true, value: { task: drawn.value.task, sentences: [], passages: [] } }
+        : drawn;
+    }
+    share.draws += 1;
+    heldTask = drawn.value.task;
+    const read = await withPassages(pairing, drawn.value);
+    const fit = fitted(read, room);
+    const sheets = drawn.value.sheets;
+    if (fit.sentences.length === read.length) {
+      return { ok: true, value: { task: drawn.value.task, ...fit, ...(sheets && { sheets }) } };
+    }
+    // Given back and drawn again at once, the draw takes the same first sentences.
+    deps.giveBack(mindId, drawn.value.task, share.of);
+    const again = take(fit.sentences.length);
+    if (!again.ok) return again;
+    heldTask = again.value.task;
+    const same = again.value.sentences.every((each, at) => each.text === read[at]?.sentence.text);
+    const kept = same
+      ? fitted(read.slice(0, again.value.sentences.length), Number.POSITIVE_INFINITY)
+      : fitted(await withPassages(pairing, again.value), Number.POSITIVE_INFINITY);
+    return { ok: true, value: { task: again.value.task, ...kept, ...(sheets && { sheets }) } };
   };
 
   const recheckKept = (kept: AgentCitation) =>
@@ -5596,6 +5773,40 @@ export function createAgentAccess(
         async (pairing, hears) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          const share = grant?.kind === "check" ? grant.share : undefined;
+          if (share) {
+            if (heldTask) deps.giveBack(mind.id, heldTask, share.of);
+            heldTask = null;
+            const how = howToJudge(mind.folderId, true);
+            const drawn = await drawShared(
+              pairing,
+              mind.id,
+              share,
+              input?.again === true,
+              DRAWN_RESULT_BYTES - bytesOf(how) - bytesOf(mindName(mind)) - 500,
+            );
+            notStopped(hears);
+            if (!drawn.ok) throw notJudged(drawn.reason, mind);
+            workOut.checks(pairing.id, mind.id);
+            const { task, sentences, passages, sheets } = drawn.value;
+            // A Note with nothing to check is answered from its marks, below, as by the link.
+            if (sentences.length > 0 || share.of.given.size > 0) {
+              return {
+                result: {
+                  mindId: mind.id,
+                  title: mindName(mind),
+                  task,
+                  sentences,
+                  ...(sentences.length > 0
+                    ? { passages, left: share.of.left, how, ...(sheets && { sheets }) }
+                    : { how: t("agents.check.allGiven") }),
+                },
+                count: sentences.length,
+                documentIds: [...new Set(passages.map((each) => each.documentId))],
+                effects: [...effects, READ_DOCUMENTS],
+              };
+            }
+          }
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           const found = deps.checkTask(
@@ -5649,9 +5860,10 @@ export function createAgentAccess(
         READ_DOCUMENTS,
         { action: "write", scope: { kind: "mind", mindId } },
       ];
-      return call("report_check", known ? mindName(known) : "", effects, (pairing, hears) => {
+      return call("report_check", known ? mindName(known) : "", effects, async (pairing, hears) => {
         notStopped(hears);
         const mind = noteToCheck(pairing, input?.mindId);
+        const share = grant?.kind === "check" ? grant.share : undefined;
         const task = text(input?.task, "task", 200);
         if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
           throw new AgentRefusedError(
@@ -5745,16 +5957,25 @@ export function createAgentAccess(
           task,
           judged,
           libraryVersionOf(pairing, scopeMindId),
+          share?.of,
         );
         // A report on sentences that changed since is refused, and the ask stands, as the refusal
         // tells the agent to take them again: the User may go on writing while their AI checks.
-        if (!landed.ok) throw notJudged(landed.reason, mind);
+        if (!landed.ok) {
+          if (share && landed.reason === "changed") deps.giveBack(mind.id, task, share.of);
+          throw notJudged(landed.reason, mind);
+        }
         const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
         // Told to report again what didn't land, the agent keeps the ask until nothing is left.
         const again = unconfirmed.length > 0 || unreported.length > 0;
         if (!again && explainIn === null) deps.askedChecks.end(pairing.id, mind.id);
         const lines = [
-          ...(again ? [t("agents.check.reportAgain"), ...workings] : []),
+          ...(again
+            ? [
+                t(share ? "agents.check.reportAgain.shared" : "agents.check.reportAgain"),
+                ...workings,
+              ]
+            : []),
           ...(explainIn
             ? [
                 t(
@@ -5779,6 +6000,12 @@ export function createAgentAccess(
               : [];
           }),
         ];
+        const more = share
+          ? await drawShared(pairing, mind.id, share, false, DRAWN_RESULT_BYTES - 2_000)
+          : null;
+        notStopped(hears);
+        const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
+        if (next) lines.push(t("agents.check.more"));
         return {
           result: {
             mindId: mind.id,
@@ -5787,12 +6014,14 @@ export function createAgentAccess(
             unconfirmed,
             unreported,
             next: lines.length > 0 ? lines.join("\n") : null,
+            ...(next && share && { ...next, left: share.of.left }),
           },
           count: marked,
           documentIds: [
             ...new Set([
               ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
               ...worked,
+              ...(next?.passages.map((each) => each.documentId) ?? []),
             ]),
           ],
         };

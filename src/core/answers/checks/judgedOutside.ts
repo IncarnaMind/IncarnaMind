@@ -27,6 +27,7 @@ import {
   type CheckedVersion,
   type CheckWorking,
   type Citation,
+  type CitedQuote,
   type ClaimChange,
   type ClaimCheckAttributes,
   type ClaimCheckFailure,
@@ -111,7 +112,24 @@ export interface CheckTask {
   sentences: { n: number; text: string; row?: string; column?: string }[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
+  /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
+  drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
 }
+
+/**
+ * One check's sentences shared out to the runs that judge them side by side (#3946): each draw
+ * takes the next sentences in the Note's order that no run was given.
+ */
+export interface CheckShare {
+  /** Each sentence a run was given, by its line. */
+  readonly given: Set<string>;
+  /** Each sentence a run reported a result for, by its line. */
+  readonly reported: Set<string>;
+  /** How many sentences no run was given yet, as the last draw counted them. */
+  left: number;
+}
+
+export const newCheckShare = (): CheckShare => ({ given: new Set(), reported: new Set(), left: 0 });
 
 export type NotJudgedReason =
   /** The Note is checked against Documents the agent may not read. */
@@ -434,6 +452,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       reach: ReadonlySet<string>,
       every = false,
       agentLibraryVersion?: string | null,
+      draw?: { share: CheckShare; most: number },
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -441,9 +460,15 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
         const { verification, lines } = linesOf(blocks);
-        const sentences = every
+        const open = every
           ? lines.filter((sentence) => !(skipped.has(sentence.key) && !sentence.always))
           : pending(blocks, lines, skipped, scope.reader);
+        const notGiven = draw ? open.filter((each) => !draw.share.given.has(lineId(each))) : open;
+        const sentences = draw ? notGiven.slice(0, draw.most) : open;
+        if (draw) {
+          for (const each of sentences) draw.share.given.add(lineId(each));
+          draw.share.left = notGiven.length - sentences.length;
+        }
         const grids = new Map<Y.XmlElement, TableLayout>();
         const task = nameOf(sentences);
         keep(task, mindId, sentences);
@@ -463,9 +488,24 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ...(verification === null && cellHeadings(sentence.element, grids)),
             })),
             ...(sheets && sheets.length > 0 && { sheets }),
+            ...(draw && {
+              drawn: {
+                cited: sentences.map((sentence) => sentence.cited),
+                documentIds: [...scope.documentIds],
+              },
+            }),
           },
         };
       });
+    },
+
+    /** Gives a drawn task's sentences back to `share`, for another draw to take (#3946). */
+    giveBack(task: string, share: CheckShare, mindId: string): void {
+      const kept = given.get(task);
+      if (kept?.mindId !== mindId) return;
+      for (const each of kept.sentences) {
+        if (share.given.delete(lineId(each))) share.left += 1;
+      }
     },
 
     /** Marks the task's sentences with `judged`, the agent `agent` named as the model that judged. */
@@ -476,6 +516,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       task: string,
       judged: readonly JudgedSentence[],
       agentLibraryVersion?: string | null,
+      share?: CheckShare,
     ): Judged<LandedCheck> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -616,6 +657,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const unreported = sentences.flatMap((sentence, index) =>
           reported.has(index + 1) || !stillOpen(sentence) ? [] : [index + 1],
         );
+        if (share) {
+          for (const n of reported) {
+            const sentence = sentences[n - 1];
+            if (sentence) share.reported.add(lineId(sentence));
+          }
+        }
         fileCheck = verification !== null;
         if (!fileCheck) {
           for (const [index, sentence] of sentences.entries()) {

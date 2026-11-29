@@ -7,6 +7,7 @@
  * this device for as long as IncarnaMind runs.
  */
 
+import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
   type AgentActivity,
@@ -54,6 +55,11 @@ export interface CheckRun {
    * adds no activity line (#3885, #3889).
    */
   stopped?: () => boolean;
+  /**
+   * The Note's sentences this run draws from, with the runs beside it, and how many draws it made
+   * (#3946).
+   */
+  share?: { of: CheckShare; draws: number };
 }
 
 /**

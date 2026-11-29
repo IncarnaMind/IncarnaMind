@@ -7356,10 +7356,11 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion),
-      landJudged: (mindId, documentIds, agent, task, judged, libVersion) =>
-        checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion),
+      checkTask: (mindId, documentIds, every, libVersion, draw) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw),
+      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share) =>
+        checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion, share),
+      giveBack: (mindId, task, share) => checks.giveBackOutside(mindId, task, share),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       show: (place) => events.emit("agents.citationShown", place),
@@ -7756,7 +7757,8 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped) => agents.checkGrant(pairingId, mindId, stopped),
+    checkGrant: (pairingId, mindId, stopped, share) =>
+      agents.checkGrant(pairingId, mindId, stopped, share),
     replyCheckGrant: (pairingId, turnId, scopeMindId, stopped) =>
       agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped),
     ensureReachable: () => agents.ensureReachable(),
@@ -7766,6 +7768,7 @@ export function createCore(adapters: CoreAdapters): Core {
     onReachChange: onHostedReachChange,
     onActivity: (listener) => events.on("agents.activity", listener),
     ended: (end) => events.emit("agents.ownCheck", end),
+    progressed: (progress) => events.emit("agents.ownCheckProgress", progress),
     replyEnded: (end) => events.emit("agents.replyCheck", end),
     titleOf: hostedTitleOf,
     lifetime: lifetime.signal,
