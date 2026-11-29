@@ -652,6 +652,8 @@ export interface Core extends CoreApi, CoreEventSource {
    * where it would, it fails at once (the quit, which may have no window to ask in).
    */
   saveDeckCopyUnasked(sittingId: string): Promise<DeckEdit>;
+  /** Drops a closed window's saved layout while another window stays open (#3937). */
+  dropLayout(windowId: string): void;
   /** The computer woke: a Meeting the sleep stopped records again, the sleep marked as a gap. */
   systemAwake(): void;
   /**
@@ -3378,6 +3380,7 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   const checks = createChecks({
     repliesOut,
+    onRunning: (event) => events.emit("check.running", event),
     replyTarget: {
       content: replyContent,
       scopeMindId: (turnId) => replyTurns?.mindIdOfTurn(turnId) ?? null,
@@ -5494,6 +5497,11 @@ export function createCore(adapters: CoreAdapters): Core {
   const layouts = createLayouts({
     readValue: (key) => settings.readDeviceValue(key),
     writeValue: (key, value) => settings.writeDeviceValue(key, value),
+    deleteValue: (key) => settings.deleteDeviceValue(key),
+    defaultSidebar: () => {
+      const { sidebarHidden, sidebarWidth } = settings.get().device;
+      return { hidden: sidebarHidden, width: sidebarWidth };
+    },
     mindExists: (mindId) => {
       try {
         minds.get(mindId);
@@ -7768,6 +7776,7 @@ export function createCore(adapters: CoreAdapters): Core {
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     onReachChange: onHostedReachChange,
     onActivity: (listener) => events.on("agents.activity", listener),
+    started: (event) => events.emit("agents.ownCheckStarted", event),
     ended: (end) => events.emit("agents.ownCheck", end),
     progressed: (progress) => events.emit("agents.ownCheckProgress", progress),
     replyEnded: (end) => events.emit("agents.replyCheck", end),
@@ -10355,6 +10364,10 @@ export function createCore(adapters: CoreAdapters): Core {
       return ownAiChecks.check(mindId, pairingId);
     },
     stopOwnAiCheck: async (mindId) => ownAiChecks.stop(mindId),
+    listRunningChecks: async () => ({
+      builtIn: checks.runningChecks(),
+      ownAi: ownAiChecks.runningChecks(),
+    }),
     async checkReplyWithOwnAi(turnId, pairingId) {
       if (
         typeof turnId !== "string" ||
@@ -10622,6 +10635,7 @@ export function createCore(adapters: CoreAdapters): Core {
     windowCalled: (window, method, input) => windows.called(window, method, input),
     windowGone: (window) => windows.gone(window),
     windowReloaded: (window) => windows.reloaded(window),
+    dropLayout: (windowId) => layouts.drop(windowId),
     on: (event, listener) => events.on(event, listener),
     onAnyEvent: (listener) => events.onAny(listener),
     dataFlows: consent.registry,

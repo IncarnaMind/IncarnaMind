@@ -16,6 +16,7 @@ import type {
   OwnAiCheckProblem,
   OwnAiCheckProgress,
   OwnAiCheckStart,
+  OwnAiCheckStarted,
   ReplyCheckEnd,
 } from "../api";
 import { TranslatableError } from "../errors";
@@ -95,6 +96,7 @@ export interface OwnAiChecksOptions {
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   onActivity(listener: (activity: AgentActivity) => void): () => void;
+  started?(event: OwnAiCheckStarted): void;
   ended(end: OwnAiCheckEnd): void;
   /** How many of a Note's sentences its check has judged, as each report lands. */
   progressed?(progress: OwnAiCheckProgress): void;
@@ -119,7 +121,17 @@ export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
   pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
 
 export function createOwnAiChecks(options: OwnAiChecksOptions) {
-  const running = new Map<string, { pairing: AgentPairing; stop: AbortController }>();
+  const running = new Map<
+    string,
+    {
+      pairing: AgentPairing;
+      stop: AbortController;
+      kind: CheckTarget["kind"];
+      mindId: string;
+      at: string;
+      begun: boolean;
+    }
+  >();
   /** A press still deciding how the check goes, by Note: a second press waits for its answer. */
   const pressing = new Map<string, Promise<OwnAiCheckStart>>();
 
@@ -232,7 +244,16 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const signal = AbortSignal.any([options.lifetime, stop.signal]);
     let over = false;
     const stopped = () => signal.aborted || over;
-    running.set(target.targetId, { pairing, stop });
+    const at = new Date().toISOString();
+    const active = {
+      pairing,
+      stop,
+      kind: target.kind,
+      mindId: target.scopeMindId,
+      at,
+      begun: false,
+    };
+    running.set(target.targetId, active);
     const share = target.kind === "note" ? newCheckShare() : undefined;
     const grant =
       target.kind === "reply" && options.replyCheckGrant
@@ -376,7 +397,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           started() {
             if (!first) return;
             begun = true;
+            active.begun = true;
             told({ kind: "started", pairing });
+            if (target.kind === "note") {
+              options.started?.({ mindId: target.scopeMindId, pairing, at });
+            }
             // A run takes seconds to start: started once the first draw counted the sentences, the
             // runs beside it kept a long Note's first marks waiting (#3946).
             if (share && options.toJudge) runsFor(options.toJudge(target.scopeMindId));
@@ -409,6 +434,15 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     },
     stop(mindId: string): void {
       running.get(mindId)?.stop.abort();
+    },
+    runningChecks(): OwnAiCheckStarted[] {
+      const list: OwnAiCheckStarted[] = [];
+      for (const entry of running.values()) {
+        if (entry.kind === "note" && entry.begun) {
+          list.push({ mindId: entry.mindId, pairing: entry.pairing, at: entry.at });
+        }
+      }
+      return list;
     },
     checkReply(
       target: { turnId: string; conversationId: string; mindId: string },

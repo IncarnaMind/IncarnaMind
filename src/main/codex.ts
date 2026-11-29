@@ -44,6 +44,13 @@ const CATALOG = "catalog.json";
 /** As long as a Tool of IncarnaMind's may take; Codex's own default is a minute. */
 const TOOL_TIMEOUT_SEC = 120;
 
+/**
+ * The most of one Tool result, or of all one `exec` script prints, Codex 0.170.0 gives its model
+ * when set as `tool_output_token_limit`. Its own is 12,000 tokens, the middle cut out: less than a
+ * long Note's check task, or ten Documents read at once (#3948).
+ */
+export const TOOL_OUTPUT_TOKENS = 200_000;
+
 /** What Codex itself offers the model besides a server's Tools: its resource operations, which reach only IncarnaMind's server. */
 const RESOURCE_TOOLS = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"];
 
@@ -275,6 +282,7 @@ function overrides(
     ...set(`${mcp}.default_tools_approval_mode`, toml("approve")),
     ...set(`${mcp}.required`, "true"),
     ...set(`${mcp}.tool_timeout_sec`, String(TOOL_TIMEOUT_SEC)),
+    ...set("tool_output_token_limit", String(TOOL_OUTPUT_TOKENS)),
     ...FEATURES_OFF.flatMap((feature) => ["--disable", feature]),
     ...set("features.multi_agent_v2", "{disable_native_tools=true}"),
     ...set("tools.experimental_request_user_input", "{enabled=false}"),

@@ -144,6 +144,7 @@ const files: FilesBridge = {
       ipcRenderer.removeListener(FILES_CHANNELS.menuCommand, receive);
     };
   },
+  openNewWindow: () => invoke(FILES_CHANNELS.openNewWindow),
   setSidebarHidden: (hidden) => send(FILES_CHANNELS.sidebarHidden, hidden),
   setPictureViewer: (open) => send(FILES_CHANNELS.pictureViewer, open),
   setEditMenu: (state) => send(FILES_CHANNELS.editMenu, state),

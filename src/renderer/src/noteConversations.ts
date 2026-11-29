@@ -88,6 +88,11 @@ export const useNoteColumns = create<{
   activeByPairing: Readonly<Record<string, string | null>>;
   /** Pairings whose first-open-after-upgrade conversation has been chosen in this window. */
   seeded: Readonly<Record<string, true>>;
+  /**
+   * Pairings that seeded with zero conversations in History: only then does a window adopt the
+   * first conversation started in another window, never after an explicit New conversation (#3937).
+   */
+  adoptFirstByPairing: Readonly<Record<string, true>>;
   /** Chosen model per conversationId (or "" for a blank new conversation). */
   model: Readonly<Record<string, string>>;
   /** Unsent words in each Note's input, keyed by mindId (#3919). */
@@ -105,6 +110,7 @@ export const useNoteColumns = create<{
   open: false,
   activeByPairing: {},
   seeded: {},
+  adoptFirstByPairing: {},
   model: {},
   draftByMind: {},
   at: null,
@@ -158,14 +164,19 @@ export function moveConversation(place: "upward" | "column"): void {
   }
 }
 
-/** Sets the active conversation for a connected AI and keeps it across Note switches. */
-export function selectConversation(pairingId: string, conversationId: string | null): void {
+function setActiveConversation(
+  pairingId: string,
+  conversationId: string | null,
+  adoptFirst: boolean,
+): void {
   useNoteColumns.setState((state) => {
     const activeByPairing = { ...state.activeByPairing, [pairingId]: conversationId };
     persistActive(activeByPairing);
+    const { [pairingId]: _oldAdopt, ...restAdopt } = state.adoptFirstByPairing;
     return {
       activeByPairing,
       seeded: { ...state.seeded, [pairingId]: true as const },
+      adoptFirstByPairing: adoptFirst ? { ...restAdopt, [pairingId]: true as const } : restAdopt,
       at: null,
       turnsCache:
         conversationId && state.turnsCache?.conversationId === conversationId
@@ -173,6 +184,11 @@ export function selectConversation(pairingId: string, conversationId: string | n
           : null,
     };
   });
+}
+
+/** Sets the active conversation for a connected AI and keeps it across Note switches. */
+export function selectConversation(pairingId: string, conversationId: string | null): void {
+  setActiveConversation(pairingId, conversationId, false);
 }
 
 /** Starts a fresh empty conversation for `pairingId`; the earlier one stays in History (#3731). */
@@ -292,7 +308,11 @@ export function seedConversationFor(mindId: string, pairingId: string): Promise<
     } else {
       chosen = await core.latestNoteConversation(mindId, pairingId);
     }
-    selectConversation(pairingId, chosen);
+    setActiveConversation(
+      pairingId,
+      chosen,
+      chosen === null && !list.some((each) => each.pairingId === pairingId),
+    );
   })().finally(() => {
     seedingPairings.delete(pairingId);
   });
