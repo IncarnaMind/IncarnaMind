@@ -112,6 +112,7 @@ async function showMind(window: Page, title: string): Promise<void> {
     .filter({ has: window.locator(`[data-testid="tab-title"]`, { hasText: title }) })
     .first();
   await pointAndClick(window, tab);
+  await expect(tab).toHaveAttribute("aria-selected", "true");
   await expect(frontMind(window)).toBeVisible();
 }
 

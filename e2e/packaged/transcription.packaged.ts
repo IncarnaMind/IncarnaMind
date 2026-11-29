@@ -128,11 +128,12 @@ test.afterEach(async () => {
   const testInfo = test.info();
   await app?.close();
   app = undefined;
-  // The packaged app's own log says why its engine stopped; CI keeps no data folder.
+  // The packaged app's own log says why its engine stopped; CI keeps no data folder. Its capture
+  // and transcript lines give the decoding speed and where live text fell behind (#1700).
   if (testInfo.status !== testInfo.expectedStatus && dataDir) {
-    const lines = await packagedLogLines(dataDir, /ERROR|WARN/);
+    const lines = await packagedLogLines(dataDir, /ERROR|WARN|\b(capture|transcript)\./);
     await testInfo.attach("app log", { body: lines.join("\n"), contentType: "text/plain" });
-    console.log(lines.slice(-20).join("\n"));
+    console.log(lines.slice(-40).join("\n"));
   }
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
 });
