@@ -122,6 +122,13 @@ describe("workbookTable shared rules (#3920)", () => {
     expect(isWorkbookPeriodOrScaleCell("150", "2025")).toBe(false);
     expect(isWorkbookPeriodOrScaleCell("200", "FY")).toBe(false);
     expect(isWorkbookPeriodOrScaleCell("200", "Amount")).toBe(false);
+    // P2-1: numbered projection value columns stay independent; bare years/qualifiers remain qualifiers.
+    expect(isWorkbookPeriodOrScaleCell("100", "Year 1")).toBe(false);
+    expect(isWorkbookPeriodOrScaleCell("150", "Year 2")).toBe(false);
+    expect(isWorkbookPeriodOrScaleCell("100", "Quarter 1")).toBe(false);
+    expect(isWorkbookPeriodOrScaleCell("100", "Month 1")).toBe(false);
+    expect(isWorkbookPeriodOrScaleCell("100", "Period 1")).toBe(false);
+    expect(isWorkbookPeriodOrScaleCell("2024", "Year 1")).toBe(true);
   });
 
   test("formats claims, headings, text-figures, cell row numbers, and basis-hash skip keys", () => {
@@ -144,7 +151,7 @@ describe("workbookTable shared rules (#3920)", () => {
     const key = workbookSkipKey("blk-budget-b2", 0, hash);
     expect(parseWorkbookSkipKey(key)).toEqual({
       blockId: "blk-budget-b2",
-      occurrence: 0,
+      sentenceIndex: 0,
       basisHash: hash,
     });
     expect(parseWorkbookSkipKey("not-a-cell-key")).toBeNull();
@@ -338,5 +345,117 @@ describe("workbookTable shared rules (#3920)", () => {
     const afterSkipS1 = resolveWorkbookBasis(tables, undefined, new Set([s1?.skipKey ?? ""]));
     expect(afterSkipS1.isSkipped("b2", 0, "Clause 12 applies.")).toBe(true);
     expect(afterSkipS1.isSkipped("b2", 0, "Payment is due in 30 days.")).toBe(false);
+  });
+
+  test("P0-1 DAG: skipping a lower multi-cell row never collapses earlier all-skipped rows or marks above it", () => {
+    const tables: WorkbookTableInput[] = [
+      {
+        caption: "Summary",
+        headings: ["Metric", "2025"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [
+              { blockId: "h1", text: "Metric", isFormula: false, isTyped: false, sentences: [] },
+              { blockId: "h2", text: "2025", isFormula: false, isTyped: false, sentences: [] },
+            ],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              {
+                blockId: "a2",
+                cellRef: "Summary!A2",
+                text: "Units",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "a2", occurrence: 0, text: "Units" }],
+              },
+              {
+                blockId: "b2",
+                cellRef: "Summary!B2",
+                text: "£ thousands",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "b2", occurrence: 0, text: "£ thousands" }],
+              },
+            ],
+          },
+          {
+            excelRow: 3,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              {
+                blockId: "a3",
+                cellRef: "Summary!A3",
+                text: "Revenue",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "a3", occurrence: 0, text: "Revenue" }],
+              },
+              {
+                blockId: "b3",
+                cellRef: "Summary!B3",
+                text: "100",
+                isFormula: false,
+                isTyped: true,
+                sentences: [{ blockId: "b3", occurrence: 0, text: "100" }],
+              },
+            ],
+          },
+          {
+            excelRow: 4,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              {
+                blockId: "a4",
+                cellRef: "Summary!A4",
+                text: "Prepared by",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "a4", occurrence: 0, text: "Prepared by" }],
+              },
+              {
+                blockId: "b4",
+                cellRef: "Summary!B4",
+                text: "Finance team",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "b4", occurrence: 0, text: "Finance team" }],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+    // Call 1 skips Row 2 (A2, B2) and A3, and marks B3.
+    const pass1 = resolveWorkbookBasis(tables, undefined, new Set());
+    const call1Skips = [
+      pass1.items.get(workbookItemKey("a2", 0, "Units"))?.skipKey ?? "",
+      pass1.items.get(workbookItemKey("b2", 0, "£ thousands"))?.skipKey ?? "",
+      pass1.items.get(workbookItemKey("a3", 0, "Revenue"))?.skipKey ?? "",
+    ];
+    const b3HashCall1 = pass1.items.get(workbookItemKey("b3", 0, "100"))?.basisHash ?? "";
+
+    // Call 2 skips Row 4 (A4, B4) — must NOT collapse Call 1's skips or change B3's basisHash!
+    const afterCall1 = resolveWorkbookBasis(tables, undefined, new Set(call1Skips));
+    const call2Skips = [
+      ...call1Skips,
+      afterCall1.items.get(workbookItemKey("a4", 0, "Prepared by"))?.skipKey ?? "",
+      afterCall1.items.get(workbookItemKey("b4", 0, "Finance team"))?.skipKey ?? "",
+    ];
+    const afterCall2 = resolveWorkbookBasis(tables, undefined, new Set(call2Skips));
+    expect(afterCall2.isSkipped("a2", 0, "Units")).toBe(true);
+    expect(afterCall2.isSkipped("b2", 0, "£ thousands")).toBe(true);
+    expect(afterCall2.isSkipped("a3", 0, "Revenue")).toBe(true);
+    expect(afterCall2.isSkipped("a4", 0, "Prepared by")).toBe(true);
+    expect(afterCall2.isSkipped("b4", 0, "Finance team")).toBe(true);
+    expect(afterCall2.items.get(workbookItemKey("b3", 0, "100"))?.basisHash).toBe(b3HashCall1);
   });
 });

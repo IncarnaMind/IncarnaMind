@@ -455,7 +455,8 @@ export function readRecord(sources: RecordSources): {
     (workbookCells
       ? workbookClaim !== undefined
         ? resolvedBasis
-          ? resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text)
+          ? resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text) ||
+            resolvedBasis.isExcluded(sentence.blockId, sentence.occurrence, sentence.text)
           : skipped.has(sentenceKey(workbookClaim))
         : skipped.has(sentenceKey(sentence.text))
       : skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
@@ -495,7 +496,10 @@ export function readRecord(sources: RecordSources): {
       inTable: false,
       state: checkedSentence({
         text: perCellWorkbook && workbookClaim !== undefined ? workbookClaim : sentence.text,
-        hasFigures: chart || (sentence.figures?.length ?? 0) > 0,
+        hasFigures:
+          chart ||
+          (sentence.figures?.length ?? 0) > 0 ||
+          (perCellWorkbook && workbookClaim !== undefined),
         check: null,
         skipped: leftOut(sentence, workbookClaim),
         kept: false,

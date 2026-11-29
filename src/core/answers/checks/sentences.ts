@@ -393,11 +393,17 @@ const citedIn = (element: Y.XmlElement, from: number, to: number): CitedQuote[] 
 const citationsIn = (element: Y.XmlElement, from: number, to: number) =>
   citationNodesIn(element, from, to).map(citationAttributesOf);
 
-const isPerCellWorkbookCell = (element: Y.XmlElement): boolean =>
-  element.parent instanceof Y.XmlElement &&
-  element.parent.nodeName === "tableCell" &&
-  element.doc !== null &&
-  verificationOf(element.doc)?.workbook?.cells !== undefined;
+const isPerCellWorkbookCell = (element: Y.XmlElement): boolean => {
+  if (
+    !(element.parent instanceof Y.XmlElement) ||
+    element.parent.nodeName !== "tableCell" ||
+    element.doc === null
+  ) {
+    return false;
+  }
+  const workbook = verificationOf(element.doc)?.workbook;
+  return workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
+};
 
 function claimFrame(element: Y.XmlElement) {
   const pieces = inlinePieces(element);

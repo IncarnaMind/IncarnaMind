@@ -1457,4 +1457,196 @@ describe("Verify a workbook", () => {
       most: MOST_TYPED_NUMBERS,
     });
   });
+
+  test("P1-1, P1-3, and #530: 2-row 1-col Cover sheet and supported/excluded two-cell unit rows invalidate in-app marks and block carryChecks (#3920)", async () => {
+    const checkCalls: string[] = [];
+    const plans: Record<string, Plan> = {
+      "Units — Amount: £ thousands": { verdict: "supported", quote: "Amounts are in £ thousands." },
+      "Revenue — Amount: 1200": { verdict: "supported", quote: "Revenue is 1200." },
+      "Revenue — Amount: 100": { verdict: "supported", quote: "Revenue is 100." },
+    };
+    const answer = checkGenerate(plans);
+    const model = scriptedModel(
+      (call: ModelCall) => {
+        checkCalls.push(call.prompt);
+        return checkReply(call, plans);
+      },
+      {
+        generate: (call) => {
+          if (call.question === "find-claims") {
+            // Exclude "Units" / "£ thousands" on P1-3 sheet when asked to test verification.claims framing;
+            // keep "Revenue" numbers as claims.
+            return {
+              text: JSON.stringify(
+                Object.fromEntries(
+                  listedSentences(call.prompt).map(({ number, text }) => [
+                    number,
+                    text.includes("1200") ||
+                    text.includes("100") ||
+                    text.includes("£ thousands") ||
+                    text.includes("£ millions")
+                      ? "claim"
+                      : "not-claim",
+                  ]),
+                ),
+              ),
+            };
+          }
+          checkCalls.push(call.prompt);
+          return answer(call);
+        },
+      },
+    );
+    const env = await started([], { model });
+    const srcDir = await createTempDataFolder();
+    const [source] = await addAndProcess(env.core, [
+      await writeSourceFile(
+        srcDir,
+        "Ref.txt",
+        "Amounts are in £ thousands. Revenue is 1200. Revenue is 100.",
+      ),
+    ]);
+    if (!source) throw new Error("Source not added.");
+    await env.core.assignDocumentGroup(source.id, env.coast.id);
+    const agent = await connectLegacyAgent(env.writer.launch);
+    const sentSentences = (prompts: readonly string[]) =>
+      new Set(prompts.map((p) => p.match(/<sentence>\n([^\n]+)\n<\/sentence>/)?.[1] ?? ""));
+
+    try {
+      // P1-1: 2-row 1-col Cover sheet ("Overview" / "All figures in £ thousands") + P&L.
+      // Editing Cover blocks carryChecks v1 -> v2 (P&L re-checks)!
+      const makeCoverBook = (coverLine: string) => {
+        const b = new WorkbookBuilder();
+        b.sheet("Cover").text("A1", "Overview").text("A2", coverLine);
+        b.sheet("PL")
+          .text("A1", "Item")
+          .text("B1", "Amount")
+          .text("A2", "Revenue")
+          .number("B2", 1200);
+        return b.xlsx();
+      };
+      const coverDir = await createTempDataFolder();
+      const coverPath = await writeSourceFile(
+        coverDir,
+        "CoverCarry.xlsx",
+        makeCoverBook("All figures in £ thousands"),
+      );
+      const coverV1 = structured<Handed>(
+        await handOver(agent, { path: coverPath, folderId: env.coast.id }),
+      );
+      expect(coverV1.status).toBe("checked");
+
+      checkCalls.splice(0);
+      await writeSourceFile(
+        coverDir,
+        "CoverCarry.xlsx",
+        makeCoverBook("All figures in £ millions"),
+      );
+      const coverV2 = structured<Handed>(
+        await handOver(agent, { path: coverPath, folderId: env.coast.id }),
+      );
+      expect(coverV2.status).toBe("checked");
+      expect(sentSentences(checkCalls).has("Revenue — Amount: 1200")).toBe(true);
+
+      // #530: Row 2 "Units | £ thousands" with B2 marked SUPPORTED (NOT skipped!) -> editing B2
+      // in v2 blocks carryChecks so Row 3 Revenue (100) re-checks!
+      const makeSupportedUnitBook = (unit: string) => {
+        const b = new WorkbookBuilder();
+        b.sheet("PL")
+          .text("A1", "Item")
+          .text("B1", "Amount")
+          .text("A2", "Units")
+          .text("B2", unit)
+          .text("A3", "Revenue")
+          .number("B3", 100);
+        return b.xlsx();
+      };
+      const unitDir = await createTempDataFolder();
+      const unitPath = await writeSourceFile(
+        unitDir,
+        "SupportedUnitCarry.xlsx",
+        makeSupportedUnitBook("£ thousands"),
+      );
+      const unitV1 = structured<Handed>(
+        await handOver(agent, { path: unitPath, folderId: env.coast.id }),
+      );
+      expect(unitV1.status).toBe("checked");
+      if (!unitV1.mindId) throw new Error("unitV1 mindId missing.");
+      // Confirm B2 ("£ thousands") was marked supported (not skipped) in v1!
+      const unitV1Client = await connectToMind(env.core, unitV1.mindId);
+      await unitV1Client.settled();
+      const b2V1Mark = markedSentences(unitV1Client.doc.getXmlFragment("blocks")).find(
+        (each) => each.check.text === "£ thousands",
+      );
+      expect(b2V1Mark?.check.state).toBe("supported");
+
+      checkCalls.splice(0);
+      await writeSourceFile(
+        unitDir,
+        "SupportedUnitCarry.xlsx",
+        makeSupportedUnitBook("£ millions"),
+      );
+      const unitV2 = structured<Handed>(
+        await handOver(agent, { path: unitPath, folderId: env.coast.id }),
+      );
+      expect(unitV2.status).toBe("checked");
+      expect(sentSentences(checkCalls).has("Revenue — Amount: 100")).toBe(true);
+
+      // P1-3: In-app verifyClaims where findClaims excluded Row 2 ("Basis | 1000", not a unit label,
+      // numeric 1000 excluded from verification.claims): editing "1000" -> "2000" invalidates Row 3 B3!
+      const { core: appCore, sources: appSources } = await setUp({
+        "Revenue — Amount: 100": { verdict: "supported", quote: "Rent is 14,000 a year." },
+      });
+      const excludedBook = new WorkbookBuilder();
+      excludedBook
+        .sheet("PL")
+        .text("A1", "Item")
+        .text("B1", "Amount")
+        .text("A2", "Note")
+        .number("B2", 99)
+        .text("A3", "Revenue")
+        .number("B3", 100);
+      const exPath = await writeSourceFile(appSources, "ExcludedRow.xlsx", excludedBook.xlsx());
+      const exVer = await appCore.verifyDocument({ path: exPath, sheet: "PL" });
+      if (!exVer.ok) throw new Error(`Not verified: ${exVer.reason}`);
+      const exClient = await connectToMind(appCore, exVer.mind.id);
+      await exClient.settled();
+      const exBlocks = exClient.doc.getXmlFragment("blocks");
+      const b3Sentence = everySentence(exBlocks, { headings: true }).find(
+        (each) => each.text === "100",
+      );
+      if (!b3Sentence) throw new Error("B3 missing.");
+      // Simulate findClaims keeping ONLY B3 ("100") in verification.claims (excluding Row 2 "Note | 99").
+      const savedEx = verificationOf(exClient.doc);
+      if (!savedEx) throw new Error("Verification missing.");
+      exClient.doc.transact(() => {
+        writeVerification(exClient.doc.getMap(MIND_SETTINGS_FIELD), {
+          ...savedEx,
+          claims: [{ blockId: b3Sentence.blockId, text: "100", occurrence: 0 }],
+          sortedText: "preset",
+        });
+      });
+      await exClient.settled();
+      const verAfterSort = verificationOf(exClient.doc);
+      if (!verAfterSort) throw new Error("Verification missing.");
+      const beforeEditBasis = resolveWorkbookBasisFromBlocks(exBlocks, verAfterSort, new Set());
+      const b3Before =
+        beforeEditBasis.items.get(workbookItemKey(b3Sentence.blockId, 0, "100"))?.basisHash ?? "";
+      // Edit Row 2 B2 ("99" -> "88"): Row 2 is excluded from verification.claims, so Row 3 B3 invalidates!
+      exClient.doc.transact(() => {
+        const b2 = everySentence(exBlocks, { headings: true }).find((each) => each.text === "99");
+        const textNode = b2?.element.toArray()[0];
+        if (!(textNode instanceof Y.XmlText)) throw new Error("B2 text missing.");
+        textNode.delete(0, textNode.length);
+        textNode.insert(0, "88");
+      });
+      await exClient.settled();
+      const afterEditBasis = resolveWorkbookBasisFromBlocks(exBlocks, verAfterSort, new Set());
+      const b3After =
+        afterEditBasis.items.get(workbookItemKey(b3Sentence.blockId, 0, "100"))?.basisHash ?? "";
+      expect(b3After).not.toBe(b3Before);
+    } finally {
+      await agent.close();
+    }
+  });
 });

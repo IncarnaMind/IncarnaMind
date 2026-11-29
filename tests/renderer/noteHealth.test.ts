@@ -882,14 +882,14 @@ describe("The check card's rows (#2831)", () => {
     }).claims;
 
     // Per-cell (#3920, cells present): mark on B3 does NOT hide C3, and skipping heading
-    // "Annual revenue summary" does NOT hide table cell B4.
+    // "Annual revenue summary" does NOT hide table cells A4 ("Overview") or B4 ("Annual revenue summary").
     const perCell = noteHealth(doc, {
       claims,
       citationCheck: (attributes) => attributes.check,
       skipped: new Set([sentenceKey("Annual revenue summary")]),
       workbook: perCellWb,
     });
-    expect(perCell.toCheck).toHaveLength(2);
+    expect(perCell.toCheck).toHaveLength(3);
 
     // Pre-#3920 legacy workbook (cells absent): keeps row-anchored behavior (mark-b3 covers c3;
     // row-claim skip covers b4).
@@ -1083,23 +1083,86 @@ describe("The check card's rows (#2831)", () => {
     const b4Skip = resolved.items.get(workbookItemKey("b4", 0, "Finance team"))?.skipKey ?? "";
     const a4Skip = resolved.items.get(workbookItemKey("a4", 0, "Prepared by"))?.skipKey ?? "";
 
-    // With row 4 ("Prepared by | Finance team") skipped: toCheck holds a2 ("Item: ISO 27001" -> 3 words),
-    // b2 ("ISO 27001 — Held: ✓"), c3 ("Total — Notes: Approved by the board") = 3; formula b3 excluded.
+    // With row 4 ("Prepared by | Finance team") skipped: toCheck holds a2 ("ISO 27001"),
+    // b2 ("✓"), a3 ("Total"), c3 ("Approved by the board") = 4; formula b3 excluded.
     const beforeEdit = noteHealth(buildRichDoc("Prepared by"), {
       claims: [],
       citationCheck: (attributes) => attributes.check,
       skipped: new Set([a4Skip, b4Skip]),
       verification: richVerification,
     });
-    expect(beforeEdit.toCheck).toHaveLength(3);
+    expect(beforeEdit.toCheck).toHaveLength(4);
 
-    // Editing "Prepared by" -> "Approved by" withdraws row 4's skips, adding a4 and b4 to toCheck (+2 = 5).
+    // Editing "Prepared by" -> "Approved by" withdraws row 4's skips, adding a4 and b4 to toCheck (+2 = 6).
     const afterEdit = noteHealth(buildRichDoc("Approved by"), {
       claims: [],
       citationCheck: (attributes) => attributes.check,
       skipped: new Set([a4Skip, b4Skip]),
       verification: richVerification,
     });
-    expect(afterEdit.toCheck).toHaveLength(5);
+    expect(afterEdit.toCheck).toHaveLength(6);
+
+    // P1-2: short-label symbol cells (HIPAA | ✓, HIPAA | —, SOC2 | ✗, GDPR | —) count in toCheck when unmarked!
+    const shortVerification: Verification = {
+      documentId: "doc-2",
+      documentName: "ShortSymbols.xlsx",
+      pages: { sh1: 1, sh2: 1, sa2: 1, sb2: 1, sa3: 1, sb3: 1, sa4: 1, sb4: 1, sa5: 1, sb5: 1 },
+      claims: null,
+      comments: false,
+      workbook: {
+        sheet: "Check",
+        range: null,
+        checked: 0,
+        unsaved: 0,
+        unchecked: 0,
+        differs: [],
+        formulaBlocks: [],
+        typedBlocks: [],
+        cells: {
+          sh1: "Check!A1",
+          sh2: "Check!B1",
+          sa2: "Check!A2",
+          sb2: "Check!B2",
+          sa3: "Check!A3",
+          sb3: "Check!B3",
+          sa4: "Check!A4",
+          sb4: "Check!B4",
+          sa5: "Check!A5",
+          sb5: "Check!B5",
+        },
+      },
+    };
+    const shortDoc = docOf({
+      type: "table",
+      content: [
+        row([
+          { type: "tableHeader", id: "sh1", content: paragraph(text("Std")) },
+          { type: "tableHeader", id: "sh2", content: paragraph(text("Held")) },
+        ]),
+        row([
+          { type: "tableCell", id: "sa2", content: paragraph(text("HIPAA")) },
+          { type: "tableCell", id: "sb2", content: paragraph(text("✓")) },
+        ]),
+        row([
+          { type: "tableCell", id: "sa3", content: paragraph(text("HIPAA")) },
+          { type: "tableCell", id: "sb3", content: paragraph(text("—")) },
+        ]),
+        row([
+          { type: "tableCell", id: "sa4", content: paragraph(text("SOC2")) },
+          { type: "tableCell", id: "sb4", content: paragraph(text("✗")) },
+        ]),
+        row([
+          { type: "tableCell", id: "sa5", content: paragraph(text("GDPR")) },
+          { type: "tableCell", id: "sb5", content: paragraph(text("—")) },
+        ]),
+      ],
+    });
+    const shortHealth = noteHealth(shortDoc, {
+      claims: [],
+      citationCheck: (attributes) => attributes.check,
+      verification: shortVerification,
+    });
+    // All 4 row labels + all 4 symbol cells (✓, —, ✗, —) are counted in toCheck (never dropped by 3-word isClaim).
+    expect(shortHealth.toCheck).toHaveLength(8);
   });
 });

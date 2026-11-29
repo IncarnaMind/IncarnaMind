@@ -25,6 +25,7 @@ import {
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
   resolveWorkbookBasisWithActiveSkips,
+  unmarkedRowAboveChanged,
   type WorkbookTableInput,
   workbookItemKey,
 } from "../../../shared/workbookTable";
@@ -63,6 +64,7 @@ import {
   unmarkSentence,
 } from "./sentences";
 import {
+  claimedItemsOf,
   fileCheckLines,
   isPerCellWorkbook,
   judgedWithOf,
@@ -532,7 +534,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : undefined;
         const resolvedBasis =
           handoutTables && verification
-            ? resolveWorkbookBasis(handoutTables, verification.sheets, skipped)
+            ? resolveWorkbookBasis(
+                handoutTables,
+                verification.sheets,
+                skipped,
+                claimedItemsOf(verification),
+              )
             : undefined;
         const sentences = every
           ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
@@ -611,9 +618,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           perCellWorkbook && verification
             ? workbookTablesFromBlocks(blocks, verification)
             : undefined;
+        const claimedItems = claimedItemsOf(verification);
         const liveResolved =
           liveTables && verification
-            ? resolveWorkbookBasis(liveTables, verification.sheets, skipped)
+            ? resolveWorkbookBasis(liveTables, verification.sheets, skipped, claimedItems)
             : undefined;
         const open = pending(blocks, lines, skipped, scope.reader, liveResolved);
         const sentences = sentencesOf(task, mindId, lines, open, liveResolved);
@@ -653,12 +661,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             liveTables,
             verification.sheets,
             effectiveSkipped,
+            claimedItems,
           );
           handoutEval = kept?.workbook
             ? resolveWorkbookBasisWithActiveSkips(
                 kept.workbook.tables,
                 verification.sheets,
                 effectiveSkipped,
+                claimedItems,
               )
             : liveEval;
           for (const itemKey of reportedCellItems) {
@@ -668,11 +678,28 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               return { ok: false, reason: "changed" };
             }
           }
+          if (kept?.workbook && reportedCellItems.length > 0) {
+            const markedBlockIds = new Set<string>();
+            for (const mark of markedSentences(blocks)) {
+              const id = mark.element.getAttribute(BLOCK_ID_ATTRIBUTE);
+              if (typeof id === "string") markedBlockIds.add(id);
+            }
+            if (
+              unmarkedRowAboveChanged(
+                kept.workbook.tables,
+                liveTables,
+                reportedCellItems,
+                markedBlockIds,
+              )
+            ) {
+              return { ok: false, reason: "changed" };
+            }
+          }
         }
-        const deleteCellSkips = (blockId: string, occurrence: number) => {
+        const deleteCellSkips = (blockId: string, sentenceIndex: number) => {
           for (const entry of [...skipped]) {
             const parsed = parseWorkbookSkipKey(entry);
-            if (parsed && parsed.blockId === blockId && parsed.occurrence === occurrence) {
+            if (parsed && parsed.blockId === blockId && parsed.sentenceIndex === sentenceIndex) {
               skipped.delete(entry);
             }
           }

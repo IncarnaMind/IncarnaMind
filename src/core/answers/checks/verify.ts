@@ -80,6 +80,7 @@ import type { CheckRuns } from "./runCheck";
 import { runChecks } from "./runChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
 import {
+  claimedItemsOf,
   fileCheckLines,
   isPerCellWorkbook,
   judgedWithOf,
@@ -928,7 +929,7 @@ export function createVerify(options: VerifyOptions) {
         const parsed = parseWorkbookSkipKey(entry);
         const cellRef = parsed ? fromCells?.[parsed.blockId] : undefined;
         if (!parsed || !cellRef) continue;
-        const cellKey = `${cellRef}\u0000${parsed.occurrence}`;
+        const cellKey = `${cellRef}\u0000${parsed.sentenceIndex}`;
         let set = fromSkippedByCell.get(cellKey);
         if (!set) {
           set = new Set();
@@ -946,6 +947,7 @@ export function createVerify(options: VerifyOptions) {
             workbookTablesFromBlocks(blocks, to),
             to.sheets,
             fromSkippedByCell,
+            claimedItemsOf(to),
           )
         : undefined;
       if (resolvedTo) carriedSkips = [...resolvedTo.validSkipKeys];
