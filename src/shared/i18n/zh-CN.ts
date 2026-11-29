@@ -1700,6 +1700,7 @@ export const zhCN = {
   "badge.checking": "正在核对 {done}/{total}",
   "checkButton.checking": "正在核对 {done}/{total}…",
   "checkButton.checking.uncounted": "正在核对…",
+  "checkButton.reading": "正在读取…",
   "badge.command.keywords": "核对 引用 矛盾 无依据 说法 句子 说法和引用",
   "checks.head.notChecked": "尚未核对",
   "checks.head.progress": "{done}/{total}",
@@ -1727,6 +1728,7 @@ export const zhCN = {
   "checks.running.check-against-documents": "正在对照文档核对…",
   "checks.running.check-against-document": "正在对照指定文档核对…",
   "checks.running.contradiction-watch": "正在核对有引用的句子是否与文档矛盾…",
+  "checks.running.reading": "正在等待文档读取完成…",
   "checks.stop": "停止",
   "checks.close": "关闭",
   "checks.added.one": "核对之后新增了 1 个文档",
@@ -1738,6 +1740,8 @@ export const zhCN = {
   "checks.uncovered": "你的文档基本没有涉及这些内容",
   "editor.ai.addDocumentsToCheck": "添加文档后才能核对",
   "checks.problem.no-documents.all": "没有可核对的文档：请先添加文档。",
+  "checks.problem.no-documents.reading": "还没有可核对的文档：文档仍在读取中。",
+  "checks.problem.no-documents.unreadable": "没有可核对的文档：无法读取这些文档。",
   "checks.problem.scope.empty": "没有可核对的文档：这篇笔记的搜索范围“{scope}”中没有文档。",
   "checks.problem.scope.empty.more":
     "没有可核对的文档：这篇笔记的搜索范围“{scope}”等 {total} 项中没有文档。",
@@ -1871,6 +1875,8 @@ export const zhCN = {
   "verify.next": "{part}：转到下一处",
   "verify.noDocuments.folder": "没有可核对的文档：请在这个文件夹中添加文档",
   "verify.noDocuments.all": "没有可核对的文档：请先添加文档",
+  "verify.noDocuments.reading": "还没有可核对的文档：文档仍在读取中",
+  "verify.noDocuments.unreadable": "没有可核对的文档：无法读取这些文档",
   "verify.problem.error": "无法核对：{message}",
   "verify.tryAgain": "重试",
   "references.ask": "会把 {count} 条参考文献的原文发送给 Crossref、OpenAlex 或 arXiv。",
@@ -8207,6 +8213,7 @@ export const zhCN = {
   "agents.check.noDocuments": "这篇笔记所在的文件夹里没有可对照的文档。",
   "agents.check.noDocuments.unfiled":
     "还没有可用来核对这篇笔记的文档。用户可以在 IncarnaMind 中添加。",
+  "agents.check.reading": "用来核对这篇笔记的文档仍在读取中，请过一分钟再试。",
   "agents.check.beyondReach":
     "这篇笔记的核对范围包含未与这个智能体共享的文件夹中的文档，因此不能为它核对。用户可以在 IncarnaMind 中核对。",
   "agents.check.notReady":
@@ -8741,6 +8748,7 @@ export const zhCN = {
   "agents.ownCheck.problem.access": "{agent} 已无法读取这篇笔记，核对已停止。",
   "agents.ownCheck.problem.beyond-reach":
     "这篇笔记要核对的文档超出了 {agent} 的可读范围。请在“设置”中检查它的文件夹权限。",
+  "agents.ownCheck.problem.reading": "文档仍在读取中，请过一分钟再点“核对”。",
   "agents.ownCheck.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "agents.ownCheck.problem.taken-back": "{agent} 已停止：已在“设置 › 隐私”中关闭后台运行。",
   "agents.ownCheck.problem.failed": "{agent} 未完成就停止了。再试一次。",

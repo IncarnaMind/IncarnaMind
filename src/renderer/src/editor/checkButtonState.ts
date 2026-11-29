@@ -42,8 +42,11 @@ export interface CheckButtonView {
 export interface CheckButtonInput {
   /** The Note's resting state; null when no sentence is a check's. */
   state: NoteState | null;
-  /** A check running now, the app's or the User's own AI's: its words, and how far it has got once counted. */
-  running: { words: string; done: number; total: number } | null;
+  /**
+   * A check running now, the app's or the User's own AI's: its words, and how far it has got once
+   * counted, or `short`, the button's own words, which take no more room than "Checking…".
+   */
+  running: { words: string; done: number; total: number; short?: string } | null;
   /** What the User's own AI was asked and says now, when it is not running a check. */
   asked: { short: string; words: string; failed: boolean } | null;
   /** A question or a problem waits in the card. */
@@ -87,9 +90,10 @@ export function checkButtonOf(
       ...base,
       kind: "checking",
       words:
-        total > 0
+        input.running.short ??
+        (total > 0
           ? t("checkButton.checking", { done: format(done), total: format(total) })
-          : t("checkButton.checking.uncounted"),
+          : t("checkButton.checking.uncounted")),
       title: input.running.words,
       mark: "running",
       fresh: true,

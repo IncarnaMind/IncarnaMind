@@ -386,7 +386,13 @@ export function VerifyCard({
     body = (
       <div className="check-card-ask">
         <p data-testid="verify-empty">
-          {t(inFolder ? "verify.noDocuments.folder" : "verify.noDocuments.all")}
+          {t(
+            outcome.unsearchable
+              ? `verify.noDocuments.${outcome.unsearchable}`
+              : inFolder
+                ? "verify.noDocuments.folder"
+                : "verify.noDocuments.all",
+          )}
         </p>
         <div className="check-card-ask-actions">
           <button

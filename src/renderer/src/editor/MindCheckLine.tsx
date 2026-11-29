@@ -143,6 +143,8 @@ export interface RunningCheck {
   /** The sentences checked so far, of `total`; 0 of 0 until they are counted. */
   done: number;
   total: number;
+  /** The Check's own words instead of how far it has got, no wider than "Checking…". */
+  short?: string;
 }
 
 /** What the Note's running check is doing, with its progress; null while none runs. */
@@ -167,6 +169,9 @@ export function useRunningCheck(editor: Editor, mindId: string): RunningCheck | 
       done,
       total,
     };
+  }
+  if (action === "reading") {
+    return { words: t("checks.running.reading"), short: t("checkButton.reading"), done, total };
   }
   if (action !== "whole-mind") return { words: t(`checks.running.${action}`), done, total };
   if (total === 0) return { words: t("verify.finding"), done, total };
