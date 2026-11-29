@@ -1,5 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, join, resolve, sep } from "node:path";
 import { chromium, type ElectronApplication, expect, type Page } from "@playwright/test";
@@ -165,6 +166,24 @@ export async function windowsOf(port: number): Promise<number> {
     if (error instanceof TypeError && error.message === "fetch failed") return 0;
     throw error;
   }
+}
+
+/**
+ * The DevTools ports a copy started with `--remote-debugging-port=0` printed to `stderrLogPath`.
+ * Chromium binds such a port itself, while a port `freePort` found and closed can be taken by
+ * another process before the copy binds it: that copy's window is never counted (#3594).
+ */
+export async function devToolsPorts(stderrLogPath: string): Promise<number[]> {
+  const text = await readFile(stderrLogPath, "utf8");
+  return [...text.matchAll(/DevTools listening on ws:\/\/[^/\s]+:(\d+)\//g)].map((match) =>
+    Number(match[1]),
+  );
+}
+
+/** The windows of a copy started with `--remote-debugging-port=0`, as `windowsOf` counts them. */
+export async function windowsOfCopy(stderrLogPath: string): Promise<number> {
+  const counts = await Promise.all((await devToolsPorts(stderrLogPath)).map(windowsOf));
+  return counts.reduce((sum, each) => sum + each, 0);
 }
 
 export async function inCopyWindow(

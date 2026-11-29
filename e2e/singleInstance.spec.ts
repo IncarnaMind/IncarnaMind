@@ -20,6 +20,7 @@ import {
 } from "./app";
 import {
   copiesWith,
+  devToolsPorts,
   freePort,
   inCopyWindow,
   killCopies,
@@ -27,6 +28,7 @@ import {
   prepareLifecycleApps,
   startLifecycleCopy,
   windowsOf,
+  windowsOfCopy,
 } from "./lifecycle";
 import { startAnotherCopy } from "./secondCopy";
 
@@ -515,12 +517,12 @@ for (const gap of [0, 20, 40, 60, 80]) {
   test(`two starts ${gap} ms apart leave one copy with one window`, async () => {
     test.setTimeout(120_000);
     const home = await mkdtemp(join(tmpdir(), "incarnamind-home-"));
-    const start = (port: number) => startCopy(home, [`--remote-debugging-port=${port}`]);
-    const ports = [await freePort(), await freePort()];
-    const [a, b] = ports as [number, number];
-    const first = start(a);
+    const stderrOf = (name: string) => join(home, `${name}.stderr.log`);
+    const start = (name: string) =>
+      startCopy(home, ["--remote-debugging-port=0"], {}, stderrOf(name));
+    const first = start("first");
     await new Promise((done) => setTimeout(done, gap));
-    const copies: ChildProcess[] = [first, start(b)];
+    const copies: ChildProcess[] = [first, start("second")];
     try {
       // Either may take the lock: the one that doesn't quits, and the other is the app.
       const loserIndex = await Promise.race(
@@ -530,17 +532,17 @@ for (const gap of [0, 20, 40, 60, 80]) {
           return index;
         }),
       );
-      const winnerPort = loserIndex === 0 ? b : a;
-      await expect.poll(() => windowsOf(winnerPort), { timeout: 60_000 }).toBeGreaterThan(0);
+      const winner = stderrOf(loserIndex === 0 ? "second" : "first");
+      await expect.poll(() => windowsOfCopy(winner), { timeout: 60_000 }).toBeGreaterThan(0);
       await new Promise((done) => setTimeout(done, 2_000));
-      expect(await windowsOf(winnerPort)).toBe(1);
+      expect(await windowsOfCopy(winner)).toBe(1);
 
       // However the two raced for Electron's lock, a start after them quits too.
-      const later = start(await freePort());
+      const later = start("later");
       copies.push(later);
       const [laterCode] = await exited(later);
       expect(laterCode).toBe(0);
-      expect(await windowsOf(winnerPort)).toBe(1);
+      expect(await windowsOfCopy(winner)).toBe(1);
     } finally {
       for (const copy of copies) copy.kill("SIGKILL");
       await Promise.all(
@@ -569,27 +571,24 @@ async function startWhileQuitting(
   const attempts = join(home, "startup-attempts.jsonl");
   const instanceTrace = join(home, "instance-events.jsonl");
   const tag = `--incarnamind-smoke-copy=${randomUUID()}`;
-  const ports: number[] = [];
   const startedCopies: Array<{
     index: number;
     pid: number | undefined;
-    port: number;
     stderrPath: string;
     exitCode: number | null;
     signalCode: NodeJS.Signals | null;
     exitedAt: string | null;
   }> = [];
   const late = how === "after-release";
-  const start = async (extraEnv: Record<string, string> = {}) => {
-    const port = await freePort();
-    const index = ports.length;
-    ports.push(port);
-    const stderrPath = join(home, `copy-${index}.stderr.log`);
+  const stderrOf = (index: number) => join(home, `copy-${index}.stderr.log`);
+  const start = (extraEnv: Record<string, string> = {}) => {
+    const index = startedCopies.length;
+    const stderrPath = stderrOf(index);
     const copy = startCopy(
       home,
       [
         tag,
-        `--remote-debugging-port=${port}`,
+        "--remote-debugging-port=0",
         ...["-r", join(__dirname, "errorBoxes.cjs"), "-r", join(__dirname, "startDuringQuit.cjs")],
       ],
       {
@@ -603,7 +602,6 @@ async function startWhileQuitting(
     const record = {
       index,
       pid: copy.pid,
-      port,
       stderrPath,
       exitCode: copy.exitCode,
       signalCode: copy.signalCode,
@@ -617,16 +615,21 @@ async function startWhileQuitting(
     startedCopies.push(record);
     return copy;
   };
+  const ports = async () =>
+    (await Promise.all(startedCopies.map((entry) => devToolsPorts(entry.stderrPath)))).flat();
   const left = async () => ({
     copies: copiesWith(tag).length,
-    windows: (await Promise.all(ports.map(windowsOf))).reduce((sum, each) => sum + each, 0),
+    windows: (await Promise.all((await ports()).map(windowsOf))).reduce(
+      (sum, each) => sum + each,
+      0,
+    ),
   });
   try {
     const logged = existsSync(join(dataDir, "logs", "incarnamind.log"))
       ? (await logOf(dataDir)).length
       : 0;
-    await start({ INCARNAMIND_TEST_QUIT_MARK: mark, INCARNAMIND_TEST_QUIT_ON_START: how });
-    await expect.poll(() => windowsOf(ports[0] as number), { timeout: 60_000 }).toBe(1);
+    start({ INCARNAMIND_TEST_QUIT_MARK: mark, INCARNAMIND_TEST_QUIT_ON_START: how });
+    await expect.poll(() => windowsOfCopy(stderrOf(0)), { timeout: 60_000 }).toBe(1);
     // The window is up before the core has started (#2104), and a start that arrives while the
     // core holds the thread is handed this window before the quit it should come during.
     await expect
@@ -635,14 +638,14 @@ async function startWhileQuitting(
       })
       .toBe(true);
     if (late) {
-      await inCopyWindow(ports[0], async (window) => {
+      await inCopyWindow((await devToolsPorts(stderrOf(0)))[0], async (window) => {
         await (await coreOf(window)).evaluate((api) =>
           api.createMind({ title: "Kept during quit" }),
         );
       });
     }
     for (let index = 0; index < starts; index += 1) {
-      await start({
+      start({
         INCARNAMIND_TEST_QUIT_MARK: mark,
         ...(late && { INCARNAMIND_TEST_QUIT_AFTER_RELEASE: "1" }),
         ...(stallAgain && { INCARNAMIND_TEST_STALL_STARTUP: attempts }),
@@ -679,14 +682,15 @@ async function startWhileQuitting(
       .toEqual({ copies: 1, windows: 1 });
 
     if (late) {
-      const winner = (await Promise.all(ports.map(windowsOf))).indexOf(1);
-      await inCopyWindow(ports[winner], async (window) => {
+      const found = await ports();
+      const winner = (await Promise.all(found.map(windowsOf))).indexOf(1);
+      await inCopyWindow(found[winner], async (window) => {
         const minds = await (await coreOf(window)).evaluate((api) => api.listMinds());
         expect(minds.map((mind) => mind.title)).toEqual(["Kept during quit"]);
       });
     }
     const beforeFinalStart = (await logOf(dataDir)).length;
-    const [code] = await exited(await start());
+    const [code] = await exited(start());
     expect(code).toBe(0);
     await expect
       .poll(async () => (await logOf(dataDir)).slice(beforeFinalStart))
@@ -711,7 +715,7 @@ async function startWhileQuitting(
           startedCopies.map(async (entry) => ({
             index: entry.index,
             pid: entry.pid,
-            port: entry.port,
+            ports: await devToolsPorts(entry.stderrPath),
             exitCode: entry.exitCode,
             signalCode: entry.signalCode,
             exitedAt: entry.exitedAt,
