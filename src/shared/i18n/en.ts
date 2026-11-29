@@ -8735,6 +8735,8 @@ export const en = {
   // Told with a result that can read as "nothing is there" (#3544): it names nothing outside.
   "agents.notShared":
     "The User has more in IncarnaMind than is shared with you. If what they asked about isn’t here, tell them they can share more with you in Settings → AI.",
+  "agents.read.examplesNotShared":
+    "Built-in example Documents are in the Library, but only shared inside the example note.",
   "agents.problem.chat-not-ready":
     "No AI model is ready in IncarnaMind. Set one up in Settings › AI, or search and cite.",
   "agents.problem.chat-consent":
@@ -9414,6 +9416,17 @@ export const en = {
   "noteAsk.doing.run_analysis": "Working out figures",
   "noteAsk.doing.publish_canvas": "Making a page",
   "noteAsk.doing.save_as_word": "Making the Word file “{summary}”",
+  "noteAsk.doing.show_citation": "Showing a citation",
+  "noteAsk.doing.list_sorting": "Looking through your Library",
+  "noteAsk.doing.propose_sorting": "Organizing your Library",
+  "noteAsk.doing.check_mind": "Checking the note",
+  "noteAsk.doing.report_check": "Saving check results",
+  "noteAsk.doing.read_canvas": "Reading a page",
+  "noteAsk.doing.read_request": "Reading your request",
+  "noteAsk.doing.hand_over_file": "Adding a file to your Library",
+  "noteAsk.doing.read_deck": "Reading the deck",
+  "noteAsk.doing.propose_deck_changes": "Changing the deck",
+  "noteAsk.doing.reply": "Writing reply",
   "noteAsk.stopped": "Stopped.",
   "noteAsk.fresh": "Started a new conversation: the earlier one was cleared.",
   "noteAsk.renewed": "Started a new conversation: {agent} starts fresh after an update.",
@@ -9493,7 +9506,7 @@ export const en = {
   // modes by Claude Code's own name for it, and a sentence for the two the input offers.
   "noteAsk.mode.title": "Before {agent} acts",
   "noteAsk.mode.default": "Asks first",
-  "noteAsk.mode.default.about": "Asks you first, except to read.",
+  "noteAsk.mode.default.about": "Asks before anything outside your notes and Library.",
   "noteAsk.mode.auto": "On its own",
   "noteAsk.mode.auto.about": "Acts without asking; a safety check blocks what looks risky.",
   "noteAsk.mode.plan": "Plans only",
@@ -9680,6 +9693,17 @@ export const en = {
   "noteAsk.did.run_analysis": "Worked out figures",
   "noteAsk.did.publish_canvas": "Made a page",
   "noteAsk.did.save_as_word": "Made the Word file “{summary}”",
+  "noteAsk.did.show_citation": "Showed a citation",
+  "noteAsk.did.list_sorting": "Looked through your Library",
+  "noteAsk.did.propose_sorting": "Organized your Library",
+  "noteAsk.did.ask": "Searched your Documents",
+  "noteAsk.did.check_mind": "Checked the note",
+  "noteAsk.did.report_check": "Saved check results",
+  "noteAsk.did.read_canvas": "Read a page",
+  "noteAsk.did.read_request": "Read your request",
+  "noteAsk.did.hand_over_file": "Added a file to your Library",
+  "noteAsk.did.read_deck": "Read the deck",
+  "noteAsk.did.propose_deck_changes": "Changed the deck",
   "noteAsk.did.other": "Used IncarnaMind",
   "noteAsk.wholeNote": "Ask about the whole note",
   "noteAsk.command": "Ask, or describe a change to this note…",

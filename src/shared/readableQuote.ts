@@ -4,6 +4,7 @@
  * hyphen that split a word at a line end is gone ("em-\nploy" reads "employ"), a quote that stops
  * at one runs to the end of the word, and a real hyphen stays. Shown only; matching is unchanged.
  */
+import { type Inline, parseInlineMarkdown } from "./markdownParse";
 import type { TextRange } from "./quoteMatch";
 import { isCjk } from "./text";
 
@@ -92,6 +93,51 @@ function wholeWord(text: string, { end }: TextRange): number {
   return next ? from + next[0].length : end;
 }
 
+const STRAY_OPEN_MARK = /^(\*\*|__|~~|[*_])(?=\S)/;
+const STRAY_CLOSE_MARK = /(?<=\S)(\*\*|__|~~|[*_])$/;
+
+function inlinesToPlain(source: string, inlines: readonly Inline[]): string {
+  let out = "";
+  for (const inline of inlines) {
+    if (inline.kind === "text" || inline.kind === "code") {
+      out += source.slice(inline.start, inline.end);
+    } else if (inline.kind === "image") {
+      out += inline.alt;
+    } else if (inline.kind === "break") {
+      out += "\n";
+    } else {
+      out += inlinesToPlain(source, inline.children);
+    }
+  }
+  return out;
+}
+
+/**
+ * A quote from a Markdown Document with inline Markdown stripped (#3918): parses inline syntax
+ * only so leading signs, numbers, or symbols (`- 5 points`, `2024. ...`, `# of stores`, `+ 12%`,
+ * `> 40%`) stay intact, with one edge rule for an unmatched emphasis mark at the start or end.
+ * Shown only; matching and opening still use the raw text.
+ */
+export function plainMarkdownQuote(source: string): string {
+  const extracted = inlinesToPlain(source, parseInlineMarkdown(source));
+  if (extracted === "") return source;
+  let plain = extracted;
+  const trimmed = source.trim();
+  const open = STRAY_OPEN_MARK.exec(trimmed)?.[1];
+  if (open && plain.startsWith(open) && STRAY_OPEN_MARK.test(plain)) {
+    const stripped = plain.slice(open.length);
+    if (stripped.trim() !== "") plain = stripped;
+  }
+  const close = STRAY_CLOSE_MARK.exec(trimmed)?.[1];
+  const closeIndex = close ? trimmed.length - close.length : -1;
+  const escaped = closeIndex > 0 && trimmed[closeIndex - 1] === "\\";
+  if (close && !escaped && plain.endsWith(close) && STRAY_CLOSE_MARK.test(plain)) {
+    const stripped = plain.slice(0, -close.length);
+    if (stripped.trim() !== "") plain = stripped;
+  }
+  return plain;
+}
+
 /**
  * The quote found at `ranges` of a text (one for each part of a quote with an ellipsis, see
  * `findQuote`), read as words, a part that stops at a split word run to its end.
@@ -100,11 +146,17 @@ export function readableQuote(
   text: string,
   ranges: readonly TextRange[],
   lines: QuoteLines = "join",
+  options?: { markdown?: boolean },
 ): string {
   return ranges
-    .map((range) => read(text.slice(range.start, wholeWord(text, range)), text, lines))
+    .map((range) => {
+      const slice = text.slice(range.start, wholeWord(text, range));
+      const shown = options?.markdown ? plainMarkdownQuote(slice) : slice;
+      return read(shown, text, lines);
+    })
     .join(" … ");
 }
 
 /** A quote read with nothing else to go by: a break in it is joined unless the hyphens are real by the rule. */
-export const readableQuoteText = (quote: string): string => read(quote, "");
+export const readableQuoteText = (quote: string, options?: { markdown?: boolean }): string =>
+  read(options?.markdown ? plainMarkdownQuote(quote) : quote, "");

@@ -470,7 +470,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
   });
 
-  // protects=while a request runs, every window hears when it started and what it is doing: the AI's own words for a step, standing through that step's calls; thinking once it thinks again after them; and a call with what it names (the Document a reading read) when it said nothing for it; fails_when=the line can only show the last Tool's name, the AI's words flash and go, or no Document is named
+  // protects=while a request runs, every window hears when it started and structured step labels for what it is doing (never raw intermediate prose or thinking), with the Document a reading read (#3918); fails_when=raw prose appears in doing, a call is suppressed by earlier prose, or no Document is named
   it("tells what the run is doing as it goes", async () => {
     const pause = () => new Promise((resolve) => setTimeout(resolve, 300));
     const run = runner(async (agent, request) => {
@@ -497,15 +497,16 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const working = turns.filter((turn) => turn.state === "working");
     expect(working[0]?.startedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
     const doings = working.map((turn) => turn.doing);
-    expect(doings).not.toContainEqual({ kind: "said", text: "I" });
-    expect(doings).not.toContainEqual(expect.objectContaining({ kind: "call", tool: "search" }));
     expect(doings).toEqual(
       expect.arrayContaining([
-        { kind: "said", text: "Reading the report" },
+        { kind: "said", text: "" },
         { kind: "thinking" },
         { kind: "call", tool: "read_passages", summary: "Report", count: 1 },
       ]),
     );
+    for (const doing of doings) {
+      expect(JSON.stringify(doing)).not.toContain("Reading the report");
+    }
     // Its steps, in order, for the conversation: its own lines and each call, the reading naming
     // its Document; and how many Documents its searches found, for "Reading 1 of 1".
     const last = working.at(-1);
@@ -518,7 +519,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(last?.documentsFound).toBe(1);
   });
 
-  // protects=with no words of the AI's own between its steps, the line moves with each step it takes, from the step itself: a call as it starts, what it names once its input is whole, thinking once it has ended, then the reply's first words; and the AI isn't asked to write a line before each step, which made each request slower (#3753); fails_when=the line stands on one step while the AI takes the next, or the instructions ask for a line before each step again
+  // protects=with no words of the AI's own between its steps, the line moves with each step it takes, from the step itself: a call as it starts, what it names once its input is whole, thinking once it has ended, then writing the reply; and the AI isn't asked to write a line before each step, which made each request slower (#3753, #3918); fails_when=the line stands on one step while the AI takes the next, or the instructions ask for a line before each step again
   it("moves the line with each step when the AI writes nothing between them", async () => {
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -564,7 +565,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       { kind: "call", tool: "propose_changes", summary: "", count: 0 },
       { kind: "call", tool: "propose_changes", summary: "Ferry notes", count: 1 },
       { kind: "thinking" },
-      { kind: "said", text: "I changed the fares to twelve percent." },
+      { kind: "said", text: "" },
     ].map((step) => JSON.stringify(step));
     let from = 0;
     for (const step of steps) {
@@ -575,8 +576,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(run.runs[0]?.instructions).not.toMatch(/before each step/i);
   });
 
-  // protects=the line says what the AI is at from what its stream carries: the words of its thinking, which a tick keeps, the paragraph of a change it writes, and the Document of the quote it writes by its name, only one the connection reaches; once IncarnaMind's call has ended it says the AI is thinking, never the call (#3677); fails_when=the line stands still while the stream carries words, names a Document the connection doesn't reach, or names as going on a call that has ended
-  it("says what the AI thinks, writes and quotes, and that it thinks once a call has ended", async () => {
+  // protects=the working line uses structured step labels without raw thinking text or raw draft body, names a quoted Document only when reachable, and returns to thinking once a call ends (#3677, #3918); fails_when=raw thinking or partial body text leaks into doing, an unreachable Document is named, or a finished call stays on the line
+  it("says what the AI thinks, writes and quotes without leaking raw text (#3918)", async () => {
     let inReach = "";
     let outOfReach = "";
     const run = runner(async (agent, request) => {
@@ -599,7 +600,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       request.progress?.({
         kind: "writing",
         tool: "propose_changes",
-        text: "The ferry carried 212,000 passengers.",
+        text: "The ferry carried 212,000 passengers. [c",
       });
       await pause(300);
       return { kind: "finished", reply: "Done." };
@@ -626,10 +627,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       .filter((doing, at, all) => JSON.stringify(doing) !== JSON.stringify(all[at - 1]));
     const steps = [
       { kind: "thinking" },
-      { kind: "thinking", summary: "**Weighing the ferry figures**\n\nComparing the two years." },
       { kind: "call", tool: "cite", summary: "", count: 0 },
       { kind: "quoting", document: "Report" },
-      { kind: "writing", tool: "propose_changes", text: "The ferry carried 212,000 passengers." },
+      { kind: "writing", tool: "propose_changes", text: "" },
     ].map((step) => JSON.stringify(step));
     const lines = doings.map((doing) => JSON.stringify(doing));
     let from = 0;
@@ -638,15 +638,17 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       expect(at, `${step} after ${lines.slice(0, from).join(", ")}`).toBeGreaterThanOrEqual(from);
       from = at + 1;
     }
-    expect(doings).not.toContainEqual(expect.objectContaining({ kind: "call", tool: "search" }));
+    for (const line of lines) {
+      expect(line).not.toMatch(/Weighing the ferry figures|212,000|\[c/);
+    }
     expect(doings.filter((doing) => doing?.kind === "quoting")).toEqual([
       { kind: "quoting", document: "Report" },
     ]);
   });
 
-  // protects=the AI's latest thought stays on the line through the calls it led to and the start of its next stretch of thinking, until a newer thought or its own words to the User take its place (#3677); fails_when=a call a tenth of a second long, after a thought that came whole as its thinking ended, leaves the line on a bare Thinking for the seconds the AI thinks next
-  it("keeps the AI's latest thought through the calls it led to, until a newer thought or its words", async () => {
-    const thought = "I need wider coverage, so I'll run several searches at once.";
+  // protects=raw thinking summaries never appear in doing across calls or subsequent thinking stretches (#3918); fails_when=raw reasoning text leaks into any working-line event
+  it("never carries raw thinking text onto the working line (#3918)", async () => {
+    const thought = "Listing the minds and checking ¶35 against version 1zjm9i7qh1k.";
     const run = runner(async (agent, request) => {
       request.progress?.({ kind: "thinking", text: "" });
       request.progress?.({ kind: "thinking", text: thought });
@@ -657,6 +659,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       request.progress?.({ kind: "thinking" });
       await pause(300);
       request.progress?.({ kind: "said", text: "The ferry carried 212,000 passengers." });
+      await pause(300);
       request.progress?.({ kind: "tool", name: "search" });
       await agent.callTool({ name: "search", arguments: { query: "ferry crew" } });
       await pause(300);
@@ -667,19 +670,12 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, turns, ended } = await written(run.adapter);
     await core.askInNote({ mindId, words: "what does the report say about the ferry?" });
     await ended();
-    const doings = turns
-      .filter((turn) => turn.state === "working")
-      .map((turn) => turn.doing)
-      .filter((doing, at, all) => JSON.stringify(doing) !== JSON.stringify(all[at - 1]));
-    const kept = { kind: "thinking", summary: thought };
-    const said = { kind: "said", text: "The ferry carried 212,000 passengers." };
-    const from = doings.findIndex((doing) => JSON.stringify(doing) === JSON.stringify(kept));
-    const to = doings.findIndex((doing) => JSON.stringify(doing) === JSON.stringify(said));
-    expect(from).toBeGreaterThanOrEqual(0);
-    expect(to).toBeGreaterThan(from);
-    expect(doings.slice(from + 1, to)).not.toContainEqual({ kind: "thinking" });
-    expect(doings.slice(to + 1)).toContainEqual({ kind: "thinking" });
-    expect(doings.slice(to + 1)).not.toContainEqual(kept);
+    const doings = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
+    expect(doings).toContainEqual({ kind: "thinking" });
+    expect(doings).toContainEqual({ kind: "said", text: "" });
+    for (const doing of doings) {
+      expect(JSON.stringify(doing)).not.toMatch(/Listing the minds|¶35|1zjm9i7qh1k|212,000/);
+    }
   });
 
   // protects=a request asks Claude Code's sign-in before each run: signed out, nothing starts and the line says so at once, which a run ending as signed out takes twice as long to say (#3677); fails_when=a signed-out request starts a run first, or the sign-in is asked once and then taken as given
@@ -729,9 +725,11 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await core.askInNote({ mindId, words: "what do my notes say about the ferry?" });
     await ended();
     const doings = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
-    expect(doings).toContainEqual({ kind: "said", text: "Reading your ferry notes" });
+    expect(doings).toContainEqual({ kind: "said", text: "" });
     for (const doing of doings) {
-      expect(JSON.stringify(doing)).not.toMatch(/read_mind|mindId|ToolSearch|~\/Documents/);
+      expect(JSON.stringify(doing)).not.toMatch(
+        /read_mind|mindId|ToolSearch|~\/Documents|Reading your ferry notes/,
+      );
     }
     // The steps keep what it did, for the conversation.
     expect(turns.at(-1)?.steps).toContainEqual(
@@ -762,7 +760,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await ended()).toMatchObject({ state: "landed", quiet: false });
     const working = turns.filter((turn) => turn.state === "working");
     const quiet = working.findIndex((turn) => turn.quiet);
-    expect(working[quiet]?.doing).toEqual({ kind: "said", text: "Reading the report" });
+    expect(working[quiet]?.doing).toEqual({ kind: "said", text: "" });
     expect(quietAt - saidAt).toBeGreaterThanOrEqual(280);
     expect(working.slice(quiet + 1).some((turn) => !turn.quiet)).toBe(true);
   });
@@ -6662,6 +6660,39 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(request?.prompt).toContain(`(mindId: ${empty.id}), the User's request: Summarise`);
     expect(request?.prompt).not.toContain("the User asks:");
 
+    // An untitled Note (empty title & autoTitle) never passes a synthetic "Untitled" name to the AI,
+    // and live titles refresh at turn close (#3918).
+    let renamedId = "";
+    let renameCore: Core | null = null;
+    const untitledRun = runner(async (agent, req) => {
+      const targetId = mindIdOf(req);
+      expect(req.prompt).toContain(`In their untitled note (mindId: ${targetId})`);
+      expect(req.prompt).not.toContain("“Untitled”");
+      expect(req.prompt).not.toContain("“未命名”");
+      expect(req.instructions).toContain("never “Untitled”");
+      const created = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Draft summary",
+            markdown: "# Wayline pilot summary\n\nOvertime fell.",
+          },
+        }),
+      );
+      renamedId = created.mindId;
+      await renameCore?.renameMind(renamedId, "Wayline pilot summary");
+      return { kind: "finished", reply: "Wrote the summary into Wayline pilot summary." };
+    });
+    const second = await written(untitledRun.adapter);
+    renameCore = second.core;
+    const blank = await second.core.createMind({
+      folderId:
+        (await second.core.listMinds()).find((mind) => mind.id === second.mindId)?.folderId ?? null,
+    });
+    await second.core.askInNote({ mindId: blank.id, words: "Summarise the report" });
+    const closed = await second.ended();
+    expect(closed?.made).toEqual([{ mindId: renamedId, title: "Wayline pilot summary" }]);
+
     await core.applyAskedChanges({
       answerId: end?.turnId ?? "",
       mindId: empty.id,
@@ -8075,4 +8106,206 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       expect(shownWithChanges(client)).toEqual([FERRY, `[-${FARES}-]{+${TENTH}+}`]);
     },
   );
+
+  // protects=a follow-up built on an earlier told version changes one cell of a Markdown table and lands accurately on that cell, while a User edit to that cell causes a stale follow-up to be refused (#3918); fails_when=table cells aren't returned as pipe rows with ¶ names, the follow-up misses the cell, or a stale follow-up overwrites a User cell edit
+  it("applies a follow-up built on an earlier told version to one table cell, and refuses after a User edit (#3918)", async () => {
+    let toldVersion = "";
+    let cellName = "";
+    const results: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        const table = [
+          "| Store | Manager |",
+          "| --- | --- |",
+          "| West Lake | Zhou |",
+          "| East Pier | Lin |",
+        ].join("\n");
+        const done = structured<Proposed & { markdown: string }>(
+          await change(agent, mindId, version, [{ paragraph: "¶2+", text: table }]),
+        );
+        expect(done.status).toBe("applied");
+        expect(done.markdown).toMatch(/\| ¶\d+✓ Store \| ¶\d+✓ Manager \|/);
+        expect(done.markdown).toMatch(/\| --- \| --- \|/);
+        expect(done.markdown).toMatch(/\| ¶\d+✓ West Lake \| ¶\d+✓ Zhou \|/);
+        const match = done.markdown.match(/(¶\d+)✓ Zhou/);
+        cellName = match?.[1] ?? "";
+        toldVersion = done.version;
+      } else if (run.runs.length === 2) {
+        results.push(
+          await change(agent, mindId, toldVersion, [{ paragraph: cellName, text: "Zhou Xiaowen" }]),
+        );
+      } else {
+        results.push(
+          await change(agent, mindId, toldVersion, [{ paragraph: cellName, text: "Stale edit" }]),
+        );
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add a table of stores and managers" });
+    await applyEnd(core, client, mindId, await ended());
+    expect(cellName).toMatch(/^¶\d+$/);
+
+    // Follow-up built on Turn 1's told version without re-reading changes ONLY that one cell.
+    await core.askInNote({ mindId, words: "update Zhou to Zhou Xiaowen" });
+    const end2 = await ended(2);
+    const second = structured<Proposed & { markdown: string }>(results[0]);
+    expect(second.status).toBe("applied");
+    expect(second.markdown).toContain(`${cellName}✓ Zhou Xiaowen`);
+    await applyEnd(core, client, mindId, end2);
+
+    const tableBlocks = (
+      (readMind(client).toJSON().content ?? []) as {
+        type?: string;
+        content?: {
+          content?: { content?: { content?: { text?: string }[] }[] }[];
+        }[];
+      }[]
+    ).filter((node) => node.type === "table");
+    const cellsAfter = tableBlocks.flatMap((table) =>
+      (table.content ?? []).flatMap((row) =>
+        (row.content ?? []).map((cell) =>
+          (cell.content ?? []).flatMap((p) => (p.content ?? []).map((t) => t.text ?? "")).join(""),
+        ),
+      ),
+    );
+    expect(cellsAfter).toEqual([
+      "Store",
+      "Manager",
+      "West Lake",
+      "Zhou Xiaowen",
+      "East Pier",
+      "Lin",
+    ]);
+
+    // A User edit to the table cell invalidates the older told version with changedByUser.
+    editMind(client, (blocks) =>
+      blocks.map((block) =>
+        block.type === "table"
+          ? {
+              ...block,
+              content: (block.content ?? []).map((row) => ({
+                ...row,
+                content: (row.content ?? []).map((cell) => ({
+                  ...cell,
+                  content: (cell.content ?? []).map((p) => ({
+                    ...p,
+                    content: (p.content ?? []).map((t) =>
+                      t.text === "Zhou Xiaowen" ? { type: "text", text: "Zhou X." } : t,
+                    ),
+                  })),
+                })),
+              })),
+            }
+          : block,
+      ),
+    );
+    await client.settled();
+
+    await core.askInNote({ mindId, words: "try stale edit" });
+    await ended(3);
+    expect((results[1] as { isError?: boolean }).isError).toBe(true);
+    expect(refusal(results[1])).toBe(USERS);
+  });
+
+  // protects=paginating a Note with a table larger than MIND_PAGE_CHARS never splits a table row or ¶N name, repeats the table header and separator row on page 2, and a change targeting a cell on page 2 lands accurately on that cell (#3918); fails_when=a page cuts mid-row or mid-¶N, page 2 omits the table header, or editing a page-2 cell misses its target
+  it("paginates a table larger than one page without splitting rows or ¶N names, repeats the header on page 2, and applies a page-2 cell edit (#3918)", async () => {
+    const headerRow = "| Store | Region | Notes |";
+    const sepRow = "| --- | --- | --- |";
+    // ~18.5k chars raw (< MAX_CHANGE_CHARS 20k) expands past MIND_PAGE_CHARS (20k) once ¶N names are added.
+    const bodyRows = Array.from({ length: 210 }, (_, i) => {
+      const n = String(i + 1).padStart(3, "0");
+      return `| Store-${n} | Region-${n} | Quarterly inventory check and staffing summary for location ${n} |`;
+    });
+    const bigTable = [headerRow, sepRow, ...bodyRows].join("\n");
+    expect(bigTable.length).toBeLessThan(20_000);
+    expect(bigTable.length).toBeGreaterThan(17_000);
+
+    let page1Text = "";
+    let page2Text = "";
+    let targetName = "";
+    let targetStore = "";
+    let editResult: unknown = null;
+
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        const done = structured<Proposed>(
+          await change(agent, mindId, version, [{ paragraph: "¶2+", text: bigTable }]),
+        );
+        expect(done.status).toBe("applied");
+      } else {
+        const p1 = structured<{ markdown: string; version: string; nextOffset: number | null }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId, named: true, offset: 0 },
+          }),
+        );
+        expect(p1.nextOffset).not.toBeNull();
+        page1Text = p1.markdown;
+        const p2 = structured<{ markdown: string; version: string; nextOffset: number | null }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId, named: true, offset: p1.nextOffset ?? 0 },
+          }),
+        );
+        page2Text = p2.markdown;
+
+        // Every line of the table on both pages is a complete pipe row and no ¶N name is cut at page edge.
+        expect(page1Text.trimEnd().endsWith("|")).toBe(true);
+        expect(page1Text).not.toMatch(/¶\d*$/);
+        const p2Lines = page2Text.split("\n");
+        expect(p2Lines[0]).toMatch(/^\| ¶\d+ Store \| ¶\d+ Region \| ¶\d+ Notes \|$/);
+        expect(p2Lines[1]).toBe("| --- | --- | --- |");
+        expect(p2Lines[2]).toMatch(/^\| ¶\d+ Store-\d{3} \|/);
+
+        // Pick the first data row on page 2 and rewrite its Notes cell.
+        const rowMatch = p2Lines[2]?.match(
+          /^\| ¶\d+ (Store-\d{3}) \| ¶\d+ Region-\d{3} \| (¶\d+) /,
+        );
+        targetStore = rowMatch?.[1] ?? "";
+        targetName = rowMatch?.[2] ?? "";
+        editResult = structured<Proposed>(
+          await change(agent, mindId, p2.version, [
+            { paragraph: targetName, text: `Updated page-2 notes for ${targetStore}` },
+          ]),
+        );
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the large store table" });
+    await applyEnd(core, client, mindId, await ended());
+
+    await core.askInNote({ mindId, words: "update a cell on page 2 of the table" });
+    await applyEnd(core, client, mindId, await ended(2));
+
+    expect(targetName).toMatch(/^¶\d+$/);
+    expect((editResult as Proposed).status).toBe("applied");
+
+    const tableNodes = (
+      (readMind(client).toJSON().content ?? []) as {
+        type?: string;
+        content?: {
+          content?: { content?: { content?: { text?: string }[] }[] }[];
+        }[];
+      }[]
+    ).filter((node) => node.type === "table");
+    const rows = tableNodes[0]?.content ?? [];
+    const matchedRow = rows.find((row) =>
+      (row.content?.[0]?.content ?? [])
+        .flatMap((p) => (p.content ?? []).map((t) => t.text ?? ""))
+        .join("")
+        .includes(targetStore),
+    );
+    const notesCellText = (matchedRow?.content?.[2]?.content ?? [])
+      .flatMap((p) => (p.content ?? []).map((t) => t.text ?? ""))
+      .join("");
+    expect(notesCellText).toBe(`Updated page-2 notes for ${targetStore}`);
+  });
 });

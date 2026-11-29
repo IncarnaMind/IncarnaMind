@@ -37,11 +37,13 @@ const NOT_SHARED = translate("en", "agents.notShared");
 interface Searched {
   passages: { documentId: string; document: string }[];
   notShared?: string;
+  examplesNote?: string;
 }
 
 interface Listed {
   folders: { id: string; name: string; minds: { id: string; title: string; yours?: true }[] }[];
   notShared?: string;
+  examplesNote?: string;
 }
 
 function structured<T>(result: unknown): T {
@@ -471,4 +473,84 @@ describe("the line that says the User has more than the agent was given (#3544)"
     expect((await search(reader, "quay")).notShared).toBeUndefined();
     expect((await list(reader)).notShared).toBeUndefined();
   });
+
+  // protects=when built-in example Documents exist while a connection reaches no Documents of its own, search and list_minds include examplesNote (EN and ZH) without lending examples or setting notShared; once asked inside the example note, once the User adds their own Document, once examples are behind a wall, or once examples are removed, examplesNote is omitted (#3918); fails_when=examplesNote is missing on empty library with examples, leaks walled examples, or changes which Documents are lent
+  it.each(["en", "zh-CN"] as const)(
+    "tells the agent when built-in examples exist unshared without changing what is lent (%s, #3918)",
+    async (language) => {
+      const { core, add, folder, connect } = await fresh({ examples: true });
+      await core.updateSettings({ user: { language } });
+      const made = await core.createExamples();
+      const exampleDocuments = await vi.waitFor(
+        async () => {
+          const read = await core.listDocuments({ linkedFolderId: made.linkedFolderId ?? "" });
+          expect(read.length).toBeGreaterThan(0);
+          expect(read.every((each) => each.status === "ready")).toBe(true);
+          return read.map((each) => each.id);
+        },
+        { timeout: 30_000 },
+      );
+      const expected = translate(language, "agents.read.examplesNotShared");
+      const query = language === "zh-CN" ? "毛利率" : "gross margin";
+      const all = await connect("Claude Code", [ALL_SHARED_ID]);
+
+      // 4.1: New user with 0 own docs, 3 example docs -> examplesNote present, notShared absent, 0 passages lent.
+      const searchedEmpty = await search(all.agent, query);
+      expect(searchedEmpty.passages).toEqual([]);
+      expect(searchedEmpty.notShared).toBeUndefined();
+      expect(searchedEmpty.examplesNote).toBe(expected);
+      const listedEmpty = await list(all.agent);
+      expect(listedEmpty.notShared).toBeUndefined();
+      expect(listedEmpty.examplesNote).toBe(expected);
+
+      // 4.2: Asked inside the example Note -> examples lent as before, examplesNote omitted.
+      const exampleMindId = made.mindId ?? "";
+      await core.askAgent({
+        pairingId: all.pairing.id,
+        mindId: exampleMindId,
+        ask: { kind: "question", text: query },
+        onScreen: [],
+        scope: null,
+      });
+      const searchedLent = await search(all.agent, query);
+      expect(searchedLent.passages.some((p) => exampleDocuments.includes(p.documentId))).toBe(true);
+      expect(searchedLent.examplesNote).toBeUndefined();
+      expect((await list(all.agent)).examplesNote).toBeUndefined();
+
+      // A second connection NOT asked in the example Note still gets examplesNote and 0 lent docs.
+      const other = await connect("Cursor", [ALL_SHARED_ID]);
+      expect((await search(other.agent, query)).passages).toEqual([]);
+      expect((await search(other.agent, query)).examplesNote).toBe(expected);
+
+      // 4.3: Adding a User Document in a shared Folder clears examplesNote.
+      const coast = await folder("Coast");
+      await add("Reef", coast.id);
+      expect((await list(other.agent)).examplesNote).toBeUndefined();
+      expect((await search(other.agent, "zebra crossing")).examplesNote).toBeUndefined();
+
+      // Connection scoped only to an empty Folder sees notShared + examplesNote while examples are un-walled.
+      const empty = await folder("Empty");
+      const scoped = await connect("Codex", [empty.id]);
+      const listedScoped = await list(scoped.agent);
+      expect(listedScoped.notShared).toBe(translate(language, "agents.notShared"));
+      expect(listedScoped.examplesNote).toBe(expected);
+
+      // Moving ONLY the example Documents behind a wall (leaving the example Note unfiled) never leaks examplesNote.
+      const vault = await folder("Vault", { keepInside: true });
+      await core.moveToFolder({
+        documentIds: exampleDocuments,
+        folderId: vault.id,
+      });
+      expect((await list(scoped.agent)).examplesNote).toBeUndefined();
+      expect((await search(scoped.agent, query)).examplesNote).toBeUndefined();
+
+      // Moving the example Note behind the wall too keeps examplesNote omitted.
+      await core.moveToFolder({
+        mindIds: [exampleMindId],
+        folderId: vault.id,
+      });
+      expect((await list(scoped.agent)).examplesNote).toBeUndefined();
+      expect((await search(scoped.agent, query)).examplesNote).toBeUndefined();
+    },
+  );
 });

@@ -449,12 +449,12 @@ describe("pictures and charts in a Note an outside agent writes (#3413)", () => 
       }),
     );
     expect(changed).toMatchObject({ status: "applied", refused: [] });
-    // Read by name, the picture and the chart stand in their place, each named as a paragraph is.
+    // Read by name, the picture, the pipe table, and the chart stand in their place, each named as a paragraph is.
     const { markdown } = changed;
     expect(markdown).toContain(
-      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n¶3 Fruit\n\n",
+      "\n\n¶2 ![Map](shown in the Note; its data is left out here)\n\n| ¶3 Fruit | ¶4 2026 (tonnes) |\n| --- | --- |\n",
     );
-    expect(markdown).toContain("¶8 610 [cite:");
+    expect(markdown).toContain("| ¶7 Pears | ¶8 610 [cite:");
     expect(markdown).toMatch(
       /\n\n¶9 ```chart\n\{"kind":"pie","title":"Share of the harvest"\}\n```$/,
     );

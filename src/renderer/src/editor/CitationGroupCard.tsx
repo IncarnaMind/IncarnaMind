@@ -4,6 +4,7 @@ import { CheckStateIcon, ClaimMarkIcon } from "../components/icons";
 import { ObjectMenu } from "../components/ObjectMenu";
 import { useGap, useT } from "../i18n";
 import type { CitationLook } from "./citationLooks";
+import { useReadableQuote } from "./citationScan";
 import { StyledRuns } from "./StyledRuns";
 import { runsText } from "./styledText";
 
@@ -16,6 +17,8 @@ import { runsText } from "./styledText";
  */
 export function CitationGroupCard({
   card,
+  documentId,
+  contentHash,
   check,
   recheck,
   badge,
@@ -28,6 +31,8 @@ export function CitationGroupCard({
   hint,
 }: {
   card: RefObject<HTMLDivElement | null>;
+  documentId: string | null;
+  contentHash: string | null;
   check: CitationCheck;
   recheck: boolean;
   badge: string;
@@ -72,7 +77,13 @@ export function CitationGroupCard({
       </div>
       <ul className="citation-group-quotes">
         {looks.map((look) => (
-          <GroupQuote key={look.key} look={look} onOpen={() => onOpenOne(look)} />
+          <GroupQuote
+            key={look.key}
+            documentId={documentId}
+            contentHash={contentHash}
+            look={look}
+            onOpen={() => onOpenOne(look)}
+          />
         ))}
       </ul>
       {note && (
@@ -98,8 +109,25 @@ export function CitationGroupCard({
   );
 }
 
-function GroupQuote({ look, onOpen }: { look: CitationLook; onOpen(): void }) {
+function GroupQuote({
+  documentId,
+  contentHash,
+  look,
+  onOpen,
+}: {
+  documentId: string | null;
+  contentHash: string | null;
+  look: CitationLook;
+  onOpen(): void;
+}) {
   const t = useT();
+  const quote = useReadableQuote({
+    documentId,
+    contentHash,
+    pageFrom: look.pageFrom,
+    pageTo: look.pageTo,
+    quote: look.quote,
+  });
   const quiet = look.check === "found" && !look.recheck;
   return (
     <li
@@ -146,7 +174,7 @@ function GroupQuote({ look, onOpen }: { look: CitationLook; onOpen(): void }) {
               )}
             </span>
           ) : (
-            <span className="citation-card-wash">{look.quote}</span>
+            <span className="citation-card-wash">{quote}</span>
           )}
         </button>
         <ObjectMenu

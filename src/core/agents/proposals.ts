@@ -432,6 +432,8 @@ export function namedNote(
   options: NamedOptions = {},
 ): NamedNote {
   const paragraphs: NamedParagraph[] = [];
+  const byId = new Map<string, NamedParagraph>();
+  const tableFor = new Map<string, Y.XmlElement>();
   const tops = new Map(blocks.toArray().map((block, index) => [block, index]));
   const places: number[] = [];
   const own = words.yours ? options.ownPending : undefined;
@@ -490,14 +492,18 @@ export function namedNote(
       element.nodeName === "heading" &&
       blocks.get(opening ? 1 : 0) === element;
     titled ||= title;
-    paragraphs.push({
+    const namedParagraph: NamedParagraph = {
       name: title ? "¶0" : paragraphName(paragraphs.length - (titled ? 1 : 0)),
       blockId,
       text,
       held,
       users: options.users && !title ? usersWordsIn(element) : null,
       ...(yours && { yours }),
-    });
+    };
+    paragraphs.push(namedParagraph);
+    byId.set(blockId, namedParagraph);
+    const table = enclosingTable(element);
+    if (table) tableFor.set(blockId, table);
     places.push(topOf(element, tops));
   }
   const status = (paragraph: NamedParagraph) => {
@@ -530,10 +536,19 @@ export function namedNote(
       )
       .join("\u0001"),
   );
-  const shown: { at: number; text: string }[] = paragraphs.map((paragraph, index) => ({
-    at: places[index] ?? 0,
-    text: line(paragraph),
-  }));
+  const emittedTables = new Set<Y.XmlElement>();
+  const shown: { at: number; text: string }[] = [];
+  paragraphs.forEach((paragraph, index) => {
+    const table = tableFor.get(paragraph.blockId);
+    if (!table) {
+      shown.push({ at: places[index] ?? 0, text: line(paragraph) });
+      return;
+    }
+    if (emittedTables.has(table)) return;
+    emittedTables.add(table);
+    const rendered = namedTable(table, byId, line, own);
+    if (rendered !== "") shown.push({ at: places[index] ?? 0, text: rendered });
+  });
   if (words.untitledTab) shown.push(...tabLines(blocks, words.untitledTab));
   const text = shown
     .sort((a, b) => a.at - b.at)
@@ -711,6 +726,86 @@ function tabLines(
     const own = typeof title === "string" ? title.trim() : "";
     return { at, text: tabFence(own || untitled(index + (leading ? 2 : 1))) };
   });
+}
+
+/** The outermost enclosing table an element is in; null when it is in none. */
+function enclosingTable(element: Y.XmlElement): Y.XmlElement | null {
+  let found: Y.XmlElement | null = null;
+  for (let at: unknown = element.parent; at instanceof Y.XmlElement; at = at.parent) {
+    if (at.nodeName === "table") found = at;
+  }
+  return found;
+}
+
+const CELL_BREAK = /<br[ \t]*\/?>/gi;
+
+/** Escapes pipe separators and line breaks for one Markdown pipe-table cell (#3918). */
+const escapeTableCell = (text: string): string =>
+  text.replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
+
+/**
+ * Unescapes table-cell `<br>` breaks and `\|` pipe escapes left-to-right before `rewriteText`
+ * (#3918): keeps `\\` pairs intact so downstream `emphasisOf`/`withoutEmphasisEscapes` turns
+ * `\\|` into a single literal `\|` without gaining a backslash, while turning `\|` into `|` even
+ * beside code spans or links where `emphasisOf` falls back to `withoutEmphasisEscapes`.
+ */
+function unescapeTableCell(text: string): string {
+  const withBreaks = text.replace(CELL_BREAK, "\n");
+  let out = "";
+  for (let i = 0; i < withBreaks.length; i++) {
+    if (withBreaks[i] === "\\" && i + 1 < withBreaks.length) {
+      const next = withBreaks[i + 1];
+      if (next === "\\") {
+        out += "\\\\";
+        i++;
+        continue;
+      }
+      if (next === "|") {
+        out += "|";
+        i++;
+        continue;
+      }
+    }
+    out += withBreaks[i];
+  }
+  return out;
+}
+
+/** A table rendered as Markdown pipe rows, each non-empty cell keeping its `¶N` paragraph name(s) (#3918). */
+function namedTable(
+  table: Y.XmlElement,
+  byId: ReadonlyMap<string, NamedParagraph>,
+  line: (paragraph: NamedParagraph) => string,
+  own: ReadonlySet<string> | undefined,
+): string {
+  const rows: string[] = [];
+  let columns = 0;
+  for (const row of table.toArray()) {
+    if (!(row instanceof Y.XmlElement) || row.nodeName !== "tableRow") continue;
+    const adding = addingRequest(row);
+    if (adding !== null && !own?.has(adding)) continue;
+    const cells: string[] = [];
+    for (const cell of row.toArray()) {
+      if (
+        !(cell instanceof Y.XmlElement) ||
+        (cell.nodeName !== "tableHeader" && cell.nodeName !== "tableCell")
+      ) {
+        continue;
+      }
+      const parts: string[] = [];
+      for (const { element } of textBlocksOf(cell)) {
+        const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+        const paragraph = typeof id === "string" ? byId.get(id) : undefined;
+        if (paragraph) parts.push(line(paragraph));
+      }
+      cells.push(escapeTableCell(parts.join(" ")));
+    }
+    if (cells.length === 0) continue;
+    if (rows.length === 0) columns = cells.length;
+    rows.push(`| ${cells.join(" | ")} |`);
+    if (rows.length === 1) rows.push(`| ${Array(columns).fill("---").join(" | ")} |`);
+  }
+  return rows.join("\n");
 }
 
 /** The top-level table an element is in; null when it is in none. */
@@ -1670,7 +1765,12 @@ function writeChanges(
     const written =
       change.kind === "remove"
         ? { text: "", fresh: new Map<number, Attributes>(), kept: [] }
-        : rewriteText(change.text, read.selection, paragraph.name, options);
+        : rewriteText(
+            enclosingTable(element) !== null ? unescapeTableCell(change.text) : change.text,
+            read.selection,
+            paragraph.name,
+            options,
+          );
     for (const marker of written.kept) {
       keeps.named.add(
         handleKey(marker.startsWith("[^") ? "note" : "kept", Number(/\d+/.exec(marker)?.[0])),
