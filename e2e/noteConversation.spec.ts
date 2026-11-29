@@ -1252,15 +1252,11 @@ test("a held message whose run fails is Not sent, with Send, Edit, Copy and Disc
     try {
       await setWindowSize(app, second, 1440, 900);
       await open(second, mindId);
-      await pointAndClick(
-        second,
-        second
-          .locator('[data-testid="tab-group"][data-focused]')
-          .getByTestId("note-ask-conversation-toggle"),
-      );
-      const secondColumn = second.getByTestId("note-column");
-      await expect(secondColumn).toBeVisible();
-      await expect(requestsIn(secondColumn)).toHaveText([
+      const secondGroup = second.locator('[data-testid="tab-group"][data-focused]');
+      await pointAndClick(second, secondGroup.getByTestId("note-ask-conversation-toggle"));
+      const secondPanel = secondGroup.getByTestId("note-ask-panel");
+      await expect(secondPanel).toBeVisible();
+      await expect(requestsIn(secondPanel)).toHaveText([
         "Make it shorter",
         later,
         "Once more",
@@ -1270,7 +1266,7 @@ test("a held message whose run fails is Not sent, with Send, Edit, Copy and Disc
       await pointAndClick(window, panel.getByTestId("note-column-discard"));
       await expect(requestsIn(panel)).toHaveText(["Make it shorter", later, "Once more"]);
       // Window 2 drops the discarded message at once, without any other change.
-      await expect(requestsIn(secondColumn)).toHaveText(["Make it shorter", later, "Once more"]);
+      await expect(requestsIn(secondPanel)).toHaveText(["Make it shorter", later, "Once more"]);
       expect(await outcomesOf(window, mindId)).toEqual(["failed", "landed", "failed"]);
 
       // Existing Undo line offers Undo in English and Simplified Chinese.
@@ -1290,7 +1286,7 @@ test("a held message whose run fails is Not sent, with Send, Edit, Copy and Disc
         "Never mind",
       ]);
       await expect(panel.getByTestId("note-column-not-sent")).toBeVisible();
-      await expect(requestsIn(secondColumn)).toHaveText([
+      await expect(requestsIn(secondPanel)).toHaveText([
         "Make it shorter",
         later,
         "Once more",
@@ -1301,7 +1297,7 @@ test("a held message whose run fails is Not sent, with Send, Edit, Copy and Disc
       // Discard again leaves both windows without it.
       await pointAndClick(window, panel.getByTestId("note-column-discard"));
       await expect(requestsIn(panel)).toHaveText(["Make it shorter", later, "Once more"]);
-      await expect(requestsIn(secondColumn)).toHaveText(["Make it shorter", later, "Once more"]);
+      await expect(requestsIn(secondPanel)).toHaveText(["Make it shorter", later, "Once more"]);
     } finally {
       await second.close();
     }

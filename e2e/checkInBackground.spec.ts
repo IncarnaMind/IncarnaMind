@@ -218,20 +218,21 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     expect(await copied(window)).toBe("");
 
     // Resting on a second margin mark while one claim card is open shows one card, not two (#3815).
+    if ((await window.getByTestId("check-card").count()) > 0) {
+      await window.keyboard.press("Escape");
+      await expect(window.getByTestId("check-card")).toHaveCount(0);
+    }
     const marks = window.locator('[data-testid="claim-mark"]');
     const claimCards = window.getByTestId("claim-card");
     await pointAndClick(window, marks.nth(0));
     await expect(claimCards).toHaveCount(1);
-    const firstCardText = (await claimCards.first().textContent()) ?? "";
+    await expect(marks.nth(0)).toHaveAttribute("data-open", "true");
+    await expect(claimCards.first()).toHaveAttribute("aria-label", /1,240 ship calls/);
     await marks.nth(1).hover();
-    await expect
-      .poll(async () => {
-        const count = await claimCards.count();
-        const text = count === 1 ? ((await claimCards.first().textContent()) ?? "") : "";
-        return count === 1 && text !== firstCardText && text.length > 0;
-      })
-      .toBe(true);
+    await expect(marks.nth(1)).toHaveAttribute("data-open", "true");
+    await expect(marks.nth(0)).not.toHaveAttribute("data-open", "true");
     await expect(claimCards).toHaveCount(1);
+    await expect(claimCards.first()).toHaveAttribute("aria-label", /pilots went on strike/);
     await window.mouse.move(10, 10);
     await window.keyboard.press("Escape");
     await expect(claimCards).toHaveCount(0);

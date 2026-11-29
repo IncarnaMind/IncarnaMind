@@ -10,12 +10,14 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createDataFolder,
   dismissChatSetup,
-  enterContent,
+  frontMind,
   launchApp,
   nameMind,
+  newMind,
   openSettings,
   pointAndClick,
   removeDataFolder,
+  saveProvider,
   setWindowSize,
 } from "./app";
 
@@ -53,8 +55,8 @@ test("two groups showing the same Note: Export… from one group's ⋯ opens tha
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1440, 900);
+    await newMind(window);
     await nameMind(window, "Shared harbour note");
-    await enterContent(window);
     await window.keyboard.type("The ferry runs daily at dawn.");
     const groups = window.getByTestId("tab-group");
     await expect(groups).toHaveCount(1);
@@ -94,27 +96,28 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
+    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     await setWindowSize(app, window, 1440, 900);
+    await newMind(window);
     await nameMind(window, "Focus ring check");
-    await enterContent(window);
     await window.keyboard.type("The harbour wall was rebuilt in 1924.");
 
     const group = window.locator('[data-testid="tab-group"][data-focused]');
 
     // Type in the Note so keyboard focus-visible state is active before opening menus by pointer.
     const focusEditor = async () => {
-      await pointAndClick(window, group.locator(".ProseMirror"));
+      await pointAndClick(window, frontMind(window).locator(".ProseMirror"));
       await window.keyboard.type(" ");
       await window.keyboard.press("Backspace");
     };
 
-    // 1. Word count menu (usePopoverMenu, focus: checked).
+    // Word count menu (usePopoverMenu, focus: checked).
     await focusEditor();
     await pointAndClick(window, group.getByTestId("mind-count-button"));
     await expectNoPointerFocusRing(window, group.getByTestId("mind-count-menu"));
     await window.keyboard.press("Escape");
 
-    // 2. Page ⋯ → Style submenu (useSubmenu with checked item).
+    // Page ⋯ → Style submenu (useSubmenu with checked item).
     await focusEditor();
     await pointAndClick(window, group.getByTestId("page-menu"));
     const styleTrigger = group.getByTestId("page-style");
@@ -126,11 +129,10 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
     await window.keyboard.press("Escape");
     await window.keyboard.press("Escape");
 
-    // 3. Assistant ⋯ → Move assistant submenu (useSubmenu with checked dock item).
+    // Assistant ⋯ → Move assistant submenu (useSubmenu with checked dock item).
     const assistantMore = window.getByTestId("assistant-more");
     if (!(await assistantMore.isVisible())) {
-      const rail = window.getByTestId("assistant-rail");
-      if (await rail.isVisible()) await pointAndClick(window, rail);
+      await pointAndClick(window, window.getByTestId("assistant-fold"));
     }
     await expect(assistantMore).toBeVisible();
     await focusEditor();
@@ -144,8 +146,9 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
     await window.keyboard.press("Escape");
     await window.keyboard.press("Escape");
 
-    // 4. Settings PopUpButton (Language picker — usePopoverMenu, focus: checked).
+    // Settings PopUpButton (Language picker — usePopoverMenu, focus: checked).
     const settings = await openSettings(window, "general");
+    await window.keyboard.press("Tab");
     const langTrigger = settings.locator('button[aria-haspopup="menu"]').first();
     await expect(langTrigger).toBeVisible();
     await pointAndClick(window, langTrigger);
@@ -153,8 +156,9 @@ test("pointer-opened menus and submenus with checked items draw no focus ring wh
     await expectNoPointerFocusRing(window, langMenu);
     await window.keyboard.press("Escape");
     await window.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
 
-    // 5. Show all tabs menu (overflow tabs so the button appears, then open by pointer).
+    // Show all tabs menu (overflow tabs so the button appears, then open by pointer).
     await setWindowSize(app, window, 900, 760);
     for (let i = 0; i < 6; i++) {
       await pointAndClick(window, group.getByTestId("new-tab"));
