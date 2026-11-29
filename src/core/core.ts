@@ -1425,6 +1425,7 @@ export function createCore(adapters: CoreAdapters): Core {
         batches.found(documentId);
         fileInBoundFolder(documentId);
       },
+      onNotCitedChoice: (documentId, at) => handedFiles.settleNotCited(documentId, at),
       handedCopyAt: (path) =>
         handedCopyAt(
           handedFiles,

@@ -106,6 +106,7 @@ export interface HandOverDeps {
     documentId: string;
     folderId: string | null;
     allSheets?: boolean;
+    onCreated?: (mindId: string) => void;
   }): Promise<VerifyDocumentResult>;
   checkUnasked(mindId: string, options: UnaskedOptions): Promise<UnaskedCheck>;
   mindTitle(mindId: string): string;
@@ -690,18 +691,24 @@ export function createHandOver(deps: HandOverDeps) {
   }
 
   /**
-   * The start: unsettled Linked-folder Not cited marks and cut-short take-backs finished, then the
-   * clean-up. The tables are read at once, so a core closed as it starts reads nothing closed and
-   * removes nothing.
+   * The start: unsettled Linked-folder hand-overs and Not cited marks recovered in their own step,
+   * then cut-short take-backs finished and clean-up run. The tables are read at once, so a core
+   * closed as it starts reads nothing closed and removes nothing.
    */
   function start(): Promise<void> {
+    try {
+      const { restored, ended } = store.recoverNotCited();
+      for (const documentId of restored) deps.announceDocument(documentId);
+      if (restored.length > 0 || ended > 0) {
+        deps.log.info("handedFile.notCited.restored", { count: restored.length, ended });
+      }
+    } catch (error) {
+      deps.log.error("handedFile.notCited.restoreFailed", {
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
     let cut: CutShort[];
     try {
-      const restored = store.recoverNotCited();
-      for (const documentId of restored) deps.announceDocument(documentId);
-      if (restored.length > 0) {
-        deps.log.info("handedFile.notCited.restored", { count: restored.length });
-      }
       cut = cutShortTakeBacks();
     } catch (error) {
       // Which copies a cut-short take-back still needs isn't known: the clean-up waits for a start
@@ -1026,8 +1033,10 @@ export function createHandOver(deps: HandOverDeps) {
 
   /**
    * Makes a kept version the item's Document's newest, and the Note of its check, from wherever
-   * an earlier try stopped: a failure leaves the version kept, and the same bytes handed over again
-   * go on from there. What it makes goes in `takes`, for a refusal to take back.
+   * an earlier try stopped within the same run: a failure leaves the version kept, and the same
+   * bytes handed over again go on from there (after a restart, an unfinished Linked-folder item
+   * with no finished version is ended on start so the next hand-over starts over cleanly). What it
+   * makes goes in `takes`, for a refusal to take back.
    */
   async function complete(
     file: StoredHandedFile,
@@ -1081,18 +1090,39 @@ export function createHandOver(deps: HandOverDeps) {
       takes.linked = { documentId, shape: deps.shapeOf(documentId) };
     }
     requireReach(input, file);
-    const made = await deps.verify({
-      documentId,
-      folderId: file.folderId,
-      ...(file.kind === "xlsx" && { allSheets: true }),
-    });
+    let createdMindId: string | null = null;
+    let made: VerifyDocumentResult;
+    try {
+      made = await deps.verify({
+        documentId,
+        folderId: file.folderId,
+        ...(file.kind === "xlsx" && { allSheets: true }),
+        // Record the Note on the version as soon as it exists so "finished" and "a check Note the
+        // User can see" are the same line (#3860).
+        onCreated: (mindId) => {
+          store.setMind(version.id, mindId);
+          createdMindId = mindId;
+        },
+      });
+    } catch (error) {
+      if (createdMindId !== null && !deps.signal.aborted) store.clearMind(version.id);
+      throw error;
+    }
+    if (deps.signal.aborted) throw new Error("Closed.");
     stillThere(file);
     if (!made.ok) {
       const words = unreadWords(made);
       store.setUnread(version.id, words);
       return doneOf(file, { ...version, unread: words });
     }
-    store.setMind(version.id, made.mind.id);
+    if (createdMindId !== made.mind.id) {
+      try {
+        store.setMind(version.id, made.mind.id);
+      } catch (error) {
+        await deps.discard({ documentIds: [], mindIds: [made.mind.id], copies: [] });
+        throw error;
+      }
+    }
     const note = deps.noteAt(made.mind.id);
     takes.checked = {
       mindId: made.mind.id,
@@ -1160,8 +1190,9 @@ export function createHandOver(deps: HandOverDeps) {
     const newest = known ? store.versions(known.id).at(-1) : undefined;
     if (known && newest && newest.contentHash === contentHash) {
       if (newest.mindId !== null || newest.unread !== null) return doneOf(known, newest);
-      // A version a failure cut short goes on here, and is this call's to take back if refused,
-      // with what the try before made of its Document.
+      // A version a same-run failure cut short (or a non-Linked-folder copy after restart) goes on
+      // here, and is this call's to take back if refused, with what the try before made of its
+      // Document; an unfinished Linked-folder item with no finished version was ended at start.
       const takes: Made = {
         ...nothingMade(false),
         version: newest,

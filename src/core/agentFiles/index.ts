@@ -350,9 +350,8 @@ export function createAgentFiles(options: { db: Database; now(): string; newId()
       return restored;
     },
 
-    /** Ends an unsettled hand-over Not cited mark once the hand-over settles (#3860). */
-    settleNotCited(documentId: string): void {
-      const at = now();
+    /** Ends an unsettled hand-over Not cited mark once the hand-over settles or the User chooses (#3860). */
+    settleNotCited(documentId: string, at: string = now()): void {
       db.run(
         `UPDATE agent_file_not_cited SET deleted_at = ?, updated_at = ?
          WHERE document_id = ? AND deleted_at IS NULL`,
@@ -361,19 +360,23 @@ export function createAgentFiles(options: { db: Database; now(): string; newId()
     },
 
     /**
-     * Takes back any Linked-folder Not cited marks a quit or crash left unsettled (#3860), in one
-     * transaction before any hand-over or start-up clean-up:
-     * - A Document held by a live item with a finished version (`mind_id` or `unread`) stays Not
-     *   cited and its temporary mark ends.
-     * - Otherwise (a cut-short take-back, or only an unfinished first version with neither), the
-     *   unfinished item(s) are soft-deleted, `documents.not_cited` is cleared to 0, and the mark
-     *   ends.
-     * Returns the ids of Documents whose `not_cited` changed from 1 to 0.
+     * Cleans up unfinished Linked-folder hand-overs and unsettled Not cited marks at start (#3860),
+     * in one transaction before any hand-over or clean-up:
+     * - Ends every live Linked-folder item with no finished version (`mind_id` or `unread`), mark
+     *   row or not, so an unfinished Linked-folder hand-over starts over after a restart.
+     * - For each live `agent_file_not_cited` row: if a live holding item has a finished version,
+     *   keeps the Document Not cited and ends the temporary mark; otherwise clears
+     *   `documents.not_cited` back to 0 (only when a live mark row confirms a hand-over set it)
+     *   and ends the mark.
+     * Returns the restored Document ids and the number of unfinished items ended.
      */
-    recoverNotCited(): string[] {
+    recoverNotCited(): { restored: string[]; ended: number } {
       const at = now();
       const restored: string[] = [];
+      const ended = new Set<string>();
       const dropItem = (fileId: string) => {
+        if (ended.has(fileId)) return;
+        ended.add(fileId);
         db.run(
           `UPDATE agent_file_versions SET deleted_at = ?, updated_at = ?
            WHERE file_id = ? AND deleted_at IS NULL`,
@@ -385,9 +388,6 @@ export function createAgentFiles(options: { db: Database; now(): string; newId()
         );
       };
       db.transaction(() => {
-        // Unfinished first versions of Linked-folder files left behind by a quit never landed;
-        // soft-delete them so no ghost item stays on the Document (Not cited is cleared below only
-        // when a live `agent_file_not_cited` row confirms a hand-over set it).
         const unfinished = db.all<{ id: string }>(
           `SELECT f.id FROM agent_files f
            JOIN documents d ON d.id = f.document_id
@@ -430,7 +430,7 @@ export function createAgentFiles(options: { db: Database; now(): string; newId()
           ]);
         }
       });
-      return restored;
+      return { restored, ended: ended.size };
     },
 
     /**
@@ -511,13 +511,20 @@ export function createAgentFiles(options: { db: Database; now(): string; newId()
       );
     },
 
-    /** Why no Note can be made of a version, in plain words. */
-    setUnread(versionId: string, words: string): void {
-      db.run("UPDATE agent_file_versions SET unread = ?, updated_at = ? WHERE id = ?", [
-        words,
+    /** Clears a version's check Note link when its Note was discarded after an import failure (#3860). */
+    clearMind(versionId: string): void {
+      db.run("UPDATE agent_file_versions SET mind_id = NULL, updated_at = ? WHERE id = ?", [
         now(),
         versionId,
       ]);
+    },
+
+    /** Why no Note can be made of a version, in plain words. */
+    setUnread(versionId: string, words: string): void {
+      db.run(
+        "UPDATE agent_file_versions SET mind_id = NULL, unread = ?, updated_at = ? WHERE id = ?",
+        [words, now(), versionId],
+      );
     },
 
     /** A version's own check ended, or (null) is to be made again. */
