@@ -839,4 +839,52 @@ describe("a change made while the request runs (#3885)", () => {
       m2: "Typed after reload",
     });
   });
+
+  // protects=a window sitting on New conversation is never yanked onto another window's History or new conversation, while a window opened on an empty pairing still adopts the first conversation started elsewhere (#3937); fails_when=heard(event) overwrites an explicit New conversation (null) with another window's conversation
+  test("keeps a window on New conversation when another window sends in another conversation", async () => {
+    // 1. Both windows open with 0 conversations: Window B adopts the first conversation started by Window A.
+    bridge.conversations = [];
+    bridge.runningTurns = [];
+    await seedConversationFor("m1", claude.id);
+    expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+    tell(event({ conversationId: "c-first", turnId: "t-first", pairingId: claude.id }));
+    expect(useNoteColumns.getState().activeByPairing[claude.id]).toBe("c-first");
+
+    // 2. Window B clicks New conversation: Window A sending in an old History conversation or starting a new one leaves Window B on null.
+    startNewConversation(claude.id);
+    expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+    tell(event({ conversationId: "c-history", turnId: "t-history", pairingId: claude.id }));
+    expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+    tell(event({ conversationId: "c-other-new", turnId: "t-other-new", pairingId: claude.id }));
+    expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+
+    // 3. Window B deletes its active conversation while History exists: another window's turn leaves Window B on null.
+    selectConversation(claude.id, "c-first");
+    bridge.conversations = [
+      {
+        id: "c-first",
+        pairingId: claude.id,
+        agent: "Claude Code",
+        title: null,
+        firstRequest: "first",
+        notes: [{ mindId: "m1", title: "Note", deleted: false }],
+        updatedAt: "2026-11-29T00:00:00.000Z",
+        running: false,
+      },
+      {
+        id: "c-second",
+        pairingId: claude.id,
+        agent: "Claude Code",
+        title: null,
+        firstRequest: "second",
+        notes: [{ mindId: "m1", title: "Note", deleted: false }],
+        updatedAt: "2026-11-29T00:00:00.000Z",
+        running: false,
+      },
+    ];
+    await deleteNoteConversation("c-first");
+    expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+    tell(event({ conversationId: "c-second", turnId: "t-second", pairingId: claude.id }));
+    expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+  });
 });

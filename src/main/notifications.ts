@@ -7,7 +7,10 @@ import type { SystemNotifications } from "../core";
  * "main" window. Until the first window shows, nothing is decided: at start,
  * it may be about to show the very Mind a notification is about.
  */
-export function createSystemNotifications(windows: () => BrowserWindow[]): SystemNotifications {
+export function createSystemNotifications(
+  windows: () => BrowserWindow[],
+  windowIdOf: (window: BrowserWindow) => string = () => "main",
+): SystemNotifications {
   let shown = false;
   let waiting: (() => void)[] = [];
   /** Kept until clicked or closed: a notification no one holds can't be clicked. */
@@ -49,7 +52,7 @@ export function createSystemNotifications(windows: () => BrowserWindow[]): Syste
   return {
     show(note, onScreen, onClick) {
       whenShown(() => {
-        if (onScreen(front().map(() => "main"))) return;
+        if (onScreen(front().map(windowIdOf))) return;
         if (!Notification.isSupported()) return;
         const notification = new Notification({ title: note.title, body: note.body });
         live.add(notification);

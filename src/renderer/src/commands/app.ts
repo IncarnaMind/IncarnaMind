@@ -3,6 +3,7 @@ import { MENU_COMMANDS } from "../../../shared/commands";
 import { useChecks } from "../checks";
 import { useCitationStylePicker } from "../citationStylePicker";
 import { startContradictionCheck } from "../contradictions";
+import { files } from "../core";
 import { originOf } from "../editor/blockOrigins";
 import { blockAt } from "../editor/noteKeymap";
 import { openOrigin } from "../editor/originActions";
@@ -133,6 +134,18 @@ const appCommands: readonly Command[] = [
     run: async () => {
       holdNewMindKeys(translateNow("mind.opening"));
       if ((await useAppStore.getState().createMind({ titled: true })) === null) forgetNewMindKeys();
+    },
+  },
+  {
+    id: "window.new",
+    label: "menu.newWindow",
+    assistant: false,
+    // macOS only: Ctrl+Alt+N is AltGr+N on Windows/Linux keyboards (#3937).
+    shortcut: { keys: "CmdOrCtrl+Alt+N", macOnly: true },
+    group: "open",
+    reversible: true,
+    run: () => {
+      void files.openNewWindow();
     },
   },
   {

@@ -1014,6 +1014,53 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     }
   });
 
+  // protects=starting a background own-AI check emits agents.ownCheckStarted and appears in listRunningChecks until stopped, so a second window shows it and can stop it cleanly (#3937); fails_when=ownCheckStarted is not emitted or listRunningChecks stays empty/stale
+  it("emits agents.ownCheckStarted and reports active own-AI checks in listRunningChecks until stopped (#3937)", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = runner(async (_agent, request) => {
+      if (!request.signal.aborted) {
+        await Promise.race([
+          held,
+          new Promise<void>((resolve) =>
+            request.signal.addEventListener("abort", () => resolve(), { once: true }),
+          ),
+        ]);
+      }
+      return { kind: "finished" as const, reply: "Done." };
+    });
+    const { core, mindId, claude } = await written(run.adapter);
+    const { pairing } = claude;
+    const startedEvents: Array<{ mindId: string; pairingId: string }> = [];
+    const endedEvents: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheckStarted", (event) =>
+      startedEvents.push({ mindId: event.mindId, pairingId: event.pairing.id }),
+    );
+    core.on("agents.ownCheck", (event) => endedEvents.push(event));
+    try {
+      const start = await core.checkWithOwnAi(mindId, pairing.id);
+      expect(start.kind).toBe("started");
+      expect(startedEvents).toEqual([{ mindId, pairingId: pairing.id }]);
+
+      const active = await core.listRunningChecks();
+      expect(active.ownAi).toHaveLength(1);
+      expect(active.ownAi[0]?.mindId).toBe(mindId);
+      expect(active.ownAi[0]?.pairing.id).toBe(pairing.id);
+
+      // Stopping from a second window (or twice) ends it once.
+      await core.stopOwnAiCheck(mindId);
+      await core.stopOwnAiCheck(mindId);
+      await vi.waitFor(() => expect(endedEvents).toHaveLength(1));
+      expect(endedEvents[0]).toMatchObject({ mindId, pairingId: pairing.id, outcome: "stopped" });
+      expect((await core.listRunningChecks()).ownAi).toEqual([]);
+    } finally {
+      release();
+      core.close();
+    }
+  });
+
   // protects=background Checks exclude OpenCode (sealed to Claude Code and Codex only), so connecting OpenCode keeps the link handoff and never runs OpenCode in the background (#3653); fails_when=checkWithOwnAi starts OpenCode or asks hosted-agents consent for an OpenCode background Check
   it("excludes OpenCode from background Checks and keeps the link", async () => {
     const run = runner();

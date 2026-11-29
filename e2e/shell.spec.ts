@@ -387,7 +387,8 @@ test("Linked folder and Document rows stay 28px, on the shared text edge, throug
   const setSidebarWidth = (width: number) =>
     window.evaluate(async (sidebarWidth) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.updateSettings({ device: { sidebarWidth } });
+      const windowId = new URLSearchParams(globalThis.location.search).get("window") ?? "main";
+      await bridge.changeLayout(windowId, { type: "sidebar", width: sidebarWidth });
     }, width);
   await setSidebarWidth(165);
   await expect.poll(async () => (await boxOf(sidebar())).width).toBeCloseTo(165, 0);

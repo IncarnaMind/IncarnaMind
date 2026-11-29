@@ -407,6 +407,16 @@ describe("shortcuts", () => {
     expect(newWith?.macOnly).toBe(true);
   });
 
+  test("New Window is in ⌘K with ⌥⌘N on macOS only and no shortcut elsewhere (#3937)", () => {
+    const newWin = commands.get("window.new");
+    expect(newWin).toBeDefined();
+    expect(newWin?.assistant).toBe(false);
+    expect(newWin && labelOf(newWin, NOWHERE, translator("en"))).toBe("New Window");
+    expect(newWin && labelOf(newWin, NOWHERE, translator("zh-CN"))).toBe("新建窗口");
+    expect(newWin?.shortcut?.macOnly).toBe(true);
+    expect(newWin?.shortcut && keysLabel(keysOn(newWin.shortcut.keys, true), true)).toBe("⌥⌘N");
+  });
+
   test("Add Documents is ⌘O and waits for the focus to leave text; Link a folder has no keys", () => {
     const add = commands.get("documents.add")?.shortcut;
     expect(add && keysLabel(keysOn(add.keys, true), true)).toBe("⌘O");

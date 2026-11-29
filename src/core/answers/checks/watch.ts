@@ -36,6 +36,7 @@ import type {
   Document,
   DocumentStatus,
   Money,
+  RunningCheckAction,
   RunStop,
   TextPlace,
   TextStretch,
@@ -132,7 +133,11 @@ export interface WatchOptions extends CheckRuns {
     sourceText?: string,
   ): ClaimCheckAttributes;
   retainEvidence(mindId: string): void;
-  track(requestId: string, mindId: string): { signal: AbortSignal; done(): void };
+  track(
+    requestId: string,
+    mindId: string,
+    action?: RunningCheckAction,
+  ): { signal: AbortSignal; done(): void };
   background: Pick<BackgroundQueue, "add">;
   /** What a run's requests billed per token cost; null when none was priced. */
   runCost(runId: string): Money | null;
@@ -596,7 +601,7 @@ export function createContradictionWatch(options: WatchOptions) {
       model: ChatModelChoice | null;
     }): Promise<CheckContradictionsResult> {
       const { requestId, mindId } = input;
-      const tracked = options.track(requestId, mindId);
+      const tracked = options.track(requestId, mindId, "contradiction-watch");
       try {
         await options.evidenceReady(tracked.signal, mindId);
         if (tracked.signal.aborted) return { kind: "cancelled" };

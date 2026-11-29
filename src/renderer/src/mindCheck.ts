@@ -30,6 +30,12 @@ import { isClaim } from "../../shared/sentences";
 import { forgetAsked } from "./askedAgent";
 import { askToCheck } from "./askYourAi";
 import {
+  claimCheckHold,
+  isCheckHoldOwned,
+  onHeldCheckEnded,
+  releaseCheckHold,
+} from "./checkHoldSync";
+import {
   dismissCheckProblem,
   setCheckCardOpen,
   setCheckProblem,
@@ -158,12 +164,20 @@ async function settleAskedNote(mindId: string, answer: "declined" | "closed"): P
 }
 
 async function releaseHold(requestId: string): Promise<void> {
+  releaseCheckHold(requestId);
   try {
     await core.cancelCheck(requestId);
   } catch (error) {
     console.warn(`Couldn't free the Note a Check kept while it was planned (${requestId}).`, error);
   }
 }
+
+onHeldCheckEnded((mindId, requestId) => {
+  const asking = useMindCheck.getState().asking[mindId];
+  if (asking?.requestId !== requestId) return;
+  clearAsk(mindId);
+  settle(requestId, { kind: "cancelled" });
+});
 
 /** How a Check the window started ended: its result, a failure, or the question it asked. */
 type CheckEnd = CheckMindResult | { kind: "threw"; error: unknown };
@@ -371,20 +385,24 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
   // An earlier question about this Note, and the Note with it, gives way first.
   await freeAskedNote(mindId);
   const requestId = crypto.randomUUID();
+  claimCheckHold(requestId);
   let held = false;
   let keeps = false;
   let ranCheck = false;
   try {
     if (!(await core.holdMindCheck({ requestId, mindId, clientId }))) {
+      releaseCheckHold(requestId);
       setCheckProblem(mindId, { kind: "running" });
       showCheckCard(mindId);
       return { kind: "running" };
     }
     held = true;
+    if (!isCheckHoldOwned(requestId)) return { kind: "cancelled" };
     const first = await planned();
+    if (!isCheckHoldOwned(requestId)) return { kind: "cancelled" };
     const waits = stillReading(first.plan);
     const read = await afterReading(mindId, requestId, first, planned);
-    if (read === null) return { kind: "cancelled" };
+    if (read === null || !isCheckHoldOwned(requestId)) return { kind: "cancelled" };
     const { mode, allDocuments, plan, watch, figureIds, blockIds } = read;
     const outcome = await askOrCheck(
       mindId,
@@ -415,7 +433,8 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
     // The User's own AI says how its check goes once asked, and a run took the running state over.
     endReading(mindId, requestId);
     // A shown question keeps the Note for the run it asks for, and a run frees its own hold at its end.
-    if (held && !keeps && !ranCheck) await releaseHold(requestId);
+    if (!held) releaseCheckHold(requestId);
+    else if (!keeps && !ranCheck) await releaseHold(requestId);
   }
 }
 
@@ -443,9 +462,9 @@ async function afterReading(
     mindId,
     allDocuments: first.allDocuments,
   });
-  if (!read) return null;
+  if (!read || !isCheckHoldOwned(requestId)) return null;
   const again = await planned();
-  if (stoppedWaiting(mindId)) return null;
+  if (stoppedWaiting(mindId) || !isCheckHoldOwned(requestId)) return null;
   // A plan with nothing to run says why in the card, which shows no line while a check runs.
   if (again.plan.kind !== "ready") endReading(mindId, requestId);
   return again;
@@ -722,6 +741,10 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
   // Answered, the question goes whichever way the run goes.
   clearAsk(mindId);
   try {
+    if (!isCheckHoldOwned(requestId)) {
+      settle(requestId, { kind: "cancelled" });
+      return { kind: "cancelled" };
+    }
     if (otherCheckRuns(mindId, requestId)) {
       settle(requestId, { kind: "running" });
       return { kind: "running" };
@@ -733,8 +756,16 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
     setCheckRunning(mindId, { requestId, action: "whole-mind" });
     started = true;
     const full = run.watch !== null && (await fullWatchNeeded(mindId, run.watch));
+    if (!isCheckHoldOwned(requestId)) {
+      settle(requestId, { kind: "cancelled" });
+      return { kind: "cancelled" };
+    }
     // Read before the run: the marks it writes cover every sentence it checks.
     const toCheck = run.watch !== null && !full ? await readSentencesToCheck(mindId) : null;
+    if (!isCheckHoldOwned(requestId)) {
+      settle(requestId, { kind: "cancelled" });
+      return { kind: "cancelled" };
+    }
     const result = await checkMindNow(
       mindId,
       run.mode,
@@ -743,7 +774,7 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
       run.figureIds,
       run.blockIds,
     );
-    const stopped = endsCheck(result);
+    const stopped = endsCheck(result) || !isCheckHoldOwned(requestId);
     if (!stopped && run.watch !== null) {
       const watchRequest = crypto.randomUUID();
       setCheckRunning(mindId, { requestId: watchRequest, action: "contradiction-watch" });
@@ -778,6 +809,7 @@ async function askOrCheck(
   // A check of this Note that started while this one was held and planned has the Note's Check,
   // with Stop: this one changes nothing beside it (#2302).
   if (otherCheckRuns(mindId, requestId)) return { kind: "running" };
+  if (!isCheckHoldOwned(requestId)) return { kind: "cancelled" };
   if (plan.kind === "unchanged") {
     clearAsk(mindId);
     dismissCheckProblem(mindId);
@@ -816,9 +848,12 @@ async function askOrCheck(
   }
   clearAsk(mindId);
   dismissCheckProblem(mindId);
+  const items = await checkItems(mindId, run, plan);
+  if (otherCheckRuns(mindId, requestId)) return { kind: "running" };
+  if (stopped() || !isCheckHoldOwned(requestId)) return { kind: "cancelled" };
   const estimated = await core
     .estimateRun({
-      items: await checkItems(mindId, run, plan),
+      items,
       each: "check",
       ...(plan.model && { model: plan.model }),
     })
@@ -826,9 +861,9 @@ async function askOrCheck(
       console.warn(`Couldn't estimate checking Note ${mindId}; it asks without one.`, error);
       return null;
     });
-  // Nor one that started while the run was estimated.
+  // Nor one that started while the run was estimated, or a stop from another window.
   if (otherCheckRuns(mindId, requestId)) return { kind: "running" };
-  if (stopped()) return { kind: "cancelled" };
+  if (stopped() || !isCheckHoldOwned(requestId)) return { kind: "cancelled" };
   if (estimated !== null && estimateLine(estimated, translateNow, languageNow()) === null) {
     started();
     return runCheck(mindId, requestId, run);
