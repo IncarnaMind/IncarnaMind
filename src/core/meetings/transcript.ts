@@ -1354,6 +1354,15 @@ export function createTranscripts(options: TranscriptsOptions) {
     live.pendingFrom = live.doneMs;
     state.state = "behind";
     state.partials.clear();
+    // The figures that tell a slow engine from audio that waited too long for it to start (#1700).
+    log.info("transcript.fellBehind", {
+      meetingId: state.meetingId,
+      pushedMs: live.pushedMs,
+      heardMs: live.heardMs,
+      backlogEndMs: live.backlogEnd,
+      decodedMs: state.probe.audioMs,
+      decodeMs: state.probe.decodeMs,
+    });
     health.add(state.meetingId, { kind: "behind", atMs: live.doneMs });
     persist(state);
     options.changed();
