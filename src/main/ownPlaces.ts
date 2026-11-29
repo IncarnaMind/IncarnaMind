@@ -234,34 +234,184 @@ export interface SteeringNames {
   /** A command's words that name one of them. */
   named: RegExp;
   /**
-   * Where under its folders it only keeps a record of what it did, as a session's log or a result
-   * it saved to read back: in a path, its parts joined by "/", or in a command's words.
+   * Where it saves a Tool result to read back, which steers nothing (#3947): `below`, the path of
+   * one from `home`, its parts joined by "/".
    */
-  records?: RegExp;
+  readBack?: { home: string; below: RegExp };
 }
 
 // The AI's own home, which may not be the one IncarnaMind's process has.
 const FROM_HOME = /^~/;
 
-// A ".." in a path can climb from a record to a steering file beside it.
-const CLIMBS = /(?:^|[\\/\s"'=`(:;|&<>])\.\.(?:$|[\\/\s"'`;|&<>()])/;
+/** A word of a command: where it is in it, and what the shell makes of it. */
+interface Word {
+  at: number;
+  to: number;
+  value: string;
+  /** Whether it starts with a "~" the shell takes for the home folder. */
+  fromHome: boolean;
+}
+
+/**
+ * A command's simple commands, each its words, as a POSIX shell parses them; null for one with an
+ * expansion, a substitution, a brace, a group, a here-document or an unclosed quote, which can
+ * make words of a command other than they read.
+ */
+function simpleCommandsOf(command: string): Word[][] | null {
+  const commands: Word[][] = [[]];
+  let word: Word | null = null;
+  const end = (to: number) => {
+    if (word !== null) commands.at(-1)?.push({ ...word, to });
+    word = null;
+  };
+  for (let i = 0; i < command.length; i += 1) {
+    const c = command[i] ?? "";
+    const redirect = c === "&" && (/[<>]/.test(command[i - 1] ?? "") || command[i + 1] === ">");
+    if (c === " " || c === "\t") end(i);
+    else if (c === "\n" || c === ";" || c === "|" || (c === "&" && !redirect)) {
+      end(i);
+      commands.push([]);
+    } else if (c === "<" || c === ">" || c === "&") {
+      if (command.startsWith("<<", i)) return null;
+      end(i);
+    } else if ("$`(){}".includes(c)) return null;
+    else {
+      word ??= { at: i, to: i, value: "", fromHome: command.startsWith("~/", i) };
+      if (c === "\\") {
+        i += 1;
+        if (command[i] !== "\n") word.value += command[i] ?? "";
+      } else if (c === "'") {
+        const close = command.indexOf("'", i + 1);
+        if (close < 0) return null;
+        word.value += command.slice(i + 1, close);
+        i = close;
+      } else if (c === '"') {
+        for (i += 1; command[i] !== '"'; i += 1) {
+          const d = command[i];
+          if (d === undefined || d === "$" || d === "`") return null;
+          const next = command[i + 1] ?? "";
+          if (d === "\\" && '$`"\\\n'.includes(next)) {
+            i += 1;
+            if (next !== "\n") word.value += next;
+          } else word.value += d;
+        }
+      } else word.value += c;
+    }
+  }
+  end(command.length);
+  return commands.filter((each) => each.length > 0);
+}
+
+/**
+ * Programs that read the files they are given and run nothing else, by their names as a shell
+ * runs them: what they write, they write where the command names it.
+ */
+const READERS = new Set([
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "grep",
+  "egrep",
+  "fgrep",
+  "jq",
+  "nl",
+  "cut",
+  "od",
+  "xxd",
+  "hexdump",
+  "strings",
+  "tac",
+  "rev",
+  "uniq",
+  "cmp",
+  "diff",
+  "base64",
+  "ls",
+  "stat",
+  "file",
+  "md5",
+  "md5sum",
+  "shasum",
+  "sha1sum",
+  "sha256sum",
+  "cksum",
+  "echo",
+  "printf",
+]);
+
+/**
+ * Interpreters that run a script from a file, with the options that keep them to it. The script
+ * isn't read: it could write a steering file without the command naming one, as on main.
+ */
+const SCRIPTED: [RegExp, ReadonlySet<string>][] = [
+  [/^python3?(?:\.\d+)?$/, new Set(["-I", "-u", "-B", "-O", "-E", "-s", "-S"])],
+  [/^node$/, new Set()],
+];
+
+/**
+ * The words of a simple command that name files it only reads: every word after a reader's name,
+ * the files sed only prints lines of, and the arguments of an interpreter's script file; null for
+ * any other command.
+ */
+function readFilesOf([program, ...rest]: Word[]): Word[] | null {
+  const name = program?.value.toLowerCase() ?? "";
+  if (name === "sed") {
+    const [option, script, ...files] = rest;
+    const prints = option?.value === "-n" && /^\d+(?:,\d+)?p$/.test(script?.value ?? "");
+    return prints ? files : null;
+  }
+  if (READERS.has(name)) return rest;
+  const options = SCRIPTED.find(([named]) => named.test(name))?.[1];
+  const script = rest.findIndex((word) => !word.value.startsWith("-"));
+  const kept = rest.slice(0, script).every((word) => options?.has(word.value));
+  return options !== undefined && script >= 0 && kept ? rest.slice(script + 1) : null;
+}
 
 /**
  * Whether files and commands reach what an AI reads as its own, by its `names`: a file of them
  * written in the conversation's folder, or in its own home, steers every later request there.
  */
 export function steeringOf(names: SteeringNames) {
-  const recorded = (path: string) => {
-    const parts = path.split(/[\\/]/);
-    if (!names.records || parts.some((part) => /^[. ]+$/.test(part))) return false;
-    return names.records.test(parts.map(asFound).join("/"));
+  /**
+   * Whether a word of a command is a Tool result the AI saved, named whole from its home: there, a
+   * file with no other name, and no folder on the way from its own folder a link.
+   */
+  const savedResult = ({ value, fromHome }: Word): boolean => {
+    const back = names.readBack;
+    if (!back || /[$`{},*?[\]\\]/.test(value)) return false;
+    const below = fromHome
+      ? value.startsWith("~/") && value.slice(2)
+      : value.startsWith(`${back.home}/`) && value.slice(back.home.length + 1);
+    if (!below || !back.below.test(below)) return false;
+    const parts = below.split("/");
+    if (parts.some((part) => part === "" || part === "." || part === "..")) return false;
+    try {
+      const file = lstatSync(join(back.home, ...parts));
+      if (!file.isFile() || file.nlink !== 1) return false;
+      for (let at = parts.length - 1; at > 1; at -= 1) {
+        if (!lstatSync(join(back.home, ...parts.slice(0, at))).isDirectory()) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
   };
-  const unrecorded = (command: string) =>
-    names.records && !CLIMBS.test(command)
-      ? command.replace(new RegExp(names.records.source, `${names.records.flags}g`), " ")
-      : command;
+
+  /**
+   * A command with each word of it taken out that is a Tool result the AI saved, where every simple
+   * command of it only reads the files it names; any other command as it is (#3947).
+   */
+  const withoutReadBack = (command: string): string => {
+    const files = (names.readBack ? simpleCommandsOf(command) : null)?.map(readFilesOf);
+    if (!files || files.some((each) => each === null)) return command;
+    return files
+      .flatMap((each) => each ?? [])
+      .filter(savedResult)
+      .reduceRight((rest, word) => `${rest.slice(0, word.at)} ${rest.slice(word.to)}`, command);
+  };
+
   const asNamed = (path: string) => {
-    if (recorded(path)) return false;
     const parts = path.split(/[\\/]/).map(asFound);
     return names.files.has(parts.at(-1) ?? "") || parts.some((part) => names.folders.has(part));
   };
@@ -310,7 +460,6 @@ export function steeringOf(names: SteeringNames) {
     const compared = found.map(asCompared);
     const reached = readings.some((real) => {
       if (real === null || asNamed(real)) return true;
-      if (recorded(real)) return false;
       const at = asCompared(real);
       return compared.some((place) => at === place || at.startsWith(`${place}${sep}`));
     });
@@ -338,14 +487,12 @@ export function steeringOf(names: SteeringNames) {
      * A command that names one of those files or folders, in any case, its letters folded as a disk
      * does, with the quotes, backslashes and PowerShell's backticks a shell takes out of a name
      * taken out too: it may write one. A command that writes one without naming it, as a script, a
-     * pattern, a name it builds or an archive it unpacks, is not seen.
+     * pattern, a name it builds or an archive it unpacks, is not seen. A Tool result the AI saved,
+     * in a command that only reads, isn't one of them.
      */
     names(command: string): boolean {
-      const folded = command.normalize("NFKC").replace(UNSEEN_IN_NAMES, "");
-      return (
-        names.named.test(unrecorded(folded)) ||
-        names.named.test(unrecorded(folded.replace(/["'`\\]/g, "")))
-      );
+      const folded = withoutReadBack(command).normalize("NFKC").replace(UNSEEN_IN_NAMES, "");
+      return names.named.test(folded) || names.named.test(folded.replace(/["'`\\]/g, ""));
     },
   };
 }
@@ -399,7 +546,8 @@ const kept = new Map<string, ReturnType<typeof allSteering>>();
  * opencode.json, opencode.jsonc, .opencode/, its config folder (`OPENCODE_CONFIG_DIR` or
  * `${XDG_CONFIG_HOME:-~/.config}/opencode`) and its database (`opencode.db`). A command steers too
  * where it names any of them by path or variable, or runs a config-writing subcommand. `.claude`
- * may follow a short option's letter with nothing between, as in -C.claude.
+ * may follow a short option's letter with nothing between, as in -C.claude. A Tool result Claude
+ * Code saved to read back, ~/.claude/projects/<folder>/<session>/tool-results/<file>, steers nothing.
  */
 const steeringLists = (
   home: string,
@@ -424,10 +572,11 @@ const steeringLists = (
         ].join("|"),
         "i",
       ),
-      // A session's log, and what it keeps for one (results it saved, its helpers' logs), each in
-      // projects/<folder>/; that folder's memory steers.
-      records:
-        /\.claude[\\/]projects[\\/][^\s"'\x60;|&<>()\\/]+[\\/](?!memory[. ]*(?:[:\\/\s"'\x60;|&<>()]|$))[^\s"'\x60;|&<>()\\/*?[{]+/i,
+      readBack: {
+        home,
+        below:
+          /^\.claude\/projects\/[\w-]+\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/tool-results\/[\w-]+(?:\.\w+)?$/,
+      },
     },
   ],
   [

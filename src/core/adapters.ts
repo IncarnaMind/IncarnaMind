@@ -1852,6 +1852,8 @@ export type OwnAiEnd =
   | {
       kind: "finished";
       reply: string;
+      /** Where `reply` joins the words of several results (#3897), the last's (#3947). */
+      newest?: string;
       /**
        * It ended the request at a question the User denied, or IncarnaMind refused, as Codex's
        * request does: what it asked didn't run, and it did nothing after (#3653).

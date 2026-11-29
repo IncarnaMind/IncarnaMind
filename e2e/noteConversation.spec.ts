@@ -2540,6 +2540,9 @@ test("a request whose AI reads in the background keeps working, Stop shown, unti
     await ended(window, mindId, before);
     await expect(lines.first()).toHaveText("Ferry interviews");
     await expect(lines).toHaveCount(3);
+    await expect(group.getByTestId("note-ask-pill-open")).toHaveText(
+      "I wrote a summary of the ferry interviews in your note.",
+    );
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     await expect(panel.getByTestId("note-column-reply").last()).toContainText(
       "I wrote a summary of the ferry interviews in your note.",

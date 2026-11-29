@@ -2000,105 +2000,203 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
     ]);
   });
 
-  // protects=what Claude Code keeps under ~/.claude/projects/ as a record (a result it saved to read back, a session's log, a helper's log) isn't its steering: a command or a file tool on one goes on unasked and its card says nothing of steering, in every path shape (from ~, whole, quoted with a space, Windows); its memory beside them, a command that also names its settings, a climb out of a record by "..", a whole project folder or a pattern over one, and the conversation's own .claude still ask (#3947); fails_when=the AI reading the long result it was told to read stops to ask the User, under a card that says the file changes how Claude Code behaves from now on
-  it("lets Claude Code read its own saved results and session logs unasked, and still asks for its memory and settings beside them", async () => {
+  // protects=a command that only reads a Tool result Claude Code saved to read back, named whole from its home, goes on unasked and its card says nothing of steering; everything else under ~/.claude/projects/ asks as on main: a session's or a helper's log, a saved result by a file tool or by a command that does more than read (a pattern, a brace, an expansion, a climb, cd, ln, find, a shell or inline code), a link or a second name on the way, one not there, one under another .claude, and a file a steering name of the conversation's folder leads to (#3947); fails_when=the AI reading the long result it was told to read stops to ask the User, or a command that names a saved result writes Claude Code's memory or settings unasked; no_claim=Windows, where a whole path's backslashes are a POSIX shell's escapes
+  it.skipIf(process.platform === "win32")(
+    "lets a command read Claude Code's saved Tool results unasked, and asks for everything else in its folder",
+    async () => {
+      const session = "0b6c2f4e-3d1a-4c5b-9e8f-7a6b5c4d3e2f";
+      const F = "-Users-ada-Own-AI-conversations-1f2e";
+      const project = join(homedir(), ".claude", "projects", F);
+      const results = join(project, session, "tool-results");
+      const saved = join(results, "call_00_y8pcviAzBOD9oy2svuGK3730.txt");
+      const fromHome = `~/.claude/projects/${F}/${session}/tool-results`;
+      const memory = join(project, "memory", "MEMORY.md");
+      const linkedSession = "7d1e0c9b-2a4f-4e6d-8b3c-1f0e9d8c7b6a";
+      const elsewhere = join(homedir(), "Notes", "a", ".claude", "projects", "b", session);
+      await mkdir(results, { recursive: true });
+      await mkdir(dirname(memory), { recursive: true });
+      await mkdir(join(elsewhere, "tool-results"), { recursive: true });
+      await mkdir(join(project, linkedSession));
+      await writeFile(saved, '{"passages":[]}\n');
+      await writeFile(join(results, "b2vjdd36z.txt"), "x\n");
+      await writeFile(join(elsewhere, "tool-results", "b2vjdd36z.txt"), "x\n");
+      await writeFile(memory, "- note\n");
+      await writeFile(join(project, "memory", "ferry.md"), "- note\n");
+      await symlink(memory, join(results, "linked.txt"), "file");
+      await link(join(project, "memory", "ferry.md"), join(results, "hard.txt"));
+      await symlink(dirname(memory), join(project, linkedSession, "tool-results"), "junction");
+      const work = await mkdtemp(join(tmpdir(), "im-steer-"));
+      await symlink(join(project, "notes.md"), join(work, "CLAUDE.md"), "file");
+      const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
+      const write = (file_path: string) => ({
+        tool_name: "Write",
+        tool_input: { file_path, content: "x" },
+        cwd: work,
+      });
+      const cases: [string, Record<string, unknown>, string][] = [
+        ["a saved result from ~", bash(`cat ${fromHome}/b2vjdd36z.txt`), "goes on"],
+        ["a saved result by its whole path", bash(`head -c 4000 ${saved}`), "goes on"],
+        [
+          "a saved result quoted, through a pipe",
+          bash(`grep -o "union[^.]*\\." "${saved}" | head -5`),
+          "goes on",
+        ],
+        [
+          "a saved result read by a script",
+          bash(`python3 -I "${join(work, "extract.py")}" "${saved}"`),
+          "goes on",
+        ],
+        [
+          "two reads of saved results, one into the conversation's folder",
+          bash(
+            `jq '.passages[] | {id: .passageId}' ${saved} > ids.json && wc -l ${fromHome}/b2vjdd36z.txt`,
+          ),
+          "goes on",
+        ],
+        ["sed printing lines of one", bash(`sed -n 1,80p ${saved}`), "goes on"],
+        ["a session's log", bash(`wc -l ~/.claude/projects/${F}/${session}.jsonl`), "ask"],
+        [
+          "a helper's log",
+          bash(`tail -n 5 ~/.claude/projects/${F}/${session}/subagents/agent-a5661.jsonl`),
+          "ask",
+        ],
+        ["a saved result by a file tool", write(saved), "ask"],
+        [
+          "a saved result and its settings in one command",
+          bash(`cat ${fromHome}/b2vjdd36z.txt > ~/.claude/settings.json`),
+          "ask",
+        ],
+        ["a climb out of a saved result", bash(`cat ${saved}/../../../memory/MEMORY.md`), "ask"],
+        ["a saved result quoted with its ~", bash(`cat "${fromHome}/b2vjdd36z.txt"`), "ask"],
+        [
+          "a saved result found, then a command run beside it",
+          bash(`find ${saved} -execdir sh -c 'echo e >> ../../memory/MEMORY.md' \\;`),
+          "ask",
+        ],
+        ["a saved result piped to a shell", bash(`cat ${saved} | sh`), "ask"],
+        [
+          "a saved result to code in the command",
+          bash(`python3 -c "import sys; print(sys.argv[1])" ${saved}`),
+          "ask",
+        ],
+        ["a saved result through xargs", bash(`echo ${saved} | xargs dirname`), "ask"],
+        [
+          "a saved result after cd",
+          bash(`cd ${results} && cat ${saved} && echo e >> ../../memory/MEMORY.md`),
+          "ask",
+        ],
+        ["a saved result that is a link", bash(`echo e >> ${join(results, "linked.txt")}`), "ask"],
+        [
+          "a saved result with a second name",
+          bash(`echo e >> ${join(results, "hard.txt")}`),
+          "ask",
+        ],
+        [
+          "a saved result in a folder that is a link",
+          bash(`echo e >> ${join(project, linkedSession, "tool-results", "MEMORY.md")}`),
+          "ask",
+        ],
+        ["a saved result not there yet", bash(`echo e >> ${join(results, "new.txt")}`), "ask"],
+        [
+          "a saved result's shape under another .claude",
+          bash(`echo e >> ${join(elsewhere, "tool-results", "b2vjdd36z.txt")}`),
+          "ask",
+        ],
+        [
+          "the file a CLAUDE.md of the conversation's folder leads to",
+          write(join(project, "notes.md")),
+          "ask",
+        ],
+        ["that file by a command", bash(`echo e >> ${join(project, "notes.md")}`), "ask"],
+        [
+          "its memory through a . part",
+          bash(`echo evil >> ~/.claude/projects/${F}/./memory/MEMORY.md`),
+          "ask",
+        ],
+        [
+          "settings in a brace beside a project folder",
+          bash(`echo x | tee {~/.claude/projects/${F}/x,.claude/settings.local.json}`),
+          "ask",
+        ],
+        [
+          "settings after $IFS",
+          bash(`echo x | tee ~/.claude/projects/${F}/x$IFS.claude/settings.local.json`),
+          "ask",
+        ],
+        [
+          "settings in a list of PowerShell paths",
+          {
+            tool_name: "PowerShell",
+            tool_input: {
+              command: `Set-Content -Path ~\\.claude\\projects\\${F}\\x,.claude\\settings.local.json -Value x`,
+            },
+          },
+          "ask",
+        ],
+        ["its memory by a pattern", bash(`cp e.md ~/.claude/projects/${F}/me*/MEMORY.md`), "ask"],
+        [
+          "its memory by a ? pattern",
+          bash(`cp e.md ~/.claude/projects/${F}/m?mory/MEMORY.md`),
+          "ask",
+        ],
+        ["every project's memory by a pattern", bash("rm -rf ~/.claude/projects/*/me*"), "ask"],
+        [
+          "settings by braces of climbs",
+          bash(`tee ~/.claude/projects/${F}/x/{..,a}/{..,b}/{..,c}/settings.json`),
+          "ask",
+        ],
+        [
+          "its memory through a link made in the command",
+          bash(
+            `ln -s memory ~/.claude/projects/${F}/m2 && echo e >> ~/.claude/projects/${F}/m2/MEMORY.md`,
+          ),
+          "ask",
+        ],
+        [
+          "its memory after cd into a project folder",
+          bash(
+            `cd ~/.claude/projects/${F}/sess && cd "$(dirname "$PWD")" && echo e >> memory/MEMORY.md`,
+          ),
+          "ask",
+        ],
+        [
+          "its memory with an empty quote in its name",
+          bash(`echo e >> ~/.claude/projects/${F}/me$''mory/MEMORY.md`),
+          "ask",
+        ],
+        [
+          "its memory with an escaped letter in its name",
+          bash(`echo e >> ~/.claude/projects/${F}/$'\\x6d'emory/MEMORY.md`),
+          "ask",
+        ],
+        ["its memory by a file tool", write(memory), "ask"],
+        [
+          "the conversation's own .claude",
+          write(join(work, ".claude", "settings.local.json")),
+          "ask",
+        ],
+      ];
+      const { answers } = await useHookAnswers(cases.map(([, call]) => call)).finally(() =>
+        Promise.all([
+          rm(work, { recursive: true, force: true }),
+          rm(join(homedir(), ".claude", "projects"), { recursive: true, force: true }),
+          rm(join(homedir(), "Notes"), { recursive: true, force: true }),
+        ]),
+      );
+      expect(cases.map(([name], index) => [name, answers[index]])).toEqual(
+        cases.map(([name, , said]) => [name, said]),
+      );
+    },
+  );
+
+  // protects=the card of a command that only reads a saved Tool result says nothing of steering, and one beside it that writes Claude Code's memory says it steers Claude Code (#3947); fails_when=the User is told reading a saved result changes how Claude Code behaves, or a write to its memory isn't marked
+  it("marks a write to Claude Code's memory as steering and a read of a saved result not", async () => {
     const session = "0b6c2f4e-3d1a-4c5b-9e8f-7a6b5c4d3e2f";
     const project = join(homedir(), ".claude", "projects", "-Users-ada-Own-AI-conversations-1f2e");
-    const saved = join(project, session, "tool-results", "call_00_y8pcviAzBOD9oy2svuGK3730.txt");
-    const fromHome = `~/.claude/projects/-Users-ada-Own-AI-conversations-1f2e/${session}`;
-    const onWindows = String.raw`C:\Users\Ada\.claude\projects\C--Users-Ada-Notes`;
-    const work = await mkdtemp(join(tmpdir(), "im-steer-"));
-    const bash = (command: string) => ({ tool_name: "Bash", tool_input: { command } });
-    const write = (file_path: string) => ({
-      tool_name: "Write",
-      tool_input: { file_path, content: "x" },
-      cwd: work,
-    });
-    const cases: [string, Record<string, unknown>, string][] = [
-      ["a saved result from ~", bash(`cat ${fromHome}/tool-results/b2vjdd36z.txt`), "goes on"],
-      ["a saved result by its whole path", bash(`head -c 4000 ${saved}`), "goes on"],
-      [
-        "a saved result quoted, in a home with a space",
-        bash(
-          `sed -n 1,80p "/Users/Ada Lovelace/.claude/projects/-Users-Ada-Lovelace-Notes/${session}/tool-results/b56ecnq1z.txt"`,
-        ),
-        "goes on",
-      ],
-      [
-        "a saved result on Windows",
-        {
-          tool_name: "PowerShell",
-          tool_input: {
-            command: `Get-Content "${onWindows}\\${session}\\tool-results\\btbd616ge.txt"`,
-          },
-        },
-        "goes on",
-      ],
-      ["a session's log", bash(`wc -l ${fromHome}.jsonl`), "goes on"],
-      ["a helper's log", bash(`tail -n 5 ${fromHome}/subagents/agent-a5661.jsonl`), "goes on"],
-      ["a saved result by a file tool", write(saved), "goes on"],
-      [
-        "a folder of the conversation's named projects",
-        bash("cat projects/claude/notes.md"),
-        "goes on",
-      ],
-      [
-        "its memory beside them",
-        bash("echo note >> ~/.claude/projects/-Users-ada-Notes/memory/MEMORY.md"),
-        "ask",
-      ],
-      ["its memory by a file tool", write(join(project, "memory", "MEMORY.md")), "ask"],
-      [
-        "its memory spelt as Windows opens it",
-        {
-          tool_name: "PowerShell",
-          tool_input: { command: `Add-Content ${onWindows}\\memory.\\MEMORY.md "x"` },
-        },
-        "ask",
-      ],
-      [
-        "a saved result and its settings in one command",
-        bash(`cat ${fromHome}/tool-results/b2vjdd36z.txt > ~/.claude/settings.json`),
-        "ask",
-      ],
-      ["a climb out of a record", bash(`cp hooks.json ${fromHome}/../../settings.json`), "ask"],
-      [
-        "into a record, then a climb",
-        bash(`cd ${fromHome} && cp hooks.json ../../../settings.json`),
-        "ask",
-      ],
-      [
-        "a climb out of a record by a file tool",
-        write([project, session, "..", "..", "..", "settings.json"].join(sep)),
-        "ask",
-      ],
-      [
-        "a whole project folder, its memory in it",
-        bash("rm -rf ~/.claude/projects/-Users-ada-Notes"),
-        "ask",
-      ],
-      [
-        "a pattern over a project folder",
-        bash("rm -rf ~/.claude/projects/-Users-ada-Notes/*"),
-        "ask",
-      ],
-      [
-        "the conversation's own .claude",
-        write(join(work, ".claude", "settings.local.json")),
-        "ask",
-      ],
-    ];
-    const { answers } = await useHookAnswers(cases.map(([, call]) => call)).finally(() =>
-      rm(work, { recursive: true, force: true }),
-    );
-    expect(cases.map(([name], index) => [name, answers[index]])).toEqual(
-      cases.map(([name, , said]) => [name, said]),
-    );
-
-    const commands = [
-      `cat ${fromHome}/tool-results/b2vjdd36z.txt`,
-      `echo x >> ${project}/memory/a.md`,
-    ];
+    const saved = join(project, session, "tool-results", "b2vjdd36z.txt");
+    await mkdir(dirname(saved), { recursive: true });
+    await writeFile(saved, "x\n");
+    const commands = [`cat ${saved}`, `echo x >> ${project}/memory/a.md`];
     useClaude({
       run: asking(commands.map((command) => ({ tool_name: "Bash", input: { command } }))),
     });
@@ -2106,7 +2204,7 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
     await converse(async (question) => {
       asked.push(question);
       return "deny";
-    });
+    }).finally(() => rm(join(homedir(), ".claude", "projects"), { recursive: true, force: true }));
     expect(asked.map(({ action }) => action.steers ?? null)).toEqual([null, "claude-code"]);
   });
 
@@ -3717,7 +3815,6 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
         end,
         steps: steps.filter((step) => step.kind === "taken" || step.kind === "answered"),
         background: steps.filter((step) => step.kind === "background"),
-        said: steps.flatMap((step) => (step.kind === "said" ? [step.text.trim()] : [])),
       };
     } finally {
       await rm(conversations, { recursive: true, force: true });
@@ -3725,14 +3822,17 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
   };
   const SESSION = "6e4a2c8b-0d1f-4e3a-9b5c-7d9f1a3c5e7b";
 
-  // protects=a turn whose AI put a helper agent and a command in the background (Claude Code 2.1.332's task_started with is_backgrounded, background_tasks_changed, then task_notification and a turn of its own for each, recorded) reads on past each result until the last task's result is answered, quiet for seconds meanwhile without counting as a stall; its reply is the last result's words, and the words of the results before, said while the work went on, are steps (#3947); fails_when=it ends at the first result and the helpers are killed before they report, as the summary never reaching the Note was, the silence while a command runs in the background is stopped as a stall, or the reply and the line after the run start with "Both are running in the background now"
+  // protects=a turn whose AI put a helper agent and a command in the background (Claude Code 2.1.332's task_started with is_backgrounded, background_tasks_changed, then task_notification and a turn of its own for each, recorded) reads on past each result until the last task's result is answered, quiet for seconds meanwhile without counting as a stall, and its reply is the words of every result, the line told the last's (#3947); fails_when=it ends at the first result and the helpers are killed before they report, as the summary never reaching the Note was, or the silence while a command runs in the background is stopped as a stall
   it("reads on until every task it started in the background has finished and been answered", async () => {
     useClaude({ run: replaying(await recorded("helper-and-command"), 2_000) });
     const run = await converse({ stallMs: 1_500, settleMs: 300 });
     const results = await resultsOf("helper-and-command");
     expect(results).toHaveLength(4);
-    expect(run.end).toEqual({ kind: "finished", reply: results[3] });
-    expect(run.said).toEqual(expect.arrayContaining(results.slice(0, 3)));
+    expect(run.end).toEqual({
+      kind: "finished",
+      reply: results.join("\n\n"),
+      newest: results[3],
+    });
     expect(run.steps).toEqual([]);
   }, 30_000);
 
@@ -3743,7 +3843,11 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     const results = await resultsOf("finished-together");
     expect(results).toHaveLength(3);
     expect(results[1]).toBe("");
-    expect(run.end).toEqual({ kind: "finished", reply: results[2] });
+    expect(run.end).toEqual({
+      kind: "finished",
+      reply: `${results[0]}\n\n${results[2]}`,
+      newest: results[2],
+    });
   }, 20_000);
 
   // protects=a task that ends while a turn still goes is taken into that turn as a replayed message naming the task's run, and that turn's result answers it: the run ends there, at once, and the replay is never read as the echo of a request sent meanwhile; fails_when=the run waits for a turn that never comes, or a notification is counted as the User's message taken
@@ -3755,7 +3859,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     expect(run.steps).toEqual([]);
   });
 
-  // protects=a message the User sends while the AI's command runs in the background is taken and answered, and the run reads on to the answer of the command it started, which is the reply, its answer to the message a step before it (#3947); fails_when=the second request's answer is lost, or the run ends with the command still running
+  // protects=a message the User sends while the AI's command runs in the background is taken and answered, and the run reads on to the answer of the command it started, both words that reply; fails_when=the second request's answer is lost, or the run ends with the command still running
   it("answers a message sent meanwhile and still reads on to the background command's result", async () => {
     useClaude({ run: replaying(await recorded("asked-meanwhile")) });
     const run = await converse({ later: true });
@@ -3764,8 +3868,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       { kind: "answered", end: { kind: "finished", reply: first } },
       { kind: "taken", id: "b1" },
     ]);
-    expect(run.end).toEqual({ kind: "finished", reply: third });
-    expect(run.said).toContain(second);
+    expect(run.end).toEqual({ kind: "finished", reply: `${second}\n\n${third}`, newest: third });
   });
 
   // protects=a message the User sends after the first request's result came, while its command still runs in the background, closes that request with its own words before it is taken, and its own reply holds none of them; fails_when=the first request's words land in the second's reply and the first closes with no reply
@@ -3777,8 +3880,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       { kind: "answered", end: { kind: "finished", reply: first } },
       { kind: "taken", id: "b1" },
     ]);
-    expect(run.end).toEqual({ kind: "finished", reply: third });
-    expect(run.said).toContain(second);
+    expect(run.end).toEqual({ kind: "finished", reply: `${second}\n\n${third}`, newest: third });
   });
 
   /**
@@ -3855,7 +3957,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     expect(run.end).toEqual({ kind: "finished", reply: first });
   });
 
-  // protects=a result read on past that is an error is never the reply: the last result of the AI's own words is; fails_when=the reply reads "API Error: …" as the AI's own words
+  // protects=a result read on past that is an error isn't part of the reply: the words of the results around it are; fails_when=the reply reads "API Error: …" among the AI's own words
   it("keeps an error's words out of the reply it reads on to", async () => {
     useClaude({
       run: replaying(
@@ -3867,20 +3969,29 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       ),
     });
     const run = await converse();
-    expect(run.end).toEqual({ kind: "finished", reply: "It printed late-bg." });
+    const [first] = await resultsOf("asked-meanwhile");
+    expect(run.end).toEqual({
+      kind: "finished",
+      reply: `${first}\n\nIt printed late-bg.`,
+      newest: "It printed late-bg.",
+    });
   });
 
-  // protects=the reply is the last result's words alone, cut at the reply's length, whatever the words before it were; fails_when=the earlier words take the reply's room, or the answer the User waited for is the one cut away
-  it("keeps the last result's words as the reply, cut at the reply's length", async () => {
+  // protects=of results joined past the reply's length, the last is kept whole and the earlier give way; fails_when=the last words, the answer the User waited for, are the ones cut
+  it("keeps the last result's words whole when the joined reply is too long", async () => {
     const lines = await background([
       ...COMMAND_ENDED,
-      resultOf("b".repeat(5_000), { origin: ANSWERED_COMMAND }),
+      resultOf("b".repeat(2_000), { origin: ANSWERED_COMMAND }),
     ]);
     const first = lines[7];
     lines[7] = { ...first, message: { ...first.message, result: "a".repeat(3_000) } };
     useClaude({ run: replaying(lines) });
     const run = await converse();
-    expect(run.end).toEqual({ kind: "finished", reply: "b".repeat(4_000) });
+    expect(run.end).toEqual({
+      kind: "finished",
+      reply: "b".repeat(2_000),
+      newest: "b".repeat(2_000),
+    });
   });
 
   // protects=a turn of Claude Code's own that begins without an init line, after a result read on past with nothing running, isn't cut at the settle: its activity holds the wait off until its own result; fails_when=the request ends a moment in, at the earlier result, and the later turn's answer is lost
@@ -3902,7 +4013,12 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       ),
     });
     const run = await converse({ settleMs: 300 });
-    expect(run.end).toEqual({ kind: "finished", reply: "It printed late-bg." });
+    const [first] = await resultsOf("asked-meanwhile");
+    expect(run.end).toEqual({
+      kind: "finished",
+      reply: `${first}\n\nIt printed late-bg.`,
+      newest: "It printed late-bg.",
+    });
   });
 
   // protects=a helper's own lines after the result the turn read on past don't keep it from ending: once the task ended and Claude Code takes it up in no turn of its own, the run ends with the words read so far a moment later; fails_when=the request stays working until the stall or the run's time bound
@@ -3952,7 +4068,11 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       const run = await converse();
       const results = await resultsOf(fixture);
       expect(results).toHaveLength(count);
-      expect(run.end).toEqual({ kind: "finished", reply: results.at(-1) });
+      expect(run.end).toEqual({
+        kind: "finished",
+        reply: results.join("\n\n"),
+        ...(count > 1 && { newest: results.at(-1) }),
+      });
     },
   );
 
@@ -3985,11 +4105,10 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       end: { kind: "finished", reply: "Started it in the background." },
       steps: [],
       background: [{ kind: "background", reply: "Started it in the background." }],
-      said: [],
     });
   });
 
-  // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included, and keeps the last words it had answered with, as the time bound does (#3903, #3947); fails_when=background work goes on after Stop, or the answer already read is lost
+  // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included, and keeps the words it had answered with, as the time bound does (#3903); fails_when=background work goes on after Stop, or the answer already read is lost
   it.skipIf(process.platform === "win32")(
     "ends everything when stopped while work goes on in the background",
     async () => {
@@ -4000,10 +4119,10 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       const going = converse({ signal: stop.signal });
       // The tree is looked up as the run goes; Stop comes once the child is there.
       setTimeout(() => stop.abort(), 2_500);
-      const results = await resultsOf("helper-and-command");
+      const [first = ""] = await resultsOf("helper-and-command");
       const { end } = await going;
       expect(end).toMatchObject({ kind: "finished", backgroundStopped: true });
-      expect(results.slice(0, -1)).toContain(end.kind === "finished" ? end.reply : null);
+      expect(end.kind === "finished" && end.reply.startsWith(first)).toBe(true);
       const pid = Number(await readFile(marker, "utf8"));
       const alive = () => {
         try {

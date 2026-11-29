@@ -105,6 +105,8 @@ export interface NoteAsk {
   problem: NoteTurnProblem | null;
   versions: { found: string; lowest: string } | null;
   reply: string;
+  /** Of a reply that joins the words of several results, the last's, which the line shows (#3947). */
+  newest?: string;
   /** The Citations verified on this reply (#3889). */
   citations: NoteCitation[];
   /** The reply's Yjs check document once checked, or null (#3889). */
@@ -479,6 +481,7 @@ function heard(event: NoteTurnEvent): void {
     problem: event.problem,
     versions: null,
     reply: event.state === "stopped" ? "" : event.reply,
+    ...(event.state !== "stopped" && event.newest !== undefined && { newest: event.newest }),
     citations: event.state === "stopped" ? [] : event.citations,
     checkDoc: event.state === "stopped" ? null : event.checkDoc,
     changed: changedHere,

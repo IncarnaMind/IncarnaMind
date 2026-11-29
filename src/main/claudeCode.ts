@@ -382,9 +382,8 @@ function backgroundWork() {
  * tool's gets an error, so it never waits on a host that can't answer it. A request sent meanwhile
  * goes in after the prompt, and a result while one is still to be taken doesn't end the turn:
  * Claude Code runs it next in the same process (#3765). Nor does a result while work it put in the
- * background is still to be answered: the turn ends at the result after the last of it (#3897), its
- * reply that result's words, or the last words before it where it has none; the words before are
- * steps (#3947). It ends with everything it started.
+ * background is still to be answered: the turn ends at the result after the last of it, its reply
+ * the words of each result since (#3897). It ends with everything it started.
  */
 function readOwnTurn(
   child: ChildProcess,
@@ -415,9 +414,9 @@ function readOwnTurn(
   const modesAsked = new Map<string, string>();
   let stopHearing = () => {};
   const background = backgroundWork();
-  // The last words of a result the turn read on past, and the last such result, which the turn
+  // The words of each result the turn read on past, and the last such result, which the turn
   // ends with if Claude Code never takes up an ended task's result.
-  let lastWords = "";
+  let replied: string[] = [];
   let last: Record<string, unknown> | null = null;
   // That last result kept through a turn of Claude Code's own, until a request is answered with it.
   let kept: Record<string, unknown> | null = null;
@@ -543,7 +542,7 @@ function readOwnTurn(
           if (kept !== null) {
             own.answered?.(kept, id);
             kept = null;
-            lastWords = "";
+            replied = [];
             last = null;
             clearTimeout(settling);
             settling = undefined;
@@ -612,7 +611,9 @@ function readOwnTurn(
         // with the words read so far.
         const failed = msg.subtype !== "success" || msg.is_error === true;
         const words = !failed && typeof msg.result === "string" ? msg.result.trim() : "";
-        const whole = failed && kept !== null ? kept : { ...msg, result: words || lastWords };
+        const replies = [...replied, words].filter(Boolean);
+        const whole =
+          failed && kept !== null ? kept : { ...msg, result: replies.join("\n\n"), replies };
         // With a request still to be taken, a non-notification result ends the one before once so
         // Claude Code runs it next; a task-notification result or a later result after a missed echo
         // never re-answers or resets limits (#3815).
@@ -621,7 +622,7 @@ function readOwnTurn(
           if (origin.kind !== "task-notification") {
             if (nextId !== undefined && !answeredAhead.has(nextId)) {
               answeredAhead.add(nextId);
-              lastWords = "";
+              replied = [];
               kept = null;
               own.answered?.(whole, nextId);
               if (claimBytesReset(nextId)) resetBytes();
@@ -629,14 +630,14 @@ function readOwnTurn(
             return undefined;
           }
           if (kept !== null) {
-            if (words !== "") lastWords = words;
+            if (words !== "") replied.push(words);
             last = whole;
             kept = whole;
           }
           return undefined;
         }
         if (!background.goesOn()) return whole;
-        if (words !== "") lastWords = words;
+        if (words !== "") replied.push(words);
         last = whole;
         kept = whole;
         clearTimeout(settling);

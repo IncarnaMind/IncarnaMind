@@ -23,7 +23,8 @@ import {
 /*
  * A change the User's own AI makes in a Note waits for the User "because the window closed or
  * reloaded" only when the window that asked really did (#3947): a link the window doesn't follow
- * leaves it as it was, and a reload of another window holds nothing of this one's.
+ * leaves it as it was, a reload that ends on an error page holds as a reload does, and a reload of
+ * another window holds nothing of this one's.
  */
 
 let dataDir: string;
@@ -197,6 +198,43 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(noteAskBox(window).getByTestId("note-ask-accept-all")).toBeVisible({
         timeout: 30_000,
       });
+    } finally {
+      await app.close();
+    }
+  });
+
+  // protects=a reload of the window that asked that ends on an error page (its page can't load) holds the rest of the request as a reload does, the AI told why, and once the page loads again the change waits in the Note under Accept all (#3947); fails_when=a reload that fails is never seen, so a change applies while the window shows only an error
+  test(`a reload that ends on an error page holds the rest of the request (${language})`, async () => {
+    test.setTimeout(150_000);
+    const { app, window, copy, mindId } = await opened(language);
+    try {
+      const run = await twoChanges(window, copy.ask);
+      await expect(frontMind(window)).toContainText(copy.first, { timeout: 30_000 });
+      const reloaded = (fail: boolean) =>
+        app.evaluate(({ BrowserWindow, protocol }, fail) => {
+          if (fail) protocol.handle("file", () => Response.error());
+          else protocol.unhandle("file");
+          const contents = BrowserWindow.getAllWindows()
+            .map((each) => each.webContents)
+            .find((each) => each.getURL().includes("window=main"));
+          return new Promise<number | null>((resolve) => {
+            contents?.once("did-finish-load", () => resolve(null));
+            contents?.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
+              if (mainFrame) resolve(code);
+            });
+            contents?.reload();
+          });
+        }, fail);
+      const code = await reloaded(true);
+      expect(code).not.toBeNull();
+      expect(code).not.toBe(-3);
+      await run.letSecondGo();
+      const [, held] = await run.told();
+      expect(held).toMatchObject({ status: "waiting" });
+      expect(HELD_WHY).toContain(held?.why);
+      expect(await reloaded(false)).toBeNull();
+      await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId, { timeout: 30_000 });
+      await expect(window.getByTestId("proposals-bar")).toBeVisible({ timeout: 30_000 });
     } finally {
       await app.close();
     }
