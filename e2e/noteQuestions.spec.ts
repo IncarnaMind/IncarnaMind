@@ -1201,7 +1201,7 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
       .toBe(true);
     expect(await answersOf(huge)).toEqual([
       "Allow once",
-      "Don’t ask again for wc -l commands in this conversation",
+      "Don’t ask again in this conversation",
       "Deny",
     ]);
     for (const answer of ["own-ask-once", "own-ask-suggested", "own-ask-deny"]) {
