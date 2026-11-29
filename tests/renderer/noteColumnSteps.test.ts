@@ -1,0 +1,896 @@
+/**
+ * Note conversation working line and grouped steps (#3940): while working, one non-wrapping line
+ * that opens and closes grouped steps on press, closed at the start of every request; after the
+ * reply, "Worked for Ns" opening to the same grouped steps; failed steps and unreadable Documents
+ * visible without opening anything; and question cards kept standalone with the waiting line.
+ */
+import { Editor } from "@tiptap/core";
+import { DOMParser } from "linkedom";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { NoteQuestion, NoteStep, NoteTurn } from "../../src/core/api";
+
+const page = new DOMParser().parseFromString(
+  "<!doctype html><html><head></head><body></body></html>",
+  "text/html",
+);
+Object.defineProperty(page, "styleSheets", { value: [] });
+Object.defineProperty(page, "implementation", { value: { createHTMLDocument: () => page } });
+const view = page.defaultView;
+const emptySelection = () => ({
+  rangeCount: 0,
+  anchorNode: null,
+  anchorOffset: 0,
+  focusNode: null,
+  focusOffset: 0,
+  isCollapsed: true,
+  removeAllRanges() {},
+  addRange() {},
+  collapse() {},
+  setBaseAndExtent() {},
+});
+Object.assign(view, { getSelection: emptySelection });
+Object.defineProperty(page, "getSelection", { value: emptySelection, configurable: true });
+Object.defineProperty(page, "defaultView", { value: view, configurable: true });
+
+const methods = new Proxy(
+  {
+    on: () => () => undefined,
+    wallOfTurn: async () => null,
+  },
+  {
+    get: (each, name) =>
+      name in each
+        ? each[name as keyof typeof each]
+        : String(name).startsWith("list")
+          ? () => Promise.resolve([])
+          : () => Promise.resolve(undefined),
+  },
+);
+Object.assign(view, { incarnamind: methods, incarnamindFiles: methods });
+
+const globals: Record<string, unknown> = {
+  document: page,
+  window: view,
+  HTMLElement: view.HTMLElement,
+  Element: view.Element,
+  Event: view.Event,
+  CustomEvent: view.CustomEvent,
+  Node: view.Node,
+  MutationObserver: view.MutationObserver,
+  getComputedStyle: () => ({
+    paddingTop: "0",
+    paddingBottom: "0",
+    maxHeight: "none",
+    fontStyle: "",
+    fontWeight: "",
+  }),
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: () => undefined,
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+  CSS: { escape: (value: string) => value },
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
+vi.stubGlobal("navigator", {
+  userAgent: "node",
+  platform: "MacIntel",
+  clipboard: { writeText: async () => undefined },
+});
+
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
+const { useNoteAsks, useNoteColumns, useNoteTrails } = await import(
+  "../../src/renderer/src/ownAiInNote"
+);
+const { useAppStore } = await import("../../src/renderer/src/store");
+// Loaded by path so the node typecheck reads no JSX.
+const noteColumnPath = "../../src/renderer/src/components/noteAsk/NoteColumn.tsx";
+const {
+  NoteConversationBody,
+}: {
+  NoteConversationBody: (props: {
+    mindId: string;
+    pairingId: string;
+    conversationId: string | null;
+    editor: Editor;
+    agent: string;
+    turns: readonly NoteTurn[] | null;
+    className: string;
+  }) => unknown;
+} = await import(noteColumnPath);
+
+const MIND_ID = "mind-harbour";
+const PAIRING_ID = "pairing-claude";
+const CONV_ID = "conv-harbour";
+
+const readStep = (documentId: string, summary: string, part?: number): NoteStep => ({
+  kind: "call",
+  tool: "read_passages",
+  summary,
+  documentId,
+  ...(part !== undefined && { part }),
+});
+
+const makeTurn = (id: string, overrides: Partial<NoteTurn> = {}): NoteTurn => ({
+  id,
+  mindId: MIND_ID,
+  mindTitle: "Harbour notes",
+  mindDeleted: false,
+  request: "Compare the ten harbour reports",
+  quote: "",
+  reply: "",
+  citations: [],
+  checkDoc: null,
+  outcome: "working",
+  problem: null,
+  mode: null,
+  changedCount: 0,
+  questions: [],
+  closed: [],
+  at: "2026-11-29T10:00:00.000Z",
+  ...overrides,
+});
+
+const tenReadSteps = (): NoteStep[] => [
+  readStep("doc-1", "Long harbour report", 33),
+  readStep("doc-1", "Long harbour report", 66),
+  readStep("doc-1", "Long harbour report"),
+  ...Array.from({ length: 9 }, (_, index) =>
+    readStep(`doc-${index + 2}`, `Interview ${index + 2}`),
+  ),
+];
+
+describe("NoteConversationBody working line and grouped steps (#3940)", () => {
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  let editor: Editor;
+
+  const setLanguage = (language: "en" | "zh-CN") => {
+    useAppStore.setState({
+      minds: [{ id: MIND_ID, title: "Harbour notes", autoTitle: "", folderId: "folder-1" }],
+      settings: { language, user: {}, device: { gettingStarted: {} }, meetingAudio: "mic" },
+    } as never);
+  };
+
+  beforeEach(() => {
+    container = page.createElement("div", undefined);
+    page.body.appendChild(container);
+    root = createRoot(container);
+    editor = new Editor({
+      extensions: noteExtensions(),
+      content: "<p>Notes</p>",
+    });
+    setLanguage("en");
+    useNoteAsks.setState({
+      byConversation: {},
+      pendingByPairing: {},
+      lastByMind: {},
+      endedByTurn: {},
+    });
+    useNoteTrails.setState({ byTurn: {} });
+    useNoteColumns.setState({ at: null });
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    editor.destroy();
+    container.remove();
+  });
+
+  const renderTurns = async (turns: readonly NoteTurn[]) => {
+    await act(async () => {
+      root.render(
+        createElement(NoteConversationBody as never, {
+          mindId: MIND_ID,
+          pairingId: PAIRING_ID,
+          conversationId: CONV_ID,
+          editor,
+          agent: "Claude Code",
+          turns,
+          className: "note-ask-panel-body",
+        }),
+      );
+    });
+  };
+
+  // protects=while working, ten Documents including a multi-part long Document show as one line ("Reading 10 Documents"), closed by default, opening on press to one grouped "Read 10 Documents" row that expands to ten distinct names with no percentages, and closing on second press; fails_when=steps render open while working, duplicate a long Document, or show percentages
+  test("shows one working line that opens and closes grouped steps in EN and zh-CN", async () => {
+    const turn = makeTurn("turn-1");
+    const steps = tenReadSteps();
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-1": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "working",
+          doing: { kind: "call", tool: "read_passages", summary: "Interview 10", count: 10 },
+          steps,
+          model: null,
+          startedAt: new Date(Date.now() - 12_000).toISOString(),
+          endedAt: null,
+          fresh: false,
+          renewed: false,
+          documentsFound: 10,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+
+    const toggle = container.querySelector('[data-testid="note-column-live-toggle"]');
+    expect(toggle?.textContent).toContain("Reading 10 Documents");
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[data-testid="note-column-steps-list"]')).toBeNull();
+    expect(container.textContent).not.toContain("%");
+    expect(container.textContent).not.toContain("it is long");
+
+    // Press opens the steps so far: one "Read 10 Documents" row.
+    await act(async () => {
+      (toggle as HTMLButtonElement | null)?.click();
+    });
+    expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+    const readsToggle = container.querySelector('[data-testid="note-column-reads-toggle"]');
+    expect(readsToggle?.textContent).toContain("Read 10 Documents");
+    expect(container.querySelectorAll('[data-testid="note-column-read-doc"]')).toHaveLength(0);
+
+    // Pressing "Read 10 Documents" opens the ten distinct names, one row per Document.
+    await act(async () => {
+      (readsToggle as HTMLButtonElement | null)?.click();
+    });
+    const docs = [...container.querySelectorAll('[data-testid="note-column-read-doc"]')].map(
+      (node) => node.textContent,
+    );
+    expect(docs).toHaveLength(10);
+    expect(docs[0]).toBe("Long harbour report");
+    expect(docs.filter((name) => name === "Long harbour report")).toHaveLength(1);
+    expect(container.textContent).not.toContain("%");
+
+    // Second press on the live line closes the steps.
+    await act(async () => {
+      (toggle as HTMLButtonElement | null)?.click();
+    });
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector('[data-testid="note-column-steps-list"]')).toBeNull();
+
+    // Chinese wording uses counter 个 and spacing.
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(
+      container.querySelector('[data-testid="note-column-live-toggle"]')?.textContent,
+    ).toContain("正在读 10 个文档");
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-live-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    expect(
+      container.querySelector('[data-testid="note-column-reads-toggle"]')?.textContent,
+    ).toContain("读了 10 个文档");
+  });
+
+  // protects=every new request starts with its steps closed even when the previous turn was opened, and after a reply lands it shows "Worked for Ns" opening to the same grouped steps; fails_when=a new turn inherits open state or a landed turn shows "only in part"
+  test("starts every new request closed and collapses landed turns to Worked for Ns", async () => {
+    const startedAt = "2026-11-29T10:00:00.000Z";
+    const endedAt = "2026-11-29T10:00:45.000Z";
+    const turn1 = makeTurn("turn-1", { outcome: "landed", reply: "Here is the comparison." });
+    const turn2 = makeTurn("turn-2", { outcome: "working", request: "Follow-up question" });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-1": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: tenReadSteps(),
+          model: "claude-sonnet-5-5",
+          startedAt,
+          endedAt,
+          fresh: false,
+          renewed: false,
+          documentsFound: 10,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+        "turn-2": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "working",
+          doing: { kind: "call", tool: "read_passages", summary: "New file", count: 1 },
+          steps: [readStep("doc-new", "New file")],
+          model: null,
+          startedAt: new Date(Date.now() - 5_000).toISOString(),
+          endedAt: null,
+          fresh: false,
+          renewed: false,
+          documentsFound: 1,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn1, turn2]);
+
+    const landedToggle = container.querySelector('[data-testid="note-column-steps-toggle"]');
+    expect(landedToggle?.textContent).toBe("Worked for 45s");
+    expect(landedToggle?.textContent).not.toContain("only in part");
+
+    // Open turn 1's landed steps; turn 2 stays closed.
+    await act(async () => {
+      (landedToggle as HTMLButtonElement | null)?.click();
+    });
+    expect(
+      container.querySelector('[data-testid="note-column-reads-toggle"]')?.textContent,
+    ).toContain("Read 10 Documents");
+    const liveToggle = container.querySelector('[data-testid="note-column-live-toggle"]');
+    expect(liveToggle?.getAttribute("aria-expanded")).toBe("false");
+    expect(liveToggle?.textContent).toContain("Reading “New file”");
+  });
+
+  // protects=a failed step or unreadable Document stays visible without opening anything when the request ends, in EN and zh-CN; fails_when=the failure is hidden inside collapsed steps
+  test("keeps failed steps and unreadable Documents visible at the end without opening steps", async () => {
+    const turn = makeTurn("turn-failed-step", {
+      outcome: "landed",
+      reply: "I summarized the nine readable reports.",
+    });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-failed-step": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            readStep("doc-1", "Report 1"),
+            { kind: "call", tool: "read_passages", summary: "Corrupt scan.pdf", done: false },
+            readStep("doc-2", "Report 2"),
+            {
+              kind: "own",
+              action: { kind: "command", value: "python3 totals.py" },
+              failed: true,
+            },
+          ],
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:12.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 3,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+
+    const toggle = container.querySelector('[data-testid="note-column-steps-toggle"]');
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+    const visibleFailures = container.querySelector('[data-testid="note-column-failed-steps"]');
+    expect(visibleFailures?.textContent).toContain("Couldn’t read “Corrupt scan.pdf”");
+    expect(visibleFailures?.textContent).toContain("Couldn’t finish a command");
+    expect(visibleFailures?.textContent).not.toContain("python3 totals.py");
+    expect(
+      visibleFailures?.querySelectorAll('[data-step-icon="failed"]').length,
+    ).toBeGreaterThanOrEqual(2);
+
+    // Pressing the failed command row reveals the raw command verbatim, and pressing again hides it.
+    const failedCmdBtn = visibleFailures?.querySelector(
+      '[data-testid="own-step"][data-kind="command"]',
+    ) as HTMLButtonElement | null;
+    expect(failedCmdBtn?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      failedCmdBtn?.click();
+    });
+    expect(failedCmdBtn?.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      visibleFailures?.querySelector('[data-testid="note-column-command-code"]')?.textContent,
+    ).toBe("python3 totals.py");
+    await act(async () => {
+      failedCmdBtn?.click();
+    });
+    expect(visibleFailures?.querySelector('[data-testid="note-column-command-code"]')).toBeNull();
+
+    // In Chinese, natural failure phrasing with no bare 失败.
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    const zhFailures = container.querySelector('[data-testid="note-column-failed-steps"]');
+    expect(zhFailures?.textContent).toContain("无法读取“Corrupt scan.pdf”");
+    expect(zhFailures?.textContent).toContain("命令未能完成");
+    expect(zhFailures?.textContent).not.toContain("失败");
+    expect(zhFailures?.textContent).not.toContain("python3 totals.py");
+
+    // Opening the steps moves the failures into chronological order without duplicating them.
+    await act(async () => {
+      (toggle as HTMLButtonElement | null)?.click();
+    });
+    expect(container.querySelector('[data-testid="note-column-failed-steps"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="note-column-steps-list"]')?.textContent,
+    ).toContain("无法读取“Corrupt scan.pdf”");
+  });
+
+  // protects=command rows show only plain words (no raw command) and reveal the command in its own code box on press, every step row has a fixed-column icon, and no "Answered by" row repeats the model or elapsed time; fails_when=a closed command row prints raw shell text, clicking fails to reveal the command, or an "Answered by" row appears
+  test("hides raw commands behind a press, renders kind icons, and omits the Answered by row", async () => {
+    const turn = makeTurn("turn-commands", {
+      outcome: "landed",
+      reply: "Done reviewing the reports.",
+    });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-commands": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            { kind: "call", tool: "read_mind", summary: "Harbour notes", done: true },
+            readStep("doc-1", "Report 1"),
+            readStep("doc-2", "Report 2"),
+            { kind: "call", tool: "read_passages", summary: "Corrupt scan", done: false },
+            { kind: "call", tool: "propose_changes", summary: "Harbour notes", done: true },
+            {
+              kind: "own",
+              action: { kind: "command", value: "python3 harbour_summary.py --year 2026" },
+            },
+            {
+              kind: "own",
+              action: { kind: "command", value: "python3 late_crossings.py > late.md" },
+              by: "deny",
+            },
+          ],
+          model: "claude-sonnet-5-5",
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:08.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 2,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 1,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    const toggle = container.querySelector(
+      '[data-testid="note-column-steps-toggle"]',
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      toggle?.click();
+    });
+
+    const list = container.querySelector('[data-testid="note-column-steps-list"]');
+    expect(list?.textContent).not.toContain("Answered by");
+    expect(list?.textContent).not.toContain("harbour_summary.py");
+    expect(list?.textContent).not.toContain("late_crossings.py");
+    expect(list?.textContent).toContain("Ran a command");
+    expect(list?.textContent).toContain("Didn’t run a command: you denied it");
+    expect(list?.querySelectorAll('[data-step-icon="read"]').length).toBeGreaterThanOrEqual(2);
+    expect(list?.querySelector('[data-step-icon="changed"]')).not.toBeNull();
+    expect(list?.querySelector('[data-step-icon="failed"]')).not.toBeNull();
+    expect(list?.querySelectorAll('[data-step-icon="command"]')).toHaveLength(2);
+
+    const cmdButtons = [
+      ...(list?.querySelectorAll('[data-testid="own-step"][data-kind="command"]') ?? []),
+    ] as HTMLButtonElement[];
+    expect(cmdButtons).toHaveLength(2);
+    expect(cmdButtons[0]?.textContent).toBe("Ran a command");
+    expect(cmdButtons[1]?.textContent).toBe("Didn’t run a command: you denied it");
+
+    // Pressing the denied command row shows the exact command verbatim, pressing again closes it.
+    await act(async () => {
+      cmdButtons[1]?.click();
+    });
+    expect(cmdButtons[1]?.getAttribute("aria-expanded")).toBe("true");
+    expect(list?.querySelector('[data-testid="note-column-command-code"]')?.textContent).toBe(
+      "python3 late_crossings.py > late.md",
+    );
+    await act(async () => {
+      cmdButtons[1]?.click();
+    });
+    expect(list?.querySelector('[data-testid="note-column-command-code"]')).toBeNull();
+
+    // Chinese plain command wording, still no raw command when closed.
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(cmdButtons[0]?.textContent).toBe("运行了命令");
+    expect(cmdButtons[1]?.textContent).toBe("未运行命令：你已拒绝");
+    expect(list?.textContent).not.toContain("由 ");
+  });
+
+  // protects=a question the AI asks still shows its card by itself alongside the waiting line, and pressing the waiting line opens prior steps; fails_when=the question card disappears or prior steps cannot be opened
+  test("shows a waiting question card by itself while keeping prior steps toggleable", async () => {
+    const question: NoteQuestion = {
+      id: "q-1",
+      action: { kind: "command", value: "python3 summary.py" },
+      answers: ["once", "deny"],
+      suggested: [],
+      forRequest: [],
+    };
+    const turn = makeTurn("turn-q", { outcome: "working", questions: [question] });
+    useNoteAsks.setState({
+      byConversation: {
+        [CONV_ID]: {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          turnId: "turn-q",
+          pairingId: PAIRING_ID,
+          state: "working",
+          doing: null,
+          quiet: false,
+          reply: "",
+          citations: [],
+          agent: "Claude Code",
+          changed: 0,
+          made: [],
+          waiting: [],
+          problem: null,
+          versions: null,
+          fresh: false,
+          mode: null,
+          questions: [question],
+          queued: [],
+          held: [],
+          startedAt: new Date(Date.now() - 6_000).toISOString(),
+          documentsFound: 2,
+          checkDoc: null,
+          asked: { words: "Compare", quote: "", selection: null },
+        },
+      },
+    });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-q": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "working",
+          doing: null,
+          steps: [
+            readStep("doc-1", "Interview 1"),
+            readStep("doc-2", "Interview 2"),
+            { kind: "own", action: question.action, going: true },
+          ],
+          model: null,
+          startedAt: new Date(Date.now() - 6_000).toISOString(),
+          endedAt: null,
+          fresh: false,
+          renewed: false,
+          documentsFound: 2,
+          mode: null,
+          askingSince: Date.now(),
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+
+    expect(container.querySelector('[data-testid="own-ask-card"]')).not.toBeNull();
+    const waiting = container.querySelector('[data-testid="own-waiting"]');
+    expect(waiting?.textContent).toContain("Waiting for you");
+    expect(waiting?.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => {
+      (waiting as HTMLButtonElement | null)?.click();
+    });
+    expect(waiting?.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      container.querySelector('[data-testid="note-column-reads-toggle"]')?.textContent,
+    ).toContain("Read 2 Documents");
+  });
+
+  // protects=command rows display AI-supplied purposes (plain text via visible(), collapsing line breaks, showing direction-changing marks, never rendering markdown/links), put state first when denied or failed, fall back to "Ran a command" when purpose is empty, and keep the "· by" suffix in a non-shrinking span; fails_when=a purpose renders raw markdown, hides control characters, loses its state prefix, or merges the by suffix into the truncating label
+  test("formats command rows with AI purposes, state-first errors, sanitization, and non-shrinking by suffix", async () => {
+    const longPurpose =
+      "Count every late crossing across all ten harbour reports and group delays by weekday, vessel, and pier ramp for the autumn 2026 review";
+    const turn = makeTurn("turn-purposes", {
+      outcome: "landed",
+      reply: "Summarised the harbour commands.",
+    });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-purposes": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 summary.py",
+                description: "Summarise 07:40 delays",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 empty_desc.py",
+                description: "   \n\t  ",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 denied.py",
+                description: "Write late crossings to late.md",
+              },
+              by: "deny",
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 failed.py",
+                description: "Verify totals against CSV",
+              },
+              failed: true,
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 tricky.py",
+                description: "Check [link](https://example.test)\nwith \u202Ebidi\tand **stars**",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 long.py",
+                description: longPurpose,
+              },
+              by: "once",
+            },
+          ],
+          model: "claude-sonnet-5-5",
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:07.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+
+    const list = container.querySelector('[data-testid="note-column-steps-list"]');
+    const buttons = [
+      ...(list?.querySelectorAll('[data-testid="own-step"][data-kind="command"]') ?? []),
+    ] as HTMLButtonElement[];
+    expect(buttons).toHaveLength(6);
+
+    // 0: with purpose
+    expect(buttons[0]?.textContent).toBe("Summarise 07:40 delays");
+    // 1: whitespace-only purpose falls back to "Ran a command"
+    expect(buttons[1]?.textContent).toBe("Ran a command");
+    // 2: denied with purpose puts state FIRST
+    expect(buttons[2]?.textContent).toBe("Not run, you denied it: Write late crossings to late.md");
+    // 3: failed with purpose puts state FIRST
+    expect(buttons[3]?.textContent).toBe("Couldn’t finish: Verify totals against CSV");
+    // 4: line breaks & tabs collapsed, RLO visible as code, markdown/link stays plain text
+    expect(buttons[4]?.textContent).toBe(
+      "Check [link](https://example.test) with ⟨U+202E⟩bidi and **stars**",
+    );
+    expect(buttons[4]?.querySelector("a")).toBeNull();
+    expect(buttons[4]?.querySelector("strong")).toBeNull();
+    // 5: very long purpose stays in shrinking .note-column-step-label while " · allowed once" stays in non-shrinking .note-column-step-suffix
+    const longLabel = buttons[5]?.querySelector(".note-column-step-label");
+    const longSuffix = buttons[5]?.querySelector(".note-column-step-suffix");
+    expect(longLabel?.textContent).toBe(longPurpose);
+    expect(longSuffix?.textContent).toBe(" · allowed once");
+
+    // Chinese state-first phrasing
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(buttons[1]?.textContent).toBe("运行了命令");
+    expect(buttons[2]?.textContent).toBe("未运行，你已拒绝：Write late crossings to late.md");
+    expect(buttons[3]?.textContent).toBe("未能完成：Verify totals against CSV");
+    expect(buttons[5]?.querySelector(".note-column-step-suffix")?.textContent).toBe(
+      " · 已允许一次",
+    );
+  });
+
+  // protects=when a first-own turn has unasked command rows, the own-tools notice is absent from the step list and appears directly under the code box of every opened unasked command row (never under allowed/denied commands, never when steps are closed); fails_when=the notice appears in the step list, appears under a denied/allowed command, or fails to show under a second unasked command
+  test("places the own-tools notice under every opened unasked command code box and never under asked commands", async () => {
+    const turn = makeTurn("turn-own-cmd", { outcome: "landed", reply: "Finished." });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-own-cmd": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 first.py",
+                description: "First unasked command",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 second.py",
+                description: "Second unasked command",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 denied.py",
+                description: "Denied command",
+              },
+              by: "deny",
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 allowed.py",
+                description: "Allowed command",
+              },
+              by: "once",
+            },
+          ],
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:05.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    // Never shown when steps are closed.
+    expect(container.querySelector('[data-testid="own-first"]')).toBeNull();
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    // Still absent from the list while no command row is opened.
+    expect(container.querySelector('[data-testid="own-first"]')).toBeNull();
+
+    const buttons = [
+      ...container.querySelectorAll('[data-testid="own-step"][data-kind="command"]'),
+    ] as HTMLButtonElement[];
+    expect(buttons).toHaveLength(4);
+
+    // Opening denied or allowed command rows does NOT show the notice.
+    await act(async () => {
+      buttons[2]?.click();
+      buttons[3]?.click();
+    });
+    expect(container.querySelector('[data-testid="own-first"]')).toBeNull();
+
+    // Opening each unasked command row shows the notice directly under its code box.
+    await act(async () => {
+      buttons[0]?.click();
+      buttons[1]?.click();
+    });
+    const notices = [...container.querySelectorAll('[data-testid="own-first"]')];
+    expect(notices).toHaveLength(2);
+    for (const notice of notices) {
+      expect(notice.textContent).toBe(
+        "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      );
+      expect(notice.previousElementSibling?.getAttribute("data-testid")).toBe(
+        "note-column-command-code",
+      );
+    }
+
+    // Works in Chinese too.
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(container.querySelector('[data-testid="own-first"]')?.textContent).toBe(
+      "Claude Code 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
+    );
+  });
+
+  // protects=when a first-own turn used its own tools unasked with no command row, the own-tools notice appears as a quiet last line at the foot of the opened steps list, never between rows and never while closed; fails_when=the notice is dropped, placed between rows, or shown while closed
+  test("places the own-tools notice at the foot of opened steps when an unasked turn has no command row", async () => {
+    const turn = makeTurn("turn-own-no-cmd", { outcome: "landed", reply: "Read the files." });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-own-no-cmd": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            { kind: "call", tool: "read_mind", summary: "Harbour notes", done: true },
+            { kind: "own", action: { kind: "read", value: "~/Documents/timetable-2026.csv" } },
+            { kind: "call", tool: "propose_changes", summary: "Harbour notes", done: true },
+          ],
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:04.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 1,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    // Never shown while closed.
+    expect(container.querySelector('[data-testid="own-first"]')).toBeNull();
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    const list = container.querySelector('[data-testid="note-column-steps-list"]');
+    const notices = [...(list?.querySelectorAll('[data-testid="own-first"]') ?? [])];
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.textContent).toBe(
+      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+    );
+    // Must be the VERY LAST item in the list (never between rows).
+    expect(list?.lastElementChild?.querySelector('[data-testid="own-first"]')).toBe(notices[0]);
+  });
+});
