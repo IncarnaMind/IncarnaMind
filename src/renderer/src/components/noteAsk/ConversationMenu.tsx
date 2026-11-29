@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import {
   consumeNoteHistoryRequest,
@@ -38,6 +38,7 @@ export function ConversationMenu({
   place,
   canMove,
   onHide,
+  onPopoverOpenChange,
 }: {
   mindId: string;
   pairingId: string;
@@ -46,11 +47,17 @@ export function ConversationMenu({
   /** The move to the column, upward: only while the column fits beside the groups. */
   canMove: boolean;
   onHide(): void;
+  onPopoverOpenChange?(open: boolean): void;
 }) {
   const t = useT();
   const menu = usePopoverMenu({ focus: "first" });
   const historyButton = useRef<HTMLButtonElement>(null);
   const [historyOpen, setHistoryOpen] = useState<false | "pointer" | "keyboard">(false);
+  const popoverOpen = menu.open || historyOpen !== false;
+  useLayoutEffect(() => {
+    onPopoverOpenChange?.(popoverOpen);
+  }, [popoverOpen, onPopoverOpenChange]);
+  useLayoutEffect(() => () => onPopoverOpenChange?.(false), [onPopoverOpenChange]);
   const historyRequested = useNoteColumns((state) => state.historyOpenRequested);
   useEffect(() => {
     if (!historyRequested) return;

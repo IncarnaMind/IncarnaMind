@@ -660,6 +660,24 @@ async function run(message) {
       sayText("Looking at what else to change.");
       return;
     }
+    if (mode === "word-wait-gated") {
+      // Saves the Word file, gated at each hand-over boundary so a spec can press during it (#3795).
+      await gate(1);
+      sayText("Saving your note as a Word file.");
+      await gate(2);
+      await use("save_as_word", { mindId });
+      await gate(3);
+      sayText("Looking at what else to change.");
+      await gate(4);
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: readOr(`${modeFile}.reply`, "") || "I saved your note as a Word file.",
+      });
+      return;
+    }
     if (mode === "word") {
       sayText("Saving your note as a Word file.");
       const saved = await use("save_as_word", { mindId });
