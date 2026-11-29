@@ -265,6 +265,68 @@ async function act(mode, prompt) {
       content: [{ type: "text", text: next.text }],
     });
     reply(`Answered: ${next.text}`);
+  } else if (mode === "conv-steer-slow") {
+    item(true, { type: "agentMessage", id: "msg-first", text: "", phase: "commentary" });
+    item(false, { type: "agentMessage", id: "msg-first", text: "Counting.", phase: "commentary" });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    if (steered.length === 0)
+      await new Promise((resolve) => {
+        steeredNow = resolve;
+      });
+    const next = steered.shift();
+    item(true, {
+      type: "userMessage",
+      id: randomUUID(),
+      clientId: next.id,
+      content: [{ type: "text", text: next.text }],
+    });
+    const waitMs = next.text === "too-long" ? 1_600 : 700;
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    reply(`Answered: ${next.text}`);
+  } else if (mode === "conv-next-slow") {
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    reply("First slow.");
+  } else if (mode === "conv-steer-bytes") {
+    const emitBytes = (counted, raw) => {
+      if (counted > 0) {
+        const id = `msg-${randomUUID()}`;
+        item(true, { type: "agentMessage", id, text: "", phase: "commentary" });
+        item(false, {
+          type: "agentMessage",
+          id,
+          text: "c".repeat(counted),
+          phase: "commentary",
+        });
+      }
+      if (raw > 0) {
+        const id = `delta-${randomUUID()}`;
+        item(true, { type: "agentMessage", id, text: "", phase: "commentary" });
+        const step = 200;
+        for (let left = raw; left > 0; left -= step) {
+          notify("item/agentMessage/delta", {
+            threadId: thread,
+            turnId: turn,
+            itemId: id,
+            delta: "d".repeat(Math.min(step, left)),
+          });
+        }
+      }
+    };
+    emitBytes(2_000, 7_000);
+    if (steered.length === 0)
+      await new Promise((resolve) => {
+        steeredNow = resolve;
+      });
+    const next = steered.shift();
+    item(true, {
+      type: "userMessage",
+      id: randomUUID(),
+      clientId: next.id,
+      content: [{ type: "text", text: next.text }],
+    });
+    if (next.text === "over") emitBytes(5_000, 0);
+    else emitBytes(2_400, 8_000);
+    reply(`Answered: ${next.text}`);
   } else if (mode === "conv-subagent") {
     const sub = { threadId: "thread-of-a-subagent", turn: { id: "turn-of-a-subagent" } };
     notify("turn/started", { ...sub, turn: { ...sub.turn, status: "inProgress" } });
@@ -279,12 +341,56 @@ async function act(mode, prompt) {
     });
     await new Promise((resolve) => setTimeout(resolve, 200));
     reply("Done, with the subagent's count.");
+  } else if (mode === "conv-subagent-time" || mode === "conv-subagent-bytes") {
+    const sub = { threadId: "thread-of-a-subagent", turn: { id: "turn-of-a-subagent" } };
+    if (mode === "conv-subagent-time") {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    } else {
+      item(false, {
+        type: "agentMessage",
+        id: "msg-before-sub",
+        text: "x".repeat(2_000),
+        phase: "commentary",
+      });
+    }
+    notify("turn/started", { ...sub, turn: { ...sub.turn, status: "inProgress" } });
+    notify("item/started", {
+      threadId: sub.threadId,
+      turnId: sub.turn.id,
+      item: {
+        type: "userMessage",
+        id: "sub-user",
+        clientId: "sub-client-1",
+        content: [{ type: "text", text: "Subagent message" }],
+      },
+    });
+    notify("turn/completed", {
+      ...sub,
+      turn: { ...sub.turn, status: "completed", error: null, items: [] },
+    });
+    if (mode === "conv-subagent-time") {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    } else {
+      item(false, {
+        type: "agentMessage",
+        id: "msg-after-sub",
+        text: "y".repeat(2_400),
+        phase: "commentary",
+      });
+    }
+    reply("Done after subagent.");
+  } else if (mode === "conv-untaken-slow") {
+    await new Promise((resolve) => setTimeout(resolve, 1_600));
+    reply("Too late.");
   } else if (mode === "conv-limit") {
     ended("failed", {
       message: "You've hit your usage limit.",
       codexErrorInfo: "usageLimitExceeded",
     });
     return false;
+  } else if (prompt.startsWith("slow:")) {
+    await new Promise((resolve) => setTimeout(resolve, Number(prompt.slice(5))));
+    reply(`Answered: ${prompt}`);
   } else {
     reply(prompt === "" ? "Done." : "Done.");
   }

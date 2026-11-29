@@ -2,7 +2,11 @@ import type { AgentPairing, ChatReadiness } from "../../../core/api";
 import { checkInBackground, useAskedAgent } from "../askedAgent";
 import { askAgent, useAgentsToAskRead, useReadAgentsToAsk } from "../askYourAi";
 import { dismissCheckProblem } from "../checks";
-import { installClaudeCodeFromEntry, useClaudeCodeInstallAvailability } from "../claudeCodeInstall";
+import {
+  installClaudeCodeFromEntry,
+  openClaudeCodeSignIn,
+  useClaudeCodeInstallAvailability,
+} from "../claudeCodeInstall";
 import { AskAgentLine } from "../components/AskAgentLine";
 import { NoteCantReadLine } from "../components/assistant/NoteCantReadLine";
 import { ProblemLine } from "../components/ProblemLine";
@@ -167,6 +171,8 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
   // A run stopped for what it showed opens the check in the agent's app, as its line says (#3639).
   const byLink =
     background && ["outside", "unreadable"].includes(asked.asked.problem?.problem ?? "");
+  const signedOut =
+    background && asked.asked.problem?.problem === "signed-out" && agent.client === "claude-code";
   // An agent that can run it in the background does so again; any other is asked by its link.
   const ask = async (each: AgentPairing) => {
     if ((byLink && each.id === agent.id) || !(await checkInBackground(mindId, each.id)))
@@ -185,6 +191,13 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
             : t(background ? "agents.asked.checkAgain" : "agents.asked.again")
         }
         onAsk={(each) => void ask(each)}
+        {...(signedOut && {
+          before: {
+            label: t("noteAsk.signIn"),
+            testId: "checks-asked-sign-in",
+            onClick: () => void openClaudeCodeSignIn(),
+          },
+        })}
         {...(!inNote && {
           onContinue: (each: AgentPairing) =>
             void askAgent(each, mindId, { kind: "check" }, undefined, { openChat: true }),

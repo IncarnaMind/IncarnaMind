@@ -696,6 +696,349 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     ]);
   });
 
+  const runTimed = async (timing: "step" | "turn", secondMs: number, takeSecond = true) => {
+    const script = `
+      const lines = require("node:readline").createInterface({ input: process.stdin });
+      const say = (value) => console.log(JSON.stringify(value));
+      const end = (result) => say({ type: "result", subtype: "success", is_error: false, result });
+      let first = null;
+      let later = null;
+      const finishLater = () => {
+        if (!later) return;
+        const v = later;
+        later = null;
+        if (${JSON.stringify(timing)} === "turn") end("First done.");
+        say({ ...v, isReplay: true });
+        setTimeout(() => end("Second done."), ${secondMs});
+      };
+      lines.on("line", (line) => {
+        const v = JSON.parse(line);
+        if (v.type === "control_request") {
+          say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+            response: { models: [], ...${HOOKS_TAKEN} } } });
+          return;
+        }
+        if (v.type !== "user") return;
+        if (!first) {
+          first = v;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          say({ type: "assistant", message: { content: [{ type: "text", text: "Working." }] } });
+          if (${takeSecond}) setTimeout(() => { if (later) finishLater(); else first.ready = true; }, 700);
+          else setTimeout(() => end("Too late."), 1600);
+          return;
+        }
+        if (!${takeSecond}) return;
+        later = v;
+        if (first.ready) finishLater();
+      });
+    `;
+    useClaude({ run: script });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+    const steps: OwnAiProgress[] = [];
+    let give: ((id: string, prompt: string) => void) | null = null;
+    try {
+      const end = await createOwnAi({ conversations, runMs: 1_000 }).run({
+        client: "claude-code",
+        server: SERVER,
+        tools: "all",
+        own: {
+          ask: async () => "deny",
+          meanwhile: (send) => {
+            give = send;
+          },
+        },
+        instructions: INSTRUCTIONS,
+        prompt: "In their note “Tides” (mindId: m1), the User's request: shorter",
+        conversation: { key: KEY, sessionId: SESSION, resume: false },
+        progress: (step) => {
+          steps.push(step);
+          if (give && step.kind === "said") {
+            give("b1", LATER);
+            give = null;
+          }
+        },
+        signal: new AbortController().signal,
+      });
+      return { end, steps };
+    } finally {
+      await rm(conversations, { recursive: true, force: true });
+    }
+  };
+
+  // protects=a message taken late into a Claude Code run (mid-turn or after the earlier result) resets the working-time limit per request, while a late request exceeding its own limit still times out and an untaken message never buys the earlier request extra time (#3815); fails_when=a late request times out because of earlier work, or exceeds its own limit
+  it.each(["step", "turn"] as const)(
+    "counts the working-time limit per request when a late message is taken (%s)",
+    async (timing) => {
+      // 700ms + 700ms = 1,400ms > 1,000ms combined, each under 1,000ms.
+      const ok = await runTimed(timing, 700);
+      expect(ok.end).toEqual({ kind: "finished", reply: "Second done." });
+      expect(ok.steps).toContainEqual({ kind: "taken", id: "b1" });
+      if (timing === "turn") {
+        expect(ok.steps).toContainEqual({
+          kind: "answered",
+          end: { kind: "finished", reply: "First done." },
+        });
+      }
+
+      // Second request alone exceeds 1,000ms: times out cleanly.
+      const over = await runTimed(timing, 1_600);
+      expect(over.end).toEqual({ kind: "failed", reason: "timeout" });
+
+      // Untaken second message never resets the first request's limit.
+      const untaken = await runTimed(timing, 100, false);
+      expect(untaken.end).toEqual({ kind: "failed", reason: "timeout" });
+    },
+    20_000,
+  );
+
+  const runBytes = async (
+    timing: "step" | "turn",
+    firstCounted: number,
+    firstRaw: number,
+    secondCounted: number,
+    secondRaw: number,
+  ) => {
+    const script = `
+      const lines = require("node:readline").createInterface({ input: process.stdin });
+      const say = (value) => console.log(JSON.stringify(value));
+      const end = (result) => say({ type: "result", subtype: "success", is_error: false, result });
+      const burst = (counted, raw) => {
+        if (counted > 0) say({ type: "assistant", message: { content: [{ type: "text", text: "a".repeat(counted) }] } });
+        const step = 200;
+        for (let left = raw; left > 0; left -= step) {
+          say({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "b".repeat(Math.min(step, left)) } } });
+        }
+      };
+      let first = null;
+      lines.on("line", (line) => {
+        const v = JSON.parse(line);
+        if (v.type === "control_request") {
+          say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+            response: { models: [], ...${HOOKS_TAKEN} } } });
+          return;
+        }
+        if (v.type !== "user") return;
+        if (!first) {
+          first = v;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          burst(${firstCounted}, ${firstRaw});
+          return;
+        }
+        if (${JSON.stringify(timing)} === "turn") end("First bytes done.");
+        say({ ...v, isReplay: true });
+        burst(${secondCounted}, ${secondRaw});
+        end("Second bytes done.");
+      });
+    `;
+    useClaude({ run: script });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+    const steps: OwnAiProgress[] = [];
+    let give: ((id: string, prompt: string) => void) | null = null;
+    try {
+      const end = await createOwnAi({ conversations, maxRunBytes: 2_600 }).run({
+        client: "claude-code",
+        server: SERVER,
+        tools: "all",
+        own: {
+          ask: async () => "deny",
+          meanwhile: (send) => {
+            give = send;
+          },
+        },
+        instructions: INSTRUCTIONS,
+        prompt: "In their note “Tides” (mindId: m1), the User's request: shorter",
+        conversation: { key: KEY, sessionId: SESSION, resume: false },
+        progress: (step) => {
+          steps.push(step);
+          if (give && step.kind === "said") {
+            give("b1", LATER);
+            give = null;
+          }
+        },
+        signal: new AbortController().signal,
+      });
+      return { end, steps };
+    } finally {
+      await rm(conversations, { recursive: true, force: true });
+    }
+  };
+
+  // protects=the counted and streamed output caps reset per request on Claude Code (including when R1 sits just below the cap as M2's echo arrives), while a late request printing past its own cap still stops (#3815); fails_when=a late request hits the output cap from earlier turns' bytes or prints past its own cap
+  it("counts counted and streamed output caps per request on Claude Code", async () => {
+    // Mid-turn: both counted (1,500 + 1,500 > 2,600) and raw (5,500 + 5,500 > 10,400) reset cleanly.
+    expect((await runBytes("step", 1_500, 5_500, 1_500, 5_500)).end).toEqual({
+      kind: "finished",
+      reply: "Second bytes done.",
+    });
+    // Boundary: R1 right under maxRunBytes (~2,505 of 2,600 bytes) when M2's ~140-byte echo arrives.
+    expect((await runBytes("step", 1_700, 0, 1_500, 0)).end).toEqual({
+      kind: "finished",
+      reply: "Second bytes done.",
+    });
+    // After answered: R1 finishes, then M2 runs with its own fresh cap.
+    const turned = await runBytes("turn", 1_500, 5_500, 1_500, 5_500);
+    expect(turned.end).toEqual({ kind: "finished", reply: "Second bytes done." });
+    expect(turned.steps).toContainEqual({
+      kind: "answered",
+      end: { kind: "finished", reply: "First bytes done." },
+    });
+    // Late request exceeding its own cap still stops cleanly.
+    expect((await runBytes("step", 1_000, 0, 3_000, 0)).end).toEqual({
+      kind: "failed",
+      reason: "other",
+    });
+  }, 20_000);
+
+  // protects=a background task-notification replay on Claude Code never resets working time (#3815); fails_when=task-notification buys extra time
+  it("never resets working time on a task-notification replay", async () => {
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user") return;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          setTimeout(() => {
+            say({ type: "user", isReplay: true, origin: { kind: "task-notification", runId: "r1" }, message: { role: "user", content: "task done" } });
+            setTimeout(() => say({ type: "result", subtype: "success", is_error: false, result: "Done." }), 800);
+          }, 600);
+        });
+      `,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+    try {
+      expect(
+        await createOwnAi({ conversations, runMs: 1_000 }).run({
+          client: "claude-code",
+          server: SERVER,
+          tools: "all",
+          own: { ask: async () => "deny" },
+          instructions: INSTRUCTIONS,
+          prompt: "In their note “Tides” (mindId: m1), the User's request: check",
+          conversation: { key: KEY, sessionId: SESSION, resume: false },
+          signal: new AbortController().signal,
+        }),
+      ).toEqual({ kind: "failed", reason: "timeout" });
+    } finally {
+      await rm(conversations, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  // protects=a background task-notification replay on Claude Code never resets the output cap (#3815); fails_when=task-notification buys extra bytes
+  it("never resets output caps on a task-notification replay", async () => {
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user") return;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          say({ type: "assistant", message: { content: [{ type: "text", text: "a".repeat(1500) }] } });
+          say({ type: "user", isReplay: true, origin: { kind: "task-notification", runId: "r1" }, message: { role: "user", content: "task done" } });
+          say({ type: "assistant", message: { content: [{ type: "text", text: "b".repeat(1500) }] } });
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });
+      `,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+    try {
+      expect(
+        await createOwnAi({ conversations, maxRunBytes: 2_600 }).run({
+          client: "claude-code",
+          server: SERVER,
+          tools: "all",
+          own: { ask: async () => "deny" },
+          instructions: INSTRUCTIONS,
+          prompt: "In their note “Tides” (mindId: m1), the User's request: check",
+          conversation: { key: KEY, sessionId: SESSION, resume: false },
+          signal: new AbortController().signal,
+        }),
+      ).toEqual({ kind: "failed", reason: "other" });
+    } finally {
+      await rm(conversations, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  // protects=Stop after a real late-request reset on Claude Code still ends the run at once (#3815); fails_when=Stop stalls after a reset
+  it("still stops immediately on Stop after a late-request reset", async () => {
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        let first = false;
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user") return;
+          if (!first) {
+            first = true;
+            say({ ...v, isReplay: true });
+            say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+            say({ type: "assistant", message: { content: [{ type: "text", text: "Working." }] } });
+            return;
+          }
+          say({ ...v, isReplay: true });
+          setInterval(() => {}, 1000);
+        });
+      `,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+    const stop = new AbortController();
+    let give: ((id: string, prompt: string) => void) | null = null;
+    let abortedAt = 0;
+    try {
+      const stopped = createOwnAi({ conversations, runMs: 10_000 }).run({
+        client: "claude-code",
+        server: SERVER,
+        tools: "all",
+        own: {
+          ask: async () => "deny",
+          meanwhile: (send) => {
+            give = send;
+          },
+        },
+        instructions: INSTRUCTIONS,
+        prompt: "In their note “Tides” (mindId: m1), the User's request: check",
+        conversation: { key: KEY, sessionId: SESSION, resume: false },
+        progress: (step) => {
+          if (give && step.kind === "said") {
+            give("b1", LATER);
+            give = null;
+          } else if (step.kind === "taken" && step.id === "b1") {
+            abortedAt = performance.now();
+            stop.abort();
+          }
+        },
+        signal: stop.signal,
+      });
+      await expect(stopped).rejects.toMatchObject({ name: "AbortError" });
+      expect(abortedAt).toBeGreaterThan(0);
+      expect(performance.now() - abortedAt).toBeLessThan(1_000);
+    } finally {
+      await rm(conversations, { recursive: true, force: true });
+    }
+  }, 20_000);
+
   const OFFERED = [
     {
       value: "default",

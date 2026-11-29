@@ -1,0 +1,138 @@
+/**
+ * Discarding a "Not sent" message puts it on the app's Undo line (no new surface) so Undo brings
+ * it back in place and Redo discards it again; and another window showing or caching the same
+ * conversation drops or clears it immediately on `agents.noteConversationsChanged` (#3815).
+ */
+import { DOMParser } from "linkedom";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import type { AgentPairing, NoteConversationSummary, NoteTurn } from "../../src/core/api";
+import { translate } from "../../src/shared/i18n";
+
+const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+const view = page.defaultView;
+const claude = { id: "p1", name: "Claude Code", client: "claude-code" } as AgentPairing;
+
+type ChangedListener = (payload: { conversationId?: string }) => void;
+const bridge = {
+  changedListeners: [] as ChangedListener[],
+  on: (event: string, listener: ChangedListener) => {
+    if (event === "agents.noteConversationsChanged") bridge.changedListeners.push(listener);
+    return () => undefined;
+  },
+  discarded: [] as [string, string][],
+  discardInNote: async (conversationId: string, turnId: string) => {
+    bridge.discarded.push([conversationId, turnId]);
+  },
+  restored: [] as [string, string, string][],
+  restoreResult: true,
+  restoreDiscardedInNote: async (conversationId: string, turnId: string, request: string) => {
+    bridge.restored.push([conversationId, turnId, request]);
+    return bridge.restoreResult;
+  },
+  conversations: [] as NoteConversationSummary[],
+  noteConversations: async () => bridge.conversations,
+  listAgentsToAsk: async () => [claude],
+  noteRunningTurns: async () => [],
+};
+const methods = new Proxy(bridge, {
+  get: (each, name) =>
+    name in each ? each[name as keyof typeof each] : () => Promise.resolve(undefined),
+});
+Object.assign(view, { incarnamind: methods, incarnamindFiles: methods });
+vi.stubGlobal("window", view);
+vi.stubGlobal("document", page);
+vi.stubGlobal("navigator", { userAgent: "node" });
+
+const { discardUnsentInNote, listen, selectConversation, useNoteColumns } = await import(
+  "../../src/renderer/src/ownAiInNote"
+);
+const { useUndo } = await import("../../src/renderer/src/undo");
+
+const en = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+  translate("en", key, params);
+const zh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+  translate("zh-CN", key, params);
+
+beforeEach(() => {
+  listen();
+  bridge.discarded = [];
+  bridge.restored = [];
+  bridge.restoreResult = true;
+  bridge.conversations = [];
+  useUndo.setState({ done: [], undone: [], line: null, running: null, making: 0, places: [] });
+  useNoteColumns.setState({
+    open: true,
+    activeByPairing: { p1: "conv-1" },
+    turnsCache: null,
+    changed: 0,
+  });
+});
+
+describe("discarding a Not sent message with Undo and syncing another window (#3815)", () => {
+  // protects=discarding a Not sent message pushes onto the app's existing Undo line in English and Simplified Chinese; Undo restores it (re-selecting the conversation if it was the only turn) and Redo discards it again (#3815); fails_when=discard offers no Undo, doesn't call restoreDiscardedInNote, or leaves activeByPairing empty when the only turn was discarded
+  test("pushes onto the Undo line, restores on Undo (re-selecting if pruned), and discards again on Redo", async () => {
+    await discardUnsentInNote("conv-1", { id: "turn-unsent", request: "And add a title" });
+    expect(bridge.discarded).toEqual([["conv-1", "turn-unsent"]]);
+
+    const line = useUndo.getState().line;
+    expect(line?.change).toBeDefined();
+    const cut = (name: string) => name;
+    expect(line?.change?.said(en, cut)).toBe("Discarded the message.");
+    expect(line?.change?.said(zh, cut)).toBe("已舍弃这条消息。");
+    expect(line?.change?.name?.(en)).toBe("Discard message");
+    expect(line?.change?.name?.(zh)).toBe("舍弃消息");
+
+    // Simulate pruning when this was the conversation's only turn.
+    useNoteColumns.setState((state) => ({
+      activeByPairing: { ...state.activeByPairing, p1: null },
+    }));
+    const before = useNoteColumns.getState().changed;
+    await useUndo.getState().undo();
+    expect(bridge.restored).toEqual([["conv-1", "turn-unsent", "And add a title"]]);
+    expect(useNoteColumns.getState().activeByPairing.p1).toBe("conv-1");
+    expect(useNoteColumns.getState().changed).toBeGreaterThan(before);
+
+    await useUndo.getState().redo();
+    expect(bridge.discarded).toEqual([
+      ["conv-1", "turn-unsent"],
+      ["conv-1", "turn-unsent"],
+    ]);
+  });
+
+  // protects=when the conversation was deleted before Undo, Undo refuses cleanly with plain EN and zh-CN words (#3815); fails_when=Undo silently succeeds or crashes on a deleted conversation
+  test("refuses cleanly on Undo when the conversation is gone, in English and Simplified Chinese", async () => {
+    await discardUnsentInNote("conv-1", { id: "turn-unsent", request: "And add a title" });
+    bridge.restoreResult = false;
+    await useUndo.getState().undo();
+    const problem = useUndo.getState().line?.problem;
+    expect(problem?.reason(en)).toBe(
+      "That conversation was deleted, so the message can’t be brought back.",
+    );
+    expect(problem?.reason(zh)).toBe("该对话已删除，无法恢复这条消息。");
+  });
+
+  // protects=another window receiving agents.noteConversationsChanged bumps changed immediately when open and clears stale turnsCache when folded so a discarded message never flashes (#3815); fails_when=the other window waits for another change or flashes a stale discarded turn when re-opening
+  test("another window bumps changed when open and clears stale turnsCache when folded", () => {
+    const staleTurn = { id: "turn-unsent", request: "Never mind", outcome: "unsent" } as NoteTurn;
+    // Open window showing conv-1: bumps changed immediately.
+    selectConversation("p1", "conv-1");
+    useNoteColumns.setState({
+      open: true,
+      turnsCache: { conversationId: "conv-1", turns: [staleTurn] },
+      changed: 0,
+    });
+    for (const listener of bridge.changedListeners) listener({ conversationId: "conv-1" });
+    expect(useNoteColumns.getState().changed).toBe(1);
+    expect(useNoteColumns.getState().turnsCache).not.toBeNull();
+
+    // Folded window with stale turnsCache for conv-1: bumps changed AND drops turnsCache.
+    useNoteColumns.setState({
+      open: false,
+      turnsCache: { conversationId: "conv-1", turns: [staleTurn] },
+      changed: 0,
+    });
+    for (const listener of bridge.changedListeners) listener({ conversationId: "conv-1" });
+    expect(useNoteColumns.getState().changed).toBe(1);
+    expect(useNoteColumns.getState().turnsCache).toBeNull();
+  });
+});

@@ -155,6 +155,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   const tree = wholeTree(child, closed, run.processes);
 
   let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
+  let resetBytes = () => {};
   let threadId: string | null = null;
   let turnId: string | null = null;
   let turning = false;
@@ -493,6 +494,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     const next = queued.shift();
     if (!next) return end;
     progress?.({ kind: "answered", end });
+    resetBytes();
     startTurn(next.prompt, next.id);
     return undefined;
   };
@@ -505,6 +507,13 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       maxBytes: run.maxBytes,
       rawMaxBytes: run.maxBytes * RAW_TIMES,
       counted: (message) => !NOT_COUNTED.has(text(message.method)),
+      startsRequest: (message) => {
+        if (text(message.method) !== "item/started") return false;
+        const params = object(message.params);
+        if (threadId === null || params.threadId !== threadId) return false;
+        const item = object(params.item);
+        return item.type === "userMessage" && text(item.clientId) !== "";
+      },
       stallMs: run.stallMs,
       // A question waits on the User for as long as they take; a command of its own, as a long
       // build, runs as long as Codex's own limit for it lets it.
@@ -516,7 +525,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           [...going.values()].some((at) => at > since)
         );
       },
-      begin(stdin: Writable) {
+      begin(stdin: Writable, reset: () => void) {
+        resetBytes = reset;
         rpc = appServerWriter<OwnAiEnd>(stdin);
         const writer = rpc;
         writer.request("initialize", initializeParams("incarnamind"), (message) => {

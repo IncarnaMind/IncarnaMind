@@ -9361,8 +9361,7 @@ export const en = {
   "agents.asked.short.failed": "{agent} stopped",
   "agents.asked.short.unavailable": "Couldn’t check",
   "agents.ownCheck.openSettings": "Open Settings",
-  "agents.ownCheck.problem.signed-out":
-    "{agent} isn’t signed in: sign in to it in a terminal, then Check again.",
+  "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} is too old: update to {lowest} or later, then Check again.",
   "agents.ownCheck.problem.no-answer":
@@ -9522,6 +9521,10 @@ export const en = {
   "noteColumn.waiting": "Waiting",
   "noteColumn.notSent": "Not sent",
   "noteColumn.discard": "Discard",
+  "noteColumn.discarded": "Discarded the message.",
+  "noteColumn.discarded.gone":
+    "That conversation was deleted, so the message can’t be brought back.",
+  "undo.name.discardMessage": "Discard message",
   "noteColumn.sendNow": "Send now",
   "noteColumn.edit.message": "Edit message",
   "noteColumn.edit.cancel": "Cancel",

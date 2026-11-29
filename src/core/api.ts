@@ -16738,6 +16738,11 @@ export interface CoreApi {
    */
   discardInNote(conversationId: string, turnId: string): Promise<void>;
   /**
+   * Brings back a discarded "Not sent" message in its original place, for Undo (#3815).
+   * Returns false if the conversation is gone or the turn isn't a discarded unsent message.
+   */
+  restoreDiscardedInNote(conversationId: string, turnId: string, request: string): Promise<boolean>;
+  /**
    * Sends a message held for the conversation at once (#3765): into the request running, whose AI
    * takes it at its next step, or as a request of its own when none runs. Any other does nothing.
    * Refused while its editor is open in a window.
@@ -17710,6 +17715,7 @@ const methods: Record<CoreApiMethod, true> = {
   askInNote: true,
   stopInNote: true,
   discardInNote: true,
+  restoreDiscardedInNote: true,
   sendNowInNote: true,
   editHeldInNote: true,
   answerInNote: true,

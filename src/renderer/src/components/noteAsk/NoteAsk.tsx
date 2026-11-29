@@ -563,7 +563,10 @@ function useOpenConversation(
   const opened = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each request starts and ends.
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      if (useNoteColumns.getState().turnsCache === null) setRead(null);
+      return;
+    }
     if (conversationId === null) {
       setRead(null);
       return;

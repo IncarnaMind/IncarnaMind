@@ -428,6 +428,7 @@ function readOwnTurn(
       if (!background.running()) settled.abort();
     }, own.settleMs);
   };
+  let resetBytes = () => {};
   return readJsonLines(child, {
     agent: "Claude Code",
     signal: AbortSignal.any([turn.signal, unanswered.signal, settled.signal]),
@@ -435,11 +436,18 @@ function readOwnTurn(
     maxBytes: turn.maxResponseBytes,
     rawMaxBytes: turn.partial ? turn.maxResponseBytes * RAW_TIMES : turn.maxResponseBytes,
     counted: (message) => message.type !== "stream_event",
+    startsRequest: (msg) =>
+      msg.type === "user" &&
+      msg.isReplay === true &&
+      object(msg.origin).kind !== "task-notification" &&
+      promptTaken &&
+      untaken.length > 0,
     ...(turn.stallMs !== undefined && { stallMs: turn.stallMs }),
     ...(turn.progressed && { progressed: turn.progressed }),
     // A command in the background can run for minutes without a word.
     busy: () => background.running() || (turn.busy?.() ?? false),
-    begin(stdin) {
+    begin(stdin, reset) {
+      resetBytes = reset;
       input = stdin;
       write(stdin, {
         type: "control_request",
@@ -600,6 +608,7 @@ function readOwnTurn(
           replied = [];
           kept = null;
           own.answered?.(whole);
+          resetBytes();
           return undefined;
         }
         if (!background.goesOn()) return whole;

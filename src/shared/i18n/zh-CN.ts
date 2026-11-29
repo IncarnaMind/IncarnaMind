@@ -8739,7 +8739,7 @@ export const zhCN = {
   "agents.asked.short.failed": "{agent}已停止",
   "agents.asked.short.unavailable": "无法核对",
   "agents.ownCheck.openSettings": "打开设置",
-  "agents.ownCheck.problem.signed-out": "{agent} 尚未登录：在终端中登录后，再点“核对”。",
+  "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} 版本过旧：请更新到 {lowest} 或更高版本，再点“核对”。",
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
@@ -8880,6 +8880,9 @@ export const zhCN = {
   "noteColumn.waiting": "等待中",
   "noteColumn.notSent": "未发送",
   "noteColumn.discard": "舍弃",
+  "noteColumn.discarded": "已舍弃这条消息。",
+  "noteColumn.discarded.gone": "该对话已删除，无法恢复这条消息。",
+  "undo.name.discardMessage": "舍弃消息",
   "noteColumn.sendNow": "立即发送",
   "noteColumn.edit.message": "编辑消息",
   "noteColumn.edit.cancel": "取消",

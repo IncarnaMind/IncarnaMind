@@ -1243,22 +1243,27 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       now: () => null,
       send: () => undefined,
       told: () => undefined,
-      unsent: () => undefined,
+      unsent: () => false,
       checkDocSaved: () => undefined,
     };
     const ended = converse({ ...first, stop, live }).catch((error: unknown) => {
       // Whatever went wrong, the request doesn't stay working: the User can send it again, and
-      // each sent or held meanwhile too.
+      // each sent or held meanwhile too. An earlier request already ended keeps its reply and state (#3815).
       options.log.warn("agents.ownAiConversation.broke", {
         error: error instanceof Error ? error.name : "unknown",
       });
       if (running.get(conversation.id)?.live === live) running.delete(conversation.id);
-      live.unsent();
-      if (!running.has(conversation.id)) heldUnsent(conversation.id);
-      endTurn(
-        { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: live.turnId() },
-        { state: "failed", problem: "failed" },
-      );
+      const dropped = live.unsent();
+      const heldDropped = !running.has(conversation.id) && heldUnsent(conversation.id);
+      const openId = live.turnId();
+      if (openId !== null) {
+        endTurn(
+          { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: openId },
+          { state: "failed", problem: "failed" },
+        );
+      } else if (dropped || heldDropped) {
+        toldHeld(conversation.id);
+      }
     });
     const run: Running = { pairing, conversationId: conversation.id, mindId, stop, ended, live };
     running.set(conversation.id, run);
@@ -1921,7 +1926,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         // Every window hears it at once: the User may be looking at another Note.
         tell(event(of, { state: "working" }));
       });
-    turn.live.turnId = () => latest.turnId;
+    turn.live.turnId = () => current?.turnId ?? null;
     turn.live.questions = () => [...waitingOn.values()].map(questionOf);
     turn.live.now = () => (over ? null : current ? event(current, { state: "working" }) : lastEnd);
     turn.live.answer = (questionId, answer) => {
@@ -1960,9 +1965,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         tell(lastEnd);
       }
     };
-    turn.live.unsent = () => {
-      unsent();
-    };
+    turn.live.unsent = () => unsent();
     turn.live.checkDocSaved = (id, bytes) => {
       if (over || !lastEnd || lastEnd.turnId !== id) return;
       lastEnd = { ...lastEnd, checkDoc: new Uint8Array(bytes) };
@@ -2191,7 +2194,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       offReach();
       if (pending !== null) clearTimeout(pending);
       pending = null;
-      await grant.end();
+      try {
+        await grant.end();
+      } catch (error) {
+        options.log.warn("agents.ownAiConversation.grantEndFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }
       if (running.get(conversation.id)?.live === turn.live) running.delete(conversation.id);
       // A call that never ended keeps no request from its end.
       for (const of of closingLater) closeLater(of);
@@ -2399,6 +2408,43 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     },
 
     /**
+     * Brings back a discarded "Not sent" message in its original place, for Undo (#3815).
+     * False if the conversation is gone or the turn isn't a discarded unsent message.
+     */
+    restoreDiscarded(conversationId: string, turnId: string, request: string): boolean {
+      const text = words(request, MAX_WORDS);
+      if (text === "") throw new InvalidInputError({ key: "error.agent.askRequest" });
+      if (!conversationById(conversationId)) return false;
+      const row = db.get<{ mind_id: string }>(
+        `SELECT mind_id FROM own_ai_turns
+         WHERE id = ? AND conversation_id = ? AND outcome = 'unsent' AND deleted_at IS NOT NULL`,
+        [turnId, conversationId],
+      );
+      if (!row) return false;
+      const at = options.now();
+      const mindTitle = options.titleOf(row.mind_id);
+      try {
+        db.transaction(() => {
+          db.run(
+            `UPDATE own_ai_turns
+             SET request = ?, mind_title = ?, deleted_at = NULL, updated_at = ?
+             WHERE id = ? AND conversation_id = ? AND outcome = 'unsent' AND deleted_at IS NOT NULL`,
+            [text, mindTitle, at, turnId, conversationId],
+          );
+          touchNote(conversationId, row.mind_id, mindTitle, at);
+        });
+      } catch (error) {
+        options.log.warn("agents.ownAiConversation.notRestored", {
+          turnId,
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        throw error;
+      }
+      options.changed?.(conversationId);
+      return true;
+    },
+
+    /**
      * Sends a message held for the conversation at once (#3765): into the request running, as a
      * message sent into it is, its AI taking it at its next step; as a request of its own when
      * none runs. Not while its editor is open in a window: its words may still change there.
@@ -2479,7 +2525,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         left.add(turnId);
       }
       for (const run of running.values()) {
-        if (left.has(run.live.turnId())) run.live.told();
+        const activeId = run.live.turnId();
+        if (activeId !== null && left.has(activeId)) run.live.told();
       }
       for (const [conversationId, list] of [...held]) {
         if (list.filter((each) => each.editors.delete(clientId)).length === 0) continue;
@@ -2918,7 +2965,7 @@ interface Running {
  * questions and their answers, and the requests sent into it meanwhile (#3765).
  */
 interface Live {
-  turnId(): string;
+  turnId(): string | null;
   questions(): NoteQuestion[];
   answer(questionId: string, answer: NoteAnswer): void;
   now(): NoteTurnEvent | null;
@@ -2926,7 +2973,7 @@ interface Live {
   /** Tells every window again of the request now, as the messages sent or held meanwhile change. */
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
-  unsent(): void;
+  unsent(): boolean;
   /** Updates a settled reply's cached `checkDoc` while the conversation's run is still live. */
   checkDocSaved(turnId: string, bytes: Uint8Array): void;
 }

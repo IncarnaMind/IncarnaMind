@@ -119,7 +119,14 @@ function workingTime(ms: number, waiting: () => boolean) {
     Math.min(1_000, ms / 4),
   );
   watch.unref?.();
-  return { signal: over.signal, end: () => clearInterval(watch) };
+  return {
+    signal: over.signal,
+    reset: () => {
+      left = ms;
+      at = performance.now();
+    },
+    end: () => clearInterval(watch),
+  };
 }
 
 /**
@@ -240,6 +247,7 @@ export function createOwnAi({
   codexCommand = "codex",
   conversations,
   runMs = RUN_MS,
+  maxRunBytes = MAX_RUN_BYTES,
   stallMs = STALL_MS,
   codexStallMs = CODEX_STALL_MS,
   compactMs = COMPACT_MS,
@@ -249,8 +257,10 @@ export function createOwnAi({
   command?: string | null;
   codexCommand?: string | null;
   conversations?: string;
-  /** How long a run may take before it is stopped. */
+  /** How long each request may take before it is stopped. */
   runMs?: number;
+  /** The most each request may print before it is stopped. */
+  maxRunBytes?: number;
   /** How long a run may send nothing before it is stopped as stalled. */
   stallMs?: number;
   /** The same for a check on Codex. */
@@ -413,10 +423,13 @@ export function createOwnAi({
         own: asking,
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
-        ...(request.progress && { progress: request.progress }),
+        progress: (step) => {
+          if (step.kind === "taken" || step.kind === "answered") worked.reset();
+          request.progress?.(step);
+        },
         ...(request.started && { started: request.started }),
         signal,
-        maxBytes: MAX_RUN_BYTES,
+        maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(noted && { processes: noted }),
@@ -456,7 +469,7 @@ export function createOwnAi({
         instructions: request.instructions,
         prompt: request.prompt,
         signal,
-        maxBytes: MAX_RUN_BYTES,
+        maxBytes: maxRunBytes,
         stallMs: codexStallMs,
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
@@ -734,7 +747,7 @@ export function createOwnAi({
           else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
         } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
           const call = writing.get(index);
-          if (!call || call.json.length > MAX_RUN_BYTES) return;
+          if (!call || call.json.length > maxRunBytes) return;
           call.json += delta.partial_json;
           if (performance.now() - call.at < SAY_EVERY_MS) return;
           const text = writingNow(call.name, call.json);
@@ -790,7 +803,7 @@ export function createOwnAi({
           systemPrompt: request.instructions,
           prompt: request.prompt,
           signal,
-          maxResponseBytes: MAX_RUN_BYTES,
+          maxResponseBytes: maxRunBytes,
           server: { configFile, name: SERVER, tools: request.tools },
           ...(conversation && {
             session: { id: conversation.sessionId, resume: conversation.resume },
@@ -815,8 +828,12 @@ export function createOwnAi({
                 },
               }),
               ...(own.meanwhile && { meanwhile: own.meanwhile }),
-              taken: (id: string) => request.progress?.({ kind: "taken", id }),
+              taken: (id: string) => {
+                worked.reset();
+                request.progress?.({ kind: "taken", id });
+              },
               answered: (result: Record<string, unknown>) => {
+                worked.reset();
                 const end = endOf(result);
                 failure = null;
                 written = "";

@@ -217,8 +217,27 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     expect(await urlsOpened(app)).toEqual([]);
     expect(await copied(window)).toBe("");
 
-    // A run that can't start, and one that fails, say why, with Check again; Claude Code is the way
-    // this card checks, so it offers no model to set up (#3756).
+    // Resting on a second margin mark while one claim card is open shows one card, not two (#3815).
+    const marks = window.locator('[data-testid="claim-mark"]');
+    const claimCards = window.getByTestId("claim-card");
+    await pointAndClick(window, marks.nth(0));
+    await expect(claimCards).toHaveCount(1);
+    const firstCardText = (await claimCards.first().textContent()) ?? "";
+    await marks.nth(1).hover();
+    await expect
+      .poll(async () => {
+        const count = await claimCards.count();
+        const text = count === 1 ? ((await claimCards.first().textContent()) ?? "") : "";
+        return count === 1 && text !== firstCardText && text.length > 0;
+      })
+      .toBe(true);
+    await expect(claimCards).toHaveCount(1);
+    await window.mouse.move(10, 10);
+    await window.keyboard.press("Escape");
+    await expect(claimCards).toHaveCount(0);
+
+    // A run that can't start, and one that fails, say why, with Sign in (no terminal) and Check
+    // again; Claude Code is the way this card checks, so it offers no model to set up (#3756, #3815).
     const second = await writeNote(
       window,
       "Harbour notes, second draft",
@@ -228,14 +247,15 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await open(window, second);
     await nextRun("signed-out");
     await checkNote(window);
-    await expect(asked).toHaveText(
-      "Claude Code isn’t signed in: sign in to it in a terminal, then Check again.",
-    );
+    await expect(asked).toHaveText("Claude Code isn’t signed in on this computer.");
+    await expect(window.getByTestId("checks-asked-sign-in")).toHaveText("Sign in");
     await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("Check again");
     await expect(window.getByTestId("checks-asked-set-up")).toHaveCount(0);
     await expect(window.getByTestId("check-card")).not.toContainText("Set up a model");
     await both(app, window, "background-signed-out", async () => {
-      await expect(asked).toHaveText("Claude Code 尚未登录：在终端中登录后，再点“核对”。");
+      await expect(asked).toHaveText("Claude Code 尚未在这台电脑上登录。");
+      await expect(window.getByTestId("checks-asked-sign-in")).toHaveText("登录");
+      await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("再次核对");
       await expect(window.getByTestId("check-card")).not.toContainText("设置 AI 模型");
     });
     await nextRun("limit");
