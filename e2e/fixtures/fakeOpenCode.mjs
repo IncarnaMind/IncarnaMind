@@ -409,7 +409,8 @@ async function runPrompt(promptMode, promptText) {
 
   if (promptMode === "conv-progress-bytes" || promptMode === "conv-kept-bytes") {
     // What only says OpenCode is working, and what is read and let go (#3955): thinking and words
-    // as they come, and each call's end with what it returned, a picture in it.
+    // as they come, each call's end with what it returned, a picture in it, and a running call's
+    // updates after the one that brought its input.
     for (let n = 0; n < 40; n++) {
       sendUpdate({
         sessionUpdate: "agent_thought_chunk",
@@ -438,7 +439,31 @@ async function runPrompt(promptMode, promptText) {
         rawOutput: { output: "A".repeat(10_000) },
       });
     }
+    // A command as it runs: each update says its input again, with all it has printed so far.
+    const build = "call-build";
+    const command = { command: "npm run build", description: "Build the deck" };
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: build,
+      title: "bash",
+      kind: "execute",
+      status: "pending",
+      name: "bash",
+    });
+    for (let n = 1; n <= 30; n++) {
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: build,
+        status: "in_progress",
+        kind: "execute",
+        title: command.command,
+        rawInput: command,
+        content: [{ type: "content", content: { type: "text", text: "o".repeat(n * 2_000) } }],
+      });
+    }
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: build, status: "completed" });
     if (promptMode === "conv-kept-bytes") {
+      // A call's input comes with its first update, as OpenCode sends it.
       const toolCallId = "call-long-input";
       sendUpdate({
         sessionUpdate: "tool_call",
@@ -447,6 +472,11 @@ async function runPrompt(promptMode, promptText) {
         kind: "edit",
         status: "pending",
         name: "write",
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "in_progress",
         rawInput: { filePath: "notes.md", content: "k".repeat(20_000) },
       });
       sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });

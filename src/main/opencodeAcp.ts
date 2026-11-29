@@ -45,6 +45,8 @@ const SAY_EVERY_MS = 1_000;
 const MAX_THOUGHT_CHARS = 4000;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+const hasInput = (call: Record<string, unknown> | undefined) =>
+  Object.keys(object(call?.rawInput)).length > 0;
 
 /** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
 function acpWriter<T>(stdin: Writable) {
@@ -624,10 +626,11 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       maxBytes: run.maxBytes,
       lineMaxBytes: MAX_LINE_BYTES,
       // What IncarnaMind keeps of OpenCode's messages (#3955): a question while it waits, and each
-      // call of the request, merged as it updates until it ends. The words and thinking as they
-      // come keep at most a few thousand characters; the rest is read and let go: a call's end and
-      // what it returned, what answers IncarnaMind's own requests, every other update, and another
-      // session's.
+      // call of the request as it starts and as its input comes, kept until it ends. A running
+      // call's later updates replace what is kept of it, so they don't count again. The words and
+      // thinking as they come keep at most a few thousand characters; the rest is read and let go:
+      // a call's end and what it returned, what answers IncarnaMind's own requests, every other
+      // update, and another session's.
       counted: (message) => {
         const method = text(message.method);
         if (method === "session/request_permission") return true;
@@ -637,11 +640,12 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         if (from !== "" && sessionId !== null && from !== sessionId) return false;
         const update = object(params.update);
         const kind = text(update.sessionUpdate);
+        if (kind === "tool_call") return true;
         const status = text(update.status);
-        return (
-          kind === "tool_call" ||
-          (kind === "tool_call_update" && status !== "completed" && status !== "failed")
-        );
+        if (kind !== "tool_call_update" || status === "completed" || status === "failed") {
+          return false;
+        }
+        return hasInput(update) && !hasInput(toolCalls.get(text(update.toolCallId)));
       },
       stallMs: run.stallMs,
       busy: () => {
