@@ -544,8 +544,19 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     await expect.poll(() => again.ends.length).toBe(2);
     expect(again.ends[1]).toMatchObject({ outcome: "failed", problem: "too-much", marked: true });
 
+    // A report that marked nothing, then the limit: nothing stays to speak of.
     const none = await written(
-      runner(async () => ({ kind: "failed", reason: "too-much" })).adapter,
+      runner(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        const given = await sentencesOf(agent, mindId);
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: { mindId, task: given.task, results: [] },
+          }),
+        );
+        return { kind: "failed", reason: "too-much" };
+      }).adapter,
     );
     await none.core.checkWithOwnAi(none.mindId);
     const ended = await none.ended();

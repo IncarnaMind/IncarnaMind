@@ -270,6 +270,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         ? options.replyCheckGrant(pairing.id, target.turnId, target.scopeMindId, stopped)
         : options.checkGrant(pairing.id, target.scopeMindId, stopped, share);
     let landed = false;
+    let marks = false;
     let lost: OwnAiCheckProblem | null = null;
     let begun = false;
     let told: (start: OwnAiCheckStart) => void = () => undefined;
@@ -304,7 +305,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           ({ scope }) => scope.kind === "mind" && scope.mindId === target.targetId,
         );
       if (!ours) return;
-      if (activity.tool === "report_check" && activity.outcome === "done") landed = true;
+      if (activity.tool === "report_check" && activity.outcome === "done") {
+        landed = true;
+        // A report's count is the marks it made.
+        if ((activity.count ?? 0) > 0) marks = true;
+      }
       if (
         activity.tool === "check_mind_yourself" &&
         activity.outcome === "refused" &&
@@ -368,7 +373,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       await grant.end();
       running.delete(target.targetId);
       // The marks that landed before a limit stopped the check stay, and its line says so (#3955).
-      const marked = landed ? { marked: true as const } : {};
+      const marked = marks ? { marked: true as const } : {};
       const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "marked"> = lost
         ? { outcome: "failed", problem: lost }
         : outOfTime()
