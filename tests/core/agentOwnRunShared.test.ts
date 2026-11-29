@@ -259,6 +259,44 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
     expect(await marks()).toEqual(lines.map((line) => [line, "supported"]));
   });
 
+  // protects=each sentence comes with its Citation's Passage shown around the words it cites, with their [cite:…], though another sentence of the draw cites the same long Passage elsewhere; fails_when=a sentence's Passage is shown around another sentence's words, so its own are cut off
+  it("shows each sentence the words its Citation quotes, though another cites the same Passage", async () => {
+    const lines = [STATIONS[0], STATIONS[1], STATIONS[2], STATIONS[3], STATIONS[39]].filter(
+      (line): line is string => line !== undefined,
+    );
+    const seen: Given[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      let { given } = await called(agent, "check_mind_yourself", { mindId });
+      while ((given.sentences ?? []).length > 0 && given.task) {
+        seen.push(given);
+        const results = (given.sentences ?? []).map((sentence) => ({
+          n: sentence.n,
+          verdict: "supported",
+          cites: sentence.cited ?? [],
+        }));
+        ({ given } = await called(agent, "report_check", { mindId, task: given.task, results }));
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, ended } = await written(run.adapter, lines, { cited: true });
+
+    await core.checkWithOwnAi(mindId);
+    expect((await ended())[0]?.outcome).toBe("landed");
+    expect(seen.flatMap((given) => (given.sentences ?? []).map((each) => each.text))).toEqual(
+      lines,
+    );
+    expect(seen.map((given) => given.sentences?.length)).toEqual([3, 2]);
+    for (const given of seen) {
+      for (const sentence of given.sentences ?? []) {
+        const texts = (sentence.passages ?? []).map(
+          (ref) => given.passages?.find((each) => each.ref === ref)?.text ?? "",
+        );
+        expect(texts.some((text) => citeOf(text, sentence.text) !== null)).toBe(true);
+      }
+    }
+  });
+
   // protects=a sentence that cites its quote comes with that quote's [cite:…], which report_check takes as it is, so the agent copies no token from a Passage's text; fails_when=a drawn sentence's cited is missing, or its token lands on another sentence's quote
   it("gives each sentence the [cite:…] of the quote it cites, for its result as it is", async () => {
     const lines = STATIONS.slice(0, 5);

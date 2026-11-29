@@ -2402,20 +2402,23 @@ export function createAgentAccess(
   };
 
   /**
-   * A Passage as a search result: its text around the sentence that best matches the search, and
-   * that sentence's Location when the check finds it there. No Citation: `cite` makes each one.
+   * A Passage as a search result: its text around `quote` when given and found there, else around
+   * the sentence that best matches the search, and that sentence's Location when the check finds it
+   * there. No Citation: `cite` makes each one.
    */
   const asResult = (
     pairing: AdmittedPairing,
     passage: WindowedPassage,
     terms: readonly string[],
     cited: boolean,
+    quote?: string,
   ): AgentPassage => {
-    const sentence = bestSentence(passage.text, terms);
-    const citation =
+    const citeIn = (sentence: string | null) =>
       sentence && !deps.notCited(passage.passageId)
         ? deps.citing.citeQuote(passage.passageId, sentence)
         : null;
+    const quoted = quote === undefined ? null : citeIn(quote);
+    const citation = quoted?.check === "found" ? quoted : citeIn(bestSentence(passage.text, terms));
     const found = citation?.check === "found" ? citation : null;
     const window = excerptWindow(passage.text, found?.quote ?? null);
     const reading = passageReading(passage, window);
@@ -2464,8 +2467,9 @@ export function createAgentAccess(
             : null;
           return passage ? [{ quote, passage }] : [];
         });
+        // Its words alone find a like sentence first in a Passage that repeats itself (#3946).
         const cited = quotes.map(({ quote, passage }) =>
-          asResult(pairing, passage, keywordTerms(quote.quote), true),
+          asResult(pairing, passage, keywordTerms(quote.quote), true, quote.quote),
         );
         // Copied from a Passage's text, a sentence's [cite:…] is sometimes the next one's (#3946).
         const tokens = quotes.flatMap(({ quote, passage }) => {
@@ -2500,11 +2504,15 @@ export function createAgentAccess(
   const utf8 = new TextEncoder();
   const bytesOf = (value: unknown) => utf8.encode(JSON.stringify(value)).length;
 
-  /** Names each Passage once, as many sentences as fit `room` bytes, one at least. */
+  /**
+   * Names each part of a Passage shown once, as many sentences as fit `room` bytes, one at least: a
+   * Passage shown around another sentence's words is another part, as it may not hold this one's.
+   */
   const fitted = (
     found: readonly { sentence: AgentCheckSentence; passages: AgentPassage[] }[],
     room: number,
   ) => {
+    const shown = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
     const refs = new Map<string, string>();
     const passages: AgentCheckPassage[] = [];
     const sentences: AgentCheckSentence[] = [];
@@ -2514,8 +2522,7 @@ export function createAgentAccess(
       const named: string[] = [];
       for (const passage of read) {
         const known =
-          refs.get(passage.passageId) ??
-          added.find((each) => each.passageId === passage.passageId)?.ref;
+          refs.get(shown(passage)) ?? added.find((each) => shown(each) === shown(passage))?.ref;
         const ref = known ?? `P${refs.size + added.length + 1}`;
         if (!known) added.push({ ref, ...passage });
         if (!named.includes(ref)) named.push(ref);
@@ -2526,7 +2533,7 @@ export function createAgentAccess(
       used += size;
       sentences.push(given);
       for (const each of added) {
-        refs.set(each.passageId, each.ref);
+        refs.set(shown(each), each.ref);
         passages.push(each);
       }
     }
