@@ -169,10 +169,18 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
     await buildAgentShim();
   }, 60_000);
 
-  // protects=a long Note's check hands out its sentences a few at a time, each with its Passages, to runs side by side, every sentence to one run only, every mark landing and the count reaching the whole; fails_when=one run judges the whole Note, a sentence goes to two runs or to none, or the button's count never reaches the total
+  // protects=a long Note's check hands out its sentences a few at a time, each with its Passages, to runs side by side, each run's first few soon, every sentence to one run only, every mark landing and the count reaching the whole; fails_when=one run judges the whole Note, a run's first draw is a long one, a sentence goes to two runs or to none, or the button's count never reaches the total
   it("hands the sentences out a few at a time to runs side by side, counting them as they land", async () => {
     const log = { drawn: [] as string[][], bytes: [] as number[] };
-    const run = runner(judging(log));
+    const firsts: number[] = [];
+    const run = runner(async (agent, request) => {
+      const mine = { drawn: [] as string[][], bytes: [] as number[] };
+      const end = await judging(mine)(agent, request);
+      firsts.push(mine.drawn[0]?.length ?? 0);
+      log.drawn.push(...mine.drawn);
+      log.bytes.push(...mine.bytes);
+      return end;
+    });
     const { core, mindId, ended, marks, progress } = await written(run.adapter, STATIONS);
 
     await core.checkWithOwnAi(mindId);
@@ -180,8 +188,8 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
       expect.objectContaining({ mindId, outcome: "landed", problem: null }),
     ]);
     expect(await marks()).toEqual(STATIONS.map((line) => [line, "supported"]));
-    // The first marks come soon: the first run's first draw is small.
-    expect(log.drawn[0]).toHaveLength(3);
+    // The first marks come soon: each run's first draw is small.
+    expect(firsts).toEqual(run.runs.map(() => 3));
     const given = log.drawn.flat();
     expect([...given].sort()).toEqual([...STATIONS].sort());
     expect(run.runs).toHaveLength(Math.ceil(STATIONS.length / 15));

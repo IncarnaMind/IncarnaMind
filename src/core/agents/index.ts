@@ -1298,7 +1298,7 @@ export function createAgents(options: AgentsOptions) {
         mindId,
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
-        ...(share && { share: { of: share, draws: 0 } }),
+        ...(share && { share }),
       });
     },
 

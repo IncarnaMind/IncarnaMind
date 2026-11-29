@@ -2538,6 +2538,8 @@ export function createAgentAccess(
    * sentences gives back those of it that have no result yet, so none is left with no run.
    */
   let heldTask: string | null = null;
+  /** How many draws this connection made: each run's first is small, so its first marks come soon. */
+  let draws = 0;
 
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
@@ -2546,7 +2548,7 @@ export function createAgentAccess(
   const drawShared = async (
     pairing: AdmittedPairing,
     mindId: string,
-    share: { of: CheckShare; draws: number },
+    share: CheckShare,
     every: boolean,
     room: number,
   ): Promise<
@@ -2559,16 +2561,16 @@ export function createAgentAccess(
   > => {
     const take = (most: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
-        share: share.of,
+        share,
         most,
       });
-    const drawn = take(share.draws === 0 ? FIRST_DRAW : NEXT_DRAW);
+    const drawn = take(draws === 0 ? FIRST_DRAW : NEXT_DRAW);
     if (!drawn.ok || drawn.value.sentences.length === 0) {
       return drawn.ok
         ? { ok: true, value: { task: drawn.value.task, sentences: [], passages: [] } }
         : drawn;
     }
-    share.draws += 1;
+    draws += 1;
     heldTask = drawn.value.task;
     const read = await withPassages(pairing, drawn.value);
     const fit = fitted(read, room);
@@ -2577,7 +2579,7 @@ export function createAgentAccess(
       return { ok: true, value: { task: drawn.value.task, ...fit, ...(sheets && { sheets }) } };
     }
     // Given back and drawn again at once, the draw takes the same first sentences.
-    deps.giveBack(mindId, drawn.value.task, share.of);
+    deps.giveBack(mindId, drawn.value.task, share);
     const again = take(fit.sentences.length);
     if (!again.ok) return again;
     heldTask = again.value.task;
@@ -5789,7 +5791,7 @@ export function createAgentAccess(
           const mind = noteToCheck(pairing, input?.mindId);
           const share = grant?.kind === "check" ? grant.share : undefined;
           if (share) {
-            if (heldTask) deps.giveBack(mind.id, heldTask, share.of);
+            if (heldTask) deps.giveBack(mind.id, heldTask, share);
             heldTask = null;
             const how = howToJudge(mind.folderId, true);
             const drawn = await drawShared(
@@ -5804,7 +5806,7 @@ export function createAgentAccess(
             workOut.checks(pairing.id, mind.id);
             const { task, sentences, passages, sheets } = drawn.value;
             // A Note with nothing to check is answered from its marks, below, as by the link.
-            if (sentences.length > 0 || share.of.given.size > 0) {
+            if (sentences.length > 0 || share.given.size > 0) {
               return {
                 result: {
                   mindId: mind.id,
@@ -5812,7 +5814,7 @@ export function createAgentAccess(
                   task,
                   sentences,
                   ...(sentences.length > 0
-                    ? { passages, left: share.of.left, how, ...(sheets && { sheets }) }
+                    ? { passages, left: share.left, how, ...(sheets && { sheets }) }
                     : { how: t("agents.check.allGiven") }),
                 },
                 count: sentences.length,
@@ -5971,12 +5973,12 @@ export function createAgentAccess(
           task,
           judged,
           libraryVersionOf(pairing, scopeMindId),
-          share?.of,
+          share,
         );
         // A report on sentences that changed since is refused, and the ask stands, as the refusal
         // tells the agent to take them again: the User may go on writing while their AI checks.
         if (!landed.ok) {
-          if (share && landed.reason === "changed") deps.giveBack(mind.id, task, share.of);
+          if (share && landed.reason === "changed") deps.giveBack(mind.id, task, share);
           throw notJudged(landed.reason, mind);
         }
         const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
@@ -6028,7 +6030,7 @@ export function createAgentAccess(
             unconfirmed,
             unreported,
             next: lines.length > 0 ? lines.join("\n") : null,
-            ...(next && share && { ...next, left: share.of.left }),
+            ...(next && share && { ...next, left: share.left }),
           },
           count: marked,
           documentIds: [
