@@ -85,7 +85,7 @@ const noteInView = (window: Page) =>
   });
 
 for (const language of ["en", "zh-CN"] as const) {
-  // protects=a request that takes out most of a long Note's list items applies with no error and no warning in the window, and the Note's words stay in view after it and after the Undo that empties it (#3917); fails_when=the window logs "Position N out of range" or "can't place Block", or the pane shows only empty page above the conversation until the User scrolls
+  // protects=a request that takes out most of a long Note's list items applies with no error and no warning in the window, and the Note's words stay in view after it and after the Undo that empties it (#3917); fails_when=the window logs an error or "can't place Block", or the pane shows only empty page above the conversation until the User scrolls
   test(`a request that takes out most of a long Note applies cleanly and leaves the Note in view (${language})`, async () => {
     test.setTimeout(120_000);
     const copy =
