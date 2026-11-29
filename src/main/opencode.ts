@@ -69,7 +69,10 @@ export async function opencodeVersion(
   signal?: AbortSignal,
 ): Promise<OpenCodeVersionResult> {
   const result = await short(path, ["--version"], {
-    env: { OPENCODE_DISABLE_AUTOUPDATE: "1" },
+    env: {
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_AUTOUPDATE: "1",
+    },
     ...(signal && { signal }),
   });
   if (result.kind === "absent") return { kind: "absent" };
@@ -226,9 +229,12 @@ export function effectiveActionEffect(
   return effect;
 }
 
-/** Whether none of `write`, `edit`, `shell` and `webfetch` asks and all four resolve to `allow`. */
+/** Whether none of `write`, `edit`, `shell` (or legacy `bash`) and `webfetch` asks and all four core actions resolve to `allow`. */
 export function opencodeAsksNothing(permissions: readonly OpenCodePermissionRule[]): boolean {
-  return CORE_ACTIONS.every((action) => effectiveActionEffect(permissions, action) === "allow");
+  return (
+    CORE_ACTIONS.every((action) => effectiveActionEffect(permissions, action) === "allow") &&
+    effectiveActionEffect(permissions, "bash") !== "ask"
+  );
 }
 
 /**
@@ -242,6 +248,7 @@ export async function inspectOpenCodePermissions(
   activeAgentId: string,
   version: string,
   signal?: AbortSignal,
+  timeoutMs?: number,
 ): Promise<typeof OPENCODE_UNASKED_MODE | null> {
   const warn = (reason: string) => {
     console.warn(
@@ -256,6 +263,7 @@ export async function inspectOpenCodePermissions(
       OPENCODE_DISABLE_AUTOUPDATE: "1",
     },
     ...(signal && { signal }),
+    ...(timeoutMs !== undefined && { timeoutMs }),
   });
   if (signal?.aborted) return null;
   if (result.kind === "absent") return warn("binary missing");

@@ -137,7 +137,7 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     expect(opencodeAsksNothing(agents?.[0]?.permissions ?? [])).toBe(true);
     expect(opencodeAsksNothing(agents?.[1]?.permissions ?? [])).toBe(false);
 
-    for (const action of ["write", "edit", "shell", "webfetch"] as const) {
+    for (const action of ["write", "edit", "shell", "webfetch", "bash"] as const) {
       expect(
         opencodeAsksNothing([
           { action: "*", resource: "*", effect: "allow" },
@@ -251,14 +251,29 @@ describe("inspectOpenCodePermissions via debug agents --standalone", () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]?.join(" ")).toContain("2.4.2");
   });
+
+  // protects=a hanging `debug agents --standalone` times out cleanly (`no-answer`), emits no asks-nothing line, and logs one warning naming the OpenCode version; fails_when=a hung debug command blocks the conversation or omits the warning
+  it("fails soft on timeout (no-answer) with one warning naming the version", async () => {
+    await mode("debug-hang");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(
+      await inspectOpenCodePermissions("opencode", bin, "build", "2.4.2", undefined, 150),
+    ).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    const logged = warn.mock.calls[0]?.join(" ") ?? "";
+    expect(logged).toContain("2.4.2");
+    expect(logged).toContain("timed out");
+  });
 });
 
 describe("OpenCode version and ACP capability guard", () => {
-  // protects=versions below 2.4.2 are rejected by --version BEFORE `opencode acp` is ever spawned, so an older binary can never contact port 49374; fails_when=acp is started for 2.4.1
-  it("guards < 2.4.2 without ever invoking opencode acp", async () => {
+  // protects=versions below 2.4.2 are rejected by --version BEFORE `opencode acp` is ever spawned, with OPENCODE_DISABLE_PROJECT_CONFIG=1 set on every OpenCode spawn; fails_when=acp is started for 2.4.1 or project config isn't disabled
+  it("guards < 2.4.2 without ever invoking opencode acp and sets OPENCODE_DISABLE_PROJECT_CONFIG=1", async () => {
     expect(LOWEST_OPENCODE).toBe("2.4.2");
     await mode("old-version");
     expect(await opencodeVersion("opencode")).toEqual({ kind: "unsupported", found: "2.4.1" });
+    expect(starts[0]?.env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+    expect(starts[0]?.env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
     starts = [];
     expect(await opencodeStatus("opencode")).toEqual({ status: { kind: "unsupported" } });
     expect(starts.map((each) => each.args)).toEqual([["--version"]]);

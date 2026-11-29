@@ -7,11 +7,21 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { OwnAiAsk } from "../core/adapters";
-import type { NoteAction, NoteAnswer } from "../core/api";
+import { AGENT_TOOLS, type NoteAction, type NoteAnswer } from "../core/api";
 import { object } from "./agentCommand";
 import { type agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
 
+const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
+
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** Extracts the tool name from `toolCall.name`, falling back to `_meta.toolName` or `_meta.tool`. */
+function toolNameOf(toolCall: Record<string, unknown>): string {
+  const direct = text(toolCall.name);
+  if (direct !== "") return direct;
+  const meta = object(toolCall._meta);
+  return text(meta.toolName) || text(meta.tool);
+}
 
 const lines = (value: string) => (value === "" ? 0 : value.replace(/\n$/, "").split("\n").length);
 
@@ -43,11 +53,26 @@ export function mergeOpenCodeToolCall(
   const merged: Record<string, unknown> = { ...previous };
   for (const [key, value] of Object.entries(incoming)) {
     if (value === undefined || value === null) continue;
-    if (key === "rawInput") {
+    if (key === "rawInput" || key === "_meta") {
       const next = nonEmptyObject(value);
-      if (next) merged.rawInput = next;
+      if (next) merged[key] = { ...object(merged[key]), ...next };
     } else if (key === "content" || key === "locations") {
       if (Array.isArray(value) && value.length > 0) merged[key] = value;
+    } else if (key === "kind") {
+      const nextKind = text(value);
+      const prevKind = text(merged.kind);
+      if (nextKind !== "" && !(nextKind === "other" && prevKind !== "" && prevKind !== "other")) {
+        merged.kind = nextKind;
+      }
+    } else if (key === "name") {
+      const nextName = text(value);
+      const prevName = text(merged.name);
+      if (
+        nextName !== "" &&
+        !(nextName === "external_directory" && prevName !== "" && prevName !== "external_directory")
+      ) {
+        merged.name = nextName;
+      }
     } else if (typeof value === "string") {
       if (value !== "") merged[key] = value;
     } else {
@@ -57,44 +82,104 @@ export function mergeOpenCodeToolCall(
   return merged;
 }
 
-/** Whether a direct tool name belongs to IncarnaMind's own run server (`incarnamind_note`). */
+/** Whether a direct tool name belongs to a known Tool on IncarnaMind's own run server (`incarnamind_note`). */
 export function isDirectOurOpenCodeServer(
   toolCall: Record<string, unknown>,
   server: string,
 ): boolean {
-  const name = text(toolCall.name);
+  const name = toolNameOf(toolCall);
   if (name === "") return false;
-  return (
-    name === server ||
-    name.startsWith(`${server}_`) ||
-    name.startsWith(`${server}.`) ||
-    name.startsWith(`${server}:`) ||
-    name.startsWith(`mcp__${server}__`)
-  );
+  for (const prefix of [`${server}_`, `${server}.`, `${server}:`, `mcp__${server}__`]) {
+    if (name.startsWith(prefix)) return KNOWN_AGENT_TOOLS.has(name.slice(prefix.length));
+  }
+  return false;
 }
 
-const DYNAMIC_TOOLS_ACCESS = /\btools\s*\[\s*(?!["'][A-Za-z0-9_-]+["']\s*\])/;
-const NON_MCP_SIDE_EFFECT = /\b(?:require|import|fetch|Bun|Deno|process|child_process)\b/;
+const FORBIDDEN_CODE_TOKEN =
+  /\b(?:globalThis|window|self|eval|Function|Reflect|Proxy|Object|process|require|import|export|fetch|Bun|Deno|child_process|new|constructor|__proto__|prototype|this|arguments|function|class|with|delete|yield|throw)\b/;
+const FORBIDDEN_SYNTAX = /(?:=>|\?\.|(?:[A-Za-z0-9_$)\]]|\?\.)\s*\[)/;
 
 /**
- * Whether an unasked OpenCode tool call is purely IncarnaMind's own MCP server (either a direct
- * `incarnamind_note` tool or an `execute` code-mode call invoking only `tools.<server>.*`), so
- * IncarnaMind's own step list doesn't duplicate it as a raw `execute` step.
+ * Strips single- and double-quoted string literals to `""` so words inside tool arguments don't
+ * cause false positives, failing closed (`null`) on comments, backticks, or unterminated strings.
+ */
+function codeSkeleton(code: string): string | null {
+  let out = "";
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i];
+    const next = code[i + 1];
+    if (ch === "`") return null;
+    if (ch === "/" && (next === "/" || next === "*")) return null;
+    if (ch === "<" && code.startsWith("<!--", i)) return null;
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      let closed = false;
+      while (i < code.length) {
+        const cur = code[i];
+        if (cur === "\\") {
+          if (i + 1 >= code.length) return null;
+          i += 2;
+          continue;
+        }
+        if (cur === "\n" || cur === "\r") return null;
+        if (cur === quote) {
+          i += 1;
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) return null;
+      out += '""';
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * Whether an unasked OpenCode tool call is purely a known Tool on IncarnaMind's own MCP server
+ * (either a direct `incarnamind_note` tool or an `execute` code-mode call whose every call
+ * expression is `tools.<server>.<knownTool>(...)` with no other calls, comments, backticks,
+ * dynamic access or globals), so IncarnaMind's own step list doesn't duplicate it as a raw
+ * `execute` step. Fails closed (`false`) on any mixed or arbitrary JS.
  */
 export function isOnlyOurOpenCodeServer(
   toolCall: Record<string, unknown>,
   server: string,
 ): boolean {
   if (isDirectOurOpenCodeServer(toolCall, server)) return true;
-  if (text(toolCall.name) !== "execute") return false;
+  const name = toolNameOf(toolCall);
+  const title = text(toolCall.title);
+  if (name !== "execute" && !(name === "" && title === "execute")) return false;
   const code = text(object(toolCall.rawInput).code);
-  if (code === "" || DYNAMIC_TOOLS_ACCESS.test(code) || NON_MCP_SIDE_EFFECT.test(code)) {
-    return false;
+  if (code === "") return false;
+  const skeleton = codeSkeleton(code);
+  if (skeleton === null) return false;
+  if (FORBIDDEN_CODE_TOKEN.test(skeleton) || FORBIDDEN_SYNTAX.test(skeleton)) return false;
+
+  const allowedParens = new Set<number>();
+  let matched = 0;
+  for (const hit of skeleton.matchAll(/\btools\b/g)) {
+    const at = hit.index;
+    if (at === undefined) return false;
+    if (skeleton.slice(0, at).trimEnd().endsWith(".")) return false;
+    const call = /^tools\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)\(/.exec(skeleton.slice(at));
+    if (!call) return false;
+    const [, targetServer, targetTool] = call;
+    if (targetServer !== server || !targetTool || !KNOWN_AGENT_TOOLS.has(targetTool)) return false;
+    allowedParens.add(at + call[0].length - 1);
+    matched += 1;
   }
-  const refs = [
-    ...code.matchAll(/\btools(?:\.([A-Za-z0-9_-]+)|\[\s*["']([A-Za-z0-9_-]+)["']\s*\])/g),
-  ].map((match) => match[1] ?? match[2] ?? "");
-  return refs.length > 0 && refs.every((ref) => ref === server);
+  if (matched === 0) return false;
+  for (let i = 0; i < skeleton.length; i++) {
+    if (skeleton[i] === "(" && !allowedParens.has(i)) return false;
+  }
+  return true;
 }
 
 function firstLocationPath(toolCall: Record<string, unknown>): string {
@@ -197,6 +282,7 @@ function fileToolAction(
   const path =
     text(input.path) ||
     text(input.filePath) ||
+    text(input.filepath) ||
     text(input.file_path) ||
     firstLocationPath(toolCall);
   if (path === "") return null;
@@ -255,12 +341,16 @@ export function actionOfOpenCodeTool(
   server: string,
   { forCard = false }: { forCard?: boolean } = {},
 ): NoteAction | null {
-  const name = text(toolCall.name);
+  const name = toolNameOf(toolCall);
+  const title = text(toolCall.title);
   const kind = text(toolCall.kind);
   const input = object(toolCall.rawInput);
 
-  if (name === "execute") {
-    const code = text(input.code);
+  if (
+    (name === "execute" || title === "execute" || (forCard && kind === "other")) &&
+    typeof input.code === "string"
+  ) {
+    const code = input.code;
     if (code === "") return null;
     const description = text(input.description).trim();
     return {
@@ -321,6 +411,7 @@ export function actionOfOpenCodeTool(
     const path =
       text(input.path) ||
       text(input.filePath) ||
+      text(input.filepath) ||
       text(input.file_path) ||
       firstLocationPath(toolCall);
     return path === "" ? null : { kind: "read", ...placeOf(path, places) };

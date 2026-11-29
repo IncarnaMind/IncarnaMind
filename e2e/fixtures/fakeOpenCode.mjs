@@ -244,14 +244,27 @@ let currentCwd = process.cwd();
 let currentModel = MODELS[0].value;
 let cancelCurrentTurn = null;
 
-const configOptionsFor = (activeMode) => [
+const configOptionsFor = (activeMode, grouped = false) => [
   {
     id: "model",
     name: "Model",
     category: "model",
     type: "select",
     currentValue: currentModel,
-    options: MODELS,
+    options: grouped
+      ? [
+          {
+            group: "test-provider",
+            name: "Test Provider",
+            options: [MODELS[0]],
+          },
+          {
+            group: "other-provider",
+            name: "Other Provider",
+            options: [MODELS[1]],
+          },
+        ]
+      : MODELS,
   },
   {
     id: "mode",
@@ -735,6 +748,16 @@ async function runPrompt(promptMode, promptText) {
     throw Object.assign(new Error("Rate limit exceeded (429)"), { code: -32603 });
   }
 
+  if (promptMode === "conv-eof") {
+    sendText("Halfway through...");
+    process.exit(1);
+  }
+
+  if (promptMode === "conv-bad-json") {
+    process.stdout.write("not valid json from acp\n");
+    process.exit(1);
+  }
+
   if (promptText.includes("follow-up")) {
     sendText(`Followed up: ${promptText}`);
   } else {
@@ -787,7 +810,10 @@ lines.on("line", async (line) => {
     saveSessions([...readSessions(), currentSession]);
     answer({
       sessionId: currentSession,
-      configOptions: configOptionsFor(liveMode === "conv-plan" ? "plan" : "build"),
+      configOptions: configOptionsFor(
+        liveMode === "conv-plan" ? "plan" : "build",
+        liveMode === "conv-grouped-models",
+      ),
     });
     return;
   }
@@ -805,7 +831,10 @@ lines.on("line", async (line) => {
     currentCwd = params.cwd || currentCwd;
     answer({
       sessionId: currentSession,
-      configOptions: configOptionsFor(liveMode === "conv-plan" ? "plan" : "build"),
+      configOptions: configOptionsFor(
+        liveMode === "conv-plan" ? "plan" : "build",
+        liveMode === "conv-grouped-models",
+      ),
     });
     return;
   }

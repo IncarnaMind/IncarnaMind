@@ -135,6 +135,7 @@ function converse({
   model,
   signal = new AbortController().signal,
   meanwhile,
+  runMs,
   prompt = "In their note “Tides”, the User asks: count the late crossings",
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
@@ -142,6 +143,7 @@ function converse({
   model?: string;
   signal?: AbortSignal;
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
+  runMs?: number;
   prompt?: string;
 } = {}) {
   const steps: OwnAiProgress[] = [];
@@ -152,6 +154,7 @@ function converse({
     codexCommand: null,
     opencodeCommand: "opencode",
     conversations,
+    ...(runMs !== undefined && { runMs }),
   });
   const ended = own.run({
     client: "opencode",
@@ -576,5 +579,51 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       }),
     ).toEqual({ kind: "failed", reason: "unsupported" });
     expect(starts).toEqual([]);
+  });
+
+  // protects=grouped ACP configOptions[].options flatten cleanly, corrupt .opencode-sessions files are never overwritten, waiting on a User card pauses workingTime past runMs, and mid-turn EOF or invalid JSON fail cleanly without hanging; fails_when=grouped models are dropped, corrupt session ids are clobbered, card wait times out, or EOF/invalid JSON hangs
+  it("flattens grouped configOptions, preserves corrupt session files, pauses workingTime during card wait, and handles mid-turn EOF and invalid JSON cleanly", async () => {
+    await mode("conv-grouped-models");
+    const grouped = converse();
+    expect(await grouped.ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(grouped.steps).toContainEqual({
+      kind: "models",
+      models: [
+        {
+          value: "test-provider/sol-2",
+          resolvedModel: "test-provider/sol-2",
+          displayName: "Sol 2",
+          description: "Fast reasoning model",
+        },
+        {
+          value: "test-provider/luna-1",
+          resolvedModel: "test-provider/luna-1",
+          displayName: "Luna 1",
+          description: "Compact model",
+        },
+      ],
+    });
+
+    // Waiting on a User card pauses workingTime past runMs.
+    await mode("conv-command");
+    const slowAnswer = converse({
+      runMs: 1_200,
+      answer: () => new Promise((resolve) => setTimeout(() => resolve("once"), 2_000)),
+    });
+    expect(await slowAnswer.ended).toEqual({ kind: "finished", reply: "Ran it." });
+
+    // Mid-turn EOF crash and invalid JSON line fail cleanly without hanging.
+    await mode("conv-eof");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "other" });
+    await mode("conv-bad-json");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "other" });
+
+    // Corrupt .opencode-sessions/<key>.json stops the request and is never overwritten.
+    await mode("");
+    const kept = join(conversations, ".opencode-sessions", `${KEY}.json`);
+    await writeFile(kept, "not valid json");
+    expect(await converse({ resume: true }).ended).toEqual({ kind: "failed", reason: "other" });
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "other" });
+    expect(await readFile(kept, "utf8")).toBe("not valid json");
   });
 });

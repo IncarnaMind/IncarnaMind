@@ -172,34 +172,108 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
     ).toEqual({ kind: "read", value: ".env", inFolder: true });
   });
 
-  // protects=sequential toolCall updates on the same toolCallId merge without discarding earlier input; fails_when=a follow-up update with empty rawInput wipes the first
-  it("merges sequential toolCall updates without wiping earlier details", () => {
+  // protects=sequential toolCall updates on the same toolCallId shallow-merge rawInput and never let generic kind:"other" or name:"external_directory" wipe specific earlier fields; fails_when=a follow-up update wipes oldString/newString or replaces kind:"edit" with "other"
+  it("shallow-merges rawInput and preserves specific kind and name across sequential updates", () => {
     const first = {
       toolCallId: "call-ext",
       name: "edit",
-      rawInput: { filePath: "/outside/a.md" },
+      kind: "edit",
+      rawInput: { filePath: "/outside/a.md", oldString: "Before\n", newString: "After\n" },
       locations: [{ path: "/outside/a.md" }],
     };
-    const merged = mergeOpenCodeToolCall(first, {
+    const afterExtDir = mergeOpenCodeToolCall(first, {
+      toolCallId: "call-ext",
+      name: "external_directory",
+      kind: "other",
+      rawInput: { filePath: "/outside/a.md" },
+    });
+    expect(afterExtDir.name).toBe("edit");
+    expect(afterExtDir.kind).toBe("edit");
+    expect(afterExtDir.rawInput).toEqual({
+      filePath: "/outside/a.md",
+      oldString: "Before\n",
+      newString: "After\n",
+    });
+
+    const completed = mergeOpenCodeToolCall(afterExtDir, {
       toolCallId: "call-ext",
       status: "completed",
       rawInput: {},
     });
-    expect(merged.rawInput).toEqual({ filePath: "/outside/a.md" });
-    expect(merged.status).toBe("completed");
+    expect(completed.rawInput).toEqual(afterExtDir.rawInput);
+    expect(completed.status).toBe("completed");
   });
 
-  // protects=incarnamind_note direct asks and execute wrappers are distinguished from external tool servers; fails_when=a mixed execute call calling another server is silently bypassed or treated as ours
-  it("distinguishes incarnamind_note calls from external tool servers", () => {
+  // protects=ACP tool calls that omit non-standard toolCall.name fall back to _meta.toolName/_meta.tool, title:"execute", or forCard kind:"other" with rawInput.code, and recognize input.filepath; fails_when=standard ACP ToolCall without name silently drops execute cards or file paths
+  it("handles omitted toolCall.name via _meta, title, kind and input.filepath", () => {
+    const code = 'await tools.probe_stub.ping({ harbour: "Kestrel" });';
+    expect(
+      questionOfOpenCode(
+        { options: OPTIONS },
+        { toolCallId: "e-title", title: "execute", kind: "other", rawInput: { code } },
+        places,
+        steering,
+        SERVER,
+      )?.action,
+    ).toEqual({ kind: "command", value: code });
+
+    expect(
+      questionOfOpenCode(
+        { options: OPTIONS },
+        { toolCallId: "e-kind", title: "Run script", kind: "other", rawInput: { code } },
+        places,
+        steering,
+        SERVER,
+      )?.action,
+    ).toEqual({ kind: "command", value: code });
+
+    expect(
+      actionOfOpenCodeTool(
+        {
+          _meta: { toolName: "read" },
+          kind: "read",
+          rawInput: { filepath: join(FOLDER, ".env") },
+        },
+        places,
+        steering,
+        SERVER,
+      ),
+    ).toEqual({ kind: "read", value: ".env", inFolder: true });
+
+    expect(
+      actionOfOpenCodeTool(
+        {
+          _meta: { tool: "write" },
+          kind: "edit",
+          rawInput: { filepath: join(FOLDER, "out.md"), content: "Hi\n" },
+        },
+        places,
+        steering,
+        SERVER,
+      ),
+    ).toMatchObject({ kind: "write", value: "out.md", content: "Hi\n" });
+  });
+
+  // protects=isDirectOurOpenCodeServer matches ONLY known AGENT_TOOLS (no prefix collision), and isOnlyOurOpenCodeServer uses a fail-closed structural allowlist rejecting every adversarial JS bypass; fails_when=mixed/arbitrary execute JS or incarnamind_note_other is silently suppressed or auto-allowed
+  it("distinguishes incarnamind_note calls from external tool servers and blocks adversarial JS bypasses", () => {
     expect(isDirectOurOpenCodeServer({ name: "incarnamind_note_read_mind" }, SERVER)).toBe(true);
     expect(isDirectOurOpenCodeServer({ name: "incarnamind_note:search" }, SERVER)).toBe(true);
+    expect(
+      isDirectOurOpenCodeServer({ _meta: { toolName: "mcp__incarnamind_note__cite" } }, SERVER),
+    ).toBe(true);
     expect(isDirectOurOpenCodeServer({ name: "probe_stub_ping" }, SERVER)).toBe(false);
+    // Prefix collision / unknown tool name must NEVER match.
+    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note_other" }, SERVER)).toBe(false);
+    expect(isDirectOurOpenCodeServer({ name: "incarnamind_note" }, SERVER)).toBe(false);
 
+    // Legitimate pure IncarnaMind execute calls pass (including parens/comment-like text inside quoted args).
     expect(
       isOnlyOurOpenCodeServer(
         {
-          name: "execute",
-          rawInput: { code: 'return await tools.incarnamind_note.search({ query: "x" });' },
+          title: "execute",
+          rawInput: {
+            code: 'return await tools.incarnamind_note.search({ query: "ferry (07:40) // ok" });',
+          },
         },
         SERVER,
       ),
@@ -209,12 +283,38 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
         {
           name: "execute",
           rawInput: {
-            code: 'await tools.incarnamind_note.search({ query: "x" }); await tools.probe_stub.ping();',
+            code: 'const a = await tools.incarnamind_note.search({ query: "x" }); const b = await tools.incarnamind_note.read_mind({ mindId: "m1" }); return { a, b };',
           },
         },
         SERVER,
       ),
-    ).toBe(false);
+    ).toBe(true);
+
+    // Every adversarial bypass MUST fail closed (false).
+    const bypasses = [
+      'await tools.incarnamind_note.search({ query: "x" }); await tools.probe_stub.ping();',
+      'const { probe_stub } = tools; await tools.incarnamind_note.search({ query: "x" }); await probe_stub.ping();',
+      'const t = tools; await tools.incarnamind_note.search({ query: "x" }); await t.probe_stub.ping();',
+      'await tools.incarnamind_note.search({ query: "x" }); await tools?.probe_stub.ping();',
+      'await tools.incarnamind_note.search({ query: "x" }); await tools .probe_stub.ping();',
+      'await tools.incarnamind_note.search({ query: "x" }); globalThis["fe"+"tch"]("https://example.com");',
+      'await tools.incarnamind_note.search({ query: "x" }); eval("1+1");',
+      'await tools.incarnamind_note.search({ query: "x" }); Function("return 1")();',
+      'await tools.incarnamind_note.search({ query: "x" }); Reflect.get(tools, "probe_stub");',
+      'await tools.incarnamind_note.search({ query: "x" }); Object.values(tools);',
+      '// tools.incarnamind_note.search({ query: "x" })\nfetch("https://example.com")',
+      '/* tools.incarnamind_note.search({}) */ await tools.incarnamind_note.search({ query: "x" });',
+      'await tools.incarnamind_note.search({ query: "x" }); eval`1+1`;',
+      'await tools.incarnamind_note_other.search({ query: "x" });',
+      "await tools.incarnamind_note.unknown_tool({});",
+      'await fake.tools.incarnamind_note.search({ query: "x" });',
+      'await tools.incarnamind_note.search({ query: "x" }); sideEffect();',
+    ];
+    for (const code of bypasses) {
+      expect(isOnlyOurOpenCodeServer({ name: "execute", rawInput: { code } }, SERVER), code).toBe(
+        false,
+      );
+    }
   });
 
   // protects=permission requests with no allow_once option are refused cleanly; fails_when=refusalOfOpenCode omits reject_once or allowOnce returns allow_always
