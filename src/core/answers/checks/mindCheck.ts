@@ -93,7 +93,7 @@ import {
   topLevelBlockId,
   unmarkSourceNames,
 } from "./sentences";
-import { deckSaidOf, fingerprintOf, readingOf, sheetSaidOf } from "./standing";
+import { deckSaidOf, judgedWithOf, readingOf, sheetSaidOf } from "./standing";
 import type { MindCheckScope, VerifyOptions } from "./verify";
 import { tableClaim } from "./verifyTables";
 import { widerRun } from "./widerRun";
@@ -854,7 +854,7 @@ export function createMindCheck(options: MindCheckOptions) {
       // A line of a deck or workbook is judged with its slide or sheet, as the file's check judges it (#3455, #3506).
       const verification = blocks.doc ? verificationOf(blocks.doc) : null;
       const framed = deckSaidOf(sentence, verification) ?? sheetSaidOf(sentence, verification);
-      if (framed) mark.judgedWith = fingerprintOf(framed);
+      if (framed) mark.judgedWith = judgedWithOf(sentence, verification);
       const own = checkText(sentence, layouts);
       const said = framed ?? row ?? own;
       // A row is asked whole, in words that aren't the sentence's.

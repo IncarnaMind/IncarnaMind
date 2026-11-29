@@ -53,6 +53,7 @@ import {
   markSentence,
   type SelectedSentence,
   unmarkSentence,
+  wordsOf,
 } from "./sentences";
 import {
   fileCheckLines,
@@ -291,10 +292,19 @@ interface Line extends SelectedSentence {
   always: boolean;
 }
 
+const firstNonEmptyCell = (row: Y.XmlElement): Y.XmlElement | null => {
+  for (const cell of row.toArray()) {
+    if (!(cell instanceof Y.XmlElement)) continue;
+    const para = cell.toArray()[0];
+    if (para instanceof Y.XmlElement && wordsOf(para).trim() !== "") return cell;
+  }
+  return null;
+};
+
 const matchesClaim = (
   line: SelectedSentence,
   claims: NonNullable<Verification["claims"]>,
-  perCellWorkbook: boolean,
+  legacySorted: boolean,
 ): boolean => {
   if (
     claims.some(
@@ -306,13 +316,13 @@ const matchesClaim = (
   ) {
     return true;
   }
-  if (!perCellWorkbook) return false;
-  // A workbook sorted before per-cell claims (#3920) recorded its row claims on column 0.
+  if (!legacySorted) return false;
+  // A workbook sorted before per-cell claims (#3920) recorded its row claims on the first non-empty cell.
   const cell = line.element.parent;
   const row = cell instanceof Y.XmlElement ? cell.parent : null;
   if (!(row instanceof Y.XmlElement && row.nodeName === "tableRow")) return false;
-  const first = row.toArray()[0];
-  const anchor = first instanceof Y.XmlElement ? first.toArray()[0] : null;
+  const first = firstNonEmptyCell(row);
+  const anchor = first ? first.toArray()[0] : null;
   const anchorId = anchor instanceof Y.XmlElement ? anchor.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
   return typeof anchorId === "string" && claims.some((claim) => claim.blockId === anchorId);
 };
@@ -326,10 +336,17 @@ function linesOf(blocks: Y.XmlFragment): { verification: Verification | null; li
   const verification = blocks.doc ? verificationOf(blocks.doc) : null;
   if (verification) {
     const { claims } = verification;
-    const perCellWorkbook = verification.workbook?.typedBlocks !== undefined;
-    const lines = fileCheckLines(blocks, verification)
+    const allLines = fileCheckLines(blocks, verification);
+    const legacySorted =
+      verification.workbook?.typedBlocks !== undefined &&
+      claims !== null &&
+      verification.sortedText !==
+        JSON.stringify(
+          allLines.map(({ blockId, occurrence, text, said }) => [blockId, occurrence, text, said]),
+        );
+    const lines = allLines
       // Once the check has sorted the file, a line it found no claim in is no check's.
-      .filter((line) => claims === null || matchesClaim(line, claims, perCellWorkbook))
+      .filter((line) => claims === null || matchesClaim(line, claims, legacySorted))
       .map((line) => ({ ...line, key: sentenceKey(line.said), always: false }));
     return { verification, lines };
   }
@@ -531,23 +548,31 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const open = pending(blocks, lines, skipped, scope.reader, verification);
         const sentences = sentencesOf(task, mindId, lines, open);
         if (!sentences) return { ok: false, reason: "changed" };
+        let legacyCleared = false;
         const clearLegacyAnchor = (sentence: Line) => {
           if (verification?.workbook?.typedBlocks === undefined) return;
           const cell = sentence.element.parent;
           const row = cell instanceof Y.XmlElement ? cell.parent : null;
           if (!(row instanceof Y.XmlElement && row.nodeName === "tableRow")) return;
-          const first = row.toArray()[0];
-          if (!(first instanceof Y.XmlElement) || first === cell) return;
+          const first = firstNonEmptyCell(row);
+          if (!first || first === cell) return;
           const anchor = first.toArray()[0];
           if (!(anchor instanceof Y.XmlElement)) return;
+          const anchorSentences =
+            first === row.toArray()[0]
+              ? null
+              : everySentence(blocks, { headings: true }).filter((each) => each.element === anchor);
           for (const mark of markedSentences(blocks)) {
-            if (mark.element === anchor && mark.check.judgedWith !== undefined) {
-              unmarkSentence(mark.element, mark.from, mark.to, "check-against-documents");
+            if (mark.element !== anchor || mark.check.judgedWith === undefined) continue;
+            const matched = anchorSentences?.find(
+              (each) => each.from < mark.to && each.to > mark.from,
+            );
+            if (matched && mark.check.judgedWith === judgedWithOf(matched, verification)) continue;
+            if (unmarkSentence(mark.element, mark.from, mark.to, "check-against-documents")) {
+              legacyCleared = true;
             }
           }
         };
-        const stillOpen = (sentence: Line) =>
-          open.some((each) => each.element === sentence.element && each.from === sentence.from);
         const language = explainedLanguageOf(blocks);
         // Each result lands as it is given, so a check that ends here leaves no sentence without
         // its mark; an explanation in another language is asked for again once in a check (#3886).
@@ -656,8 +681,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           marked++;
           landedResult.add(each.n);
         }
+        const openAfter = legacyCleared
+          ? pending(blocks, lines, skipped, scope.reader, verification)
+          : open;
         const unreported = sentences.flatMap((sentence, index) =>
-          reported.has(index + 1) || !stillOpen(sentence) ? [] : [index + 1],
+          reported.has(index + 1) ||
+          !openAfter.some(
+            (each) => each.element === sentence.element && each.from === sentence.from,
+          )
+            ? []
+            : [index + 1],
         );
         fileCheck = verification !== null;
         if (!fileCheck) {

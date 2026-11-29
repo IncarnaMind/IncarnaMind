@@ -205,6 +205,14 @@ const STANDING_ROW_STATES: ReadonlySet<ShownClaim["shown"]["state"]> = new Set([
   "own-view",
 ]);
 
+const isStandingRowClaim = (claim: ShownClaim): boolean =>
+  claim.check.judgedWith !== undefined &&
+  (STANDING_ROW_STATES.has(claim.shown.state) ||
+    (claim.shown.state === "not-checked" && claim.shown.reason === "library-unsettled"));
+
+const isWorkbookSection = (texts: readonly string[]): boolean =>
+  /[:：]$/.test(texts[0] ?? "") && texts.slice(1).every((text) => text === "");
+
 function eachSentence(
   doc: ProseMirrorNode,
   input: SentenceInput,
@@ -218,48 +226,10 @@ function eachSentence(
   const formulaIds = workbook ? new Set(workbook.formulaBlocks) : null;
   const typedIds = workbook?.typedBlocks ? new Set(workbook.typedBlocks) : null;
   const skippedCells = new Set<number>();
+  const workbookCells = new Map<number, { rowLabel: string; colHeading: string }>();
+  let tableHeadings: string[] = [];
   doc.descendants((node, pos) => {
     if (UNCOUNTED.has(node.type.name) || proposed(node)) return false;
-    if (workbook) {
-      if (node.type.name === "tableRow") {
-        let offset = pos + 1;
-        const cells: { from: number; to: number; blockId: unknown }[] = [];
-        node.forEach((child) => {
-          const from = offset;
-          const to = offset + child.nodeSize;
-          cells.push({ from, to, blockId: child.firstChild?.attrs[BLOCK_ID_ATTRIBUTE] });
-          offset = to;
-        });
-        const rowEnd = pos + node.nodeSize;
-        const rowClaims = input.claims.filter((claim) => claim.from >= pos && claim.to <= rowEnd);
-        if (
-          typedIds !== null &&
-          rowClaims.length === 0 &&
-          cells.some((c) => typeof c.blockId === "string" && formulaIds?.has(c.blockId)) &&
-          !cells.some((c) => typeof c.blockId === "string" && typedIds.has(c.blockId))
-        ) {
-          return false;
-        }
-        const first = cells[0];
-        const firstStanding =
-          first !== undefined &&
-          rowClaims.some(
-            (claim) =>
-              claim.from >= first.from &&
-              claim.to <= first.to &&
-              claim.check.judgedWith !== undefined &&
-              STANDING_ROW_STATES.has(claim.shown.state),
-          );
-        const laterMarked = cells
-          .slice(1)
-          .some((c) => rowClaims.some((claim) => claim.from >= c.from && claim.to <= c.to));
-        if (firstStanding && !laterMarked) {
-          for (const c of cells.slice(1)) skippedCells.add(c.from);
-        }
-        return true;
-      }
-      if (node.type.name === "tableCell" && skippedCells.has(pos)) return false;
-    }
     // An Analysis's own table and its caption are its run's, never sentences to check (#2378).
     if (
       node.type.name === "table" &&
@@ -268,6 +238,90 @@ function eachSentence(
     ) {
       visitTable?.(node, pos);
       return false;
+    }
+    if (workbook) {
+      if (node.type.name === "table") {
+        const firstRow = node.firstChild;
+        tableHeadings = [];
+        if (firstRow?.firstChild?.type.name === "tableHeader") {
+          firstRow.forEach((headerCell) => {
+            const para = headerCell.firstChild;
+            tableHeadings.push(para ? lineText(para).trim() : "");
+          });
+        }
+        return true;
+      }
+      if (node.type.name === "tableRow") {
+        if (node.firstChild?.type.name === "tableHeader") return false;
+        let offset = pos + 1;
+        const cells: { from: number; to: number; blockId: unknown; text: string }[] = [];
+        node.forEach((child) => {
+          const from = offset;
+          const to = offset + child.nodeSize;
+          const para = child.firstChild;
+          cells.push({
+            from,
+            to,
+            blockId: para?.attrs[BLOCK_ID_ATTRIBUTE],
+            text: para ? lineText(para).trim() : "",
+          });
+          offset = to;
+        });
+        const rowEnd = pos + node.nodeSize;
+        const rowClaims = input.claims.filter((claim) => claim.from >= pos && claim.to <= rowEnd);
+        const texts = cells.map((c) => c.text);
+        if (rowClaims.length === 0 && isWorkbookSection(texts)) return false;
+        if (
+          typedIds !== null &&
+          rowClaims.length === 0 &&
+          cells.some((c) => typeof c.blockId === "string" && formulaIds?.has(c.blockId)) &&
+          !cells.some((c) => typeof c.blockId === "string" && typedIds.has(c.blockId))
+        ) {
+          return false;
+        }
+        const anchorIndex = cells.findIndex((c) => c.text !== "");
+        const anchor = anchorIndex >= 0 ? cells[anchorIndex] : undefined;
+        const anchorStanding =
+          anchor !== undefined &&
+          rowClaims.some(
+            (claim) =>
+              claim.from >= anchor.from && claim.to <= anchor.to && isStandingRowClaim(claim),
+          );
+        const laterMarked =
+          anchorIndex >= 0 &&
+          cells
+            .slice(anchorIndex + 1)
+            .some((c) => rowClaims.some((claim) => claim.from >= c.from && claim.to <= c.to));
+        if (anchorStanding && !laterMarked) {
+          for (const c of cells.slice(anchorIndex + 1)) skippedCells.add(c.from);
+        }
+        const firstCell = cells[0];
+        if (typedIds !== null && firstCell !== undefined) {
+          const col0Marked = rowClaims.some(
+            (claim) => claim.from >= firstCell.from && claim.to <= firstCell.to,
+          );
+          if (!col0Marked) {
+            const col0Typed =
+              typeof firstCell.blockId === "string" && typedIds.has(firstCell.blockId);
+            const hasLaterValue = cells
+              .slice(1)
+              .some(
+                (c) =>
+                  c.text !== "" && !(typeof c.blockId === "string" && formulaIds?.has(c.blockId)),
+              );
+            if (!col0Typed || hasLaterValue) skippedCells.add(firstCell.from);
+          }
+        }
+        const rowLabel = cells[0]?.text ?? "";
+        cells.forEach((c, col) => {
+          workbookCells.set(c.from, {
+            rowLabel: col > 0 ? rowLabel : "",
+            colHeading: tableHeadings[col] ?? "",
+          });
+        });
+        return true;
+      }
+      if (node.type.name === "tableCell" && skippedCells.has(pos)) return false;
     }
     if (
       node.type.name === "paragraph" &&
@@ -326,6 +380,13 @@ function eachSentence(
     );
     const table = inTable(doc, pos);
     const value = table && inValueCell(doc, pos);
+    const cellInfo = (() => {
+      if (!workbook || !table) return undefined;
+      const $pos = doc.resolve(pos);
+      return $pos.parent.type.name === "tableCell"
+        ? workbookCells.get($pos.before($pos.depth))
+        : undefined;
+    })();
     const figures = inline.filter(({ node }) => node.type.name === CALCULATED_FIGURE_NODE);
     for (const span of sentences) {
       const { from, to } = span;
@@ -342,14 +403,22 @@ function eachSentence(
       const claim = input.claims.find((each) => each.from < to && each.to > from) ?? null;
       const hasFigures =
         figures.some(({ at }) => at >= span.start && at < span.end) || holdsFigures(words);
+      const skippedByWorkbook = (() => {
+        if (!workbook) return skipped.has(sentenceKey(words)) && !(value && hasFigures);
+        if (cellInfo) {
+          const trimmed = words.trim();
+          const val = cellInfo.colHeading ? `${cellInfo.colHeading}: ${trimmed}` : trimmed;
+          const said = cellInfo.rowLabel ? `${cellInfo.rowLabel} — ${val}` : val;
+          if (skipped.has(sentenceKey(said))) return true;
+        }
+        return skipped.has(sentenceKey(words));
+      })();
       const state = checkedSentence({
         text: words,
         hasFigures,
         check: claim?.shown ?? null,
         // As the core sends it: a value cell's figure is never left out by another sentence's words.
-        skipped:
-          (skipped.has(sentenceKey(words)) && !(value && hasFigures)) ||
-          keptOn(input.omitted ?? [], { from, to, text: words }),
+        skipped: skippedByWorkbook || keptOn(input.omitted ?? [], { from, to, text: words }),
         kept: keptOn(kept, { from, to, text: words }),
       });
       visit({

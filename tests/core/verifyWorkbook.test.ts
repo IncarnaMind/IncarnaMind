@@ -903,4 +903,35 @@ describe("Verify a workbook", () => {
       }),
     ).toEqual({ state: "needs-recheck", why: "context" });
   });
+
+  // protects=a workbook cell containing multiple sentences produces distinct per-sentence claims rather than duplicating the whole cell text (#3920); fails_when=both sentences receive identical said strings
+  test("a multi-sentence workbook cell produces distinct claims per sentence (#3920)", async () => {
+    const { core, sorted, sources } = await setUp();
+    const inline = (ref: string, words: string) =>
+      `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
+    const book = xlsxPackage({
+      sheets: [
+        {
+          name: "Terms",
+          xml: [
+            "<sheetData>",
+            `<row r="1">${inline("A1", "Topic")}${inline("B1", "Summary")}</row>`,
+            `<row r="2">${inline("A2", "Payment terms")}${inline("B2", "Clause 12 applies. Payment is due in 30 days.")}</row>`,
+            "</sheetData>",
+          ].join(""),
+        },
+      ],
+    });
+    const path = await writeSourceFile(sources, "MultiSentenceSort.xlsx", book);
+    const verified = await core.verifyDocument({ path, sheet: "Terms" });
+    if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+    expect(
+      (await core.findClaims({ requestId: crypto.randomUUID(), mindId: verified.mind.id })).kind,
+    ).toBe("found");
+    expect(sorted.flat()).toEqual([
+      "Terms",
+      "Payment terms — Summary: Clause 12 applies.",
+      "Payment terms — Summary: Payment is due in 30 days.",
+    ]);
+  });
 });

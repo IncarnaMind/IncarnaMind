@@ -266,6 +266,14 @@ export function workbookCellHeadings(element: Y.XmlElement): { row?: string; col
   return { ...(row && { row }), ...(column && { column }) };
 }
 
+/** A table cell or row's claim, its prompt context, and optional sibling-free standing frame. */
+export interface TableClaim {
+  claim: string;
+  context: string;
+  /** Table framing without sibling cell values (`[caption, section]`), for per-cell standing (#3920). */
+  frame?: string;
+}
+
 /**
  * A table's claim and context: for PDFs, decks and pre-upgrade workbooks, one row-anchored claim
  * on the row's first non-empty cell; for verified workbooks with typed-cell tracking (#3920),
@@ -275,7 +283,7 @@ export function workbookCellHeadings(element: Y.XmlElement): { row?: string; col
 export function tableClaim(
   sentence: SelectedSentence,
   workbook?: WorkbookCells,
-): { claim: string; context: string } | "not-a-claim" | null {
+): TableClaim | "not-a-claim" | null {
   if (!workbook || workbook.typed === null) return rowClaim(sentence, workbook);
   const found = tableOf(sentence.element);
   if (!found) return null;
@@ -285,7 +293,7 @@ export function tableClaim(
   const texts = cellsOf(row);
   if (isSection(texts)) return "not-a-claim";
   if (isIn(cell, workbook.formulas)) return "not-a-claim";
-  const text = texts[column] ?? "";
+  const text = sentence.text.trim();
   if (text === "") return "not-a-claim";
   if (column === 0) {
     if (!isIn(cell, workbook.typed)) return "not-a-claim";
@@ -312,6 +320,7 @@ export function tableClaim(
         : fullLabel;
   const section = sectionAbove(rows, row);
   const caption = captionOf(table);
-  const context = [caption, section, fullRow].filter((each) => each).join("\n");
-  return { claim, context: context || claim };
+  const frame = [caption, section].filter((each) => each).join("\n");
+  const context = [frame, fullRow].filter((each) => each).join("\n");
+  return { claim, context: context || claim, frame };
 }

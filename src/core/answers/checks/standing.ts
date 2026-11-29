@@ -33,7 +33,7 @@ import { legacyWorkbookRowClaim, tableClaim, type WorkbookCells } from "./verify
 // it at Checking or its cells don't add up (#2998). A reading that shows footings gives its own.
 const NO_FOOTING: NoteFooting = new Map();
 
-function workbookCellsOf(verification: Verification | null): WorkbookCells | undefined {
+export function workbookCellsOf(verification: Verification | null): WorkbookCells | undefined {
   const workbook = verification?.workbook;
   if (!workbook) return undefined;
   return {
@@ -139,9 +139,28 @@ export function standsOn(
   sentence: SelectedSentence,
   verification: Verification | null,
 ): { claim: string; context: string } {
+  const row = tableClaim(sentence, workbookCellsOf(verification));
+  // Per-cell workbook marks stand on their own claim, table frame and sheet — never live sibling
+  // cells, so accepting a change in one cell keeps sibling verdicts standing (#3920).
+  if (row !== null && row !== "not-a-claim" && row.frame !== undefined) {
+    const sheet = sheetOf(sentence, verification);
+    const held = sheet === null ? undefined : verification?.sheets?.[String(sheet)];
+    if (sheet !== null && held !== undefined) {
+      return { claim: row.claim, context: row.frame ? `${row.frame}\n\n${held}` : held };
+    }
+    return {
+      claim: row.claim,
+      context: [
+        wordsOf(sentence.element, 0, sentence.from).trim(),
+        row.frame,
+        ...framesAbove(sentence.element),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    };
+  }
   const said = saidOf(sentence, verification);
   if (said.onSlide !== undefined || said.onSheet !== undefined) return said;
-  const row = tableClaim(sentence, workbookCellsOf(verification));
   const table =
     row !== null && row !== "not-a-claim" && row.context !== row.claim ? [row.context] : [];
   return {

@@ -58,7 +58,8 @@ import {
   everySentence,
   type SelectedSentence,
 } from "../answers/checks/sentences";
-import { legacyCoveredRows, readingOf } from "../answers/checks/standing";
+import { legacyCoveredRows, readingOf, workbookCellsOf } from "../answers/checks/standing";
+import { tableClaim } from "../answers/checks/verifyTables";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANSWER_BLOCK,
@@ -435,9 +436,7 @@ export function readRecord(sources: RecordSources): {
 
   const doc = fragment.doc;
   const verification = doc ? verificationOf(doc) : null;
-  const workbook = verification?.workbook ?? null;
-  const formulaIds = workbook ? new Set(workbook.formulaBlocks) : null;
-  const typedIds = workbook?.typedBlocks ? new Set(workbook.typedBlocks) : null;
+  const workbookCells = workbookCellsOf(verification);
   const legacyRows = verification
     ? legacyCoveredRows(fragment, verification, {
         versions,
@@ -447,20 +446,14 @@ export function readRecord(sources: RecordSources): {
         footing,
       })
     : null;
-  const rowOnlyWorkedOut = (row: Y.XmlElement): boolean => {
-    if (!formulaIds || !typedIds) return false;
-    const ids = row.toArray().flatMap((cell) => {
-      const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
-      const id = para instanceof Y.XmlElement ? para.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-      return typeof id === "string" ? [id] : [];
-    });
-    return ids.some((id) => formulaIds.has(id)) && !ids.some((id) => typedIds.has(id));
-  };
   const skipped = new Set((doc ? mindCheckOf(doc)?.skipped : undefined) ?? []);
   const every = everySentence(fragment);
   const opinions = doc ? resolveOpinions(every, readOpinionSentences(doc)) : [];
-  const leftOut = (sentence: SelectedSentence) =>
-    (skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
+  const leftOut = (sentence: SelectedSentence, workbookClaim?: string) =>
+    (workbookCells
+      ? (workbookClaim !== undefined && skipped.has(sentenceKey(workbookClaim))) ||
+        skipped.has(sentenceKey(sentence.text))
+      : skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
     opinions.some(
       (each) =>
         each.blockId === sentence.blockId &&
@@ -477,12 +470,15 @@ export function readRecord(sources: RecordSources): {
       )
     )
       continue;
-    if (workbook) {
-      if (formulaIds?.has(sentence.blockId)) continue;
+    let workbookClaim: string | undefined;
+    if (workbookCells) {
+      const cellClaim = tableClaim(sentence, workbookCells);
+      if (cellClaim === "not-a-claim") continue;
+      if (cellClaim !== null) workbookClaim = cellClaim.claim;
       const cell = sentence.element.parent;
       const row = cell instanceof Y.XmlElement ? cell.parent : null;
-      if (row instanceof Y.XmlElement && row.nodeName === "tableRow") {
-        if (legacyRows?.has(row) || rowOnlyWorkedOut(row)) continue;
+      if (row instanceof Y.XmlElement && row.nodeName === "tableRow" && legacyRows?.has(row)) {
+        continue;
       }
     }
     const chart = sentence.element.nodeName === CHART_NODE;
@@ -501,7 +497,7 @@ export function readRecord(sources: RecordSources): {
         text: sentence.text,
         hasFigures: chart || (sentence.figures?.length ?? 0) > 0,
         check: null,
-        skipped: leftOut(sentence),
+        skipped: leftOut(sentence, workbookClaim),
         kept: false,
       }),
     });
