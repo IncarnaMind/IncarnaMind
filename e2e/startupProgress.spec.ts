@@ -12,11 +12,11 @@ import { coreOf, createDataFolder, dismissChatSetup, removeDataFolder } from "./
 import {
   copiesWith,
   devToolsPort,
-  helpersOn,
   inCopyWindow,
   killCopies,
   printedDevToolsPort,
   startLifecycleCopy,
+  waitForHelpersToEnd,
   windowsOf,
   windowsOfCopy,
 } from "./lifecycle";
@@ -71,14 +71,22 @@ async function teardownStartup(diagnostics = collectStartupDiagnostics): Promise
     try {
       killCopies(tag);
       await expect.poll(() => copiesWith(tag, true)).toEqual([]);
-      await expect.poll(() => helpersOn(data)).toEqual([]);
     } catch (error) {
       failures.push(error);
     }
+    let helpersEnded = true;
     try {
-      await removeDataFolder(data);
+      await waitForHelpersToEnd(data);
     } catch (error) {
       failures.push(error);
+      helpersEnded = false;
+    }
+    if (helpersEnded) {
+      try {
+        await removeDataFolder(data);
+      } catch (error) {
+        failures.push(error);
+      }
     }
     try {
       await rm(home, { recursive: true, force: true, maxRetries: 3 });
