@@ -945,7 +945,7 @@ for (const language of LANGUAGES) {
       await page.hover();
       await page.getByTestId("tab-close").click();
       await expect(window.getByTestId("document-tab")).toHaveCount(0);
-      await window.getByRole("tab", { name: NOTE[language], exact: true }).click();
+      await pointAndClick(window, window.getByRole("tab", { name: NOTE[language], exact: true }));
       await expect(shownTab(window)).toHaveAttribute("aria-label", NOTE[language]);
     }
     await app.close();
@@ -975,11 +975,11 @@ for (const language of LANGUAGES) {
         const at = `${count} tabs at ${width} px`;
         await setWindowSize(app, window, width, 900);
         const note = window.getByRole("tab", { name: NOTE[language], exact: true });
-        await note.click();
+        await pointAndClick(window, note);
         await openDocumentAt(window, { documentId: report, ...OPENS_PDF });
         await expect(window.getByTestId("document-tab")).toHaveCount(1);
         // Below 1,000 px the page comes to the front of the one strip; the Note is shown again.
-        await note.click();
+        await pointAndClick(window, note);
         const list = listAt(window, 0);
         await expect(list.locator('[role="tab"][aria-selected="true"]')).toHaveAttribute(
           "aria-label",
@@ -1017,7 +1017,7 @@ for (const language of LANGUAGES) {
     }
     await openAssistant(window);
     const note = window.getByRole("tab", { name: NOTE[language], exact: true });
-    await note.click();
+    await pointAndClick(window, note);
     await openDocumentAt(window, { documentId: report, ...OPENS_PDF });
     await expect(window.getByTestId("tab-group")).toHaveCount(2);
 
@@ -1454,7 +1454,7 @@ for (const language of LANGUAGES) {
     await expectResting(window, "closed from its menu");
 
     // ⌘W closes the shown tab at the strip's start.
-    await list.getByRole("tab").first().click();
+    await pointAndClick(window, list.getByRole("tab").first());
     await expect(shownTab(window)).toHaveAttribute("aria-label", nameOf(language, 0));
     await window.keyboard.press("ControlOrMeta+w");
     await tabsLeft(3);
