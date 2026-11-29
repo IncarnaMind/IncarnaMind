@@ -7800,6 +7800,29 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     },
   );
 
+  // protects=when a later call of a request tips its changes over most of the User's own text, the agent is told the request's earlier changes, told applied, wait with it (#3917); fails_when=the later call counts only its own change waiting, and the agent tells the User the earlier one applied
+  it("tells the agent its earlier changes wait too once a later call of the request is held", async () => {
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const { version } = await readNamed(agent, mindId);
+      said.push(await change(agent, mindId, version, [{ paragraph: "¶2", text: TENTH }]));
+      const next = structured<Proposed>(said[0]).version;
+      said.push(await change(agent, mindId, next, [{ paragraph: "¶1", text: PEOPLE }]));
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "say it in plainer words" });
+    const end = await ended();
+    expect(structured<Proposed>(said[0]).status).toBe("applied");
+    expect(structured<Proposed>(said[1])).toMatchObject({
+      status: "waiting",
+      waiting: 2,
+      why: "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
+    });
+    expect((await applyEnd(core, client, mindId, end))?.held).toBe(true);
+  });
+
   // protects=a change asked from a window that has since closed, or whose page started again, is told it waits for the User, as no window is left to apply it (#3917); fails_when=it is told applied though nothing will apply it
   it.each(["windowGone", "windowReloaded"] as const)(
     "tells the agent its change waits once the window that asked is gone (%s)",

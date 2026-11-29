@@ -5049,6 +5049,14 @@ export function createAgentAccess(
                   ? ("most" as const)
                   : null
               : null;
+          // The request's earlier changes here, told they applied, now wait with this one.
+          const earlier =
+            holds === null
+              ? 0
+              : waitingChanges(
+                  blocks,
+                  (each) => each.request !== request && requestOwn.has(each.request),
+                );
           return {
             ...proposed,
             kinds,
@@ -5057,6 +5065,7 @@ export function createAgentAccess(
             stateVector,
             moved,
             holds,
+            earlier,
             ...leftAs(blocks),
           };
         };
@@ -5220,9 +5229,21 @@ export function createAgentAccess(
           result: {
             mindId: mind.id,
             status: applied ? "applied" : "waiting",
-            waiting: applied ? 0 : written.waiting,
-            ...((held || written.holds === "most") && { why: t("agents.propose.heldMostText") }),
-            ...(written.holds === "window" && { why: t("agents.propose.windowGone") }),
+            waiting: applied ? 0 : written.waiting + written.earlier,
+            ...((held || written.holds === "most") && {
+              why: t(
+                written.earlier > 0
+                  ? "agents.propose.heldMostTextWithEarlier"
+                  : "agents.propose.heldMostText",
+              ),
+            }),
+            ...(written.holds === "window" && {
+              why: t(
+                written.earlier > 0
+                  ? "agents.propose.windowGoneWithEarlier"
+                  : "agents.propose.windowGone",
+              ),
+            }),
             ...(!held &&
               front !== null &&
               !askedHere && { why: t("agents.propose.outsideSelection") }),
