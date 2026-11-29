@@ -9710,7 +9710,7 @@ export const en = {
   "noteAsk.problem.update":
     "This version of {agent} can’t work in a note. Update it, then send it again.",
   "noteAsk.problem.provider-needed":
-    "Nothing was sent — run opencode auth login in your terminal to set up your own provider.",
+    "Nothing was sent — set up your own provider in OpenCode with opencode auth login.",
   "noteAsk.problem.bad-config":
     "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON.",
   "noteAsk.problem.no-answer":

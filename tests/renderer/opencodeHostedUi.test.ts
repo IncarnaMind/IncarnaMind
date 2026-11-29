@@ -88,8 +88,8 @@ describe("OpenCode hosted-model ConsentDialog, NoteModelChoice, and PrivacyServi
       expect(t("consent.dialog.opencodeHosted.allow")).toBe(language === "en" ? "Send" : "发送");
       expect(t("noteAsk.problem.provider-needed")).toBe(
         language === "en"
-          ? "Nothing was sent — run opencode auth login in your terminal to set up your own provider."
-          : "未发送任何内容：请在终端运行 opencode auth login 配置你自己的模型服务。",
+          ? "Nothing was sent — set up your own provider in OpenCode with opencode auth login."
+          : "未发送任何内容：请先在 OpenCode 中配置你自己的模型服务（opencode auth login）。",
       );
       expect(t("noteAsk.problem.bad-config")).toBe(
         language === "en"

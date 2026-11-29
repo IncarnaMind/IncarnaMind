@@ -370,7 +370,7 @@ test("OpenCode hosted model (opencode/*): holds session/prompt before consent, D
     await ended(window, mindId, before);
     expect((await sentMethods()).filter((method) => method === "session/prompt")).toEqual([]);
     await expect(group(window).getByTestId("note-ask-problem")).toHaveText(
-      "Nothing was sent — run opencode auth login in your terminal to set up your own provider.",
+      "Nothing was sent — set up your own provider in OpenCode with opencode auth login.",
     );
     const askableClients = await window.evaluate(async (id) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
