@@ -178,16 +178,19 @@ function listenOn(server: Server, path: string, signal?: AbortSignal): Promise<v
     const onAbort = () => {
       cleanup();
       if (server.listening) {
-        server.close();
-      } else {
-        const ignoreError = () => undefined;
-        server.once("error", ignoreError);
-        server.once("listening", () => {
-          server.off("error", ignoreError);
-          server.close();
-        });
+        server.close(() => fail(abortError()));
+        return;
       }
-      fail(abortError());
+      const onLateError = () => {
+        server.off("listening", onLateListening);
+        fail(abortError());
+      };
+      const onLateListening = () => {
+        server.off("error", onLateError);
+        server.close(() => fail(abortError()));
+      };
+      server.once("error", onLateError);
+      server.once("listening", onLateListening);
     };
     server.once("error", onError);
     server.once("listening", onListening);
@@ -506,16 +509,25 @@ export async function listenForAgents(
     if (signal?.aborted) throw abortError();
   }
 
+  let secured = false;
   let ready = false;
   const sockets = new Set<Socket>();
+  const pending = new Set<Socket>();
   const makeServer = options?.createServer ?? createServer;
   const server = makeServer((socket) => {
-    if (!ready) {
+    if (!secured) {
       socket.destroy();
       return;
     }
     sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
+    socket.once("close", () => {
+      sockets.delete(socket);
+      pending.delete(socket);
+    });
+    if (!ready) {
+      pending.add(socket);
+      return;
+    }
     onConnection(socket);
   });
 
@@ -542,6 +554,7 @@ export async function listenForAgents(
       await closeServer(server, sockets);
       throw abortError();
     }
+    secured = true;
     ready = true;
     return {
       path,
@@ -589,6 +602,7 @@ export async function listenForAgents(
     if (signal?.aborted) throw abortError();
     await unixOps.chmod(path, 0o600);
     if (signal?.aborted) throw abortError();
+    secured = true;
     const bound = await unixOps.lstat(path);
     if (signal?.aborted) throw abortError();
     if (
@@ -619,6 +633,10 @@ export async function listenForAgents(
     throw abortError();
   }
   ready = true;
+  for (const socket of pending) {
+    pending.delete(socket);
+    if (!socket.destroyed) onConnection(socket);
+  }
   return {
     path,
     close: () => closeServer(server, sockets),
