@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
-import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import {
   inspectOpenCodePermissions,
   mergeOpenCodeConfig,
@@ -43,7 +43,6 @@ const STEP_MS = 10 * 60_000;
 const HEARD_EVERY_MS = 1_000;
 const SAY_EVERY_MS = 1_000;
 const MAX_THOUGHT_CHARS = 4000;
-const RAW_TIMES = 8;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -579,6 +578,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
 
       if (status === "completed" || status === "failed") {
         going.delete(callId);
+        toolCalls.delete(callId);
         const existing = ownSteps.get(callId);
         if (existing) {
           ownSteps.delete(callId);
@@ -622,11 +622,26 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       signal: run.signal,
       end: cancelAndEnd,
       maxBytes: run.maxBytes,
-      rawMaxBytes: run.maxBytes * RAW_TIMES,
+      lineMaxBytes: MAX_LINE_BYTES,
+      // What IncarnaMind keeps of OpenCode's messages (#3955): a question while it waits, and each
+      // call of the request, merged as it updates until it ends. The words and thinking as they
+      // come keep at most a few thousand characters; the rest is read and let go: a call's end and
+      // what it returned, what answers IncarnaMind's own requests, every other update, and another
+      // session's.
       counted: (message) => {
-        if (text(message.method) !== "session/update") return true;
-        const kind = text(object(object(message.params).update).sessionUpdate);
-        return kind !== "agent_message_chunk" && kind !== "agent_thought_chunk";
+        const method = text(message.method);
+        if (method === "session/request_permission") return true;
+        if (method !== "session/update") return false;
+        const params = object(message.params);
+        const from = text(params.sessionId);
+        if (from !== "" && sessionId !== null && from !== sessionId) return false;
+        const update = object(params.update);
+        const kind = text(update.sessionUpdate);
+        const status = text(update.status);
+        return (
+          kind === "tool_call" ||
+          (kind === "tool_call_update" && status !== "completed" && status !== "failed")
+        );
       },
       stallMs: run.stallMs,
       busy: () => {
@@ -741,7 +756,7 @@ export async function deleteOpenCodeSessions(
     signal,
     end: () => tree.end(),
     maxBytes: 1024 * 1024,
-    rawMaxBytes: 8 * 1024 * 1024,
+    lineMaxBytes: 8 * 1024 * 1024,
     begin(stdin) {
       rpc = acpWriter<boolean>(stdin);
       const writer = rpc;

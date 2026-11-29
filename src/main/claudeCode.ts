@@ -10,7 +10,7 @@ import type { ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
 import type { Places } from "./ownPlaces";
 
@@ -24,7 +24,7 @@ export interface ClaudeCodeTurn {
   systemPrompt: string;
   prompt: string;
   signal: AbortSignal;
-  /** The most the turn may print; past it, it is stopped. */
+  /** The most of the turn IncarnaMind may keep (`keptOfClaudeCode`); past it, it is stopped. */
   maxResponseBytes: number;
   /**
    * IncarnaMind's server, as a file of MCP settings only the User's account can read, and the
@@ -202,8 +202,27 @@ export async function runClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<Record<st
   return turn.own ? readOwnTurn(child, turn, turn.own) : readTurn(child, turn);
 }
 
-/** How much more than `maxResponseBytes` a turn may print with its words and calls as they come. */
-const RAW_TIMES = 8;
+/**
+ * Whether IncarnaMind keeps any of a message of Claude Code's (#3955): its words and calls, a
+ * result, and a question for the User, which waits to be answered. The rest is read and let go:
+ * the words and thinking as they come (at most a few thousand characters of each stay, for the line
+ * that shows them) and a call's input until its whole message comes, its thinking alone, the
+ * thinking ticks, what it says as it starts (only a few facts of it stay), its status and its
+ * background tasks, a Tool's result and the pictures in it, and the echo of what was sent.
+ */
+export const keptOfClaudeCode = (message: Record<string, unknown>): boolean => {
+  if (message.type === "result") return true;
+  if (message.type === "control_request") return object(message.request).subtype === "can_use_tool";
+  if (message.type !== "assistant") return false;
+  const content = object(message.message).content;
+  return (
+    !Array.isArray(content) ||
+    content.some((part) => {
+      const type = object(part).type;
+      return type !== "thinking" && type !== "redacted_thinking";
+    })
+  );
+};
 
 function readTurn(child: ChildProcess, turn: ClaudeCodeTurn) {
   const { signal } = turn;
@@ -218,9 +237,8 @@ function readTurn(child: ChildProcess, turn: ClaudeCodeTurn) {
     agent: "Claude Code",
     signal,
     maxBytes: turn.maxResponseBytes,
-    rawMaxBytes: turn.partial ? turn.maxResponseBytes * RAW_TIMES : turn.maxResponseBytes,
-    // Its words and calls as they came repeat what the whole messages say.
-    counted: (message) => message.type !== "stream_event",
+    lineMaxBytes: turn.partial ? MAX_LINE_BYTES : turn.maxResponseBytes,
+    counted: keptOfClaudeCode,
     ...(turn.stallMs !== undefined && { stallMs: turn.stallMs }),
     ...(turn.progressed && { progressed: turn.progressed }),
     ...(turn.busy && { busy: turn.busy }),
@@ -442,8 +460,8 @@ function readOwnTurn(
     signal: AbortSignal.any([turn.signal, unanswered.signal, settled.signal]),
     end: tree.end,
     maxBytes: turn.maxResponseBytes,
-    rawMaxBytes: turn.partial ? turn.maxResponseBytes * RAW_TIMES : turn.maxResponseBytes,
-    counted: (message) => message.type !== "stream_event",
+    lineMaxBytes: turn.partial ? MAX_LINE_BYTES : turn.maxResponseBytes,
+    counted: keptOfClaudeCode,
     startsRequest: (msg) =>
       msg.type === "user" &&
       msg.isReplay === true &&

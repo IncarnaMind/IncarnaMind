@@ -19,6 +19,7 @@ import type { OwnAiFailure, OwnAiProgress, OwnAiStatus } from "../core/adapters"
 import type { AgentLaunch } from "../core/api";
 import {
   findOnPath,
+  MAX_LINE_BYTES,
   object,
   older,
   processes,
@@ -499,7 +500,13 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
       agent: "Codex",
       signal: run.signal,
       maxBytes: run.maxBytes,
-      rawMaxBytes: run.maxBytes,
+      lineMaxBytes: MAX_LINE_BYTES,
+      // What IncarnaMind keeps of a check's events (#3955): a call as it starts, and a whole
+      // message's words. The rest is read and let go: what a call returned, its thinking, and the
+      // turn's notices, of which only a few hundred characters stay.
+      counted: (message) =>
+        (message.type === "item.started" && object(message.item).type === "mcp_tool_call") ||
+        (message.type === "item.completed" && object(message.item).type === "agent_message"),
       stallMs: run.stallMs,
       busy: () => calls.size > 0,
       begin(stdin) {

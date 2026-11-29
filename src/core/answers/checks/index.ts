@@ -1758,6 +1758,7 @@ export function createChecks(options: ChecksOptions) {
       withScopeMind(mindId, () =>
         judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion),
       ),
+    toJudgeOutside: (mindId: string) => withScopeMind(mindId, () => judgedOutside.toJudge(mindId)),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 
     /** A Document's status changed: a new version has its Folder's Minds checked for contradictions. */

@@ -325,16 +325,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   /**
    * The sentences with no result that stands for the agent now, in the Note's order: those the
    * Note counts as not checked yet, as the Note's own Check reads them, and those whose result no
-   * longer stands for `reader` (`readingOf`).
+   * longer stands for `reader` (`readingOf`); with no reader, every settled result stands.
    */
   const pending = (
     blocks: Y.XmlFragment,
     lines: readonly Line[],
     skipped: ReadonlySet<string>,
-    reader: Reader,
+    reader: Reader | null,
   ): Line[] => {
     const marks = markedSentences(blocks);
-    const reading = readingOf(blocks, reader);
+    const reading = reader ? readingOf(blocks, reader) : null;
     return lines.filter(
       (sentence) =>
         !(skipped.has(sentence.key) && !sentence.always) &&
@@ -345,7 +345,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             to > sentence.from &&
             check.text === sentence.text &&
             isSettled(check) &&
-            reading.ofSentence(sentence, check).state !== "needs-recheck",
+            reading?.ofSentence(sentence, check).state !== "needs-recheck",
         ),
     );
   };
@@ -466,6 +466,19 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           },
         };
       });
+    },
+
+    /**
+     * About how many of the Note's sentences hold no result yet, every settled result standing:
+     * whether a check an agent ran left any to judge (#3955).
+     */
+    toJudge(mindId: string): number {
+      options.requireMind(mindId);
+      const skipped = skippedOf(mindId);
+      return content.read(
+        mindId,
+        (blocks) => pending(blocks, linesOf(blocks).lines, skipped, null).length,
+      );
     },
 
     /** Marks the task's sentences with `judged`, the agent `agent` named as the model that judged. */

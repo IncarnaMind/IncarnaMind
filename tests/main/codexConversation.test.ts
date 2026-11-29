@@ -679,7 +679,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(await untakenOver.ended).toEqual({ kind: "failed", reason: "timeout" });
   }, 20_000);
 
-  // protects=the counted and raw output caps reset per request on Codex so two requests can each print under the cap while one request exceeding its own cap still stops (#3815); fails_when=a late request fails the output cap from earlier turns' bytes or prints past its own cap
+  // protects=what is kept of each request on Codex resets per request so two requests can each keep under the cap, its words as they come never count, while one request keeping past its own cap still stops with its own reason (#3815, #3955); fails_when=a late request fails the output cap from earlier turns' bytes or keeps past its own cap
   it("counts the output cap per request across steered turns", async () => {
     await mode("conv-steer-bytes");
     const ok = converse({
@@ -694,7 +694,23 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       maxRunBytes: 4_500,
       meanwhile: (send) => send("turn-2", "over"),
     });
-    expect(await over.ended).toEqual({ kind: "failed", reason: "other" });
+    expect(await over.ended).toEqual({ kind: "failed", reason: "too-much" });
+  }, 20_000);
+
+  // protects=what only says Codex is working, and what is read and let go (thinking as it comes, a command's output, a call's result with a picture, the turn's notices), never counts towards what a request may keep, however much of it comes, while words it keeps past the cap stop it with its own reason (#3955); fails_when=a long honest Codex run is cut off as "stopped before it finished", or a runaway goes on
+  it("counts only what it keeps of a request towards the cap", async () => {
+    // Some 2 MB of progress and results let go, and four commands' starts, under 2 kB, kept.
+    await mode("conv-progress-bytes");
+    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Read them all.",
+    });
+
+    await mode("conv-kept-bytes");
+    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
   }, 20_000);
 
   // protects=a subagent thread's userMessage with a clientId on the same Codex connection never resets the main request's time limit or output cap (#3815); fails_when=subagent traffic buys the main request extra time or bytes
@@ -705,7 +721,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     await mode("conv-subagent-bytes");
     expect(await converse({ maxRunBytes: 4_500 }).ended).toEqual({
       kind: "failed",
-      reason: "other",
+      reason: "too-much",
     });
   }, 20_000);
 

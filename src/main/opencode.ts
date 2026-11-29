@@ -220,7 +220,7 @@ export async function probeOpenCodeAcp(
       signal: combined,
       end: () => tree.end(),
       maxBytes: 256 * 1024,
-      rawMaxBytes: 1024 * 1024,
+      lineMaxBytes: 1024 * 1024,
       begin(stdin) {
         stdin.write(
           `${JSON.stringify({

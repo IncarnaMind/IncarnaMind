@@ -45,6 +45,7 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   update: "failed",
   "bad-config": "failed",
   other: "failed",
+  "too-much": "too-much",
 };
 
 export interface OwnAiChecksOptions {
@@ -73,6 +74,8 @@ export interface OwnAiChecksOptions {
   heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
   /** None of the Note's Documents is read yet, and some are being read. */
   stillReading(mindId: string): boolean;
+  /** About how many sentences of the Note, or of the reply checked, hold no result yet. */
+  toJudge?(mindId: string): number;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   onActivity(listener: (activity: AgentActivity) => void): () => void;
@@ -268,6 +271,17 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       lost ??= options.heldBack(pairing, target.scopeMindId);
       if (lost) stop.abort();
     });
+    const leftToJudge = (): number | null => {
+      try {
+        return options.toJudge?.(target.targetId) ?? null;
+      } catch (error) {
+        // The Note may have been deleted meanwhile: then nothing says the check is done.
+        options.log.warn("agents.ownCheckLeft", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        return null;
+      }
+    };
     const prompt =
       target.kind === "reply"
         ? `The User pressed Check on a reply in their note “${options.titleOf(target.scopeMindId)}” (mindId: ${target.targetId}). Check it.`
@@ -303,15 +317,25 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         offReach();
         await grant.end();
         running.delete(target.targetId);
-        const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem"> = lost
+        // Every sentence holds a result once its marks landed: the check is done, however the run
+        // ended after them (#3955).
+        const done =
+          end.kind === "failed" && landed && !lost && !signal.aborted && leftToJudge() === 0;
+        const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "marked"> = lost
           ? { outcome: "failed", problem: lost }
           : signal.aborted
             ? { outcome: "stopped", problem: null }
-            : end.kind === "failed"
-              ? { outcome: "failed", problem: PROBLEM_OF[end.reason] }
-              : landed
-                ? { outcome: "landed", problem: null }
-                : { outcome: "failed", problem: "no-marks" };
+            : done
+              ? { outcome: "landed", problem: null }
+              : end.kind === "failed"
+                ? {
+                    outcome: "failed",
+                    problem: PROBLEM_OF[end.reason],
+                    ...(landed && { marked: true }),
+                  }
+                : landed
+                  ? { outcome: "landed", problem: null }
+                  : { outcome: "failed", problem: "no-marks" };
         if (!begun) {
           // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
           // is leaves the check to the link with nothing said; any other says why in the press's line.

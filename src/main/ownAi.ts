@@ -22,7 +22,15 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { OwnAiEnd, OwnAiFailure, OwnAiRunner, OwnAiStatus } from "../core/adapters";
-import { endLeftRuns, object, older, processes, StalledError, short } from "./agentCommand";
+import {
+  endLeftRuns,
+  OutputTooLargeError,
+  object,
+  older,
+  processes,
+  StalledError,
+  short,
+} from "./agentCommand";
 import { resolveCommandOnPath } from "./claudeBinary";
 import {
   ClaudeCodeHookError,
@@ -59,6 +67,11 @@ export const LOWEST_CLAUDE_CODE = "2.1.248";
  * a question of the AI's waits on the User doesn't count (#3677, #3815).
  */
 const RUN_MS = 15 * 60_000;
+/**
+ * The most of one request IncarnaMind keeps of what the AI prints: its words, its calls, its
+ * questions and its result (#3955). What only says it is working, and what is read and let go,
+ * as a Tool's result and the pictures in it, doesn't count: the run's time bounds those.
+ */
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
 /** As much of the agent's last reply as the Note's label and its conversation show. */
 const MAX_REPLY_CHARS = 4000;
@@ -278,7 +291,7 @@ export function createOwnAi({
   conversations?: string;
   /** How long each request may take before it is stopped. */
   runMs?: number;
-  /** The most each request may print before it is stopped. */
+  /** The most of each request IncarnaMind may keep before it is stopped. */
   maxRunBytes?: number;
   /** How long a run may send nothing before it is stopped as stalled. */
   stallMs?: number;
@@ -462,6 +475,7 @@ export function createOwnAi({
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
+      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       console.warn(
         "A request of a Note's conversation on Codex failed:",
         error instanceof Error ? error.message : "unknown",
@@ -507,6 +521,7 @@ export function createOwnAi({
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
+      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       console.warn(
         "A run of the User's own Codex failed:",
         error instanceof Error ? error.message : "unknown",
@@ -711,7 +726,7 @@ export function createOwnAi({
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
         signal,
-        maxBytes: MAX_RUN_BYTES,
+        maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(noted && { processes: noted }),
@@ -720,6 +735,7 @@ export function createOwnAi({
       if (request.signal.aborted) throw error;
       if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
       if (signal.aborted) return { kind: "failed", reason: "timeout" };
+      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
       console.warn(
         "A request of a Note's conversation on OpenCode failed:",
         error instanceof Error ? error.message : "unknown",
@@ -1305,6 +1321,7 @@ export function createOwnAi({
         if (error instanceof StalledError) return { kind: "failed", reason: failure ?? "stalled" };
         if (compactionStuck) return { kind: "failed", reason: failure ?? "compaction" };
         if (signal.aborted) return { kind: "failed", reason: "timeout" };
+        if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
         console.warn(
           "A run of the User's own AI failed:",
           error instanceof Error ? error.message : "unknown",

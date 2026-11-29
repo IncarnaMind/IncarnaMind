@@ -1046,6 +1046,37 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
   });
 
+  // protects=a request whose AI changed the Note, or wrote a page, before a limit stopped it lands with that work and why it stopped, kept with the conversation; one that changed nothing before the same limit still fails (#3955); fails_when=the User reads "stopped before it finished" with Try again, which makes it again, over work that is there
+  it("lands what a request did before a limit stopped it, with why it stopped", async () => {
+    const changing = runner(async (agent, request) => {
+      await rewrite(agent, mindIdOf(request), [[FARES, FARES.toUpperCase()]]);
+      return { kind: "failed", reason: "too-much" };
+    });
+    const changed = await written(changing.adapter);
+    const convId = convOf(
+      await changed.core.askInNote({ mindId: changed.mindId, words: "in capitals" }),
+    );
+    const end = await changed.ended();
+    expect(end).toMatchObject({ state: "landed", problem: "too-much" });
+    expect(end?.applied.map((each) => each.mindId)).toEqual([changed.mindId]);
+    expect(await changed.core.noteConversation(convId)).toMatchObject([
+      { outcome: "landed", problem: "too-much" },
+    ]);
+
+    const publishing = runner(async (agent) => {
+      await agent.callTool({ name: "publish_canvas", arguments: PAGE });
+      return { kind: "failed", reason: "timeout" };
+    });
+    const published = await written(publishing.adapter);
+    await published.core.askInNote({ mindId: published.mindId, words: "make a page of it" });
+    expect(await published.ended()).toMatchObject({ state: "landed", problem: "timeout" });
+
+    const idle = runner(async () => ({ kind: "failed", reason: "too-much" }));
+    const nothing = await written(idle.adapter);
+    await nothing.core.askInNote({ mindId: nothing.mindId, words: "in capitals" });
+    expect(await nothing.ended()).toMatchObject({ state: "failed", problem: "too-much" });
+  });
+
   // protects=a request whose AI has answered while a command it started runs on in the background tells its words at once, and that it waits on that command, never going quiet as an AI that says nothing would; Stop then lands it with those words and the line that the work was stopped, as the time bound does (#3903); fails_when=the User sees "Still waiting" with no words for up to 15 minutes, or Stop loses the answer
   it("tells the words of an answer the AI reads on past, and keeps them on Stop", async () => {
     const ANSWER = "The preview server is at http://localhost:8761.";

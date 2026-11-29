@@ -257,6 +257,7 @@ const RETRIED: ReadonlySet<string> = new Set([
   "outside",
   "unreadable",
   "service",
+  "too-much",
   "no-reply",
 ]);
 

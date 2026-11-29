@@ -286,6 +286,68 @@ async function act(mode, prompt) {
   } else if (mode === "conv-next-slow") {
     await new Promise((resolve) => setTimeout(resolve, 700));
     reply("First slow.");
+  } else if (mode === "conv-progress-bytes" || mode === "conv-kept-bytes") {
+    // What only says Codex is working, and what is read and let go (#3955): thinking as it comes,
+    // a command's output, a call's result with a picture in it, and the turn's notices.
+    for (let n = 0; n < 40; n++) {
+      const reasoning = `reasoning-${n}`;
+      item(true, { type: "reasoning", id: reasoning, summary: [], content: [] });
+      notify("item/reasoning/textDelta", {
+        threadId: thread,
+        turnId: turn,
+        itemId: reasoning,
+        delta: "r".repeat(10_000),
+      });
+      item(false, { type: "reasoning", id: reasoning, summary: [], content: ["r".repeat(10_000)] });
+      item(false, {
+        type: "mcpToolCall",
+        id: `call-${n}`,
+        server: "incarnamind",
+        tool: "read_mind",
+        status: "completed",
+        arguments: {},
+        result: { content: [{ type: "image", data: "A".repeat(10_000), mimeType: "image/png" }] },
+      });
+      notify("thread/tokenUsage/updated", {
+        threadId: thread,
+        turnId: turn,
+        tokenUsage: { total: { totalTokens: n * 1_000 }, last: { totalTokens: 1_000 } },
+      });
+    }
+    for (let n = 0; n < 4; n++) {
+      const exec = `exec-${n}`;
+      const body = {
+        type: "commandExecution",
+        id: exec,
+        command: "/bin/zsh -lc 'ls'",
+        cwd,
+        commandActions: [{ type: "listFiles", command: "ls", path: null }],
+      };
+      item(true, { ...body, status: "inProgress" });
+      for (let part = 0; part < 10; part++)
+        notify("item/commandExecution/outputDelta", {
+          threadId: thread,
+          turnId: turn,
+          itemId: exec,
+          delta: "o".repeat(10_000),
+        });
+      item(false, {
+        ...body,
+        status: "completed",
+        exitCode: 0,
+        aggregatedOutput: "o".repeat(100_000),
+      });
+    }
+    if (mode === "conv-kept-bytes") {
+      for (let n = 0; n < 8; n++)
+        item(false, {
+          type: "agentMessage",
+          id: `said-${n}`,
+          text: "k".repeat(2_000),
+          phase: "commentary",
+        });
+    }
+    reply("Read them all.");
   } else if (mode === "conv-steer-bytes") {
     const emitBytes = (counted, raw) => {
       if (counted > 0) {

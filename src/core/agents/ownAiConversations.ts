@@ -119,6 +119,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   update: "update",
   "bad-config": "bad-config",
   other: "failed",
+  "too-much": "too-much",
 };
 
 /**
@@ -1525,7 +1526,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const outcomeOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> =>
       end.kind === "failed"
         ? {
-            state: "failed",
+            // What it made or changed stays: the request is told as landed, with why it stopped (#3955).
+            state: landedIn(of) ? "landed" : "failed",
             problem: end.reason === "lost-conversation" ? "failed" : PROBLEM_OF[end.reason],
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
@@ -1555,7 +1557,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       endedAtAsk = false,
     ) => {
       if (current === of) current = null;
-      if (outcome.state === "failed") {
+      if (outcome.state === "failed" || outcome.problem !== null) {
         options.log.warn("agents.ownAiConversation.ended", {
           problem: outcome.problem ?? "failed",
         });
@@ -3032,12 +3034,13 @@ const taking = (turnId: string, startedAt: string): Taken => ({
 const LOOKS = new Set(["read", "web", "search", "other"]);
 const RAN = new Set(["once", "suggested", "request"]);
 
+/** Whether a request made, changed or saved something in IncarnaMind: a Note, a change, a file. */
+const landedIn = (of: Taken) =>
+  of.wrote || of.applied.length > 0 || of.waiting.size > 0 || of.made.length > 0;
+
 /** Whether a request changed, made or saved nothing, in IncarnaMind or with a tool of the AI's own. */
 const changedNothing = (of: Taken) =>
-  !of.wrote &&
-  of.applied.length === 0 &&
-  of.waiting.size === 0 &&
-  of.made.length === 0 &&
+  !landedIn(of) &&
   of.steps.every(
     (step) =>
       step.kind !== "own" ||

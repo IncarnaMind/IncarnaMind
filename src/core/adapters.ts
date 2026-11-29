@@ -1794,6 +1794,8 @@ export type OwnAiFailure =
   | "update"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
+  /** The agent printed more of one request than IncarnaMind keeps (#3955), and was stopped. */
+  | "too-much"
   | "other";
 
 /**

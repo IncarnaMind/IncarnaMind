@@ -11,7 +11,7 @@ import type { Writable } from "node:stream";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
-import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { TOOL_OUTPUT_TOKENS } from "./codex";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import { type Asking, itemActionOf, questionOf, refusalOf } from "./codexAsks";
@@ -49,19 +49,8 @@ const STEP_MS = 10 * 60_000;
 const HEARD_EVERY_MS = 1_000;
 const SAY_EVERY_MS = 1_000;
 const MAX_THOUGHT_CHARS = 4000;
-const RAW_TIMES = 8;
-
-/** Notifications that repeat what a whole item says, or say nothing of the request. */
-const NOT_COUNTED = new Set([
-  "item/agentMessage/delta",
-  "item/reasoning/summaryTextDelta",
-  "item/reasoning/textDelta",
-  "item/commandExecution/outputDelta",
-  "item/fileChange/outputDelta",
-  "turn/moderationMetadata",
-  "thread/tokenUsage/updated",
-  "account/rateLimits/updated",
-]);
+/** Items whose start IncarnaMind keeps nothing of: a request's echo, its thinking, a compaction. */
+const STARTS_KEPT_NOT = new Set(["userMessage", "reasoning", "contextCompaction"]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -539,8 +528,21 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       signal: run.signal,
       end: tree.end,
       maxBytes: run.maxBytes,
-      rawMaxBytes: run.maxBytes * RAW_TIMES,
-      counted: (message) => !NOT_COUNTED.has(text(message.method)),
+      lineMaxBytes: MAX_LINE_BYTES,
+      // What IncarnaMind keeps of Codex's messages (#3955): a question of Codex's while it waits,
+      // a step, a call or a file's change as it starts, and a whole message's words. The rest is
+      // read and let go: the words, thinking and output as they come, what a step or call returned,
+      // its thinking whole, the turn's and the thread's notices, what answers IncarnaMind's own
+      // requests, and another thread's items.
+      counted: (message) => {
+        const method = text(message.method);
+        if (method !== "" && "id" in message) return true;
+        const params = object(message.params);
+        if (typeof params.threadId === "string" && params.threadId !== threadId) return false;
+        const item = object(params.item);
+        if (method === "item/started") return !STARTS_KEPT_NOT.has(text(item.type));
+        return method === "item/completed" && item.type === "agentMessage";
+      },
       startsRequest: (message) => {
         if (text(message.method) !== "item/started") return false;
         const params = object(message.params);
@@ -689,7 +691,7 @@ export async function deleteCodexThreads(
     agent: "Codex",
     signal,
     maxBytes: 1024 * 1024,
-    rawMaxBytes: 8 * 1024 * 1024,
+    lineMaxBytes: 8 * 1024 * 1024,
     begin(stdin) {
       rpc = appServerWriter<boolean>(stdin);
       const writer = rpc;

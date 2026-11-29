@@ -51,8 +51,15 @@ export interface AgentAsked {
   sorting?: { read: readonly string[]; answered: readonly string[] };
   /** IncarnaMind runs it on the agent in the background, and says when it ends (#3606). */
   background?: true;
-  /** Why the background run didn't land, with the versions for one too old. */
-  problem?: { problem: OwnAiCheckProblem; versions?: { found: string; lowest: string } };
+  /**
+   * Why the background run didn't land, with the versions for one too old; `marked`, some of its
+   * marks landed before it stopped (#3955).
+   */
+  problem?: {
+    problem: OwnAiCheckProblem;
+    versions?: { found: string; lowest: string };
+    marked?: true;
+  };
 }
 
 /**
@@ -194,7 +201,11 @@ function ended(end: OwnAiCheckEnd): void {
   put(
     key,
     end.outcome === "failed"
-      ? { ...now, state: "failed", problem: { problem: end.problem ?? "failed" } }
+      ? {
+          ...now,
+          state: "failed",
+          problem: { problem: end.problem ?? "failed", ...(end.marked && { marked: true }) },
+        }
       : null,
   );
 }
@@ -327,13 +338,19 @@ export function useAskedAgent(
     problem === "signed-out" && now.agent.client !== "claude-code"
       ? "agents.ownCheck.problem.signed-out.other"
       : (`agents.ownCheck.problem.${problem}` as const);
-  const words =
+  const why =
     now.state === "failed"
       ? t(problemKey, {
           agent,
           found: now.problem?.versions?.found ?? "",
           lowest: now.problem?.versions?.lowest ?? "",
         })
+      : "";
+  const words =
+    now.state === "failed"
+      ? now.problem?.marked
+        ? t("agents.ownCheck.marksStay", { why })
+        : why
       : now.state === "asked"
         ? t(now.copied ? "agents.asked.copied" : "agents.asked.opened", { agent })
         : now.state === "working"

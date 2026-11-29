@@ -771,6 +771,13 @@ function Turn({
           {t("noteAsk.problem.background-stopped", { agent, found: "", lowest: "" })}
         </p>
       )}
+      {state === "landed" && turn.problem !== null && turn.problem !== "background-stopped" && (
+        <p data-testid="note-column-stopped-after" className="note-column-notice">
+          {t("noteAsk.kept", {
+            why: t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" }),
+          })}
+        </p>
+      )}
       {state === "landed" && turn.endedAtAsk && (
         <p data-testid="note-column-ended-at-ask" className="note-column-notice">
           {t("ownAsk.endedAtAsk", { agent })}

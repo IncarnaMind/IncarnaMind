@@ -144,6 +144,7 @@ function converse({
   signal = new AbortController().signal,
   meanwhile,
   runMs,
+  maxRunBytes,
   prompt = "In their note “Tides”, the User asks: count the late crossings",
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
@@ -152,6 +153,7 @@ function converse({
   signal?: AbortSignal;
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
+  maxRunBytes?: number;
   prompt?: string;
 } = {}) {
   const steps: OwnAiProgress[] = [];
@@ -163,6 +165,7 @@ function converse({
     opencodeCommand: "opencode",
     conversations,
     ...(runMs !== undefined && { runMs }),
+    ...(maxRunBytes !== undefined && { maxRunBytes }),
   });
   const ended = own.run({
     client: "opencode",
@@ -681,6 +684,21 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await converse({ resume: true }).ended).toEqual({ kind: "failed", reason: "other" });
     expect(await converse().ended).toEqual({ kind: "failed", reason: "other" });
     expect(await readFile(kept, "utf8")).toBe("not valid json");
+  });
+
+  // protects=what only says OpenCode is working, and what is read and let go (thinking and words as they come, a call's end with the picture it returned), never counts towards what a request may keep, however much of it comes, while a call it keeps past the cap stops it with its own reason, as on Claude Code and Codex (#3955); fails_when=a long honest OpenCode run is cut off as "stopped before it finished", or a runaway goes on
+  it("counts only what it keeps of a request towards the cap", async () => {
+    await mode("conv-progress-bytes");
+    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Read them all.",
+    });
+
+    await mode("conv-kept-bytes");
+    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
   });
 
   // protects=OpenCode sends session/prompt straight through without an extra model-consent gate whether using opencode/*, a user provider, an unnamed model, or switching to opencode/big-pickle (#3653, ADR-0034); fails_when=session/prompt is held or blocked on opencode/* or unnamed models

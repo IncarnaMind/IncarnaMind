@@ -407,6 +407,54 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-progress-bytes" || promptMode === "conv-kept-bytes") {
+    // What only says OpenCode is working, and what is read and let go (#3955): thinking and words
+    // as they come, and each call's end with what it returned, a picture in it.
+    for (let n = 0; n < 40; n++) {
+      sendUpdate({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "r".repeat(10_000) },
+      });
+      sendText("w".repeat(1_000));
+      const toolCallId = `call-read-${n}`;
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: `slide-${n}.png`,
+        kind: "read",
+        status: "pending",
+        name: "read",
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        content: [
+          {
+            type: "content",
+            content: { type: "image", data: "A".repeat(10_000), mimeType: "image/png" },
+          },
+        ],
+        rawOutput: { output: "A".repeat(10_000) },
+      });
+    }
+    if (promptMode === "conv-kept-bytes") {
+      const toolCallId = "call-long-input";
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "notes.md",
+        kind: "edit",
+        status: "pending",
+        name: "write",
+        rawInput: { filePath: "notes.md", content: "k".repeat(20_000) },
+      });
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    }
+    sendText("Read them all.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-command") {
     const toolCallId = `call-cmd-${randomUUID().slice(0, 8)}`;
     const rawInput = { command: "touch marker.txt", description: "Create the marker file" };

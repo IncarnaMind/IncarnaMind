@@ -192,6 +192,20 @@ export class UnreadableLineError extends Error {
   }
 }
 
+/** The run kept more of one request than `maxBytes`, or printed a line longer than `lineMaxBytes`, and was stopped. */
+export class OutputTooLargeError extends Error {
+  constructor(agent: string) {
+    super(`${agent} printed more than IncarnaMind keeps of one request.`);
+    this.name = "OutputTooLargeError";
+  }
+}
+
+/**
+ * The longest one line of a working run may be: what reading it holds at once, whether IncarnaMind
+ * keeps any of it or not. Pictures in a Tool's result come whole on one line, a few hundred KiB each.
+ */
+export const MAX_LINE_BYTES = 64 * 1024 * 1024;
+
 /** How long a run asked to end may take to end what it started, before all of it is killed. */
 const END_GRACE_MS = 2_000;
 
@@ -418,11 +432,18 @@ export interface JsonLines<T> {
    */
   end?(): void;
   signal: AbortSignal;
-  /** The most one request's whole messages may hold; past it, the run is stopped. */
+  /**
+   * The most of one request IncarnaMind may keep, as the bytes of the messages `counted` keeps;
+   * past it, the run is stopped. Nothing else bounds a request's whole stream but its time.
+   */
   maxBytes: number;
-  /** The most one request may print in raw bytes, the messages `counted` leaves out included. */
-  rawMaxBytes: number;
-  /** Whether a message counts towards `maxBytes`: one that repeats what whole messages say doesn't. */
+  /** The longest one line may be, counted or not: what reading it holds at once. */
+  lineMaxBytes: number;
+  /**
+   * Whether IncarnaMind keeps any of a message past reading it (#3955): in memory, as the reply or
+   * as a step. Every message counts unless this says no: one that only says the run is working, or
+   * that is read and let go, holds nothing.
+   */
   counted?(message: Record<string, unknown>): boolean;
   /**
    * Whether a message starts a new request in the same run (#3815): resets the per-request output
@@ -481,12 +502,10 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
     lines.close();
   };
   let bytes = 0;
-  let raw = 0;
   let partial = 0;
   let tooMuch = false;
   const reset = () => {
     bytes = 0;
-    raw = 0;
   };
   // A clock that stands still while the computer sleeps: a sleep isn't a stall.
   let heard = performance.now();
@@ -494,7 +513,7 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
   child.stdout.on("data", (chunk: Buffer) => {
     const nl = chunk.lastIndexOf(0x0a);
     partial = nl === -1 ? partial + chunk.length : chunk.length - nl - 1;
-    if (partial <= run.rawMaxBytes) return;
+    if (partial <= run.lineMaxBytes) return;
     tooMuch = true;
     stop();
   });
@@ -529,9 +548,8 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
       if (run.progressed?.(message) ?? true) heard = performance.now();
       if (run.startsRequest?.(message)) reset();
       const lineBytes = Buffer.byteLength(line);
-      raw += lineBytes + 1;
       if (run.counted?.(message) ?? true) bytes += lineBytes;
-      if (raw > run.rawMaxBytes || bytes > run.maxBytes) {
+      if (lineBytes > run.lineMaxBytes || bytes > run.maxBytes) {
         tooMuch = true;
         stop();
         break;
@@ -541,7 +559,7 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
     }
     signal.throwIfAborted();
     if (stalled) throw new StalledError(agent);
-    if (tooMuch) throw new Error(`${agent} printed more than IncarnaMind reads of one request.`);
+    if (tooMuch) throw new OutputTooLargeError(agent);
     throw new Error(`${agent} could not complete the request.`);
   } finally {
     clearInterval(watch);
