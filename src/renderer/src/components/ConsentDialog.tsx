@@ -12,7 +12,7 @@ import {
   buttonClass,
   dialogActionsClass,
   dialogBodyClass,
-  dialogClass,
+  dialogFrameClass,
   dialogTextClass,
   dialogTitleClass,
   hintClass,
@@ -79,31 +79,31 @@ export function ConsentDialog() {
       data-testid="consent-dialog"
       aria-labelledby="consent-title"
       onCancel={(event) => event.preventDefault()}
-      className={`${dialogClass} w-[30rem]`}
+      className={`${dialogFrameClass} max-h-[calc(100vh-48px)] max-w-[calc(100vw-48px)] w-[30rem] overflow-hidden open:flex open:flex-col`}
     >
       {request && (
-        <div className={dialogBodyClass}>
-          <h2 id="consent-title" className={dialogTitleClass}>
+        <div className={`${dialogBodyClass} min-h-0 flex-1 overflow-hidden`}>
+          <h2 id="consent-title" className={`${dialogTitleClass} shrink-0`}>
             {openCodeHosted
               ? t("consent.dialog.opencodeHosted.title")
               : t("consent.dialog.title", { service })}
           </h2>
           {openCodeHosted ? (
-            <div className="flex flex-col gap-2">
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
               <p data-testid="consent-opencode-hosted-body" className={dialogTextClass}>
                 {openCodeHostedConsentBody(request.model, t)}
               </p>
               <p className={dialogTextClass}>{t("consent.dialog.opencodeHosted.sends")}</p>
             </div>
           ) : (
-            <>
-              <div className="flex flex-col gap-2">
-                <p className={dialogTextClass}>
-                  {t(isFirstAsk ? "consent.dialog.body" : "consent.dialog.bodyMore", {
-                    purpose,
-                    service,
-                  })}
-                </p>
+            <div className="flex min-h-0 flex-1 flex-col gap-2">
+              <p className={`${dialogTextClass} shrink-0`}>
+                {t(isFirstAsk ? "consent.dialog.body" : "consent.dialog.bodyMore", {
+                  purpose,
+                  service,
+                })}
+              </p>
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
                 {/* What it sends: rows split by rules. */}
                 <ul className={ruledListClass}>
                   {request.newKinds.map((kind) => (
@@ -112,34 +112,34 @@ export function ConsentDialog() {
                     </li>
                   ))}
                 </ul>
+                <ProviderDataUseNotice service={request.flow.service} />
+                {request.flow.id === "connectors" && (
+                  <p className={dialogTextClass}>
+                    {/* A local Connector's service is "connector:<id>"; a remote one's is its server's origin. */}
+                    {request.flow.service.id.startsWith("connector:")
+                      ? t("connectors.consent.note")
+                      : t("remoteConnectors.consent.note")}
+                  </p>
+                )}
+                {request.flow.service.id === CHATGPT_SERVICE.id && (
+                  <p data-testid="consent-chatgpt-note" className={dialogTextClass}>
+                    {t("chatgpt.consent.note")}
+                  </p>
+                )}
+                {codexRun && (
+                  <p data-testid="consent-codex-note" className={dialogTextClass}>
+                    {t("agents.connect.codexInstructions")}
+                  </p>
+                )}
               </div>
-              <ProviderDataUseNotice service={request.flow.service} />
-              {request.flow.id === "connectors" && (
-                <p className={dialogTextClass}>
-                  {/* A local Connector's service is "connector:<id>"; a remote one's is its server's origin. */}
-                  {request.flow.service.id.startsWith("connector:")
-                    ? t("connectors.consent.note")
-                    : t("remoteConnectors.consent.note")}
-                </p>
-              )}
-              {request.flow.service.id === CHATGPT_SERVICE.id && (
-                <p data-testid="consent-chatgpt-note" className={dialogTextClass}>
-                  {t("chatgpt.consent.note")}
-                </p>
-              )}
-              {codexRun && (
-                <p data-testid="consent-codex-note" className={dialogTextClass}>
-                  {t("agents.connect.codexInstructions")}
-                </p>
-              )}
-            </>
+            </div>
           )}
-          <p className={hintClass}>
+          <p className={`${hintClass} shrink-0`}>
             {t("consent.dialog.note")}
             {gap(t("consent.dialog.note"), t("privacy.changeAnyTime"))}
             {t("privacy.changeAnyTime")}
           </p>
-          <div className={dialogActionsClass}>
+          <div className={`${dialogActionsClass} shrink-0`}>
             <button
               ref={decline}
               type="button"

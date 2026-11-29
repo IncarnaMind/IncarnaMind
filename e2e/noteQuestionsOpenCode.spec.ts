@@ -175,6 +175,25 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await send(window, "conv-command", "Mark the late crossings");
     const consent = window.getByTestId("consent-dialog");
     await expect(consent).toBeVisible({ timeout: 20_000 });
+    // Title, purpose line, and both actions stay pinned and unclipped when the 5-item list scrolls.
+    const consentGeometry = await consent.evaluate((dialog) => {
+      const box = dialog.getBoundingClientRect();
+      const title = dialog.querySelector("#consent-title")?.getBoundingClientRect();
+      const allow = dialog.querySelector('[data-testid="consent-allow"]')?.getBoundingClientRect();
+      const list = dialog.querySelector("ul")?.parentElement;
+      return {
+        dialogScrollTop: dialog.scrollTop,
+        listScrollTop: list?.scrollTop ?? 0,
+        titleInView: Boolean(title && title.top >= box.top && title.bottom <= box.bottom),
+        allowInView: Boolean(allow && allow.top >= box.top && allow.bottom <= box.bottom),
+      };
+    });
+    expect(consentGeometry).toEqual({
+      dialogScrollTop: 0,
+      listScrollTop: 0,
+      titleInView: true,
+      allowInView: true,
+    });
     await expect(consent).toContainText("start OpenCode on this computer when you ask in a note");
     await expect(consent).not.toContainText("press Check");
     await expect(consent).not.toContainText("call help");
