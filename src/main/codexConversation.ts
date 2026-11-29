@@ -40,7 +40,7 @@ const TOOL_TIMEOUT_SEC = 120;
  * its model as a seventh (#3948). Called directly, the Tools would go one call at a time, as this
  * Codex asks its model for no parallel calls.
  */
-const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print them whole, not lines a pattern picks, so all of them reach you.`;
+const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole: every part of every Document you read, before you write.`;
 /**
  * How long one of Codex's own steps, or a compaction, keeps the run from counting as stalled when
  * its end never comes: as long as a run's compaction may take (src/main/ownAi.ts).
