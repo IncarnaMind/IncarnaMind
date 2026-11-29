@@ -273,9 +273,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await ended(window, mindId, before);
     await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
     await expect.poll(() => pids.filter(processRunning), { timeout: 10_000 }).toEqual([]);
-    expect(await lastSteps(window)).toEqual([
-      "Not run, stopped before you answered: Create the marker file",
-    ]);
+    expect(await lastSteps(window)).toEqual(["Didn’t run a command: stopped before you answered"]);
 
     // 7. Fresh conversation where OpenCode runs unasked: asks-nothing line shows ONCE across two turns.
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
