@@ -8239,6 +8239,14 @@ export const zhCN = {
     "第 {sentences} 句的修改没有保留：其中含有句中代表引用或数字的占位字符。如需给出修改，请为这句重新交回同样的结论，只写它前后的文字。",
   "agents.check.changeTooLong":
     "第 {sentences} 句的修改没有保留：它比一句话能有的长度更长（{max} 个字符）。如需给出修改，请为这句重新交回同样的结论，只改这一句。",
+  "agents.check.explainInChinese":
+    "第 {sentences} 句已经标记，但说明是英文，而这篇笔记是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+  "agents.check.explainInEnglish":
+    "第 {sentences} 句已经标记，但说明是中文，而这篇笔记是英文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+  "agents.check.replyExplainInChinese":
+    "第 {sentences} 句已经标记，但说明是英文，而这条回复是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+  "agents.check.replyExplainInEnglish":
+    "第 {sentences} 句已经标记，但说明是中文，而这条回复是英文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.note.writtenBy": "{name} 写入，{when}",
   "agents.note.wrote": "{name} 新建了笔记“{mind}”",
   "agents.note.changed.one": "{name} 修改了“{mind}”中的 1 个段落",

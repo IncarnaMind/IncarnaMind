@@ -141,6 +141,7 @@ import {
   WORD_CHANGE_ID,
   type WordNoteNumbering,
 } from "./api";
+import { detectLanguage, LANGUAGE_SAMPLE, type TextLanguage } from "./documents/textLanguage";
 import { isRecord } from "./errors";
 
 const endnoteNumbering = (element: Y.XmlElement): WordNoteNumbering["endnote"] =>
@@ -1614,6 +1615,10 @@ export function textStart(blocks: Y.XmlFragment, length: number): string {
   }
   return text;
 }
+
+/** The language a Mind is written in, told from its start as a Document's is. */
+export const mindTextLanguage = (blocks: Y.XmlFragment): TextLanguage | null =>
+  detectLanguage(textStart(blocks, LANGUAGE_SAMPLE).slice(0, LANGUAGE_SAMPLE));
 
 /**
  * All the text in an element, without marks or structure. A footnote's text
