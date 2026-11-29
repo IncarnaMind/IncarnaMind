@@ -909,6 +909,12 @@ test("the same app allowed again after Back keeps its one connection", async () 
 // protects=every command-line AI whose Note conversation needs no set-up (not only OpenCode) enables Continue when falling back to copy, while a CLI without Note-conversation support still keeps Continue disabled (#3968); fails_when=the rule is hardcoded to OpenCode or leaks to Gemini CLI
 test("capability rule covers Claude Code and Codex CLI copy fallbacks while keeping Gemini CLI blocked", async () => {
   test.setTimeout(180_000);
+  const closeRunning = async () => {
+    const active = app;
+    app = null;
+    await active?.close();
+  };
+
   // 1. Claude Code installed with an unreadable ~/.claude.json falls back to copy/command -> Continue ON.
   let window = await launch(["claude-code"], "en", {
     prepareHome: async () => {
@@ -928,8 +934,7 @@ test("capability rule covers Claude Code and Codex CLI copy fallbacks while keep
   await expect(ai.getByTestId("setup-next")).toBeEnabled();
   await ai.getByTestId("setup-next").click();
   await atStep(window, "meetings");
-  await running().close();
-  app = null;
+  await closeRunning();
 
   // 2. Codex CLI installed with a dangling ~/.codex/config.toml falls back to copy/settings -> Continue ON.
   const codexData = await createDataFolder();
@@ -963,9 +968,8 @@ test("capability rule covers Claude Code and Codex CLI copy fallbacks while keep
     await expect(ai.getByTestId("setup-next")).toBeEnabled();
     await ai.getByTestId("setup-next").click();
     await atStep(window, "meetings");
-    await running().close();
-    app = null;
   } finally {
+    await closeRunning();
     dataDir = prev.dataDir;
     home = prev.home;
     apps = prev.apps;
@@ -990,9 +994,8 @@ test("capability rule covers Claude Code and Codex CLI copy fallbacks while keep
     await expect(ai.getByTestId("setup-next")).toBeDisabled();
     await ai.getByTestId("setup-skip").click();
     await atStep(window, "meetings");
-    await running().close();
-    app = null;
   } finally {
+    await closeRunning();
     dataDir = prev.dataDir;
     home = prev.home;
     apps = prev.apps;

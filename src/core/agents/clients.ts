@@ -279,7 +279,10 @@ export const AGENT_CLIENT_DEFINITIONS: readonly ClientDefinition[] = [
       ].join(" "),
     // Its setup is a line of its command, so its command is what counts, not the desktop app.
     commands: ["opencode"],
-    homePrograms: [[".opencode", "bin", "opencode"]],
+    homePrograms: [
+      [".opencode", "bin", "opencode"],
+      [".opencode", "bin", "opencode.exe"],
+    ],
     // https://opencode.ai/docs/skills/ (global, and the shared and Claude folders it also reads).
     skills: [SHARED_SKILLS, [".config", "opencode", "skills"], [".claude", "skills"]],
   },

@@ -204,6 +204,32 @@ describe("the agents IncarnaMind is set up in", () => {
     ).toBe(true);
     expect(await isCommandInstalled(opencode, places, lookWith([], []))).toBe(false);
 
+    // Windows checks .exe/.cmd/.bat/.com on PATH and ~/.opencode/bin/opencode.exe.
+    const winPlaces = {
+      home: "C:\\Users\\ada",
+      platform: "win32" as const,
+      applications: ["C:\\Program Files"],
+      commandFolders: ["C:\\Tools"],
+    };
+    const norm = (path: string) => path.replaceAll("\\", "/");
+    const winLook = (runnable: readonly string[]) => ({
+      exists: async () => false,
+      runnable: async (path: string) => runnable.map(norm).includes(norm(path)),
+      read: async () => null,
+      list: async () => [],
+    });
+    expect(
+      await isCommandInstalled(
+        opencode,
+        winPlaces,
+        winLook(["C:/Users/ada/.opencode/bin/opencode.exe"]),
+      ),
+    ).toBe(true);
+    expect(await isCommandInstalled(opencode, winPlaces, winLook(["C:/Tools/opencode.cmd"]))).toBe(
+      true,
+    );
+    expect(await isCommandInstalled(opencode, winPlaces, winLook([]))).toBe(false);
+
     // Claude Code installed on PATH or in ~/.local/bin counts as command-installed.
     const claudeCode = definition("claude-code");
     expect(
