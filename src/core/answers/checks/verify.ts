@@ -750,13 +750,13 @@ export function createVerify(options: VerifyOptions) {
     const rangeWanted =
       !chosen.allSheets && typeof chosen.range === "string" && chosen.range.trim() !== "";
     if (sheets.length === 0 || (rangeWanted && !range)) return { ok: false, reason: "range" };
-    // The limit is on the typed-in numbers and text rows the whole check reads, every sheet's together.
+    // The limit is on the checkable items the whole check sends, every sheet's together (#3920).
     const shapes = sheets
       .map((sheet) => ({ sheet, counts: sheetCounts(sheet, range) }))
       .filter(({ counts }) => counts.typed + counts.formulas + counts.textRows > 0);
-    const typed = shapes.reduce((total, { counts }) => total + counts.typed + counts.textRows, 0);
-    if (typed > MOST_TYPED_NUMBERS) {
-      return { ok: false, reason: "too-many", typed, most: MOST_TYPED_NUMBERS };
+    const items = shapes.reduce((total, { counts }) => total + counts.items, 0);
+    if (items > MOST_TYPED_NUMBERS) {
+      return { ok: false, reason: "too-many", typed: items, most: MOST_TYPED_NUMBERS };
     }
     if (shapes.length === 0) return { ok: false, reason: "no-text" };
 
@@ -781,6 +781,7 @@ export function createVerify(options: VerifyOptions) {
       }
       const formulaBlocks: string[] = [];
       const typedBlocks: string[] = [];
+      const cells: Record<string, string> = {};
       const differs: FormulaDifference[] = [];
       for (const { sheet, formulas, table } of checked) {
         const page = units.find((unit) => unit.label?.sheet === sheet.name)?.page ?? 1;
@@ -812,6 +813,25 @@ export function createVerify(options: VerifyOptions) {
           );
         formulaBlocks.push(...idsOf((row) => row.formulas));
         typedBlocks.push(...idsOf((row) => row.typed));
+        if (grid && table.headed && table.headerRow !== undefined) {
+          const headerRowEl = grid.toArray()[0];
+          if (headerRowEl instanceof Y.XmlElement) {
+            const excelRow = table.headerRow;
+            table.columns.forEach((column, colIndex) => {
+              const cellEl = headerRowEl.toArray()[colIndex];
+              const para = cellEl instanceof Y.XmlElement ? cellEl.toArray()[0] : null;
+              const id =
+                para instanceof Y.XmlElement ? para.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
+              if (typeof id === "string") cells[id] = `${sheet.name}!${cellName(excelRow, column)}`;
+            });
+          }
+        }
+        table.rows.forEach((row, at) => {
+          table.columns.forEach((column, colIndex) => {
+            const id = grid && cellBlockId(grid, table, at, colIndex);
+            if (id) cells[id] = `${sheet.name}!${cellName(row.row, column)}`;
+          });
+        });
         for (const each of formulas.differs) {
           const id =
             grid &&
@@ -846,6 +866,7 @@ export function createVerify(options: VerifyOptions) {
           range: range ? rangeName(range) : null,
           formulaBlocks,
           typedBlocks,
+          ...(Object.keys(cells).length > 0 && { cells }),
           checked: sum((formulas) => formulas.checked),
           unsaved: sum((formulas) => formulas.unsaved),
           unchecked: sum((formulas) => formulas.unchecked),

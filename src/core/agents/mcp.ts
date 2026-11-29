@@ -633,6 +633,10 @@ export function createAgentServer(
           z.object({
             n: z.number(),
             text: z.string(),
+            cell: z
+              .string()
+              .optional()
+              .describe("A workbook table cell's address, e.g. Actual!B2."),
             row: z.string().optional().describe("A table cell's row label."),
             column: z.string().optional().describe("A table cell's column heading."),
           }),

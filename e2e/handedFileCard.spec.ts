@@ -146,7 +146,7 @@ for (const language of ["en", "zh-CN"] as const) {
             "Claude Code made this for you to check; it isn’t a source until you cite it.",
           cite: "Cite this Document",
           differs: "Total · 2027: saved 17,300, worked out 16,300",
-          needLook: "2 need a look",
+          needLook: "3 need a look",
         }
       : {
           slides: ["第 1 张幻灯片", "第 2 张幻灯片", "第 3 张幻灯片"],
@@ -156,7 +156,7 @@ for (const language of ["en", "zh-CN"] as const) {
           handedHint: "Claude Code 制作的文件，供你核对；你引用它之前，它不作为来源。",
           cite: "作为引用来源",
           differs: "Total · 2027：保存的是 17,300，重新计算为 16,300",
-          needLook: "2 条需要留意",
+          needLook: "3 条需要留意",
         };
 
   test(`a deck and a workbook Claude Code handed over (${language}): the card asks Claude Code, and the Note marks the slides`, async () => {

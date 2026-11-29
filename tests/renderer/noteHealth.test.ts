@@ -2,6 +2,7 @@ import { getSchema, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { describe, expect, test } from "vitest";
 import {
+  BLOCK_ID_ATTRIBUTE,
   CITATION_NODE,
   type CitationAttributes,
   CLAIM_CHECK_MARK,
@@ -23,6 +24,7 @@ import type { KeptMark } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { sentenceKey } from "../../src/shared/mindCheck";
 import { countSentence, emptyHealth } from "../../src/shared/noteHealth";
+import { workbookSkipKey } from "../../src/shared/workbookTable";
 
 /** The words each row of the check card goes by (src/renderer/src/editor/NoteHealth.tsx). */
 const ROW_KEY = {
@@ -814,7 +816,7 @@ describe("The check card's rows (#2831)", () => {
         content: [
           {
             type: "paragraph",
-            ...(cell.id ? { attrs: { blockId: cell.id } } : {}),
+            ...(cell.id ? { attrs: { [BLOCK_ID_ATTRIBUTE]: cell.id } } : {}),
             content: cell.content.content,
           },
         ],
@@ -865,7 +867,7 @@ describe("The check card's rows (#2831)", () => {
     }).claims;
 
     // P2-1 + P2-3: Per-cell mark on empty-col-0 B3 does NOT hide C3, and skipping heading
-    // "Annual revenue summary" does NOT hide table cell B4 ("Overview — 2026: Annual revenue summary").
+    // "Annual revenue summary" does NOT hide table cell B4 (keyed by blockId+occurrence+text).
     const perCell = noteHealth(doc, {
       claims,
       citationCheck: (attributes) => attributes.check,
@@ -875,17 +877,78 @@ describe("The check card's rows (#2831)", () => {
     });
     expect(perCell.toCheck).toHaveLength(2);
 
-    // When B3's id IS in legacyMarks (pre-#3920 row mark) AND B4's qualified claim is skipped, toCheck is 0.
+    // When B3's id IS in legacyMarks (pre-#3920 row mark) AND B4 is skipped by blockId+occurrence+text, toCheck is 0.
     const legacy = noteHealth(doc, {
       claims,
       citationCheck: (attributes) => attributes.check,
       skipped: new Set([
         sentenceKey("Annual revenue summary"),
-        sentenceKey("Overview — 2026: Annual revenue summary"),
+        workbookSkipKey("b4", 0, "Annual revenue summary"),
       ]),
       workbook: wb,
       legacyMarks: new Set(["mark-b3"]),
     });
     expect(legacy.toCheck).toHaveLength(0);
+
+    // Col-A claims, formula cells on mixed rows, and duplicate-cell skip isolation (#3920).
+    const richWb = {
+      sheet: "Findings",
+      range: null,
+      checked: 1,
+      unchecked: 0,
+      differs: [],
+      formulaBlocks: ["c2", "c3"],
+      typedBlocks: ["b2"],
+      cells: {
+        a2: "Findings!A2",
+        b2: "Findings!B2",
+        c2: "Findings!C2",
+        a3: "Findings!A3",
+        c3: "Findings!C3",
+        a4: "Findings!A4",
+        b4: "Findings!B4",
+      },
+    };
+    const richDoc = docOf({
+      type: "table",
+      content: [
+        row([
+          { type: "tableHeader", content: paragraph(text("Finding")) },
+          { type: "tableHeader", content: paragraph(text("Base")) },
+          { type: "tableHeader", content: paragraph(text("Total")) },
+        ]),
+        // Mixed row: col-A claim + typed B2 + formula C2 -> all 3 count in toCheck.
+        row([
+          {
+            type: "tableCell",
+            id: "a2",
+            content: paragraph(text("Supplier holds ISO 27001 certification")),
+          },
+          { type: "tableCell", id: "b2", content: paragraph(text("100")) },
+          { type: "tableCell", id: "c2", content: paragraph(text("110")) },
+        ]),
+        // Formula-only row (onlyWorkedOut): excluded even with multi-word col-A text.
+        row([
+          { type: "tableCell", id: "a3", content: paragraph(text("Combined formula grand total")) },
+          { type: "tableCell", content: paragraph() },
+          { type: "tableCell", id: "c3", content: paragraph(text("110")) },
+        ]),
+        // Duplicate text in two separate cells: skipping a4 does NOT skip b4.
+        row([
+          { type: "tableCell", id: "a4", content: paragraph(text("Repeated audit finding text")) },
+          { type: "tableCell", id: "b4", content: paragraph(text("Repeated audit finding text")) },
+          { type: "tableCell", content: paragraph() },
+        ]),
+      ],
+    });
+    const richHealth = noteHealth(richDoc, {
+      claims: [],
+      citationCheck: (attributes) => attributes.check,
+      skipped: new Set([workbookSkipKey("a4", 0, "Repeated audit finding text")]),
+      workbook: richWb,
+      legacyMarks: new Set(),
+    });
+    // Mixed row (a2, b2, c2) + unskipped duplicate b4 = 4 toCheck; formula-only row (a3, c3) & skipped a4 excluded.
+    expect(richHealth.toCheck).toHaveLength(4);
   });
 });

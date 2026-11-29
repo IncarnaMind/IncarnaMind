@@ -9838,6 +9838,8 @@ export interface MindContentSnapshot {
   cellFigures: CellFigurePlace[];
   /** Each total's footing against its table as the Note is now, which its verdict reads (#2998). */
   footing: FigureFootingNow[];
+  /** Stored check ids matching a pre-#3920 row-anchored workbook claim (`legacyWorkbookMarkIds`). */
+  legacyRows?: string[];
 }
 
 /** A total's footing as the Note's marks and numbers are now; `waiting` while a cell it counts is still being checked. */

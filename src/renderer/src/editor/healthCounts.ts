@@ -24,6 +24,7 @@ import {
   PROPOSAL_INSERT_MARK,
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
+import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import {
   chartCheckText,
   chartPoints,
@@ -53,6 +54,13 @@ import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
+import {
+  isOnlyWorkedOutRow,
+  isWorkbookSectionRow,
+  workbookCellClaim,
+  workbookRowLabel,
+  workbookSkipKey,
+} from "../../../shared/workbookTable";
 import { claimPlaces, keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 
@@ -192,6 +200,23 @@ const lineText = (paragraph: ProseMirrorNode): string =>
     leaf.type.name === "hardBreak" ? "\n" : INLINE_NODE,
   );
 
+/** A cell paragraph's projected words matching core `wordsOf` (Citations omitted, calculated figures expanded). */
+function cellWords(paragraph: ProseMirrorNode): string {
+  let out = "";
+  paragraph.forEach((child) => {
+    if (proposed(child)) return;
+    if (child.isText) out += child.text ?? "";
+    else if (child.type.name === CITATION_NODE) return;
+    else if (child.type.name === "hardBreak") out += "\n";
+    else if (child.type.name === CALCULATED_FIGURE_NODE) {
+      out += readCalculatedFigureEvidence(child.attrs)?.figure.shown ?? INLINE_NODE;
+    } else {
+      out += INLINE_NODE;
+    }
+  });
+  return out.trim();
+}
+
 const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
   let holds = false;
   paragraph.forEach((child) => {
@@ -211,9 +236,6 @@ const isStandingRowClaim = (claim: ShownClaim): boolean =>
   claim.check.judgedWith !== undefined &&
   (STANDING_ROW_STATES.has(claim.shown.state) ||
     (claim.shown.state === "not-checked" && claim.shown.reason === "library-unsettled"));
-
-const isWorkbookSection = (texts: readonly string[]): boolean =>
-  /[:：]$/.test(texts[0] ?? "") && texts.slice(1).every((text) => text === "");
 
 function eachSentence(
   doc: ProseMirrorNode,
@@ -248,7 +270,7 @@ function eachSentence(
         if (firstRow?.firstChild?.type.name === "tableHeader") {
           firstRow.forEach((headerCell) => {
             const para = headerCell.firstChild;
-            tableHeadings.push(para ? lineText(para).trim() : "");
+            tableHeadings.push(para ? cellWords(para) : "");
           });
         }
         return true;
@@ -256,48 +278,46 @@ function eachSentence(
       if (node.type.name === "tableRow") {
         if (node.firstChild?.type.name === "tableHeader") return false;
         let offset = pos + 1;
-        const cells: { from: number; to: number; blockId: unknown; text: string }[] = [];
+        const cells: {
+          from: number;
+          to: number;
+          blockId: unknown;
+          text: string;
+          isFormula: boolean;
+          isTyped: boolean;
+        }[] = [];
         node.forEach((child) => {
           const from = offset;
           const to = offset + child.nodeSize;
           const para = child.firstChild;
+          const blockId = para?.attrs[BLOCK_ID_ATTRIBUTE];
+          const isFormula = typeof blockId === "string" && formulaIds?.has(blockId) === true;
+          const isTyped = typeof blockId === "string" && typedIds?.has(blockId) === true;
+          const left = typedIds === null && isFormula;
           cells.push({
             from,
             to,
-            blockId: para?.attrs[BLOCK_ID_ATTRIBUTE],
-            text: para ? lineText(para).trim() : "",
+            blockId,
+            text: para && !left ? cellWords(para) : "",
+            isFormula,
+            isTyped,
           });
           offset = to;
         });
         const rowEnd = pos + node.nodeSize;
         const rowClaims = input.claims.filter((claim) => claim.from >= pos && claim.to <= rowEnd);
         const texts = cells.map((c) => c.text);
-        if (rowClaims.length === 0 && isWorkbookSection(texts)) return false;
-        if (
-          typedIds !== null &&
-          rowClaims.length === 0 &&
-          cells.some((c) => typeof c.blockId === "string" && formulaIds?.has(c.blockId)) &&
-          !cells.some((c) => typeof c.blockId === "string" && typedIds.has(c.blockId))
-        ) {
+        if (rowClaims.length === 0 && isWorkbookSectionRow(texts)) return false;
+        if (typedIds !== null && rowClaims.length === 0 && isOnlyWorkedOutRow(cells)) {
           return false;
         }
-        const firstCell = cells[0];
-        const hasLaterValue = cells
-          .slice(1)
-          .some(
-            (c) => c.text !== "" && !(typeof c.blockId === "string" && formulaIds?.has(c.blockId)),
-          );
-        const col0Typed =
-          firstCell !== undefined &&
-          typeof firstCell.blockId === "string" &&
-          typedIds?.has(firstCell.blockId) === true;
         const anchorIndex = cells.findIndex((c) => c.text !== "");
         const anchor = anchorIndex >= 0 ? cells[anchorIndex] : undefined;
         const isLegacyAnchor = (claim: ShownClaim): boolean => {
           if (!isStandingRowClaim(claim)) return false;
           if (typedIds === null) return true;
           if (input.legacyMarks !== undefined) return input.legacyMarks.has(claim.check.id);
-          return anchorIndex === 0 && (!col0Typed || hasLaterValue);
+          return workbook.cells === undefined && anchorIndex === 0;
         };
         const anchorStanding =
           anchor !== undefined &&
@@ -312,18 +332,9 @@ function eachSentence(
         if (anchorStanding && !laterMarked) {
           for (const c of cells.slice(anchorIndex + 1)) skippedCells.add(c.from);
         }
-        if (typedIds !== null && firstCell !== undefined) {
-          const col0Marked = rowClaims.some(
-            (claim) => claim.from >= firstCell.from && claim.to <= firstCell.to,
-          );
-          if (!col0Marked && (!col0Typed || hasLaterValue)) {
-            skippedCells.add(firstCell.from);
-          }
-        }
-        const rowLabel = cells[0]?.text ?? "";
         cells.forEach((c, col) => {
           workbookCells.set(c.from, {
-            rowLabel: col > 0 ? rowLabel : "",
+            rowLabel: workbookRowLabel(cells, col),
             colHeading: tableHeadings[col] ?? "",
           });
         });
@@ -371,6 +382,7 @@ function eachSentence(
     if (node.type.name !== "paragraph") return false;
     const ownId = node.attrs[BLOCK_ID_ATTRIBUTE];
     if (
+      typedIds === null &&
       formulaIds !== null &&
       typeof ownId === "string" &&
       formulaIds.has(ownId) &&
@@ -396,9 +408,12 @@ function eachSentence(
         : undefined;
     })();
     const figures = inline.filter(({ node }) => node.type.name === CALCULATED_FIGURE_NODE);
+    const occurrences = new Map<string, number>();
     for (const span of sentences) {
       const { from, to } = span;
       const words = span.text;
+      const occurrence = occurrences.get(words) ?? 0;
+      occurrences.set(words, occurrence + 1);
       const cited = citations.filter((each) => each.pos >= from && each.pos < to);
       // As the core reads it: a sentence that only names its source is no check's (#3093).
       if (
@@ -414,10 +429,12 @@ function eachSentence(
       const skippedByWorkbook = (() => {
         if (!workbook) return skipped.has(sentenceKey(words)) && !(value && hasFigures);
         if (cellInfo) {
-          const trimmed = words.trim();
-          const val = cellInfo.colHeading ? `${cellInfo.colHeading}: ${trimmed}` : trimmed;
-          const said = cellInfo.rowLabel ? `${cellInfo.rowLabel} — ${val}` : val;
-          return skipped.has(sentenceKey(said));
+          if (typedIds !== null && typeof ownId === "string") {
+            return skipped.has(workbookSkipKey(ownId, occurrence, words));
+          }
+          return skipped.has(
+            sentenceKey(workbookCellClaim(words.trim(), cellInfo.rowLabel, cellInfo.colHeading)),
+          );
         }
         return skipped.has(sentenceKey(words));
       })();

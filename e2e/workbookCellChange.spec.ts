@@ -78,9 +78,15 @@ test.beforeEach(async () => {
   home = await realpath(await createDataFolder());
 });
 test.afterEach(async () => {
-  await removeDataFolder(dataDir);
-  await removeDataFolder(sources);
-  await removeDataFolder(home);
+  try {
+    await removeDataFolder(dataDir);
+  } finally {
+    try {
+      await removeDataFolder(sources);
+    } finally {
+      await removeDataFolder(home);
+    }
+  }
 });
 
 async function connectAgent(launch: AgentLaunch): Promise<Client> {
@@ -198,16 +204,21 @@ test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-va
       expect(taskResult.isError ?? false).toBe(false);
       const given = taskResult.structuredContent as {
         task: string;
-        sentences: { n: number; text: string; row?: string; column?: string }[];
+        sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
       };
       const unit = (row: string, column: string) => {
         const match = given.sentences.find((each) => each.row === row && each.column === column);
         if (!match) throw new Error(`Missing unit for ${row} / ${column}`);
         return match;
       };
-      // Covered cells C6 and D6 of B6:D6 must not emit.
+      // Col-A cells emit with cell addresses for the model to judge; covered cells C6 and D6 of B6:D6 do not emit.
+      expect(given.sentences.find((each) => each.cell === "Schedule!A2")).toMatchObject({
+        text: "Rent",
+        cell: "Schedule!A2",
+        column: "Metric",
+      });
       expect(given.sentences.filter((each) => each.row === "Tax rate")).toEqual([
-        { n: expect.any(Number), text: "25%", row: "Tax rate", column: "Q1" },
+        { n: expect.any(Number), text: "25%", cell: "Schedule!B6", row: "Tax rate", column: "Q1" },
       ]);
 
       const rentCite = await citeQuote(
@@ -349,6 +360,27 @@ test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-va
     const d3Mark = frontMind(window).locator(
       `[data-testid="claim-mark"][data-claim="${d3ClaimId}"]`,
     );
+    await expect(b3Mark).toHaveAttribute("data-check", "needs-recheck");
+    await expect(d3Mark).toHaveAttribute("data-check", "contradicted");
+
+    // Undo after Accept on B3: reverts B3 back to "100", restores its contradicted mark & Accept
+    // card, and leaves sibling D3 intact (#3920).
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect
+      .poll(async () => (await tableRows(window))[2])
+      .toEqual(["Revenue", "100", "150", "200", "250"]);
+    await expect(b3Mark).toHaveAttribute("data-check", "contradicted");
+    await expect(d3Mark).toHaveAttribute("data-check", "contradicted");
+
+    await pointAndClick(window, b3Mark);
+    const b3Restored = window.getByTestId("claim-card").filter({ visible: true });
+    await expect(b3Restored).toHaveAttribute("data-check", "contradicted");
+    await expect(b3Restored.getByTestId("claim-change-was")).toContainText("100");
+    await expect(b3Restored.getByTestId("claim-change").locator("ins")).toHaveText("110");
+    await expect(b3Restored.getByTestId("claim-accept-change")).toBeVisible();
+    await pointAndClick(window, b3Restored.getByTestId("claim-accept-change"));
+    await expect(b3Restored).toBeHidden();
+    expect((await tableRows(window))[2]).toEqual(["Revenue", "110", "150", "200", "250"]);
     await expect(b3Mark).toHaveAttribute("data-check", "needs-recheck");
     await expect(d3Mark).toHaveAttribute("data-check", "contradicted");
 

@@ -49,6 +49,7 @@ import {
 } from "../../shared/signOffs";
 import { textOriginOf } from "../../shared/textOrigins";
 import { verificationOf } from "../../shared/verification";
+import { workbookSkipKey } from "../../shared/workbookTable";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
 import { inValueCell } from "../answers/checks/figureOccurrences";
@@ -452,7 +453,9 @@ export function readRecord(sources: RecordSources): {
   const leftOut = (sentence: SelectedSentence, workbookClaim?: string) =>
     (workbookCells
       ? workbookClaim !== undefined
-        ? skipped.has(sentenceKey(workbookClaim))
+        ? workbookCells.typed !== null
+          ? skipped.has(workbookSkipKey(sentence.blockId, sentence.occurrence, sentence.text))
+          : skipped.has(sentenceKey(workbookClaim))
         : skipped.has(sentenceKey(sentence.text))
       : skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
     opinions.some(

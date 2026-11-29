@@ -351,13 +351,15 @@ describe("files an outside agent hands over", () => {
     const ownCheck = async (mindId: string | null) =>
       structured<{
         task: string;
-        sentences: { n: number; text: string; row?: string; column?: string }[];
+        sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
       }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
     const given = await ownCheck(first.mindId);
     expect(given.sentences).toEqual([
       { n: 1, text: "Inputs" },
-      { n: 2, text: "14000", row: "Rent", column: "2026" },
-      { n: 3, text: "2500", row: "Moorings", column: "2026" },
+      { n: 2, text: "Rent", cell: "Inputs!A2", column: "Item" },
+      { n: 3, text: "14000", cell: "Inputs!B2", row: "Rent", column: "2026" },
+      { n: 4, text: "Moorings", cell: "Inputs!A3", column: "Item" },
+      { n: 5, text: "2500", cell: "Inputs!B3", row: "Moorings", column: "2026" },
     ]);
 
     const { passages } = structured<{ passages: { passageId: string; document: string }[] }>(
@@ -381,9 +383,11 @@ describe("files an outside agent hands over", () => {
           task: given.task,
           results: [
             { n: 1, verdict: "nothing to check" },
-            { n: 2, verdict: "supported", cites: [await cite("Rent for 2026 is 14000.")] },
+            { n: 2, verdict: "nothing to check" },
+            { n: 3, verdict: "supported", cites: [await cite("Rent for 2026 is 14000.")] },
+            { n: 4, verdict: "nothing to check" },
             {
-              n: 3,
+              n: 5,
               verdict: "contradicted",
               cites: [await cite("Moorings for 2026 cost 2200.")],
               explanation: "The budget notes give moorings for 2026 as 2200.",
@@ -400,8 +404,10 @@ describe("files an outside agent hands over", () => {
     expect(second).toMatchObject({ version: 2, status: "not-checked" });
     expect((await ownCheck(second.mindId)).sentences).toEqual([
       { n: 1, text: "Inputs" },
-      { n: 2, text: "14000", row: "Rent", column: "2026" },
-      { n: 3, text: "2200", row: "Moorings", column: "2026" },
+      { n: 2, text: "Rent", cell: "Inputs!A2", column: "Item" },
+      { n: 3, text: "14000", cell: "Inputs!B2", row: "Rent", column: "2026" },
+      { n: 4, text: "Moorings", cell: "Inputs!A3", column: "Item" },
+      { n: 5, text: "2200", cell: "Inputs!B3", row: "Moorings", column: "2026" },
     ]);
   });
 
@@ -466,8 +472,10 @@ describe("files an outside agent hands over", () => {
     };
     const onOneQuote = await reportAndCount(given.task, [
       { n: 1, verdict: "nothing to check" },
-      { n: 2, verdict: "supported", cites: [rent] },
-      { n: 3, verdict: "contradicted", cites: [moorings], explanation: "2200." },
+      { n: 2, verdict: "nothing to check" },
+      { n: 3, verdict: "supported", cites: [rent] },
+      { n: 4, verdict: "nothing to check" },
+      { n: 5, verdict: "contradicted", cites: [moorings], explanation: "2200." },
     ]);
     expect(onOneQuote.sentences).toEqual([]);
     const again = structured<{

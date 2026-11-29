@@ -7,6 +7,12 @@
  */
 import * as Y from "yjs";
 import { columnName, parseCellRef, type UnitText } from "../../../shared/units";
+import {
+  isOnlyWorkedOutRow,
+  isWorkbookSectionRow,
+  isWorkbookTextFigure,
+  WORKBOOK_WORDS,
+} from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE, type WorkbookSheetChoice } from "../../api";
 import { formatNumber } from "../../documents/formats/numbers";
 import {
@@ -21,44 +27,28 @@ import { cellsIn, placeKey, recalculate, WorkbookEngine } from "../../workbooks/
 import { type Scalar, toText } from "../../workbooks/values";
 import type { NodeJSON } from "../blocks";
 
-/** The most typed-in numbers one check takes: a bigger range is chosen smaller. */
+/** The most checkable items one workbook check takes: a bigger range is chosen smaller. */
 export const MOST_TYPED_NUMBERS = 1_000;
 
 const NUMBER_SHOWN = /^[\s(-]*[£$€¥]?\s*-?[\d,]*\.?\d+\s*[%)]?\s*[kKmMbB]?$/;
-const FOUR_DIGIT_YEAR = /^(?:19|20)\d{2}$/;
-const SCALE = "(?:[kKmMbB]|thousand|million|billion|trillion|[万亿])";
-const NUMBER_TEXT = new RegExp(
-  `^[\\s(-]*[£$€¥]?\\s*-?[\\d,]*\\.?\\d+\\s*[%)]?(?:\\s*${SCALE})?$`,
-  "i",
-);
-const CURRENCY_TEXT = new RegExp(
-  `^(?:(?:GBP|USD|EUR|JPY|CNY|RMB|CHF|CAD|AUD|HKD|SGD|INR|NZD|SEK|NOK|DKK|KRW|TWD)\\s*-?[\\d,]+(?:\\.\\d+)?(?:\\s*${SCALE})?|-?[\\d,]+(?:\\.\\d+)?(?:\\s*${SCALE})?\\s*(?:GBP|USD|EUR|JPY|CNY|RMB|CHF|CAD|AUD|HKD|SGD|INR|NZD|SEK|NOK|DKK|KRW|TWD))$`,
-  "i",
-);
-const QUANTITY_TEXT =
-  /^-?[\d,]+(?:\.\d+)?\s*(?:days?|weeks?|months?|years?|hours?|minutes?|bps|tonnes?|tons?|kg|km|miles?|shares?|units?)$/i;
-const WORDS = /[\p{L}\p{N}]/u;
 
 /** A cell holding a number someone typed, not one a formula worked out. */
 export const isTyped = (cell: WorkbookCell): boolean =>
   cell.formula === null && typeof cell.saved === "number" && NUMBER_SHOWN.test(cell.shown);
 
-/** A text cell that clearly states a figure ("GBP 500,000", "USD 1 million", "14 days"), never a bare year heading. */
-function isTextFigure(shown: string): boolean {
-  const trimmed = shown.trim();
-  if (trimmed === "" || FOUR_DIGIT_YEAR.test(trimmed)) return false;
-  return NUMBER_TEXT.test(trimmed) || CURRENCY_TEXT.test(trimmed) || QUANTITY_TEXT.test(trimmed);
-}
-
 const isHeaderRow = (cells: readonly WorkbookCell[]): boolean =>
   cells.length > 0 &&
-  cells.every((cell) => cell.formula === null && !isTyped(cell) && !isTextFigure(cell.shown));
+  cells.every(
+    (cell) => cell.formula === null && !isTyped(cell) && !isWorkbookTextFigure(cell.shown),
+  );
 
 /** What a sheet or range holds, counted from occupied cells alone without building table nodes. */
 export interface SheetCounts {
   typed: number;
   formulas: number;
   textRows: number;
+  /** Exact count of per-cell items `tableClaim` will emit on this sheet or range (#3920). */
+  items: number;
 }
 
 /** Counts a sheet's (or range's) checkable content in linear time over occupied cells (#3575). */
@@ -78,21 +68,34 @@ export function sheetCounts(sheet: WorkbookSheet, range: CellRange | null): Shee
   let typed = 0;
   let formulas = 0;
   let textRows = 0;
+  let items = 0;
   for (const [row, cells] of rows) {
     if (headed && row === firstRow) continue;
     let rowTyped = 0;
     let rowFormulas = 0;
     let valueWords = false;
-    for (const cell of cells) {
-      if (cell.formula !== null) rowFormulas++;
-      else if (isTyped(cell)) rowTyped++;
-      else if (cell.column > firstColumn && WORDS.test(cell.shown)) valueWords = true;
-    }
+    let firstText = "";
+    let laterNonEmpty = false;
+    let rowItems = 0;
+    const rowCells = cells.map((cell) => {
+      const trimmed = cell.shown.trim();
+      const cellFormula = cell.formula !== null;
+      const cellTyped = isTyped(cell);
+      if (cell.column === firstColumn) firstText = trimmed;
+      else if (trimmed !== "") laterNonEmpty = true;
+      if (cellFormula) rowFormulas++;
+      else if (cellTyped) rowTyped++;
+      else if (cell.column > firstColumn && WORKBOOK_WORDS.test(cell.shown)) valueWords = true;
+      if (WORKBOOK_WORDS.test(trimmed) || (cellFormula && cell.unsaved)) rowItems++;
+      return { text: trimmed, isFormula: cellFormula, isTyped: cellTyped };
+    });
     typed += rowTyped;
     formulas += rowFormulas;
     if (rowTyped === 0 && rowFormulas === 0 && valueWords) textRows++;
+    const section = isWorkbookSectionRow(laterNonEmpty ? [firstText, "x"] : [firstText]);
+    if (!section && !isOnlyWorkedOutRow(rowCells)) items += rowItems;
   }
-  return { typed, formulas, textRows };
+  return { typed, formulas, textRows, items };
 }
 
 /** The workbook of a Document's Units, or null when they aren't a workbook's (or hold no sheet). */
@@ -149,6 +152,8 @@ export interface SheetTable {
   node: NodeJSON;
   /** The sheet's columns the table has, in order. */
   columns: number[];
+  /** The sheet's header row number, when `headed` is true. */
+  headerRow?: number;
   /** The rows after the header, in order: row `i` of the table node is `rows[i]` (past a header row). */
   rows: TableRow[];
   headed: boolean;
@@ -293,7 +298,7 @@ export function sheetTable(
     if (
       formulaColumns.length === 0 &&
       typedColumns.length === 0 &&
-      columns.slice(1).some((column) => WORDS.test(textOf(row, column)))
+      columns.slice(1).some((column) => WORKBOOK_WORDS.test(textOf(row, column)))
     ) {
       textRows++;
     }
@@ -301,6 +306,7 @@ export function sheetTable(
   });
   return {
     headed,
+    ...(headed && first !== undefined && { headerRow: first }),
     typed,
     formulas,
     textRows,

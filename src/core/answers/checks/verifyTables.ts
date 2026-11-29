@@ -4,6 +4,18 @@
  * over the page carrying its headings on, and each row one claim, said with its columns' headings.
  */
 import * as Y from "yjs";
+import { sentenceSpans } from "../../../shared/sentences";
+import {
+  formatWorkbookColumnHeading,
+  isOnlyWorkedOutRow,
+  isWorkbookClaimCell,
+  isWorkbookSectionRow,
+  isWorkbookTextFigure,
+  type WorkbookRowCell,
+  workbookCellClaim,
+  workbookRowLabel,
+  workbookSkipKey,
+} from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE, type ScannedText } from "../../api";
 import type { PagePart } from "../../documents/extract";
 import { findTables, scannedRows, type TableGrid } from "../../documents/tables";
@@ -131,6 +143,8 @@ export interface WorkbookCells {
    * judged on their words with their formulas' results left out.
    */
   typed: ReadonlySet<string> | null;
+  /** Each imported table cell's workbook address (`"Actual!B2"`), by paragraph Block id (#3920). */
+  cells?: Readonly<Record<string, string>>;
 }
 
 const paragraphOf = (cell: unknown): Y.XmlElement | null => {
@@ -143,29 +157,31 @@ const isIn = (cell: unknown, ids: ReadonlySet<string> | null | undefined): boole
   return typeof id === "string" && ids?.has(id) === true;
 };
 
+const rowCellsOf = (row: Y.XmlElement, workbook?: WorkbookCells): WorkbookRowCell[] =>
+  row.toArray().map((each) => {
+    const isFormula = isIn(each, workbook?.formulas);
+    const isTyped = isIn(each, workbook?.typed);
+    const left = workbook?.typed === null && isFormula;
+    const paragraph = left ? null : paragraphOf(each);
+    return {
+      text: paragraph ? wordsOf(paragraph).trim() : "",
+      isFormula,
+      isTyped,
+    };
+  });
+
 /** A row's cells as its claim reads them: each as the Note shows it, but in a Note checked before #3412, a formula's result left out. */
 const cellsOf = (row: Y.XmlElement, workbook?: WorkbookCells) =>
-  row.toArray().map((each) => {
-    const left = workbook?.typed === null && isIn(each, workbook.formulas);
-    const paragraph = left ? null : paragraphOf(each);
-    return paragraph ? wordsOf(paragraph).trim() : "";
-  });
+  rowCellsOf(row, workbook).map((each) => each.text);
 
 /**
  * A workbook row whose numbers are all formulas' results: the formulas are worked out again, and
  * no Document is asked about the row, so no mark sits beside a figure the model never read (#3412).
  */
-const onlyWorkedOut = (row: Y.XmlElement, workbook: WorkbookCells | undefined): boolean => {
-  if (!workbook?.typed) return false;
-  const cells = row.toArray();
-  return (
-    cells.some((each) => isIn(each, workbook.formulas)) &&
-    !cells.some((each) => isIn(each, workbook.typed))
-  );
-};
+const onlyWorkedOut = (row: Y.XmlElement, workbook: WorkbookCells | undefined): boolean =>
+  workbook?.typed ? isOnlyWorkedOutRow(rowCellsOf(row, workbook)) : false;
 
-const isSection = (texts: readonly string[]) =>
-  /[:：]$/.test(texts[0] ?? "") && texts.slice(1).every((text) => text === "");
+const isSection = isWorkbookSectionRow;
 
 interface FoundTable {
   cell: Y.XmlElement;
@@ -250,35 +266,94 @@ export function legacyWorkbookRowClaim(
 }
 
 /**
- * The row label (column 0 when the cell is in a later column) and column heading of a workbook
- * table cell, read directly from its table regardless of whether the cell holds a numeric figure.
+ * The workbook cell address, row label (first non-empty text cell to the left) and column heading
+ * of a workbook table cell, read directly from its table regardless of whether the cell holds a
+ * numeric figure (#3920).
  */
-export function workbookCellHeadings(element: Y.XmlElement): { row?: string; column?: string } {
+export function workbookCellHeadings(
+  element: Y.XmlElement,
+  workbook?: WorkbookCells,
+): { cell?: string; row?: string; column?: string } {
   const found = tableOf(element);
   if (!found || found.cell.nodeName === "tableHeader") return {};
-  const texts = cellsOf(found.row);
-  const row = found.column > 0 ? (texts[0] ?? "") : "";
-  const column = (found.headings[found.column] ?? "")
-    .split("\n")
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .join(" · ");
-  return { ...(row && { row }), ...(column && { column }) };
+  const rowCells = rowCellsOf(found.row, workbook);
+  const row = workbookRowLabel(rowCells, found.column);
+  const column = formatWorkbookColumnHeading(found.headings[found.column] ?? "");
+  const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+  const cell = typeof id === "string" ? workbook?.cells?.[id] : undefined;
+  return { ...(cell && { cell }), ...(row && { row }), ...(column && { column }) };
 }
 
-/** A table cell or row's claim, its prompt context, and optional sibling-free standing frame. */
+const isNumericCell = (cell: WorkbookRowCell): boolean =>
+  cell.isTyped || cell.isFormula || isWorkbookTextFigure(cell.text);
+
+function isCellSkipped(paragraph: Y.XmlElement | null, skipped: ReadonlySet<string>): boolean {
+  if (!paragraph || skipped.size === 0) return false;
+  const blockId = paragraph.getAttribute(BLOCK_ID_ATTRIBUTE);
+  if (typeof blockId !== "string") return false;
+  const text = wordsOf(paragraph);
+  const spans = sentenceSpans(text);
+  const occurrences = new Map<string, number>();
+  let any = false;
+  for (const span of spans) {
+    const sentence = text.slice(span.from, span.to);
+    const occurrence = occurrences.get(sentence) ?? 0;
+    occurrences.set(sentence, occurrence + 1);
+    if (!skipped.has(workbookSkipKey(blockId, occurrence, sentence))) return false;
+    any = true;
+  }
+  return any;
+}
+
+/**
+ * Live row neighbours that a per-cell workbook verdict stands on (#3920):
+ * - For a numeric cell, every non-empty non-numeric qualifier/label sibling (e.g. unit `£k`,
+ *   status `Forecast`, row label `Cost of sales`) plus any numeric sibling skipped as `nothing to
+ *   check` (e.g. a year `2025`), excluding marked/pending numeric siblings so accepting one figure
+ *   leaves sibling figure verdicts standing.
+ * - For a non-numeric cell (e.g. unit `£k` or text claim), every non-empty sibling in the row, so
+ *   accepting a figure also invalidates a paired unit change and vice versa.
+ */
+export function workbookRowNeighbours(
+  sentence: SelectedSentence,
+  workbook: WorkbookCells,
+  skipped: ReadonlySet<string>,
+): string {
+  const found = tableOf(sentence.element);
+  if (!found) return "";
+  const { cells, column, headings } = found;
+  const rowCells = rowCellsOf(found.row, workbook);
+  const self = rowCells[column];
+  if (!self) return "";
+  const selfNumeric = isNumericCell(self);
+  return rowCells
+    .flatMap((each, col) => {
+      if (col === column || each.text === "") return [];
+      if (selfNumeric && isNumericCell(each) && !isCellSkipped(paragraphOf(cells[col]), skipped)) {
+        return [];
+      }
+      const heading = headings[col] ?? "";
+      return [`${col}:${heading}=${each.text}`];
+    })
+    .join(" | ");
+}
+
+/** A table cell or row's claim, its prompt context, and optional per-cell standing frame and address. */
 export interface TableClaim {
   claim: string;
   context: string;
   /** Table framing without sibling cell values (`[caption, section]`), for per-cell standing (#3920). */
   frame?: string;
+  /** Workbook cell address (`"Actual!B2"`), when recorded in `WorkbookCheck.cells` (#3920). */
+  cell?: string;
 }
 
 /**
  * A table's claim and context: for PDFs, decks and pre-upgrade workbooks, one row-anchored claim
  * on the row's first non-empty cell; for verified workbooks with typed-cell tracking (#3920),
- * one claim per non-formula value cell with the whole row in its context. "not-a-claim" for
- * headers, section rows, formula cells and non-claim cells; null outside a table.
+ * one claim per non-empty cell on eligible rows (excluding headers, section rows and formula-only
+ * rows) with the whole row in its context. "not-a-claim" for headers, section rows, formula-only
+ * rows and empty cells; null outside a table.
  */
 export function tableClaim(
   sentence: SelectedSentence,
@@ -287,25 +362,16 @@ export function tableClaim(
   if (!workbook || workbook.typed === null) return rowClaim(sentence, workbook);
   const found = tableOf(sentence.element);
   if (!found) return null;
-  const { cell, row, table, cells, column, rows, headings } = found;
+  const { cell, row, table, column, rows, headings } = found;
   if (cell.nodeName === "tableHeader") return "not-a-claim";
-  if (onlyWorkedOut(row, workbook)) return "not-a-claim";
-  const texts = cellsOf(row);
-  if (isSection(texts)) return "not-a-claim";
-  if (isIn(cell, workbook.formulas)) return "not-a-claim";
+  const rowCells = rowCellsOf(row, workbook);
   const text = sentence.text.trim();
-  if (text === "") return "not-a-claim";
-  if (column === 0) {
-    if (!isIn(cell, workbook.typed)) return "not-a-claim";
-    const hasLaterValue = cells.some(
-      (each, index) => index > 0 && (texts[index] ?? "") !== "" && !isIn(each, workbook.formulas),
-    );
-    if (hasLaterValue) return "not-a-claim";
-  }
-  const rowLabel = column > 0 ? (texts[0] ?? "") : "";
+  if (!isWorkbookClaimCell(rowCells, column, text)) return "not-a-claim";
+  const rowLabel = workbookRowLabel(rowCells, column);
   const colHeading = headings[column] ?? "";
-  const value = colHeading ? `${colHeading}: ${text}` : text;
-  const claim = rowLabel ? `${rowLabel} — ${value}` : value;
+  const claim = workbookCellClaim(text, rowLabel, colHeading);
+  const cellRef = workbook.cells?.[sentence.blockId];
+  const texts = rowCells.map((each) => each.text);
   const fullLabel = texts[0] ?? "";
   const fullValues = texts.flatMap((each, col) => {
     if (each === "" || (fullLabel && col === 0)) return [];
@@ -321,6 +387,6 @@ export function tableClaim(
   const section = sectionAbove(rows, row);
   const caption = captionOf(table);
   const frame = [caption, section].filter((each) => each).join("\n");
-  const context = [frame, fullRow].filter((each) => each).join("\n");
-  return { claim, context: context || claim, frame };
+  const context = [cellRef, frame, fullRow].filter((each) => each).join("\n");
+  return { claim, context: context || claim, frame, ...(cellRef && { cell: cellRef }) };
 }

@@ -19,6 +19,7 @@ import {
   judgedNow,
   legacyCoveredRows,
   legacyWorkbookStandsOn,
+  standsOn,
   workbookCellsOf,
 } from "../../src/core/answers/checks/standing";
 import { tableClaim, workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
@@ -168,8 +169,16 @@ describe("Verify a workbook", () => {
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id })).kind,
     ).toBe("found");
 
-    // The sheet's name is shown too: the model, not a rule on its length, finds it states nothing.
-    expect(sorted.flat()).toEqual(["Plan", RENT_2026, RENT_2027, SALARIES_2026, SALARIES_2027]);
+    // Every non-empty cell on rows with typed numbers is sent (including col A); the formula-only total row is not.
+    expect(sorted.flat()).toEqual([
+      "Plan",
+      "Item: Rent",
+      RENT_2026,
+      RENT_2027,
+      "Item: Salaries",
+      SALARIES_2026,
+      SALARIES_2027,
+    ]);
   });
 
   test("a range checks only its cells", async () => {
@@ -233,11 +242,35 @@ describe("Verify a workbook", () => {
     expect(await core.verifyDocument({ path, sheet: "Log" })).toEqual({
       ok: false,
       reason: "too-many",
-      typed: 1001,
+      typed: 2002,
       most: 1000,
     });
     const smaller = await core.verifyDocument({ path, sheet: "Log", range: "A1:B50" });
     expect(smaller.ok).toBe(true);
+
+    // 1,000 rows × (1 typed number + 6 text cells) = 7,000 emitted items -> rejected as too-many (#3920).
+    const wide = new WorkbookBuilder();
+    const wideSheet = wide.sheet("Wide");
+    for (let row = 1; row <= 1000; row++) {
+      wideSheet
+        .number(`A${row}`, row)
+        .text(`B${row}`, `Label ${row}`)
+        .text(`C${row}`, `Dept ${row}`)
+        .text(`D${row}`, `Owner ${row}`)
+        .text(`E${row}`, `Region ${row}`)
+        .text(`F${row}`, `Status ${row}`)
+        .text(`G${row}`, `Note ${row}`);
+    }
+    const widePath = await writeSourceFile(sources, "Wide.xlsx", wide.xlsx());
+    expect(await core.verifyDocument({ path: widePath, sheet: "Wide" })).toEqual({
+      ok: false,
+      reason: "too-many",
+      typed: 7000,
+      most: 1000,
+    });
+    expect(
+      (await core.verifyDocument({ path: widePath, sheet: "Wide", range: "A1:G100" })).ok,
+    ).toBe(true);
   });
 
   test("a sheet with nothing to check says so", async () => {
@@ -391,7 +424,15 @@ describe("Verify a workbook", () => {
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id })).kind,
     ).toBe("found");
 
-    expect(sorted.flat()).toEqual(["Plan", RENT_2026, RENT_2027]);
+    // Row 2 has typed numbers and a formula total: every cell (including the formula cell) is emitted;
+    // row 3 has only a formula and no typed numbers (onlyWorkedOut), so it is excluded (#3412, #3920).
+    expect(sorted.flat()).toEqual([
+      "Plan",
+      "Item: Rent",
+      RENT_2026,
+      RENT_2027,
+      "Rent — Total: 28000",
+    ]);
 
     expect(
       (await core.verifyClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id })).kind,
@@ -425,7 +466,7 @@ describe("Verify a workbook", () => {
     const large = new WorkbookBuilder();
     for (const name of ["First", "Second"]) {
       const sheet = large.sheet(name);
-      for (let row = 1; row <= 600; row++)
+      for (let row = 1; row <= 300; row++)
         sheet.text(`A${row}`, `Entry ${row}`).number(`B${row}`, row);
     }
     const both = await writeSourceFile(sources, "Two logs.xlsx", large.xlsx());
@@ -536,8 +577,10 @@ describe("Verify a workbook", () => {
     ).toBe("found");
     expect(sorted.flat()).toEqual([
       "Schedule",
+      "Term: Liability cap",
       CAP_CLAUSE,
       CAP_AMOUNT,
+      "Term: Notice period",
       NOTICE_CLAUSE,
       NOTICE_AMOUNT,
     ]);
@@ -771,8 +814,8 @@ describe("Verify a workbook", () => {
     }
   });
 
-  // protects=column 0 is a per-cell workbook claim only when it holds a typed-in number and no non-formula value sits in col > 0 (#3920); fails_when=a row-number column (#) is sorted as a claim or a single-input formula sheet (Formulas.xlsx) loses its typed-in col-0 input
-  test("column 0 is a claim only for a typed-in number with no later non-formula value, and workbookCellHeadings reads headings on text and numeric cells (#3920)", async () => {
+  // protects=formula cells on mixed typed+formula rows stay checkable items, row label comes from the first non-empty text cell to the left (skipping typed row numbers), and workbookCellHeadings returns cell, row and column (#3920); fails_when=mixed-row formulas are dropped, typed row numbers become row labels, or cell addresses are omitted
+  test("mixed typed+formula rows emit all cells, row label uses leftmost text cell, and workbookCellHeadings reads cell, row and column (#3920)", async () => {
     const { core, sorted, sources } = await setUp();
     const formulas = new WorkbookBuilder();
     formulas.sheet("Calc").number("A1", 2).formula("B1", "A1*3", 6).formula("C1", "A1+1", 3);
@@ -782,7 +825,7 @@ describe("Verify a workbook", () => {
     expect(
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: calcResult.mind.id })).kind,
     ).toBe("found");
-    expect(sorted.splice(0).flat()).toEqual(["Calc", "2"]);
+    expect(sorted.splice(0).flat()).toEqual(["Calc", "2", "6", "3"]);
 
     const numbered = new WorkbookBuilder();
     numbered
@@ -802,19 +845,28 @@ describe("Verify a workbook", () => {
     ).toBe("found");
     expect(sorted.splice(0).flat()).toEqual([
       "Sources",
-      "1 — Source: Lease agreement",
-      "1 — Amount: 14000",
+      "#: 1",
+      "Source: Lease agreement",
+      "Lease agreement — Amount: 14000",
     ]);
 
     const { client } = await tableOf(core, numberedResult.mind.id);
+    const wbCells = workbookCellsOf(verificationOf(client.doc));
     const sentences = everySentence(client.doc.getXmlFragment("blocks"), { headings: true });
     const lease = sentences.find((each) => each.text === "Lease agreement");
     const amount = sentences.find((each) => each.text === "14000");
     const heading = sentences.find((each) => each.text === "Sources");
     if (!lease || !amount || !heading) throw new Error("Expected sentences missing.");
-    expect(workbookCellHeadings(lease.element)).toEqual({ row: "1", column: "Source" });
-    expect(workbookCellHeadings(amount.element)).toEqual({ row: "1", column: "Amount" });
-    expect(workbookCellHeadings(heading.element)).toEqual({});
+    expect(workbookCellHeadings(lease.element, wbCells)).toEqual({
+      cell: "Sources!B2",
+      column: "Source",
+    });
+    expect(workbookCellHeadings(amount.element, wbCells)).toEqual({
+      cell: "Sources!C2",
+      row: "Lease agreement",
+      column: "Amount",
+    });
+    expect(workbookCellHeadings(heading.element, wbCells)).toEqual({});
   });
 
   // protects=pre-#3920 row-anchored marks on column 0 keep standing while their row and sheet are unchanged, and go stale as soon as a figure in the row is edited (#3920); fails_when=existing workbook marks flash needs-recheck on open or stay standing after an edit
@@ -931,13 +983,14 @@ describe("Verify a workbook", () => {
     ).toBe("found");
     expect(sorted.flat()).toEqual([
       "Terms",
+      "Topic: Payment terms",
       "Payment terms — Summary: Clause 12 applies.",
       "Payment terms — Summary: Payment is due in 30 days.",
     ]);
   });
 
-  // protects=full-sentence labels in col 0, merged labels in col 0 (A..B with values in C..G and A..G banner rows without a colon), and covered cells of a col > 0 merge are structurally excluded by tableClaim while col > 0 merge anchors emit once (#3920); fails_when=a col-0 sentence or banner row becomes a claim, a covered merge cell emits, or values beside a merged col-0 label lose their row label
-  test("structurally excludes col-0 full-sentence labels, col-0 merged labels/banners, and covered merge cells (#3920)", async () => {
+  // protects=col-0 cells emit as items for the model to judge while covered merge cells do not emit, and cell addresses + leftmost text row labels distinguish sheets and headerless columns in standsOn (#3920); fails_when=col-0 text is excluded by code, covered merge cells emit, or Budget!B2/Actual!B2 and headerless columns collide
+  test("col-0 cells emit with covered merge cells excluded, and cell addresses + indented labels distinguish standsOn (#3920)", async () => {
     const { core, sorted, sources } = await setUp();
     const inline = (ref: string, words: string) =>
       `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
@@ -947,39 +1000,44 @@ describe("Verify a workbook", () => {
           name: "Schedule",
           xml: [
             "<sheetData>",
-            `<row r="1">${inline("A1", "Item")}${inline("B1", "Tag")}${inline("C1", "Q1")}${inline("D1", "Q2")}${inline("E1", "Q3")}${inline("F1", "Q4")}${inline("G1", "FY")}</row>`,
-            `<row r="2">${inline("A2", "This row records annual rent paid under the harbour lease.")}<c r="C2"><v>14000</v></c><c r="D2"><v>15000</v></c></row>`,
-            `<row r="3">${inline("A3", "Total operating expenses (draft)")}<c r="C3"><v>100</v></c><c r="D3"><v>200</v></c><c r="E3"><v>300</v></c><c r="F3"><v>400</v></c><c r="G3"><v>500</v></c></row>`,
-            `<row r="4">${inline("A4", "Draft working schedule prepared for committee review")}</row>`,
-            `<row r="5">${inline("A5", "Review note")}${inline("B5", "Internal working classification")}</row>`,
+            `<row r="1">${inline("A1", "Item")}${inline("B1", "Tag")}${inline("C1", "Q1")}${inline("D1", "Q2")}</row>`,
+            `<row r="2">${inline("A2", "Supplier holds ISO 27001 certification")}${inline("B2", "Audit report p.4")}</row>`,
+            `<row r="3">${inline("A3", "Total operating expenses (draft)")}<c r="C3"><v>100</v></c><c r="D3"><v>200</v></c></row>`,
+            `<row r="4">${inline("B4", "Cost of sales")}<c r="C4"><v>110</v></c></row>`,
             "</sheetData>",
-            '<mergeCells count="3"><mergeCell ref="A3:B3"/><mergeCell ref="A4:G4"/><mergeCell ref="B5:C5"/></mergeCells>',
+            '<mergeCells count="1"><mergeCell ref="A3:B3"/></mergeCells>',
           ].join(""),
         },
       ],
     });
-    const path = await writeSourceFile(sources, "StructuralLabels.xlsx", book);
+    const path = await writeSourceFile(sources, "ColAAndIndented.xlsx", book);
     const verified = await core.verifyDocument({ path, sheet: "Schedule" });
     if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
 
     const { client } = await tableOf(core, verified.mind.id);
-    const workbookCells = workbookCellsOf(verificationOf(client.doc));
-    if (!workbookCells) throw new Error("Workbook cells missing.");
+    const verification = verificationOf(client.doc);
+    const workbookCells = workbookCellsOf(verification);
+    if (!verification || !workbookCells) throw new Error("Workbook cells missing.");
     const sentences = everySentence(client.doc.getXmlFragment("blocks"), { headings: true });
-    const claimOf = (text: string) => {
+    const find = (text: string) => {
       const found = sentences.find((each) => each.text === text);
       if (!found) throw new Error(`Sentence missing: ${text}`);
-      return tableClaim(found, workbookCells);
+      return found;
     };
 
-    expect(claimOf("This row records annual rent paid under the harbour lease.")).toBe(
-      "not-a-claim",
+    expect(tableClaim(find("Supplier holds ISO 27001 certification"), workbookCells)).toMatchObject(
+      {
+        claim: "Item: Supplier holds ISO 27001 certification",
+        cell: "Schedule!A2",
+      },
     );
-    expect(claimOf("Total operating expenses (draft)")).toBe("not-a-claim");
-    expect(claimOf("Draft working schedule prepared for committee review")).toBe("not-a-claim");
-    expect(claimOf("Review note")).toBe("not-a-claim");
-    expect(claimOf("Internal working classification")).toMatchObject({
-      claim: "Review note — Tag: Internal working classification",
+    expect(tableClaim(find("Audit report p.4"), workbookCells)).toMatchObject({
+      claim: "Supplier holds ISO 27001 certification — Tag: Audit report p.4",
+      cell: "Schedule!B2",
+    });
+    expect(tableClaim(find("110"), workbookCells)).toMatchObject({
+      claim: "Cost of sales — Q1: 110",
+      cell: "Schedule!C4",
     });
 
     expect(
@@ -987,14 +1045,55 @@ describe("Verify a workbook", () => {
     ).toBe("found");
     expect(sorted.flat()).toEqual([
       "Schedule",
-      "This row records annual rent paid under the harbour lease. — Q1: 14000",
-      "This row records annual rent paid under the harbour lease. — Q2: 15000",
+      "Item: Supplier holds ISO 27001 certification",
+      "Supplier holds ISO 27001 certification — Tag: Audit report p.4",
+      "Item: Total operating expenses (draft)",
       "Total operating expenses (draft) — Q1: 100",
       "Total operating expenses (draft) — Q2: 200",
-      "Total operating expenses (draft) — Q3: 300",
-      "Total operating expenses (draft) — Q4: 400",
-      "Total operating expenses (draft) — FY: 500",
-      "Review note — Tag: Internal working classification",
+      "Tag: Cost of sales",
+      "Cost of sales — Q1: 110",
     ]);
+
+    // Multi-sheet identical rows and headerless sheets get distinct cell addresses and standsOn hashes.
+    const twoSheets = new WorkbookBuilder();
+    twoSheets
+      .sheet("Budget")
+      .text("A1", "Item")
+      .text("B1", "Q1")
+      .text("A2", "Revenue")
+      .number("B2", 100);
+    twoSheets
+      .sheet("Actual")
+      .text("A1", "Item")
+      .text("B1", "Q1")
+      .text("A2", "Revenue")
+      .number("B2", 100);
+    twoSheets.sheet("Headerless").text("A1", "Revenue").number("B1", 100).number("C1", 100);
+    const multiPath = await writeSourceFile(sources, "MultiDistinct.xlsx", twoSheets.xlsx());
+    const multi = await core.verifyDocument({ path: multiPath, allSheets: true });
+    if (!multi.ok) throw new Error(`Not verified: ${multi.reason}`);
+    const multiClient = await connectToMind(core, multi.mind.id);
+    await multiClient.settled();
+    const multiVer = verificationOf(multiClient.doc);
+    const multiWb = workbookCellsOf(multiVer);
+    if (!multiVer || !multiWb) throw new Error("Multi verification missing.");
+    const hundreds = everySentence(multiClient.doc.getXmlFragment("blocks"), {
+      headings: true,
+    }).filter((each) => each.text === "100");
+    expect(hundreds).toHaveLength(4);
+    expect(hundreds.map((each) => workbookCellHeadings(each.element, multiWb).cell)).toEqual([
+      "Budget!B2",
+      "Actual!B2",
+      "Headerless!B1",
+      "Headerless!C1",
+    ]);
+    const bases = hundreds.map((each) => standsOn(each, multiVer));
+    expect(bases.map((each) => each.claim)).toEqual([
+      "Budget!B2: Revenue — Q1: 100",
+      "Actual!B2: Revenue — Q1: 100",
+      "Headerless!B1: Revenue — 100",
+      "Headerless!C1: Revenue — 100",
+    ]);
+    expect(new Set(bases.map(fingerprintOf)).size).toBe(4);
   });
 });

@@ -130,15 +130,15 @@ test("Verify a workbook: its sheet is chosen, its formulas are worked out again 
   await expect(differs).toContainText("Total · 2027: saved 23,800, worked out 22,800");
   await screenshot(window, "verify-workbook-card-en");
 
-  // Each typed-in number cell is a claim (#3920); the total row of formulas is not.
+  // Every eligible cell (including 3-word "Item: Office insurance" under fakeChat) is sorted as a claim (#3920); the total row of formulas is not.
   const ask = card.getByTestId("verify-ask");
-  await expect(ask.getByTestId("verify-check")).toHaveText("Check 6 claims");
+  await expect(ask.getByTestId("verify-check")).toHaveText("Check 7 claims");
   await pointAndClick(window, ask.getByTestId("verify-check"));
   const done = card.getByTestId("verify-done");
-  await expect(done).toContainText("Checked 6 claims · 4 need a look", { timeout: 20_000 });
+  await expect(done).toContainText("Checked 7 claims · 5 need a look", { timeout: 20_000 });
   await verifyRows(window);
   await expect(done.getByTestId("verify-contradicted")).toContainText("1 contradicted");
-  await expect(done.getByTestId("verify-unsupported")).toContainText("2 unsupported");
+  await expect(done.getByTestId("verify-unsupported")).toContainText("3 unsupported");
   await expect(done.getByTestId("verify-supported")).toContainText("3 supported");
   await screenshot(window, "verify-workbook-results-en");
 
@@ -188,7 +188,7 @@ test("Verify a workbook: a range checks only its cells, and a sheet with nothing
     "已重新计算 1 个公式 · 结果都一致",
   );
   await expect(card.getByTestId("verify-ask").getByTestId("verify-check")).toHaveText(
-    "核对 3 条说法",
+    "核对 4 条说法",
   );
 });
 
@@ -247,7 +247,7 @@ test("Verify a workbook: every sheet at once, its formulas with no saved result 
     "2 formulas worked out again · 2 with no saved result to compare",
   );
   await expect(card.getByTestId("verify-ask").getByTestId("verify-check")).toHaveText(
-    "Check 5 claims",
+    "Check 6 claims",
   );
 
   await setLanguage(window, "zh-CN");
