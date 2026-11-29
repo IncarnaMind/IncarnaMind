@@ -8768,6 +8768,8 @@ export const en = {
   "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
   "agents.problem.busy": "IncarnaMind is writing {paragraph} now. Try again once it’s done.",
   // Why a change built on an older version of a note was refused (#3371): its true cause.
+  "agents.problem.citedOutOfReach":
+    "A Document this paragraph cites is no longer one you can read. Read the note again with named, then make your changes again.",
   "agents.problem.changedByYou":
     "Your own change gave this note a new version after you read it. Use the version propose_changes returned, or read the note again with named, then make this change again.",
   "agents.problem.changedByUser":

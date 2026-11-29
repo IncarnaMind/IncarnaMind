@@ -537,36 +537,156 @@ export function namedNote(
   return { paragraphs, text, version };
 }
 
-/** A Citation by what it cites: never by whether it was found, nor by the token it reads as. */
-const SETTLED_WORDS: NamedWords = {
-  citation: (attributes) => {
-    const { passageId, quote } = citationAttributesOf(attributes);
-    return `[${passageId ?? ""}\u0000${quote ?? ""}]`;
-  },
-  waiting: "",
-  busy: "",
+/** What a paragraph must still hold for a change to it built on an older reading: see `settledOf`. */
+export interface KeptParagraph {
+  /** The User's own words in it: those without the AI text mark, as the Note stores it. */
+  users: string;
+  /** Per Citation in it, in order, whether the pairing reaches its Document: "1" or "0". */
+  reach: string;
+}
+
+/** The Note as `settledOf` reads it. */
+export interface Settled {
+  version: string;
+  /** By Block id, each paragraph and heading with words: its `KeptParagraph`. */
+  kept: ReadonlyMap<string, KeptParagraph>;
+}
+
+type Run = { insert: unknown; attributes?: Record<string, unknown> };
+
+/** Of a run's formatting, what the agent's reading shows (`withEmphasis`) and the changes of others waiting on it. */
+function settledLook(attributes: Record<string, unknown> | undefined): string {
+  if (!attributes) return "";
+  const waits = hasMarkIn(PROPOSAL_INSERT_MARK, attributes)
+    ? "+"
+    : hasMarkIn(PROPOSAL_DELETE_MARK, attributes)
+      ? "-"
+      : "";
+  const look = ["bold", "italic", "strike"].filter((name) => attributes[name] != null);
+  return `${waits}${look.join(",")}`;
+}
+
+const proposalOf = (element: Y.XmlElement): string => {
+  const proposal = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
+  return proposal ? `${proposal.kind}:${proposal.id}` : "";
 };
 
 /**
- * The Note's words once the changes a pairing made in it that still wait are in: its Blocks, their
- * words and what they cite, and which wait for another's change. A window applying those changes,
- * saving the Note again, a Check's marks or whose words they are leave it as it was; a change of
- * the words, the User's or another's, gives it a new one (#3917).
+ * The Note's words once the changes a pairing made in it that still wait are in: its paragraphs,
+ * their words, emphasis and what they cite, its pictures and charts, and the changes of others that
+ * wait. A window applying the pairing's changes, saving the Note again, a Check's marks or whose
+ * words they are leave its version as it was; a change of the words, the User's or another's, gives
+ * it a new one (#3917). With it, by paragraph, the User's own words and which of its Citations
+ * `reaches` still finds, which a change to that paragraph must find as they were. Read from the
+ * Blocks with no copy of the Note's history, which costs more than the reading itself: the
+ * pairing's waiting changes are accepted in a copy of the Blocks alone.
  */
-export function settledVersion(blocks: Y.XmlFragment, pairingId: string): string {
+export function settledOf(
+  blocks: Y.XmlFragment,
+  pairingId: string,
+  reaches: (attributes: Record<string, unknown>) => boolean,
+): Settled {
+  const doc = blocks.doc;
+  const made = (request: string) => {
+    const record = doc ? proposalRequestOf(doc, request) : null;
+    return record?.source === "outside-agent" && record.pairingId === pairingId;
+  };
+  if (!pendingProposals(blocks).some((proposal) => made(proposal.request))) {
+    return settledIn(blocks, reaches);
+  }
   const copy = new Y.Doc();
   try {
-    if (blocks.doc) Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
     const settled = copy.getXmlFragment(MIND_CONTENT_FIELD);
-    const made = (request: string) => {
-      const record = proposalRequestOf(copy, request);
-      return record?.source === "outside-agent" && record.pairingId === pairingId;
-    };
-    copy.transact(() => resolveProposals(settled, (proposal) => made(proposal.request), "accept"));
-    return namedNote(settled, SETTLED_WORDS, { title: true }).version;
+    copy.transact(() => {
+      settled.insert(
+        0,
+        blocks
+          .toArray()
+          .flatMap((block) =>
+            block instanceof Y.XmlElement || block instanceof Y.XmlText ? [block.clone()] : [],
+          ),
+      );
+      resolveProposals(settled, (proposal) => made(proposal.request), "accept");
+    });
+    return settledIn(settled, reaches);
   } finally {
     copy.destroy();
   }
+}
+
+function settledIn(
+  blocks: Y.XmlFragment,
+  reaches: (attributes: Record<string, unknown>) => boolean,
+): Settled {
+  const parts: string[] = [];
+  const kept = new Map<string, KeptParagraph>();
+  /** A paragraph or heading as `namedNote` names it: none without words. */
+  const paragraph = (element: Y.XmlElement, path: string) => {
+    const words: string[] = [];
+    const users: string[] = [];
+    const reach: string[] = [];
+    let inline = 0;
+    const read = (node: Y.XmlElement) => {
+      for (const child of node.toArray()) {
+        if (child instanceof Y.XmlText) {
+          for (const run of child.toDelta() as Run[]) {
+            if (typeof run.insert !== "string") continue;
+            const attributes = run.attributes ?? {};
+            words.push(run.insert, settledLook(attributes));
+            // As `usersWordsIn` counts them: waiting words aren't in the Note, code is never marked.
+            const theirs =
+              attributes[GENERATED_MARK] == null &&
+              !hasMarkIn(PROPOSAL_INSERT_MARK, attributes) &&
+              !(INLINE_CODE_MARK in attributes);
+            if (theirs) users.push(run.insert);
+          }
+          continue;
+        }
+        if (!(child instanceof Y.XmlElement)) continue;
+        inline += 1;
+        if (child.nodeName === CITATION_NODE) {
+          const attributes = child.getAttributes();
+          const { passageId, quote } = citationAttributesOf(attributes);
+          words.push(`[${passageId ?? ""}\u0000${quote ?? ""}]`);
+          reach.push(reaches(attributes) ? "1" : "0");
+          continue;
+        }
+        const latex = child.getAttribute("latex");
+        words.push(`<${child.nodeName}${typeof latex === "string" ? latex : ""}>`);
+        read(child);
+        words.push(`</${child.nodeName}>`);
+      }
+    };
+    read(element);
+    if (inline === 0 && words.join("").trim() === "") return;
+    const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+    const level = element.getAttribute("level");
+    parts.push(
+      `${path}/${element.nodeName}${level ?? ""}:${proposalOf(element)}#${typeof id === "string" ? id : ""}`,
+      ...words,
+    );
+    if (typeof id === "string") kept.set(id, { users: users.join(""), reach: reach.join("") });
+  };
+  // Only what `namedNote` reads of a Block: a container's attributes (an Answer's state, a
+  // list's), a Block's checks and the ids a window may give a container leave it as it was.
+  const visit = (node: Y.XmlFragment | Y.XmlElement, path: string) => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      if (TEXT_BLOCKS.has(child.nodeName)) {
+        paragraph(child, path);
+      } else if (child.nodeName === PICTURE_NODE || child.nodeName === CHART_NODE) {
+        const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+        parts.push(
+          `${path}/${child.nodeName}:${proposalOf(child)}#${typeof id === "string" ? id : ""}`,
+          visualContent(child),
+        );
+      } else {
+        visit(child, `${path}/${child.nodeName}:${proposalOf(child)}`);
+      }
+    }
+  };
+  visit(blocks, "");
+  return { version: targetHash(parts.join("\u0001")), kept };
 }
 
 /**

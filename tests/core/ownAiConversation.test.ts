@@ -22,6 +22,7 @@ import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
   type ConsentRequest,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
   type NoteAction,
@@ -7635,6 +7636,10 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
   const PEOPLE = "In 2025 about 212,000 people took the ferry.";
   const TENTH = "Fares went up by a tenth.";
   const LAST_BOAT = "The last boat leaves at 22:00.";
+  const ADDED = ["The café on board opened in May.", "Bikes ride free.", "Dogs ride below."];
+  const LATER = ["The pier was rebuilt.", "Gulls nest on the roof."];
+  const CITED_OUT =
+    "A Document this paragraph cites is no longer one you can read. Read the note again with named, then make your changes again.";
 
   /** The window that asked applies the request's changes once it ends, as `applyTurn` does. */
   async function applyEnd(
@@ -7821,6 +7826,221 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       why: "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
     });
     expect((await applyEnd(core, client, mindId, end))?.held).toBe(true);
+  });
+
+  // protects=a follow-up built on what the agent was told, from a new process with no read, can't rewrite a paragraph the User marked as theirs since, even where the change is too small to be held (#3917); fails_when=the AI's older change lands over words the User made their own
+  it("refuses a follow-up built before the User marked a paragraph as theirs, and keeps it", async () => {
+    let told = "";
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        told = structured<Proposed>(
+          await change(agent, mindId, version, [{ paragraph: "¶2+", text: ADDED.join("\n\n") }]),
+        ).version;
+      } else {
+        said.push(
+          await change(agent, mindId, told, [
+            { paragraph: "¶3", text: "The café on board opened in June." },
+          ]),
+        );
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add what else changed" });
+    await applyEnd(core, client, mindId, await ended());
+    // Mark as mine on ¶3: its words stay, without the AI text mark.
+    editMind(client, (blocks) =>
+      blocks.map((block, index) =>
+        index === 2
+          ? {
+              ...block,
+              content: block.content?.map((each) => ({
+                ...each,
+                marks: each.marks?.filter((mark) => mark.type !== GENERATED_MARK),
+              })),
+            }
+          : block,
+      ),
+    );
+    await client.settled();
+
+    await core.askInNote({ mindId, words: "the café opened in June" });
+    await ended(2);
+    expect(refusal(said[0])).toBe(USERS);
+    expect(shownWithChanges(client)).toEqual([FERRY, FARES, ...ADDED]);
+  });
+
+  // protects=a follow-up built on a reading in which a paragraph's Citation was the User's token is refused once its Document is deleted or its Folder no longer shared, and the Citation stays (#3917); fails_when=the rewrite lands with "[quote not found]" where the User's Citation was
+  it.each(["deleted", "unshared"] as const)(
+    "refuses a rewrite with a Citation the agent no longer reaches (%s), and keeps the Citation",
+    async (gone) => {
+      const asked = gate();
+      const said: unknown[] = [];
+      const run = runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        const { markdown, version } = await readNamed(agent, mindId);
+        const token = markdown.match(/\[cite:[^\]]+\]/)?.[0] ?? "";
+        expect(token).not.toBe("");
+        asked.reached();
+        await asked.shut;
+        said.push(
+          await change(agent, mindId, version, [
+            { paragraph: "¶1", text: `The ferry carried 212,000 people in 2025. ${token}` },
+          ]),
+        );
+        return { kind: "finished", reply: "" };
+      });
+      const { core, mindId, client, ended, claude, reportId } = await written(run.adapter, {
+        cited: true,
+      });
+      const harbour = claude.pairing.folderIds;
+      const archive = await core.createLibraryGroup({ name: "Archive", description: "" });
+      if (gone === "unshared") {
+        await core.assignDocumentGroup(reportId, archive.id);
+        await core.updateAgent(claude.pairing.id, { folderIds: [...harbour, archive.id] });
+      }
+      await core.askInNote({ mindId, words: "say people" });
+      await asked.at;
+      if (gone === "deleted") await core.deleteDocument(reportId);
+      else await core.updateAgent(claude.pairing.id, { folderIds: harbour });
+      asked.open();
+      await ended();
+      expect(refusal(said[0])).toBe(CITED_OUT);
+      await client.settled();
+      const [first] = shownWithChanges(client);
+      expect(first?.startsWith(`${FERRY}⟨`)).toBe(true);
+      expect(first).not.toContain("not found");
+    },
+  );
+
+  // protects=a follow-up naming a paragraph the version it is built on didn't name is refused with the count that version had, never placed on whatever has that name now (#3917); fails_when=a rewrite of "¶3" built on a reading of two paragraphs lands on the third the User applied since
+  it("refuses a follow-up naming a paragraph its version didn't have", async () => {
+    let read = "";
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        said.push(
+          await change(agent, mindId, version, [
+            { paragraph: "¶1", text: PEOPLE },
+            { paragraph: "¶2", text: TENTH },
+            { paragraph: "¶2+", text: LAST_BOAT },
+          ]),
+        );
+      } else if (run.runs.length === 2) {
+        read = (await readNamed(agent, mindId)).version;
+      } else {
+        said.push(await change(agent, mindId, read, [{ paragraph: "¶3", text: TIMETABLE }]));
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "say it in plainer words" });
+    const first = await ended();
+    expect(structured<Proposed>(said[0]).status).toBe("waiting");
+    await applyEnd(core, client, mindId, first);
+    await core.askInNote({ mindId, words: "read it" });
+    await ended(2);
+    // The User applies what was held: the paragraph it added is ¶3 now.
+    const held = new Set((first?.applied ?? []).map((each) => each.request));
+    client.doc.transact(() =>
+      decideProposals(
+        client.doc.getXmlFragment(MIND_CONTENT_FIELD),
+        (proposal) => held.has(proposal.request),
+        "accept",
+      ),
+    );
+    await client.settled();
+
+    await core.askInNote({ mindId, words: "add the timetable" });
+    await ended(3);
+    expect(refusal(said[1])).toBe("¶3 isn’t in the note: its paragraphs are ¶1 to ¶2.");
+    expect(shownWithChanges(client)).toEqual([PEOPLE, TENTH, LAST_BOAT]);
+  });
+
+  // protects=a follow-up built on what the agent was told while its own removals waited lands on the Block it named once the window took them out, though every paragraph after them moved up (#3917); fails_when=the rewrite lands on the paragraph that has that number now
+  it("places a follow-up on the Block it named after the agent's removals moved the paragraphs up", async () => {
+    let told = "";
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        told = structured<Proposed>(
+          await change(agent, mindId, version, [
+            { paragraph: "¶2+", text: [...ADDED, ...LATER].join("\n\n") },
+          ]),
+        ).version;
+      } else if (run.runs.length === 2) {
+        const done = structured<Proposed>(
+          await change(agent, mindId, told, [
+            { paragraph: "¶3", remove: true },
+            { paragraph: "¶4", remove: true },
+          ]),
+        );
+        expect(done.status).toBe("applied");
+        told = done.version;
+      } else {
+        said.push(
+          await change(agent, mindId, told, [{ paragraph: "¶5", text: "Dogs ride on deck." }]),
+        );
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add what else changed" });
+    await applyEnd(core, client, mindId, await ended());
+    await core.askInNote({ mindId, words: "take out the café and the bikes" });
+    await applyEnd(core, client, mindId, await ended(2));
+    expect(shownWithChanges(client)).toEqual([FERRY, FARES, ADDED[2], ...LATER]);
+
+    await core.askInNote({ mindId, words: "dogs ride on deck now" });
+    await applyEnd(core, client, mindId, await ended(3));
+    expect(structured<Proposed>(said[0]).status).toBe("applied");
+    expect(shownWithChanges(client)).toEqual([FERRY, FARES, "Dogs ride on deck.", ...LATER]);
+  });
+
+  // protects=a follow-up built on what the agent was told while its change was held is refused, naming the User, once the User discarded that change (#3917); fails_when=the follow-up lands as if the discarded change were in the Note, or the refusal blames the agent
+  it("refuses a follow-up built on a held change the User then discarded, naming the User", async () => {
+    let told = "";
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        told = structured<Proposed>(
+          await change(agent, mindId, version, [
+            { paragraph: "¶1", text: PEOPLE },
+            { paragraph: "¶2", text: TENTH },
+          ]),
+        ).version;
+      } else {
+        said.push(await change(agent, mindId, told, [{ paragraph: "¶2+", text: TIMETABLE }]));
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "say it in plainer words" });
+    const first = await ended();
+    expect((await applyEnd(core, client, mindId, first))?.held).toBe(true);
+    const held = new Set((first?.applied ?? []).map((each) => each.request));
+    client.doc.transact(() =>
+      decideProposals(
+        client.doc.getXmlFragment(MIND_CONTENT_FIELD),
+        (proposal) => held.has(proposal.request),
+        "reject",
+      ),
+    );
+    await client.settled();
+
+    await core.askInNote({ mindId, words: "add the timetable" });
+    await ended(2);
+    expect(refusal(said[0])).toBe(USERS);
+    expect(shownWithChanges(client)).toEqual([FERRY, FARES]);
   });
 
   // protects=a change asked from a window that has since closed, or whose page started again, is told it waits for the User, as no window is left to apply it (#3917); fails_when=it is told applied though nothing will apply it

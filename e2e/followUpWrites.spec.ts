@@ -23,7 +23,8 @@ test.skip(process.platform === "win32", "The stand-in for Claude Code starts fro
 /*
  * Requests one after another in a Note's conversation (#3917): a request that takes out most of a
  * long Note applies with nothing going wrong in the window, and the Note stays in view after it
- * and after the Undo that shortens it again.
+ * and after the Undo that shortens it again. In English it is built on what the request before it
+ * was told, with no read first, as a new Claude Code process often does.
  */
 
 let dataDir: string;
@@ -45,7 +46,8 @@ test.afterEach(async () => {
   for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
 });
 
-const nextRun = (mode: "summary-long" | "shorten") => writeFile(join(bin, "mode"), mode);
+const nextRun = (mode: "summary-long" | "shorten" | "shorten-stale") =>
+  writeFile(join(bin, "mode"), mode);
 
 async function shot(window: Page, name: string) {
   const folder = process.env.INCARNAMIND_SCREENSHOTS;
@@ -85,7 +87,7 @@ const noteInView = (window: Page) =>
   });
 
 for (const language of ["en", "zh-CN"] as const) {
-  // protects=a request that takes out most of a long Note's list items applies with no error and no warning in the window, and the Note's words stay in view after it and after the Undo that empties it (#3917); fails_when=the window logs an error or "can't place Block", or the pane shows only empty page above the conversation until the User scrolls
+  // protects=a request that takes out most of a long Note's list items applies with no error and no warning in the window, built on a fresh read or on what the last request was told once the window applied it, and the Note's words stay in view after it and after the Undo that empties it (#3917); fails_when=the window logs an error or "can't place Block", the stale request is refused as the User's change, or the pane shows only empty page above the conversation until the User scrolls
   test(`a request that takes out most of a long Note applies cleanly and leaves the Note in view (${language})`, async () => {
     test.setTimeout(120_000);
     const copy =
@@ -124,7 +126,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("End");
       problems.length = 0;
 
-      await nextRun("shorten");
+      await nextRun(language === "en" ? "shorten-stale" : "shorten");
       await askInNote(window, copy.shorter);
       await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
         timeout: 30_000,

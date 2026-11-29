@@ -183,13 +183,15 @@ import {
   type CitedToken,
   HANDLE,
   HeldParagraph,
+  type KeptParagraph,
   type NamedChange,
   type NamedNote,
   type NamedOptions,
   namedNote,
   newBlocks,
   proposeNamed,
-  settledVersion,
+  type Settled,
+  settledOf,
 } from "./proposals";
 import {
   AgentRefusedError,
@@ -838,14 +840,30 @@ export interface AdmittedPairing {
 }
 
 /**
- * The versions of a Note a pairing was told, newest last, and its settled version (`settledVersion`)
+ * The versions of a Note a pairing was told, newest last, and its settled version (`settledOf`)
  * right after the pairing's last change: a change built on one it was told is placed by the Blocks
  * it named then while the Note's words stand as they were, and is refused for its true cause once
  * they don't (#3917).
  */
 export interface ToldVersions {
   wrote: string | null;
-  told: { version: string; settled: string; blocks: ReadonlyMap<number, string> }[];
+  told: {
+    version: string;
+    settled: string;
+    kept: ReadonlyMap<string, KeptParagraph>;
+    blocks: ReadonlyMap<number, string>;
+  }[];
+}
+
+/** Lets go what pairings were told of Notes, for a pairing removed or a Note deleted (#3917). */
+export function forgetTold(
+  versions: Map<string, ToldVersions>,
+  gone: (pairingId: string, mindId: string) => boolean,
+): void {
+  for (const key of versions.keys()) {
+    const [pairingId = "", mindId = ""] = key.split("\u0000");
+    if (gone(pairingId, mindId)) versions.delete(key);
+  }
 }
 
 export interface AgentAccessDeps {
@@ -3046,19 +3064,29 @@ export function createAgentAccess(
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 
   /** Keeps the version a pairing is told of a Note, the Blocks it names and its settled version. */
-  const told = (key: string, note: NamedNote, settled: string, wrote?: true) => {
+  const told = (key: string, note: NamedNote, settled: Settled, wrote?: true) => {
+    const live = new Set(deps.minds().map((mind) => mind.id));
+    forgetTold(deps.versions, (_, mindId) => !live.has(mindId));
     const kept = deps.versions.get(key);
     const blocks = new Map(
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
     deps.versions.set(key, {
-      wrote: wrote ? settled : (kept?.wrote ?? null),
+      wrote: wrote ? settled.version : (kept?.wrote ?? null),
       told: [
         ...(kept?.told ?? []).filter((each) => each.version !== note.version),
-        { version: note.version, settled, blocks },
+        { version: note.version, settled: settled.version, kept: settled.kept, blocks },
       ].slice(-MAX_TOLD),
     });
   };
+
+  /** Whether the pairing reaches a Citation's Document, as `namedWords` reads it. */
+  const reachesIn =
+    (inScope: ReadonlySet<string>, live: readonly LiveDocument[]) =>
+    (attributes: Record<string, unknown>) => {
+      const kept = citationOf(attributes);
+      return inScope.has(liveDocumentOf(kept, live)?.id ?? kept.documentId);
+    };
 
   /**
    * How an agent reads a Note by name: each Citation of its Folders that was found as its
@@ -4640,7 +4668,7 @@ export function createAgentAccess(
           const naming = namingOf(own);
           const { note, settled } = deps.mindBlocks(mind.id, (blocks) => ({
             note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
-            settled: settledVersion(blocks, pairing.id),
+            settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
           }));
           told(versionKey(pairing, mind.id), note, settled);
           return {
@@ -4876,16 +4904,20 @@ export function createAgentAccess(
             }),
           );
         };
-        // Built on a version it was told before, the change goes where the Blocks it named then
-        // are now, while the Note's words stand as they were then: its own change landing, a
-        // window saving the Note again or a Check moved it on, not the User (#3917).
+        const reaches = reachesIn(inScope, deps.liveDocuments());
+        // Built on a version it was told, the change goes where the Blocks it named then are now,
+        // while the Note's words stand as they were then: its own change landing, a window saving
+        // the Note again or a Check moved it on, not the User (#3917). A paragraph it changes must
+        // still be as much the User's, and cite only what the pairing reaches, as it was then.
         const builtOnTold = (blocks: Y.XmlFragment, note: NamedNote): AskedChange[] => {
           const kept = deps.versions.get(key);
           const then = kept?.told.find((each) => each.version === version);
-          const settled = settledVersion(blocks, pairing.id);
-          if (then?.settled !== settled) {
+          if (!then && note.version === version) return resolvedAsked;
+          const settled = settledOf(blocks, pairing.id, reaches);
+          // A version still current holds the words it was told; an older one must settle as it.
+          if (!then || (note.version !== version && then.settled !== settled.version)) {
             // Its own last change left the Note's words as they are now: nothing else changed them.
-            const cause = kept?.wrote === settled ? "changedByYou" : "changedByUser";
+            const cause = kept?.wrote === settled.version ? "changedByYou" : "changedByUser";
             throw new AgentRefusedError("changed", t(`agents.problem.${cause}`));
           }
           const now = new Map(
@@ -4894,9 +4926,33 @@ export function createAgentAccess(
               Number(paragraph.name.slice(1)),
             ]),
           );
+          const titled = then.blocks.has(0);
           return resolvedAsked.map((change) => {
-            const blockId = change.n === null ? undefined : then.blocks.get(change.n);
-            if (blockId === undefined) return change;
+            if (change.n === null) return change;
+            const blockId = then.blocks.get(change.n);
+            if (blockId === undefined) {
+              // "¶0+" adds at the top, in a Note with no title as in one with nothing yet (#3747).
+              if (change.n === 0 && change.kind === "add") return change;
+              throw new AgentRefusedError(
+                "invalid",
+                then.blocks.size === 0
+                  ? t("agents.propose.noParagraphs", { name: change.name })
+                  : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
+                      name: change.name,
+                      count: then.blocks.size - (titled ? 1 : 0),
+                    }),
+              );
+            }
+            if (change.kind !== "add") {
+              const was = then.kept.get(blockId);
+              const is = settled.kept.get(blockId);
+              if (was?.users !== is?.users) {
+                throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
+              }
+              if (was?.reach !== is?.reach) {
+                throw new AgentRefusedError("changed", t("agents.problem.citedOutOfReach"));
+              }
+            }
             const n = now.get(blockId);
             // With the words as they were, only its own change can have taken the paragraph out.
             if (n === undefined)
@@ -4906,7 +4962,7 @@ export function createAgentAccess(
         };
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
-          const changes = note.version === version ? resolvedAsked : builtOnTold(blocks, note);
+          const changes = builtOnTold(blocks, note);
           if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) {
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
           }
@@ -4916,7 +4972,7 @@ export function createAgentAccess(
         /** The Note as the call leaves it, as it tells the agent so. */
         const leftAs = (blocks: Y.XmlFragment) => ({
           now: namedNote(blocks, namedWords(pairing, inScope, []), naming),
-          settled: settledVersion(blocks, pairing.id),
+          settled: settledOf(blocks, pairing.id, reaches),
           waitingInNote: waitingChanges(blocks, forUser),
         });
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).

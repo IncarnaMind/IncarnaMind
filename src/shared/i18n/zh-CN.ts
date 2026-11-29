@@ -8202,6 +8202,8 @@ export const zhCN = {
   "agents.problem.changed": "智能体读取后，这篇笔记有了改动。重新读取，再提出修改。",
   "agents.problem.waiting": "{paragraph} 已有修订待处理。先在 IncarnaMind 中接受或拒绝。",
   "agents.problem.busy": "IncarnaMind 正在写入 {paragraph}。写完后再试。",
+  "agents.problem.citedOutOfReach":
+    "这一段引用的文档你已无法读取。用 named 重新读取笔记，再做你的修改。",
   "agents.problem.changedByYou":
     "你读取这篇笔记后，你自己的修改让它有了新版本。用 propose_changes 返回的 version，或用 named 重新读取笔记，再做这次修改。",
   "agents.problem.changedByUser":
