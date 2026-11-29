@@ -8251,6 +8251,7 @@ export const zhCN = {
   "agents.check.notYourTask":
     "这次交回的结果都没有保留：task {task} 不是这次核对给你的。每句请用给出它的 task 交回（{tasks}）。",
   "agents.check.taskHolds": "task {task} 给出的是第 {sentences} 句",
+  "agents.check.taskHolds.one": "task {task} 给出的是第 {sentences} 句",
   "agents.check.allGiven":
     "这篇笔记的句子都已交给同时核对它的其他运行，没有留给你的句子了。回复一句简短的话即可。",
   "agents.check.changeTakesNone":

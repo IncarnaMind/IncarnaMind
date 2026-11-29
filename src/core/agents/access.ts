@@ -2615,10 +2615,9 @@ export function createAgentAccess(
           const held = holds(each)?.numbers ?? [];
           const first = held[0];
           const last = held[held.length - 1];
-          return t("agents.check.taskHolds", {
-            task: each,
-            sentences: first === last ? String(first) : `${first}–${last}`,
-          });
+          return first === last
+            ? t("agents.check.taskHolds.one", { task: each, sentences: String(first) })
+            : t("agents.check.taskHolds", { task: each, sentences: `${first}–${last}` });
         })
         .join(deps.language() === "zh-CN" ? "；" : "; ");
     const entry = holds(task);

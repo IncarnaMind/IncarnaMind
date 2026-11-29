@@ -8827,6 +8827,7 @@ export const en = {
   "agents.check.notYourTask":
     "Nothing of this report was kept: task {task} isn’t one this check gave you. Report each sentence with the task that gave it ({tasks}).",
   "agents.check.taskHolds": "task {task} gave sentences {sentences}",
+  "agents.check.taskHolds.one": "task {task} gave sentence {sentences}",
   "agents.check.allGiven":
     "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line.",
   // Why a change given with a sentence wasn't kept (#3715). One that its verdict takes none of asks
