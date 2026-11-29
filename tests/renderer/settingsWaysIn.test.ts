@@ -151,6 +151,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
       // A meeting's brief with no model and no AI: Connect your AI (#3767).
       "components/meetings/MeetingBrief.tsx",
       "components/meetings/MeetingSummaryProblem.tsx",
+      // A reply's Check button with no connected AI reachable: Settings › AI (#3889).
+      "components/noteAsk/ReplyCheckButton.tsx",
       // Empty-state "Connect your AI" beside Install Claude Code (#3638).
       "components/providers/ChatReadinessNotice.tsx",
       // Empty-state "Connect your AI" on Checks (#3638).

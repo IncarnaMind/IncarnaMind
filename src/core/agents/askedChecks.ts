@@ -29,15 +29,31 @@ export const CHECK_RUN_TOOLS = [
   "report_check",
 ] as const satisfies readonly AgentToolName[];
 
+/** Prefix for sealed reply-check grant targets (#3889): never collides with a Note UUID. */
+export const REPLY_CHECK_PREFIX = "reply:";
+
+export const replyTargetId = (turnId: string): string => `${REPLY_CHECK_PREFIX}${turnId}`;
+
+export const replyTurnIdOf = (targetId: string): string | null =>
+  targetId.startsWith(REPLY_CHECK_PREFIX) ? targetId.slice(REPLY_CHECK_PREFIX.length) : null;
+
 /**
- * A connection IncarnaMind started for one check the User pressed (./ownRun): its Note, and the
- * Tools it may call. The grant is the run's only hold on the Note: the run records no ask, so the
- * agent's own connections gain nothing from it, and nothing of it stands once the run ends.
+ * A connection IncarnaMind started for one check the User pressed (./ownRun): its Note (or reply
+ * turn, #3889), and the Tools it may call. The grant is the run's only hold on the target: the run
+ * records no ask, so the agent's own connections gain nothing from it, and nothing of it stands
+ * once the run ends.
  */
 export interface CheckRun {
   kind: "check";
   mindId: string;
+  /** Present when checking a Note-input reply turn rather than a Note (#3889). */
+  reply?: { turnId: string; scopeMindId: string };
   tools: readonly AgentToolName[];
+  /**
+   * Whether the User stopped the check, or it is over: a call heard after Stop writes nothing and
+   * adds no activity line (#3885, #3889).
+   */
+  stopped?: () => boolean;
 }
 
 /**

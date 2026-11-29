@@ -1,14 +1,34 @@
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as Y from "yjs";
 import type { NoteCitation } from "../../../../core/api";
-import { replyBlocks } from "../../../../shared/replyBlocks";
+import type { NoteFooting } from "../../../../shared/claimChecks";
 import { CitationView } from "../../editor/CitationView";
+import { ClaimMark } from "../../editor/ClaimCheckCard";
 import { checklistLabel } from "../../editor/checklistLabel";
 import { CitationGlue, withCitationGlue } from "../../editor/citationGlue";
 import { CitationNumbers } from "../../editor/citationNumbers";
+import {
+  ClaimChecks,
+  everyResultShown,
+  markOf,
+  markShown,
+  type ShownClaim,
+  setClaimContext,
+  setClaimEveryResult,
+  setClaimInline,
+  setClaimRooms,
+  shownClaims,
+} from "../../editor/claimChecks";
 import { CopyCitations } from "../../editor/copyCitations";
-import { ReplyCitationOpensContext } from "../../editor/mindContext";
+import { endOfSentence, INLINE_GAP } from "../../editor/MarginChecks";
+import { MARK_HEIGHT } from "../../editor/marginMarks";
+import { InReplyContext, MindIdContext, ReplyCitationOpensContext } from "../../editor/mindContext";
 import { noteExtensions } from "../../editor/noteSchema";
+import { useReplyEveryResult } from "../../replyCheck";
+import { parseReplyContent } from "../../replyDoc";
+import { useAppStore } from "../../store";
+import { useKeptInsideOf } from "../../turnWall";
 import { showCitedInTranscript } from "../meetings/MeetingFoot";
 
 /** A Citation redraws when it changes, and when its number does, as in a Note. */
@@ -21,10 +41,12 @@ const citationView = ReactNodeViewRenderer(CitationView, {
   },
 });
 
-const docOf = (text: string, citations: readonly NoteCitation[]) => ({
+const docOf = (text: string, citations: readonly NoteCitation[], checkDoc: Uint8Array | null) => ({
   type: "doc",
-  content: withCitationGlue(replyBlocks(text, citations)),
+  content: withCitationGlue(parseReplyContent(text, citations, checkDoc).blocks),
 });
+
+const NO_FOOTING: NoteFooting = new Map();
 
 const PROPS = {
   attributes: {
@@ -33,40 +55,216 @@ const PROPS = {
   },
 };
 
+interface InlineMark {
+  key: string;
+  claim: ShownClaim;
+  shown: boolean;
+  top: number;
+  left: number;
+}
+
+const sameMarks = (a: readonly InlineMark[], b: readonly InlineMark[]) =>
+  a.length === b.length &&
+  a.every(
+    (each, index) =>
+      each.key === b[index]?.key &&
+      each.shown === b[index]?.shown &&
+      each.top === b[index]?.top &&
+      each.left === b[index]?.left &&
+      each.claim === b[index]?.claim,
+  );
+
+const checkDocKey = (checkDoc: Uint8Array | null | undefined): string => {
+  if (!checkDoc) return "";
+  let hash = 0x811c9dc5;
+  for (const byte of checkDoc) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${checkDoc.byteLength}:${hash >>> 0}`;
+};
+
 /**
  * A reply of the User's own AI as it wrote it, drawn by a Note's own schema and node views, read
- * only: its paragraphs, lists and bold, and each Citation IncarnaMind gave its connection the
- * Note's own chip, whose card shows its quote and opens its Document there (#3677, #3765), a
- * meeting's Transcript in the sheet over that meeting's Note (#3762). Text can be selected in it
- * to copy.
+ * only: its paragraphs, lists and bold, each Citation as the Note's own chip, and once checked,
+ * the Note's own inline ClaimMarks and ClaimCheckCards (#3677, #3765, #3889).
  */
-export function Reply({ text, citations }: { text: string; citations: readonly NoteCitation[] }) {
-  const shown = useRef(JSON.stringify([text, citations]));
+export function Reply({
+  text,
+  citations,
+  mindId,
+  turnId,
+  checkDoc = null,
+}: {
+  text: string;
+  citations: readonly NoteCitation[];
+  mindId?: string;
+  turnId?: string;
+  checkDoc?: Uint8Array | null;
+}) {
+  const docVersion = checkDocKey(checkDoc);
+  const shown = useRef(JSON.stringify([text, citations, docVersion]));
+  const documents = useAppStore((state) =>
+    state.status.kind === "ready" ? state.documents : null,
+  );
+  const folderId = useAppStore((state) =>
+    mindId ? (state.minds.find((each) => each.id === mindId)?.folderId ?? null) : null,
+  );
+  const keptInside = useKeptInsideOf();
+  const everyResult = useReplyEveryResult(turnId);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [marks, setMarks] = useState<InlineMark[]>([]);
+
+  const replyYDoc = useMemo(() => {
+    if (!checkDoc || checkDoc.byteLength === 0) return null;
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, checkDoc);
+    return doc;
+  }, [checkDoc]);
+
+  useEffect(() => () => replyYDoc?.destroy(), [replyYDoc]);
+
   const editor = useEditor(
     {
       editable: false,
       shouldRerenderOnTransaction: false,
-      content: docOf(text, citations),
+      content: docOf(text, citations, checkDoc),
       editorProps: PROPS,
       extensions: [
         ...noteExtensions({ citationView, checklistLabel }),
         CitationGlue,
         CitationNumbers,
+        ClaimChecks,
         CopyCitations,
       ],
     },
     [],
   );
-  // A reply is written as it comes: drawn again as it changes, and only then.
+
+  // A reply is written as it comes, or updated when its check lands: drawn again only then.
   useEffect(() => {
-    const next = JSON.stringify([text, citations]);
+    const next = JSON.stringify([text, citations, docVersion]);
     if (next === shown.current || editor.isDestroyed) return;
     shown.current = next;
-    editor.commands.setContent(docOf(text, citations), { emitUpdate: false });
-  }, [editor, text, citations]);
-  return (
-    <ReplyCitationOpensContext.Provider value={showCitedInTranscript}>
-      <EditorContent editor={editor} />
-    </ReplyCitationOpensContext.Provider>
+    editor.commands.setContent(docOf(text, citations, checkDoc), { emitUpdate: false });
+  }, [editor, text, citations, checkDoc, docVersion]);
+
+  const versions = useMemo(
+    () =>
+      documents === null
+        ? null
+        : new Map(documents.map((document) => [document.id, document.contentHash])),
+    [documents],
+  );
+
+  useEffect(() => {
+    if (editor.isDestroyed) return;
+    setClaimInline(editor.view, true);
+    setClaimEveryResult(editor.view, everyResult);
+    setClaimContext(editor.view, {
+      footing: NO_FOOTING,
+      versions,
+      folderId,
+      scope: null,
+      keptInside,
+    });
+  }, [editor, versions, folderId, keptInside, everyResult]);
+
+  // Reserve room after each sentence whose inline mark shows, as MarginChecks does when folded.
+  useEffect(() => {
+    const element = frameRef.current;
+    if (!element || editor.isDestroyed) return;
+    const shownIds = new Set(marks.flatMap((mark) => (mark.shown ? [mark.claim.check.id] : [])));
+    const drawn = new Map<string, number>();
+    for (const mark of element.querySelectorAll<HTMLElement>("[data-claim]")) {
+      const id = mark.dataset.claim;
+      if (!id || !shownIds.has(id)) continue;
+      const width = Math.ceil(mark.getBoundingClientRect().width);
+      if (width > 0) drawn.set(id, width);
+    }
+    setClaimRooms(editor.view, drawn);
+  }, [marks, editor]);
+
+  // Measure inline ClaimMarks after each sentence whenever content, claims, or width changes.
+  useEffect(() => {
+    if (!replyYDoc || !mindId || editor.isDestroyed) {
+      setMarks((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const container = frameRef.current;
+      if (!container || editor.isDestroyed) return;
+      const rect = container.getBoundingClientRect();
+      const showEvery = everyResultShown(editor.state);
+      const next: InlineMark[] = [];
+      for (const claim of shownClaims(editor.state)) {
+        let coords: ReturnType<typeof endOfSentence>;
+        try {
+          coords = endOfSentence(editor, claim.sentence.to);
+        } catch (error) {
+          console.warn("Reply inline claim mark measurement failed", {
+            claimId: claim.check.id,
+            error,
+          });
+          continue;
+        }
+        if (!coords) continue;
+        const middle = (coords.top + coords.bottom) / 2 - rect.top;
+        next.push({
+          key: `${claim.check.id}:${markOf(claim)}`,
+          claim,
+          shown: markShown(claim, showEvery),
+          top: Math.round(middle - MARK_HEIGHT / 2),
+          left: Math.round(coords.at - rect.left + INLINE_GAP),
+        });
+      }
+      setMarks((prev) => (sameMarks(prev, next) ? prev : next));
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    schedule();
+    editor.on("transaction", schedule);
+    const resizes = new ResizeObserver(schedule);
+    resizes.observe(editor.view.dom);
+    return () => {
+      cancelAnimationFrame(frame);
+      editor.off("transaction", schedule);
+      resizes.disconnect();
+    };
+  }, [editor, replyYDoc, mindId]);
+
+  const content = (
+    <InReplyContext.Provider value={true}>
+      <ReplyCitationOpensContext.Provider value={showCitedInTranscript}>
+        <div ref={frameRef} className="note-ask-reply-frame">
+          <EditorContent editor={editor} />
+          {replyYDoc &&
+            mindId &&
+            marks.map((mark) => (
+              <ClaimMark
+                key={mark.key}
+                claim={mark.claim}
+                editor={editor}
+                mindId={mindId}
+                doc={replyYDoc}
+                inline
+                shown={mark.shown}
+                reveal={false}
+                onRevealed={() => undefined}
+                style={{ top: mark.top, left: mark.left }}
+              />
+            ))}
+        </div>
+      </ReplyCitationOpensContext.Provider>
+    </InReplyContext.Provider>
+  );
+
+  return mindId ? (
+    <MindIdContext.Provider value={mindId}>{content}</MindIdContext.Provider>
+  ) : (
+    content
   );
 }

@@ -87,10 +87,18 @@ import {
   serviceOf,
 } from "./agents";
 import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
+import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
-import { createOwnAiConversations, type OwnAiLiveMeeting } from "./agents/ownAiConversations";
+import {
+  addOwnAiReplyCitedUnits,
+  addOwnAiReplyCitedVersions,
+  createOwnAiConversations,
+  eachOwnAiReplyCitation,
+  type OwnAiConversations,
+  type OwnAiLiveMeeting,
+} from "./agents/ownAiConversations";
 import { createOwnChanges } from "./agents/ownChanges";
 import { createOwnAiChecks } from "./agents/ownRun";
 import { createAgentSetup } from "./agents/setup";
@@ -106,6 +114,7 @@ import { createAiSdkAnswerEngine, createAnswers } from "./answers";
 import { createAskedChanges } from "./answers/applyAsked";
 import { createChecks } from "./answers/checks";
 import { createDecisionChoice } from "./answers/checks/decisionChoice";
+import { createReplyContent } from "./answers/checks/replyContent";
 import { CLAIM_TIME_LIMIT_MS } from "./answers/checks/runCheck";
 import { checkedSentences, keepsAView } from "./answers/checks/sentences";
 import { judgedNow, readingOf } from "./answers/checks/standing";
@@ -1038,6 +1047,7 @@ export function createCore(adapters: CoreAdapters): Core {
     tempDir: adapters.paths.tempDir ?? tmpdir(),
     changed: (state) => events.emit("minds.unsaved", state),
   });
+  let retainCheckEvidence: ((mindId: string) => void) | null = null;
   const content = createMindContent(
     db,
     now,
@@ -1059,7 +1069,10 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     {
       unsaved: unsaved.mindUnsaved,
-      persisted: (mindId) => rebuildFigureRetention(mindId),
+      persisted: (mindId) => {
+        rebuildFigureRetention(mindId);
+        retainCheckEvidence?.(mindId);
+      },
       upgrade: (blocks) => {
         const keyed = keyMarks(blocks);
         const cleaned = cleanStagedProposals(blocks);
@@ -1433,6 +1446,7 @@ export function createCore(adapters: CoreAdapters): Core {
         const cited: CitedUnits[] = [];
         eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited));
         conversations.addCitedUnits(wanted, cited);
+        addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
         retention.addRetainedUnits(wanted, cited);
         return cited;
       },
@@ -1493,10 +1507,12 @@ export function createCore(adapters: CoreAdapters): Core {
       // First, so a version only a page that went retained goes now too.
       if (pagesCited) {
         conversations.eachCitation(pagesCited.cite);
+        eachOwnAiReplyCitation(db, pagesCited.cite, adapters.log);
         pagesCited.collect();
       }
       if (collectVersions && complete) {
         conversations.addCitedVersions(cited);
+        addOwnAiReplyCitedVersions(db, cited, adapters.log);
         retention.addRetainedVersions(cited);
         const quoted = (documentId: string, contentHash: string) =>
           isCited(cited, documentId, contentHash);
@@ -3354,8 +3370,18 @@ export function createCore(adapters: CoreAdapters): Core {
         })),
     });
   };
+  let replyTurns: OwnAiConversations | null = null;
+  const replyContent = createReplyContent({
+    turn: (turnId) => replyTurns?.turnForCheck(turnId) ?? null,
+    saveCheckDoc: (turnId, bytes) => replyTurns?.saveCheckDoc(turnId, bytes),
+    turnIdOf: replyTurnIdOf,
+  });
   const checks = createChecks({
     repliesOut,
+    replyTarget: {
+      content: replyContent,
+      scopeMindId: (turnId) => replyTurns?.mindIdOfTurn(turnId) ?? null,
+    },
     // The call a Transcript's Passage is from, for an Answer asked in a Note that holds a call (#3005).
     callMark: (callIn, documentId) => {
       const own = callIn === null ? null : noteCallOf(callIn);
@@ -3547,6 +3573,22 @@ export function createCore(adapters: CoreAdapters): Core {
       }),
     now: () => adapters.now?.() ?? new Date(),
   });
+  retainCheckEvidence = (mindId) => {
+    try {
+      if (
+        content.isLoaded(mindId) &&
+        content.read(mindId, (blocks) => blocks.doc !== null && hasPendingMindChanges(blocks.doc))
+      )
+        return;
+      checks.retainEvidence(mindId);
+    } catch (error) {
+      // Runs inside mindContent's save transaction; bad check-mark evidence must never fail a save.
+      (adapters.log ?? silentLogger).warn("checks.retainEvidence.failed", {
+        mindId,
+        error: error instanceof Error ? error.name : String(error),
+      });
+    }
+  };
 
   /** What an earlier run, or a check that threw, left as if something still worked on it. */
   const settleUnfinished = (mindId: string) => {
@@ -4854,6 +4896,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const cited: CitedUnits[] = [];
       eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited));
       conversations.addCitedUnits(wanted, cited);
+      addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
       retention.addRetainedUnits(wanted, cited);
       documents.purgeText(documentIds, cited);
     },
@@ -5507,12 +5550,14 @@ export function createCore(adapters: CoreAdapters): Core {
     documentsIn: (linkedFolderId) => documents.list({ linkedFolderId }),
     mindFolder: (mindId) => minds.get(mindId).folderId,
     now,
-    checksRelyOn: (documentIds) => retention.isRetained("check-result", documentIds),
+    checksRelyOn: (documentIds, exceptMindId) =>
+      retention.isRetained("check-result", documentIds, exceptMindId),
     citationsRelyOn: (documentIds, exceptMindId) => {
       const wanted = new Set(documentIds);
       const cited: CitedUnits[] = [];
       eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited), exceptMindId);
       conversations.addCitedUnits(wanted, cited);
+      addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
       return cited.length > 0;
     },
     cite: (input) => {
@@ -7690,13 +7735,16 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId) => agents.checkGrant(pairingId, mindId),
+    checkGrant: (pairingId, mindId, stopped) => agents.checkGrant(pairingId, mindId, stopped),
+    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped) =>
+      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
     onActivity: (listener) => events.on("agents.activity", listener),
     ended: (end) => events.emit("agents.ownCheck", end),
+    replyEnded: (end) => events.emit("agents.replyCheck", end),
     titleOf: hostedTitleOf,
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
@@ -7708,8 +7756,16 @@ export function createCore(adapters: CoreAdapters): Core {
     conversationGrant: (pairingId, front, hears) =>
       agents.conversationGrant(pairingId, front, hears),
     ensureReachable: () => agents.ensureReachable(),
-    citationsOf: (pairingId, tokens) => agents.citationsOf(pairingId, tokens),
-    persistReplyCitations: (pairingId, reply) => agents.persistReplyCitations(pairingId, reply),
+    citationsOf: (pairingId, tokens, stored, mindId) =>
+      agents.citationsOf(pairingId, tokens, stored, mindId),
+    persistReplyCitations: (pairingId, reply, mindId) =>
+      agents.persistReplyCitations(pairingId, reply, mindId),
+    stopReplyChecks: (turnIds) => {
+      for (const turnId of turnIds) ownAiChecks.stopReply(turnId);
+    },
+    releaseReplyRetention: (turnIds) => {
+      for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
+    },
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
@@ -7734,6 +7790,7 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
   });
+  replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
   const claudeCodeInstall = createClaudeCodeInstallController({
     installer: adapters.claudeCodeInstaller,
@@ -10271,6 +10328,26 @@ export function createCore(adapters: CoreAdapters): Core {
       return ownAiChecks.check(mindId, pairingId);
     },
     stopOwnAiCheck: async (mindId) => ownAiChecks.stop(mindId),
+    async checkReplyWithOwnAi(turnId, pairingId) {
+      if (
+        typeof turnId !== "string" ||
+        turnId === "" ||
+        (pairingId !== undefined && typeof pairingId !== "string")
+      ) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      const turn = ownAiConversations.turnForCheck(turnId);
+      if (!turn || turn.citations.length === 0) {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      return ownAiChecks.checkReply(turn, pairingId);
+    },
+    stopReplyCheck: async (turnId) => {
+      if (typeof turnId !== "string" || turnId === "") {
+        throw new InvalidInputError({ key: "error.agent.askRequest" });
+      }
+      ownAiChecks.stopReply(turnId);
+    },
     askInNote: (input) => ownAiConversations.ask(input),
     stopInNote: async (conversationId) => {
       if (typeof conversationId !== "string")

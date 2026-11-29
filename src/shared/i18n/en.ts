@@ -4967,6 +4967,7 @@ export const en = {
   "citation.badge.notFound.on": "Quote not found on {location}",
   "citation.badge.notFound.in": "Quote not found in {location}",
   "citation.badge.notFound.document": "Quote not found in {document}",
+  "citation.badge.notFound.unknown": "Quote not found",
   "citation.badge.found.transcript": "Quote found in the transcript at {location}",
   "citation.badge.notFound.transcript": "Quote not found in the transcript at {location}",
   "citation.badge.found.screen": "Read from the shared screen",
@@ -9332,6 +9333,8 @@ export const en = {
   "agents.asked.stop": "Stop",
   "agents.asked.checkAgain": "Check again",
   "agents.asked.short.failed": "{agent} stopped",
+  "agents.asked.short.unavailable": "Couldn’t check",
+  "agents.ownCheck.openSettings": "Open Settings",
   "agents.ownCheck.problem.signed-out":
     "{agent} isn’t signed in: sign in to it in a terminal, then Check again.",
   "agents.ownCheck.problem.too-old":
@@ -9366,6 +9369,8 @@ export const en = {
     "{agent} stopped before finishing. Open the check in {agent}.",
   "agents.ownCheck.problem.service":
     "{agent} stopped before finishing. Check your sign-in and usage in {agent}.",
+  "agents.ownCheck.problem.unavailable":
+    "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "Ask, or describe a change…",
   "noteAsk.send": "Send",
@@ -9479,6 +9484,7 @@ export const en = {
   "noteColumn.moveLeft": "Move to the left",
   "noteColumn.moveDown": "Move back under the note",
   "noteColumn.copy": "Copy",
+  "noteColumn.putInNote": "Put it in the note",
   // A request sent: send the same words again, or put them back in the input to change them.
   "noteColumn.sendAgain": "Send again",
   "noteColumn.edit": "Edit",
