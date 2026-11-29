@@ -552,15 +552,17 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
   // protects=a conversation's threads are deleted later only once its folder is known gone: a folder that can't be looked at (a loop of links here, a disk error alike) keeps them; fails_when=threads of a conversation whose folder still exists are deleted
   it("deletes no threads of a folder it can't tell is gone", async () => {
     await mode("");
-    await converse().ended;
-    const folder = join(conversations, KEY);
-    await rm(folder, { recursive: true, force: true });
-    await symlink(folder, folder);
     const threads = join(conversations, ".codex-threads");
     const kept = join(threads, `${KEY}.json`);
     const empty = join(threads, "c0nversation-gone.json");
     await mkdir(threads, { recursive: true });
+    // Kept by hand, not by a request: a request's own instance sweeps as it ends, and could find
+    // the folder truly gone between its removal and the link put in its place (#1741).
+    await writeFile(join(bin, "threads.json"), JSON.stringify(["thread-kept"]));
+    await writeFile(kept, JSON.stringify(["thread-kept"]));
     await writeFile(empty, "[]");
+    const folder = join(conversations, KEY);
+    await symlink(folder, folder);
     createOwnAi({ command: null, codexCommand: "codex", conversations });
     await expect.poll(() => existsSync(empty), { timeout: 10_000 }).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 1_000));
