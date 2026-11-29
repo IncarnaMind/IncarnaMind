@@ -76,7 +76,7 @@ const TIDES = buildPdf([
   },
 ]);
 const FINANCE =
-  "# Finance notes\n\nRent for 2026 is 14000 and for 2027 14000.\n\nInsurance for 2026 is 2200 and for 2027 2500.\n";
+  "# Finance notes\n\nRent for 2026 is 14000 and for 2027 14000.\n\nOffice insurance for 2026 is 2200 and for 2027 2500.\n";
 
 /** A deck: its title slide, a slide with a wrong figure, and one with another. */
 const DECK = plainDeck([
@@ -101,7 +101,7 @@ function budget(): Buffer {
     .text("A2", "Rent")
     .number("B2", 14000)
     .number("C2", 14000)
-    .text("A3", "Insurance")
+    .text("A3", "Office insurance")
     .number("B3", 2200)
     .number("C3", 2300)
     .text("A4", "Total")
@@ -254,7 +254,7 @@ for (const language of ["en", "zh-CN"] as const) {
         frontMind(window).locator('[data-testid="claim-mark"][data-check="contradicted"]').first(),
       );
       await expect(window.getByTestId("claim-card").getByTestId("claim-sentence")).toContainText(
-        "Insurance | 2200 | 2300",
+        "Office insurance | 2200 | 2300",
       );
       await shot(window, `handed-row-card-${language}`);
     } finally {
