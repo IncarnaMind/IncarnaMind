@@ -31,8 +31,7 @@ export interface Choice {
   propose: boolean;
 }
 
-export const linkClass =
-  "rounded-sm text-accent-strong underline-offset-2 hover:underline focus-visible:outline-offset-0";
+export { setupLinkClass as linkClass } from "./SetupPanel";
 
 export const listClass = "flex flex-col rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-rule)]";
 

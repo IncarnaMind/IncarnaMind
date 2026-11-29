@@ -13,21 +13,20 @@ import {
   useTranscriptionServices,
   useTranscriptionServicesRead,
 } from "../../transcriptionServices";
-import { KeysStay, SetupChoice, WorksRow } from "../firstRun/SetupPanel";
+import { KeysStay, SetupChoice, SetupDetails, WorksRow } from "../firstRun/SetupPanel";
 import { StepKeyField, useStepKey } from "../firstRun/StepKey";
 import { ReadProblem } from "../ReadProblem";
-import { fieldClass, fieldLabelClass } from "../ui";
+import { dialogTextClass, fieldClass, fieldLabelClass } from "../ui";
 import { CloudLine } from "./CloudLine";
 
-const lineClass = "text-small leading-5 text-ink-meta";
+const lineClass = "text-small leading-[18px] text-ink-meta";
 
 /**
  * Where meeting audio is turned into text, for a User who hasn't chosen yet: first run's last
- * step (#3296) and the first recording's sheet of a User who skipped it (#3305). A cloud service
- * leads, on a key the User already has where it transcribes, else on a service whose key is asked
- * for in place, with where the audio goes and what an hour costs above the press that finishes.
- * `finish` checks and keeps the key and chooses the service: that press is the consent to send it
- * the audio (ADR-0022), so nothing is chosen before it. This computer is last.
+ * step (#3296, #3893). A cloud service leads, on a key the User already has where it transcribes,
+ * else on a service whose key is asked for in place, with one line on where the audio goes and the
+ * rest behind Details. `finish` checks and keeps the key and chooses the service: that press is the
+ * consent to send it the audio (ADR-0022), so nothing is chosen before it. This computer is last.
  */
 export function useFirstTranscriptionChoice() {
   const localOnly = useAppStore((state) => state.embedding?.localOnly === true);
@@ -196,18 +195,26 @@ export function FirstTranscriptionChoiceFields({
   );
 }
 
-/** Where the audio goes and what an hour of it costs: what choosing the service consents to. */
+/** Where the audio goes, with full context, agreement and hourly cost folded behind Details (#3893). */
 function AudioGoes({ service }: { service: TranscriptionServiceStatus }) {
   const t = useT();
   const language = useLanguage();
+  const provider = service.recipient[language === "zh-CN" ? "zh" : "en"];
+  const summary = t("meetings.route.cloudLineAudio", { provider });
   return (
-    <div data-testid="setup-transcription-sends" className="flex flex-col gap-0.5">
-      <CloudLine service={service} className={lineClass} />
-      <p className={`${lineClass} tabular-nums`}>
+    <SetupDetails
+      line={summary}
+      lineClassName={lineClass}
+      lineTestId="setup-transcription-summary"
+      buttonTestId="setup-transcription-details"
+      panelTestId="setup-transcription-sends"
+    >
+      <CloudLine service={service} className={dialogTextClass} />
+      <p className={`${dialogTextClass} tabular-nums`}>
         {t("meetings.route.perHourFirst", {
           price: formatMoney(shownPerHour(service), language),
         })}
       </p>
-    </div>
+    </SetupDetails>
   );
 }

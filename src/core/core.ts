@@ -285,7 +285,6 @@ import {
 import { keywordSearch, windowedPassagesBySeq } from "./documents/search";
 import type { Reranker } from "./documents/searchTool";
 import { tunedSearch } from "./documents/searchTuning";
-import { LANGUAGE_SAMPLE, writtenInChinese } from "./documents/textLanguage";
 import { findUnreadDocuments } from "./documents/unread";
 import { createViewing } from "./documents/viewing";
 import { fsWatchFolder } from "./documents/watcher";
@@ -411,9 +410,9 @@ import {
   contentWithoutChecks,
   type Footnote,
   firstLineOf,
+  mindTextLanguage,
   NO_MARKS,
   readBlocks,
-  textStart,
   theirChangesReading,
 } from "./mindText";
 import { createModelRuntimeFolderNotice } from "./modelRuntimeFolder";
@@ -2999,7 +2998,7 @@ export function createCore(adapters: CoreAdapters): Core {
         console.error(`Mind ${mindId}: reading the Documents its Citations cite failed`, error);
       }
       return {
-        chineseText: writtenInChinese(textStart(blocks, LANGUAGE_SAMPLE)),
+        chineseText: mindTextLanguage(blocks) === "Chinese",
         cited: [...versions.keys()],
       };
     });
@@ -3610,9 +3609,10 @@ export function createCore(adapters: CoreAdapters): Core {
       },
       // A reloaded page keeps its id and its Notes open, so a column change still waits for it.
       { calls: ["watchComparisonMind"], gone: (clientId) => comparisons.forgetWindow(clientId) },
-      // A reloaded page shows no editor open, so its held messages wait for none (#3765).
+      // A reloaded page shows no editor open, so its held messages wait for none (#3765), and has
+      // forgotten the requests it asked, whose changes it would apply once they end (#3901).
       {
-        calls: ["editHeldInNote"],
+        calls: ["editHeldInNote", "askInNote"],
         gone: (clientId) => ownAiConversations.windowGone(clientId),
         reloaded: (clientId) => ownAiConversations.windowGone(clientId),
       },

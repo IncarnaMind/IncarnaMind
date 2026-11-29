@@ -11,11 +11,17 @@ export async function skipFirstRunSetup(window: Page): Promise<void> {
   await setup.or(app).first().waitFor({ timeout: 60_000 });
   if (!(await setup.isVisible())) return;
   for (;;) {
-    const skip = setup.getByTestId("setup-skip");
-    await skip.or(app).first().waitFor();
+    const panel = setup.getByTestId("setup-panel");
+    await panel.or(app).first().waitFor();
     if (await app.isVisible()) return;
-    const step = await setup.getByTestId("setup-panel").getAttribute("data-step");
-    await skip.click();
+    const step = await panel.getAttribute("data-step");
+    const button =
+      step === "meetings"
+        ? setup.getByTestId("setup-skip").or(setup.getByTestId("setup-next")).first()
+        : setup.getByTestId("setup-skip");
+    await button.or(app).first().waitFor();
+    if (await app.isVisible()) return;
+    await button.click();
     if (step === "meetings") break;
     await setup
       .locator(`[data-testid="setup-panel"]:not([data-step="${step}"])`)

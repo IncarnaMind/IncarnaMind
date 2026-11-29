@@ -29,8 +29,8 @@ const ENGLISH_GRAMMAR: ReadonlySet<string> = new Set(
 const CHINESE_GRAMMAR =
   /显示|表明|指出|给出|列出|记载|的|是|为|了|在|而|与|和|并|但|即|不|没|未|已|将|于|其|该|这|此|比|对|把|被|由|从|到|及|或|也|都|就|还|只|约|写|称/gu;
 
-/** Words in quotation marks: a quote keeps its own language. */
-const QUOTED = /“[^”]*”|"[^"]*"|「[^」]*」|『[^』]*』|‘[^’]*’/gu;
+/** Words in quotation marks or a title's marks: a quote or a work's title keeps its own language. */
+const QUOTED = /“[^”]*”|"[^"]*"|「[^」]*」|『[^』]*』|‘[^’]*’|《[^》]*》|〈[^〉]*〉/gu;
 
 const LATIN_WORD = /\p{Script=Latin}+/gu;
 const HAN = /\p{Script=Han}/gu;

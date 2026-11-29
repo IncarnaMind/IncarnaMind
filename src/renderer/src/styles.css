@@ -15309,6 +15309,11 @@ body.assistant-dragging * {
   color: var(--color-ink-secondary);
 }
 
+/* Initial or pointer-entered setup step keeps DOM focus for keys without a stray ring until a key is pressed (#3893). */
+[data-testid="setup-panel"][data-quiet-focus] :focus-visible {
+  outline: none;
+}
+
 /*
  * The icon set's two sizes (DESIGN.md, Icons; #3766): 16px in a row or a menu, 18px in a toolbar,
  * a panel's head or an empty page. Unlayered, so a size a component still writes loses to them.
