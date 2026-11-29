@@ -348,8 +348,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           }
           return;
         }
-        if (outcome.outcome === "failed") {
-          options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
+        if (outcome.outcome === "failed" || done) {
+          options.log.warn("agents.ownCheckEnded", {
+            problem: outcome.problem ?? (end.kind === "failed" ? PROBLEM_OF[end.reason] : "failed"),
+          });
         }
         if (target.kind === "reply") {
           options.replyEnded?.({
