@@ -9586,6 +9586,10 @@ export const en = {
   "ownAsk.wants.skill": "{agent} wants to use the skill “{skill}”",
   // The card's second line: only what the ask itself names (#3942).
   "ownAsk.facts.runs": "runs {programs}",
+  "ownAsk.facts.unread": "runs programs not named here",
+  "ownAsk.facts.unreadOne": "{first} and more not named here",
+  "ownAsk.facts.unreadTwo": "{first}, {second} and more not named here",
+  "ownAsk.facts.code": "runs code; what it does isn’t named here",
   "ownAsk.facts.two": "{first} and {second}",
   "ownAsk.facts.many": "{first}, {second} and {count} more",
   "ownAsk.facts.admin": "{name} as administrator",

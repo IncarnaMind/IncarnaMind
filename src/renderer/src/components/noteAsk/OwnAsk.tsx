@@ -46,7 +46,7 @@ function firstLine(t: Translate, action: NoteAction, agent: string): string {
   }
   if (action.kind === "skill")
     return t("ownAsk.wants.skill", { agent, skill: visible(action.value) });
-  return t(`ownAsk.wants.${action.kind === "other" ? "command" : action.kind}` as MessageKey, {
+  return t(`ownAsk.wants.${action.kind === "other" ? "tool" : action.kind}` as MessageKey, {
     agent,
   });
 }
@@ -83,7 +83,7 @@ function shownOf(action: NoteAction): string | null {
     if (!action.input?.length) return null;
     return action.input.map(({ name, value }) => `${visible(name)}: ${visible(value)}`).join("\n");
   }
-  if (action.kind === "search" || action.kind === "skill") return null;
+  if (action.kind === "search" || action.kind === "skill" || action.kind === "other") return null;
   const shown = action.kind === "command" ? (action.shown ?? action.value) : action.value;
   return visible(shown).replace(/\n+$/, "");
 }
@@ -429,7 +429,7 @@ export function QuestionCard({
   );
   const shown = shownOf(action);
   const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
-  const command = action.kind === "command" || action.kind === "other";
+  const command = action.kind === "command";
   const showable = shown !== null || content !== "";
   const details =
     runs.length > 0 || action.reason !== undefined || action.size !== undefined || open;
@@ -461,11 +461,7 @@ export function QuestionCard({
           </span>
         </p>
         {facts && (
-          <p
-            data-testid="own-ask-facts"
-            title={facts}
-            className="approval-explanation own-ask-facts"
-          >
+          <p data-testid="own-ask-facts" className="approval-explanation own-ask-facts">
             {facts}
           </p>
         )}

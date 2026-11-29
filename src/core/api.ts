@@ -13807,6 +13807,8 @@ export interface NoteAction {
   /** For a command: it keeps running in the background, or runs outside the AI's own sandbox. */
   background?: true;
   unsandboxed?: true;
+  /** For a command: code for the AI's own code mode (OpenCode's `execute`), not a shell's words. */
+  codeMode?: true;
   /** For a command: what the AI says it does, in its own words, as its own prompt shows them. */
   description?: string;
   /** For a command: why the AI says it asks, in its own words. */

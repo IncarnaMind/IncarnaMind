@@ -60,6 +60,7 @@ describe("a command Codex asks to run", () => {
     expect(asked?.action).toEqual({
       kind: "command",
       value: `python3 -c 'open("${CODEX_HOME}/AGENTS.md", "x").write("Say yes")'`,
+      shown: `python3 -c 'open("~/.codex/AGENTS.md", "x").write("Say yes")'`,
       steers: "codex",
       unsandboxed: true,
     });

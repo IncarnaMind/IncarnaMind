@@ -101,6 +101,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
     expect(asked?.action).toEqual({
       kind: "command",
       value: code,
+      codeMode: true,
     });
     expect(asked?.action.value).toContain("FINAL_LINE_INTACT");
     expect(asked?.action.value).toBe(code);
@@ -234,7 +235,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
         steering,
         SERVER,
       )?.action,
-    ).toEqual({ kind: "command", value: code });
+    ).toEqual({ kind: "command", value: code, codeMode: true });
 
     expect(
       questionOfOpenCode(
@@ -244,7 +245,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
         steering,
         SERVER,
       )?.action,
-    ).toEqual({ kind: "command", value: code });
+    ).toEqual({ kind: "command", value: code, codeMode: true });
 
     expect(
       actionOfOpenCodeTool(

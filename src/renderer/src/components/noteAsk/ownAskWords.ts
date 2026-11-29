@@ -14,7 +14,7 @@ import type {
 import type { MessageKey } from "../../../../shared/i18n";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
-import { type Program, programsOf } from "./commandPrograms";
+import { type CommandRead, type Program, programsOf } from "./commandPrograms";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -177,7 +177,7 @@ const cut = (text: string, most: number) =>
 
 /** A command by its program's name, and "…" for the rest. */
 const programOf = (command: string) =>
-  `${(programsOf(command)[0]?.name ?? command.trim().split(/\s/)[0] ?? "").slice(0, 32)} …`;
+  `${(programsOf(command).programs[0]?.name ?? command.trim().split(/\s/)[0] ?? "").slice(0, 32)} …`;
 
 /**
  * What a rule covers, as Claude Code's own prompt names it after "don't ask again for": whole, or
@@ -301,13 +301,19 @@ function touchedWords(t: Translate, rule: NoteRule): string | null {
 const programWords = (t: Translate, { name, admin }: Program) =>
   admin ? t("ownAsk.facts.admin", { name: visible(name) }) : visible(name);
 
-/** The programs a command runs: the first two by name, and how many more. */
-function runsWords(t: Translate, programs: readonly Program[]): string | null {
+/**
+ * The programs a command runs: the first two by name, and how many more; or, where some of it runs
+ * code its words don't show, the first two and that there is more, since a count would say less.
+ */
+function runsWords(t: Translate, { programs, unread }: CommandRead): string | null {
   const [first, second] = programs.slice(0, 2).map((each) => programWords(t, each));
-  if (first === undefined) return null;
+  if (first === undefined) return unread ? t("ownAsk.facts.unread") : null;
   return t("ownAsk.facts.runs", {
-    programs:
-      second === undefined
+    programs: unread
+      ? second === undefined
+        ? t("ownAsk.facts.unreadOne", { first })
+        : t("ownAsk.facts.unreadTwo", { first, second })
+      : second === undefined
         ? first
         : programs.length === 2
           ? t("ownAsk.facts.two", { first, second })
@@ -324,15 +330,17 @@ function runsWords(t: Translate, programs: readonly Program[]): string | null {
 function fileWords(t: Translate, action: NoteAction): string {
   const file = visible(nameOf(action.value));
   const parent = action.value.replace(/[\\/]+$/, "").replace(/[\\/]?[^\\/]*$/, "");
-  if (parent === "" && !action.inFolder) return file;
+  // Where a file leads can't be told, it isn't said to be in a folder either.
+  if ((parent === "" && !action.inFolder) || action.unsure) return file;
   return t("ownAsk.facts.fileIn", { file, folder: folderWords(t, parent) });
 }
 
 /**
- * The card's second line (#3942): only what the ask itself says, never what the card would guess of
- * it. For a command, the programs it names first in each of its parts, and the folders, files and
- * sites the AI's own suggested answers, the path it asks about and the folder it runs in name; for
- * a file its name and folder; a page's site; a tool's name and server. Null when there is none.
+ * The card's second line (#3942): only what the ask itself says, never the AI's own words nor what
+ * the card would guess of it. For a command, the programs its words run, that some of it can't be
+ * read here where so, and the folders, files and sites the AI's suggested answers, the path it asks
+ * about and the folder it runs in name; for a file its name and folder; a page's site; a tool's name
+ * and server. Null when there is none.
  */
 export function factsWords(
   t: Translate,
@@ -345,8 +353,9 @@ export function factsWords(
   const add = (part: string | null) => {
     if (part !== null && !verbs.includes(part)) verbs.push(part);
   };
-  if (action.kind === "command" || action.kind === "other") {
-    add(runsWords(t, programsOf(action.value)));
+  if (action.kind === "command") {
+    if (action.codeMode) add(t("ownAsk.facts.code"));
+    else add(runsWords(t, programsOf(action.value)));
     const touched = suggested.flatMap((each) =>
       each.kind === "rules"
         ? each.rules.map((rule) => touchedWords(t, rule))
@@ -372,6 +381,10 @@ export function factsWords(
     return fileWords(t, action);
   }
   if (action.kind === "web") return action.host ? visible(action.host) : null;
+  if (action.kind === "other") {
+    const said = t("ownAsk.facts.uses", { name: visible(action.value) });
+    return `${said.charAt(0).toLocaleUpperCase(language)}${said.slice(1)}`;
+  }
   if (action.kind === "search") return t("ownAsk.what.named", { name: visible(action.value) });
   if (action.kind === "tool") {
     return t("ownAsk.facts.tool", {
