@@ -28,6 +28,7 @@ import {
   serverProofInput,
 } from "../../shared/agentSocket";
 import type { Logger } from "../adapters";
+import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
   type AgentActivity,
@@ -1294,6 +1295,7 @@ export function createAgents(options: AgentsOptions) {
       pairingId: string,
       mindId: string,
       stopped?: () => boolean,
+      share?: CheckShare,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
@@ -1301,6 +1303,7 @@ export function createAgents(options: AgentsOptions) {
         mindId,
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
+        ...(share && { share }),
       });
     },
 
