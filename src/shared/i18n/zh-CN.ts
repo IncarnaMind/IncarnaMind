@@ -8172,6 +8172,7 @@ export const zhCN = {
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
   "agents.notShared":
     "用户在 IncarnaMind 中还有未共享给你的内容。如果用户问的内容不在这里，请告诉用户可以在“设置 → AI”中共享更多内容给你。",
+  "agents.read.examplesNotShared": "资料库里有自带的示例文档，但只在示例笔记内共享。",
   "agents.problem.chat-not-ready":
     "IncarnaMind 还没有可用的 AI 模型。在“设置 › AI”中设置一个，或改为搜索并引用。",
   "agents.problem.chat-consent":

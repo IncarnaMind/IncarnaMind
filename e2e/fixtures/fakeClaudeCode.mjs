@@ -767,6 +767,26 @@ async function run(message) {
       });
       return;
     }
+    if (mode === "examples-check") {
+      const listed = await use("list_minds", {});
+      const searched = await use("search", { query: chinese ? "毛利率" : "gross margin" });
+      await agent.close();
+      const note = listed?.examplesNote || searched?.examplesNote || "";
+      const docs = (listed?.folders ?? []).reduce(
+        (sum, folder) => sum + (folder.documents ?? 0),
+        0,
+      );
+      const hits = (searched?.passages ?? []).length;
+      const reply = note
+        ? chinese
+          ? `未找到你自己的文档（可见 ${docs} 个，命中 ${hits} 段）：${note}`
+          : `No Documents of your own are shared (${docs} visible, ${hits} passages): ${note}`
+        : chinese
+          ? "资料库里还没有任何文档。"
+          : "Your Library has no Documents yet.";
+      say({ type: "result", subtype: "success", is_error: false, result: reply });
+      return;
+    }
     if (mode === "summary-long") {
       const people = chinese
         ? ["周晓雯", "林国栋", "陈思琪", "何俊", "郑可欣", "王磊"]

@@ -8,7 +8,12 @@ import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import { type CitedToken, namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import {
+  type CitedToken,
+  namedNote,
+  proposeNamed,
+  settledOf,
+} from "../../src/core/agents/proposals";
 import { CITATION_NODE, FOOTNOTE_NODE, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { decideProposals, readProposalAttribute, waitingChanges } from "../../src/shared/proposals";
@@ -612,4 +617,53 @@ describe("Markdown blocks from the box at a Note's foot (#3747)", () => {
       expect(shape(readMind(client).toJSON()), `${name} ${markdown}`).toEqual(after);
     }
   }, 180_000);
+
+  // protects=namedNote emits Markdown pipe-table rows with a ¶N name per cell (preserving empty cells and escaping literal pipes) and keeps exact blockId/word parity with settledOf on tables (#3918); fails_when=table cells flatten into separate paragraphs, pipes break columns, or namedNote and settledOf disagree on table cell blocks
+  it("renders tables as pipe rows with per-cell ¶ names and keeps namedNote/settledOf parity (#3918)", () => {
+    const { doc, blocks } = userNote();
+    const initial = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    const tableMarkdown = [
+      "| Store | Status | Notes |",
+      "| --- | --- | --- |",
+      "| West Lake | Active | A \\| B |",
+      "| East Pier | | Pending |",
+    ].join("\n");
+    let ids = 0;
+    doc.transact(() =>
+      proposeNamed(blocks, initial, [{ kind: "add", after: 0, text: tableMarkdown }], {
+        ...optionsWith(() => `tbl-${++ids}`),
+        request: "req-1",
+      }),
+    );
+    const pendingSettled = settledOf(blocks, "pairing", () => true);
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+
+    const after = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    const acceptedSettled = settledOf(blocks, "pairing", () => true);
+    // Settled version before accepting own table insert equals settled version once accepted.
+    expect(acceptedSettled.version).toBe(pendingSettled.version);
+    // Exact blockId parity between namedNote paragraphs and settledOf kept map (empty cell skipped in both).
+    expect([...acceptedSettled.kept.keys()]).toEqual(after.paragraphs.map((p) => p.blockId));
+
+    // Pipe-table rows with ¶N per non-empty cell and preserved empty cell slot.
+    expect(after.text).toContain("| ¶2 Store | ¶3 Status | ¶4 Notes |");
+    expect(after.text).toContain("| --- | --- | --- |");
+    expect(after.text).toContain("| ¶5 West Lake | ¶6 Active | ¶7 A \\| B |");
+    expect(after.text).toContain("| ¶8 East Pier |  | ¶9 Pending |");
+
+    // Rewriting a single cell (including an escaped pipe) updates only that cell and changes settledOf.version.
+    const notesIndex = after.paragraphs.findIndex((p) => p.name === "¶7");
+    expect(notesIndex).toBeGreaterThan(-1);
+    doc.transact(() =>
+      proposeNamed(blocks, after, [{ kind: "rewrite", at: notesIndex, text: "A \\| C" }], {
+        ...optionsWith(() => `tbl-${++ids}`),
+        request: "req-2",
+      }),
+    );
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+    const updated = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    expect(updated.paragraphs[notesIndex]?.text).toBe("A | C");
+    expect(updated.text).toContain("| ¶5 West Lake | ¶6 Active | ¶7 A \\| C |");
+    expect(settledOf(blocks, "pairing", () => true).version).not.toBe(acceptedSettled.version);
+  });
 });

@@ -73,6 +73,13 @@ const notShared = z
   .optional()
   .describe("Present when the User has more that isn't shared with you: pass it on if it matters.");
 
+const examplesNote = z
+  .string()
+  .optional()
+  .describe(
+    "Present when built-in example Documents are in the Library but only shared inside the example note.",
+  );
+
 const timedText = z
   .string()
   .optional()
@@ -226,6 +233,7 @@ export function createAgentServer(
         page: z.number(),
         more: z.boolean(),
         notShared,
+        examplesNote,
       }),
       annotations: READ_ONLY,
       _meta: ALWAYS_LOAD,
@@ -446,6 +454,7 @@ export function createAgentServer(
           }),
         ),
         notShared,
+        examplesNote,
       }),
       annotations: READ_ONLY,
     },
@@ -457,7 +466,7 @@ export function createAgentServer(
     {
       title: "Read a Note",
       description:
-        "Read a Note as Markdown; each Citation's footnote starts with a ready [cite:…]. A picture comes without its data: the User sees it. With `named`, each paragraph comes after its name (¶0 a title, ¶1, ¶2…), its Citations as [cite:…] or [kept:n] and the User's footnotes as [note:n] (keep these where they are to keep them), and a `version` for propose_changes. A (…) after a name is a status; ✓ on a name marks your change, made, ✗ one you took out; text starting with ( comes as \\(. Long Notes come in parts: pass `nextOffset` back as `offset`.",
+        "Read a Note as Markdown; each Citation's footnote starts with a ready [cite:…]. A picture comes without its data: the User sees it. With `named`, each paragraph comes after its name (¶0 a title, ¶1, ¶2…; table rows as pipe tables with a name per cell), its Citations as [cite:…] or [kept:n] and the User's footnotes as [note:n] (keep these where they are to keep them), and a `version` for propose_changes. A (…) after a name is a status; ✓ on a name marks your change, made, ✗ one you took out; text starting with ( comes as \\(. Long Notes come in parts: pass `nextOffset` back as `offset`.",
       inputSchema: z.object({
         mindId: z.string(),
         offset: z.number().int().min(0).optional(),

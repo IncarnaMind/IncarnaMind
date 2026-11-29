@@ -253,6 +253,8 @@ export interface AgentSearchResult {
   more: boolean;
   /** Present when the User has more than the agent reaches (`holdsMore`): one line, naming nothing. */
   notShared?: string;
+  /** Present when built-in example Documents exist in the Library but aren't lent to this connection (#3918). */
+  examplesNote?: string;
 }
 
 export interface AgentReadInput {
@@ -375,6 +377,8 @@ export interface AgentMindList {
   }[];
   /** As `AgentSearchResult.notShared`. */
   notShared?: string;
+  /** As `AgentSearchResult.examplesNote`. */
+  examplesNote?: string;
 }
 
 /** A Meeting or voice memo a Note holds, as `list_minds` marks the Note (#3384). */
@@ -1796,6 +1800,30 @@ export function holdsMore(
         !examples.has(mind.id) &&
         !pairingReaches(deps, pairing, mind, reached),
     );
+}
+
+/**
+ * Whether live, un-walled built-in example Documents exist in the Library while this pairing
+ * reaches no Documents of its own (#3918): lets the AI explain why the sidebar counts examples
+ * without changing what is lent or triggering `notShared` (which sends the User to Settings).
+ */
+function hasUnlentExamples(
+  deps: AgentAccessDeps,
+  pairing: AdmittedPairing,
+  reached: ReadonlySet<string> = reachedFolders(deps, pairing),
+): boolean {
+  const lent = new Set(deps.lent?.(pairing).documentIds ?? []);
+  const reachable = documentsForPairing(deps, pairing, [...reached], reached);
+  if (lent.size > 0 || reachable.length > 0) return false;
+  const minds = new Map(deps.minds().map((mind) => [mind.id, mind]));
+  for (const mindId of deps.exampleNotes()) {
+    const mind = minds.get(mindId);
+    if (!mind) continue;
+    if (mind.folderId !== null && deps.wallOf(mind.folderId) !== null) continue;
+    const docs = deps.exampleDocuments(mindId) ?? [];
+    if (docs.length > 0 && deps.documentsNamed(docs).length > 0) return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -3617,8 +3645,17 @@ export function createAgentAccess(
         }
         if (documentIds.length === 0) {
           const line = notShared();
+          const examplesLine = hasUnlentExamples(deps, pairing)
+            ? t("agents.read.examplesNotShared")
+            : null;
           return {
-            result: { passages: [], page, more: false, ...(line !== null && { notShared: line }) },
+            result: {
+              passages: [],
+              page,
+              more: false,
+              ...(line !== null && { notShared: line }),
+              ...(examplesLine !== null && { examplesNote: examplesLine }),
+            },
             count: 0,
             documentIds: [],
           };
@@ -4631,8 +4668,15 @@ export function createAgentAccess(
           });
         }
         const line = holdsMore(deps, pairing, reached) ? t("agents.notShared") : null;
+        const examplesLine = hasUnlentExamples(deps, pairing, reached)
+          ? t("agents.read.examplesNotShared")
+          : null;
         return {
-          result: { folders, ...(line !== null && { notShared: line }) },
+          result: {
+            folders,
+            ...(line !== null && { notShared: line }),
+            ...(examplesLine !== null && { examplesNote: examplesLine }),
+          },
           count: folders.reduce((sum, folder) => sum + folder.minds.length, 0),
           documentIds: [],
         };

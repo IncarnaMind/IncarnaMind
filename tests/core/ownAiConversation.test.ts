@@ -8106,4 +8106,108 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       expect(shownWithChanges(client)).toEqual([FERRY, `[-${FARES}-]{+${TENTH}+}`]);
     },
   );
+
+  // protects=a follow-up built on an earlier told version changes one cell of a Markdown table and lands accurately on that cell, while a User edit to that cell causes a stale follow-up to be refused (#3918); fails_when=table cells aren't returned as pipe rows with ¶ names, the follow-up misses the cell, or a stale follow-up overwrites a User cell edit
+  it("applies a follow-up built on an earlier told version to one table cell, and refuses after a User edit (#3918)", async () => {
+    let toldVersion = "";
+    let cellName = "";
+    const results: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        const table = [
+          "| Store | Manager |",
+          "| --- | --- |",
+          "| West Lake | Zhou |",
+          "| East Pier | Lin |",
+        ].join("\n");
+        const done = structured<Proposed & { markdown: string }>(
+          await change(agent, mindId, version, [{ paragraph: "¶2+", text: table }]),
+        );
+        expect(done.status).toBe("applied");
+        expect(done.markdown).toMatch(/\| ¶\d+✓ Store \| ¶\d+✓ Manager \|/);
+        expect(done.markdown).toMatch(/\| --- \| --- \|/);
+        expect(done.markdown).toMatch(/\| ¶\d+✓ West Lake \| ¶\d+✓ Zhou \|/);
+        const match = done.markdown.match(/(¶\d+)✓ Zhou/);
+        cellName = match?.[1] ?? "";
+        toldVersion = done.version;
+      } else if (run.runs.length === 2) {
+        results.push(
+          await change(agent, mindId, toldVersion, [{ paragraph: cellName, text: "Zhou Xiaowen" }]),
+        );
+      } else {
+        results.push(
+          await change(agent, mindId, toldVersion, [{ paragraph: cellName, text: "Stale edit" }]),
+        );
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add a table of stores and managers" });
+    await applyEnd(core, client, mindId, await ended());
+    expect(cellName).toMatch(/^¶\d+$/);
+
+    // Follow-up built on Turn 1's told version without re-reading changes ONLY that one cell.
+    await core.askInNote({ mindId, words: "update Zhou to Zhou Xiaowen" });
+    const end2 = await ended(2);
+    const second = structured<Proposed & { markdown: string }>(results[0]);
+    expect(second.status).toBe("applied");
+    expect(second.markdown).toContain(`${cellName}✓ Zhou Xiaowen`);
+    await applyEnd(core, client, mindId, end2);
+
+    const tableBlocks = (
+      (readMind(client).toJSON().content ?? []) as {
+        type?: string;
+        content?: {
+          content?: { content?: { content?: { text?: string }[] }[] }[];
+        }[];
+      }[]
+    ).filter((node) => node.type === "table");
+    const cellsAfter = tableBlocks.flatMap((table) =>
+      (table.content ?? []).flatMap((row) =>
+        (row.content ?? []).map((cell) =>
+          (cell.content ?? []).flatMap((p) => (p.content ?? []).map((t) => t.text ?? "")).join(""),
+        ),
+      ),
+    );
+    expect(cellsAfter).toEqual([
+      "Store",
+      "Manager",
+      "West Lake",
+      "Zhou Xiaowen",
+      "East Pier",
+      "Lin",
+    ]);
+
+    // A User edit to the table cell invalidates the older told version with changedByUser.
+    editMind(client, (blocks) =>
+      blocks.map((block) =>
+        block.type === "table"
+          ? {
+              ...block,
+              content: (block.content ?? []).map((row) => ({
+                ...row,
+                content: (row.content ?? []).map((cell) => ({
+                  ...cell,
+                  content: (cell.content ?? []).map((p) => ({
+                    ...p,
+                    content: (p.content ?? []).map((t) =>
+                      t.text === "Zhou Xiaowen" ? { type: "text", text: "Zhou X." } : t,
+                    ),
+                  })),
+                })),
+              })),
+            }
+          : block,
+      ),
+    );
+    await client.settled();
+
+    await core.askInNote({ mindId, words: "try stale edit" });
+    await ended(3);
+    expect((results[1] as { isError?: boolean }).isError).toBe(true);
+    expect(refusal(results[1])).toBe(USERS);
+  });
 });
