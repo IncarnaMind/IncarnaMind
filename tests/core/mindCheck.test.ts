@@ -481,6 +481,64 @@ describe("Check this note", () => {
     ).toBe(true);
   });
 
+  // protects=a held Note Check emits one continuous running state across waitForCheckDocuments, findMindClaims, the price question wait, and checkMind until released, with zero running:false flickers in other windows (#3937); fails_when=each step emits running:false in finally or listRunningChecks drops the check during the price question
+  test("keeps running state continuous across a held Check's phases and price question without flicker", async () => {
+    const { core, mindId } = await setUp();
+    const events: Array<{ mindId: string; requestId: string; action: string; running: boolean }> =
+      [];
+    core.on("check.running", (event) => events.push(event));
+
+    const planned = request(mindId, "all", "continuous");
+    expect(
+      await core.holdMindCheck({
+        requestId: planned.requestId,
+        mindId,
+        clientId: "window-a",
+      }),
+    ).toBe(true);
+    expect(events.some((each) => !each.running)).toBe(false);
+    expect((await core.listRunningChecks()).builtIn).toContainEqual({
+      mindId,
+      requestId: planned.requestId,
+      action: "whole-mind",
+    });
+
+    // Step 1: waitForCheckDocuments (reading -> back to whole-mind without running:false).
+    expect(
+      await core.waitForCheckDocuments({
+        requestId: planned.requestId,
+        mindId,
+        allDocuments: false,
+      }),
+    ).toBe(true);
+    expect(events.some((each) => !each.running)).toBe(false);
+
+    // Step 2: findMindClaims completes, followed by Window A's price-question pause (no active RPC).
+    expect(await core.findMindClaims(planned)).toMatchObject({ kind: "found" });
+    expect(events.some((each) => !each.running)).toBe(false);
+    expect((await core.listRunningChecks()).builtIn).toContainEqual({
+      mindId,
+      requestId: planned.requestId,
+      action: "whole-mind",
+    });
+
+    // Step 3: checkMind runs and hands hold back for contradiction watch.
+    expect(await core.checkMind(planned)).toMatchObject({ kind: "checked", sentences: 3 });
+    expect(events.some((each) => !each.running)).toBe(false);
+    expect((await core.listRunningChecks()).builtIn).toContainEqual({
+      mindId,
+      requestId: planned.requestId,
+      action: "whole-mind",
+    });
+
+    // Final release emits running:false once and clears listRunningChecks.
+    await core.cancelCheck(planned.requestId);
+    expect(events.filter((each) => !each.running)).toEqual([
+      { mindId, requestId: planned.requestId, action: "whole-mind", running: false },
+    ]);
+    expect((await core.listRunningChecks()).builtIn).toEqual([]);
+  });
+
   test("the model it names is the one in use: a Mind with no pick follows the Answers default, its own pick wins, and a removed provider falls back", async () => {
     const { core, client, mindId } = await setUp();
     const named = async () => {

@@ -74,6 +74,11 @@ export interface LayoutSlice {
    * User's own unless `foldedBy` says otherwise.
    */
   placeAssistant(place: Partial<AssistantPlace>): Promise<void>;
+  /** Updates this window's sidebar hidden state and/or width, per window (#3937). */
+  setSidebar(
+    change: { hidden?: boolean; width?: number },
+    options?: { commit?: boolean },
+  ): Promise<void>;
   /** Starts typing a tab's name in it, or stops (null). */
   renameTab(tabId: string | null): void;
 }
@@ -83,6 +88,8 @@ type Get = () => LayoutSlice;
 
 /** How many times the assistant was placed in this window, to tell the latest answer. */
 let placings = 0;
+/** How many times this window's sidebar was toggled or resized, so older reads don't revert it (#3937). */
+let sidebarChanges = 0;
 /** How many layout changes have started. */
 let layoutChanges = 0;
 /**
@@ -106,9 +113,19 @@ export function createLayoutSlice(
    */
   const keepPlacingsSince = (): ((answered: WindowLayout) => WindowLayout) => {
     const asked = placings;
+    const askedSidebar = sidebarChanges;
     return (answered) => {
-      const shown = get().layout?.assistant;
-      return placings === asked || !shown ? answered : { ...answered, assistant: shown };
+      const current = get().layout;
+      const shown = current?.assistant;
+      let next = placings === asked || !shown ? answered : { ...answered, assistant: shown };
+      if (sidebarChanges !== askedSidebar && current) {
+        next = {
+          ...next,
+          ...(current.sidebarHidden !== undefined && { sidebarHidden: current.sidebarHidden }),
+          ...(current.sidebarWidth !== undefined && { sidebarWidth: current.sidebarWidth }),
+        };
+      }
+      return next;
     };
   };
   return {
@@ -116,9 +133,10 @@ export function createLayoutSlice(
     renamingTabId: null,
     async loadLayout() {
       const keep = keepPlacingsSince();
+      const seenChange = layoutChanges;
       const layout = keep(await core.getLayout(WINDOW_ID));
       confirmed = layout;
-      set({ layout });
+      if (layoutChanges === seenChange) set({ layout });
     },
     async changeLayout(change, options) {
       const keep = keepPlacingsSince();
@@ -167,6 +185,28 @@ export function createLayoutSlice(
         if (placing === placings) await get().loadLayout().catch(report);
       }
     },
+    async setSidebar(change, options) {
+      const layout = get().layout;
+      if (!layout) return;
+      const seq = ++sidebarChanges;
+      const keep = keepPlacingsSince();
+      set({
+        layout: {
+          ...layout,
+          ...(change.hidden !== undefined && { sidebarHidden: change.hidden }),
+          ...(change.width !== undefined && { sidebarWidth: change.width }),
+        },
+      });
+      if (options?.commit === false) return;
+      try {
+        const kept = await core.changeLayout(WINDOW_ID, { type: "sidebar", ...change });
+        confirmed = kept;
+        if (seq === sidebarChanges) set({ layout: keep(kept) });
+      } catch (error) {
+        report(error);
+        if (seq === sidebarChanges) await get().loadLayout().catch(report);
+      }
+    },
     renameTab(tabId) {
       set({ renamingTabId: tabId });
     },
@@ -181,9 +221,11 @@ export function followLayout(set: Set, report: (error: unknown) => void): void {
     // is read afresh. It is applied only if no placing of the assistant started after the event:
     // that placing is shown already, and its own answer brings the core's word.
     const asked = placings;
+    const askedSidebar = sidebarChanges;
     const seenChange = layoutChanges;
     core.getLayout(WINDOW_ID).then((layout) => {
-      if (placings === asked && layoutChanges === seenChange) set({ layout });
+      if (placings === asked && sidebarChanges === askedSidebar && layoutChanges === seenChange)
+        set({ layout });
     }, report);
   });
 }

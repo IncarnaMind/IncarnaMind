@@ -5,6 +5,7 @@ import { useCitationStylePicker } from "../citationStylePicker";
 import { useDraggedRef, useDragSource } from "../dragDrop";
 import { useT } from "../i18n";
 import { currentTabOf } from "../layoutSlice";
+import { useMeetings } from "../meetings";
 import { onMiddleClick } from "../middleClick";
 import { useMindStatus } from "../mindStatus";
 import { useSelectable, useSeveralSelected } from "../selection";
@@ -41,6 +42,9 @@ export function MindRow({ mind, depth }: { mind: Mind; depth: number }) {
   const openMind = useAppStore((state) => state.openMind);
   const renameMind = useAppStore((state) => state.renameMind);
   const waiting = useMindStatus(mind.id) === "waiting-for-approval";
+  const recording = useMeetings((state) =>
+    state.meetings.some((meeting) => meeting.mindId === mind.id && meeting.status === "recording"),
+  );
   const isExample = useIsExample(mind.id);
   const rename = useRename<HTMLButtonElement>(`mind:${mind.id}`);
   const row = useRef<HTMLLIElement>(null);
@@ -119,6 +123,15 @@ export function MindRow({ mind, depth }: { mind: Mind; depth: number }) {
         >
           {title}
         </span>
+        {recording && (
+          <span
+            role="img"
+            data-testid="mind-recording"
+            aria-label={t("meetings.bar.recording")}
+            title={t("meetings.bar.recording")}
+            className="recording-dot size-1.5 shrink-0"
+          />
+        )}
         {waiting && (
           <span
             role="img"

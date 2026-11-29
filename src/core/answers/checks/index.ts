@@ -71,7 +71,10 @@ import {
   type ExternalService,
   type MindCheckEarly,
   type Money,
+  type NoteCheckRunningEvent,
   type RunEstimate,
+  type RunningCheckAction,
+  type RunningNoteCheck,
   type SearchScope,
   type TextPlace,
   type TextStretch,
@@ -258,6 +261,8 @@ export interface ChecksOptions
   repliesOut?: RepliesOut;
   /** Says that the check of `id` waits on a rate limit until (ms since the epoch), or no longer does (#2944). */
   waiting?(id: string, until: number | null): void;
+  /** Emitted when a Note Check starts or finishes so every open window shows it with Stop (#3937). */
+  onRunning?(event: NoteCheckRunningEvent): void;
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
   /** The Folder the Mind is in; null for none. */
@@ -758,7 +763,10 @@ export function createChecks(options: ChecksOptions) {
     return withResult(check, result, at, sourceText, priorParts);
   }
   /** The requests running, by id: how to stop each, and its Mind. */
-  const running = new Map<string, { controller: AbortController; mindId: string }>();
+  const running = new Map<
+    string,
+    { controller: AbortController; mindId: string; action?: RunningCheckAction }
+  >();
   const recordCiteDocuments = {
     ...options.documents,
     recordChoices: (mindId: string) => content.readSettings(mindId, readRecordCiteChoices),
@@ -1263,10 +1271,17 @@ export function createChecks(options: ChecksOptions) {
     };
   }
 
-  const track = (requestId: string, mindId: string) => {
+  const track = (requestId: string, mindId: string, action?: RunningCheckAction) => {
     const controller = new AbortController();
-    running.set(requestId, { controller, mindId });
-    return { signal: controller.signal, done: () => running.delete(requestId) };
+    running.set(requestId, { controller, mindId, ...(action && { action }) });
+    if (action) options.onRunning?.({ mindId, requestId, action, running: true });
+    return {
+      signal: controller.signal,
+      done: () => {
+        if (!running.delete(requestId)) return;
+        if (action) options.onRunning?.({ mindId, requestId, action, running: false });
+      },
+    };
   };
 
   /**
@@ -1674,7 +1689,11 @@ export function createChecks(options: ChecksOptions) {
       if (running.has(parsed.requestId)) {
         throw new InvalidInputError(`The check ${parsed.requestId} is already running.`);
       }
-      const tracked = track(parsed.requestId, parsed.mindId);
+      const action: RunningCheckAction =
+        parsed.action === "find-support" || parsed.action === "check-against-document"
+          ? "check-against-documents"
+          : parsed.action;
+      const tracked = track(parsed.requestId, parsed.mindId, action);
       try {
         await options.evidence.ready(tracked.signal, () => leftOutOf(parsed.mindId));
         if (tracked.signal.aborted) return { kind: "cancelled" };
@@ -1948,6 +1967,18 @@ export function createChecks(options: ChecksOptions) {
     /** None of the Documents the Note is checked against is read yet, and some are being read (#3906). */
     stillReading: (mindId: string): boolean =>
       scopeOf(mindId, false).empty?.unsearchable === "reading",
+
+    /** Built-in Note Checks running right now, for windows opening mid-check (#3937). */
+    runningChecks(): RunningNoteCheck[] {
+      const active = new Map<string, RunningNoteCheck>();
+      for (const held of mindCheck.heldChecks()) active.set(held.requestId, held);
+      for (const [requestId, entry] of running) {
+        if (entry.action && !active.has(requestId)) {
+          active.set(requestId, { mindId: entry.mindId, requestId, action: entry.action });
+        }
+      }
+      return [...active.values()];
+    },
 
     /** Stops a request: its sentences not checked yet are marked "stopped", and a Note it kept is free. */
     cancel(requestId: string): void {
