@@ -1873,6 +1873,10 @@ describe("an outside agent has its Note checked (#3317)", () => {
       wbPath,
       xlsxOf([
         {
+          name: "Notes",
+          rows: [["All amounts in USD thousands unless stated otherwise."]],
+        },
+        {
           name: "Summary",
           rows: [
             ["GBP m unless stated. Benchmarks are working assumptions."],
@@ -1900,15 +1904,54 @@ describe("an outside agent has its Note checked (#3317)", () => {
       sheets?: string[];
     }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: handed.mindId } }));
 
-    expect(wbTask.sheets).toHaveLength(2);
-    expect(wbTask.sheets?.[0]).toContain('Sheet "Summary":');
-    expect(wbTask.sheets?.[0]).toContain("GBP m unless stated");
-    expect(wbTask.sheets?.[1]).toContain('Sheet "Sources":');
-    expect(wbTask.sheets?.[1]).toContain("Board outlook of about 5% growth");
+    expect(wbTask.sheets).toHaveLength(3);
+    expect(wbTask.sheets?.[0]).toContain('Sheet "Notes":');
+    expect(wbTask.sheets?.[0]).toContain("All amounts in USD thousands unless stated otherwise.");
+    expect(wbTask.sheets?.[1]).toContain('Sheet "Summary":');
+    expect(wbTask.sheets?.[1]).toContain("GBP m unless stated");
+    expect(wbTask.sheets?.[2]).toContain('Sheet "Sources":');
+    expect(wbTask.sheets?.[2]).toContain("Board outlook of about 5% growth");
+    expect(wbTask.sentences.map((s) => s.text).join("\n")).not.toContain(
+      "All amounts in USD thousands",
+    );
     expect(wbTask.how).toContain("When `sheets` are included");
     expect(wbTask.how).toContain("source or reference list");
-    expect(wbTask.how).toContain("never to another table");
+    expect(wbTask.how).toContain("never to another table that has its own");
     expect(wbTask.how).toContain("always give `change` when contradicted");
+
+    // A long text-only cover/notes sheet is capped the same way as checked sheets (MAX_SHEET_TEXT_CHARS = 8,000).
+    const longNotesPath = join(sources, "long-notes.xlsx");
+    writeFileSync(
+      longNotesPath,
+      xlsxOf([
+        {
+          name: "Notes",
+          rows: Array.from({ length: 250 }, (_, index) => [
+            `Note line ${index + 1}: ${"x".repeat(45)}`,
+          ]),
+        },
+        {
+          name: "Summary",
+          rows: [
+            ["Metric", "Value"],
+            ["Expected revenue growth 2026", "5.0%"],
+          ],
+        },
+      ]),
+    );
+    const longHanded = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: longNotesPath } }),
+    );
+    const longTask = structured<{ sheets?: string[]; sentences: { n: number; text: string }[] }>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: longHanded.mindId },
+      }),
+    );
+    expect(longTask.sheets).toHaveLength(2);
+    expect(longTask.sheets?.[0]).toContain("more rows omitted");
+    expect(longTask.sheets?.[0]?.length ?? 0).toBeLessThanOrEqual(8_100);
+    expect(longTask.sentences.map((s) => s.text).join("\n")).not.toContain("Note line 1:");
 
     const { mindId: noteId } = structured<{ mindId: string }>(
       await agent.callTool({
@@ -1966,9 +2009,9 @@ describe("an outside agent has its Note checked (#3317)", () => {
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );
     const ownOnlyPhrases = [
-      "never to another table",
+      "never to another table that has its own",
       "displays an approximate Document figure",
-      "explicitly label as their own assumption",
+      "what the writer explicitly labels as their own assumption",
       "source or reference list",
       "When `sheets` are included",
       "always give `change` when contradicted",

@@ -762,6 +762,14 @@ export function createVerify(options: VerifyOptions) {
       if (!doc) return;
       const pages: Record<string, number> = {};
       const sheetTexts: Record<string, string> = {};
+      if (chosen.allSheets) {
+        // Cover or notes sheets with no numeric table rows still carry whole-workbook units and notes (#3506).
+        for (const sheet of model.sheets) {
+          if (sheet.rows.length === 0) continue;
+          const page = units.find((unit) => unit.label?.sheet === sheet.name)?.page ?? 1;
+          sheetTexts[String(page)] = sheetText(sheet, null);
+        }
+      }
       const formulaBlocks: string[] = [];
       const typedBlocks: string[] = [];
       const differs: FormulaDifference[] = [];
