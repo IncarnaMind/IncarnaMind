@@ -433,16 +433,24 @@ for (const size of [110, 200])
               })
             ).id,
         );
-        /** Opened again from the sidebar each time, as the User comes back to it. */
+        /** Opened again from the sidebar three times, as the User comes back to it. */
         const measure = async (marks: number) => {
-          await window.evaluate(async (id) => {
-            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.changeLayout(
-              "main",
-              { type: "open", item: { kind: "mind", mindId: id }, where: { in: "place" } },
-            );
-          }, elsewhere);
-          await expect(frontMind(window)).toHaveAttribute("data-mind-id", elsewhere);
-          const opened = await openFromSidebar(window, mindId, size, marks);
+          const opens: number[] = [];
+          for (let n = 0; n < 3; n++) {
+            await window.evaluate(async (id) => {
+              await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.changeLayout(
+                "main",
+                {
+                  type: "open",
+                  item: { kind: "mind", mindId: id },
+                  where: { in: "place" },
+                },
+              );
+            }, elsewhere);
+            await expect(frontMind(window)).toHaveAttribute("data-mind-id", elsewhere);
+            opens.push(await openFromSidebar(window, mindId, size, marks));
+          }
+          const opened = middleOf(opens);
           const bullets = await frontMind(window).locator(".ProseMirror li").count();
           const typed = [
             await typeAt(window, 1),
@@ -498,7 +506,10 @@ for (const size of [110, 200])
         const typedWhile = keysOf(typing.runs);
         await expect(frontMind(window).locator('[data-testid="claim-mark"]')).toHaveCount(size);
         const checked = await measure(size);
-        const scrolledWhile = middleOf((await arrive(true, () => scrollThrough(window))).runs);
+        const arrivals: number[] = [];
+        for (let n = 0; n < 3; n++)
+          arrivals.push(Math.max(...(await arrive(true, () => scrollThrough(window))).runs));
+        const scrolledWhile = middleOf(arrivals);
         const markCard = await timePress(
           window,
           frontMind(window).locator('[data-testid="claim-mark"]:not([data-quiet])').first(),
