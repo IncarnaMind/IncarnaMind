@@ -827,14 +827,15 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
   // protects=inherited OPENCODE_CONFIG_CONTENT is merged and passed identically to BOTH opencode acp and debug agents --standalone (preserving User permission and provider keys); fails_when=User config is clobbered on either spawn
   it("merges inherited OPENCODE_CONFIG_CONTENT identically for both acp and debug agents", async () => {
     shell.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-      permission: { bash: "ask", edit: "ask", write: "ask" },
+      permission: { bash: "ask", edit: "ask" },
       provider: { custom: { baseURL: "https://custom.example" } },
+      snapshot: true,
     });
     await mode("conv-unasked");
     starts = [];
     const run = converse();
     expect(await run.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
-    // Inherited bash/edit/write: ask prevents asks-nothing mode even when fake base is conv-unasked.
+    // Inherited bash/edit: ask prevents asks-nothing mode even with no separate "write" rule.
     expect(run.steps.filter((step) => step.kind === "mode")).toEqual([]);
     const acpEnv = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
       OPENCODE_CONFIG_CONTENT: string | null;
@@ -847,15 +848,18 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const merged = JSON.parse(acpEnv.OPENCODE_CONFIG_CONTENT ?? "{}") as {
       permission?: Record<string, unknown>;
       provider?: Record<string, unknown>;
+      snapshot?: unknown;
+      snapshots?: unknown;
     };
     expect(merged.permission).toMatchObject({
       bash: "ask",
       edit: "ask",
-      write: "ask",
       incarnamind_note: "allow",
       "incarnamind_note*": "allow",
     });
     expect(merged.provider).toEqual({ custom: { baseURL: "https://custom.example" } });
+    expect("snapshot" in merged).toBe(false);
+    expect(merged.snapshots).toBe(false);
   });
 
   // protects=invalid inherited OPENCODE_CONFIG_CONTENT aborts with bad-config and one warning before spawning acp or debug agents; fails_when=invalid JSON still spawns OpenCode or silently overwrites the User's setting

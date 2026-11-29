@@ -169,7 +169,7 @@ if (args[0] === "debug" && args[1] === "agents") {
           for (const [act, eff] of Object.entries(cfg.permission)) {
             if (typeof eff === "string") {
               buildPermissions.push({
-                action: act === "bash" ? "shell" : act,
+                action: act === "write" ? "edit" : act,
                 resource: "*",
                 effect: eff,
               });

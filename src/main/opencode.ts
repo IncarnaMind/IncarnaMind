@@ -112,6 +112,8 @@ export function mergeOpenCodeConfig(
     merged.permissions = [{ action: `${runServer}*`, resource: "*", effect: "allow" }];
   }
 
+  delete merged.snapshot;
+  merged.snapshots = false;
   merged.share = "disabled";
   merged.update = "disable";
   return { kind: "ok", content: JSON.stringify(merged) };
@@ -196,7 +198,11 @@ export async function probeOpenCodeAcp(
       env: {
         OPENCODE_DISABLE_PROJECT_CONFIG: "1",
         OPENCODE_DISABLE_AUTOUPDATE: "1",
-        OPENCODE_CONFIG_CONTENT: JSON.stringify({ share: "disabled", update: "disable" }),
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+          snapshots: false,
+          share: "disabled",
+          update: "disable",
+        }),
       },
       processGroup: true,
     });
@@ -335,11 +341,14 @@ export function effectiveActionEffect(
   return effect;
 }
 
-/** Whether any one of `write`, `edit`, or `shell` (including legacy `bash`) runs unasked. */
+/**
+ * Whether any of `edit`/`write` or `shell`/`bash` runs unasked. OpenCode v2.4.2 compiles both
+ * `edit` and `write` rules into `action: "edit"` (and legacy `bash` alongside `shell`), so each
+ * pair shares last-match-wins resolution.
+ */
 export function opencodeAsksNothing(permissions: readonly OpenCodePermissionRule[]): boolean {
   return (
-    effectiveActionEffect(permissions, "write") === "allow" ||
-    effectiveActionEffect(permissions, "edit") === "allow" ||
+    effectiveActionEffect(permissions, ["edit", "write"]) === "allow" ||
     effectiveActionEffect(permissions, ["shell", "bash"]) === "allow"
   );
 }

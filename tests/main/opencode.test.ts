@@ -158,23 +158,30 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
       ).toBe(true);
     }
 
-    // All three of write, edit, and shell asking (or bash:ask blocking shell) -> false.
+    // OpenCode v2.4.2 compiles both edit:ask and write:ask into action:"edit" (emitting NO "write"
+    // rule on top of *:*=allow); edit:ask + bash:ask (or shell:ask) must therefore resolve to false.
     expect(
       opencodeAsksNothing([
         { action: "*", resource: "*", effect: "allow" },
-        { action: "write", resource: "*", effect: "ask" },
-        { action: "edit", resource: "*", effect: "ask" },
-        { action: "shell", resource: "*", effect: "ask" },
-      ]),
-    ).toBe(false);
-    expect(
-      opencodeAsksNothing([
-        { action: "*", resource: "*", effect: "allow" },
-        { action: "write", resource: "*", effect: "ask" },
+        { action: "read", resource: "*.env", effect: "ask" },
         { action: "edit", resource: "*", effect: "ask" },
         { action: "bash", resource: "*", effect: "ask" },
       ]),
     ).toBe(false);
+    expect(
+      opencodeAsksNothing([
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "edit", resource: "*", effect: "ask" },
+        { action: "shell", resource: "*", effect: "ask" },
+      ]),
+    ).toBe(false);
+    // edit:ask alone with shell still allowed MUST still report asks-nothing.
+    expect(
+      opencodeAsksNothing([
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "edit", resource: "*", effect: "ask" },
+      ]),
+    ).toBe(true);
     expect(opencodeAsksNothing([{ action: "*", resource: "*", effect: "deny" }])).toBe(false);
 
     // A narrow ask rule for shell prevents treating shell as unasked.
@@ -226,6 +233,8 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
         model: "custom/m1",
         instructions: ["/user/global.md"],
         mcp: { servers: { github: { type: "local", command: ["gh-mcp"] } } },
+        snapshot: true,
+        snapshots: true,
       }),
       "incarnamind_note",
       "/tmp/inst.md",
@@ -250,6 +259,8 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
         incarnamind: { type: "local", command: ["true"], disabled: true },
       },
     });
+    expect("snapshot" in parsed).toBe(false);
+    expect(parsed.snapshots).toBe(false);
     expect(parsed.share).toBe("disabled");
     expect(parsed.update).toBe("disable");
 

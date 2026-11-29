@@ -771,7 +771,11 @@ export async function deleteOpenCodeSessions(
     env: {
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
       OPENCODE_DISABLE_AUTOUPDATE: "1",
-      OPENCODE_CONFIG_CONTENT: JSON.stringify({ share: "disabled", update: "disable" }),
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        snapshots: false,
+        share: "disabled",
+        update: "disable",
+      }),
     },
     processGroup: true,
   });
