@@ -350,6 +350,7 @@ export function ClaimMark({
   const enteredFromMark = useRef(false);
   const askers = useRef(new Set<string>());
   const timer = useRef<number | undefined>(undefined);
+  const mounted = useRef(true);
   const card = useRef<HTMLDivElement>(null);
   const sourcePickerOpen = useRef(false);
   /** Whether the card was opened with the keyboard, whose Esc gives the caret back (#1762). */
@@ -418,11 +419,13 @@ export function ClaimMark({
   /** `now`: the keyboard's focus shows or hides the card at once; the pointer waits (#3102). */
   const hold = useCallback(
     (source: string, on: boolean, now = false) => {
+      if (!mounted.current) return;
       if (on) askers.current.add(source);
-      else askers.current.delete(source);
+      else if (!askers.current.delete(source)) return;
       window.clearTimeout(timer.current);
       const wanted = askers.current.size > 0;
       const settle = () => {
+        if (!mounted.current) return;
         if (wanted) setPeekingClaim(place, id);
         else closePeekingClaim(place, id);
         setByKeyboard(
@@ -436,8 +439,10 @@ export function ClaimMark({
   );
   /** Lets go of what the pointer holds, as another control's keyboard focus takes over (#3102). */
   const dropPointer = useCallback(() => {
-    askers.current.delete("pointer");
-    askers.current.delete("card");
+    if (!mounted.current) return;
+    const hadPointer = askers.current.delete("pointer");
+    const hadCard = askers.current.delete("card");
+    if (!hadPointer && !hadCard) return;
     window.clearTimeout(timer.current);
     const wanted = askers.current.size > 0;
     if (wanted) setPeekingClaim(place, id);
@@ -455,6 +460,7 @@ export function ClaimMark({
   );
   const sourcePickerChanged = useCallback(
     (open: boolean) => {
+      if (sourcePickerOpen.current === open) return;
       sourcePickerOpen.current = open;
       hold("source-picker", open);
     },
@@ -470,13 +476,15 @@ export function ClaimMark({
     setClaimFocus(place, null);
     setByKeyboard(false);
   }, [place, id]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      askers.current.clear();
       window.clearTimeout(timer.current);
       closePeekingClaim(place, id);
-    },
-    [place, id],
-  );
+    };
+  }, [place, id]);
 
   // The ⋯ is first in Tab order, on the verdict's line where it is drawn; the focus starts on the
   // card's first action after it (#2869).
