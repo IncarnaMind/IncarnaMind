@@ -2,9 +2,9 @@
  * The input at a Note's foot, for a User whose own AI is a command-line one IncarnaMind runs in
  * the background (ADR-0034, #3627, #3731): what is asked, how each request goes as the core tells
  * it ("agents.noteTurn"), and the changes it makes in the Note it was asked from, drawn as written
- * as they come (#3885) and applied in the window that asked once it ends, with the applied-edit
- * line and its Undo, as the assistant's are (`applyTurn`). Active-conversation, History and
- * persistence state live in `./noteConversations`.
+ * as they come in every window (#3885, #3901) and applied in the window that asked once it ends,
+ * with the applied-edit line and its Undo, as the assistant's are (`applyTurn`). Active-
+ * conversation, History and persistence state live in `./noteConversations`.
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
@@ -233,16 +233,24 @@ function keepTrail(event: NoteTurnEvent): void {
   });
 }
 
+/** The turns this window asked for that haven't ended, whose changes it applies once they do. */
+const askedHere = new Set<string>();
 /**
- * The turns this window asked for that haven't ended, whose changes it applies: by turn, the Note
- * it writes in, the connection asked, and the changes it has made there so far.
+ * Every request running now that this window has heard of, from whichever window it was asked: by
+ * turn, the Note it writes in, the connection asked, and the changes it has made there so far
+ * (#3885, #3901).
  */
-const askedHere = new Map<
+const writingNow = new Map<
   string,
   { mindId: string; pairingId: string; writing: NoteChangeApplied[] }
 >();
 /** The tab a turn asked here came from, so its changes land on that tab's kept history (#3839). */
 const askedTab = new Map<string, string>();
+/**
+ * By conversation, its last request that ended while another window, which asked it, was still
+ * there to apply its changes: drawn as written here meanwhile (#3901).
+ */
+const appliedElsewhere = new Map<string, { turnId: string; writing: NoteChangeApplied[] }>();
 /** What this window sent into a running request, by its turn, for when its AI takes it (#3765). */
 const sentHere = new Map<string, NoteAsked>();
 
@@ -254,23 +262,23 @@ export const heldAsked = (ask: NoteAsk): NoteAsked[] =>
 const applying = new Map<string, Promise<void>>();
 
 /**
- * Whether a change just come into `mindId` is one a request asked here is making there: it is drawn
- * as written from its first frame, never as waiting for the User, and applies with the rest of the
- * request once it ends (#3885).
+ * Whether a change just come into `mindId` is one a running request is making there as asked: it
+ * is drawn as written from its first frame, in every window, never as waiting for the User, and
+ * applies with the rest of the request once it ends (#3885, #3901).
  */
 export function writingAsAsked(doc: Y.Doc, mindId: string, request: string): boolean {
   const made = proposalRequestOf(doc, request);
   if (made?.source !== "outside-agent" || made.requested !== "edit") return false;
   const trails = useNoteTrails.getState().byTurn;
-  return [...askedHere].some(
+  return [...writingNow].some(
     ([turnId, each]) =>
       each.mindId === mindId &&
       each.pairingId === made.pairingId &&
-      trails[turnId]?.state === "working",
+      (trails[turnId]?.state ?? (askedHere.has(turnId) ? "working" : null)) === "working",
   );
 }
 
-/** The changes a running request asked here made in the Notes open here, drawn as written or as waiting. */
+/** The changes a running request made in the Notes open here, drawn as written or as waiting. */
 function drawWriting(changes: readonly NoteChangeApplied[], writing: boolean, mindId?: string) {
   for (const editor of openMindEditors()) {
     const shows = mindIdOf(editor);
@@ -281,10 +289,43 @@ function drawWriting(changes: readonly NoteChangeApplied[], writing: boolean, mi
   }
 }
 
-// A Note opened while a request asked here still writes in it.
+// A Note opened while a request still writes in it.
 onMindEditorOpen((mindId) => {
-  for (const each of askedHere.values()) drawWriting(each.writing, true, mindId);
+  for (const each of writingNow.values()) drawWriting(each.writing, true, mindId);
 });
+
+/**
+ * What a request's changes look like here as it is heard of: written while it runs; once it ends,
+ * still written where the window that asked applies them, here or in another window open now, and
+ * waiting again where none will, as when that window goes before it has.
+ */
+function drawHeard(event: NoteTurnEvent): void {
+  if (event.state === "working") {
+    if (useNoteAsks.getState().endedByTurn[event.turnId]) return;
+    const writing = event.applied.filter((each) => !each.own);
+    // A request sent into a run from another Note writes in the Note the run was asked from.
+    writingNow.set(event.turnId, {
+      mindId: event.mindId,
+      pairingId: event.pairingId,
+      writing,
+    });
+    drawWriting(writing, true);
+    return;
+  }
+  const elsewhere = appliedElsewhere.get(event.conversationId);
+  const ran =
+    writingNow.get(event.turnId) ?? (elsewhere?.turnId === event.turnId ? elsewhere : null);
+  if (!ran) return;
+  writingNow.delete(event.turnId);
+  appliedElsewhere.delete(event.conversationId);
+  if (askedHere.has(event.turnId)) return;
+  if (event.askedIn !== null && event.askedIn !== clientId) {
+    // Until the window that asked applies them; told again should it go first.
+    appliedElsewhere.set(event.conversationId, { turnId: event.turnId, writing: ran.writing });
+    return;
+  }
+  drawWriting(ran.writing, false);
+}
 
 /**
  * Once a turn asked here ended, its changes applied in this window: until then the core holds
@@ -387,13 +428,7 @@ const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedMi
 
 function heard(event: NoteTurnEvent): void {
   keepTrail(event);
-  const asking = askedHere.get(event.turnId);
-  if (asking && event.state === "working") {
-    // A request sent into a run from another Note writes in the Note the run was asked from.
-    asking.mindId = event.mindId;
-    asking.writing = event.applied.filter((each) => !each.own);
-    drawWriting(asking.writing, true);
-  }
+  drawHeard(event);
   const changedHere = changedInNote(event);
   if (event.state !== "working") {
     const endedState = event.state;
@@ -613,6 +648,7 @@ export async function askInNote(
     start = await core.askInNote({
       mindId,
       words: asked.words,
+      clientId,
       ...(opts.pairingId !== undefined && { pairingId: opts.pairingId }),
       ...(targetConversationId !== undefined && { conversationId: targetConversationId }),
       ...(opts.intoRunning === true && { intoRunning: true }),
@@ -651,7 +687,7 @@ export async function askInNote(
     if (useNoteColumns.getState().activeByPairing[start.pairing.id] !== start.conversationId) {
       selectConversation(start.pairing.id, start.conversationId);
     }
-    askedHere.set(start.turnId, { mindId, pairingId: start.pairing.id, writing: [] });
+    askedHere.add(start.turnId);
     if (tabId) askedTab.set(start.turnId, tabId);
     sentHere.set(start.turnId, asked);
     // Shown at once, whether or not the core's word of it came first.
@@ -686,7 +722,15 @@ export async function askInNote(
       }
     }
     selectConversation(start.pairing.id, start.conversationId);
-    askedHere.set(start.turnId, { mindId, pairingId: start.pairing.id, writing: [] });
+    askedHere.add(start.turnId);
+    // Its first change may come before the core's first word of it: drawn as written all the same.
+    if (!writingNow.has(start.turnId) && !useNoteAsks.getState().endedByTurn[start.turnId]) {
+      writingNow.set(start.turnId, {
+        mindId,
+        pairingId: start.pairing.id,
+        writing: [],
+      });
+    }
     if (tabId) askedTab.set(start.turnId, tabId);
     useNoteAsks.setState((state) => ({
       lastByMind: {

@@ -45,6 +45,7 @@ import {
 } from "../../shared/citations";
 import { CHANGE_CHARS, givenChange } from "../../shared/claimChange";
 import { formatFullDateTime } from "../../shared/dates";
+import { unitsOf } from "../../shared/i18n/join";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import { LIBRARY_FACTS, libraryRow, sourceWords } from "../../shared/libraryFacts";
 import { isListedMind } from "../../shared/listedMinds";
@@ -126,7 +127,13 @@ import type { Footnote } from "../mindText";
 import { insertBlocks } from "../noteAdding";
 import { callMarkupIn } from "../tools/callMarkup";
 import { type Looking, lookingText } from "./ask";
-import type { AskedChecks, CallHears, RunGrant, SelectedInBlock } from "./askedChecks";
+import {
+  type AskedChecks,
+  type CallHears,
+  type RunGrant,
+  replyTurnIdOf,
+  type SelectedInBlock,
+} from "./askedChecks";
 import {
   type AgentCanvasListed,
   type AgentCanvasPublished,
@@ -798,6 +805,19 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["object", "agents.check.changeObject"],
   ["too-long", "agents.check.changeTooLong"],
 ];
+
+/**
+ * The line `next` gives for results to explain again in the language of the text checked: a
+ * Note's, or a reply's own, as a reply's check marks the reply (#3886).
+ */
+const EXPLAIN_IN_LINES: Readonly<Record<"note" | "reply", Readonly<Record<Language, MessageKey>>>> =
+  {
+    note: { "zh-CN": "agents.check.explainInChinese", en: "agents.check.explainInEnglish" },
+    reply: {
+      "zh-CN": "agents.check.replyExplainInChinese",
+      en: "agents.check.replyExplainInEnglish",
+    },
+  };
 
 // ---------------------------------------------------------------------------
 // What it needs
@@ -5471,16 +5491,33 @@ export function createAgentAccess(
         // A report on sentences that changed since is refused, and the ask stands, as the refusal
         // tells the agent to take them again: the User may go on writing while their AI checks.
         if (!landed.ok) throw notJudged(landed.reason, mind);
-        const { marked, unconfirmed, unreported, changesNotKept } = landed.value;
+        const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
         // Told to report again what didn't land, the agent keeps the ask until nothing is left.
         const again = unconfirmed.length > 0 || unreported.length > 0;
-        if (!again) deps.askedChecks.end(pairing.id, mind.id);
+        if (!again && explainIn === null) deps.askedChecks.end(pairing.id, mind.id);
         const lines = [
           ...(again ? [t("agents.check.reportAgain"), ...workings] : []),
+          ...(explainIn
+            ? [
+                t(
+                  EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
+                    explainIn.language
+                  ],
+                  {
+                    sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
+                  },
+                ),
+              ]
+            : []),
           ...NOT_KEPT_LINES.flatMap(([why, key]) => {
             const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
             return sentences.length > 0
-              ? [t(key, { sentences: sentences.join(", "), max: CHANGE_CHARS })]
+              ? [
+                  t(key, {
+                    sentences: unitsOf(sentences.map(String), deps.language()),
+                    max: CHANGE_CHARS,
+                  }),
+                ]
               : [];
           }),
         ];
