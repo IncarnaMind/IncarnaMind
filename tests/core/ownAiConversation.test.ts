@@ -72,7 +72,7 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind, note, readMind, shownWithChanges, writeMind } from "../helpers/minds";
+import { editMind, heading, note, readMind, shownWithChanges, writeMind } from "../helpers/minds";
 import { plainDeck } from "../helpers/pptx";
 
 const FERRY = "The ferry carried 212,000 passengers in 2025.";
@@ -7652,7 +7652,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     return application;
   }
 
-  // protects=a request in the Note's conversation, run by a new Claude Code process, may build on the version the last request's change was told, once the window applied that change and a Check read the Note's Citation again (#3917); fails_when=it is refused as the User's change though the User did nothing
+  // protects=a request in the Note's conversation, run by a new Claude Code process, may build on the version the last request's change was told, once the window applied that change, a Check read the Note's Citation again and the Note was renamed (#3917); fails_when=it is refused as the User's change though the User did nothing
   it("applies a follow-up built on the version the last request was told, after the window applied it", async () => {
     let told = "";
     const said: unknown[] = [];
@@ -7685,6 +7685,8 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       })),
     );
     await client.settled();
+    // Renamed in the sidebar, the Note keeps its words.
+    await core.renameMind(mindId, "Ferry year");
 
     await core.askInNote({ mindId, words: "add the timetable" });
     const end = await ended(2);
@@ -7747,8 +7749,8 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     expect(shownWithChanges(client)).toEqual([PEOPLE, TENTH, TIMETABLE, LAST_BOAT]);
   });
 
-  // protects=a follow-up built on what the agent was told before the User typed in the Note, or undid its change, is still refused, naming the User, and the User's words stay (#3917); fails_when=the stale change lands over the User's words, or is refused as the agent's own change
-  it.each(["typed", "undid"] as const)(
+  // protects=a follow-up built on what the agent was told before the User typed in the Note, gave it a title line or undid its change, is still refused, naming the User, and the User's words stay (#3917); fails_when=the stale change lands over the User's words, or is refused as the agent's own change
+  it.each(["typed", "retitled", "undid"] as const)(
     "refuses a follow-up built before the User %s, naming the User",
     async (did) => {
       let told = "";
@@ -7777,6 +7779,9 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
           ),
         );
         await client.settled();
+      } else if (did === "retitled") {
+        editMind(client, (blocks) => [heading(1, "Ferry year"), ...blocks]);
+        await client.settled();
       } else {
         await core.undoAskedChanges(application?.undoId ?? "");
         await client.settled();
@@ -7786,7 +7791,11 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       await ended(2);
       expect(refusal(said[0])).toBe(USERS);
       expect(shownWithChanges(client)).toEqual(
-        did === "typed" ? [`${FERRY} Mine.`, TENTH] : [FERRY, FARES],
+        {
+          typed: [`${FERRY} Mine.`, TENTH],
+          retitled: ["Ferry year", FERRY, TENTH],
+          undid: [FERRY, FARES],
+        }[did],
       );
     },
   );
