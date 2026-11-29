@@ -1,6 +1,9 @@
 import { Extension, isMacOS } from "@tiptap/core";
 import { AllSelection, Plugin, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
+import { flushDomObserver } from "./domObserver";
+
+const PROSEMIRROR_FOCUS_CHECK_MS = 20;
 
 /**
  * Chromium can deliver a key before selectionchange after a click (#3414) or a native caret
@@ -61,17 +64,46 @@ function moveOnKey(view: EditorView, event: KeyboardEvent): boolean {
   return shown.isCollapsed;
 }
 
+/**
+ * Has ProseMirror read the page once the key's own move is done. Chromium runs a user-blocking
+ * task before a timer that is already due, such as ProseMirror's focus check.
+ */
+function readPageAfterKey(view: EditorView): void {
+  if (typeof scheduler === "undefined") return;
+  void scheduler.postTask(
+    () => {
+      if (!view.isDestroyed) flushDomObserver(view);
+    },
+    { priority: "user-blocking" },
+  );
+}
+
 export const PageCaret = Extension.create({
   name: "pageCaret",
   // Before every other key handler of the editor, and the window's shortcuts after it.
   priority: 10000,
 
   addProseMirrorPlugins() {
+    let focusCheckDue = false;
     return [
       new Plugin({
         props: {
+          handleDOMEvents: {
+            focus() {
+              // ProseMirror puts its own selection back 20 ms after the focus where the page's
+              // differs, and a busy Chromium reports a key's move only after that check: Shift+
+              // ArrowLeft pressed as the focus came back was undone (#1741). This timer is due just
+              // after ProseMirror's, so keys read the page until that check has run.
+              focusCheckDue = true;
+              setTimeout(() => {
+                focusCheckDue = false;
+              }, PROSEMIRROR_FOCUS_CHECK_MS + 1);
+              return false;
+            },
+          },
           handleKeyDown(view, event) {
             if (event.isComposing) return false;
+            if (focusCheckDue) readPageAfterKey(view);
             const moved = moveOnKey(view, event);
             return caretFromPage(view, moved) && moved;
           },
