@@ -138,25 +138,52 @@ const backgroundRun = (requestId: string | undefined): CheckRunning | null =>
 
 /** Request ids started in this window, whose local lifecycle owns `running` transitions (#3937). */
 const localRequests = new Set<string>();
+/** Active local Check started in this window, per Mind (#3937). */
+const localByMind = new Map<string, CheckRunning>();
+/** Active remote Checks started in other windows, per Mind and requestId (#3937). */
+const remoteByMind = new Map<string, Map<string, CheckRunning>>();
+
+function shownRunningOf(mindId: string): CheckRunning | null {
+  const local = localByMind.get(mindId);
+  if (local) return local;
+  const remote = remoteByMind.get(mindId);
+  if (remote) {
+    const first = remote.values().next();
+    if (!first.done) return first.value;
+  }
+  return backgroundRun(useChecks.getState().background[mindId]?.[0]);
+}
 
 /**
- * Records a check of a Mind as running, or as no longer running (null): then a check of what the
- * assistant wrote that still runs there is the one the badge shows.
+ * Records a check of a Mind as running, or as no longer running (null): falls back to any check
+ * still running in another window, then a check of what the assistant wrote.
  */
 export function setCheckRunning(mindId: string, running: CheckRunning | null): void {
-  const before = useChecks.getState().running[mindId];
+  const previous = localByMind.get(mindId);
   if (running) {
+    if (previous && previous.requestId !== running.requestId) {
+      localRequests.delete(previous.requestId);
+    }
+    localByMind.set(mindId, running);
     localRequests.add(running.requestId);
-  } else if (before) {
-    localRequests.delete(before.requestId);
+  } else if (previous) {
+    localByMind.delete(mindId);
+    localRequests.delete(previous.requestId);
   }
-  setFor("running", mindId, running ?? backgroundRun(useChecks.getState().background[mindId]?.[0]));
+  setFor("running", mindId, shownRunningOf(mindId));
 }
 
 /** Follows a built-in Check running in another window so both windows show progress and Stop (#3937). */
 export function heardCheckRunning(event: NoteCheckRunningEvent): void {
   if (localRequests.has(event.requestId)) return;
   if (event.running) {
+    let remote = remoteByMind.get(event.mindId);
+    if (!remote) {
+      remote = new Map();
+      remoteByMind.set(event.mindId, remote);
+    }
+    remote.set(event.requestId, { requestId: event.requestId, action: event.action });
+    const next = shownRunningOf(event.mindId);
     useChecks.setState((state) => {
       const problems =
         state.problems[event.mindId]?.kind === "running"
@@ -164,21 +191,17 @@ export function heardCheckRunning(event: NoteCheckRunningEvent): void {
           : state.problems;
       return {
         problems,
-        running: {
-          ...state.running,
-          [event.mindId]: { requestId: event.requestId, action: event.action },
-        },
+        running: next ? { ...state.running, [event.mindId]: next } : state.running,
       };
     });
     return;
   }
-  const current = useChecks.getState().running[event.mindId];
-  if (current?.requestId !== event.requestId) return;
-  setFor(
-    "running",
-    event.mindId,
-    backgroundRun(useChecks.getState().background[event.mindId]?.[0]),
-  );
+  const remote = remoteByMind.get(event.mindId);
+  if (remote) {
+    remote.delete(event.requestId);
+    if (remote.size === 0) remoteByMind.delete(event.mindId);
+  }
+  setFor("running", event.mindId, shownRunningOf(event.mindId));
 }
 
 /** Seeds built-in Checks already running when a window opens (#3937). */
@@ -187,6 +210,13 @@ export function hydrateRunningChecks(list: readonly RunningNoteCheck[]): void {
     if (localRequests.has(each.requestId)) continue;
     heardCheckRunning({ ...each, running: true });
   }
+}
+
+/** Clears tracked remote/local cross-window check state (for tests). */
+export function resetCheckSync(): void {
+  localRequests.clear();
+  localByMind.clear();
+  remoteByMind.clear();
 }
 
 /** A check of what the assistant wrote in a Mind began or ended (#2830): its badge shows it while nothing else runs. */
@@ -443,7 +473,16 @@ export function stopCheck(mindId: string): void {
   }
   // A Check waiting for its Documents has sent nothing yet: it ends here, and the steps after its
   // wait find it gone (#3906).
-  if (running.action === "reading") setCheckRunning(mindId, null);
+  if (running.action === "reading") {
+    if (localRequests.has(running.requestId)) setCheckRunning(mindId, null);
+    else
+      heardCheckRunning({
+        mindId,
+        requestId: running.requestId,
+        action: "reading",
+        running: false,
+      });
+  }
 }
 
 /** Checks a sentence again, as it was checked, or in every Document. */

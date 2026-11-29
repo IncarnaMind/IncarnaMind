@@ -457,7 +457,7 @@ export function parseLayoutChange(value: unknown): LayoutChange {
       let width: number | undefined;
       if (value.width !== undefined) {
         const px = readPx(value.width, { min: 0 });
-        if (px === null) throw new InvalidInputError("The sidebar's width is a size in pixels.");
+        if (px === null) throw new InvalidInputError({ key: "error.layout.sidebarWidth" });
         width = px;
       }
       return {

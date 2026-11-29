@@ -25,8 +25,10 @@ interface SavedWindow {
   maximized: boolean;
 }
 
-export interface SavedWindowEntry extends SavedWindow {
+export interface SavedWindowEntry {
   id: string;
+  bounds: Rectangle | null;
+  maximized: boolean;
 }
 
 interface SavedWindowFileV2 {
@@ -72,17 +74,22 @@ export function parseWindowFile(raw: unknown): SavedWindowEntry[] | null {
     for (const item of record.windows) {
       if (typeof item !== "object" || item === null) continue;
       const entry = item as Partial<SavedWindowEntry>;
-      if (!isWindowId(entry.id) || seen.has(entry.id) || !isBounds(entry.bounds)) continue;
+      if (!isWindowId(entry.id) || seen.has(entry.id)) continue;
+      const bounds = isBounds(entry.bounds) ? entry.bounds : null;
+      // Never drop `main` when only its bounds are damaged while another entry is valid (#3937).
+      if (!bounds && entry.id !== "main") continue;
       seen.add(entry.id);
       entries.push({
         id: entry.id,
-        bounds: {
-          x: entry.bounds.x,
-          y: entry.bounds.y,
-          width: entry.bounds.width,
-          height: entry.bounds.height,
-        },
-        maximized: entry.maximized === true,
+        bounds: bounds
+          ? {
+              x: bounds.x,
+              y: bounds.y,
+              width: bounds.width,
+              height: bounds.height,
+            }
+          : null,
+        maximized: bounds !== null && entry.maximized === true,
       });
     }
     return entries.length > 0 ? entries : null;
@@ -119,9 +126,11 @@ function grabbable({ x, y, width }: Rectangle): boolean {
 }
 
 function placeFromSaved(
-  saved: SavedWindow,
+  saved: { bounds: Rectangle | null; maximized: boolean },
+  fallback: { width: number; height: number },
   minimum: { width: number; height: number },
 ): WindowPlace {
+  if (!saved.bounds) return { ...fallback, maximized: false };
   const onScreen = grabbable(saved.bounds);
   const { workArea } = onScreen
     ? screen.getDisplayMatching(saved.bounds)
@@ -144,7 +153,7 @@ export function windowPlace(
 ): WindowPlace {
   const [first] = readEntries(dataDir) ?? [];
   if (!first) return { ...fallback, maximized: false };
-  return placeFromSaved(first, minimum);
+  return placeFromSaved(first, fallback, minimum);
 }
 
 /**
@@ -158,7 +167,7 @@ export function savedWindows(
 ): SavedWindowPlace[] {
   const entries = readEntries(dataDir);
   if (!entries || entries.length === 0) return [{ id: "main", ...fallback, maximized: false }];
-  return entries.map((entry) => ({ id: entry.id, ...placeFromSaved(entry, minimum) }));
+  return entries.map((entry) => ({ id: entry.id, ...placeFromSaved(entry, fallback, minimum) }));
 }
 
 /** Where a New Window opens relative to the front window: never directly on top when room allows (#3937). */
@@ -180,7 +189,7 @@ export function cascadeWindowPlace(
   const maxY = Math.max(workArea.y, workArea.y + workArea.height - height);
   const stepAxis = (origin: number, min: number, max: number) => {
     if (max <= min) return min;
-    const forward = origin + CASCADE_STEP_PX;
+    const forward = Math.max(min, origin) + CASCADE_STEP_PX;
     if (forward <= max) return forward;
     const wrapped = Math.min(max, min + CASCADE_STEP_PX);
     if (wrapped !== origin) return wrapped;

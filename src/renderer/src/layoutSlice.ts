@@ -189,6 +189,7 @@ export function createLayoutSlice(
       const layout = get().layout;
       if (!layout) return;
       const seq = ++sidebarChanges;
+      const keep = keepPlacingsSince();
       set({
         layout: {
           ...layout,
@@ -200,7 +201,7 @@ export function createLayoutSlice(
       try {
         const kept = await core.changeLayout(WINDOW_ID, { type: "sidebar", ...change });
         confirmed = kept;
-        if (seq === sidebarChanges) set({ layout: kept });
+        if (seq === sidebarChanges) set({ layout: keep(kept) });
       } catch (error) {
         report(error);
         if (seq === sidebarChanges) await get().loadLayout().catch(report);

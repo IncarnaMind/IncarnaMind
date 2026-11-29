@@ -6159,6 +6159,7 @@ export const en = {
   "error.layout.conversation": "The assistant shows a conversation, or a New chat.",
   "error.layout.foldedBy": "The assistant can be folded only by you, or for your own AI.",
   "error.layout.wordPlace": "That place in the Word file isn’t one IncarnaMind can open.",
+  "error.layout.sidebarWidth": "The sidebar’s width is a size in pixels.",
   "error.mind.notFromWord":
     "This note wasn’t imported from a Word file, so it has no original to add.",
   "error.mind.newerVersion": "A newer version of IncarnaMind made this. Update to open it.",

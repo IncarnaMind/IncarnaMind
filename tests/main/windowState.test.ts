@@ -268,6 +268,22 @@ describe("multi-window window.json v2 (#3937)", () => {
         windows: [{ id: "main", bounds: LATEST, maximized: false }],
       }),
     ).toEqual([{ id: "main", bounds: LATEST, maximized: false }]);
+
+    // Damaged bounds on main alone never drops main when another window's bounds are valid.
+    writeFileSync(
+      join(dataDir, "window.json"),
+      JSON.stringify({
+        version: 2,
+        windows: [
+          { id: "main", bounds: "corrupt", maximized: false },
+          { id: "win-2", bounds: { x: 100, y: 120, width: 1100, height: 740 }, maximized: false },
+        ],
+      }),
+    );
+    expect(savedWindows(dataDir, FALLBACK, MIN)).toEqual([
+      { id: "main", ...FALLBACK, maximized: false },
+      { id: "win-2", x: 100, y: 120, width: 1100, height: 740, maximized: false },
+    ]);
   });
 
   it("restores each window on its own display when still connected, and re-centres an unplugged display", () => {
@@ -327,6 +343,13 @@ describe("multi-window window.json v2 (#3937)", () => {
     expect(tight.height).toBeGreaterThanOrEqual(MIN.height);
     expect((tight.x ?? 0) + tight.width).toBeLessThanOrEqual(1024);
     expect((tight.y ?? 0) + tight.height).toBeLessThanOrEqual(728);
+
+    // Source window with off-screen negative origin still cascades inside workArea.
+    mockScreen.displays = [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }];
+    first.bounds = { x: -40, y: -80, width: 1280, height: 800 };
+    const clamped = cascadeWindowPlace(first.electronWindow(), FALLBACK, MIN);
+    expect(clamped.x).toBeGreaterThanOrEqual(0);
+    expect(clamped.y).toBeGreaterThanOrEqual(0);
   });
 
   it("drops A's layout when closing A while B stays open, then keeps B when B closes last", () => {

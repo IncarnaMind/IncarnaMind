@@ -47,6 +47,7 @@ import {
 import {
   heardCheckRunning,
   hydrateRunningChecks,
+  resetCheckSync,
   setCheckRunning,
   stopCheck,
   useChecks,
@@ -54,6 +55,7 @@ import {
 
 describe("running check sync across windows (#3937)", () => {
   afterEach(() => {
+    resetCheckSync();
     useChecks.setState({ running: {}, background: {}, problems: {} });
     useAgentAsked.setState({ byKey: {} });
     cancelCheck.mockClear();
@@ -107,6 +109,31 @@ describe("running check sync across windows (#3937)", () => {
     });
     setCheckRunning("mind-3", null);
     expect(useChecks.getState().running["mind-3"]).toBeUndefined();
+
+    // Concurrent local and remote checks on the same Mind: local completion falls back to remote.
+    setCheckRunning("mind-4", { requestId: "req-local-4", action: "check-against-documents" });
+    heardCheckRunning({
+      mindId: "mind-4",
+      requestId: "req-remote-4",
+      action: "check-against-documents",
+      running: true,
+    });
+    expect(useChecks.getState().running["mind-4"]).toEqual({
+      requestId: "req-local-4",
+      action: "check-against-documents",
+    });
+    setCheckRunning("mind-4", null);
+    expect(useChecks.getState().running["mind-4"]).toEqual({
+      requestId: "req-remote-4",
+      action: "check-against-documents",
+    });
+    heardCheckRunning({
+      mindId: "mind-4",
+      requestId: "req-remote-4",
+      action: "check-against-documents",
+      running: false,
+    });
+    expect(useChecks.getState().running["mind-4"]).toBeUndefined();
   });
 
   // protects=an own-AI background check started in Window 1 shows in Window 2 with Stop and Stop from either ends it cleanly (#3937); fails_when=Window 2 misses agents.ownCheckStarted or doesn't clear on agents.ownCheck stopped
