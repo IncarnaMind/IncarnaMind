@@ -582,7 +582,7 @@ export async function decodeHomeSnapshot(
       root,
       snapshot.cellFigures,
       snapshot.footing,
-      snapshot.legacyRows,
+      snapshot.legacyRows ?? [],
     );
     if (heavy) await yieldTurn();
     const hasTables = snapshot.cellFigures.length > 0 || snapshot.footing.length > 0;
@@ -677,7 +677,7 @@ export function homeReading(
       doc,
       cellFigures: snapshot.cellFigures,
       footing: snapshot.footing,
-      legacyRows: snapshot.legacyRows,
+      legacyRows: snapshot.legacyRows ?? [],
       documents,
       keptCitationTexts,
       folderId,

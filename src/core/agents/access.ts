@@ -572,7 +572,7 @@ export interface AgentCheckTask {
   task: string;
   /** How to judge the sentences and hand the results back; with none, that none is left. */
   how: string;
-  sentences: { n: number; text: string; row?: string; column?: string }[];
+  sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** With no sentence left, the results the Note holds (#3465). */

@@ -34,7 +34,9 @@ import {
   wordsOf,
 } from "./sentences";
 import {
+  createTableCache,
   legacyWorkbookRowClaim,
+  type TableCache,
   tableClaim,
   type WorkbookCells,
   workbookRowNeighbours,
@@ -45,14 +47,21 @@ import {
 // it at Checking or its cells don't add up (#2998). A reading that shows footings gives its own.
 const NO_FOOTING: NoteFooting = new Map();
 
-export function workbookCellsOf(verification: Verification | null): WorkbookCells | undefined {
+export function workbookCellsOf(
+  verification: Verification | null,
+  tableCache?: TableCache,
+): WorkbookCells | undefined {
   const workbook = verification?.workbook;
   if (!workbook) return undefined;
-  return {
+  const cached = tableCache?.workbooks.get(workbook);
+  if (cached) return cached;
+  const built: WorkbookCells = {
     formulas: new Set(workbook.formulaBlocks),
     typed: workbook.typedBlocks ? new Set(workbook.typedBlocks) : null,
     ...(workbook.cells && { cells: workbook.cells }),
   };
+  tableCache?.workbooks.set(workbook, built);
+  return built;
 }
 
 function rootFragment(element: Y.XmlElement): Y.XmlFragment | null {
@@ -60,6 +69,8 @@ function rootFragment(element: Y.XmlElement): Y.XmlFragment | null {
   while (at instanceof Y.XmlElement) at = at.parent;
   return at instanceof Y.XmlFragment ? at : null;
 }
+
+const ROW_LINE = /^Row (\d+): /;
 
 function patchSheets(
   blocks: Y.XmlFragment,
@@ -98,11 +109,15 @@ function patchSheets(
         texts.push(para instanceof Y.XmlElement ? wordsOf(para).trim() : "");
       }
       if (page === undefined || excelRow === null) continue;
-      const nonEmpty = texts.filter((each) => each !== "").length;
-      if (mode === "framing" && !isHeader && (hasTyped || hasFormula || nonEmpty > 1)) continue;
-      while (texts.length > 0 && texts.at(-1) === "") texts.pop();
       const key = String(page);
       const updates = byPage.get(key) ?? new Map<number, string | null>();
+      const nonEmpty = texts.filter((each) => each !== "").length;
+      if (mode === "framing" && !isHeader && (hasTyped || hasFormula || nonEmpty > 1)) {
+        updates.set(excelRow, null);
+        byPage.set(key, updates);
+        continue;
+      }
+      while (texts.length > 0 && texts.at(-1) === "") texts.pop();
       updates.set(excelRow, texts.length > 0 ? `Row ${excelRow}: ${texts.join(" | ")}` : null);
       byPage.set(key, updates);
     }
@@ -115,12 +130,24 @@ function patchSheets(
       continue;
     }
     const lines: string[] = [];
+    let skipContinuation = false;
     for (const line of text.split("\n")) {
-      const match = /^Row (\d+): /.exec(line);
-      const rowNum = match?.[1] ? Number(match[1]) : null;
-      if (rowNum !== null && updates.has(rowNum)) {
-        const replacement = updates.get(rowNum);
-        if (replacement !== null && replacement !== undefined) lines.push(replacement);
+      const match = ROW_LINE.exec(line);
+      if (match?.[1]) {
+        const rowNum = Number(match[1]);
+        if (updates.has(rowNum)) {
+          const replacement = updates.get(rowNum);
+          if (replacement !== null && replacement !== undefined) lines.push(replacement);
+          skipContinuation = true;
+        } else {
+          lines.push(line);
+          skipContinuation = false;
+        }
+      } else if (skipContinuation) {
+        if (line.startsWith("… (") || line.startsWith('Sheet "')) {
+          skipContinuation = false;
+          lines.push(line);
+        }
       } else {
         lines.push(line);
       }
@@ -139,6 +166,17 @@ export function liveSheetText(
   verification: Verification,
 ): Record<string, string> | undefined {
   return patchSheets(blocks, verification, "all");
+}
+
+/**
+ * Each sheet's framing text (headers, single-cell banners/unit lines, cover sheets and footers,
+ * without static data rows), computed once per check or reading pass for O(N) standing (#3920).
+ */
+export function framingSheetText(
+  blocks: Y.XmlFragment,
+  verification: Verification,
+): Record<string, string> | undefined {
+  return patchSheets(blocks, verification, "framing");
 }
 
 /** The slide a deck's line is on, as the file holds it (#3455); null for a line of no slide. */
@@ -240,9 +278,11 @@ export function standsOn(
   sentence: SelectedSentence,
   verification: Verification | null,
   skipped?: ReadonlySet<string>,
+  framingSheets?: Readonly<Record<string, string>>,
+  tableCache?: TableCache,
 ): { claim: string; context: string } {
-  const workbook = workbookCellsOf(verification);
-  const row = tableClaim(sentence, workbook);
+  const workbook = workbookCellsOf(verification, tableCache);
+  const row = tableClaim(sentence, workbook, tableCache);
   // Per-cell workbook marks stand on their cell address, claim, table frame, qualifying live
   // row neighbours and sheet framing — keeping numeric siblings independent while invalidating
   // when row qualifiers, units, skipped labels or banners change (#3920).
@@ -252,16 +292,17 @@ export function standsOn(
       new Set(
         (sentence.element.doc ? mindCheckOf(sentence.element.doc)?.skipped : undefined) ?? [],
       );
-    const neighbours = workbookRowNeighbours(sentence, workbook, resolvedSkipped);
+    const neighbours = workbookRowNeighbours(sentence, workbook, resolvedSkipped, tableCache);
     const claim = row.cell ? `${row.cell}: ${row.claim}` : row.claim;
     const sheet = sheetOf(sentence, verification);
-    const blocks = verification ? rootFragment(sentence.element) : null;
-    const held =
-      sheet === null || !verification
-        ? undefined
-        : (blocks ? patchSheets(blocks, verification, "framing") : verification.sheets)?.[
-            String(sheet)
-          ];
+    const blocks =
+      framingSheets === undefined && verification ? rootFragment(sentence.element) : null;
+    const resolvedSheets =
+      framingSheets ??
+      (blocks && verification
+        ? patchSheets(blocks, verification, "framing")
+        : verification?.sheets);
+    const held = sheet === null ? undefined : resolvedSheets?.[String(sheet)];
     if (sheet !== null && held !== undefined) {
       return {
         claim,
@@ -310,14 +351,18 @@ const WORDS = /[\p{L}\p{N}]/u;
 export function fileCheckLines(
   blocks: Y.XmlFragment,
   verification: Verification,
+  tableCache: TableCache = createTableCache(),
 ): (SelectedSentence & { said: string })[] {
   const doc = blocks.doc;
   if (!doc) return [];
+  const workbook = workbookCellsOf(verification, tableCache);
   return everySentence(blocks, { headings: true }).flatMap((sentence) => {
     if (!isVerifiedBlock(doc, verification, sentence.blockId)) return [];
-    const said = claimOf(sentence, verification)?.claim;
+    const row = tableClaim(sentence, workbook, tableCache);
+    if (row === "not-a-claim") return [];
+    const said = (row ?? checkText(sentence)).claim;
     // The model decides which lines state a claim, a short one with a figure too (#3412).
-    return said !== undefined && WORDS.test(said) ? [{ ...sentence, said }] : [];
+    return WORDS.test(said) ? [{ ...sentence, said }] : [];
   });
 }
 
@@ -326,8 +371,10 @@ export function judgedWithOf(
   sentence: SelectedSentence,
   verification: Verification | null,
   skipped?: ReadonlySet<string>,
+  framingSheets?: Readonly<Record<string, string>>,
+  tableCache?: TableCache,
 ): string {
-  return fingerprintOf(standsOn(sentence, verification, skipped));
+  return fingerprintOf(standsOn(sentence, verification, skipped, framingSheets, tableCache));
 }
 
 /**
@@ -338,10 +385,11 @@ export function judgedWithOf(
 export function legacyWorkbookStandsOn(
   sentence: SelectedSentence,
   verification: Verification | null,
+  tableCache?: TableCache,
 ): { claim: string; context: string } | null {
-  const workbook = workbookCellsOf(verification);
+  const workbook = workbookCellsOf(verification, tableCache);
   if (!verification || !workbook || workbook.typed === null) return null;
-  const row = legacyWorkbookRowClaim(sentence, workbook);
+  const row = legacyWorkbookRowClaim(sentence, workbook, tableCache);
   if (row === null || row === "not-a-claim") return null;
   const sheet = sheetOf(sentence, verification);
   const held = sheet === null ? undefined : verification.sheets?.[String(sheet)];
@@ -366,15 +414,18 @@ function judgedWithForMark(
   check: Pick<ClaimCheckAttributes, "judgedWith">,
   verification: Verification | null,
   skipped?: ReadonlySet<string>,
+  framingSheets?: Readonly<Record<string, string>>,
+  tableCache?: TableCache,
 ): string {
-  const current = judgedWithOf(sentence, verification, skipped);
+  const current = judgedWithOf(sentence, verification, skipped, framingSheets, tableCache);
   if (check.judgedWith === current) return current;
-  const legacy = legacyWorkbookStandsOn(sentence, verification);
+  if (verification?.workbook?.cells !== undefined) return current;
+  const legacy = legacyWorkbookStandsOn(sentence, verification, tableCache);
   if (legacy === null) return current;
   const legacyHash = fingerprintOf(legacy);
   if (
     check.judgedWith === legacyHash ||
-    tableClaim(sentence, workbookCellsOf(verification)) === "not-a-claim"
+    tableClaim(sentence, workbookCellsOf(verification, tableCache), tableCache) === "not-a-claim"
   ) {
     return legacyHash;
   }
@@ -391,19 +442,37 @@ const skippedIn = (blocks: Y.XmlFragment): ReadonlySet<string> =>
  * What each result in `blocks` that keeps what it was judged with would be judged with now, by
  * the result's id: the one source of it, for the core's readings and the window's (#3455).
  */
-export function judgedNow(blocks: Y.XmlFragment): Map<string, string> {
+export function judgedNow(
+  blocks: Y.XmlFragment,
+  skippedOverride?: ReadonlySet<string>,
+): Map<string, string> {
   const judged = new Map<string, string>();
   const marks = markedSentences(blocks).filter(({ check }) => check.judgedWith !== undefined);
   if (marks.length === 0) return judged;
   const verification = verificationIn(blocks);
-  const skipped = skippedIn(blocks);
-  const sentences = everySentence(blocks, { headings: true });
+  const skipped = skippedOverride ?? skippedIn(blocks);
+  const tableCache = createTableCache();
+  const framingSheets =
+    verification?.workbook?.typedBlocks !== undefined
+      ? framingSheetText(blocks, verification)
+      : undefined;
+  const sentencesByElement = new Map<Y.XmlElement, SelectedSentence[]>();
+  for (const sentence of everySentence(blocks, { headings: true })) {
+    const list = sentencesByElement.get(sentence.element);
+    if (list) list.push(sentence);
+    else sentencesByElement.set(sentence.element, [sentence]);
+  }
   for (const { element, from, to, check } of marks) {
     if (judged.has(check.id)) continue;
-    const sentence = sentences.find(
-      (each) => each.element === element && each.from < to && each.to > from,
-    );
-    if (sentence) judged.set(check.id, judgedWithForMark(sentence, check, verification, skipped));
+    const sentence = sentencesByElement
+      .get(element)
+      ?.find((each) => each.from < to && each.to > from);
+    if (sentence) {
+      judged.set(
+        check.id,
+        judgedWithForMark(sentence, check, verification, skipped, framingSheets, tableCache),
+      );
+    }
   }
   return judged;
 }
@@ -415,17 +484,23 @@ export function judgedNow(blocks: Y.XmlFragment): Map<string, string> {
 export function legacyWorkbookMarkIds(blocks: Y.XmlFragment): Set<string> {
   const ids = new Set<string>();
   const verification = verificationIn(blocks);
-  if (!verification?.workbook?.typedBlocks) return ids;
+  if (!verification?.workbook?.typedBlocks || verification.workbook.cells !== undefined) return ids;
   const marks = markedSentences(blocks).filter(({ check }) => check.judgedWith !== undefined);
   if (marks.length === 0) return ids;
-  const sentences = everySentence(blocks, { headings: true });
+  const tableCache = createTableCache();
+  const sentencesByElement = new Map<Y.XmlElement, SelectedSentence[]>();
+  for (const sentence of everySentence(blocks, { headings: true })) {
+    const list = sentencesByElement.get(sentence.element);
+    if (list) list.push(sentence);
+    else sentencesByElement.set(sentence.element, [sentence]);
+  }
   for (const { element, from, to, check } of marks) {
     if (ids.has(check.id)) continue;
-    const sentence = sentences.find(
-      (each) => each.element === element && each.from < to && each.to > from,
-    );
+    const sentence = sentencesByElement
+      .get(element)
+      ?.find((each) => each.from < to && each.to > from);
     if (!sentence || check.text !== sentence.text) continue;
-    const legacy = legacyWorkbookStandsOn(sentence, verification);
+    const legacy = legacyWorkbookStandsOn(sentence, verification, tableCache);
     if (legacy !== null && fingerprintOf(legacy) === check.judgedWith) ids.add(check.id);
   }
   return ids;
@@ -451,21 +526,29 @@ export function legacyCoveredRows(
   reader: Reader,
 ): ReadonlySet<Y.XmlElement> {
   const covered = new Set<Y.XmlElement>();
-  if (!verification?.workbook?.typedBlocks) return covered;
+  if (!verification?.workbook?.typedBlocks || verification.workbook.cells !== undefined) {
+    return covered;
+  }
   const marks = markedSentences(blocks);
   if (marks.length === 0) return covered;
-  const sentences = everySentence(blocks, { headings: true });
+  const tableCache = createTableCache();
+  const sentencesByElement = new Map<Y.XmlElement, SelectedSentence[]>();
+  for (const sentence of everySentence(blocks, { headings: true })) {
+    const list = sentencesByElement.get(sentence.element);
+    if (list) list.push(sentence);
+    else sentencesByElement.set(sentence.element, [sentence]);
+  }
   const reading = readingOf(blocks, reader);
   for (const { element, from, to, check } of marks) {
     if (check.judgedWith === undefined || !isSettledLegacy(check)) continue;
     const cell = element.parent;
     const row = cell instanceof Y.XmlElement ? cell.parent : null;
     if (!(row instanceof Y.XmlElement && row.nodeName === "tableRow")) continue;
-    const sentence = sentences.find(
-      (each) => each.element === element && each.from < to && each.to > from,
-    );
+    const sentence = sentencesByElement
+      .get(element)
+      ?.find((each) => each.from < to && each.to > from);
     if (!sentence || check.text !== sentence.text) continue;
-    const legacy = legacyWorkbookStandsOn(sentence, verification);
+    const legacy = legacyWorkbookStandsOn(sentence, verification, tableCache);
     if (legacy === null || fingerprintOf(legacy) !== check.judgedWith) continue;
     if (reading.ofSentence(sentence, check).state === "needs-recheck") continue;
     covered.add(row);
@@ -502,6 +585,19 @@ export function readingOf(
   const note = recordCiteNote(blocks);
   const verification = verificationIn(blocks);
   const skipped = skippedOverride ?? skippedIn(blocks);
+  const tableCache = createTableCache();
+  let framingSheets: Readonly<Record<string, string>> | undefined;
+  let framingLoaded = false;
+  const framing = () => {
+    if (!framingLoaded) {
+      framingLoaded = true;
+      framingSheets =
+        verification?.workbook?.typedBlocks !== undefined
+          ? framingSheetText(blocks, verification)
+          : undefined;
+    }
+    return framingSheets;
+  };
   let judged: Map<string, string> | undefined;
   const now = {
     footing: reader.footing ?? NO_FOOTING,
@@ -520,7 +616,8 @@ export function readingOf(
         citations: sentence.citations,
         note: note({ blockId: sentence.blockId, from: sentence.from }),
         noteText: () => noteTextOf(sentence),
-        judgedWith: () => judgedWithForMark(sentence, check, verification, skipped),
+        judgedWith: () =>
+          judgedWithForMark(sentence, check, verification, skipped, framing(), tableCache),
       }),
     /** A result at its mark, read with the sentences its mark is in. */
     ofMarked: (marked: MarkedPlace, check: ClaimCheckAttributes): ClaimCheckShown =>
@@ -531,7 +628,7 @@ export function readingOf(
         note: note(marked.place),
         ...noteTextOfMarked(marked),
         judgedWith: () => {
-          judged ??= judgedNow(blocks);
+          judged ??= judgedNow(blocks, skipped);
           return judged.get(check.id) ?? null;
         },
       }),

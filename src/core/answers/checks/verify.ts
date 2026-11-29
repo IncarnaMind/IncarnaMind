@@ -77,7 +77,16 @@ import { recordOpinions } from "./opinions";
 import type { CheckRuns } from "./runCheck";
 import { runChecks } from "./runChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
-import { fileCheckLines, judgedWithOf, readingOf, saidOf, sheetOf, slideOf } from "./standing";
+import {
+  fileCheckLines,
+  framingSheetText,
+  judgedWithOf,
+  liveSheetText,
+  readingOf,
+  saidOf,
+  sheetOf,
+  slideOf,
+} from "./standing";
 import { askBrief } from "./verifyBrief";
 import { slideBlocks, slideText } from "./verifySlides";
 import { documentBlocks } from "./verifyTables";
@@ -345,8 +354,8 @@ export function createVerify(options: VerifyOptions) {
   }
 
   function sortingInput(mindId: string, verification: Verification) {
-    const sentences = content.read(mindId, (blocks) =>
-      fileCheckLines(blocks, verification).map((line) => {
+    const { sentences, sheets } = content.read(mindId, (blocks) => ({
+      sentences: fileCheckLines(blocks, verification).map((line) => {
         const slide = slideOf(line, verification);
         const sheet = sheetOf(line, verification);
         return {
@@ -355,9 +364,11 @@ export function createVerify(options: VerifyOptions) {
           ...(sheet !== null && { sheet }),
         };
       }),
-    );
+      sheets: liveSheetText(blocks, verification),
+    }));
     return {
       sentences,
+      sheets,
       snapshot: JSON.stringify(
         sentences.map(({ blockId, occurrence, text, said }) => [blockId, occurrence, text, said]),
       ),
@@ -381,7 +392,7 @@ export function createVerify(options: VerifyOptions) {
     if (!ready.ok) return ready.result;
     if (signal.aborted) return { kind: "cancelled" };
 
-    const { sentences, snapshot } = sortingInput(mindId, verification);
+    const { sentences, sheets, snapshot } = sortingInput(mindId, verification);
     const found = await claimsAmong(
       ready.prepared,
       sentences.map((each) => ({
@@ -393,7 +404,7 @@ export function createVerify(options: VerifyOptions) {
       signal,
       {
         ...(verification.slides && { slides: verification.slides }),
-        ...(verification.sheets && { sheets: verification.sheets }),
+        ...(sheets && { sheets }),
       },
     );
     if (found.kind !== "found") return found;
@@ -526,6 +537,10 @@ export function createVerify(options: VerifyOptions) {
     let kept = 0;
     const queued = content.edit(mindId, (blocks) => {
       const sentences = everySentence(blocks, { headings: true });
+      const framingSheets =
+        verification.workbook?.typedBlocks !== undefined
+          ? framingSheetText(blocks, verification)
+          : undefined;
       const reading = readingOf(blocks, { versions, folderId, scope, reach });
       const stands = (sentence: SelectedSentence) =>
         markedSentences(blocks).some(
@@ -582,7 +597,7 @@ export function createVerify(options: VerifyOptions) {
           excluded: [],
           checkedAt: startedAt,
           ...(reach !== null && { outside: true as const }),
-          judgedWith: judgedWithOf(sentence, verification),
+          judgedWith: judgedWithOf(sentence, verification, undefined, framingSheets),
         };
         // A line whose sort couldn't be read is shown not checked, never as checked (#3506).
         if (claim.unsorted) {
@@ -900,10 +915,12 @@ export function createVerify(options: VerifyOptions) {
     });
     const to = verificationOf(toMindId);
     return content.edit(toMindId, (blocks) => {
+      const framingSheets =
+        to.workbook?.typedBlocks !== undefined ? framingSheetText(blocks, to) : undefined;
       const taken = new Map<string, number>();
       let carried = 0;
       for (const sentence of everySentence(blocks, { headings: true })) {
-        const judged = judgedWithOf(sentence, to);
+        const judged = judgedWithOf(sentence, to, undefined, framingSheets);
         const at = taken.get(judged) ?? 0;
         const check = landed.get(judged)?.[at];
         if (!check) continue;

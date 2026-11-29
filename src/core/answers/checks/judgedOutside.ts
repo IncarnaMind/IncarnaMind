@@ -59,6 +59,7 @@ import {
 import {
   fileCheckLines,
   fingerprintOf,
+  framingSheetText,
   judgedWithOf,
   legacyCoveredRows,
   legacyWorkbookStandsOn,
@@ -68,7 +69,7 @@ import {
   workbookCellsOf,
 } from "./standing";
 import type { MindCheckScope } from "./verify";
-import { workbookCellHeadings } from "./verifyTables";
+import { createTableCache, type TableCache, workbookCellHeadings } from "./verifyTables";
 
 export type JudgedVerdict =
   | "supported"
@@ -339,11 +340,14 @@ const matchesClaim = (
  * table row whole with its headings (or per cell for a workbook); a Note's own every sentence, as
  * the Note counts them.
  */
-function linesOf(blocks: Y.XmlFragment): { verification: Verification | null; lines: Line[] } {
+function linesOf(
+  blocks: Y.XmlFragment,
+  tableCache?: TableCache,
+): { verification: Verification | null; lines: Line[] } {
   const verification = blocks.doc ? verificationOf(blocks.doc) : null;
   if (verification) {
     const { claims } = verification;
-    const allLines = fileCheckLines(blocks, verification);
+    const allLines = fileCheckLines(blocks, verification, tableCache);
     const perCellWorkbook = verification.workbook?.typedBlocks !== undefined;
     const legacySorted =
       perCellWorkbook &&
@@ -395,6 +399,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     verification: Verification | null,
   ): Line[] => {
     const marks = markedSentences(blocks);
+    const marksByElement = new Map<Y.XmlElement, typeof marks>();
+    for (const mark of marks) {
+      const list = marksByElement.get(mark.element);
+      if (list) list.push(mark);
+      else marksByElement.set(mark.element, [mark]);
+    }
     const reading = readingOf(blocks, reader, skipped);
     const coveredRows = legacyCoveredRows(blocks, verification, reader);
     return lines.filter((sentence) => {
@@ -404,9 +414,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const row = cell instanceof Y.XmlElement ? cell.parent : null;
         if (row instanceof Y.XmlElement && coveredRows.has(row)) return false;
       }
-      return !marks.some(
-        ({ element, from, to, check }) =>
-          element === sentence.element &&
+      const elementMarks = marksByElement.get(sentence.element);
+      if (!elementMarks) return true;
+      return !elementMarks.some(
+        ({ from, to, check }) =>
           from < sentence.to &&
           to > sentence.from &&
           check.text === sentence.text &&
@@ -452,15 +463,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     const kept = given.get(task);
     // A task from before the app last started: its sentences are those still without a result.
     if (kept?.mindId !== mindId) return nameOf(open) === task ? open : null;
+    const byId = new Map<string, Line>();
+    for (const candidate of lines) {
+      const id = lineId(candidate);
+      if (!byId.has(id)) byId.set(id, candidate);
+    }
     const found: Line[] = [];
     for (const each of kept.sentences) {
-      const sentence = lines.find(
-        (candidate) =>
-          candidate.blockId === each.blockId &&
-          candidate.occurrence === each.occurrence &&
-          candidate.text === each.text &&
-          candidate.said === each.said,
-      );
+      const sentence = byId.get(lineId(each));
       if (!sentence) return null;
       found.push(sentence);
     }
@@ -506,7 +516,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       if (!scope.ok) return scope;
       const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
-        const { verification, lines } = linesOf(blocks);
+        const tableCache = createTableCache();
+        const { verification, lines } = linesOf(blocks, tableCache);
         const sentences = every
           ? lines.filter((sentence) => !(skipped.has(sentence.key) && !sentence.always))
           : pending(blocks, lines, skipped, scope.reader, verification);
@@ -514,7 +525,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const task = nameOf(sentences);
         keep(task, mindId, sentences);
         const perCellWorkbook = verification?.workbook?.typedBlocks !== undefined;
-        const workbookCells = workbookCellsOf(verification);
+        const workbookCells = workbookCellsOf(verification, tableCache);
         const liveSheets = verification ? liveSheetText(blocks, verification) : undefined;
         const sheets = liveSheets
           ? Object.entries(liveSheets)
@@ -529,7 +540,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               n: index + 1,
               text: perCellWorkbook ? sentence.text : sentence.said,
               ...(perCellWorkbook
-                ? workbookCellHeadings(sentence.element, workbookCells)
+                ? workbookCellHeadings(sentence.element, workbookCells, tableCache)
                 : verification === null && cellHeadings(sentence.element, grids)),
             })),
             ...(sheets && sheets.length > 0 && { sheets }),
@@ -571,14 +582,27 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const landedSentenceIds = new Set<string>();
       const taskBlockIds = new Set<string>();
       const landed = content.edit(mindId, (blocks): Judged<LandedCheck> => {
-        const { verification, lines } = linesOf(blocks);
+        const tableCache = createTableCache();
+        const { verification, lines } = linesOf(blocks, tableCache);
         const open = pending(blocks, lines, skipped, scope.reader, verification);
         const sentences = sentencesOf(task, mindId, lines, open);
         if (!sentences) return { ok: false, reason: "changed" };
-        const coveredBefore = legacyCoveredRows(blocks, verification, scope.reader);
+        const skippedBefore = new Set(skipped);
+        const perCellWorkbook = verification?.workbook?.typedBlocks !== undefined;
+        const isLegacyWorkbook = perCellWorkbook && verification?.workbook?.cells === undefined;
+        const framingSheets =
+          perCellWorkbook && verification ? framingSheetText(blocks, verification) : undefined;
+        const marksBefore = perCellWorkbook ? markedSentences(blocks) : [];
+        const coveredBefore = isLegacyWorkbook
+          ? legacyCoveredRows(blocks, verification, scope.reader)
+          : new Set<Y.XmlElement>();
         const hasLaterMarkBefore = new Set<Y.XmlElement>();
-        if (verification?.workbook?.typedBlocks !== undefined) {
-          for (const mark of markedSentences(blocks)) {
+        const legacyMarksByElement = new Map<Y.XmlElement, typeof marksBefore>();
+        if (isLegacyWorkbook) {
+          for (const mark of marksBefore) {
+            const list = legacyMarksByElement.get(mark.element);
+            if (list) list.push(mark);
+            else legacyMarksByElement.set(mark.element, [mark]);
             const cell = mark.element.parent;
             const row = cell instanceof Y.XmlElement ? cell.parent : null;
             if (!(row instanceof Y.XmlElement && row.nodeName === "tableRow")) continue;
@@ -586,9 +610,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             if (first && first !== cell) hasLaterMarkBefore.add(row);
           }
         }
+        let legacySentencesByElement: Map<Y.XmlElement, SelectedSentence[]> | undefined;
+        const clearedAnchors = new Set<Y.XmlElement>();
+        const touchedElements = new Set<Y.XmlElement>();
+        const newlySkippedRows = new Set<Y.XmlElement>();
         let legacyCleared = false;
         const clearLegacyAnchor = (sentence: Line) => {
-          if (verification?.workbook?.typedBlocks === undefined) return;
+          if (!isLegacyWorkbook || !verification) return;
           const cell = sentence.element.parent;
           const row = cell instanceof Y.XmlElement ? cell.parent : null;
           if (!(row instanceof Y.XmlElement && row.nodeName === "tableRow")) return;
@@ -599,29 +627,39 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             return;
           }
           const anchor = first.toArray()[0];
-          if (!(anchor instanceof Y.XmlElement)) return;
-          const anchorSentences = everySentence(blocks, { headings: true }).filter(
-            (each) => each.element === anchor,
-          );
-          for (const mark of markedSentences(blocks)) {
-            if (
-              mark.element !== anchor ||
-              mark.check.judgedWith === undefined ||
-              mark.check.request === request
-            ) {
-              continue;
+          if (!(anchor instanceof Y.XmlElement) || clearedAnchors.has(anchor)) return;
+          const anchorMarks = legacyMarksByElement.get(anchor);
+          if (!anchorMarks || anchorMarks.length === 0) return;
+          clearedAnchors.add(anchor);
+          if (!legacySentencesByElement) {
+            legacySentencesByElement = new Map();
+            for (const each of everySentence(blocks, { headings: true })) {
+              const list = legacySentencesByElement.get(each.element);
+              if (list) list.push(each);
+              else legacySentencesByElement.set(each.element, [each]);
             }
+          }
+          const anchorSentences = legacySentencesByElement.get(anchor) ?? [];
+          for (const mark of anchorMarks) {
+            if (mark.check.judgedWith === undefined || mark.check.request === request) continue;
             const matched = anchorSentences.find(
               (each) => each.from < mark.to && each.to > mark.from,
             );
-            if (matched && mark.check.judgedWith === judgedWithOf(matched, verification, skipped)) {
+            if (
+              matched &&
+              mark.check.judgedWith ===
+                judgedWithOf(matched, verification, skipped, framingSheets, tableCache)
+            ) {
               continue;
             }
-            const legacy = matched ? legacyWorkbookStandsOn(matched, verification) : null;
+            const legacy = matched
+              ? legacyWorkbookStandsOn(matched, verification, tableCache)
+              : null;
             const matchesLegacy =
               legacy !== null && fingerprintOf(legacy) === mark.check.judgedWith;
             if (!matchesLegacy && hasLaterMarkBefore.has(row)) continue;
             if (unmarkSentence(mark.element, mark.from, mark.to, "check-against-documents")) {
+              touchedElements.add(mark.element);
               legacyCleared = true;
             }
           }
@@ -636,7 +674,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const reported = new Set<number>();
         const landedResult = new Set<number>();
-        const stamped: { sentence: Line; mark: ClaimCheckAttributes }[] = [];
+        const pendingWorkbookMarks: { sentence: Line; mark: ClaimCheckAttributes }[] = [];
         let marked = 0;
         for (const each of judged) {
           const sentence = sentences[each.n - 1];
@@ -653,13 +691,22 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (each.verdict === "nothing-to-check") {
             if (sentence.always) unconfirmed.push(each.n);
             else {
+              const newlySkipped = !skippedBefore.has(sentence.key);
               skipped.add(sentence.key);
+              if (perCellWorkbook && newlySkipped) {
+                const cell = sentence.element.parent;
+                const row = cell instanceof Y.XmlElement ? cell.parent : null;
+                if (row instanceof Y.XmlElement && row.nodeName === "tableRow") {
+                  newlySkippedRows.add(row);
+                }
+              }
               unmarkSentence(
                 sentence.element,
                 sentence.from,
                 sentence.to,
                 "check-against-documents",
               );
+              touchedElements.add(sentence.element);
               clearLegacyAnchor(sentence);
               landedResult.add(each.n);
             }
@@ -710,8 +757,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             excluded: [],
             checkedAt: at,
             outside: true,
-            // As a file's check records it: stamped once the whole batch's marks and skips land (#3920).
-            ...(verification && { judgedWith: judgedWithOf(sentence, verification, skipped) }),
+            // Non-per-cell files stamp immediately; per-cell workbooks stamp once in Phase 2 (#3920).
+            ...(verification &&
+              !perCellWorkbook && { judgedWith: judgedWithOf(sentence, verification, skipped) }),
           };
           const given = changeOf(each, result, sentence.text, values !== null);
           if (given && "notKept" in given) changesNotKept.push({ n: each.n, why: given.notKept });
@@ -731,31 +779,75 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(change && { change }),
             ...(otherwise.length > 0 && { otherwise }),
           };
-          markSentence(sentence.element, sentence.from, sentence.to, landedMark);
-          if (verification) stamped.push({ sentence, mark: landedMark });
+          if (perCellWorkbook) {
+            pendingWorkbookMarks.push({ sentence, mark: landedMark });
+          } else {
+            markSentence(sentence.element, sentence.from, sentence.to, landedMark);
+          }
+          touchedElements.add(sentence.element);
           clearLegacyAnchor(sentence);
           marked++;
           landedResult.add(each.n);
         }
-        // Phase 2: re-stamp judgedWith after every skip and mark in this batch has landed (#3920).
-        if (verification && stamped.length > 0) {
-          for (const { sentence, mark } of stamped) {
-            const judgedWith = judgedWithOf(sentence, verification, skipped);
-            if (mark.judgedWith !== judgedWith) {
-              markSentence(sentence.element, sentence.from, sentence.to, { ...mark, judgedWith });
+        // Phase 2: stamp every per-cell workbook mark once with final `skipped` and shared framing
+        // sheets, and refresh pre-existing standing marks on rows where a sibling was newly skipped.
+        if (perCellWorkbook && verification) {
+          for (const { sentence, mark } of pendingWorkbookMarks) {
+            const judgedWith = judgedWithOf(
+              sentence,
+              verification,
+              skipped,
+              framingSheets,
+              tableCache,
+            );
+            markSentence(sentence.element, sentence.from, sentence.to, { ...mark, judgedWith });
+          }
+          if (newlySkippedRows.size > 0 && marksBefore.length > 0) {
+            const linesByElement = new Map<Y.XmlElement, Line[]>();
+            for (const line of lines) {
+              const list = linesByElement.get(line.element);
+              if (list) list.push(line);
+              else linesByElement.set(line.element, [line]);
+            }
+            for (const mark of marksBefore) {
+              if (mark.check.judgedWith === undefined || touchedElements.has(mark.element)) {
+                continue;
+              }
+              const cell = mark.element.parent;
+              const row = cell instanceof Y.XmlElement ? cell.parent : null;
+              if (!(row instanceof Y.XmlElement && newlySkippedRows.has(row))) continue;
+              const matched = linesByElement
+                .get(mark.element)
+                ?.find((each) => each.from < mark.to && each.to > mark.from);
+              if (!matched || matched.text !== mark.check.text) continue;
+              if (
+                mark.check.judgedWith !==
+                judgedWithOf(matched, verification, skippedBefore, framingSheets, tableCache)
+              ) {
+                continue;
+              }
+              const nextJudgedWith = judgedWithOf(
+                matched,
+                verification,
+                skipped,
+                framingSheets,
+                tableCache,
+              );
+              if (nextJudgedWith !== mark.check.judgedWith) {
+                markSentence(mark.element, mark.from, mark.to, {
+                  ...mark.check,
+                  judgedWith: nextJudgedWith,
+                });
+              }
             }
           }
         }
         const openAfter = legacyCleared
           ? pending(blocks, lines, skipped, scope.reader, verification)
           : open;
+        const openAfterKeys = new Set(openAfter.map((each) => lineId(each)));
         const unreported = sentences.flatMap((sentence, index) =>
-          reported.has(index + 1) ||
-          !openAfter.some(
-            (each) => each.element === sentence.element && each.from === sentence.from,
-          )
-            ? []
-            : [index + 1],
+          reported.has(index + 1) || !openAfterKeys.has(lineId(sentence)) ? [] : [index + 1],
         );
         fileCheck = verification !== null;
         if (!fileCheck) {
@@ -792,7 +884,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         uncoveredAiOwnBlockIds,
         remainingUnmarkedBlockIds,
       } = content.read(mindId, (blocks) => {
-        const { verification, lines } = linesOf(blocks);
+        const { verification, lines } = linesOf(blocks, createTableCache());
         const marksAfter = markedSentences(blocks);
         const pendingKeys = new Set<string>();
         const unsettledKeys = new Set<string>();

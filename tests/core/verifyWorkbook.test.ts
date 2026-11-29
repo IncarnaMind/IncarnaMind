@@ -16,9 +16,11 @@ import {
 } from "../../src/core/answers/checks/sentences";
 import {
   fingerprintOf,
+  framingSheetText,
   judgedNow,
   legacyCoveredRows,
   legacyWorkbookStandsOn,
+  liveSheetText,
   standsOn,
   workbookCellsOf,
 } from "../../src/core/answers/checks/standing";
@@ -712,25 +714,26 @@ describe("Verify a workbook", () => {
     expect(sentAfter).not.toContain(SALARIES_2027);
   });
 
-  // protects=because a workbook row stands on its whole sheet (#3506), handing over a next version with 1 cell changed in a sheet of 5 rows re-checks all 5 rows on that sheet while carrying every row on an unchanged sibling sheet; fails_when=unchanged rows on a modified sheet silently carry stale sheet context or an unchanged sibling sheet is re-checked
-  test("next version with one cell changed re-checks all rows on that sheet and carries an unchanged sheet (#3506)", async () => {
+  // protects=per-cell workbook standing uses sheet framing without static data rows so handing over v2 with one data row changed carries unchanged rows on that sheet while changing a sheet banner/unit row re-checks every row on that sheet and carries unchanged sibling sheets (#3506, #3920); fails_when=changing one data row invalidates every other data row on the sheet, or changing a sheet unit banner fails to re-check its rows
+  test("next version carries unchanged data rows when one data row changes, and re-checks all rows on a sheet when its unit banner changes (#3506, #3920)", async () => {
     const checkCalls: string[] = [];
-    const fiveRowBook = (row5Value: number) => {
+    const fiveRowBook = (row5Value: number, banner = "(£k)") => {
       const book = new WorkbookBuilder();
       book
         .sheet("Plan")
         .text("A1", "Item")
         .text("B1", "Amount")
-        .text("A2", "Row1")
-        .number("B2", 100)
-        .text("A3", "Row2")
-        .number("B3", 200)
-        .text("A4", "Row3")
-        .number("B4", 300)
-        .text("A5", "Row4")
-        .number("B5", 400)
-        .text("A6", "Row5")
-        .number("B6", row5Value);
+        .text("A2", banner)
+        .text("A3", "Row1")
+        .number("B3", 100)
+        .text("A4", "Row2")
+        .number("B4", 200)
+        .text("A5", "Row3")
+        .number("B5", 300)
+        .text("A6", "Row4")
+        .number("B6", 400)
+        .text("A7", "Row5")
+        .number("B7", row5Value);
       book
         .sheet("Sibling")
         .text("A1", "Item")
@@ -794,21 +797,36 @@ describe("Verify a workbook", () => {
       expect(v1Prompts.some((p) => p.includes("Row1 — Amount: 100"))).toBe(true);
       expect(v1Prompts.some((p) => p.includes("Keep1 — Amount: 10"))).toBe(true);
 
-      // Hand over v2 with ONLY Row5 changed on sheet "Plan" (sheet "Sibling" untouched).
+      // Hand over v2 with ONLY data row Row5 changed on "Plan": Row1..Row4 and Sibling carry (P1-3a)!
       await writeSourceFile(workDir, "Carry.xlsx", fiveRowBook(555).xlsx());
       const v2 = structured<Handed>(await handOver(agent, { path, folderId: env.coast.id }));
       expect(v2.status).toBe("checked");
       const v2Sent = new Set(
-        checkCalls.map((p) => p.match(/<sentence>\n([^\n]+)\n<\/sentence>/)?.[1] ?? ""),
+        checkCalls.splice(0).map((p) => p.match(/<sentence>\n([^\n]+)\n<\/sentence>/)?.[1] ?? ""),
       );
-      // All 5 rows on the changed sheet "Plan" are re-checked (5 of 5), and 0 of 2 on "Sibling".
-      expect(v2Sent.has("Row1 — Amount: 100")).toBe(true);
-      expect(v2Sent.has("Row2 — Amount: 200")).toBe(true);
-      expect(v2Sent.has("Row3 — Amount: 300")).toBe(true);
-      expect(v2Sent.has("Row4 — Amount: 400")).toBe(true);
+      expect(v2Sent.has("Row1 — Amount: 100")).toBe(false);
+      expect(v2Sent.has("Row2 — Amount: 200")).toBe(false);
+      expect(v2Sent.has("Row3 — Amount: 300")).toBe(false);
+      expect(v2Sent.has("Row4 — Amount: 400")).toBe(false);
       expect(v2Sent.has("Row5 — Amount: 555")).toBe(true);
       expect(v2Sent.has("Keep1 — Amount: 10")).toBe(false);
       expect(v2Sent.has("Keep2 — Amount: 20")).toBe(false);
+
+      // Hand over v3 with sheet banner "(£k)" -> "(£m)" changed on "Plan": all 5 rows on "Plan"
+      // re-check while unchanged "Sibling" still carries!
+      await writeSourceFile(workDir, "Carry.xlsx", fiveRowBook(555, "(£m)").xlsx());
+      const v3 = structured<Handed>(await handOver(agent, { path, folderId: env.coast.id }));
+      expect(v3.status).toBe("checked");
+      const v3Sent = new Set(
+        checkCalls.splice(0).map((p) => p.match(/<sentence>\n([^\n]+)\n<\/sentence>/)?.[1] ?? ""),
+      );
+      expect(v3Sent.has("Row1 — Amount: 100")).toBe(true);
+      expect(v3Sent.has("Row2 — Amount: 200")).toBe(true);
+      expect(v3Sent.has("Row3 — Amount: 300")).toBe(true);
+      expect(v3Sent.has("Row4 — Amount: 400")).toBe(true);
+      expect(v3Sent.has("Row5 — Amount: 555")).toBe(true);
+      expect(v3Sent.has("Keep1 — Amount: 10")).toBe(false);
+      expect(v3Sent.has("Keep2 — Amount: 20")).toBe(false);
     } finally {
       await agent.close();
     }
@@ -875,6 +893,17 @@ describe("Verify a workbook", () => {
     const verified = await core.verifyDocument({ path, sheet: "Plan" });
     if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
     const client = await connectToMind(core, verified.mind.id);
+    await client.settled();
+    const saved = verificationOf(client.doc);
+    if (!saved?.workbook) throw new Error("Verification missing.");
+    // Pre-#3920 workbooks did not store `workbook.cells`.
+    const { cells: _, ...legacyWorkbook } = saved.workbook;
+    client.doc.transact(() => {
+      writeVerification(client.doc.getMap(MIND_SETTINGS_FIELD), {
+        ...saved,
+        workbook: legacyWorkbook,
+      });
+    });
     await client.settled();
     const verification = verificationOf(client.doc);
     if (!verification) throw new Error("Verification missing.");
@@ -1095,5 +1124,56 @@ describe("Verify a workbook", () => {
       "Headerless!C1: Revenue — 100",
     ]);
     expect(new Set(bases.map(fingerprintOf)).size).toBe(4);
+  });
+
+  // protects=liveSheetText and framingSheetText omit static data rows in framing mode and replace/omit multi-line header/cell rows without duplicating continuation lines (#3920 P1-3a/3b); fails_when=framing retains static import-time data rows or multi-line cells duplicate their second line
+  test("liveSheetText and framingSheetText drop static data rows from framing and never duplicate multi-line continuation lines (#3920)", async () => {
+    const { core, sources } = await setUp();
+    const inline = (ref: string, words: string) =>
+      `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
+    const book = xlsxPackage({
+      sheets: [
+        {
+          name: "MultiLine",
+          xml: [
+            "<sheetData>",
+            `<row r="1">${inline("A1", "Metric")}${inline("B1", "Revenue\n(£m)")}${inline("C1", "Notes")}</row>`,
+            `<row r="2">${inline("A2", "All amounts in £m\nUnaudited")}</row>`,
+            `<row r="3">${inline("A3", "Core\nrevenue")}<c r="B3"><v>110</v></c>${inline("C3", "Line 1\nLine 2")}</row>`,
+            "</sheetData>",
+          ].join(""),
+        },
+        {
+          name: "Cover",
+          xml: `<sheetData><row r="1">${inline("A1", "All figures in GBP millions unless noted.")}</row></sheetData>`,
+        },
+      ],
+    });
+    const path = await writeSourceFile(sources, "MultiLine.xlsx", book);
+    const verified = await core.verifyDocument({ path, allSheets: true });
+    if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+    const client = await connectToMind(core, verified.mind.id);
+    await client.settled();
+    const ver = verificationOf(client.doc);
+    if (!ver) throw new Error("Verification missing.");
+    const blocks = client.doc.getXmlFragment("blocks");
+
+    const live = liveSheetText(blocks, ver);
+    const framing = framingSheetText(blocks, ver);
+    const liveSheet = live?.["1"] ?? "";
+    const framingSheet = framing?.["1"] ?? "";
+    // Cover sheet (page 2, no table in blocks) is preserved verbatim in both.
+    expect(live?.["2"]).toContain("All figures in GBP millions unless noted.");
+    expect(framing?.["2"]).toContain("All figures in GBP millions unless noted.");
+    // Zero duplicated continuation lines for multi-line header, banner, or data cells.
+    expect(liveSheet.match(/\(£m\)/g)).toHaveLength(1);
+    expect(liveSheet.match(/Unaudited/g)).toHaveLength(1);
+    expect(liveSheet.match(/Line 2/g)).toHaveLength(1);
+    expect(framingSheet.match(/\(£m\)/g)).toHaveLength(1);
+    expect(framingSheet.match(/Unaudited/g)).toHaveLength(1);
+    // Framing mode omits static data row 3 (both its first line and its continuation line!).
+    expect(framingSheet).not.toContain("Row 3:");
+    expect(framingSheet).not.toContain("110");
+    expect(framingSheet).not.toContain("Line 2");
   });
 });
