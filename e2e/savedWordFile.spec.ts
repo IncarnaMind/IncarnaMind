@@ -253,8 +253,9 @@ test("an upward conversation holds still under the pointer across the Word file 
     const panelBefore = await boxOf(window, '[data-testid="note-ask-panel"]');
 
     // Pointer descending through the approach band above the top row holds height through hand-over.
-    await window.mouse.move(beforeHandOver.x, panelBefore.top - 40, { steps: 4 });
+    await window.mouse.move(beforeHandOver.x, panelBefore.top - 60, { steps: 2 });
     await stepTo(2);
+    await window.mouse.move(beforeHandOver.x, panelBefore.top - 20, { steps: 4 });
     await expect(window.locator('[role="tab"]')).toHaveCount(2, { timeout: 15_000 });
     const duringHandOver = await boxOf(
       window,
@@ -262,9 +263,10 @@ test("an upward conversation holds still under the pointer across the Word file 
     );
     expect(Math.abs(duringHandOver.top - beforeHandOver.top)).toBeLessThanOrEqual(1);
 
-    // Pointer resting on the top row as its Saved file card appears: 0 px shift, card scrolls into
-    // view inside the held body, and a single press (no retry) opens the menu and moves to the left.
+    // Pointer resting on the top row keeps holding past the body rest window: 0 px shift as its
+    // Saved file card appears, card scrolls into view, and a single press moves to the left.
     await window.mouse.move(beforeHandOver.x, beforeHandOver.y, { steps: 4 });
+    await window.waitForTimeout(650);
     await stepTo(3);
     const card = panel.getByTestId("note-column-saved");
     await expect(card).toContainText(`${words.title}.docx`, { timeout: 15_000 });
@@ -425,6 +427,52 @@ test("a conversation at the left stays still across the Word file hand-over and 
           ).height,
       )
       .toBeGreaterThan(beforeEnd.height);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a pointer parked in the upward body lets go after the rest so the conversation grows naturally", async () => {
+  const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
+  await stepTo(0);
+  const { app, window, words, group } = await noteInFront("en", "word-wait-gated");
+  try {
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    const panel = group.getByTestId("note-ask-panel");
+    await expect(panel).toBeVisible();
+    await stepTo(1);
+    await expect(panel).toContainText("Saving your note as a Word file.");
+
+    // Move pointer into the body (not the top row): holds while moving, then stays parked there.
+    const bodyBefore = await boxOf(
+      window,
+      '[data-testid="note-ask-panel"] [data-testid="note-conversation-body"]',
+    );
+    await window.mouse.move(bodyBefore.x, bodyBefore.y, { steps: 4 });
+    await expect(panel).toHaveAttribute("data-held", "");
+
+    // Leaving the pointer parked in the body past the rest lets go so card + reply grow naturally.
+    await stepTo(2);
+    await expect(window.locator('[role="tab"]')).toHaveCount(2, { timeout: 15_000 });
+    await stepTo(3);
+    await expect(panel.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`, {
+      timeout: 15_000,
+    });
+    await stepTo(4);
+    await expect(panel).toContainText(words.reply, { timeout: 15_000 });
+
+    await expect(panel).not.toHaveAttribute("data-held", "");
+    await expect
+      .poll(
+        async () =>
+          (
+            await boxOf(
+              window,
+              '[data-testid="note-ask-panel"] [data-testid="note-conversation-body"]',
+            )
+          ).height,
+      )
+      .toBeGreaterThan(bodyBefore.height + 80);
   } finally {
     await app.close();
   }

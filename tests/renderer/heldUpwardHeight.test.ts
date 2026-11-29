@@ -4,12 +4,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 /*
- * Holding the upward conversation body's height only while the User's pointer, menu or keyboard
- * focus is on its top row (#3795): natural height when unattended, zero shift while reaching for
- * or using the top row, and immediate release once they leave.
+ * Holding the upward conversation body's height only while the User's pointer is moving in the
+ * panel/approach band (plus a brief rest), resting on the top row, opening its menu, or focusing
+ * a top-row control (#3795): natural height when unattended or parked in the body, zero shift
+ * while reaching for or using the top row.
  */
 
-const BOUNDS = { left: 400, right: 1000, top: 645, bottom: 797 };
+const PANEL_BOUNDS = { left: 400, right: 1000, top: 645, bottom: 797 };
+const HEAD_BOUNDS = { left: 400, right: 1000, top: 645, bottom: 681 };
 
 let container: HTMLElement;
 let root: Root;
@@ -18,12 +20,21 @@ let bodyHeight = 122;
 let latest: { heldHeight: number | null; setMenuOpen: (open: boolean) => void } | null = null;
 let mod: typeof import("../../src/renderer/src/components/noteAsk/useHeldUpwardHeight");
 
-function movePointer(x: number, y: number) {
-  const event = new win.Event("pointermove", { bubbles: true }) as PointerEvent;
+function dispatchPointer(type: "pointermove" | "pointerdown", x: number, y: number) {
+  const event = new win.Event(type, { bubbles: true }) as PointerEvent;
   Object.defineProperty(event, "clientX", { value: x });
   Object.defineProperty(event, "clientY", { value: y });
   win.dispatchEvent(event);
 }
+
+const rectOf = (bounds: typeof PANEL_BOUNDS) => ({
+  ...bounds,
+  x: bounds.left,
+  y: bounds.top,
+  width: bounds.right - bounds.left,
+  height: bounds.bottom - bounds.top,
+  toJSON: () => bounds,
+});
 
 function PanelHarness({ active }: { active: boolean }) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -33,22 +44,18 @@ function PanelHarness({ active }: { active: boolean }) {
     {
       ref: (el: HTMLDivElement | null) => {
         panelRef.current = el;
-        if (el) {
-          el.getBoundingClientRect = () => ({
-            ...BOUNDS,
-            x: BOUNDS.left,
-            y: BOUNDS.top,
-            width: BOUNDS.right - BOUNDS.left,
-            height: BOUNDS.bottom - BOUNDS.top,
-            toJSON: () => BOUNDS,
-          });
-        }
+        if (el) el.getBoundingClientRect = () => rectOf(PANEL_BOUNDS);
       },
       "data-testid": "note-ask-panel",
     },
     createElement(
       "div",
-      { "data-testid": "note-ask-panel-head" },
+      {
+        "data-testid": "note-ask-panel-head",
+        ref: (el: HTMLDivElement | null) => {
+          if (el) el.getBoundingClientRect = () => rectOf(HEAD_BOUNDS);
+        },
+      },
       createElement("button", { type: "button", "data-testid": "conversation-name" }, "Chat"),
     ),
     createElement("div", {
@@ -66,6 +73,7 @@ function PanelHarness({ active }: { active: boolean }) {
 }
 
 beforeEach(async () => {
+  vi.useFakeTimers();
   bodyHeight = 122;
   latest = null;
   const document = new DOMParser().parseFromString(
@@ -93,6 +101,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.useRealTimers();
 });
 
 async function renderHarness(active: boolean) {
@@ -102,106 +111,152 @@ async function renderHarness(active: boolean) {
 }
 
 describe("held upward conversation height (#3795)", () => {
-  // protects=the pointer check covers the panel and its top approach band while leaving the input and handle below the panel free to grow naturally; fails_when=hovering the input freezes the panel, or descending into the approach band fails to hold it
-  test("detects pointer inside panel and approach band, excluding input area below", () => {
-    const { APPROACH_BAND_PX, isPointerNearPanel, shouldHoldUpwardHeight } = mod;
+  // protects=pointer geometry separates the top row, the body + 82 px top approach band, and the input area below; fails_when=hovering the input freezes the panel, or top-row / approach-band bounds drift
+  test("classifies top row, body/approach band, and excluded input area", () => {
+    const {
+      APPROACH_BAND_PX,
+      POINTER_REST_MS,
+      isPointerNearPanel,
+      isPointerOnHead,
+      shouldHoldUpwardHeight,
+    } = mod;
     expect(APPROACH_BAND_PX).toBe(82);
-    expect(isPointerNearPanel(null, BOUNDS)).toBe(false);
+    expect(POINTER_REST_MS).toBe(500);
+    expect(isPointerNearPanel(null, PANEL_BOUNDS)).toBe(false);
     expect(isPointerNearPanel({ x: 500, y: 700 }, null)).toBe(false);
+    expect(isPointerOnHead(null, HEAD_BOUNDS)).toBe(false);
+    expect(isPointerOnHead({ x: 500, y: 660 }, null)).toBe(false);
 
-    // Inside the panel and on its top row.
-    expect(isPointerNearPanel({ x: 500, y: 655 }, BOUNDS)).toBe(true);
-    expect(isPointerNearPanel({ x: 500, y: 797 }, BOUNDS)).toBe(true);
+    // Top row vs body vs approach band.
+    expect(isPointerOnHead({ x: 500, y: 660 }, HEAD_BOUNDS)).toBe(true);
+    expect(isPointerOnHead({ x: 500, y: 720 }, HEAD_BOUNDS)).toBe(false);
+    expect(isPointerNearPanel({ x: 500, y: 720 }, PANEL_BOUNDS)).toBe(true);
+    expect(
+      isPointerNearPanel({ x: 500, y: PANEL_BOUNDS.top - APPROACH_BAND_PX }, PANEL_BOUNDS),
+    ).toBe(true);
+    expect(
+      isPointerNearPanel({ x: 500, y: PANEL_BOUNDS.top - APPROACH_BAND_PX - 1 }, PANEL_BOUNDS),
+    ).toBe(false);
 
-    // Inside the 82 px approach band above the top row (and boundary).
-    expect(isPointerNearPanel({ x: 500, y: BOUNDS.top - 40 }, BOUNDS)).toBe(true);
-    expect(isPointerNearPanel({ x: 500, y: BOUNDS.top - APPROACH_BAND_PX }, BOUNDS)).toBe(true);
-    expect(isPointerNearPanel({ x: 500, y: BOUNDS.top - APPROACH_BAND_PX - 1 }, BOUNDS)).toBe(
-      false,
-    );
-
-    // Below panel.bottom (handle toggle and Note input): must not hold.
-    expect(isPointerNearPanel({ x: 500, y: BOUNDS.bottom + 1 }, BOUNDS)).toBe(false);
-    expect(isPointerNearPanel({ x: 500, y: 854 }, BOUNDS)).toBe(false);
-
-    // Horizontally outside.
-    expect(isPointerNearPanel({ x: BOUNDS.left - 1, y: 700 }, BOUNDS)).toBe(false);
-    expect(isPointerNearPanel({ x: BOUNDS.right + 1, y: 700 }, BOUNDS)).toBe(false);
+    // Input/handle below panel.bottom is excluded.
+    expect(isPointerNearPanel({ x: 500, y: PANEL_BOUNDS.bottom + 1 }, PANEL_BOUNDS)).toBe(false);
+    expect(isPointerNearPanel({ x: 500, y: 854 }, PANEL_BOUNDS)).toBe(false);
 
     expect(
-      shouldHoldUpwardHeight({ pointerNear: false, menuOpen: false, headFocused: false }),
+      shouldHoldUpwardHeight({
+        pointerOnHead: false,
+        pointerMovingNear: false,
+        menuOpen: false,
+        headFocused: false,
+      }),
     ).toBe(false);
-    expect(shouldHoldUpwardHeight({ pointerNear: true, menuOpen: false, headFocused: false })).toBe(
-      true,
-    );
-    expect(shouldHoldUpwardHeight({ pointerNear: false, menuOpen: true, headFocused: false })).toBe(
-      true,
-    );
-    expect(shouldHoldUpwardHeight({ pointerNear: false, menuOpen: false, headFocused: true })).toBe(
-      true,
-    );
+    expect(
+      shouldHoldUpwardHeight({
+        pointerOnHead: true,
+        pointerMovingNear: false,
+        menuOpen: false,
+        headFocused: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldHoldUpwardHeight({
+        pointerOnHead: false,
+        pointerMovingNear: true,
+        menuOpen: false,
+        headFocused: false,
+      }),
+    ).toBe(true);
   });
 
-  // protects=pointer over the panel or its top approach band locks the body's current height without re-measuring as steps arrive, and releases when the pointer moves away; fails_when=the held height drifts while held, input-area clicks hold the panel, or leaving fails to release
-  test("holds on pointer over panel or approach band, stays fixed as content grows, and releases on leave", async () => {
+  // protects=moving in the body or approach band holds until POINTER_REST_MS after the last move/pointerdown, then releases so the body grows naturally, and moving again holds at the new height; fails_when=a parked pointer in the body keeps the height frozen forever, pointerdown fails to refresh the hold, or moving after release reuses the stale height
+  test("holds while moving in the body, releases past the rest so it grows, and re-holds at the new height on a later move", async () => {
     await renderHarness(true);
     expect(latest?.heldHeight).toBeNull();
 
-    // Pointer in the input area below panel.bottom leaves height unheld.
-    await act(async () => movePointer(600, 854));
+    // Pointer in the input area below panel.bottom never holds.
+    await act(async () => dispatchPointer("pointermove", 600, 854));
     expect(latest?.heldHeight).toBeNull();
 
-    // Pointer enters the approach band above the top row: holds current 122 px height.
-    await act(async () => movePointer(600, BOUNDS.top - 40));
+    // Moving in the body holds at 122 px.
+    await act(async () => dispatchPointer("pointermove", 600, 720));
     expect(latest?.heldHeight).toBe(122);
 
-    // Content grows while held: moving pointer within panel keeps the original 122 px lock.
+    // Content grows while held, and pointerdown refreshes the rest window without re-measuring.
     bodyHeight = 204;
-    await act(async () => movePointer(600, 660));
+    await act(async () => {
+      vi.advanceTimersByTime(mod.POINTER_REST_MS - 100);
+    });
+    expect(latest?.heldHeight).toBe(122);
+    await act(async () => dispatchPointer("pointerdown", 600, 720));
+    await act(async () => {
+      vi.advanceTimersByTime(mod.POINTER_REST_MS - 100);
+    });
     expect(latest?.heldHeight).toBe(122);
 
-    // Pointer leaves far above: releases so the body grows to natural height.
-    await act(async () => movePointer(10, 10));
+    // Staying parked past POINTER_REST_MS releases so the body grows naturally.
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
     expect(latest?.heldHeight).toBeNull();
+
+    // Moving again after release holds at the new grown height (204 px).
+    await act(async () => dispatchPointer("pointermove", 602, 720));
+    expect(latest?.heldHeight).toBe(204);
   });
 
-  // protects=opening the top-row menu or focusing a control in the top row holds the height even with the pointer away, and stays held until every signal clears or the upward panel closes; fails_when=clearing one signal drops a hold while another is active, or closing upward leaves a stale height
-  test("holds for open menu and head focus, combines signals cleanly, and clears when inactive", async () => {
+  // protects=a pointer parked on the top row keeps holding past the rest window; menu open and head focus also hold independently; fails_when=resting on the top row times out and lets the header jump, or clearing one signal drops an active hold
+  test("keeps holding while parked on the top row past the rest, and combines with menu and head focus", async () => {
     await renderHarness(true);
-    const panel = container.querySelector<HTMLElement>('[data-testid="note-ask-panel"]');
     const button = container.querySelector<HTMLElement>('[data-testid="conversation-name"]');
-    if (!panel || !button) throw new Error("Missing harness elements");
+    if (!button) throw new Error("Missing conversation-name button");
 
-    // Menu opens while pointer is away -> holds at 122 px.
-    await act(async () => latest?.setMenuOpen(true));
+    // Moving onto the top row holds indefinitely with no rest timer.
+    await act(async () => dispatchPointer("pointermove", 500, 660));
     expect(latest?.heldHeight).toBe(122);
-
-    // Pointer enters and then leaves while menu stays open -> remains held.
-    await act(async () => movePointer(600, 660));
-    await act(async () => movePointer(10, 10));
-    expect(latest?.heldHeight).toBe(122);
-
-    // Focus moves into top row before menu closes -> stays held after menu closes.
+    expect(vi.getTimerCount()).toBe(0);
     await act(async () => {
-      const focusIn = new win.Event("focusin", { bubbles: true });
-      button.dispatchEvent(focusIn);
+      vi.advanceTimersByTime(mod.POINTER_REST_MS * 10);
+    });
+    expect(latest?.heldHeight).toBe(122);
+
+    // Moving off the top row to outside releases immediately unless menu or focus holds.
+    await act(async () => latest?.setMenuOpen(true));
+    await act(async () => dispatchPointer("pointermove", 10, 10));
+    expect(latest?.heldHeight).toBe(122);
+
+    await act(async () => {
+      button.dispatchEvent(new win.Event("focusin", { bubbles: true }));
     });
     await act(async () => latest?.setMenuOpen(false));
     expect(latest?.heldHeight).toBe(122);
 
-    // Focus leaves top row to document body -> releases.
     await act(async () => {
       const focusOut = new win.Event("focusout", { bubbles: true }) as FocusEvent;
       Object.defineProperty(focusOut, "relatedTarget", { value: win.document.body });
       button.dispatchEvent(focusOut);
     });
     expect(latest?.heldHeight).toBeNull();
+  });
 
-    // Holding again and closing upward (active = false) releases cleanly.
-    bodyHeight = 178;
-    await act(async () => latest?.setMenuOpen(true));
-    expect(latest?.heldHeight).toBe(178);
+  // protects=the rest timer is cleared both when the panel stops being upward and on unmount; fails_when=a dangling timer fires after folding, moving left, or unmounting
+  test("clears the pending rest timer when inactive and on unmount", async () => {
+    await renderHarness(true);
+    await act(async () => dispatchPointer("pointermove", 600, 720));
+    expect(latest?.heldHeight).toBe(122);
+    expect(vi.getTimerCount()).toBe(1);
+
+    // Panel stops being upward (folded or moved to left column): clears timer immediately.
     await renderHarness(false);
     expect(latest?.heldHeight).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Re-activate, start another rest timer, then unmount: clears timer cleanly.
+    await renderHarness(true);
+    await act(async () => dispatchPointer("pointermove", 600, 720));
+    expect(vi.getTimerCount()).toBe(1);
+    act(() => root.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+    // Re-create root for afterEach cleanup.
+    root = createRoot(container);
   });
 });

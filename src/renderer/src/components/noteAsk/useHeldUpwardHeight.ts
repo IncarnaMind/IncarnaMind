@@ -3,12 +3,20 @@ import { type RefObject, useCallback, useLayoutEffect, useRef, useState } from "
 /**
  * Approach band above the upward panel's top row: matches the largest single growth jump measured
  * during a Word file hand-over (82 px when the saved-file card and next step render, #3795), so a
- * pointer descending from the Note onto the header cannot be overtaken by an arriving step or card.
+ * pointer descending from the Note onto the top row cannot be overtaken by an arriving step or card.
  */
 export const APPROACH_BAND_PX = 82;
 
+/**
+ * How long a pointer hold lasts after the last move inside the body or approach band (#3795): long
+ * enough to bridge pointer settle and the ~125 ms move-to-click gap seen in traces, short enough
+ * that a pointer left parked over the body releases so the conversation grows naturally.
+ */
+export const POINTER_REST_MS = 500;
+
 export interface HoldSignals {
-  pointerNear: boolean;
+  pointerOnHead: boolean;
+  pointerMovingNear: boolean;
   menuOpen: boolean;
   headFocused: boolean;
 }
@@ -18,6 +26,17 @@ export interface PanelBounds {
   right: number;
   top: number;
   bottom: number;
+}
+
+/** Whether `point` lies inside `bounds`. */
+export function isPointerOnHead(
+  point: { x: number; y: number } | null,
+  head: PanelBounds | null,
+): boolean {
+  if (!point || !head) return false;
+  return (
+    point.x >= head.left && point.x <= head.right && point.y >= head.top && point.y <= head.bottom
+  );
 }
 
 /** Whether `point` lies over `panel` or in the `bandPx` approach band above its top row. */
@@ -37,12 +56,13 @@ export function isPointerNearPanel(
 
 /** Whether the upward panel holds its current body height (#3795). */
 export const shouldHoldUpwardHeight = (signals: HoldSignals): boolean =>
-  signals.pointerNear || signals.menuOpen || signals.headFocused;
+  signals.pointerOnHead || signals.pointerMovingNear || signals.menuOpen || signals.headFocused;
 
 /**
- * Holds the upward conversation body at its current height while the pointer is over the panel (or
- * in the approach band above its top row), while the top row's menu or History popover is open, or
- * while keyboard focus is in the top row (#3795). Releasing lets the body grow naturally to content.
+ * Holds the upward conversation body at its current height while the pointer rests on the top row,
+ * while the pointer moves over the panel or its top approach band (plus `POINTER_REST_MS` after the
+ * last move), while the top row's menu or History popover is open, or while keyboard focus is in
+ * the top row (#3795). Releasing lets the body grow naturally to content.
  */
 export function useHeldUpwardHeight(
   active: boolean,
@@ -50,11 +70,20 @@ export function useHeldUpwardHeight(
 ): { heldHeight: number | null; setMenuOpen: (open: boolean) => void } {
   const [heldHeight, setHeldHeight] = useState<number | null>(null);
   const heldRef = useRef<number | null>(null);
+  const restTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const signalsRef = useRef<HoldSignals>({
-    pointerNear: false,
+    pointerOnHead: false,
+    pointerMovingNear: false,
     menuOpen: false,
     headFocused: false,
   });
+
+  const clearRestTimer = useCallback(() => {
+    if (restTimerRef.current !== null) {
+      clearTimeout(restTimerRef.current);
+      restTimerRef.current = null;
+    }
+  }, []);
 
   const sync = useCallback(() => {
     const panel = panelRef.current;
@@ -82,7 +111,13 @@ export function useHeldUpwardHeight(
 
   useLayoutEffect(() => {
     if (!active) {
-      signalsRef.current = { pointerNear: false, menuOpen: false, headFocused: false };
+      clearRestTimer();
+      signalsRef.current = {
+        pointerOnHead: false,
+        pointerMovingNear: false,
+        menuOpen: false,
+        headFocused: false,
+      };
       if (heldRef.current !== null) {
         heldRef.current = null;
         setHeldHeight(null);
@@ -91,25 +126,42 @@ export function useHeldUpwardHeight(
     }
     const panel = panelRef.current;
     if (!panel) return;
-    const headOf = () => panel.querySelector('[data-testid="note-ask-panel-head"]');
-    signalsRef.current.pointerNear = false;
+    const headOf = () => panel.querySelector<HTMLElement>('[data-testid="note-ask-panel-head"]');
+    signalsRef.current.pointerOnHead = false;
+    signalsRef.current.pointerMovingNear = false;
     signalsRef.current.headFocused = Boolean(
       document.activeElement instanceof Node && headOf()?.contains(document.activeElement),
     );
     sync();
 
     const onPointer = (event: PointerEvent) => {
-      const near = isPointerNearPanel(
-        { x: event.clientX, y: event.clientY },
-        panel.getBoundingClientRect(),
-      );
-      if (near === signalsRef.current.pointerNear) return;
-      signalsRef.current.pointerNear = near;
+      const point = { x: event.clientX, y: event.clientY };
+      const head = headOf();
+      const onHead = isPointerOnHead(point, head ? head.getBoundingClientRect() : null);
+      const near = onHead || isPointerNearPanel(point, panel.getBoundingClientRect());
+      signalsRef.current.pointerOnHead = onHead;
+      if (onHead) {
+        clearRestTimer();
+        signalsRef.current.pointerMovingNear = false;
+      } else if (near) {
+        signalsRef.current.pointerMovingNear = true;
+        clearRestTimer();
+        restTimerRef.current = setTimeout(() => {
+          restTimerRef.current = null;
+          signalsRef.current.pointerMovingNear = false;
+          sync();
+        }, POINTER_REST_MS);
+      } else {
+        clearRestTimer();
+        signalsRef.current.pointerMovingNear = false;
+      }
       sync();
     };
     const onPointerLeave = () => {
-      if (!signalsRef.current.pointerNear) return;
-      signalsRef.current.pointerNear = false;
+      clearRestTimer();
+      if (!signalsRef.current.pointerOnHead && !signalsRef.current.pointerMovingNear) return;
+      signalsRef.current.pointerOnHead = false;
+      signalsRef.current.pointerMovingNear = false;
       sync();
     };
     const onFocusIn = (event: FocusEvent) => {
@@ -133,13 +185,14 @@ export function useHeldUpwardHeight(
     panel.addEventListener("focusin", onFocusIn);
     panel.addEventListener("focusout", onFocusOut);
     return () => {
+      clearRestTimer();
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("pointerdown", onPointer, { capture: true });
       document.documentElement?.removeEventListener("pointerleave", onPointerLeave);
       panel.removeEventListener("focusin", onFocusIn);
       panel.removeEventListener("focusout", onFocusOut);
     };
-  }, [active, panelRef, sync]);
+  }, [active, panelRef, clearRestTimer, sync]);
 
   const setMenuOpen = useCallback(
     (open: boolean) => {
