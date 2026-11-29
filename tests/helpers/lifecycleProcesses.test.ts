@@ -85,7 +85,7 @@ test("a helper that outlives the wait fails naming its pid and command", async (
   const helper = await start(`--user-data-dir=${data}`);
   await expect(
     waitForHelpersToEnd(data, { timeout: 300, executable: process.execPath }),
-  ).rejects.toThrow(`${helper.pid} ${process.execPath} -e`);
+  ).rejects.toThrow(new RegExp(`^${helper.pid} .+--user-data-dir=`, "m"));
 });
 
 test("a data folder is matched as Windows prints a path with a space", () => {
