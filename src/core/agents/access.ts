@@ -2453,10 +2453,11 @@ export function createAgentAccess(
   /**
    * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
    * quote and the best a search of the Note's Documents finds for their words, and the [cite:…]
-   * of each quote it cites, with the Passage that shows it.
+   * of each quote it cites, with the Passage that shows it. Refused when the agent no longer
+   * reaches the Note once the searches end.
    */
   const withPassages = async (
-    pairing: AdmittedPairing,
+    mindId: string,
     task: CheckTask,
   ): Promise<
     {
@@ -2466,47 +2467,54 @@ export function createAgentAccess(
     }[]
   > => {
     const scope = task.drawn?.documentIds ?? [];
-    const inScope = new Set(scope);
-    return Promise.all(
-      task.sentences.map(async (sentence, at) => {
-        const quotes = (task.drawn?.cited[at] ?? []).flatMap((quote) => {
-          const passage = quote.passageId
-            ? findPassageInScope(pairing, inScope, quote.passageId)
-            : null;
-          return passage ? [{ quote, passage }] : [];
-        });
-        // Its words alone find a like sentence first in a Passage that repeats itself (#3946).
-        const cited = quotes.map(({ quote, passage }) =>
-          asResult(pairing, passage, keywordTerms(quote.quote), true, quote.quote),
-        );
-        // Copied from a Passage's text, a sentence's [cite:…] is sometimes the next one's (#3946).
-        const cites = quotes.flatMap(({ quote, passage }, at) => {
-          const shown = cited[at];
-          if (!shown || deps.notCited(passage.passageId)) return [];
-          const citation = deps.citing.citeQuote(passage.passageId, quote.quote);
-          return citation?.check === "found"
-            ? [{ token: citeTag(mint(pairing, citation).token), passage: shown }]
-            : [];
-        });
-        const found =
-          scope.length === 0
-            ? []
-            : await deps.search(sentence.text, scope, {
-                maxPassages: SEARCHED_PASSAGES,
-                maxDocuments: SEARCHED_PASSAGES,
-                candidates: 30,
-              });
-        const terms = keywordTerms(sentence.text);
-        const searched = found
-          .filter((passage) => inScope.has(passage.documentId))
-          .sort(
-            (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
-          )
-          .slice(0, SEARCHED_PASSAGES)
-          .map((passage) => asResult(pairing, passage, terms, true));
-        return { sentence, passages: [...cited, ...searched], cites };
-      }),
+    const found = await Promise.all(
+      task.sentences.map((sentence) =>
+        scope.length === 0
+          ? []
+          : deps.search(sentence.text, scope, {
+              maxPassages: SEARCHED_PASSAGES,
+              maxDocuments: SEARCHED_PASSAGES,
+              candidates: 30,
+            }),
+      ),
     );
+    // What the agent reaches may have changed during the search: only what it reaches now is sent.
+    const pairing = deps.admit(pairingId);
+    noteToCheck(pairing, mindId);
+    const reach = checkReach(pairing);
+    const inScope = new Set(scope.filter((id) => reach.has(id)));
+    const ofCitations = task.sentences.map((_, at) => {
+      const quotes = (task.drawn?.cited[at] ?? []).flatMap((quote) => {
+        const passage = quote.passageId
+          ? findPassageInScope(pairing, inScope, quote.passageId)
+          : null;
+        return passage ? [{ quote, passage }] : [];
+      });
+      // Its words alone find a like sentence first in a Passage that repeats itself (#3946).
+      const cited = quotes.map(({ quote, passage }) =>
+        asResult(pairing, passage, keywordTerms(quote.quote), true, quote.quote),
+      );
+      // Copied from a Passage's text, a sentence's [cite:…] is sometimes the next one's (#3946).
+      const cites = quotes.flatMap(({ quote, passage }, index) => {
+        const shown = cited[index];
+        if (!shown || deps.notCited(passage.passageId)) return [];
+        const citation = deps.citing.citeQuote(passage.passageId, quote.quote);
+        return citation?.check === "found"
+          ? [{ token: citeTag(mint(pairing, citation).token), passage: shown }]
+          : [];
+      });
+      return { cited, cites };
+    });
+    return task.sentences.map((sentence, at) => {
+      const terms = keywordTerms(sentence.text);
+      const searched = (found[at] ?? [])
+        .filter((passage) => inScope.has(passage.documentId))
+        .sort((a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY))
+        .slice(0, SEARCHED_PASSAGES)
+        .map((passage) => asResult(pairing, passage, terms, true));
+      const { cited, cites } = ofCitations[at] ?? { cited: [], cites: [] };
+      return { sentence, passages: [...cited, ...searched], cites };
+    });
   };
 
   const utf8 = new TextEncoder();
@@ -2608,7 +2616,16 @@ export function createAgentAccess(
     const { task, sheets } = drawn.value;
     heldTask = task;
     tasksGiven.push(task);
-    const fit = fitted(await withPassages(pairing, drawn.value), room);
+    let read: Awaited<ReturnType<typeof withPassages>>;
+    try {
+      read = await withPassages(mindId, drawn.value);
+    } catch (error) {
+      // A draw that can't be sent leaves its sentences to another run (#3946).
+      deps.giveBack(task, share);
+      if (heldTask === task) heldTask = null;
+      throw error;
+    }
+    const fit = fitted(read, room);
     if (fit.sentences.length < drawn.value.sentences.length) {
       deps.trim(mindId, task, share, fit.sentences.length);
     }

@@ -128,6 +128,8 @@ export interface CheckShare {
   readonly held: Map<string, string>;
   /** Each sentence a result landed for in this check, by its line. */
   readonly landed: Set<string>;
+  /** Each sentence given out again once its landed result needed a re-check, by its line. */
+  readonly rechecked: Set<string>;
   /** Each task drawn, with its sentences' numbers, and whether it was given back. */
   readonly tasks: Map<string, { numbers: number[]; givenBack: boolean }>;
   /** How many sentences no task holds, as the last draw counted them and give-backs since. */
@@ -140,6 +142,7 @@ export const newCheckShare = (): CheckShare => ({
   all: new Set(),
   held: new Map(),
   landed: new Set(),
+  rechecked: new Set(),
   tasks: new Map(),
   left: 0,
   next: 1,
@@ -400,26 +403,35 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   };
 
   /**
-   * Forgets each result a shared check landed whose sentence no longer carries it, and lets it be
-   * drawn again (#3946): a sentence's line counts the earlier copies of its words in its paragraph,
-   * so deleting a copy, or adding one before it, gives another copy a judged copy's line.
+   * Forgets each result a shared check landed whose sentence no longer carries it, or that `reader`
+   * reads as needing a re-check, and lets it be drawn again (#3946): a sentence's line counts the
+   * earlier copies of its words in its paragraph, so deleting a copy, or adding one before it,
+   * gives another copy a judged copy's line.
    */
   const unlandMoved = (
     share: CheckShare,
     blocks: Y.XmlFragment,
     lines: readonly Line[],
     skipped: ReadonlySet<string>,
+    reader: Reader | null,
   ) => {
     if (share.landed.size === 0) return;
     const marks = markedSentences(blocks);
+    const reading = reader ? readingOf(blocks, reader) : null;
     for (const line of lines) {
       const id = lineId(line);
       if (!share.landed.has(id) || (skipped.has(line.key) && !line.always)) continue;
-      const carried = marks.some(
+      const carried = marks.filter(
         ({ element, from, to, check }) =>
           element === line.element && from < line.to && to > line.from && check.text === line.text,
       );
-      if (carried) continue;
+      const stands = carried.some(
+        ({ check }) => reading?.ofSentence(line, check).state !== "needs-recheck",
+      );
+      // One more run is all a check spends on a result needing a re-check: a Document that changes
+      // again leaves its mark reading so (#3946).
+      if (stands || (carried.length > 0 && share.rechecked.has(id))) continue;
+      if (carried.length > 0) share.rechecked.add(id);
       share.landed.delete(id);
       if (share.held.delete(id)) share.left += 1;
     }
@@ -526,7 +538,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const open = every
           ? lines.filter((sentence) => !(skipped.has(sentence.key) && !sentence.always))
           : pending(blocks, lines, skipped, scope.reader);
-        if (draw) unlandMoved(draw.share, blocks, lines, skipped);
+        if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader);
         const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
         const sentences = draw ? notHeld.slice(0, draw.most) : open;
         let task = nameOf(sentences);
@@ -631,7 +643,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         let done = 0;
         let total = 0;
         const { lines } = linesOf(blocks);
-        unlandMoved(share, blocks, lines, skipped);
+        unlandMoved(share, blocks, lines, skipped, null);
         for (const line of lines) {
           const id = lineId(line);
           if (!share.all.has(id)) continue;
@@ -677,7 +689,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const taskBlockIds = new Set<string>();
       const landed = content.edit(mindId, (blocks): Judged<LandedCheck> => {
         const { verification, lines } = linesOf(blocks);
-        if (share) unlandMoved(share, blocks, lines, skipped);
+        if (share) unlandMoved(share, blocks, lines, skipped, scope.reader);
         const open = pending(blocks, lines, skipped, scope.reader);
         const sentences = sentencesOf(task, mindId, lines, open);
         if (!sentences) return { ok: false, reason: "changed" };

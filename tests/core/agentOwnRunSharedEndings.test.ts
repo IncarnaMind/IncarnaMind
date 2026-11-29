@@ -5,9 +5,16 @@
  * another task lands nothing; a sentence is with one run at a time.
  */
 
+import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
 import { startCore } from "../helpers/core";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForDocuments,
+  writeSourceFile,
+} from "../helpers/documents";
 import { editMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
 import {
@@ -55,6 +62,63 @@ const firstOnly =
     await until();
     return end;
   };
+
+/**
+ * A Note of six sentences, the first three on the stations' log and the rest on a tides log, whose
+ * check's one run gives the stations' log a new version after its first report and, `again`, once
+ * more once nothing is left, and then draws again: each draw's sentences, and the Note after.
+ */
+async function sourceChangedMidCheck(again: boolean) {
+  const lines = LOG.slice(0, 6);
+  const drawn: string[][] = [];
+  let newVersion = async () => undefined;
+  const run = runner(async (agent, request) => {
+    const mindId = mindIdOf(request);
+    let { given } = await called(agent, "check_mind_yourself", { mindId });
+    while ((given.sentences ?? []).length > 0) {
+      drawn.push((given.sentences ?? []).map((each) => each.text));
+      const next = (await report(agent, mindId, given)).given;
+      if (drawn.length === 1) await newVersion();
+      given = next;
+    }
+    if (again) {
+      await newVersion();
+      const more = (await called(agent, "check_mind_yourself", { mindId })).given;
+      drawn.push((more.sentences ?? []).map((each) => each.text));
+    }
+    return { kind: "finished", reply: "" };
+  });
+  const { core, mindId, ended } = await written(run.adapter, lines, { log: lines.slice(0, 3) });
+  const folderId = (await core.listMinds()).find((each) => each.id === mindId)?.folderId;
+  const [tides] = await addAndProcess(core, [
+    await writeSourceFile(
+      await createSourceFolder(),
+      "Tides.md",
+      ["# Tides", "", ...lines.slice(3)].join("\n\n"),
+    ),
+  ]);
+  if (!tides || !folderId) throw new Error("The tides log wasn't added.");
+  await core.assignDocumentGroup(tides.id, folderId);
+  const stations = (await core.listDocuments()).find((each) => each.id !== tides.id);
+  if (!stations) throw new Error("The stations' log is missing.");
+  let versions = 0;
+  newVersion = async () => {
+    versions += 1;
+    const before = (await core.listDocuments()).find((each) => each.id === stations.id);
+    const added = `Station ${70 + versions} logged ${80 + versions} high tides in March.`;
+    await writeFile(stations.path, ["# Stations", "", ...lines.slice(0, 3), added].join("\n\n"));
+    await core.reconcileDocuments();
+    await waitForDocuments(core, (documents) => {
+      const now = documents.find((each) => each.id === stations.id);
+      expect(now?.contentHash).not.toBe(before?.contentHash);
+      expect(now?.status).toBe("ready");
+    });
+  };
+  await core.checkWithOwnAi(mindId);
+  const end = (await ended())[0];
+  const view = await noteCheckView(core, mindId);
+  return { lines, drawn, end, view };
+}
 
 /** Waits until `count()` reaches `at`. */
 const reaching = (count: () => number, at: number) =>
@@ -348,6 +412,23 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
       [3, 13],
       [13, 13],
     ]);
+  });
+
+  // protects=a sentence whose result needs a re-check once its Document changed mid-check is judged again in that check, and the Note ends checked; fails_when=it is never drawn again, counted as judged, and the check ends with it reading Needs re-check
+  it("judges again a sentence whose Document changed after its result landed", async () => {
+    const { lines, drawn, end, view } = await sourceChangedMidCheck(false);
+    expect(end?.outcome).toBe("landed");
+    expect(drawn).toEqual([lines.slice(0, 3), lines.slice(3), lines.slice(0, 3)]);
+    expect(view.health.recheck).toEqual([]);
+    expect(view.button).toMatchObject({ kind: "checked" });
+  });
+
+  // protects=a check judges a sentence again once at most for its Document's changes, so a Document changing all along can't keep a check going; fails_when=a second change draws it a third time
+  it("judges a sentence again once in a check, leaving a second change's Needs re-check", async () => {
+    const { lines, drawn, end, view } = await sourceChangedMidCheck(true);
+    expect(end?.outcome).toBe("landed");
+    expect(drawn).toEqual([lines.slice(0, 3), lines.slice(3), lines.slice(0, 3), []]);
+    expect(view.health.recheck).toHaveLength(3);
   });
 
   // protects=a report naming a task this run wasn't given lands nothing, though it is another run's, and says which tasks are its own; fails_when=a run's report lands on sentences another run holds
