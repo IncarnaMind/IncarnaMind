@@ -1,15 +1,36 @@
-import { getSchema } from "@tiptap/core";
+import { type Extensions, getSchema } from "@tiptap/core";
+import Code from "@tiptap/extension-code";
+import Collaboration from "@tiptap/extension-collaboration";
 import { DOMSerializer, Schema } from "@tiptap/pm/model";
-import { EditorState } from "@tiptap/pm/state";
-import { prosemirrorToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
-import { describe, expect, test } from "vitest";
+import { EditorState, type PluginView, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
+import {
+  prosemirrorToYXmlFragment,
+  ySyncPluginKey,
+  yXmlFragmentToProseMirrorRootNode,
+} from "@tiptap/y-tiptap";
+import { describe, expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
 import { markSentence } from "../../src/core/answers/checks/sentences";
-import type { ClaimCheckAttributes } from "../../src/core/api";
+import {
+  CLAIM_CHECK_MARK,
+  type ClaimCheckAttributes,
+  COMMENT_MARK,
+  MIND_CONTENT_FIELD,
+  SUBSCRIPT_MARK,
+  SUPERSCRIPT_MARK,
+  TEXT_COLOR_MARK,
+  TEXT_FONT_MARK,
+  TEXT_SIZE_MARK,
+  WORD_RUN_MARK,
+  WORD_TAB_MARK,
+} from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { writeSentenceCheck } from "../../src/renderer/src/editor/figurePlaces";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { INLINE_CODE_MARK } from "../../src/shared/aiText";
 import { markKeyOf } from "../../src/shared/markKeys";
+import { boundEditorTo, headlessEditor } from "../helpers/editor";
 
 const schema = getSchema(noteExtensions());
 const CHANGES = ["proposalDelete", "proposalInsert"];
@@ -218,5 +239,114 @@ describe("Marks beside a change (#2362)", () => {
     expect(fragment.toString()).toMatch(
       new RegExp(`^<paragraph><code><${markKeyOf("proposalDelete", "p1")} [^>]*>npm test<`),
     );
+  });
+
+  // protects=#3961 schema compatibility: a Note saved before the change opens unchanged in the new build, and a Note with checked inline code saved after the change opens in the previous build's stricter InlineCode schema without losing text or marks
+  test("notes saved before and after the change open across builds without losing text or marks", () => {
+    const PreviousInlineCode = Code.extend({
+      excludes: [
+        INLINE_CODE_MARK,
+        CLAIM_CHECK_MARK,
+        COMMENT_MARK,
+        "link",
+        "bold",
+        "italic",
+        "strike",
+        "underline",
+        "highlight",
+        WORD_RUN_MARK,
+        WORD_TAB_MARK,
+        TEXT_COLOR_MARK,
+        TEXT_FONT_MARK,
+        TEXT_SIZE_MARK,
+        SUPERSCRIPT_MARK,
+        SUBSCRIPT_MARK,
+      ].join(" "),
+    });
+    const previousExtensions = () =>
+      noteExtensions().map((ext) => (ext.name === INLINE_CODE_MARK ? PreviousInlineCode : ext));
+
+    const bind = (ydoc: Y.Doc, extensions: Extensions) => {
+      const editor = headlessEditor([
+        ...extensions,
+        Collaboration.configure({ document: ydoc, field: MIND_CONTENT_FIELD }),
+      ]);
+      const sync = editor.state.plugins.find((plugin) => plugin.spec.key === ySyncPluginKey);
+      const view = {
+        get state() {
+          return editor.state;
+        },
+        dispatch: (transaction: Transaction) => editor.view.dispatch(transaction),
+        hasFocus: () => false,
+      } as unknown as EditorView;
+      let binding: PluginView | undefined;
+      editor.on("transaction", () => binding?.update?.(view, editor.state));
+      binding = sync?.spec.view?.(view);
+      if (!binding) throw new Error("The editor has no Yjs binding.");
+      onTestFinished(() => binding?.destroy?.());
+      return editor;
+    };
+
+    // 1. Saved before the change: inline code without claimCheck beside checked plain text.
+    const beforeDoc = new Y.Doc();
+    const beforeFrag = beforeDoc.getXmlFragment(MIND_CONTENT_FIELD);
+    const beforeP = new Y.XmlElement("paragraph");
+    beforeP.setAttribute("id", "b-before");
+    const beforeText = new Y.XmlText();
+    beforeText.insert(0, "KPI-03", { code: {} });
+    beforeText.insert(6, " is $10M.", { [markKeyOf("claimCheck", CHECK_ATTRS.id)]: CHECK_ATTRS });
+    beforeP.insert(0, [beforeText]);
+    beforeFrag.insert(0, [beforeP]);
+    const beforeSaved = beforeFrag.toString();
+
+    const openedNew = boundEditorTo(beforeDoc);
+    expect(() => openedNew.state.doc.check()).not.toThrow();
+    expect(openedNew.state.doc.textContent).toBe("KPI-03 is $10M.");
+    expect(claimSpans(openedNew.state.doc)).toHaveLength(1);
+    const newCodeRuns: string[] = [];
+    openedNew.state.doc.descendants((node) => {
+      if (node.isText && node.marks.some((m) => m.type.name === INLINE_CODE_MARK)) {
+        newCodeRuns.push(node.text ?? "");
+      }
+      return true;
+    });
+    expect(newCodeRuns).toEqual(["KPI-03"]);
+    expect(beforeFrag.toString()).toBe(beforeSaved);
+
+    // 2. Saved after the change: checked inline code (including an all-code sentence).
+    const afterDoc = new Y.Doc();
+    const afterFrag = afterDoc.getXmlFragment(MIND_CONTENT_FIELD);
+    const p1 = new Y.XmlElement("paragraph");
+    p1.setAttribute("id", "b-mixed");
+    const t1 = new Y.XmlText();
+    t1.insert(0, "KPI-03", { code: {}, generated: {} });
+    t1.insert(6, " is $10M.", { generated: {} });
+    p1.insert(0, [t1]);
+    const p2 = new Y.XmlElement("paragraph");
+    p2.setAttribute("id", "b-all");
+    const t2 = new Y.XmlText();
+    t2.insert(0, "KPI-03 = $10M", { code: {}, generated: {} });
+    p2.insert(0, [t2]);
+    afterFrag.insert(0, [p1, p2]);
+    markSentence(p1, 0, "KPI-03 is $10M.".length, CHECK_ATTRS);
+    markSentence(p2, 0, "KPI-03 = $10M".length, {
+      ...CHECK_ATTRS,
+      id: "chk-2",
+      text: "KPI-03 = $10M",
+    });
+    const savedBeforeOpen = afterFrag.toString();
+
+    const openedInPrevious = bind(afterDoc, previousExtensions());
+    expect(openedInPrevious.state.doc.textContent).toBe("KPI-03 is $10M.KPI-03 = $10M");
+    expect(claimSpans(openedInPrevious.state.doc)).toHaveLength(2);
+    const prevCodeRuns: string[] = [];
+    openedInPrevious.state.doc.descendants((node) => {
+      if (node.isText && node.marks.some((m) => m.type.name === INLINE_CODE_MARK)) {
+        prevCodeRuns.push(node.text ?? "");
+      }
+      return true;
+    });
+    expect(prevCodeRuns).toEqual(["KPI-03", "KPI-03 = $10M"]);
+    expect(afterFrag.toString()).toBe(savedBeforeOpen);
   });
 });
