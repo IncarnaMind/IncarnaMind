@@ -1,9 +1,6 @@
 import { Extension, isMacOS } from "@tiptap/core";
 import { AllSelection, Plugin, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
-import { flushDomObserver } from "./domObserver";
-
-const PROSEMIRROR_FOCUS_CHECK_MS = 20;
 
 /**
  * Chromium can deliver a key before selectionchange after a click (#3414) or a native caret
@@ -70,26 +67,11 @@ export const PageCaret = Extension.create({
   priority: 10000,
 
   addProseMirrorPlugins() {
-    let keyedSinceFocus = false;
     return [
       new Plugin({
         props: {
-          handleDOMEvents: {
-            focus(view) {
-              keyedSinceFocus = false;
-              // ProseMirror puts its own selection back 20 ms after the focus where the page's
-              // differs, and Chromium reports a key's move only at its next rendering update:
-              // Shift+ArrowLeft pressed as the focus came back was undone (#1741). This handler
-              // runs before ProseMirror's, so its timer fires just before and has it read the page.
-              setTimeout(() => {
-                if (keyedSinceFocus && !view.isDestroyed) flushDomObserver(view);
-              }, PROSEMIRROR_FOCUS_CHECK_MS);
-              return false;
-            },
-          },
           handleKeyDown(view, event) {
             if (event.isComposing) return false;
-            keyedSinceFocus = true;
             const moved = moveOnKey(view, event);
             return caretFromPage(view, moved) && moved;
           },

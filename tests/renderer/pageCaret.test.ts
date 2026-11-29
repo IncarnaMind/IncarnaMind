@@ -1,7 +1,7 @@
 import { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
-import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { PageCaret } from "../../src/renderer/src/editor/pageCaret";
 import { editorExtensions } from "../helpers/editor";
 
@@ -230,58 +230,4 @@ test("a document-edge shortcut preserves a selected node and leaves selected tex
     press(editor, "ArrowDown", { metaKey: true });
     expect(editor.state.selection.eq(selection)).toBe(true);
   }
-});
-
-test("Shift+ArrowLeft pressed as the Note takes the focus back keeps the letter it selected (#1741)", () => {
-  vi.useFakeTimers();
-  // On the page: ProseMirror reads no selection for an editor that isn't.
-  const element = document.body.appendChild(document.createElement("div"));
-  const editor = new Editor({
-    element,
-    extensions: [...editorExtensions(), PageCaret],
-    content: {
-      type: "doc",
-      content: [{ type: "paragraph", content: [{ type: "text", text: "Spring tides" }] }],
-    },
-  });
-  editors.push(editor);
-  onTestFinished(() => {
-    vi.useRealTimers();
-    element.remove();
-  });
-  // The page's selection, which the editor draws onto and the test moves as Chrome does on a key.
-  const text = editor.view.dom.querySelector("p")?.firstChild ?? null;
-  const shown = { anchorNode: text, anchorOffset: 0, focusNode: text, focusOffset: 0 };
-  Object.defineProperty(editor.view.dom.ownerDocument, "getSelection", {
-    configurable: true,
-    value: () => ({
-      ...shown,
-      get isCollapsed() {
-        return shown.anchorNode === shown.focusNode && shown.anchorOffset === shown.focusOffset;
-      },
-      rangeCount: 1,
-      collapse(node: Node, offset: number) {
-        Object.assign(shown, { anchorNode: node, anchorOffset: offset });
-        Object.assign(shown, { focusNode: node, focusOffset: offset });
-      },
-      extend(node: Node, offset: number) {
-        Object.assign(shown, { focusNode: node, focusOffset: offset });
-      },
-      addRange() {},
-      removeAllRanges() {},
-    }),
-  });
-  Object.assign(page.defaultView as object, { Selection: class {} });
-  Object.defineProperty(editor.view, "hasFocus", { value: () => true });
-  editor.commands.setTextSelection(13);
-  // What the editor does once made, such as giving its blocks their ids, is over by then.
-  vi.runAllTimers();
-
-  editor.view.dom.dispatchEvent(new (page.defaultView as typeof globalThis).Event("focus"));
-  press(editor, "ArrowLeft", { shiftKey: true });
-  // Chrome extends the page's selection, and tells the editor only at its next rendering update.
-  shown.focusOffset = 11;
-  vi.advanceTimersByTime(20);
-  expect([editor.state.selection.anchor, editor.state.selection.head]).toEqual([13, 12]);
-  expect(shown.focusOffset).toBe(11);
 });
