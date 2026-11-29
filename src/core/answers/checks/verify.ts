@@ -32,6 +32,7 @@ import { setTextOrigin } from "../../../shared/textOrigins";
 import type { UnitText } from "../../../shared/units";
 import {
   type FormulaDifference,
+  isVerifiedBlock,
   readVerification,
   type Verification,
   writeVerification,
@@ -567,8 +568,15 @@ export function createVerify(options: VerifyOptions) {
           claims.map((claim) => workbookItemKey(claim.blockId, claim.occurrence ?? 0, claim.text)),
         );
         const effectiveSkipped = new Set<string>(existingResolved.activeSkippedItems);
-        for (const itemKey of existingResolved.items.keys()) {
-          if (!claimedKeys.has(itemKey)) effectiveSkipped.add(itemKey);
+        const doc = blocks.doc;
+        for (const [itemKey, item] of existingResolved.items) {
+          if (
+            !claimedKeys.has(itemKey) &&
+            doc !== null &&
+            isVerifiedBlock(doc, verification, item.blockId)
+          ) {
+            effectiveSkipped.add(itemKey);
+          }
         }
         for (const key of claimedKeys) effectiveSkipped.delete(key);
         resolvedBasis = resolveWorkbookBasisWithActiveSkips(

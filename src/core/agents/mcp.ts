@@ -96,6 +96,26 @@ const passageOut = z.object({
   timedText,
 });
 
+/** A sentence for a check to judge, and in a check IncarnaMind started, its Passages (#3946). */
+const checkSentence = z.object({
+  n: z.number(),
+  text: z.string(),
+  cell: z.string().optional().describe("A workbook table cell's address, e.g. Actual!B2."),
+  row: z.string().optional().describe("A table cell's row label."),
+  column: z.string().optional().describe("A table cell's column heading."),
+  passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
+  cited: z
+    .array(z.string())
+    .optional()
+    .describe("The [cite:…] of each quote it cites, to give in report_check's cites as it is."),
+});
+
+const checkPassage = passageOut.extend({ ref: z.string() });
+
+const GIVEN_PASSAGES =
+  "The Passages the sentences name by ref: those their Citations quote, then those a search for their words found.";
+const LEFT_TO_GIVE = "How many of the note's sentences are still to be given out after these.";
+
 const heldCall = z.object({
   started: z.string().nullable(),
   transcript: z.string().describe("Its Transcript's documentId."),
@@ -629,18 +649,9 @@ export function createAgentServer(
         title: z.string(),
         task: z.string().describe("Pass it to report_check."),
         how: z.string().describe("How to judge the sentences and hand the results back."),
-        sentences: z.array(
-          z.object({
-            n: z.number(),
-            text: z.string(),
-            cell: z
-              .string()
-              .optional()
-              .describe("A workbook table cell's address, e.g. Actual!B2."),
-            row: z.string().optional().describe("A table cell's row label."),
-            column: z.string().optional().describe("A table cell's column heading."),
-          }),
-        ),
+        sentences: z.array(checkSentence),
+        passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
+        left: z.number().optional().describe(LEFT_TO_GIVE),
         sheets: z
           .array(z.string())
           .optional()
@@ -727,6 +738,19 @@ export function createAgentServer(
           .describe("Supported or contradicted on no Citation or run IncarnaMind could confirm."),
         unreported: z.array(z.number()),
         next: z.string().nullable(),
+        task: z.string().optional().describe("The next sentences' task, to pass to report_check."),
+        sentences: z
+          .array(checkSentence)
+          .optional()
+          .describe("The note's next sentences to judge."),
+        passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
+        left: z.number().optional().describe(LEFT_TO_GIVE),
+        sheets: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "Updated workbook sheet text (titles, units, notes and headings) when the workbook changed since the last draw.",
+          ),
       }),
       // It marks the Note's sentences and changes none of its words; nothing goes to a model.
       annotations: {

@@ -225,7 +225,7 @@ export function NoteAskPill({
   // Its last words say what it would do, which it didn't: the line says that.
   const words = ask.endedAtAsk
     ? t("ownAsk.endedAtAsk", { agent: ask.agent })
-    : firstWordsOf(ask.reply);
+    : firstWordsOf(ask.newest ?? ask.reply);
   return (
     <div data-testid="note-ask-pill" data-state="landed" className="note-ask-pill note-ask-end">
       {words === "" ? (
