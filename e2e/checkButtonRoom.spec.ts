@@ -150,6 +150,8 @@ const stripsNow = (window: Page) =>
         : [];
       const checkBox = box(check);
       const controlsBox = box(controls);
+      const checkWord = check?.querySelector(".note-check-words");
+      const checkWordBox = box(checkWord);
       return {
         strip: box(strip),
         tab: box(tab),
@@ -162,7 +164,7 @@ const stripsNow = (window: Page) =>
         conversationShown: drawn(
           strip.querySelector('[data-testid="note-ask-conversation-toggle"]'),
         ),
-        checkWordShown: drawn(check?.querySelector(".note-check-words") ?? null),
+        checkWordShown: checkWordBox !== null && checkWordBox.width > 1,
         controls: controlsBox,
         check: checkBox,
         checkHit: check ? hit(check) : null,

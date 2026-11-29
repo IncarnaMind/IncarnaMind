@@ -300,9 +300,10 @@ for (const lang of LANGUAGES) {
           const body = el.querySelector('[data-testid="note-conversation-body"]');
           const turns = [...(body?.querySelectorAll('[data-testid="note-column-turn"]') ?? [])];
           const running = turns.at(-2);
+          const runningBubble = running?.querySelector(".note-column-bubble") ?? running;
           const held = turns.at(-1);
           const bRect = body?.getBoundingClientRect();
-          const rRect = running?.getBoundingClientRect();
+          const rRect = runningBubble?.getBoundingClientRect();
           const hRect = held?.getBoundingClientRect();
           return {
             runningVisible: Boolean(
