@@ -4730,6 +4730,7 @@ export const zhCN = {
   "citation.badge.notFound.on": "未在{location}找到引文",
   "citation.badge.notFound.in": "未在“{location}”中找到引文",
   "citation.badge.notFound.document": "未在“{document}”中找到引文",
+  "citation.badge.notFound.unknown": "未找到引文",
   "citation.badge.found.transcript": "已在转写稿 {location} 处找到引文",
   "citation.badge.notFound.transcript": "未在转写稿 {location} 处找到引文",
   "citation.badge.found.screen": "从共享屏幕读取",
@@ -8720,6 +8721,8 @@ export const zhCN = {
   "agents.asked.stop": "停止",
   "agents.asked.checkAgain": "再次核对",
   "agents.asked.short.failed": "{agent}已停止",
+  "agents.asked.short.unavailable": "无法核对",
+  "agents.ownCheck.openSettings": "打开设置",
   "agents.ownCheck.problem.signed-out": "{agent} 尚未登录：在终端中登录后，再点“核对”。",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} 版本过旧：请更新到 {lowest} 或更高版本，再点“核对”。",
@@ -8744,6 +8747,7 @@ export const zhCN = {
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.unreadable": "{agent} 未完成就停止了。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",
+  "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "提问，或描述要做的修改…",
   "noteAsk.send": "发送",
@@ -8851,6 +8855,7 @@ export const zhCN = {
   "noteColumn.moveLeft": "移到左侧",
   "noteColumn.moveDown": "移回笔记下方",
   "noteColumn.copy": "拷贝",
+  "noteColumn.putInNote": "放入笔记",
   "noteColumn.sendAgain": "再次发送",
   "noteColumn.edit": "编辑",
   "noteColumn.waiting": "等待中",
@@ -9032,6 +9037,8 @@ export const zhCN = {
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",
   "noteAsk.problem.compaction": "{agent} 压缩这篇笔记的对话十分钟仍未完成，已停止。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
+  "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
+  "noteAsk.problem.background-stopped": "{agent} 的后台任务仍在运行，已停止。",
   "noteAsk.problem.isolation": "{agent} 带有你所在组织设置的钩子或插件，无法在这里运行。",
   "noteAsk.problem.access": "{agent} 已无法读取这篇笔记，已停止。",
   "noteAsk.problem.beyond-reach":

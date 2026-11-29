@@ -1,6 +1,6 @@
 import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
@@ -9,7 +9,9 @@ import {
   copied,
   createDataFolder,
   dismissChatSetup,
+  expectInputRows,
   expectReadyDocuments,
+  fromConversationMenu,
   frontMind,
   launchApp,
   pointAndClick,
@@ -311,6 +313,130 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await pointAndClick(window, openIt);
     await expect(frontMind(window)).toContainText("The harbour handled 1,240 ship calls in 2025.");
     await expect(frontMind(window)).not.toContainText(SECOND);
+  } finally {
+    await app.close();
+  }
+});
+
+const LONG_TITLE =
+  "Harbour interviews: what the pilots, the deckhands and the commuters said about the 07:40 crossing";
+
+/** Whether `name` shows cut short, its end given way to an ellipsis. */
+const cutShort = (name: Locator) =>
+  name.evaluate((element) => element.scrollWidth > element.clientWidth);
+
+// protects=the Note's input gives the words and Send a row of their own, with the Note, the model and the mode on one row under them, at the Note's foot at 1440 and 900, with a selection and in the column, in English and Chinese, with a title long enough to be cut; while the request runs in another Note, its chip shows "Working in" and the start of that Note's name (#3900); fails_when=anything else joins the words' row, the row under them wraps, Send leaves the words' row, the model's name gives way before the Note's, or the working chip loses the Note's name while the model's name stays
+test("the words and Send have a row of their own in the Note's input, the Note, the model and the mode one row under them, wherever the box is and whatever the Note's title", async () => {
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  await acceptPlainTextKeys(window);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    const { folderId } = await connected(window);
+    const mindId = await writeNote(window, LONG_TITLE, [{ text: FIRST }, { text: SECOND }], {
+      folderId,
+    });
+    const otherId = await writeNote(window, "Ferry timetable", [{ text: "Boats leave hourly." }], {
+      folderId,
+    });
+    await open(window, mindId);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const box = group.getByTestId("note-ask-box");
+    const send = async (words: string) => {
+      await pointAndClick(window, window.getByTestId("note-ask-input"));
+      await window.keyboard.type(words);
+      await window.keyboard.press("Enter");
+    };
+
+    // At rest the box is two rows: the words and Send, and the Note's chip under them.
+    await expect(box.getByTestId("note-ask-top")).toHaveCount(0);
+    await expectInputRows(box);
+
+    // A request's run brings the model and the mode; while the next runs, its line is the top row
+    // and Stop stays at the words' end, the long title cut short and the model's name whole.
+    await nextRun("explain");
+    await send("What does this count?");
+    await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("Asks first");
+    await expect(box.getByTestId("note-ask-model")).toHaveText("Sonnet 5.5");
+    await nextRun("wait");
+    await send("Make it shorter");
+    await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "working");
+    const chip = box.getByTestId("note-ask-note-chip").locator(".truncate");
+    const model = box.getByTestId("note-ask-model").locator(".note-ask-model-name");
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      await expect(box.getByTestId("note-ask-mode-choice")).toHaveText(
+        language === "en" ? "Asks first" : "先询问",
+      );
+      for (const [width, height] of [
+        [1440, 900],
+        [900, 760],
+      ] as const) {
+        await setWindowSize(app, window, width, height);
+        await expect(box.getByTestId("note-ask-stop")).toBeVisible();
+        await expectInputRows(box);
+        expect(await cutShort(chip), `${language} ${width}: the title gives way`).toBe(true);
+        expect(await cutShort(model), `${language} ${width}: the model whole`).toBe(false);
+        await shot(window, `note-ask-rows-running-${language}-${width}`);
+      }
+    }
+    await pointAndClick(window, box.getByTestId("note-ask-stop"));
+    await expect(box.getByTestId("note-ask-pill")).toHaveCount(0);
+
+    // A selection's quote, with its ×, takes the chip's place on the same row.
+    await selectIn(window, "in July.");
+    await expect(box.getByTestId("note-ask-quote")).toContainText("in July.");
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      await expectInputRows(box);
+      await shot(window, `note-ask-rows-quote-${language}-900`);
+    }
+    await pointAndClick(window, box.getByTestId("note-ask-quote-remove"));
+    await expect(box.getByTestId("note-ask-quote")).toHaveCount(0);
+
+    // The same rows in the conversation's column, while a request runs there.
+    await setLanguage(window, "en");
+    await setWindowSize(app, window, 1440, 900);
+    await pointAndClick(window, box.getByTestId("note-ask-handle-toggle"));
+    await fromConversationMenu(window, box.getByTestId("note-ask-panel"), "conversation-move-left");
+    const column = window.getByTestId("note-column").getByTestId("note-ask-box");
+    await expect(column).toBeVisible();
+    await nextRun("wait");
+    await send("Make it shorter");
+    await expect(column.getByTestId("note-ask-stop")).toBeVisible();
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      await expectInputRows(column);
+      expect(await cutShort(column.getByTestId("note-ask-note-chip").locator(".truncate"))).toBe(
+        true,
+      );
+      await shot(window, `note-ask-rows-column-${language}-1440`);
+    }
+
+    // Another Note shown while it runs: the chip says where the request runs, the start of that
+    // Note's name kept in sight, in the column and back at the Note's foot at 900.
+    await open(window, otherId);
+    for (const [width, height] of [
+      [1440, 900],
+      [900, 760],
+    ] as const) {
+      await setWindowSize(app, window, width, height);
+      const shown = width === 1440 ? column : group.getByTestId("note-ask-box");
+      await expect(shown).toBeVisible();
+      for (const language of ["en", "zh-CN"] as const) {
+        await setLanguage(window, language);
+        await expect(shown.getByTestId("note-ask-working-note")).toContainText(
+          language === "en" ? `Working in “${LONG_TITLE}”` : `正在处理“${LONG_TITLE}”`,
+        );
+        await expectInputRows(shown);
+        await shot(window, `note-ask-rows-working-${language}-${width}`);
+      }
+    }
+    await pointAndClick(window, group.getByTestId("note-ask-stop"));
   } finally {
     await app.close();
   }

@@ -66,6 +66,7 @@ async function exampleOverFakes() {
   const folders = new Set<string>();
   const documents = new Map<string, Document[]>();
   const cited = new Map<string, string | null>();
+  const checked = new Map<string, string>();
   let language: Language = "en";
   let shown: Examples | undefined;
   /** The next folder link waits for this, once it has started. */
@@ -147,7 +148,8 @@ async function exampleOverFakes() {
     documentsIn: (linkedFolderId) => documents.get(linkedFolderId) ?? [],
     mindFolder: () => null,
     now: () => "2026-10-16T09:00:00.000Z",
-    checksRelyOn: () => false,
+    checksRelyOn: (documentIds, exceptMindId) =>
+      documentIds.some((id) => checked.has(id) && checked.get(id) !== exceptMindId),
     citationsRelyOn: (documentIds, exceptMindId) =>
       documentIds.some((id) => cited.has(id) && cited.get(id) !== exceptMindId),
     cite: () => {
@@ -203,6 +205,10 @@ async function exampleOverFakes() {
       for (const id of documentIds) cited.set(id, mindId);
     },
     uncite: () => cited.clear(),
+    retainCheck: (documentIds: readonly string[], ownerId: string) => {
+      for (const id of documentIds) checked.set(id, ownerId);
+    },
+    releaseCheck: () => checked.clear(),
     switchTo: async (next: Language) => {
       language = next;
       await examples.followLanguage();
@@ -256,6 +262,24 @@ test("an example's own Mind doesn't keep it from following the language, another
 
   uncite();
   cite(examples.documentsOf(mindId) ?? [], randomUUID());
+  await switchTo("en");
+  expect(languageShown()).toBe("zh-CN");
+});
+
+// protects=an untouched example is swapped while only its own Mind's check retains its Documents, and kept while another Mind's or a checked reply's check does; fails_when=the example's own check retention keeps it from following the language, or an external check owner is ignored; no_claim=the check's UI card.
+test("an example's own check retention doesn't keep it from following the language, another owner's does", async () => {
+  const { examples, switchTo, retainCheck, releaseCheck, languageShown } = await exampleOverFakes();
+
+  const made = await examples.create();
+  const mindId = made.mindId as string;
+  const documents = examples.documentsOf(mindId) ?? [];
+  retainCheck(documents, mindId);
+
+  await switchTo("zh-CN");
+  expect(languageShown()).toBe("zh-CN");
+
+  releaseCheck();
+  retainCheck(examples.documentsOf(mindId) ?? [], "reply:turn-1");
   await switchTo("en");
   expect(languageShown()).toBe("zh-CN");
 });

@@ -43,10 +43,10 @@ import { useEveryCheckResult } from "./useEveryCheckResult";
 const REVEAL_STEP_MS = 40;
 
 /** A folded Mind's mark, this far after its sentence's last word or Citation marker. */
-const INLINE_GAP = 4;
+export const INLINE_GAP = 4;
 
 /** A sentence's box on the page; null when its text isn't drawn. */
-interface SentenceBox {
+export interface SentenceBox {
   top: number;
   bottom: number;
   at: number;
@@ -78,7 +78,7 @@ function startOfSentence(editor: Editor, from: number, to: number): SentenceBox 
 }
 
 /** The last character's own box, after which a folded Mind's mark stands (its reserved room follows it). */
-function endOfSentence(editor: Editor, to: number): SentenceBox | null {
+export function endOfSentence(editor: Editor, to: number): SentenceBox | null {
   // A Citation or another inline node is a composite: its inner box can end inside its own pill,
   // so the mark measures the node's outer box, less the room the sentence keeps after it.
   const atom = editor.state.doc.nodeAt(to - 1);

@@ -312,10 +312,37 @@
     display: none;
   }
 }
+/*
+ * The deck's box keeps one row for its selection, the words, the agent and Send, where the Note's
+ * own box gives the words a row of their own (#3900); its selection takes a row above the words
+ * in a narrow box.
+ */
 .viewer-deck-ask-box {
   box-shadow: var(--shadow-popover);
+  .note-ask-row {
+    flex-wrap: wrap;
+    gap: 2px;
+    padding-block: 5px;
+  }
+  .note-ask-input-about {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 55%;
+    margin-right: 0;
+  }
+  .note-ask-input-quote {
+    margin: 4px 6px 4px 0;
+    padding-left: 8px;
+  }
+}
+@container note-ask-input (width < 440px) {
+  .viewer-deck-ask-box .note-ask-input-about {
+    flex: 0 0 100%;
+    max-width: 100%;
+  }
 }
 .viewer-deck-ask-top {
+  padding-top: 8px;
   padding-bottom: 6px;
 }
 .viewer-deck-proposal-top {

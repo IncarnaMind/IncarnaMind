@@ -60,6 +60,7 @@ import {
   documentsReadBy,
   type Lent,
   lentExamples,
+  type PersistedReplyCitations,
   pairingReaches,
   reachedFolders,
 } from "./access";
@@ -70,6 +71,7 @@ import {
   type ConversationRun,
   createAskedChecks,
   type RunGrant,
+  replyTargetId,
 } from "./askedChecks";
 import { createAgentCitations } from "./citations";
 import { clientDefinition } from "./clients";
@@ -1281,9 +1283,37 @@ export function createAgents(options: AgentsOptions) {
      * held in memory only until `end`, which closes every connection opened with it. An agent asked
      * before to check the Note no longer may (./askedChecks).
      */
-    checkGrant(pairingId: string, mindId: string): { launch: AgentLaunch; end(): Promise<void> } {
+    checkGrant(
+      pairingId: string,
+      mindId: string,
+      stopped?: () => boolean,
+    ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
-      return grantFor(pairingId, { kind: "check", mindId, tools: CHECK_RUN_TOOLS });
+      return grantFor(pairingId, {
+        kind: "check",
+        mindId,
+        tools: CHECK_RUN_TOOLS,
+        ...(stopped && { stopped }),
+      });
+    },
+
+    /**
+     * A check the User pressed on a Note conversation reply (#3889): sealed to that reply and the
+     * check's Tools alone, scoped to the reply's Note's reach.
+     */
+    replyCheckGrant(
+      pairingId: string,
+      turnId: string,
+      scopeMindId: string,
+      stopped?: () => boolean,
+    ): { launch: AgentLaunch; end(): Promise<void> } {
+      return grantFor(pairingId, {
+        kind: "check",
+        mindId: replyTargetId(turnId),
+        reply: { turnId, scopeMindId },
+        tools: CHECK_RUN_TOOLS,
+        ...(stopped && { stopped }),
+      });
     },
 
     /**
@@ -1305,43 +1335,64 @@ export function createAgents(options: AgentsOptions) {
     },
 
     /**
-     * Of `tokens`, the Citations IncarnaMind gave this connection that are found in their Document
-     * as it is now, within the connection's reach; none once the connection is gone.
+     * Of `tokens`, the Citations IncarnaMind gave this connection or persisted on the reply,
+     * checked against their Document as it is now within the connection's reach; none once the
+     * connection is gone. Unfound or cant-check Citations stay so they show as such (#3889).
+     * When `mindId` is an example Note, lends its example Documents without polluting the
+     * pairing's grantless cache.
      */
-    citationsOf(pairingId: string, tokens: readonly string[]): NoteCitation[] {
+    citationsOf(
+      pairingId: string,
+      tokens: readonly string[],
+      stored?: ReadonlyMap<string, NoteCitation>,
+      mindId?: string,
+    ): NoteCitation[] {
       if (tokens.length === 0) return [];
-      let access = replyCitations.get(pairingId);
+      const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
+      let access = scoped
+        ? createAgentAccess(accessDeps, pairingId, undefined, mindId)
+        : replyCitations.get(pairingId);
       if (!access) {
         access = createAgentAccess(accessDeps, pairingId);
         replyCitations.set(pairingId, access);
       }
       let checked: ReturnType<typeof access.citationsNow>;
       try {
-        checked = access.citationsNow(tokens);
+        checked = access.citationsNow(tokens, stored);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
-        replyCitations.delete(pairingId);
+        if (!scoped) replyCitations.delete(pairingId);
         return [];
       }
       return checked.flatMap(({ report, citation }, index) => {
         const token = tokens[index];
-        return report.check === "found" &&
-          token &&
-          report.document !== null &&
-          report.quote !== null &&
-          citation
-          ? [{ token, documentName: report.document, quote: report.quote, citation }]
+        return token && citation
+          ? [
+              {
+                token,
+                documentName: report.document ?? citation.documentName ?? "",
+                quote: report.quote ?? citation.quote ?? "",
+                citation,
+              },
+            ]
           : [];
       });
     },
 
     /**
-     * Resolves confirmed sentence handles in a completed Note conversation reply into durable
-     * SQLite-backed Citation tokens before saving the reply (#3753).
+     * Resolves sentence handles and inline quotes in a completed Note conversation reply into
+     * durable Citation tokens before saving the reply (#3753, #3889).
      */
-    persistReplyCitations(pairingId: string, reply: string): string {
-      if (!reply.includes("[cite:")) return reply;
-      let access = replyCitations.get(pairingId);
+    persistReplyCitations(
+      pairingId: string,
+      reply: string,
+      mindId?: string,
+    ): PersistedReplyCitations {
+      if (!reply.includes("[cite:")) return { reply, citations: [] };
+      const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
+      let access = scoped
+        ? createAgentAccess(accessDeps, pairingId, undefined, mindId)
+        : replyCitations.get(pairingId);
       if (!access) {
         access = createAgentAccess(accessDeps, pairingId);
         replyCitations.set(pairingId, access);
@@ -1350,8 +1401,8 @@ export function createAgents(options: AgentsOptions) {
         return access.persistReplyCitations(reply);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
-        replyCitations.delete(pairingId);
-        return reply;
+        if (!scoped) replyCitations.delete(pairingId);
+        return { reply, citations: [] };
       }
     },
 
