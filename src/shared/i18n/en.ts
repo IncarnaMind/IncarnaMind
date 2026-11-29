@@ -8768,6 +8768,8 @@ export const en = {
   "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
   "agents.problem.busy": "IncarnaMind is writing {paragraph} now. Try again once it’s done.",
   // Why a change built on an older version of a note was refused (#3371): its true cause.
+  "agents.problem.citedOutOfReach":
+    "A Document this paragraph cites is no longer one you can read. Read the note again with named, then make your changes again.",
   "agents.problem.changedByYou":
     "Your own change gave this note a new version after you read it. Use the version propose_changes returned, or read the note again with named, then make this change again.",
   "agents.problem.changedByUser":
@@ -8938,6 +8940,12 @@ export const en = {
     "It waits for the User in the note: it changes more than the words they selected. A change to those words alone, sent in a call of its own, applies at once.",
   "agents.propose.heldMostText":
     "It waits for the User in the note: it rewrites most of their own text, so they can choose Apply or Discard.",
+  "agents.propose.windowGone":
+    "It waits for the User in the note: the window they asked from has closed or reloaded, so they accept or reject it there.",
+  "agents.propose.heldMostTextWithEarlier":
+    "It waits for the User in the note, and so do your earlier changes in this request: together they rewrite most of their own text, so they can choose Apply or Discard.",
+  "agents.propose.windowGoneWithEarlier":
+    "It waits for the User in the note, and so do your earlier changes in this request: the window they asked from has closed or reloaded, so they accept or reject them there.",
   "agents.propose.ownOutsideSelection":
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstAdd":
