@@ -13611,7 +13611,11 @@ export type NoteTurnProblem =
   | OwnAiCheckProblem
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
-  | "update";
+  | "update"
+  /** It ended with no words and nothing changed (#3897). */
+  | "no-reply"
+  /** It landed with what it had said, the work it put in the background stopped unfinished (#3897). */
+  | "background-stopped";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",

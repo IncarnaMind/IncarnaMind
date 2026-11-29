@@ -1845,6 +1845,8 @@ export type OwnAiEnd =
        * request does: what it asked didn't run, and it did nothing after (#3653).
        */
       endedAtAsk?: true;
+      /** Work it put in the background still ran at the run's end, and was stopped (#3897). */
+      backgroundStopped?: true;
     }
   | { kind: "failed"; reason: OwnAiFailure };
 
