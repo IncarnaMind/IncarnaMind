@@ -1107,8 +1107,8 @@ function LiveSteps({
                     })
                   : going
                     ? stepText(going, t, true)
-                    : background
-                      ? backgroundWords(t, background, agent)
+                    : background?.command
+                      ? backgroundWords(t, background)
                       : t(thinking ? "noteAsk.pill.thinking" : "noteAsk.pill.working")}
               </span>
             )}

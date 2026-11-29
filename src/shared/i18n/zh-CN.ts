@@ -8780,7 +8780,6 @@ export const zhCN = {
   "noteAsk.pill.compacting": "正在压缩之前的对话…",
   "noteAsk.pill.quiet": "仍在等待 {agent}…",
   "noteAsk.pill.background.command": "正在后台运行命令，可按“停止”结束。",
-  "noteAsk.pill.background": "{agent} 仍在后台工作，可按“停止”结束。",
   "noteAsk.open": "打开“{title}”",
   "noteAsk.seconds": "{count} 秒",
   "noteAsk.doing.read_passages.any": "正在读你的文档",

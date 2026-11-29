@@ -152,13 +152,26 @@ function Facts({ ask, mindId }: { ask: NoteAsk; mindId: string }) {
   );
 }
 
-/** Why a request that has answered still works: what it put in the background, and that Stop ends it (#3903). */
+/** The last line of what the AI wrote, as one line; null when it wrote none. */
+const lastLineOf = (text: string): string | null =>
+  text
+    .split(/\n/)
+    .map((line) => firstWordsOf(line))
+    .filter(Boolean)
+    .at(-1) ?? null;
+
+/**
+ * Why a request that has answered still works: a command it left running in the background, which
+ * its words may not say, and that Stop ends it (#3903); else its own words, which say what its
+ * helper does.
+ */
 export const backgroundWords = (
   t: Translate,
   doing: Extract<NoteDoing, { kind: "background" }>,
-  agent: string,
 ): string =>
-  t(doing.command ? "noteAsk.pill.background.command" : "noteAsk.pill.background", { agent });
+  doing.command
+    ? t("noteAsk.pill.background.command")
+    : (lastLineOf(doing.reply) ?? t("noteAsk.pill.working"));
 
 /**
  * What a running request is doing, in the AI's own words where it wrote some; else in plain words,
@@ -166,7 +179,7 @@ export const backgroundWords = (
  */
 function doingOf(ask: NoteAsk, t: Translate): ReactNode {
   const { doing } = ask;
-  if (doing?.kind === "background") return backgroundWords(t, doing, ask.agent);
+  if (doing?.kind === "background") return backgroundWords(t, doing);
   if (ask.quiet) return t("noteAsk.pill.quiet", { agent: ask.agent });
   if (doing?.kind === "own") return ownDoingWords(t, doing.action);
   if (doing === null) return t("noteAsk.pill.working");
@@ -183,13 +196,7 @@ function doingOf(ask: NoteAsk, t: Translate): ReactNode {
     return any ? t(any) : t("noteAsk.pill.working");
   }
   if (doing.kind === "quoting") return t("noteAsk.doing.cite.from", { document: doing.document });
-  if (doing.kind === "said") {
-    const lines = doing.text
-      .split(/\n/)
-      .map((line) => firstWordsOf(line))
-      .filter(Boolean);
-    return lines.at(-1) ?? t("noteAsk.pill.working");
-  }
+  if (doing.kind === "said") return lastLineOf(doing.text) ?? t("noteAsk.pill.working");
   const key = DOING[doing.tool];
   if (!key) return t("noteAsk.pill.working");
   if (doing.summary === "" && key !== "noteAsk.doing.list_minds" && key !== "noteAsk.doing.cite") {
