@@ -12,6 +12,7 @@ import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { TOOL_OUTPUT_TOKENS } from "./codex";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import { type Asking, itemActionOf, questionOf, refusalOf } from "./codexAsks";
 import { agentSteering, codexHomeOf, type Places } from "./ownPlaces";
@@ -25,6 +26,13 @@ import { sayingNow } from "./streamedInput";
 const SERVER = "incarnamind_note";
 /** As long as a Tool of IncarnaMind's may take; Codex's own default is a minute. */
 const TOOL_TIMEOUT_SEC = 120;
+/**
+ * Codex 0.170.0 calls IncarnaMind's Tools from its `exec` scripts and keeps 10,000 tokens of all one
+ * script prints unless the script's first line asks for more: ten Documents read at once reached
+ * its model as a seventh (#3948). Called directly, the Tools would go one call at a time, as this
+ * Codex asks its model for no parallel calls.
+ */
+const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print them whole, not lines a pattern picks, so all of them reach you.`;
 /**
  * How long one of Codex's own steps, or a compaction, keeps the run from counting as stalled when
  * its end never comes: as long as a run's compaction may take (src/main/ownAi.ts).
@@ -210,6 +218,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     // Memories Codex makes of a thread outlive the thread; the thread itself is kept out of them
     // too, for a Codex of the User's that has them on (`thread/memoryMode/set`).
     features: { memories: false },
+    tool_output_token_limit: TOOL_OUTPUT_TOKENS,
   };
 
   const startTurn = (prompt: string, id: string | null) => {
@@ -307,7 +316,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     const writer = rpc;
     const params = {
       cwd: run.cwd,
-      developerInstructions: run.instructions,
+      developerInstructions: `${run.instructions}\n\n${SCRIPT_OUTPUT}`,
       config,
       ...(run.model && { model: run.model }),
     };
