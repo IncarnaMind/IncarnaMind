@@ -77,7 +77,7 @@ test("a new User who skips the AI step finds Home and their first Note with one 
   const panel = window.getByTestId("setup-panel");
   while ((await panel.count()) > 0) {
     const at = await panel.getAttribute("data-step");
-    await panel.getByTestId("setup-skip").click();
+    await panel.getByTestId(at === "meetings" ? "setup-next" : "setup-skip").click();
     await expect(window.locator(`[data-testid="setup-panel"][data-step="${at}"]`)).toHaveCount(0);
   }
 

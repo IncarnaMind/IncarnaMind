@@ -396,7 +396,7 @@ for (const language of LANGUAGES) {
     expect(installer.installCalls).toBe(0);
 
     await ai.getByTestId("setup-skip").click();
-    await (await atStep(window, "meetings")).getByTestId("setup-skip").click();
+    await (await atStep(window, "meetings")).getByTestId("setup-next").click();
     await expect(window.getByTestId("setup-panel")).toHaveCount(0);
     expect(installer.installCalls).toBe(0);
     const note = frontMind(window);

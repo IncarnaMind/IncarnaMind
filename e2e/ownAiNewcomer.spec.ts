@@ -249,7 +249,9 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(found.getByTestId("setup-app-tick")).toBeChecked();
     await plainAndWithAWayOn(window, language, "the Your AI step");
     await pointAndClick(window, ai.getByTestId("setup-connect"));
-    await pointAndClick(window, (await atStep("meetings")).getByTestId("setup-skip"));
+    const meetingsNext = (await atStep("meetings")).getByTestId("setup-next");
+    await expect(meetingsNext).toBeEnabled();
+    await pointAndClick(window, meetingsNext);
     await expect(panel).toHaveCount(0);
     await expectExampleInFront(window);
 

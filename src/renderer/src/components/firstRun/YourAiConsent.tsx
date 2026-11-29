@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import type { AgentClient, AgentSetupPreview } from "../../../../core/api";
 import type { Language } from "../../../../core/language";
 import { clientInSentence } from "../../../../shared/agentNames";
@@ -11,7 +11,7 @@ import { ProposeChoice } from "../agents/ProposeChoice";
 import { InlinePath } from "../PathText";
 import { SLOT, Slotted } from "../Slotted";
 import { dialogTextClass } from "../ui";
-import { linkClass } from "./yourAiParts";
+import { SetupDetails } from "./SetupPanel";
 
 /** Joins one or more app names cleanly in English ("A and B", "A, B and C") or Chinese ("A 和 B", "A、B 和 C"). */
 export function joinAppNames(names: readonly string[], language: Language): string {
@@ -44,8 +44,6 @@ export function YourAiConsent({
   const t = useT();
   const language = useLanguage();
   const gap = useGap();
-  const panel = useId();
-  const [open, setOpen] = useState(false);
   const connects = installs ? [...chosen, installs] : chosen;
   const one = connects.length === 1 ? connects[0] : undefined;
   const names = connects.map((client) => clientName(client, t));
@@ -58,83 +56,61 @@ export function YourAiConsent({
     : t(propose ? "setupPage.ai.consent.many.write" : "setupPage.ai.consent.many", { agents });
   const fileClients = connects.filter((client) => client.setup === "file");
   return (
-    <div className="-mt-1 flex flex-col gap-2">
-      <p data-testid="setup-consent" className="text-ui leading-5 text-ink-secondary">
-        {said}
-        {gap(said, t("agents.connect.details"))}
-        <button
-          type="button"
-          data-testid="setup-consent-details"
-          aria-expanded={open}
-          aria-controls={panel}
-          onClick={() => setOpen(!open)}
-          className={linkClass}
-        >
-          {t("agents.connect.details")}
-        </button>
+    <SetupDetails
+      line={said}
+      className="-mt-1 flex flex-col gap-2"
+      lineTestId="setup-consent"
+      buttonTestId="setup-consent-details"
+      panelTestId="setup-consent-more"
+    >
+      <ProposeChoice
+        checked={propose}
+        onChange={onPropose}
+        hint={false}
+        noFolders
+        testId="setup-consent-propose"
+      />
+      <p className={dialogTextClass}>
+        {one
+          ? t("setupPage.ai.details.reads.one", { agent })
+          : t("setupPage.ai.details.reads.many", { agents })}
       </p>
-      {open && (
-        <div
-          id={panel}
-          data-testid="setup-consent-more"
-          className="flex flex-col gap-2.5 rounded-lg px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--color-rule)]"
-        >
-          <ProposeChoice
-            checked={propose}
-            onChange={onPropose}
-            hint={false}
-            noFolders
-            testId="setup-consent-propose"
-          />
+      <p className={dialogTextClass}>{t("agents.propose.hint")}</p>
+      <p className={dialogTextClass}>
+        {one
+          ? t("setupPage.ai.details.where.one", { agent })
+          : t("setupPage.ai.details.where.many")}
+      </p>
+      {claudeCode && (
+        <div data-testid="setup-consent-background" className="flex flex-col gap-2.5">
           <p className={dialogTextClass}>
-            {one
-              ? t("setupPage.ai.details.reads.one", { agent })
-              : t("setupPage.ai.details.reads.many", { agents })}
+            {t("agents.connect.background", { agent: clientInSentence(claudeCode, t) })}
           </p>
-          <p className={dialogTextClass}>{t("agents.propose.hint")}</p>
-          <p className={dialogTextClass}>
-            {one
-              ? t("setupPage.ai.details.where.one", { agent })
-              : t("setupPage.ai.details.where.many")}
-          </p>
-          {claudeCode && (
-            <div data-testid="setup-consent-background" className="flex flex-col gap-2.5">
-              <p className={dialogTextClass}>
-                {t("agents.connect.background", { agent: clientInSentence(claudeCode, t) })}
-              </p>
-              <p className={dialogTextClass}>{t("agents.connect.background.details")}</p>
-            </div>
-          )}
-          {codex && (
-            <p className={dialogTextClass}>
-              {t("agents.connect.background.codex")}
-              {gap(
-                t("agents.connect.background.codex"),
-                t("agents.connect.background.codex.details"),
-              )}
-              {t("agents.connect.background.codex.details")}
-              {gap(
-                t("agents.connect.background.codex.details"),
-                t("agents.connect.codexInstructions"),
-              )}
-              {t("agents.connect.codexInstructions")}
-            </p>
-          )}
-          {installs && <InstallDisclosure testId="setup-consent-install" />}
-          <details data-testid="setup-consent-technical" className="flex flex-col">
-            <summary className="cursor-pointer text-ui leading-5 text-ink-secondary">
-              {t("setupPage.ai.details.technical")}
-            </summary>
-            <div className="mt-2 flex flex-col gap-2.5">
-              <p className={dialogTextClass}>{t("setupPage.ai.details.metadata")}</p>
-              {fileClients.map((client) => (
-                <SettingsChange key={client.id} client={client} />
-              ))}
-            </div>
-          </details>
+          <p className={dialogTextClass}>{t("agents.connect.background.details")}</p>
         </div>
       )}
-    </div>
+      {codex && (
+        <p className={dialogTextClass}>
+          {t("agents.connect.background.codex")}
+          {gap(t("agents.connect.background.codex"), t("agents.connect.background.codex.details"))}
+          {t("agents.connect.background.codex.details")}
+          {gap(t("agents.connect.background.codex.details"), t("agents.connect.codexInstructions"))}
+          {t("agents.connect.codexInstructions")}
+        </p>
+      )}
+      {installs && <InstallDisclosure testId="setup-consent-install" />}
+      <details data-testid="setup-consent-technical" className="flex flex-col">
+        <summary className="cursor-pointer text-ui leading-5 text-ink-secondary">
+          {t("setupPage.ai.details.technical")}
+        </summary>
+        <div className="mt-2 flex flex-col gap-2.5">
+          <p className={dialogTextClass}>{t("setupPage.ai.details.metadata")}</p>
+          {fileClients.map((client) => (
+            <SettingsChange key={client.id} client={client} />
+          ))}
+        </div>
+      </details>
+    </SetupDetails>
   );
 }
 
