@@ -56,6 +56,8 @@
 // "summary" does. "silent" ends with no words and changes nothing. A command that never exits
 // (#3903): "cited-reply-server" starts a server in the background, then answers as "cited-reply"
 // does; "silent-server" starts one and ends with no words; neither command ever ends.
+// "write-flood" (#3955) writes a new Note as "write" does, then says more than a run may keep, in
+// many messages, and never ends.
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -899,6 +901,20 @@ async function run(message) {
         is_error: false,
         result: "I wrote a new note, “Ferry summary”, from this one.",
       });
+      return;
+    }
+    if (mode === "write-flood") {
+      await use("create_mind", {
+        title: "Ferry summary",
+        markdown: "The harbour handled 1,240 ship calls in 2025.",
+      });
+      await agent.close();
+      const words = {
+        type: "assistant",
+        message: { content: [{ type: "text", text: "w".repeat(100 * 1024) }] },
+      };
+      for (let n = 0; n < 90; n++) say(words);
+      setInterval(() => undefined, 1000);
       return;
     }
     if (mode === "fix") {

@@ -34,7 +34,7 @@ import { SidebarToggle } from "../SidebarToggle";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { HeldMessage } from "./HeldMessage";
-import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
+import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DID, AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
@@ -478,6 +478,7 @@ function Turn({
   const [open, setOpen] = useState(false);
   const [putting, setPutting] = useState(false);
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
+  const kept = keptLine(t, turn.problem, agent);
   // Words it answered with while work it put in the background goes on, shown as they come (#3903).
   const answered = state === "working" && trail?.doing?.kind === "background" ? trail.doing : null;
   const steps = trail?.steps ?? [];
@@ -771,11 +772,9 @@ function Turn({
           {t("noteAsk.problem.background-stopped", { agent, found: "", lowest: "" })}
         </p>
       )}
-      {state === "landed" && turn.problem !== null && turn.problem !== "background-stopped" && (
+      {state === "landed" && kept !== null && (
         <p data-testid="note-column-stopped-after" className="note-column-notice">
-          {t("noteAsk.kept", {
-            why: t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" }),
-          })}
+          {kept}
         </p>
       )}
       {state === "landed" && turn.endedAtAsk && (

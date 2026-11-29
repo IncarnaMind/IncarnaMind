@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/react";
 import { useEditorState } from "@tiptap/react";
 import { type ReactNode, useEffect, useState } from "react";
+import type { NoteTurnProblem } from "../../../../core/api";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -225,7 +226,7 @@ export function NoteAskPill({
   // Its last words say what it would do, which it didn't: the line says that.
   const words = ask.endedAtAsk
     ? t("ownAsk.endedAtAsk", { agent: ask.agent })
-    : firstWordsOf(ask.reply);
+    : (keptLine(t, ask.problem, ask.agent) ?? firstWordsOf(ask.reply));
   return (
     <div data-testid="note-ask-pill" data-state="landed" className="note-ask-pill note-ask-end">
       {words === "" ? (
@@ -246,6 +247,19 @@ export function NoteAskPill({
     </div>
   );
 }
+
+/**
+ * Why a request that landed its work stopped before it ended by itself, and that the work stays
+ * (#3955); null for one that ended by itself.
+ */
+export const keptLine = (
+  t: Translate,
+  problem: NoteTurnProblem | null,
+  agent: string,
+): string | null =>
+  problem === null || problem === "background-stopped"
+    ? null
+    : t("noteAsk.kept", { why: t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" }) });
 
 /** The ways a run stops part way that sending it again can mend. */
 const RETRIED: ReadonlySet<string> = new Set([
