@@ -1,6 +1,6 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 import type { MessageKey } from "../../../../shared/i18n";
-import { useT } from "../../i18n";
+import { useGap, useT } from "../../i18n";
 import { CheckLineIcon, ChevronLeftLineIcon } from "../icons";
 import { OnThisComputer } from "../OnThisComputer";
 
@@ -11,6 +11,26 @@ const STEP_NAMES: Record<SetupStep, MessageKey> = {
   ai: "setupPage.progress.ai",
   meetings: "setupPage.progress.meetings",
 };
+
+/** Whether the User last pressed a key rather than the pointer on this window, for a new step. */
+const keyboardLastByWindow = new WeakMap<Window, boolean>();
+function isKeyboardLast(): boolean {
+  return typeof window !== "undefined" && (keyboardLastByWindow.get(window) ?? false);
+}
+function trackModality(): boolean {
+  if (typeof window === "undefined") return false;
+  if (!keyboardLastByWindow.has(window)) {
+    keyboardLastByWindow.set(window, false);
+    const target = window;
+    target.addEventListener("pointerdown", () => keyboardLastByWindow.set(target, false), true);
+    target.addEventListener("keydown", () => keyboardLastByWindow.set(target, true), true);
+  }
+  return keyboardLastByWindow.get(window) ?? false;
+}
+trackModality();
+
+export const setupLinkClass =
+  "rounded-sm text-accent-strong underline-offset-2 hover:underline focus-visible:outline-offset-0";
 
 /** Where a step is in the setup, and how it moves on. */
 export interface StepPlace {
@@ -49,6 +69,15 @@ export function SetupPanel({
   // Suppresses stale :hover on a foot button that landed under a stationary pointer after stepping
   // from the previous step's Skip/Continue button (#3819), until the pointer actually moves.
   const [freshStep, setFreshStep] = useState(false);
+  // Suppresses a stray focus ring when a step mounts at launch or from a pointer click (#3893),
+  // while keeping DOM focus ready for keyboard input.
+  const [quietFocus, setQuietFocus] = useState(() => !isKeyboardLast());
+  useEffect(() => {
+    if (!quietFocus) return;
+    const clear = () => setQuietFocus(false);
+    window.addEventListener("keydown", clear, true);
+    return () => window.removeEventListener("keydown", clear, true);
+  }, [quietFocus]);
   // A step taller than the window keeps its foot in view, over a rule, so Continue is always in
   // reach (#3362): it sits 1px past the edge it sticks to, so stuck is seen as not wholly in view.
   const footing = useCallback((foot: HTMLDivElement | null) => {
@@ -63,6 +92,7 @@ export function SetupPanel({
   // biome-ignore lint/correctness/useExhaustiveDependencies: each new step or view takes the focus once.
   useEffect(() => {
     setFreshStep(true);
+    setQuietFocus(!trackModality());
     const within = body.current;
     if (!within) return;
     const chosen = within.querySelector<HTMLElement>("input:checked");
@@ -81,6 +111,13 @@ export function SetupPanel({
     <section
       data-testid="setup-panel"
       data-step={place.steps[place.at]}
+      data-quiet-focus={quietFocus || undefined}
+      onKeyDownCapture={() => {
+        if (quietFocus) setQuietFocus(false);
+      }}
+      onPointerDownCapture={() => {
+        if (quietFocus) setQuietFocus(false);
+      }}
       aria-labelledby="setup-title"
       className="relative flex w-full max-w-[640px] flex-col rounded-[12px] bg-sheet shadow-[0_0_0_1px_var(--color-rule)]"
     >
@@ -210,6 +247,58 @@ export function KeysStay() {
     <p data-testid="setup-keys-stay" className="mt-1 text-small leading-[18px]">
       <OnThisComputer>{t("setupPage.keysStay")}</OnThisComputer>
     </p>
+  );
+}
+
+/** One line in a setup step ending in a "Details" button that unfolds a bordered box under it. */
+export function SetupDetails({
+  line,
+  lineClassName = "text-ui leading-5 text-ink-secondary",
+  className = "flex flex-col gap-2",
+  lineTestId,
+  buttonTestId,
+  panelTestId,
+  children,
+}: {
+  line: string;
+  lineClassName?: string;
+  className?: string;
+  lineTestId?: string;
+  buttonTestId: string;
+  panelTestId: string;
+  children: ReactNode;
+}) {
+  const t = useT();
+  const gap = useGap();
+  const panel = useId();
+  const [open, setOpen] = useState(false);
+  const label = t("agents.connect.details");
+  return (
+    <div className={className}>
+      <p data-testid={lineTestId} className={lineClassName}>
+        {line}
+        {gap(line, label)}
+        <button
+          type="button"
+          data-testid={buttonTestId}
+          aria-expanded={open}
+          aria-controls={panel}
+          onClick={() => setOpen(!open)}
+          className={setupLinkClass}
+        >
+          {label}
+        </button>
+      </p>
+      {open && (
+        <div
+          id={panel}
+          data-testid={panelTestId}
+          className="flex flex-col gap-2.5 rounded-lg px-3.5 py-3 shadow-[inset_0_0_0_1px_var(--color-rule)]"
+        >
+          {children}
+        </div>
+      )}
+    </div>
   );
 }
 
