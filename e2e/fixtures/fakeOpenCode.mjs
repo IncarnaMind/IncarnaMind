@@ -238,46 +238,101 @@ const MODELS = [
   { value: "test-provider/sol-2", name: "Sol 2", description: "Fast reasoning model" },
   { value: "test-provider/luna-1", name: "Luna 1", description: "Compact model" },
 ];
+const HOSTED_MODEL = {
+  value: "opencode/big-pickle",
+  name: "Big Pickle",
+  description: "Free model",
+};
+const ANTHROPIC_MODEL = {
+  value: "anthropic/claude-haiku-5-5",
+  name: "Claude Haiku 5.5",
+  description: "Your Anthropic key",
+};
+const OPENAI_MODEL = {
+  value: "openai/gpt-5",
+  name: "GPT-5",
+  description: "Your OpenAI key",
+};
+const OLLAMA_MODEL = {
+  value: "ollama/llama3",
+  name: "Llama 3",
+  description: "Local Ollama model",
+};
+const UNKNOWN_PROVIDER_MODEL = {
+  value: "mystery-model",
+  name: "Mystery Model",
+  description: "Provider omitted",
+};
 
 let currentSession = null;
 let currentCwd = process.cwd();
 let currentModel = MODELS[0].value;
 let cancelCurrentTurn = null;
 
-const configOptionsFor = (activeMode, grouped = false) => [
-  {
-    id: "model",
-    name: "Model",
-    category: "model",
-    type: "select",
-    currentValue: currentModel,
-    options: grouped
-      ? [
-          {
-            group: "test-provider",
-            name: "Test Provider",
-            options: [MODELS[0]],
-          },
-          {
-            group: "other-provider",
-            name: "Other Provider",
-            options: [MODELS[1]],
-          },
-        ]
-      : MODELS,
-  },
-  {
-    id: "mode",
-    name: "Mode",
-    category: "mode",
-    type: "select",
-    currentValue: activeMode,
-    options: [
-      { value: "build", name: "Build" },
-      { value: "plan", name: "Plan" },
-    ],
-  },
-];
+const modelSetupFor = (liveMode) => {
+  if (liveMode === "conv-hosted-default") {
+    return { initial: HOSTED_MODEL.value, options: [HOSTED_MODEL, ANTHROPIC_MODEL] };
+  }
+  if (liveMode === "conv-no-model") {
+    return { initial: "", options: [] };
+  }
+  if (liveMode === "conv-unknown-provider") {
+    return { initial: UNKNOWN_PROVIDER_MODEL.value, options: [UNKNOWN_PROVIDER_MODEL] };
+  }
+  if (liveMode === "conv-mixed-models") {
+    return { initial: ANTHROPIC_MODEL.value, options: [ANTHROPIC_MODEL, HOSTED_MODEL] };
+  }
+  if (liveMode === "conv-provider-anthropic") {
+    return { initial: ANTHROPIC_MODEL.value, options: [ANTHROPIC_MODEL] };
+  }
+  if (liveMode === "conv-provider-openai") {
+    return { initial: OPENAI_MODEL.value, options: [OPENAI_MODEL] };
+  }
+  if (liveMode === "conv-provider-ollama") {
+    return { initial: OLLAMA_MODEL.value, options: [OLLAMA_MODEL] };
+  }
+  return { initial: MODELS[0].value, options: MODELS };
+};
+
+const configOptionsFor = (liveMode) => {
+  const activeMode = liveMode === "conv-plan" ? "plan" : "build";
+  const grouped = liveMode === "conv-grouped-models";
+  const { options } = modelSetupFor(liveMode);
+  return [
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: currentModel,
+      options: grouped
+        ? [
+            {
+              group: "test-provider",
+              name: "Test Provider",
+              options: [MODELS[0]],
+            },
+            {
+              group: "other-provider",
+              name: "Other Provider",
+              options: [MODELS[1]],
+            },
+          ]
+        : options,
+    },
+    {
+      id: "mode",
+      name: "Mode",
+      category: "mode",
+      type: "select",
+      currentValue: activeMode,
+      options: [
+        { value: "build", name: "Build" },
+        { value: "plan", name: "Plan" },
+      ],
+    },
+  ];
+};
 
 const sendUpdate = (update, sessionId = currentSession) =>
   notify("session/update", { sessionId, update });
@@ -842,13 +897,11 @@ lines.on("line", async (line) => {
     }
     currentSession = `ses_${randomUUID().replaceAll("-", "")}`;
     currentCwd = params.cwd || currentCwd;
+    currentModel = modelSetupFor(liveMode).initial;
     saveSessions([...readSessions(), currentSession]);
     answer({
       sessionId: currentSession,
-      configOptions: configOptionsFor(
-        liveMode === "conv-plan" ? "plan" : "build",
-        liveMode === "conv-grouped-models",
-      ),
+      configOptions: configOptionsFor(liveMode),
     });
     return;
   }
@@ -864,12 +917,10 @@ lines.on("line", async (line) => {
     }
     currentSession = params.sessionId;
     currentCwd = params.cwd || currentCwd;
+    currentModel = modelSetupFor(liveMode).initial;
     answer({
       sessionId: currentSession,
-      configOptions: configOptionsFor(
-        liveMode === "conv-plan" ? "plan" : "build",
-        liveMode === "conv-grouped-models",
-      ),
+      configOptions: configOptionsFor(liveMode),
     });
     return;
   }
@@ -882,7 +933,7 @@ lines.on("line", async (line) => {
     if (params.configId === "model" && typeof params.value === "string") {
       currentModel = params.value;
     }
-    answer({ configOptions: configOptionsFor(liveMode === "conv-plan" ? "plan" : "build") });
+    answer({ configOptions: configOptionsFor(liveMode) });
     return;
   }
 

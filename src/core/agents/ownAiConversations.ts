@@ -133,6 +133,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   unreadable: "unreadable",
   service: "service",
   update: "update",
+  "provider-needed": "provider-needed",
   other: "failed",
 };
 
@@ -198,6 +199,11 @@ export interface OwnAiConversationsOptions {
    * the User said no, or took the consent back in Settings › Privacy.
    */
   consented(pairing: AgentPairing): Promise<boolean>;
+  /**
+   * Confirms with the User before OpenCode sends a prompt on an OpenCode-hosted or unnamed-provider
+   * model (`opencode/*`, empty, or unknown provider). Returning false holds the prompt unsent.
+   */
+  confirmOpenCodeModel?(model: string, signal: AbortSignal): Promise<boolean>;
   /** Why a run of the agent for the Note may no longer go on, or null while it may. */
   heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
@@ -1469,6 +1475,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // A clock that stands still while the computer sleeps: a sleep isn't the AI gone quiet.
     let heardAt = performance.now();
     let calls = 0;
+    let confirming = 0;
     let compacting = false;
     let quiet = false;
     const heard = () => {
@@ -1481,7 +1488,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const listen = () =>
       setInterval(
         () => {
-          if (quiet || over || signal.aborted || calls > 0 || compacting || waitingOn.size > 0)
+          if (
+            quiet ||
+            over ||
+            signal.aborted ||
+            calls > 0 ||
+            confirming > 0 ||
+            compacting ||
+            waitingOn.size > 0
+          )
             return;
           if (performance.now() - heardAt < quietMs) return;
           quiet = true;
@@ -2093,6 +2108,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
       };
     };
+    const confirmOpenCodeModel = client === "opencode" ? options.confirmOpenCodeModel : undefined;
+    const confirmModel = confirmOpenCodeModel
+      ? async (wanted: string, confirmSignal: AbortSignal) => {
+          confirming += 1;
+          try {
+            return await confirmOpenCodeModel(wanted, confirmSignal);
+          } finally {
+            confirming -= 1;
+            heard();
+          }
+        }
+      : undefined;
     const runOnce = (resume: boolean, sessionId: string) =>
       options.runner
         ? options.runner
@@ -2119,6 +2146,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               }),
               listModels: true,
               progress,
+              ...(confirmModel && { confirmModel }),
               signal,
             })
             .catch((error: unknown) => {

@@ -3618,6 +3618,16 @@ export const zhCN = {
   "privacy.changeAnyTime": "你可以随时在“设置”的“隐私”中更改。",
   "consent.dialog.allow": "允许",
   "consent.dialog.decline": "不允许",
+  "consent.dialog.opencodeHosted.title": "将此请求发送到 OpenCode 的服务器？",
+  "consent.dialog.opencodeHosted.body":
+    "OpenCode 将使用 {model}，该模型运行在 OpenCode 自己的服务器（opencode.ai）上。",
+  "consent.dialog.opencodeHosted.bodyUnknown":
+    "OpenCode 将使用 {model}，该模型可能运行在 OpenCode 自己的服务器（opencode.ai）上。",
+  "consent.dialog.opencodeHosted.bodyNoModel":
+    "OpenCode 未说明要使用哪个模型，请求可能会发往 OpenCode 自己的服务器（opencode.ai）。",
+  "consent.dialog.opencodeHosted.sends": "你的请求以及它从你的文档中读取的内容会发往那里。",
+  "consent.dialog.opencodeHosted.allow": "发送",
+  "consent.dialog.opencodeHosted.decline": "不发送",
 
   "consent.flow.chat": "对话",
   "consent.flow.chat.purpose": "回答你的问题",
@@ -8847,6 +8857,7 @@ export const zhCN = {
   "noteColumn.model": "这篇笔记的对话所用的模型",
   "noteAsk.modelNone": "模型",
   "noteAsk.modelBusy": "这次请求结束后可以换模型",
+  "noteAsk.model.opencodeHosted": "运行在 OpenCode 的服务器（opencode.ai）",
   "noteAsk.mode.title": "{agent} 行动前",
   "noteAsk.mode.default": "先询问",
   "noteAsk.mode.default.about": "除了读取，都先问你。",
@@ -9044,6 +9055,8 @@ export const zhCN = {
   "noteAsk.problem.too-old":
     "{agent} {found} 版本过旧，需要 {lowest} 或更高版本。更新后再发送一次。",
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
+  "noteAsk.problem.provider-needed":
+    "未发送任何内容：请在终端运行 opencode auth login 配置你自己的模型服务。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.plan-limit": "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",

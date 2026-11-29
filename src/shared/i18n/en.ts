@@ -3827,6 +3827,17 @@ export const en = {
   "privacy.changeAnyTime": "Change it any time in Settings → Privacy.",
   "consent.dialog.allow": "Allow",
   "consent.dialog.decline": "Don’t allow",
+  "consent.dialog.opencodeHosted.title": "Send this request to OpenCode’s servers?",
+  "consent.dialog.opencodeHosted.body":
+    "OpenCode will use {model}, which runs on OpenCode’s own servers (opencode.ai).",
+  "consent.dialog.opencodeHosted.bodyUnknown":
+    "OpenCode will use {model}, which may run on OpenCode’s own servers (opencode.ai).",
+  "consent.dialog.opencodeHosted.bodyNoModel":
+    "OpenCode didn’t say which model it will use, so it may run on OpenCode’s own servers (opencode.ai).",
+  "consent.dialog.opencodeHosted.sends":
+    "Your request and what it reads from your Documents go there.",
+  "consent.dialog.opencodeHosted.allow": "Send",
+  "consent.dialog.opencodeHosted.decline": "Don’t send",
 
   "consent.flow.chat": "Chat",
   "consent.flow.chat.purpose": "answer your Questions",
@@ -9482,6 +9493,7 @@ export const en = {
   // Before a request here has named its model: the box names none.
   "noteAsk.modelNone": "Model",
   "noteAsk.modelBusy": "The model can be changed once this request ends",
+  "noteAsk.model.opencodeHosted": "Runs on OpenCode’s servers (opencode.ai)",
   // Whether the User's own AI asks before it acts, by the input after the model: each of its
   // modes by Claude Code's own name for it, and a sentence for the two the input offers.
   "noteAsk.mode.title": "Before {agent} acts",
@@ -9695,6 +9707,8 @@ export const en = {
     "{agent} {found} is older than IncarnaMind needs ({lowest} or later). Update it, then send it again.",
   "noteAsk.problem.update":
     "This version of {agent} can’t work in a note. Update it, then send it again.",
+  "noteAsk.problem.provider-needed":
+    "Nothing was sent — run opencode auth login in your terminal to set up your own provider.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
   "noteAsk.problem.plan-limit":

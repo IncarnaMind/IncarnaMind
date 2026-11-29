@@ -6,6 +6,7 @@ import { core } from "../core";
 import { dataKindKey } from "../dataKinds";
 import { useLanguage, useT } from "../i18n";
 import {
+  agentClientOf,
   decisionOf,
   groupByService,
   inEffect,
@@ -172,7 +173,7 @@ function ServiceItem({ group }: { group: ServiceGroup }) {
         return sendsMoreLine(
           t,
           [...new Set(uses.flatMap((use) => use.status.added ?? []))],
-          service.agentClient,
+          agentClientOf(service),
         );
       case "not-asked":
         return t("consent.settings.status.not-asked");
@@ -275,7 +276,7 @@ const waitingStatus = (use: ServiceUse, t: ReturnType<typeof useT>, client?: str
 
 function Uses({
   uses,
-  service: { name: service, agentClient },
+  service,
   partly,
   onAllow,
   onStop,
@@ -286,6 +287,8 @@ function Uses({
   onAllow(use: ServiceUse): void;
   onStop(use: ServiceUse): void;
 }) {
+  const { name } = service;
+  const agentClient = agentClientOf(service);
   const t = useT();
   const language = useLanguage();
   const decision = useCheckDecision();
@@ -319,7 +322,7 @@ function Uses({
                 {t("privacy.flows.maker", {
                   model: decision.model.name,
                   maker: decision.maker,
-                  service,
+                  service: name,
                 })}
               </p>
             )}
@@ -332,10 +335,10 @@ function Uses({
                   <span data-testid="data-flow-by-default" className="text-ink-meta">
                     {decidedAt
                       ? t("privacy.flows.byDefault.since", {
-                          service,
+                          service: name,
                           date: formatDate(decidedAt, language),
                         })
-                      : t("privacy.flows.byDefault.unused", { service })}
+                      : t("privacy.flows.byDefault.unused", { service: name })}
                   </span>
                 )}
                 <button

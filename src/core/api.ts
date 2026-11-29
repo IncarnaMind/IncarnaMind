@@ -10576,6 +10576,8 @@ export interface ConsentRequest {
   flow: DataFlow;
   /** What the User hasn't accepted yet: everything the first time, only the new kinds when a flow starts sending more. */
   newKinds: DataKind[];
+  /** The model the request will run on, when the dialog names it (OpenCode hosted models). */
+  model?: string;
 }
 
 export interface DataFlowStatus {
@@ -13638,7 +13640,9 @@ export type NoteTurnProblem =
   /** It ended with no words and nothing changed (#3897). */
   | "no-reply"
   /** It landed with what it had said, the work it put in the background stopped unfinished (#3897). */
-  | "background-stopped";
+  | "background-stopped"
+  /** OpenCode would send to its own hosted service and the User declined (#3653, ADR-0022). */
+  | "provider-needed";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",
