@@ -226,11 +226,18 @@
   --color-scrim: light-dark(rgb(23 25 28 / 0.32), rgb(0 0 0 / 0.5));
 }
 
-/* A thin, quiet scrollbar: the sidebar's tree shows that it scrolls without taking room from its rows. */
+/*
+ * A thin, quiet scrollbar: the sidebar's tree shows that it scrolls without taking room from its
+ * rows. Windows and Linux style every scrollbar via ::-webkit-scrollbar in @layer base (because
+ * Chromium keeps arrow buttons even under `scrollbar-width: thin`), so only macOS and hosts
+ * without a classic scrollbar set the standard properties here.
+ */
 @utility thin-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-rule-strong) transparent;
   overscroll-behavior: none;
+  :root:not([data-title-bar="overlay"], [data-title-bar="native"]) & {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-rule-strong) transparent;
+  }
 }
 
 /*
@@ -338,6 +345,55 @@
   }
   :root[data-title-bar="inset"]:not([data-full-screen]) {
     --window-buttons-left: 84px;
+  }
+
+  /*
+   * Quiet scrollbars on Windows and Linux (#3766): classic scrollbars are 15px wide with arrow
+   * buttons, and Chromium still draws arrow buttons under `scrollbar-width: thin`. macOS
+   * (`data-title-bar="inset"`) keeps its native overlay scrollbars untouched. Elements that
+   * explicitly hide scrollbars (`scrollbar-width: none` / `hide-scrollbar` / `.tab-list`) win
+   * in higher cascade layers.
+   */
+  :root[data-title-bar="overlay"]::-webkit-scrollbar,
+  :root[data-title-bar="overlay"] ::-webkit-scrollbar,
+  :root[data-title-bar="native"]::-webkit-scrollbar,
+  :root[data-title-bar="native"] ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  :root[data-title-bar="overlay"]::-webkit-scrollbar-track,
+  :root[data-title-bar="overlay"] ::-webkit-scrollbar-track,
+  :root[data-title-bar="native"]::-webkit-scrollbar-track,
+  :root[data-title-bar="native"] ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  :root[data-title-bar="overlay"]::-webkit-scrollbar-thumb,
+  :root[data-title-bar="overlay"] ::-webkit-scrollbar-thumb,
+  :root[data-title-bar="native"]::-webkit-scrollbar-thumb,
+  :root[data-title-bar="native"] ::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 4px;
+    background: var(--color-rule-strong) padding-box;
+  }
+  :root[data-title-bar="overlay"]::-webkit-scrollbar-thumb:hover,
+  :root[data-title-bar="overlay"] ::-webkit-scrollbar-thumb:hover,
+  :root[data-title-bar="native"]::-webkit-scrollbar-thumb:hover,
+  :root[data-title-bar="native"] ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-ink-placeholder) padding-box;
+  }
+  :root[data-title-bar="overlay"]::-webkit-scrollbar-button,
+  :root[data-title-bar="overlay"] ::-webkit-scrollbar-button,
+  :root[data-title-bar="native"]::-webkit-scrollbar-button,
+  :root[data-title-bar="native"] ::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  :root[data-title-bar="overlay"]::-webkit-scrollbar-corner,
+  :root[data-title-bar="overlay"] ::-webkit-scrollbar-corner,
+  :root[data-title-bar="native"]::-webkit-scrollbar-corner,
+  :root[data-title-bar="native"] ::-webkit-scrollbar-corner {
+    background: transparent;
   }
 
   /*
@@ -3157,6 +3213,21 @@
     &:has(.note-ask-input-text:focus) {
       border-color: var(--color-accent);
     }
+    &[data-too-long],
+    &[data-too-long]:has(.note-ask-input-text:focus) {
+      border-color: var(--color-warning);
+    }
+  }
+  /* Inline length warning shown under the typing row before sending (#3919). */
+  .note-ask-limit {
+    margin: 0;
+    padding: 2px var(--note-ask-end) 4px var(--note-ask-start);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
+  }
+  .note-ask-limit--held {
+    padding: 2px 0 0;
   }
   /* At the Note's foot it floats over the page; in the column it is part of a flat pane. */
   .note-ask > .note-ask-box {
@@ -3678,6 +3749,10 @@
     background: var(--color-sheet);
     &:focus-within {
       border-color: var(--color-accent);
+    }
+    &[data-too-long],
+    &[data-too-long]:focus-within {
+      border-color: var(--color-warning);
     }
   }
   .note-column-editor-text {

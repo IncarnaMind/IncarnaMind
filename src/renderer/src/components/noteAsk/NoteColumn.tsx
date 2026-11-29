@@ -35,7 +35,7 @@ import { SidebarToggle } from "../SidebarToggle";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { HeldMessage } from "./HeldMessage";
-import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
+import { backgroundWords, EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { saidInReply } from "./ownAskWords";
 import { Reply } from "./Reply";
@@ -265,6 +265,15 @@ const roomForNewest = (element: HTMLElement) => {
   element.style.setProperty("--newest-room", `${room}px`);
 };
 
+function endScroll(element: HTMLDivElement, pinnedTurnId: string | null): number {
+  const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+  if (!pinnedTurnId) return bottom;
+  const running = element.querySelector<HTMLElement>(
+    `[data-turn-id="${CSS.escape(pinnedTurnId)}"]`,
+  );
+  return running ? Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8)) : bottom;
+}
+
 /**
  * The conversation's turns, `turns` as read while it is open (null until then), newest in view,
  * scrolling in their own place: the column's body, or the panel that opens upward inside the
@@ -320,6 +329,9 @@ export function NoteConversationBody({
     turns?.find((turn) => ASKS_NOTHING.has(trails[turn.id]?.mode ?? turn.mode ?? ""))?.id ?? null;
 
   const atEnd = useRef(true);
+  const pinnedRunningTurn = useRef<string | null>(null);
+  pinnedRunningTurn.current =
+    going && ask?.turnId && turns?.some((each, i) => i > ranAt && isHeld(each)) ? ask.turnId : null;
   const shown = useRef({
     conversationId: null as string | null,
     mindId: "",
@@ -357,7 +369,7 @@ export function NoteConversationBody({
       const target = Math.max(0, turn.offsetTop - 8);
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     } else if (atEnd.current) {
-      const target = Math.max(0, element.scrollHeight - element.clientHeight);
+      const target = endScroll(element, pinnedRunningTurn.current);
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     }
     markScrolled(element);
@@ -382,7 +394,7 @@ export function NoteConversationBody({
     };
     const observer = new ResizeObserver(() => {
       roomForNewest(element);
-      const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+      const bottom = endScroll(element, pinnedRunningTurn.current);
       if (atEnd.current && Math.abs(element.scrollTop - bottom) > 1) element.scrollTop = bottom;
     });
     observer.observe(element);
@@ -420,12 +432,9 @@ export function NoteConversationBody({
           questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
           first={turn.id === firstOwn}
           modeLine={turn.id === modeTurn}
-          newest={
-            index === turns.length - 1 &&
-            (ask?.turnId === turn.id ||
-              (ask?.queued.includes(turn.id) ?? false) ||
-              (ask?.held.includes(turn.id) ?? false))
-          }
+          // Only the active turn claims the viewport's room; a message held or queued behind a
+          // running request stays below it so the running request remains in view (#3919).
+          newest={index === turns.length - 1 && ask?.turnId === turn.id}
           oldest={turn.outcome === "held" && turn.id === turns.find(isHeld)?.id}
           // The reply's one action, Accept all or Undo, is under the last reply, as the line's is,
           // and appears only when the edited Note is the one in front (#3731).
@@ -493,9 +502,11 @@ function Turn({
   const [open, setOpen] = useState(false);
   const [putting, setPutting] = useState(false);
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
+  // Words it answered with while work it put in the background goes on, shown as they come (#3903).
+  const answered = state === "working" && trail?.doing?.kind === "background" ? trail.doing : null;
   const steps = (trail?.steps ?? []).filter(
     // The reply's own words come as a line too, those of each result it joins: the reply shows them.
-    (step) => !(step.kind === "said" && saidInReply(step.text, turn.reply)),
+    (step) => !(step.kind === "said" && saidInReply(step.text, answered?.reply ?? turn.reply)),
   );
   const made = steps.filter((step) => madeKind(step) !== null);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
@@ -575,6 +586,19 @@ function Turn({
           first={first}
           question={questions[0]}
           agent={agent}
+          words={
+            answered && answered.reply.trim() !== "" ? (
+              <div data-testid="note-column-reply" className="note-column-reply">
+                <Reply
+                  text={withoutCitations(answered.reply)}
+                  citations={[]}
+                  mindId={replyMindId}
+                  turnId={turn.id}
+                  checkDoc={null}
+                />
+              </div>
+            ) : null
+          }
         />
       )}
       {state === "working" && questions[0] && (
@@ -1017,12 +1041,15 @@ function LiveSteps({
   first,
   question,
   agent,
+  words,
 }: {
   trail: NoteTrail;
   steps: readonly NoteStep[];
   first: boolean;
   question: NoteQuestion | undefined;
   agent: string;
+  /** What it answered with, above the line of what it waits on. */
+  words: ReactNode;
 }) {
   const t = useT();
   const announce = useAnnounce(question, agent);
@@ -1032,12 +1059,13 @@ function LiveSteps({
     return () => clearInterval(timer);
   }, []);
   const thinking = trail.doing?.kind === "thinking";
+  const background = trail.doing?.kind === "background" ? trail.doing : null;
   const last = steps.at(-1) ?? null;
   // A step of its own that waits on the question is listed only once it is answered.
   const shown =
     question && last?.kind === "own" && last.by === undefined ? steps.slice(0, -1) : steps;
-  const done = thinking || question ? shown : shown.slice(0, -1);
-  const going = thinking || question ? null : (shown.at(-1) ?? null);
+  const done = thinking || question || background ? shown : shown.slice(0, -1);
+  const going = thinking || question || background ? null : (shown.at(-1) ?? null);
   const seconds = secondsOf(trail);
   const reads = readsOf(steps).count;
   const total = Math.max(trail.documentsFound, reads);
@@ -1056,6 +1084,7 @@ function LiveSteps({
           {madeKind(step) && <MadeCard step={step} />}
         </li>
       ))}
+      {words && <li className="note-column-step-item">{words}</li>}
       {question ? (
         <li
           data-testid="own-waiting"
@@ -1087,7 +1116,9 @@ function LiveSteps({
                     })
                   : going
                     ? stepText(going, t, true)
-                    : t(thinking ? "noteAsk.pill.thinking" : "noteAsk.pill.working")}
+                    : background?.command
+                      ? backgroundWords(t, background)
+                      : t(thinking ? "noteAsk.pill.thinking" : "noteAsk.pill.working")}
               </span>
             )}
             {time}

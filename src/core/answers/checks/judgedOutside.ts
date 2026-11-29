@@ -117,6 +117,8 @@ export type NotJudgedReason =
   /** The Note is checked against Documents the agent may not read. */
   | "beyond-reach"
   | "no-documents"
+  /** None of the Documents it is checked against has text yet: they are still being read (#3906). */
+  | "reading"
   /** The words of a sentence the task gave are not in the Note any more. */
   | "changed";
 
@@ -406,6 +408,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     agentLibraryVersion?: string | null,
   ) => {
     const { empty, check, folderId } = options.scopeOf(mindId, false);
+    if (empty?.unsearchable === "reading")
+      return { ok: false as const, reason: "reading" as const };
     if (empty || check.marked.widened)
       return { ok: false as const, reason: "no-documents" as const };
     // A scope the User chose is the User's to check: an agent would learn from it what it may not read.

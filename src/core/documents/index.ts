@@ -3451,6 +3451,29 @@ export function createDocuments(options: DocumentsOptions) {
         .map(toDocument);
     },
 
+    /**
+     * The live source Documents of these (or of all) with no Passages yet (#3906): how many are
+     * being read for the first time, queued or extracting outside a paused Linked folder, and how
+     * many couldn't be read.
+     */
+    unsearchable(documentIds?: readonly string[]): { reading: number; unreadable: number } {
+      const row = db.get<{ reading: number | null; unreadable: number | null }>(
+        `SELECT
+           SUM(CASE WHEN d.status IN ('queued', 'extracting') AND d.file_status <> 'missing'
+             AND NOT EXISTS (SELECT 1 FROM linked_folders l WHERE l.id = d.linked_folder_id
+                             AND l.paused = 1 AND l.deleted_at IS NULL)
+             THEN 1 ELSE 0 END) AS reading,
+           SUM(CASE WHEN d.status IN ('failed', 'no-text') OR d.file_status = 'missing'
+             THEN 1 ELSE 0 END) AS unreadable
+         FROM documents d
+         WHERE d.deleted_at IS NULL AND ${isSource("d")}
+           AND NOT EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
+           ${documentIds ? "AND d.id IN (SELECT value FROM json_each(?))" : ""}`,
+        documentIds ? [JSON.stringify(documentIds)] : [],
+      );
+      return { reading: row?.reading ?? 0, unreadable: row?.unreadable ?? 0 };
+    },
+
     /** A live Document. Throws NotFoundError for an unknown or deleted one. */
     get(idInput: unknown): Document {
       const row = find(parseId(idInput));

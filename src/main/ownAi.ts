@@ -822,6 +822,8 @@ export function createOwnAi({
                 written = "";
                 request.progress?.({ kind: "answered", end });
               },
+              readOn: (result: Record<string, unknown>) =>
+                request.progress?.({ kind: "background", reply: replyOf(result) }),
             },
           }),
           ...(request.model && { model: request.model }),
@@ -970,14 +972,15 @@ export function createOwnAi({
         }
         return endOf(result);
       } catch (error) {
-        if (request.signal.aborted)
-          throw error instanceof ClaudeCodeReadOnError ? error.cause : error;
+        // Stopped once it had answered, the request keeps its words as the time bound does: what
+        // the User stopped is the work after them (#3903).
         if (error instanceof ClaudeCodeReadOnError) {
           const end = endOf(error.result);
-          return end.kind === "finished" && error.running
+          return end.kind === "finished" && (error.running || request.signal.aborted)
             ? { ...end, backgroundStopped: true }
             : end;
         }
+        if (request.signal.aborted) throw error;
         if (error instanceof ClaudeCodeIsolationError)
           return { kind: "failed", reason: "isolation" };
         if (error instanceof ClaudeCodeHookError) return { kind: "failed", reason: "update" };

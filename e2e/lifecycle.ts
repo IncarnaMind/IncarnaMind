@@ -1,4 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve, sep } from "node:path";
 import { chromium, type ElectronApplication, expect, type Page } from "@playwright/test";
@@ -81,6 +82,7 @@ export function startLifecycleCopy(
   home: string,
   args: string[],
   extraEnv: Record<string, string> = {},
+  stderrLogPath?: string,
 ): ChildProcess {
   const env = launchEnvironment({
     ...lifecycleHomeEnv(home),
@@ -100,7 +102,19 @@ export function startLifecycleCopy(
   ownedExecutables.add(executable);
   if (env.INCARNAMIND_PACKAGED_UPDATED_APP)
     ownedExecutables.add(resolve(env.INCARNAMIND_PACKAGED_UPDATED_APP));
-  return spawn(executable, mainArguments(args, env), { env, stdio: "ignore", detached: true });
+  if (!stderrLogPath) {
+    return spawn(executable, mainArguments(args, env), { env, stdio: "ignore", detached: true });
+  }
+  const fd = openSync(stderrLogPath, "a");
+  try {
+    return spawn(executable, mainArguments(args, env), {
+      env,
+      stdio: ["ignore", "ignore", fd],
+      detached: true,
+    });
+  } finally {
+    closeSync(fd);
+  }
 }
 
 // A closed port can come back from the next listen on port 0 (Linux picks one at random), and two

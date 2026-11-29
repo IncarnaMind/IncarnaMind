@@ -524,9 +524,11 @@ export function HealthCard({
           }}
           also={close}
         >
-          {folderName
-            ? t("checks.problem.no-documents.folder", { folder: folderName })
-            : t("checks.problem.no-documents.all")}
+          {problem.unsearchable
+            ? t(`checks.problem.no-documents.${problem.unsearchable}`)
+            : folderName
+              ? t("checks.problem.no-documents.folder", { folder: folderName })
+              : t("checks.problem.no-documents.all")}
         </ProblemLine>
       )}
       {!running && problem?.kind === "waiting" && (

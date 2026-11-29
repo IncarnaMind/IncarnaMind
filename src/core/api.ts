@@ -8739,12 +8739,14 @@ export type CheckSentencesResult =
    * Nothing was sent: the scope holds no Document with text to check against. `chosen`: that
    * scope is the Search scope the User set for the Mind, while other Documents are there; its
    * items may be deleted, or, `onlyLeftOut`, hold only what the check leaves out (the file the
-   * Mind was made from).
+   * Mind was made from). `unsearchable`: the scope holds Documents, but none with text yet (#3906):
+   * "reading", some are still being read for the first time; "unreadable", none could be read.
    */
   | {
       kind: "no-documents";
       folderId: string | null;
       chosen?: { scope: SearchScope; onlyLeftOut: boolean };
+      unsearchable?: "reading" | "unreadable";
     }
   /** The selection holds no sentence to check, or isn't in the Mind any more. */
   | { kind: "nothing" }
@@ -8870,6 +8872,15 @@ export interface HoldMindCheckInput {
   clientId: string;
 }
 
+/** A held Check that waits for the Documents it is checked against to be read (#3906). */
+export interface WaitForCheckDocumentsInput {
+  /** The request that holds the Note (`holdMindCheck`); `cancelCheck` stops the wait. */
+  requestId: string;
+  mindId: string;
+  /** As the Check's `allDocuments`: every Document instead of the Note's Folder. */
+  allDocuments?: boolean;
+}
+
 /** What `checkMind` would send, before it sends anything, so a cloud model's estimate can show first. */
 export type MindCheckPlan =
   | {
@@ -8882,6 +8893,11 @@ export type MindCheckPlan =
       inFolder: boolean;
       /** The Mind's own model; null for the default. */
       model: ChatModelChoice | null;
+      /**
+       * How many of the Documents it is checked against are still being read for the first time,
+       * absent when none: a Check waits for them before it starts (`waitForCheckDocuments`, #3906).
+       */
+      reading?: number;
     }
   /**
    * "Changed" mode with nothing to send: every claim has a check that still holds, made no
@@ -13523,6 +13539,8 @@ export type OwnAiCheckProblem =
   | "access"
   /** The Note is checked against Documents outside the Folders shared with this agent (#3819). */
   | "beyond-reach"
+  /** None of the Documents it is checked against is read yet: some are still being read (#3906). */
+  | "reading"
   | "local-mode"
   | "taken-back"
   /** It showed something other than its words, its reasoning and the check's Tools, and was stopped. */
@@ -13613,7 +13631,7 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | OwnAiCheckProblem
+  | Exclude<OwnAiCheckProblem, "reading">
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"
@@ -14014,7 +14032,12 @@ export type NoteDoing =
   | { kind: "writing"; tool: AgentToolName; text: string }
   /** The Document of the quote the AI is writing, by its name (#3677). */
   | { kind: "quoting"; document: string }
-  | { kind: "compacting" };
+  | { kind: "compacting" }
+  /**
+   * It answered with `reply`, and waits on work it put in the background (#3903): `command`, that
+   * work is a command it started so.
+   */
+  | { kind: "background"; reply: string; command: boolean };
 
 /**
  * A request the User made of their own AI about a Note (#3419), as IncarnaMind keeps it for that
@@ -15620,6 +15643,13 @@ export interface CoreApi {
    * request keeps it.
    */
   holdMindCheck(input: HoldMindCheckInput): Promise<boolean>;
+  /**
+   * Waits, for a Check that holds the Note, until none of the Documents it is checked against is
+   * still being read for the first time (#3906), or for two minutes at most: what was read by
+   * then is checked. True once it may go on; false when `cancelCheck` stopped it, its window
+   * went, or IncarnaMind closed. Sends nothing.
+   */
+  waitForCheckDocuments(input: WaitForCheckDocumentsInput): Promise<boolean>;
   /**
    * The first step of "Check this Mind" (#973): the model names the claims
    * among the sentences `checkMind` would send, so the ask before the run
@@ -17377,6 +17407,7 @@ const methods: Record<CoreApiMethod, true> = {
   checkContradictions: true,
   planMindCheck: true,
   holdMindCheck: true,
+  waitForCheckDocuments: true,
   findMindClaims: true,
   checkMind: true,
   libraryListsVersion: true,

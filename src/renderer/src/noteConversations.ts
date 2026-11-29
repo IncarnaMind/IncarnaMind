@@ -79,9 +79,9 @@ export function connectNoteAskState(bridge: NoteAskBridge): void {
 
 /**
  * Window-level conversation state (#3677, #3759, #3731): whether the conversation is open, which
- * conversation is active per connected AI, the chosen model per conversation, draft input carried
- * across Note switches, cached turns so Note switches never flash empty, and where the
- * conversation opens (upward from the Note's foot, or in the window's left column).
+ * conversation is active per connected AI, the chosen model per conversation, per-Note draft input,
+ * cached turns so Note switches never flash empty, and where the conversation opens (upward from
+ * the Note's foot, or in the window's left column).
  */
 export const useNoteColumns = create<{
   open: boolean;
@@ -90,8 +90,8 @@ export const useNoteColumns = create<{
   seeded: Readonly<Record<string, true>>;
   /** Chosen model per conversationId (or "" for a blank new conversation). */
   model: Readonly<Record<string, string>>;
-  /** Draft words in the input, kept when switching Notes. */
-  draft: string;
+  /** Unsent words in each Note's input, keyed by mindId (#3919). */
+  draftByMind: Readonly<Record<string, string>>;
   /** The reply turnId the conversation opens scrolled to, from clicking the foot line. */
   at: string | null;
   place: "upward" | "column";
@@ -106,13 +106,39 @@ export const useNoteColumns = create<{
   activeByPairing: {},
   seeded: {},
   model: {},
-  draft: "",
+  draftByMind: {},
   at: null,
   place: savedPlace(),
   changed: 0,
   turnsCache: null,
   historyOpenRequested: false,
 }));
+
+/** Sets or clears a Note's unsent input draft (#3919). */
+export function setNoteDraft(mindId: string, draft: string): void {
+  useNoteColumns.setState((state) => {
+    const current = state.draftByMind[mindId] ?? "";
+    if (current === draft) return state;
+    if (draft === "") {
+      const { [mindId]: _gone, ...rest } = state.draftByMind;
+      return { draftByMind: rest };
+    }
+    return { draftByMind: { ...state.draftByMind, [mindId]: draft } };
+  });
+}
+
+/** Merges saved per-Note drafts after an in-window page reload, keeping any words typed since. */
+export function withReloadedNoteDrafts(
+  current: Readonly<Record<string, string>>,
+  saved: unknown,
+): Readonly<Record<string, string>> {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return current;
+  const restored: Record<string, string> = {};
+  for (const [mindId, value] of Object.entries(saved)) {
+    if (typeof value === "string" && value !== "") restored[mindId] = value;
+  }
+  return { ...restored, ...current };
+}
 
 /** Opens the conversation at a reply, as pressing the line does. */
 export const openColumnAt = (turnId: string | null) =>

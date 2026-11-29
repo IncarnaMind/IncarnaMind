@@ -200,6 +200,9 @@ const testOwnAiStallMs =
 /** Test-only launch flag: the same for the User's Codex (#3639), so no test starts the computer's own `codex`. */
 const testOwnCodex =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_CODEX : undefined;
+/** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
+const testOwnAiRunMs =
+  import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
 
 function ollamaApp(): OllamaApp {
   if (import.meta.env.MODE === "test") {
@@ -478,6 +481,21 @@ function testModelFacts(): Pick<CoreAdapters, "modelFacts"> {
   if (!given) return {};
   const facts = JSON.parse(given) as ModelFactsLayer;
   return { modelFacts: () => facts };
+}
+
+/**
+ * Test-only (#3906): with INCARNAMIND_TEST_HOLD_READING=1, Documents wait to be read until a smoke
+ * test lets them go (`globalThis.incarnamindReading.release`). Only a test build honours it.
+ */
+function testReadingHold(): Pick<CoreAdapters, "readingHeldUntil"> {
+  if (import.meta.env.MODE !== "test" || process.env.INCARNAMIND_TEST_HOLD_READING !== "1") {
+    return {};
+  }
+  const { promise, resolve } = Promise.withResolvers<void>();
+  (globalThis as { incarnamindReading?: { release(): void } }).incarnamindReading = {
+    release: () => resolve(),
+  };
+  return { readingHeldUntil: promise };
 }
 
 /**
@@ -1108,6 +1126,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
     analysisRuntime: analysisRuntime(log),
     codeRuntime: codeRuntime(log),
     ...testModelFacts(),
+    ...testReadingHold(),
     paths: {
       dataDir,
       builtInSkills: builtInSkillsFolder(),
@@ -1199,6 +1218,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
                 stallMs: testOwnAiStallMs,
                 codexStallMs: testOwnAiStallMs,
               }),
+              ...(testOwnAiRunMs > 0 && { runMs: testOwnAiRunMs }),
             }),
           }),
           claudeCodeInstaller: testClaudeCodeInstaller(

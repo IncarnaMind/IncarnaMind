@@ -11,6 +11,7 @@ Every launch uses the test build on a temporary data folder and a temporary HOME
 | `walk.audit.ts` | A screenshot of every surface: first run with and without the examples (with the first run's own Question asked after a folder is linked from the example's line), chat setup, every Settings page, a Linked folder, Answers with Citations, the Citation card, the viewer on every format, a Document's menus and Tags, the Library, export, shortcuts, approvals and consent, an unreachable model, Missing and Unavailable Documents, an error toast, macOS dark mode, Chinese, three window sizes, and the window while it starts. Probes on each: text and icon contrast (WCAG), a Tab walk that says whether each stop shows its focus, text cut off or spilling out, hover and pressed styles, and whether Escape closes each layer. |
 | `speed.audit.ts` | Startup: bare Electron's own time as a floor, the main process's marks and slowest requires (`startup-hook.cjs`), cold and warm starts (3 each; a warm start opens on Home, so its time to the Mind's Answer counts a click on the Mind's tab). Typing latency, keydown to the next frame and to the presented frame, in a short Mind (also with suggestions as the User writes turned on, pausing every 40 keys) and a long one (about 300 blocks and many Citations), with CPU profiles. With 2,000 Documents: linking and indexing them while typing, Settings and the Library opened meanwhile, the main process's event-loop lag and IPC round trips, the sidebar's scroll and hover with every Document listed ("Show more" clicked until it is gone), the Library's open, scroll and search, Organize (frames, stalls, memory), and warm starts. The viewer: a 300-page PDF, a 50,000-cell sheet and a Word file with images opened 3 times each, then scrolled and zoomed. Motion: frames while a menu opens and closes, with motion on, reduced and off, and typing with motion on and off. An outside agent (#351, B6): with 2,000 Documents in a Folder it may read, an MCP client starts the shim as an agent would (the app's binary as Node) and times `search` (p50, p95), pings through the shim against pings straight to the socket (the shim's overhead), and the size of the Tool definitions. |
 | `canvas.audit.ts` | Screenshots of design boards (`*.dc.html` in `CANVAS_DIR`) at 1440×900, to set beside the app's. Fonts come from `node_modules`; other requests are refused. Skipped without `CANVAS_DIR`. |
+| `zhTypeScale.spec.ts` | Simplified Chinese typography and scrolling audit across all five type-scale sizes and every major scrolling pane (Note, Library, Sidebar, Settings, Conversation, Transcript sheet, Export & Tags dialogs, Slash menu, Tags popover, ClaimCheck cards, and first-run setup), recording CDP rendered platform fonts and scrollbar metrics into `metrics-<platform>.json`. Excluded from local `npm run test:smoke` unless explicitly named. |
 | `bundle.mjs` | The renderer's chunks and what the first one holds by package, the main process's and the preload's chunks, from a build with source maps. |
 | `fixtures.ts` | Writes the files the audit links: every format, a 300-page PDF, a 50,000-cell sheet, a Word file with figures, a Chinese Document, a very long name, and 2,000 small Documents in nested folders. Seeded, so every run writes the same files. |
 | `harness.ts` | Launching, the person-like mouse and keyboard, and the probes. |
@@ -33,6 +34,12 @@ The canvas boards, with Playwright's Chromium installed (or `AUDIT_CHROMIUM` set
 
 ```sh
 CANVAS_DIR=/path/to/boards npx playwright test -c e2e/audit/playwright.audit.config.ts canvas.audit.ts
+```
+
+The Simplified Chinese type-scale and scrollbar audit on Windows (via `.github/workflows/specs.yml`, uploading `test-results/zh-type-scale/`):
+
+```sh
+gh workflow run specs.yml --ref <branch> -f specs=e2e/audit/zhTypeScale.spec.ts -f os=windows
 ```
 
 `npm run typecheck` and `npm run lint` check these files with the rest of `e2e/`.

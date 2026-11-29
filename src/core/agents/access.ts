@@ -2908,6 +2908,8 @@ export function createAgentAccess(
       "invalid",
       t(mind.folderId === null ? "agents.check.noDocuments.unfiled" : "agents.check.noDocuments"),
     );
+  /** The Documents are there, only not read yet (#3906): the agent may try again in a while. */
+  const stillReading = () => new AgentRefusedError("invalid", t("agents.check.reading"));
 
   /** Why a Check of `mind` sent nothing, in plain words. */
   const notAsked = (reason: NotAskedReason, mind: Mind): AgentRefusedError => {
@@ -2963,6 +2965,8 @@ export function createAgentAccess(
         return new AgentRefusedError("outside-scope", t("agents.check.beyondReach"));
       case "no-documents":
         return noDocuments(mind);
+      case "reading":
+        return stillReading();
       case "changed":
         return new AgentRefusedError("changed", t("agents.check.taskChanged"));
     }
@@ -5306,7 +5310,9 @@ export function createAgentAccess(
             t("agents.check.failed", { message: result.error.message }),
           );
         }
-        if (result?.kind === "no-documents") throw noDocuments(mind);
+        if (result?.kind === "no-documents") {
+          throw result.unsearchable === "reading" ? stillReading() : noDocuments(mind);
+        }
         const stopped =
           result?.kind === "cancelled"
             ? t("agents.check.stopped.user")

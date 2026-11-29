@@ -50,7 +50,9 @@
 // Work in the background (#3897), as Claude Code 2.1.332 says it: "summary-background" says it
 // reads the interviews in parallel, starts a helper in the background and ends its turn; once the
 // mode file's ".step" reaches 1 the helper ends, and a turn of its own writes the summary as
-// "summary" does. "silent" ends with no words and changes nothing.
+// "summary" does. "silent" ends with no words and changes nothing. A command that never exits
+// (#3903): "cited-reply-server" starts a server in the background, then answers as "cited-reply"
+// does; "silent-server" starts one and ends with no words; neither command ever ends.
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -392,7 +394,33 @@ async function run(message) {
   }
   if (
     prompt.startsWith("In their note") &&
-    (mode === "cited-reply" || mode === "cited-reply-bad")
+    (mode === "cited-reply-server" || mode === "silent-server")
+  ) {
+    const task = { task_id: "b1", run_id: "r1", task_type: "local_bash" };
+    const input = { command: "python3 -m http.server 8761", run_in_background: true };
+    say({
+      type: "assistant",
+      message: { content: [{ type: "tool_use", id: "server", name: "Bash", input }] },
+    });
+    say({
+      type: "user",
+      message: {
+        content: [
+          { type: "tool_result", tool_use_id: "server", content: "Running in the background" },
+        ],
+      },
+    });
+    say({ type: "system", subtype: "task_started", ...task, is_backgrounded: true });
+    say({ type: "system", subtype: "background_tasks_changed", tasks: [task] });
+  }
+  if (prompt.startsWith("In their note") && mode === "silent-server") {
+    await agent.close();
+    end("");
+    return;
+  }
+  if (
+    prompt.startsWith("In their note") &&
+    (mode === "cited-reply" || mode === "cited-reply-bad" || mode === "cited-reply-server")
   ) {
     const found = await use("search", {
       query: chinese ? "渡轮 晚点 坡道" : "ferry crossing ramp",

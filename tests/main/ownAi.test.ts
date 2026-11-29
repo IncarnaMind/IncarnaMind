@@ -670,6 +670,7 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
       return {
         end,
         steps: steps.filter((step) => step.kind === "taken" || step.kind === "answered"),
+        background: steps.filter((step) => step.kind === "background"),
       };
     } finally {
       await rm(conversations, { recursive: true, force: true });
@@ -3070,6 +3071,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       return {
         end,
         steps: steps.filter((step) => step.kind === "taken" || step.kind === "answered"),
+        background: steps.filter((step) => step.kind === "background"),
       };
     } finally {
       await rm(conversations, { recursive: true, force: true });
@@ -3177,6 +3179,23 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     const run = await converse({ runMs: 1_500 });
     const [first] = await resultsOf("asked-meanwhile");
     expect(run.end).toEqual({ kind: "finished", reply: first, backgroundStopped: true });
+  }, 20_000);
+
+  // protects=a server the AI started in the background before its answer (recorded on the product path: after its result Claude Code says nothing while the server runs, and tells the task stopped only as the run's 15-minute bound ends it) keeps the request working past the stall limit, its words told as the answer comes, then ends it at the run's time bound with those words and the line that the work was stopped (#3903); fails_when=the silence is stopped as a stall, the request never ends, the words wait for the bound, or the answer is lost at it
+  it("ends a request whose server never exits at the run's time bound, with its answer", async () => {
+    const lines = await recorded("server-never-exits");
+    const told = lines.findIndex((each) => each.message.subtype === "task_notification");
+    expect(lines[told]).toMatchObject({ message: { status: "stopped" } });
+    expect(lines[told].at - lines[told - 1].at).toBeGreaterThan(14 * 60_000);
+    useClaude({ run: replaying(lines.slice(0, told)) });
+    const started = performance.now();
+    const run = await converse({ stallMs: 300, settleMs: 300, runMs: 1_500 });
+    const [answer] = await resultsOf("server-never-exits");
+    expect(answer).toContain("http://localhost:8761");
+    expect(run.end).toEqual({ kind: "finished", reply: answer, backgroundStopped: true });
+    expect(performance.now() - started).toBeGreaterThanOrEqual(1_500);
+    // Its words are told as the answer comes, not only at the bound.
+    expect(run.background).toEqual([{ kind: "background", reply: answer }]);
   }, 20_000);
 
   // protects=a later turn of Claude Code's own that fails after a result read on past ends the request with the words read so far, the error's own words never among them; fails_when=the request ends as a bare failure and its words are lost, or the User reads "API Error: …" as the reply
@@ -3318,10 +3337,11 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     await expect(converse({ stallMs: 5_000, settleMs: 300 })).resolves.toEqual({
       end: { kind: "finished", reply: "Started it in the background." },
       steps: [],
+      background: [{ kind: "background", reply: "Started it in the background." }],
     });
   });
 
-  // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included; fails_when=background work goes on after Stop
+  // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included, and keeps the words it had answered with, as the time bound does (#3903); fails_when=background work goes on after Stop, or the answer already read is lost
   it.skipIf(process.platform === "win32")(
     "ends everything when stopped while work goes on in the background",
     async () => {
@@ -3332,7 +3352,10 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       const going = converse({ signal: stop.signal });
       // The tree is looked up as the run goes; Stop comes once the child is there.
       setTimeout(() => stop.abort(), 2_500);
-      await expect(going).rejects.toThrow();
+      const [first = ""] = await resultsOf("helper-and-command");
+      const { end } = await going;
+      expect(end).toMatchObject({ kind: "finished", backgroundStopped: true });
+      expect(end.kind === "finished" && end.reply.startsWith(first)).toBe(true);
       const pid = Number(await readFile(marker, "utf8"));
       const alive = () => {
         try {

@@ -23,6 +23,8 @@ let home: string;
 let tag: string;
 let port: number;
 const SLOW_FIXTURE_OBSERVATION_MS = 30_000;
+// Not a speed check: a cold Windows runner has taken more than 5 s to paint a copy's first page (#1741).
+const FIRST_WINDOW_MS = 30_000;
 
 test.beforeEach(async () => {
   data = await createDataFolder();
@@ -159,9 +161,11 @@ async function ownerPid(): Promise<number> {
 }
 
 async function ownerWindow(): Promise<void> {
-  await expect.poll(() => windowsOf(port)).toBe(1);
+  await expect.poll(() => windowsOf(port), { timeout: FIRST_WINDOW_MS }).toBe(1);
   const pid = await ownerPid();
-  await expect.poll(async () => visibleCount(await events(), pid)).toBe(1);
+  await expect
+    .poll(async () => visibleCount(await events(), pid), { timeout: FIRST_WINDOW_MS })
+    .toBe(1);
   expect(
     heldByAnotherCopy(data, (what, error) => {
       throw new Error(what, { cause: error });

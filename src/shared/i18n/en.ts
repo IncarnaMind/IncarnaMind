@@ -1792,6 +1792,7 @@ export const en = {
   "badge.checking": "Checking {done} of {total}",
   "checkButton.checking": "Checking… {done} of {total}",
   "checkButton.checking.uncounted": "Checking…",
+  "checkButton.reading": "Reading…",
   "badge.command.keywords":
     "checks citations health contradicted unsupported claims sentences badge claims and citations",
   "checks.head.notChecked": "Not checked yet",
@@ -1820,6 +1821,7 @@ export const en = {
   "checks.running.check-against-documents": "Checking against Documents…",
   "checks.running.check-against-document": "Checking against the chosen Document…",
   "checks.running.contradiction-watch": "Checking cited sentences for contradictions…",
+  "checks.running.reading": "Waiting for the Documents to be read…",
   "checks.stop": "Stop",
   "checks.close": "Close",
   "checks.added.one": "1 Document added since these checks",
@@ -1832,6 +1834,10 @@ export const en = {
   "checks.uncovered": "Your Documents don’t cover most of this",
   "editor.ai.addDocumentsToCheck": "Add Documents to check",
   "checks.problem.no-documents.all": "Nothing to check against: add Documents first.",
+  "checks.problem.no-documents.reading":
+    "Nothing to check against yet: the Documents are still being read.",
+  "checks.problem.no-documents.unreadable":
+    "Nothing to check against: the Documents couldn’t be read.",
   "checks.problem.scope.empty":
     "Nothing to check against: “{scope}”, this note’s Search scope, has no Documents.",
   "checks.problem.scope.empty.more":
@@ -1978,6 +1984,8 @@ export const en = {
   "verify.next": "{part}: go to the next",
   "verify.noDocuments.folder": "Nothing to check against: add Documents to this Folder",
   "verify.noDocuments.all": "Nothing to check against: add Documents first",
+  "verify.noDocuments.reading": "Nothing to check against yet: the Documents are still being read",
+  "verify.noDocuments.unreadable": "Nothing to check against: the Documents couldn’t be read",
   "verify.problem.error": "Couldn’t check: {message}",
   "verify.tryAgain": "Try again",
   "references.ask": "Sends {count} references, as written, to Crossref, OpenAlex or arXiv.",
@@ -8775,6 +8783,8 @@ export const en = {
   "agents.check.noDocuments": "The note’s Folder has no Documents to check it against.",
   "agents.check.noDocuments.unfiled":
     "There are no Documents to check this note against yet. The User can add some in IncarnaMind.",
+  "agents.check.reading":
+    "The Documents to check this note against are still being read. Try again in a minute.",
   "agents.check.beyondReach":
     "This note is checked against Documents outside the Folders shared with this agent, so it can’t be checked for it. The User can check it in IncarnaMind.",
   "agents.check.notReady":
@@ -9365,6 +9375,7 @@ export const en = {
   "agents.ownCheck.problem.access": "{agent} can no longer read this note, so the check stopped.",
   "agents.ownCheck.problem.beyond-reach":
     "This note checks against Documents {agent} can’t read. Check its Folders in Settings.",
+  "agents.ownCheck.problem.reading": "The Documents are still being read. Check again in a minute.",
   "agents.ownCheck.problem.local-mode":
     "{agent} stopped: “Keep everything on this computer” is on.",
   "agents.ownCheck.problem.taken-back":
@@ -9381,6 +9392,7 @@ export const en = {
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "Ask, or describe a change…",
+  "noteAsk.tooLong": "{count} of {max} characters — shorten to send.",
   "noteAsk.send": "Send",
   "noteAsk.stop": "Stop",
   "noteAsk.working": "{agent} is working…",
@@ -9409,6 +9421,8 @@ export const en = {
   "noteAsk.pill.thinking": "Thinking",
   "noteAsk.pill.compacting": "Condensing the conversation so far",
   "noteAsk.pill.quiet": "Still waiting for {agent}…",
+  // A request that has answered and waits on work its AI put in the background (#3903).
+  "noteAsk.pill.background.command": "Running a command in the background. Stop ends it.",
   "noteAsk.open": "Open “{title}”",
   "noteAsk.seconds": "{count}s",
   "noteAsk.doing.read_passages.any": "Reading your Documents",

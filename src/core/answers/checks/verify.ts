@@ -246,6 +246,8 @@ export type NoDocuments = Extract<CheckSentencesResult, { kind: "no-documents" }
 /** Where a Mind's claims are checked: how many Documents there, and the scope. */
 export interface MindCheckScope {
   searchable: number;
+  /** How many of its Documents are still being read for the first time, with no Passages yet (#3906). */
+  reading: number;
   folderId: string | null;
   /** What a check gives back when there are none; null while there are. */
   empty: NoDocuments | null;

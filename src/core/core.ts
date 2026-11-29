@@ -3533,6 +3533,7 @@ export function createCore(adapters: CoreAdapters): Core {
     libraryLists: libraryListsOf,
     documents: {
       searchableCount: (documentIds) => documents.searchableCount(documentIds ?? undefined),
+      unsearchable: (documentIds) => documents.unsearchable(documentIds ?? undefined),
       searchableBySize: (documentIds) => documents.searchableBySize(documentIds ?? undefined),
       searchableHasSheets: (documentIds) => documents.searchableHasSheets(documentIds ?? undefined),
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
@@ -5818,6 +5819,19 @@ export function createCore(adapters: CoreAdapters): Core {
   transcripts?.dropPurged();
   // Meetings (#135): while audio is being captured, background model work holds back.
   let reviewMeetingChanged = () => {};
+  let recording = false;
+  let readingHeld = adapters.readingHeldUntil !== undefined;
+  if (adapters.readingHeldUntil) {
+    documents.hold(true);
+    const release = () => {
+      readingHeld = false;
+      documents.hold(recording);
+    };
+    adapters.readingHeldUntil.then(release, (error) => {
+      console.error("The test's hold on reading ended with an error:", error);
+      release();
+    });
+  }
   const meetings = createMeetings({
     db,
     dataDir,
@@ -5867,7 +5881,8 @@ export function createCore(adapters: CoreAdapters): Core {
     onCapturingChange: (capturing) => {
       background.setRecording(capturing);
       tasks.setRecording(capturing);
-      documents.hold(capturing);
+      recording = capturing;
+      documents.hold(recording || readingHeld);
     },
     ...(transcripts && { transcripts }),
     ...(screens && { screens }),
@@ -7741,6 +7756,7 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
+    stillReading: (mindId) => checks.stillReading(mindId),
     onReachChange: onHostedReachChange,
     onActivity: (listener) => events.on("agents.activity", listener),
     ended: (end) => events.emit("agents.ownCheck", end),
@@ -9003,6 +9019,7 @@ export function createCore(adapters: CoreAdapters): Core {
     planMindCheck: (mindId, mode, allDocuments, figureIds, blockIds) =>
       checks.planMindCheck(mindId, mode, allDocuments, figureIds, blockIds),
     holdMindCheck: async (input) => checks.holdMindCheck(input),
+    waitForCheckDocuments: (input) => checks.waitForCheckDocuments(input),
     findMindClaims: (input) => inFlow("check-mind", () => checks.findMindClaims(input)),
     checkMind: (input) => inFlow("check-mind", () => checks.checkMind(input)),
     libraryListsVersion: async (mindId) => userLibraryVersion(mindId),
