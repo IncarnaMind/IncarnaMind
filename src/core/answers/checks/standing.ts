@@ -165,19 +165,6 @@ export function workbookTablesFromBlocks(
 }
 
 /**
- * Items found to be claims by in-app claim sorting (`verification.claims !== null`), keyed by
- * `workbookItemKey(blockId, occurrence, text)`, or `undefined` when claim sorting hasn't run.
- */
-export function claimedItemsOf(verification: Verification | null): ReadonlySet<string> | undefined {
-  if (!verification?.claims) return undefined;
-  return new Set(
-    verification.claims.map((claim) =>
-      workbookItemKey(claim.blockId, claim.occurrence ?? 0, claim.text),
-    ),
-  );
-}
-
-/**
  * Resolves the unified per-cell workbook basis and active skips for `blocks` using the shared
  * top-down DAG algorithm (#3920).
  */
@@ -190,7 +177,6 @@ export function resolveWorkbookBasisFromBlocks(
     workbookTablesFromBlocks(blocks, verification),
     verification.sheets,
     skipped ?? skippedIn(blocks),
-    claimedItemsOf(verification),
   );
 }
 

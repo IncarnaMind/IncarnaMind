@@ -67,7 +67,6 @@ import {
   workbookCellClaim,
   workbookCellRowNumber,
   workbookCellSpans,
-  workbookItemKey,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
 import { claimPlaces, keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
@@ -340,20 +339,12 @@ function eachSentence(
   const verification = input.verification ?? null;
   const workbook = verification?.workbook ?? input.workbook ?? null;
   const perCellWorkbook = workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
-  const claimedItems = verification?.claims
-    ? new Set(
-        verification.claims.map((claim) =>
-          workbookItemKey(claim.blockId, claim.occurrence ?? 0, claim.text),
-        ),
-      )
-    : undefined;
   const resolvedBasis =
     perCellWorkbook && workbook
       ? resolveWorkbookBasis(
           workbookTablesFromDoc(doc, verification, workbook),
           verification?.sheets,
           skipped,
-          claimedItems,
         )
       : null;
   const formulaIds = workbook ? new Set(workbook.formulaBlocks) : null;
@@ -586,10 +577,7 @@ function eachSentence(
         if (!workbook) return skipped.has(sentenceKey(words)) && !(value && hasFigures);
         if (cellInfo) {
           if (perCellWorkbook && resolvedBasis && typeof ownId === "string") {
-            return (
-              resolvedBasis.isSkipped(ownId, occurrence, words) ||
-              resolvedBasis.isExcluded(ownId, occurrence, words)
-            );
+            return resolvedBasis.isSkipped(ownId, occurrence, words);
           }
           return cellClaim !== undefined && skipped.has(sentenceKey(cellClaim));
         }

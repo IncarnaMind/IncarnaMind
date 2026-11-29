@@ -64,7 +64,6 @@ import {
   unmarkSentence,
 } from "./sentences";
 import {
-  claimedItemsOf,
   fileCheckLines,
   isPerCellWorkbook,
   judgedWithOf,
@@ -534,12 +533,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : undefined;
         const resolvedBasis =
           handoutTables && verification
-            ? resolveWorkbookBasis(
-                handoutTables,
-                verification.sheets,
-                skipped,
-                claimedItemsOf(verification),
-              )
+            ? resolveWorkbookBasis(handoutTables, verification.sheets, skipped)
             : undefined;
         const sentences = every
           ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
@@ -618,10 +612,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           perCellWorkbook && verification
             ? workbookTablesFromBlocks(blocks, verification)
             : undefined;
-        const claimedItems = claimedItemsOf(verification);
         const liveResolved =
           liveTables && verification
-            ? resolveWorkbookBasis(liveTables, verification.sheets, skipped, claimedItems)
+            ? resolveWorkbookBasis(liveTables, verification.sheets, skipped)
             : undefined;
         const open = pending(blocks, lines, skipped, scope.reader, liveResolved);
         const sentences = sentencesOf(task, mindId, lines, open, liveResolved);
@@ -661,14 +654,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             liveTables,
             verification.sheets,
             effectiveSkipped,
-            claimedItems,
           );
           handoutEval = kept?.workbook
             ? resolveWorkbookBasisWithActiveSkips(
                 kept.workbook.tables,
                 verification.sheets,
                 effectiveSkipped,
-                claimedItems,
               )
             : liveEval;
           for (const itemKey of reportedCellItems) {

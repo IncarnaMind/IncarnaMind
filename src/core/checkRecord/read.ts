@@ -455,8 +455,7 @@ export function readRecord(sources: RecordSources): {
     (workbookCells
       ? workbookClaim !== undefined
         ? resolvedBasis
-          ? resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text) ||
-            resolvedBasis.isExcluded(sentence.blockId, sentence.occurrence, sentence.text)
+          ? resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text)
           : skipped.has(sentenceKey(workbookClaim))
         : skipped.has(sentenceKey(sentence.text))
       : skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||

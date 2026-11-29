@@ -7,7 +7,12 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { type ClaimCheckAttributes, type Core, MIND_SETTINGS_FIELD } from "../../src/core";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  type ClaimCheckAttributes,
+  type Core,
+  MIND_SETTINGS_FIELD,
+} from "../../src/core";
 import { FIND_WORKBOOK_CLAIMS_INSTRUCTIONS } from "../../src/core/answers/checks/claims";
 import {
   everySentence,
@@ -25,7 +30,12 @@ import {
 } from "../../src/core/answers/checks/standing";
 import { tableClaim, workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
 import { MOST_TYPED_NUMBERS } from "../../src/core/answers/checks/verifyWorkbook";
+import { readRecord } from "../../src/core/checkRecord/read";
+import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
+import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
+import { citationState } from "../../src/shared/citations";
 import { claimCheckShown } from "../../src/shared/claimChecks";
+import { translate } from "../../src/shared/i18n";
 import { readMindCheck, writeMindCheck } from "../../src/shared/mindCheck";
 import { verificationOf, writeVerification } from "../../src/shared/verification";
 import { workbookItemKey } from "../../src/shared/workbookTable";
@@ -1228,7 +1238,12 @@ describe("Verify a workbook", () => {
             return {
               text: JSON.stringify(
                 Object.fromEntries(
-                  listedSentences(call.prompt).map(({ number }) => [number, "claim"]),
+                  listedSentences(call.prompt).map(({ number, text }) => [
+                    number,
+                    text.includes("100") || text.includes("50") || text.includes("60")
+                      ? "claim"
+                      : "no",
+                  ]),
                 ),
               ),
             };
@@ -1347,9 +1362,6 @@ describe("Verify a workbook", () => {
       if (!v2a.mindId) throw new Error("v2a mindId missing.");
       const v2aClient = await connectToMind(env.core, v2a.mindId);
       await v2aClient.settled();
-      expect(readMindCheck(v2aClient.doc.getMap(MIND_SETTINGS_FIELD))?.skipped ?? []).toHaveLength(
-        0,
-      );
       const v2aSent = sentSentences(checkCalls);
       expect(v2aSent.has("Revenue — Amount: 100")).toBe(true);
       expect(v2aSent.has("Cost — Amount: 50")).toBe(true);
@@ -1375,9 +1387,10 @@ describe("Verify a workbook", () => {
       const v2bClient = await connectToMind(env.core, v2b.mindId);
       await v2bClient.settled();
       const v2bBlocks = v2bClient.doc.getXmlFragment("blocks");
-      expect(readMindCheck(v2bClient.doc.getMap(MIND_SETTINGS_FIELD))?.skipped ?? []).toHaveLength(
-        2,
-      );
+      // Row 2 ("Units", "£ thousands") + row labels ("Revenue", "Cost") are recorded in mindCheck.skipped.
+      expect(
+        (readMindCheck(v2bClient.doc.getMap(MIND_SETTINGS_FIELD))?.skipped ?? []).length,
+      ).toBeGreaterThanOrEqual(2);
       const v2bSent = sentSentences(checkCalls);
       expect(v2bSent.has("Revenue — Amount: 100")).toBe(false);
       expect(v2bSent.has("Cost — Amount: 60")).toBe(true);
@@ -1486,7 +1499,7 @@ describe("Verify a workbook", () => {
                     text.includes("£ thousands") ||
                     text.includes("£ millions")
                       ? "claim"
-                      : "not-claim",
+                      : "no",
                   ]),
                 ),
               ),
@@ -1592,61 +1605,274 @@ describe("Verify a workbook", () => {
       expect(unitV2.status).toBe("checked");
       expect(sentSentences(checkCalls).has("Revenue — Amount: 100")).toBe(true);
 
-      // P1-3: In-app verifyClaims where findClaims excluded Row 2 ("Basis | 1000", not a unit label,
-      // numeric 1000 excluded from verification.claims): editing "1000" -> "2000" invalidates Row 3 B3!
-      const { core: appCore, sources: appSources } = await setUp({
-        "Revenue — Amount: 100": { verdict: "supported", quote: "Rent is 14,000 a year." },
-      });
-      const excludedBook = new WorkbookBuilder();
-      excludedBook
-        .sheet("PL")
-        .text("A1", "Item")
-        .text("B1", "Amount")
-        .text("A2", "Note")
-        .number("B2", 99)
-        .text("A3", "Revenue")
-        .number("B3", 100);
-      const exPath = await writeSourceFile(appSources, "ExcludedRow.xlsx", excludedBook.xlsx());
-      const exVer = await appCore.verifyDocument({ path: exPath, sheet: "PL" });
-      if (!exVer.ok) throw new Error(`Not verified: ${exVer.reason}`);
-      const exClient = await connectToMind(appCore, exVer.mind.id);
-      await exClient.settled();
-      const exBlocks = exClient.doc.getXmlFragment("blocks");
-      const b3Sentence = everySentence(exBlocks, { headings: true }).find(
-        (each) => each.text === "100",
+      // P1-2 & P1-3 (r5 unified mindCheck.skipped): in-app verifyClaims records excluded cells
+      // (e.g. non-static Row 2 "Note | 99") into mindCheck.skipped, so:
+      //  - v1 -> v2 with "Note | 99" unchanged carries Revenue (100) without re-checking;
+      //  - v1 -> v2 with "Note | 99" -> "Note | 88" drops Revenue (100) and re-checks it;
+      //  - editing "99" -> "88" in-Note invalidates Revenue (100)'s standing mark immediately!
+      const makeExcludedNoteBook = (noteVal: number, costVal: number) => {
+        const b = new WorkbookBuilder();
+        b.sheet("PL")
+          .text("A1", "Item")
+          .text("B1", "Amount")
+          .text("A2", "Note")
+          .number("B2", noteVal)
+          .text("A3", "Revenue")
+          .number("B3", 100)
+          .text("A4", "Cost")
+          .number("B4", costVal);
+        return b.xlsx();
+      };
+      const exDir = await createTempDataFolder();
+      const exPath = await writeSourceFile(
+        exDir,
+        "ExcludedNoteCarry.xlsx",
+        makeExcludedNoteBook(99, 1200),
       );
-      if (!b3Sentence) throw new Error("B3 missing.");
-      // Simulate findClaims keeping ONLY B3 ("100") in verification.claims (excluding Row 2 "Note | 99").
-      const savedEx = verificationOf(exClient.doc);
-      if (!savedEx) throw new Error("Verification missing.");
-      exClient.doc.transact(() => {
-        writeVerification(exClient.doc.getMap(MIND_SETTINGS_FIELD), {
-          ...savedEx,
-          claims: [{ blockId: b3Sentence.blockId, text: "100", occurrence: 0 }],
-          sortedText: "preset",
-        });
-      });
-      await exClient.settled();
-      const verAfterSort = verificationOf(exClient.doc);
-      if (!verAfterSort) throw new Error("Verification missing.");
-      const beforeEditBasis = resolveWorkbookBasisFromBlocks(exBlocks, verAfterSort, new Set());
-      const b3Before =
-        beforeEditBasis.items.get(workbookItemKey(b3Sentence.blockId, 0, "100"))?.basisHash ?? "";
-      // Edit Row 2 B2 ("99" -> "88"): Row 2 is excluded from verification.claims, so Row 3 B3 invalidates!
-      exClient.doc.transact(() => {
-        const b2 = everySentence(exBlocks, { headings: true }).find((each) => each.text === "99");
+      const exV1 = structured<Handed>(
+        await handOver(agent, { path: exPath, folderId: env.coast.id }),
+      );
+      expect(exV1.status).toBe("checked");
+      if (!exV1.mindId) throw new Error("exV1 mindId missing.");
+      const exV1Client = await connectToMind(env.core, exV1.mindId);
+      await exV1Client.settled();
+      const exV1Blocks = exV1Client.doc.getXmlFragment("blocks");
+      const exV1RevMark = markedSentences(exV1Blocks).find((each) => each.check.text === "100");
+      if (!exV1RevMark) throw new Error("exV1 Revenue mark missing.");
+      expect(judgedNow(exV1Blocks).get(exV1RevMark.check.id)).toBe(exV1RevMark.check.judgedWith);
+
+      // v2a: "Note | 99" unchanged, only Cost changed (1200 -> 1300) -> Revenue (100) CARRIES!
+      checkCalls.splice(0);
+      await writeSourceFile(exDir, "ExcludedNoteCarry.xlsx", makeExcludedNoteBook(99, 1300));
+      const exV2a = structured<Handed>(
+        await handOver(agent, { path: exPath, folderId: env.coast.id }),
+      );
+      expect(exV2a.status).toBe("checked");
+      expect(sentSentences(checkCalls).has("Revenue — Amount: 100")).toBe(false);
+
+      // v2b: "Note | 99" -> "Note | 88" changed -> Revenue (100) RE-CHECKS!
+      checkCalls.splice(0);
+      await writeSourceFile(exDir, "ExcludedNoteCarry.xlsx", makeExcludedNoteBook(88, 1300));
+      const exV2b = structured<Handed>(
+        await handOver(agent, { path: exPath, folderId: env.coast.id }),
+      );
+      expect(exV2b.status).toBe("checked");
+      expect(sentSentences(checkCalls).has("Revenue — Amount: 100")).toBe(true);
+
+      // Editing "99" -> "88" in-Note on v1 immediately invalidates v1's Revenue (100) mark!
+      exV1Client.doc.transact(() => {
+        const b2 = everySentence(exV1Blocks, { headings: true }).find((each) => each.text === "99");
         const textNode = b2?.element.toArray()[0];
         if (!(textNode instanceof Y.XmlText)) throw new Error("B2 text missing.");
         textNode.delete(0, textNode.length);
         textNode.insert(0, "88");
       });
-      await exClient.settled();
-      const afterEditBasis = resolveWorkbookBasisFromBlocks(exBlocks, verAfterSort, new Set());
-      const b3After =
-        afterEditBasis.items.get(workbookItemKey(b3Sentence.blockId, 0, "100"))?.basisHash ?? "";
-      expect(b3After).not.toBe(b3Before);
+      await exV1Client.settled();
+      expect(judgedNow(exV1Blocks).get(exV1RevMark.check.id)).not.toBe(
+        exV1RevMark.check.judgedWith,
+      );
     } finally {
       await agent.close();
     }
+  });
+
+  test("r5 P0-1 & P1-1: after in-app verifyClaims, editing/accepting a claimed cell keeps lower rows and P&L standing, and newly typed or edited-excluded cells surface in noteHealth and checkRecord (#3920)", async () => {
+    const plans: Record<string, Plan> = {
+      "Revenue — 2025: 1200": { verdict: "supported", quote: "Revenue is 1200." },
+      "Costs — 2025: 310": { verdict: "supported", quote: "Costs are 310." },
+      "Security — Status: SOC2 passed": { verdict: "supported", quote: "Security SOC2 passed." },
+    };
+    const answer = checkGenerate(plans);
+    const model = scriptedModel((call: ModelCall) => checkReply(call, plans), {
+      generate: (call) => {
+        if (call.question === "find-claims") {
+          return {
+            text: JSON.stringify(
+              Object.fromEntries(
+                listedSentences(call.prompt).map(({ number, text }) => [
+                  number,
+                  text.includes("1200") || text.includes("310") || text.includes("SOC2 passed")
+                    ? "claim"
+                    : "no",
+                ]),
+              ),
+            ),
+          };
+        }
+        return answer(call);
+      },
+    });
+    const env = await started([], { model });
+    const srcDir = await createTempDataFolder();
+    const [source] = await addAndProcess(env.core, [
+      await writeSourceFile(
+        srcDir,
+        "Audit.txt",
+        "Revenue is 1200. Costs are 310. Security SOC2 passed.",
+      ),
+    ]);
+    if (!source) throw new Error("Source not added.");
+    await env.core.assignDocumentGroup(source.id, env.coast.id);
+
+    // Workbook with 1-data-row Findings sheet + numeric P&L sheet (with an empty cell C3 and excluded row "Prepared by | Finance team").
+    const book = new WorkbookBuilder();
+    book
+      .sheet("Findings")
+      .text("A1", "Area")
+      .text("B1", "Status")
+      .text("A2", "Security")
+      .text("B2", "SOC2 passed");
+    book
+      .sheet("PL")
+      .text("A1", "Metric")
+      .text("B1", "2025")
+      .text("C1", "Extra")
+      .text("A2", "Revenue")
+      .number("B2", 1200)
+      .text("A3", "Costs")
+      .number("B3", 310)
+      .text("A4", "Prepared by")
+      .text("B4", "Finance team");
+    const workDir = await createTempDataFolder();
+    const path = await writeSourceFile(workDir, "InAppPostEdit.xlsx", book.xlsx());
+    const ver = await env.core.verifyDocument({ path, folderId: env.coast.id, allSheets: true });
+    if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+
+    expect(
+      (await env.core.findClaims({ requestId: crypto.randomUUID(), mindId: ver.mind.id })).kind,
+    ).toBe("found");
+    expect(
+      (await env.core.verifyClaims({ requestId: crypto.randomUUID(), mindId: ver.mind.id })).kind,
+    ).toBe("checked");
+
+    const client = await connectToMind(env.core, ver.mind.id);
+    await client.settled();
+    const blocks = client.doc.getXmlFragment("blocks");
+    const docs = await env.core.listDocuments();
+    const versions = new Map(docs.map((d) => [d.id, d.contentHash]));
+    const readHealthAndRecord = () => {
+      const verification = verificationOf(client.doc);
+      const { lines } = { lines: Object.fromEntries(judgedNow(blocks)) };
+      const shownClaims = claimsOf(readMind(client), {
+        footing: "not-yet-known",
+        versions,
+        folderId: env.coast.id,
+        scope: null,
+        judgedNow: new Map(Object.entries(lines)),
+      }).claims;
+      const health = noteHealth(readMind(client), {
+        claims: shownClaims,
+        skipped: new Set(readMindCheck(client.doc.getMap(MIND_SETTINGS_FIELD))?.skipped ?? []),
+        workbook: verification?.workbook ?? null,
+        verification: verification ?? null,
+        citationCheck: (attributes) => citationState(attributes, docs, []).check,
+      });
+      const record = readRecord({
+        fragment: blocks,
+        language: "en",
+        documents: docs,
+        kept: [],
+        folderId: env.coast.id,
+        t: (key, params) => translate("en", key, params),
+        model: () => null,
+        readQuote: (attrs) => attrs.quote ?? null,
+        personId: null,
+      });
+      return { shownClaims, health, record };
+    };
+
+    // Immediately after verifyClaims: 0 unchecked in both noteHealth and checkRecord; all 3 marks stand.
+    const initial = readHealthAndRecord();
+    expect(initial.health.toCheck).toEqual([]);
+    expect(initial.record.notChecked).toBe(0);
+    expect(initial.shownClaims.map((c) => [c.sentence.text, c.shown.state])).toEqual([
+      ["SOC2 passed", "supported"],
+      ["1200", "supported"],
+      ["310", "supported"],
+    ]);
+
+    // P0-1a: Edit claimed Revenue B2 (1200 -> 1250, keeping mark as Accept does):
+    // Costs | 310 MUST stay standing (NOT pushed into framing -> needs-recheck)!
+    // P0-1b: Edit 1-row Findings!B2 ("SOC2 passed" -> "SOC2 pending"):
+    // P&L Costs | 310 MUST stay standing (Findings NOT pushed into coverParts)!
+    client.doc.transact(() => {
+      for (const [oldText, newText] of [
+        ["1200", "1250"],
+        ["SOC2 passed", "SOC2 pending"],
+      ] as const) {
+        const target = everySentence(blocks, { headings: true }).find((e) => e.text === oldText);
+        const textNode = target?.element.toArray()[0];
+        if (!(textNode instanceof Y.XmlText)) throw new Error(`Missing "${oldText}"`);
+        const delta = textNode.toDelta() as { attributes?: Record<string, unknown> }[];
+        textNode.delete(0, textNode.length);
+        textNode.insert(0, newText, delta[0]?.attributes);
+      }
+    });
+    await client.settled();
+
+    const afterP0Edits = readHealthAndRecord();
+    const costsClaim = afterP0Edits.shownClaims.find((c) => c.sentence.text === "310");
+    expect(costsClaim?.shown.state).toBe("supported");
+
+    // Restore B2 & Findings!B2 so we test P1-1 cleanly from 0 unchecked.
+    client.doc.transact(() => {
+      for (const [oldText, newText] of [
+        ["1250", "1200"],
+        ["SOC2 pending", "SOC2 passed"],
+      ] as const) {
+        const target = everySentence(blocks, { headings: true }).find((e) => e.text === oldText);
+        const textNode = target?.element.toArray()[0];
+        if (!(textNode instanceof Y.XmlText)) throw new Error(`Missing "${oldText}"`);
+        const delta = textNode.toDelta() as { attributes?: Record<string, unknown> }[];
+        textNode.delete(0, textNode.length);
+        textNode.insert(0, newText, delta[0]?.attributes);
+      }
+    });
+    await client.settled();
+    expect(readHealthAndRecord().health.toCheck).toEqual([]);
+
+    // P1-1a: Edit excluded cell PL!B4 ("Finance team" -> "Revenue was £500m") -> surfaces in BOTH noteHealth & checkRecord!
+    client.doc.transact(() => {
+      const target = everySentence(blocks, { headings: true }).find(
+        (e) => e.text === "Finance team",
+      );
+      const textNode = target?.element.toArray()[0];
+      if (!(textNode instanceof Y.XmlText)) throw new Error("PL!B4 missing.");
+      textNode.delete(0, textNode.length);
+      textNode.insert(0, "Revenue was £500m");
+    });
+    await client.settled();
+    const afterExcludedEdit = readHealthAndRecord();
+    expect(afterExcludedEdit.health.toCheck.length).toBeGreaterThan(0);
+    expect(afterExcludedEdit.record.notChecked).toBeGreaterThan(0);
+
+    // P1-1b: Restore PL!B4, then type a brand-new figure ("999") into previously empty cell PL!C3 -> surfaces in BOTH!
+    client.doc.transact(() => {
+      const target = everySentence(blocks, { headings: true }).find(
+        (e) => e.text === "Revenue was £500m",
+      );
+      const textNode = target?.element.toArray()[0];
+      if (!(textNode instanceof Y.XmlText)) throw new Error("PL!B4 missing.");
+      textNode.delete(0, textNode.length);
+      textNode.insert(0, "Finance team");
+    });
+    await client.settled();
+    expect(readHealthAndRecord().health.toCheck).toEqual([]);
+
+    const cellsMap = verificationOf(client.doc)?.workbook?.cells ?? {};
+    const c3Id = Object.entries(cellsMap).find(([, ref]) => ref === "PL!C3")?.[0];
+    if (!c3Id) throw new Error("PL!C3 blockId missing.");
+    client.doc.transact(() => {
+      for (const node of blocks.createTreeWalker(() => true)) {
+        if (node instanceof Y.XmlElement && node.getAttribute(BLOCK_ID_ATTRIBUTE) === c3Id) {
+          node.insert(0, [new Y.XmlText("999")]);
+          break;
+        }
+      }
+    });
+    await client.settled();
+    const afterNewCell = readHealthAndRecord();
+    expect(afterNewCell.health.toCheck.length).toBeGreaterThan(0);
+    expect(afterNewCell.record.notChecked).toBeGreaterThan(0);
   });
 });

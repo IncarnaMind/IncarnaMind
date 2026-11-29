@@ -37,7 +37,14 @@ import {
   writeVerification,
 } from "../../../shared/verification";
 import { writeBrief } from "../../../shared/verificationBrief";
-import { parseWorkbookSkipKey, resolveWorkbookBasisForCarry } from "../../../shared/workbookTable";
+import {
+  parseWorkbookSkipKey,
+  type ResolvedWorkbookBasis,
+  resolveWorkbookBasis,
+  resolveWorkbookBasisForCarry,
+  resolveWorkbookBasisWithActiveSkips,
+  workbookItemKey,
+} from "../../../shared/workbookTable";
 import {
   BLOCK_ID_ATTRIBUTE,
   type ChatModelChoice,
@@ -80,13 +87,11 @@ import type { CheckRuns } from "./runCheck";
 import { runChecks } from "./runChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
 import {
-  claimedItemsOf,
   fileCheckLines,
   isPerCellWorkbook,
   judgedWithOf,
   liveSheetText,
   readingOf,
-  resolveWorkbookBasisFromBlocks,
   saidOf,
   sheetOf,
   slideOf,
@@ -545,10 +550,49 @@ export function createVerify(options: VerifyOptions) {
       const sentences = everySentence(blocks, { headings: true });
       const tableCache = createTableCache();
       const liveSheets = liveSheetText(blocks, verification);
-      const resolvedBasis = isPerCellWorkbook(verification)
-        ? resolveWorkbookBasisFromBlocks(blocks, verification)
-        : undefined;
-      const reading = readingOf(blocks, { versions, folderId, scope, reach });
+      const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
+      let resolvedBasis: ResolvedWorkbookBasis | undefined;
+      let effectiveMindSkipped: ReadonlySet<string> | undefined;
+      if (isPerCellWorkbook(verification)) {
+        const wbTables = workbookTablesFromBlocks(blocks, verification);
+        const previous = settings ? readMindCheck(settings) : null;
+        const previousSkipped = previous?.skipped ?? [];
+        const existingResolved = resolveWorkbookBasis(
+          wbTables,
+          verification.sheets,
+          new Set(previousSkipped),
+        );
+        const claimedKeys = new Set(
+          claims.map((claim) => workbookItemKey(claim.blockId, claim.occurrence ?? 0, claim.text)),
+        );
+        const effectiveSkipped = new Set<string>(existingResolved.activeSkippedItems);
+        for (const itemKey of existingResolved.items.keys()) {
+          if (!claimedKeys.has(itemKey)) effectiveSkipped.add(itemKey);
+        }
+        for (const key of claimedKeys) effectiveSkipped.delete(key);
+        resolvedBasis = resolveWorkbookBasisWithActiveSkips(
+          wbTables,
+          verification.sheets,
+          effectiveSkipped,
+        );
+        const nonCellPrevious = previousSkipped.filter(
+          (entry) => parseWorkbookSkipKey(entry) === null,
+        );
+        const mergedSkipped = [...new Set([...nonCellPrevious, ...resolvedBasis.validSkipKeys])];
+        effectiveMindSkipped = new Set(mergedSkipped);
+        if (settings && (previous !== null || mergedSkipped.length > 0)) {
+          writeMindCheck(settings, {
+            at: previous?.at ?? startedAt,
+            sentences: previous?.sentences ?? claims.length,
+            stop: previous?.stop ?? null,
+            skipped: mergedSkipped,
+            unexamined: previous?.unexamined ?? [],
+            ...(previous?.unchecked && { unchecked: previous.unchecked }),
+            ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
+          });
+        }
+      }
+      const reading = readingOf(blocks, { versions, folderId, scope, reach }, effectiveMindSkipped);
       const stands = (sentence: SelectedSentence) =>
         markedSentences(blocks).some(
           (mark) =>
@@ -656,7 +700,6 @@ export function createVerify(options: VerifyOptions) {
         ];
       });
       if (marked.length > 0) options.recordUnread(blocks, requestId, unread);
-      const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
       const now = settings && readVerification(settings);
       if (settings && now) {
         const { kept: _, ...rest } = now;
@@ -947,7 +990,6 @@ export function createVerify(options: VerifyOptions) {
             workbookTablesFromBlocks(blocks, to),
             to.sheets,
             fromSkippedByCell,
-            claimedItemsOf(to),
           )
         : undefined;
       if (resolvedTo) carriedSkips = [...resolvedTo.validSkipKeys];

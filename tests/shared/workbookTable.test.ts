@@ -10,6 +10,7 @@ import {
   isWorkbookTextFigure,
   parseWorkbookSkipKey,
   resolveWorkbookBasis,
+  unmarkedRowAboveChanged,
   type WorkbookRowCell,
   type WorkbookTableInput,
   workbookCellClaim,
@@ -457,5 +458,118 @@ describe("workbookTable shared rules (#3920)", () => {
     expect(afterCall2.isSkipped("a4", 0, "Prepared by")).toBe(true);
     expect(afterCall2.isSkipped("b4", 0, "Finance team")).toBe(true);
     expect(afterCall2.items.get(workbookItemKey("b3", 0, "100"))?.basisHash).toBe(b3HashCall1);
+  });
+
+  test("r5 P2-1: inserting a new TipTap row (excelRow: null) directly below Row 2 keeps Row 2 in Row 3+'s framing with zero cache poisoning and triggers unmarkedRowAboveChanged", () => {
+    const baseRow1 = {
+      excelRow: 1,
+      sheetPage: 1,
+      isHeader: true,
+      cells: [
+        { blockId: "h1", text: "Metric", isFormula: false, isTyped: false, sentences: [] },
+        { blockId: "h2", text: "2025", isFormula: false, isTyped: false, sentences: [] },
+      ],
+    };
+    const baseRow2 = {
+      excelRow: 2,
+      sheetPage: 1,
+      isHeader: false,
+      cells: [
+        {
+          blockId: "a2",
+          cellRef: "Plan!A2",
+          text: "Units",
+          isFormula: false,
+          isTyped: false,
+          sentences: [{ blockId: "a2", occurrence: 0, text: "Units" }],
+        },
+        {
+          blockId: "b2",
+          cellRef: "Plan!B2",
+          text: "£ thousands",
+          isFormula: false,
+          isTyped: false,
+          sentences: [{ blockId: "b2", occurrence: 0, text: "£ thousands" }],
+        },
+      ],
+    };
+    const insertedTipTapRow = {
+      excelRow: null,
+      sheetPage: null,
+      isHeader: false,
+      cells: [
+        {
+          blockId: "new-a",
+          text: "Extra",
+          isFormula: false,
+          isTyped: false,
+          sentences: [{ blockId: "new-a", occurrence: 0, text: "Extra" }],
+        },
+        {
+          blockId: "new-b",
+          text: "50",
+          isFormula: false,
+          isTyped: true,
+          sentences: [{ blockId: "new-b", occurrence: 0, text: "50" }],
+        },
+      ],
+    };
+    const baseRow3 = {
+      excelRow: 3,
+      sheetPage: 1,
+      isHeader: false,
+      cells: [
+        {
+          blockId: "a3",
+          cellRef: "Plan!A3",
+          text: "Revenue",
+          isFormula: false,
+          isTyped: false,
+          sentences: [{ blockId: "a3", occurrence: 0, text: "Revenue" }],
+        },
+        {
+          blockId: "b3",
+          cellRef: "Plan!B3",
+          text: "100",
+          isFormula: false,
+          isTyped: true,
+          sentences: [{ blockId: "b3", occurrence: 0, text: "100" }],
+        },
+      ],
+    };
+    const sheets = {
+      "1": 'Sheet "Plan":\nRow 1: Metric | 2025\nRow 2: Units | £ thousands\nRow 3: Revenue | 100',
+    };
+    const beforeInsert: WorkbookTableInput[] = [
+      { caption: "Plan", headings: ["Metric", "2025"], rows: [baseRow1, baseRow2, baseRow3] },
+    ];
+    const afterInsert: WorkbookTableInput[] = [
+      {
+        caption: "Plan",
+        headings: ["Metric", "2025"],
+        rows: [baseRow1, baseRow2, insertedTipTapRow, baseRow3],
+      },
+    ];
+    const resolvedBefore = resolveWorkbookBasis(beforeInsert, sheets, new Set());
+    const resolvedAfter = resolveWorkbookBasis(afterInsert, sheets, new Set());
+    // Inserted row (rowIndex 2, excelRow null) AND Row 3 (rowIndex 3) MUST both still see Row 2 ("Units | £ thousands")!
+    expect(resolvedAfter.items.get(workbookItemKey("new-b", 0, "50"))?.context).toContain(
+      "Row 2: Units | £ thousands",
+    );
+    expect(resolvedAfter.items.get(workbookItemKey("b3", 0, "100"))?.context).toContain(
+      "Row 2: Units | £ thousands",
+    );
+    expect(resolvedAfter.items.get(workbookItemKey("b3", 0, "100"))?.basisHash).toBe(
+      resolvedBefore.items.get(workbookItemKey("b3", 0, "100"))?.basisHash,
+    );
+    // And unmarkedRowAboveChanged detects the newly inserted row above Row 3 cleanly!
+    expect(
+      unmarkedRowAboveChanged(
+        beforeInsert,
+        afterInsert,
+        [workbookItemKey("b3", 0, "100")],
+        new Set(),
+      ),
+    ).toBe(true);
   });
 });

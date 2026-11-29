@@ -232,8 +232,6 @@ export interface ResolvedWorkbookBasis {
   validSkipKeys: ReadonlySet<string>;
   /** Whether the sentence is skipped in the resolved DAG. */
   isSkipped(blockId: string, occurrence: number, text: string): boolean;
-  /** Whether the sentence was excluded from `verification.claims` by in-app claim sorting (`findClaims`). */
-  isExcluded(blockId: string, occurrence: number, text: string): boolean;
 }
 
 const isNumericCell = (cell: WorkbookRowCell): boolean =>
@@ -245,8 +243,6 @@ const leftmostTextOf = (row: WorkbookRowInput): string => {
   }
   return "";
 };
-
-const rowOrderKey = (row: WorkbookRowInput, rowIndex: number): number => row.excelRow ?? rowIndex;
 
 function rowLiveLine(row: WorkbookRowInput): string | null {
   const texts = row.cells.map((cell) => cell.text);
@@ -275,16 +271,13 @@ interface IndexedRow {
   row: WorkbookRowInput;
   tableIndex: number;
   rowIndex: number;
-  orderKey: number;
   isBaseFraming: boolean;
   /**
-   * Non-base framing row that applies strictly top-down (`other.orderKey < r.orderKey`) even when
+   * Non-base framing row that applies strictly top-down (`other.rowIndex < r.rowIndex`) even when
    * its cells are marked `supported` rather than skipped (#530): a text-only row on a numeric sheet
    * (`Units | £ thousands`) or a row whose leftmost cell names a unit/scale/currency (`Scale | 1000`).
    */
   isTopDownStaticFraming: boolean;
-  /** Multi-cell row whose eligible cells were all excluded by `findClaims` (`verification.claims !== null`). */
-  isAllExcluded: boolean;
   liveLine: string | null;
   items: IndexedItem[];
   eligibleKeys: string[];
@@ -299,7 +292,7 @@ interface IndexedTable {
   hasNumeric: boolean;
   /** Multi-row 1-column text-only cover/notes sheet (`0` typed numbers, `0` formulas, `<= 1` column). */
   isStaticCoverTable: boolean;
-  orderedRows: IndexedRow[];
+  rows: IndexedRow[];
   byExcelRow: Map<number, IndexedRow>;
   /** Full live sheet text used when this table serves as cover/notes framing for other sheets. */
   liveText: string;
@@ -308,7 +301,6 @@ interface IndexedTable {
 interface PreparedWorkbook {
   tables: IndexedTable[];
   storedSheets: Readonly<Record<string, string>> | undefined;
-  claimedItems: ReadonlySet<string> | undefined;
   rowsByPage: Map<string, Map<number, IndexedRow>>;
   unimportedCoverParts: { sortKey: number; text: string }[];
 }
@@ -316,7 +308,7 @@ interface PreparedWorkbook {
 function buildTableLiveText(
   table: WorkbookTableInput,
   sheetPage: number | null,
-  orderedRows: readonly IndexedRow[],
+  tableRows: readonly IndexedRow[],
   byExcelRow: ReadonlyMap<number, IndexedRow>,
   storedSheets: Readonly<Record<string, string>> | undefined,
 ): string {
@@ -348,10 +340,9 @@ function buildTableLiveText(
         lines.push(line);
       }
     }
-    for (const tracked of orderedRows) {
+    for (const tracked of tableRows) {
       if (
-        tracked.row.excelRow !== null &&
-        !seenExcelRows.has(tracked.row.excelRow) &&
+        (tracked.row.excelRow === null || !seenExcelRows.has(tracked.row.excelRow)) &&
         tracked.liveLine !== null
       ) {
         lines.push(tracked.liveLine);
@@ -359,14 +350,13 @@ function buildTableLiveText(
     }
     return lines.join("\n");
   }
-  const body = orderedRows.flatMap((each) => (each.liveLine !== null ? [each.liveLine] : []));
+  const body = tableRows.flatMap((each) => (each.liveLine !== null ? [each.liveLine] : []));
   return [table.caption, ...body].filter(Boolean).join("\n");
 }
 
 function prepareWorkbook(
   tables: readonly WorkbookTableInput[],
   storedSheets: Readonly<Record<string, string>> | undefined,
-  claimedItems?: ReadonlySet<string>,
 ): PreparedWorkbook {
   const indexedTables: IndexedTable[] = [];
   const rowsByPage = new Map<string, Map<number, IndexedRow>>();
@@ -439,21 +429,12 @@ function prepareWorkbook(
         });
       }
 
-      const isAllExcluded =
-        !isBaseFraming &&
-        !isTopDownStaticFraming &&
-        claimedItems !== undefined &&
-        eligibleKeys.length > 0 &&
-        eligibleKeys.every((key) => !claimedItems.has(key));
-
       const indexedRow: IndexedRow = {
         row,
         tableIndex,
         rowIndex,
-        orderKey: rowOrderKey(row, rowIndex),
         isBaseFraming,
         isTopDownStaticFraming,
-        isAllExcluded,
         liveLine: rowLiveLine(row),
         items: rowItems,
         eligibleKeys,
@@ -476,10 +457,7 @@ function prepareWorkbook(
       }
     });
 
-    const orderedRows = [...tableRows].sort(
-      (a, b) => a.orderKey - b.orderKey || a.rowIndex - b.rowIndex,
-    );
-    const liveText = buildTableLiveText(table, sheetPage, orderedRows, byExcelRow, storedSheets);
+    const liveText = buildTableLiveText(table, sheetPage, tableRows, byExcelRow, storedSheets);
     indexedTables.push({
       tableIndex,
       table,
@@ -487,7 +465,7 @@ function prepareWorkbook(
       maxCols,
       hasNumeric,
       isStaticCoverTable,
-      orderedRows,
+      rows: tableRows,
       byExcelRow,
       liveText,
     });
@@ -503,7 +481,6 @@ function prepareWorkbook(
   return {
     tables: indexedTables,
     storedSheets,
-    claimedItems,
     rowsByPage,
     unimportedCoverParts,
   };
@@ -538,9 +515,7 @@ function buildRowFraming(
   coverText: string,
 ): string {
   const includeRow = (tracked: IndexedRow): boolean =>
-    tracked !== indexedRow &&
-    (tracked.isBaseFraming ||
-      (tracked.orderKey < indexedRow.orderKey && activeTopDownSet.has(tracked)));
+    tracked !== indexedRow && (tracked.isBaseFraming || activeTopDownSet.has(tracked));
 
   const sheetPage = indexedRow.row.sheetPage ?? tableInfo.sheetPage;
   const pageKey = sheetPage !== null ? String(sheetPage) : null;
@@ -549,7 +524,7 @@ function buildRowFraming(
 
   if (stored !== undefined) {
     const lines: string[] = [];
-    const seenExcelRows = new Set<number>();
+    const seenRows = new Set<IndexedRow>();
     let skipContinuation = false;
     for (const line of stored.split("\n")) {
       const match = ROW_LINE.exec(line);
@@ -557,7 +532,7 @@ function buildRowFraming(
         const rowNum = Number(match[1]);
         const tracked = byRow?.get(rowNum);
         if (tracked) {
-          seenExcelRows.add(rowNum);
+          seenRows.add(tracked);
           if (includeRow(tracked) && tracked.liveLine !== null) lines.push(tracked.liveLine);
           skipContinuation = true;
         } else {
@@ -573,21 +548,15 @@ function buildRowFraming(
         lines.push(line);
       }
     }
-    if (byRow) {
-      const extraRows = [...byRow.entries()]
-        .filter(
-          ([rowNum, tracked]) =>
-            !seenExcelRows.has(rowNum) && includeRow(tracked) && tracked.liveLine !== null,
-        )
-        .sort(([a], [b]) => a - b);
-      for (const [, tracked] of extraRows) {
-        if (tracked.liveLine !== null) lines.push(tracked.liveLine);
+    for (const tracked of tableInfo.rows) {
+      if (!seenRows.has(tracked) && includeRow(tracked) && tracked.liveLine !== null) {
+        lines.push(tracked.liveLine);
       }
     }
     return [lines.join("\n"), coverText].filter(Boolean).join("\n\n");
   }
 
-  const liveLines = tableInfo.orderedRows.flatMap((tracked) =>
+  const liveLines = tableInfo.rows.flatMap((tracked) =>
     includeRow(tracked) && tracked.liveLine !== null ? [tracked.liveLine] : [],
   );
   return [liveLines.join("\n"), coverText].filter(Boolean).join("\n\n");
@@ -642,9 +611,9 @@ type SkipMatcher = (item: IndexedItem, basisHash: string) => boolean;
  * Single-pass topological DAG resolution (#3920):
  * 1. Text-only tables first (ascending `tableIndex`), then numeric/formula tables — so an
  *    all-skipped 2-col `Notes` sheet feeds `P&L` regardless of tab order without cycles.
- * 2. Within each table, rows in ascending `(excelRow ?? rowIndex)` order — so multi-cell framing
- *    rows (`Units | £ thousands`, `Scale | 1000`, all-skipped rows, `findClaims`-excluded rows)
- *    apply strictly top-down (`other.orderKey < r.orderKey`), eliminating cross-call collapse.
+ * 2. Within each table, rows in ascending `rowIndex` order — so multi-cell framing rows
+ *    (`Units | £ thousands`, `Scale | 1000`, all-skipped rows) apply strictly top-down
+ *    (`other.rowIndex < r.rowIndex`), eliminating cross-call collapse and inserted-row collisions.
  * 3. Within each row, items in ascending column order — skipped numeric siblings feed left-to-right.
  */
 function resolveTopological(
@@ -665,7 +634,7 @@ function resolveTopological(
     const nonBaseFramingCache = new Map<number, string>();
     let allNonHeaderRowsFraming = true;
 
-    for (const indexedRow of tableInfo.orderedRows) {
+    for (const indexedRow of tableInfo.rows) {
       let framing: string;
       if (indexedRow.isBaseFraming) {
         framing = buildRowFraming(prepared, tableInfo, indexedRow, activeTopDownSet, coverText);
@@ -710,8 +679,7 @@ function resolveTopological(
         !indexedRow.isBaseFraming &&
         indexedRow.eligibleKeys.length > 0 &&
         indexedRow.eligibleKeys.every((key) => activeSkippedItems.has(key));
-      const rowIsTopDownFraming =
-        indexedRow.isTopDownStaticFraming || indexedRow.isAllExcluded || rowAllSkipped;
+      const rowIsTopDownFraming = indexedRow.isTopDownStaticFraming || rowAllSkipped;
       if (rowIsTopDownFraming) activeTopDownSet.add(indexedRow);
 
       if (
@@ -729,30 +697,26 @@ function resolveTopological(
     }
   }
 
-  const claimedItems = prepared.claimedItems;
   return {
     items,
     activeSkippedItems,
     validSkipKeys,
     isSkipped: (blockId, occurrence, text) =>
       activeSkippedItems.has(workbookItemKey(blockId, occurrence, text)),
-    isExcluded: (blockId, occurrence, text) =>
-      claimedItems !== undefined && !claimedItems.has(workbookItemKey(blockId, occurrence, text)),
   };
 }
 
 /**
  * Evaluates every eligible per-cell workbook item's exact basis given a known set of skipped item
- * keys (`workbookItemKey(blockId, occurrence, text)`). Used during `judgedOutside.land()` to
- * compare hand-out vs live states against the batch's effective skips.
+ * keys (`workbookItemKey(blockId, occurrence, text)`). Used during `judgedOutside.land()` and
+ * `verifyClaims` to compute exact basis hashes and skip keys for a known skip set.
  */
 export function resolveWorkbookBasisWithActiveSkips(
   tables: readonly WorkbookTableInput[],
   storedSheets: Readonly<Record<string, string>> | undefined,
   activeSkippedItems: ReadonlySet<string>,
-  claimedItems?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  return resolveTopological(prepareWorkbook(tables, storedSheets, claimedItems), (item) =>
+  return resolveTopological(prepareWorkbook(tables, storedSheets), (item) =>
     activeSkippedItems.has(item.key),
   );
 }
@@ -766,7 +730,6 @@ export function resolveWorkbookBasis(
   tables: readonly WorkbookTableInput[],
   storedSheets: Readonly<Record<string, string>> | undefined,
   skipped: ReadonlySet<string>,
-  claimedItems?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
   const hashesByIndexKey = new Map<string, Set<string>>();
   for (const entry of skipped) {
@@ -781,7 +744,7 @@ export function resolveWorkbookBasis(
     set.add(parsed.basisHash);
   }
   return resolveTopological(
-    prepareWorkbook(tables, storedSheets, claimedItems),
+    prepareWorkbook(tables, storedSheets),
     (item, basisHash) => hashesByIndexKey.get(item.cellIndexKey)?.has(basisHash) === true,
   );
 }
@@ -795,23 +758,19 @@ export function resolveWorkbookBasisForCarry(
   tables: readonly WorkbookTableInput[],
   storedSheets: Readonly<Record<string, string>> | undefined,
   fromSkippedByCell: ReadonlyMap<string, ReadonlySet<string>>,
-  claimedItems?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  return resolveTopological(
-    prepareWorkbook(tables, storedSheets, claimedItems),
-    (item, basisHash) => {
-      if (!item.cell.cellRef) return false;
-      const cellKey = `${item.cell.cellRef}\u0000${item.sentenceIndex}`;
-      return fromSkippedByCell.get(cellKey)?.has(basisHash) === true;
-    },
-  );
+  return resolveTopological(prepareWorkbook(tables, storedSheets), (item, basisHash) => {
+    if (!item.cell.cellRef) return false;
+    const cellKey = `${item.cell.cellRef}\u0000${item.sentenceIndex}`;
+    return fromSkippedByCell.get(cellKey)?.has(basisHash) === true;
+  });
 }
 
 /**
  * Whether any row strictly above a reported workbook item on the same sheet carries NO claim mark
- * in `blocks` (`markedBlockIds`) and changed its live text since handout (`handoutTables`) (#3920,
- * PR #3954 concurrent-task guard). Marked data rows above a reported item (e.g. an accepted
- * contradicted figure) do not trigger a spurious refusal.
+ * in `blocks` (`markedBlockIds`) and changed its live text (or rows were inserted/deleted above)
+ * since handout (`handoutTables`) (#3920, PR #3954 concurrent-task guard). Marked data rows above
+ * a reported item (e.g. an accepted contradicted figure) do not trigger a spurious refusal.
  */
 export function unmarkedRowAboveChanged(
   handoutTables: readonly WorkbookTableInput[],
@@ -821,50 +780,41 @@ export function unmarkedRowAboveChanged(
 ): boolean {
   if (reportedItemKeys.length === 0) return false;
   const reportedSet = new Set(reportedItemKeys);
-  const maxOrderByTable = new Map<number, number>();
-  liveTables.forEach((table, tableIndex) => {
-    table.rows.forEach((row, rowIndex) => {
-      if (row.isHeader) return;
-      const order = rowOrderKey(row, rowIndex);
-      for (const cell of row.cells) {
-        for (const sentence of cell.sentences) {
-          if (
-            reportedSet.has(workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text))
-          ) {
-            const prev = maxOrderByTable.get(tableIndex);
-            if (prev === undefined || order > prev) maxOrderByTable.set(tableIndex, order);
+  const maxRowIndexOf = (tables: readonly WorkbookTableInput[]) => {
+    const maxByTable = new Map<number, number>();
+    tables.forEach((table, tableIndex) => {
+      table.rows.forEach((row, rowIndex) => {
+        if (row.isHeader) return;
+        for (const cell of row.cells) {
+          for (const sentence of cell.sentences) {
+            if (
+              reportedSet.has(workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text))
+            ) {
+              const prev = maxByTable.get(tableIndex);
+              if (prev === undefined || rowIndex > prev) maxByTable.set(tableIndex, rowIndex);
+            }
           }
         }
-      }
+      });
     });
-  });
+    return maxByTable;
+  };
+  const liveMaxByTable = maxRowIndexOf(liveTables);
+  const handoutMaxByTable = maxRowIndexOf(handoutTables);
 
-  for (const [tableIndex, maxOrder] of maxOrderByTable) {
+  for (const [tableIndex, maxIdx] of liveMaxByTable) {
     const hTable = handoutTables[tableIndex];
     const lTable = liveTables[tableIndex];
     if (!hTable || !lTable) return true;
-    const hRows = new Map<number, string>();
-    hTable.rows.forEach((row, rowIndex) => {
-      const order = rowOrderKey(row, rowIndex);
-      if (order < maxOrder) hRows.set(order, rowLiveLine(row) ?? "");
-    });
-    const lRows = new Map<number, { line: string; marked: boolean }>();
-    lTable.rows.forEach((row, rowIndex) => {
-      const order = rowOrderKey(row, rowIndex);
-      if (order < maxOrder) {
-        lRows.set(order, {
-          line: rowLiveLine(row) ?? "",
-          marked: row.cells.some((cell) => cell.blockId !== "" && markedBlockIds.has(cell.blockId)),
-        });
-      }
-    });
-    for (const [order, hLine] of hRows) {
-      const live = lRows.get(order);
-      if (!live) return true;
-      if (!live.marked && live.line !== hLine) return true;
-    }
-    for (const [order, live] of lRows) {
-      if (!hRows.has(order) && !live.marked) return true;
+    if (handoutMaxByTable.get(tableIndex) !== maxIdx) return true;
+    for (let r = 0; r < maxIdx; r++) {
+      const hRow = hTable.rows[r];
+      const lRow = lTable.rows[r];
+      if (!hRow || !lRow) return true;
+      const marked = lRow.cells.some(
+        (cell) => cell.blockId !== "" && markedBlockIds.has(cell.blockId),
+      );
+      if (!marked && (rowLiveLine(lRow) ?? "") !== (rowLiveLine(hRow) ?? "")) return true;
     }
   }
   return false;
