@@ -168,6 +168,7 @@ function firstItem(menu: HTMLElement | null, first = false): HTMLElement | undef
 let pointerLast = false;
 if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", () => (pointerLast = true), true);
+  window.addEventListener("mousedown", () => (pointerLast = true), true);
   window.addEventListener("keydown", () => (pointerLast = false), true);
 }
 
@@ -667,7 +668,10 @@ export function useSubmenu() {
       popoverTarget: id,
       // Shown already by the pointer coming onto it, a click mustn't close it again.
       popoverTargetAction: "show" as const,
-      onPointerEnter: () => show(false),
+      onPointerEnter: () => {
+        pointerLast = true;
+        show(false);
+      },
       onKeyDown: (event: KeyboardEvent) => {
         if (event.key !== "ArrowRight" && event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
@@ -680,10 +684,13 @@ export function useSubmenu() {
       popover: "auto" as const,
       onBeforeToggle: (event: ToggleEvent<HTMLDivElement>) => {
         setOpen(event.newState === "open");
-        if (event.newState === "open") placeBeside();
-        else if (menu.current) exitToward(menu.current, item.current);
+        if (event.newState === "open") {
+          menu.current?.toggleAttribute("data-pointer-open", pointerLast);
+          placeBeside();
+        } else if (menu.current) exitToward(menu.current, item.current);
       },
       onKeyDown: (event: KeyboardEvent) => {
+        menu.current?.removeAttribute("data-pointer-open");
         if (event.key === "ArrowLeft" || event.key === "Escape") {
           // Only the submenu closes, not the menu it is in.
           event.preventDefault();

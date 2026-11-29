@@ -13638,7 +13638,9 @@ export type NoteTurnProblem =
   /** It ended with no words and nothing changed (#3897). */
   | "no-reply"
   /** It landed with what it had said, the work it put in the background stopped unfinished (#3897). */
-  | "background-stopped";
+  | "background-stopped"
+  /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
+  | "bad-config";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",
@@ -13752,6 +13754,9 @@ export interface NoteTurn {
   endedAtAsk?: true;
 }
 
+/** Outcome of bringing back a discarded "Not sent" message for Undo (#3815). */
+export type RestoreDiscardedResult = "restored" | "already-restored" | "gone";
+
 /**
  * What the User's own AI does, or asks to do, with a tool of its own in a Note's conversation
  * (#3653): a command; a file it writes anew, changes or reads (`value` its path, from the
@@ -13794,9 +13799,9 @@ export interface NoteAction {
   /**
    * For a file, or a command that names one: the command-line AI that reads it as its own, which
    * may not be the one asking (Claude Code's CLAUDE.md, .claude/ and .mcp.json; Codex's .codex/,
-   * .agents/ and its own home).
+   * .agents/ and its own home; OpenCode's opencode.json, .opencode/, config folder and opencode.db).
    */
-  steers?: "claude-code" | "codex";
+  steers?: "claude-code" | "codex" | "opencode";
   /** For a file: where it really leads can't be told (a loop of links, say), so it is asked about. */
   unsure?: true;
   /** For a command: it keeps running in the background, or runs outside the AI's own sandbox. */
@@ -16745,6 +16750,16 @@ export interface CoreApi {
    */
   discardInNote(conversationId: string, turnId: string): Promise<void>;
   /**
+   * Brings back a discarded "Not sent" message in its original place, for Undo (#3815).
+   * Says whether it was restored, was already back, or can't be brought back because the
+   * conversation or turn is gone.
+   */
+  restoreDiscardedInNote(
+    conversationId: string,
+    turnId: string,
+    request: string,
+  ): Promise<RestoreDiscardedResult>;
+  /**
    * Sends a message held for the conversation at once (#3765): into the request running, whose AI
    * takes it at its next step, or as a request of its own when none runs. Any other does nothing.
    * Refused while its editor is open in a window.
@@ -16799,7 +16814,7 @@ export interface CoreApi {
    * The command-line AIs a request at a Note's foot can run on here, by their pairing's client: each
    * one's command is on this computer's path (ADR-0034). Looking starts nothing.
    */
-  ownAiRunsHere(): Promise<("claude-code" | "codex")[]>;
+  ownAiRunsHere(): Promise<("claude-code" | "codex" | "opencode")[]>;
   /**
    * The file an outside agent handed over that this Note checks, with its versions (#3412); null
    * for a Note that checks none.
@@ -17717,6 +17732,7 @@ const methods: Record<CoreApiMethod, true> = {
   askInNote: true,
   stopInNote: true,
   discardInNote: true,
+  restoreDiscardedInNote: true,
   sendNowInNote: true,
   editHeldInNote: true,
   answerInNote: true,

@@ -15426,8 +15426,10 @@ svg.app-icon.row-file-mark {
   height: 14px;
 }
 
-/* A menu opened with the pointer shows no item in focus until a key is pressed (DESIGN.md, Menus; #3761). */
-[role="menu"][data-pointer-open] :focus-visible:not(:hover) {
+/* A menu opened with the pointer shows no item in focus until a key is pressed (DESIGN.md, Menus; #3761, #3815). */
+[role="menu"][data-pointer-open] :focus-visible {
   outline: none;
+}
+[role="menu"][data-pointer-open] :focus-visible:not(:hover) {
   background-color: transparent;
 }

@@ -60,6 +60,7 @@ import {
 import { useNotices } from "./notices";
 import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
 import { useAppStore } from "./store";
+import { UndoRefused, useUndo } from "./undo";
 
 export {
   consumeNoteHistoryRequest,
@@ -549,8 +550,14 @@ export function listen(): void {
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
     if (changed.conversationId) {
       const cols = useNoteColumns.getState();
-      if (Object.values(cols.activeByPairing).includes(changed.conversationId)) {
-        useNoteColumns.setState((state) => ({ changed: state.changed + 1 }));
+      const cached = cols.turnsCache?.conversationId === changed.conversationId;
+      if (Object.values(cols.activeByPairing).includes(changed.conversationId) || cached) {
+        useNoteColumns.setState((state) => ({
+          changed: state.changed + 1,
+          ...(state.turnsCache?.conversationId === changed.conversationId && !state.open
+            ? { turnsCache: null }
+            : {}),
+        }));
       }
     }
   });
@@ -846,6 +853,46 @@ export async function discardInNote(conversationId: string, turnId: string): Pro
   askedTab.delete(turnId);
   askedHere.delete(turnId);
   readAgain();
+}
+
+const discarding = new Set<string>();
+
+/**
+ * Discards a "Not sent" message and puts it on the app's Undo line so Undo brings it back in place (#3815).
+ */
+export async function discardUnsentInNote(
+  conversationId: string,
+  turn: { id: string; request: string },
+): Promise<void> {
+  if (discarding.has(turn.id)) return;
+  discarding.add(turn.id);
+  const activePairing = Object.entries(useNoteColumns.getState().activeByPairing).find(
+    ([, id]) => id === conversationId,
+  )?.[0];
+  try {
+    await discardInNote(conversationId, turn.id);
+    useUndo.getState().push({
+      said: (t) => t("noteColumn.discarded"),
+      name: (t) => t("undo.name.discardMessage"),
+      undo: async () => {
+        const result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+        if (result === "already-restored") {
+          readAgain();
+          throw new UndoRefused((t) => t("noteColumn.discarded.alreadyBack"), null);
+        }
+        if (result === "gone") throw new UndoRefused((t) => t("noteColumn.discarded.gone"), null);
+        if (activePairing && useNoteColumns.getState().activeByPairing[activePairing] === null) {
+          selectConversation(activePairing, conversationId);
+        }
+        readAgain();
+      },
+      redo: async () => {
+        await discardInNote(conversationId, turn.id);
+      },
+    });
+  } finally {
+    discarding.delete(turn.id);
+  }
 }
 
 /** Sends a message held for the conversation at once (#3765), and reads the conversation again. */

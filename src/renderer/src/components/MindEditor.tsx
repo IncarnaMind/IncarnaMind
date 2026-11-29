@@ -240,6 +240,7 @@ import { MeetingFillAt } from "./MeetingFillAt";
 import { MindNotice } from "./MindNotice";
 import { meetingTemplateSlashItems } from "./meetings/MeetingTemplatePicker";
 import { NoteAsk, NoteConversationButton } from "./noteAsk/NoteAsk";
+import { setNoteMoreFilled } from "./tabs/noteControls";
 import { useTabPlace } from "./tabs/tabItems";
 
 /** The Block at the top of the Note's view, and how far into it the view starts. */
@@ -1339,6 +1340,12 @@ function MindEditorView({
     },
     [editor],
   );
+
+  useLayoutEffect(() => {
+    if (!tabId || !slots.more) return;
+    setNoteMoreFilled(tabId, true);
+    return () => setNoteMoreFilled(tabId, false);
+  }, [tabId, slots.more]);
 
   return (
     <MindIdContext.Provider value={mindId}>

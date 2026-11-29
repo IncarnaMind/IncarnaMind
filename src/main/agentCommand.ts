@@ -57,7 +57,17 @@ const MAX_SHORT_OUTPUT = 16 * 1024 * 1024;
 export async function short(
   command: string,
   args: string[],
-  { env, cwd, signal }: { env?: Record<string, string>; cwd?: string; signal?: AbortSignal } = {},
+  {
+    env,
+    cwd,
+    signal,
+    timeoutMs = SHORT_MS,
+  }: {
+    env?: Record<string, string>;
+    cwd?: string;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  } = {},
 ): Promise<Short> {
   if (signal?.aborted) return { kind: "no-answer" };
   let child: Awaited<ReturnType<typeof processes.spawn>>;
@@ -88,7 +98,7 @@ export async function short(
   let timer: NodeJS.Timeout | undefined;
   let onAbort: (() => void) | undefined;
   const deadline = new Promise<"late">((resolve) => {
-    timer = setTimeout(() => resolve("late"), SHORT_MS);
+    timer = setTimeout(() => resolve("late"), timeoutMs);
     onAbort = () => resolve("late");
     signal?.addEventListener("abort", onAbort, { once: true });
     // Stopped while it was starting, before the listener was there.
@@ -408,12 +418,17 @@ export interface JsonLines<T> {
    */
   end?(): void;
   signal: AbortSignal;
-  /** The most its whole messages may hold; past it, it is stopped. */
+  /** The most one request's whole messages may hold; past it, the run is stopped. */
   maxBytes: number;
-  /** The most it may print in all, the messages `counted` leaves out included. */
+  /** The most one request may print in raw bytes, the messages `counted` leaves out included. */
   rawMaxBytes: number;
   /** Whether a message counts towards `maxBytes`: one that repeats what whole messages say doesn't. */
   counted?(message: Record<string, unknown>): boolean;
+  /**
+   * Whether a message starts a new request in the same run (#3815): resets the per-request output
+   * counters before counting this message.
+   */
+  startsRequest?(message: Record<string, unknown>): boolean;
   /** How long it may send nothing that `progressed` counts before it is stopped as stalled. */
   stallMs?: number;
   /**
@@ -423,8 +438,8 @@ export interface JsonLines<T> {
   progressed?(message: Record<string, unknown>): boolean;
   /** Whether it waits on something that may take long without a word, which doesn't count towards `stallMs`. */
   busy?(): boolean;
-  /** Written to its input before the first line is read. */
-  begin?(stdin: Writable): void;
+  /** Written to its input before the first line is read; `reset` clears the per-request output caps. */
+  begin?(stdin: Writable, reset: () => void): void;
   /** Each message, from the first; a value ends the reading with it, and one that throws stops it. */
   onMessage(message: Record<string, unknown>, stdin: Writable): T | undefined;
 }
@@ -467,13 +482,19 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
   };
   let bytes = 0;
   let raw = 0;
+  let partial = 0;
   let tooMuch = false;
+  const reset = () => {
+    bytes = 0;
+    raw = 0;
+  };
   // A clock that stands still while the computer sleeps: a sleep isn't a stall.
   let heard = performance.now();
   let stalled = false;
   child.stdout.on("data", (chunk: Buffer) => {
-    raw += chunk.length;
-    if (raw <= run.rawMaxBytes) return;
+    const nl = chunk.lastIndexOf(0x0a);
+    partial = nl === -1 ? partial + chunk.length : chunk.length - nl - 1;
+    if (partial <= run.rawMaxBytes) return;
     tooMuch = true;
     stop();
   });
@@ -494,7 +515,7 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
   signal.addEventListener("abort", stop, { once: true });
   try {
     signal.throwIfAborted();
-    run.begin?.(stdin);
+    run.begin?.(stdin, reset);
     for await (const line of lines) {
       signal.throwIfAborted();
       // Lines read before the output passed its limit still come once it is stopped: none counts.
@@ -506,8 +527,11 @@ export async function readJsonLines<T>(child: ChildProcess, run: JsonLines<T>): 
         throw new UnreadableLineError(agent);
       }
       if (run.progressed?.(message) ?? true) heard = performance.now();
-      if (run.counted?.(message) ?? true) bytes += Buffer.byteLength(line);
-      if (bytes > run.maxBytes) {
+      if (run.startsRequest?.(message)) reset();
+      const lineBytes = Buffer.byteLength(line);
+      raw += lineBytes + 1;
+      if (run.counted?.(message) ?? true) bytes += lineBytes;
+      if (raw > run.rawMaxBytes || bytes > run.maxBytes) {
         tooMuch = true;
         stop();
         break;
