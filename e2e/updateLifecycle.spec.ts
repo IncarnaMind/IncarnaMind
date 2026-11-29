@@ -26,6 +26,7 @@ import {
   prepareLifecycleApps,
   printedDevToolsPort,
   startLifecycleCopy,
+  waitForHelpersToEnd,
   windowsOf,
   windowsOfCopy,
 } from "./lifecycle";
@@ -105,6 +106,7 @@ test.afterEach(async () => {
       if (existsSync(path)) await test.info().attach(name, { path, contentType: "text/plain" });
   } finally {
     await expect.poll(() => killCopies(tag), { timeout: 30_000 }).toEqual([]);
+    await waitForHelpersToEnd(data);
     await removeDataFolder(data);
     await rm(home, { recursive: true, force: true, maxRetries: 3 });
   }
