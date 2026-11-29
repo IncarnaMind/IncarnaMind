@@ -924,4 +924,71 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     expect(decoded.text).toContain(followUpText);
     await reopened.close();
   });
+
+  // protects=#3906 Check on a reply while its Note's Documents are still being read says so and starts nothing, then checks the reply once they are read; fails_when=the User's own AI is started only to be refused, and the reply ends on "finished without marking this note"
+  it("says a reply's Documents are still being read, starts nothing, and checks it once they are", async () => {
+    const given: string[] = [];
+    const run = runner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      if (!targetId.startsWith("reply:")) {
+        return { kind: "finished", reply: `${FERRY} [cite:zzzzzz.9]` };
+      }
+      const result = (await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: targetId },
+      })) as { isError?: boolean; content?: { text?: string }[] };
+      given.push(result.isError ? `refused: ${result.content?.[0]?.text ?? ""}` : "given");
+      return { kind: "finished", reply: "Checked." };
+    });
+    const { promise: readingHeldUntil, resolve: release } = Promise.withResolvers<void>();
+    const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { canvasFiles, ownAi: run.adapter, readingHeldUntil },
+      { modelSetUp: false },
+    );
+    const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    const sources = await createSourceFolder();
+    const { documents } = await core.addDocuments(
+      [await writeSourceFile(sources, "Harbour Report.md", `# Harbour Report\n\n${FERRY}\n`)],
+      { groupId: harbour.id },
+    );
+    const [report] = documents;
+    if (!report) throw new Error("The Document wasn't added.");
+    await core.setAgentsEnabled(true);
+    const claude = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [harbour.id],
+      propose: true,
+    });
+    const mind = await core.createMind({ title: "Harbour notes", folderId: harbour.id });
+    const turns: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => turns.push(event));
+    const checks: ReplyCheckEnd[] = [];
+    core.on("agents.replyCheck", (event) => checks.push(event));
+    const ended = () => turns.find((each) => each.state !== "working");
+
+    await core.askInNote({ mindId: mind.id, words: "How many passengers did the ferry carry?" });
+    await expect.poll(ended, { timeout: 5_000 }).toBeDefined();
+    const turnId = ended()?.turnId ?? "";
+    expect(ended()?.citations).toHaveLength(1);
+
+    expect(await core.checkReplyWithOwnAi(turnId)).toMatchObject({
+      kind: "problem",
+      pairing: { id: claude.pairing.id },
+      problem: "reading",
+    });
+    expect(run.runs).toHaveLength(1);
+    expect(translate("en", "agents.ownCheck.problem.reading")).toBe(
+      "The Documents are still being read. Check again in a minute.",
+    );
+
+    release();
+    await waitForProcessing(core, [report.id]);
+    expect(await core.checkReplyWithOwnAi(turnId)).toMatchObject({ kind: "started" });
+    await expect.poll(() => checks.length, { timeout: 5_000 }).toBe(1);
+    expect(given).toEqual(["given"]);
+    await core.close();
+  });
 });

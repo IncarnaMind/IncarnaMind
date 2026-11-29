@@ -337,6 +337,8 @@ export interface LaunchOptions {
   ownCodex?: string;
   /** The command that stands in for the User's OpenCode in a Note's conversation (#3653). */
   ownOpenCode?: string;
+  /** Documents wait to be read until the test lets them go (`releaseReading`, #3906). Test build only. */
+  holdReading?: boolean;
   /**
    * Origin of a local HTTP server standing in for the one-press Claude Code installer (#3638).
    */
@@ -450,6 +452,7 @@ export async function launchApp(
     claudeInstaller,
     ownCodex,
     ownOpenCode,
+    holdReading = false,
     extraEnv,
     extraArgs = [],
     trace = false,
@@ -515,6 +518,7 @@ export async function launchApp(
     INCARNAMIND_TEST_CLAUDE_INSTALLER: claudeInstaller,
     INCARNAMIND_TEST_OWN_CODEX: ownCodex,
     INCARNAMIND_TEST_OWN_OPENCODE: ownOpenCode,
+    INCARNAMIND_TEST_HOLD_READING: holdReading ? "1" : undefined,
     ...extraEnv,
   });
 
@@ -3620,6 +3624,15 @@ export async function expectExampleInFront(window: Page): Promise<void> {
 export async function openExample(window: Page): Promise<void> {
   await pointAndClick(window, exampleRow(window).first());
   await expect(frontMind(window)).toBeVisible();
+}
+
+/** Lets the Documents an app launched with `holdReading` holds back be read (#3906). */
+export async function releaseReading(app: ElectronApplication): Promise<void> {
+  await app.evaluate(() => {
+    const hold = (globalThis as { incarnamindReading?: { release(): void } }).incarnamindReading;
+    if (!hold) throw new Error("The app wasn't launched with holdReading.");
+    hold.release();
+  });
 }
 
 /** The name of the Mind the User is in, as its tab shows it. */

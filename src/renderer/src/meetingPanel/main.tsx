@@ -5,7 +5,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { showAppearance } from "../appearance";
-import { core } from "../core";
+import { core, files } from "../core";
 import { installErrorLog } from "../errorLog";
 import "../fonts.css";
 import { useMeetings } from "../meetings";
@@ -17,6 +17,7 @@ import "./meetingPanel.css";
 
 installErrorLog();
 installMotion();
+document.documentElement.dataset.titleBar = files.titleBar;
 
 const report = (error: unknown) => useAppStore.getState().reportError(error);
 core.getSettings().then((settings) => useAppStore.setState({ settings }), report);

@@ -71,6 +71,26 @@ for (const language of ["en", "zh-CN"] as const) {
       ).toBe(language === "en" ? "Checking…" : "正在核对…");
     });
 
+    // protects=#3906: a Check waiting for its Documents to be read says so in its own words, with the full line as its title, and holds its widest running room so nothing moves; fails_when=it reads as an ordinary run, the line is lost, or its room changes
+    test("a Check waiting for its Documents to be read says Reading, with the line as its title", () => {
+      const line = t("checks.running.reading");
+      const view = checkButtonOf(
+        input({ running: { words: line, done: 0, total: 0, short: t("checkButton.reading") } }),
+        t,
+        language,
+      );
+      expect(view).toMatchObject({
+        kind: "checking",
+        words: language === "en" ? "Reading…" : "正在读取…",
+        title: line,
+        mark: "running",
+        widest: language === "en" ? "Checking… 2 of 2" : "正在核对 2/2…",
+      });
+      expect(line).toBe(
+        language === "en" ? "Waiting for the Documents to be read…" : "正在等待文档读取完成…",
+      );
+    });
+
     // protects=#3765: the button carries the words a run would say at their widest, from the sentences a run could cover, so the tab strip counts its room before a press; fails_when=the widest words are missing, or count fewer sentences than the Note has
     test("carries its running words at their widest, whatever it shows now", () => {
       const widest = language === "en" ? "Checking… 2 of 2" : "正在核对 2/2…";

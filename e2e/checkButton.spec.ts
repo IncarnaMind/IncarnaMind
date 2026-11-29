@@ -1,4 +1,4 @@
-import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
@@ -22,6 +22,7 @@ import {
   openExample,
   openSettings,
   pointAndClick,
+  releaseReading,
   removeDataFolder,
   saveProviderUnasked,
   setLanguage,
@@ -67,6 +68,9 @@ const WORDS = {
     needsAi: "Checking needs your AI",
     connect: "Connect your AI",
     summary: "Write a summary of the ferry interviews",
+    reading: "Waiting for the Documents to be read…",
+    readingShort: "Reading…",
+    noDocuments: "Nothing to check against: add Documents first.",
   },
   "zh-CN": {
     check: "核对",
@@ -78,6 +82,9 @@ const WORDS = {
     needsAi: "核对需要连接你的 AI",
     connect: "连接你的 AI",
     summary: "写一份渡轮访谈的总结",
+    reading: "正在等待文档读取完成…",
+    readingShort: "正在读取…",
+    noDocuments: "没有可核对的文档：请先添加文档。",
   },
 } as const;
 
@@ -697,6 +704,137 @@ test.describe("with the User's own AI", () => {
         });
         await pointAndClick(window, window.getByTestId("note-check-stop"));
         await expect(button).toHaveAttribute("data-state", "check");
+      } finally {
+        await app.close();
+      }
+    });
+
+    // protects=#3906 a new User who presses Check on the example before its Documents are read: one press shows the Note's usual running state with Stop and a line saying the Documents are still being read, Stop ends it with nothing asked, and pressed again it starts the check by itself once they are read; a Library with no Documents at all keeps its words; fails_when=the press says "add Documents first", needs a second press after the Documents are read, asks the User's AI before they are read, or Stop leaves anything running
+    test(`on the example before its Documents are read, one press waits for them with Stop, then starts the check by itself (${language})`, async () => {
+      test.setTimeout(180_000);
+      const mode = join(bin, "mode");
+      const runs = async () =>
+        (await readFile(`${mode}.starts`, "utf8").catch(() => ""))
+          .split("\n")
+          .filter((line) => line.startsWith("run")).length;
+      const { app, window } = await launchApp(dataDir, {
+        home,
+        ownAi: join(bin, "claude"),
+        examples: true,
+        holdReading: true,
+        extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: mode },
+      });
+      try {
+        await acceptPlainTextKeys(window);
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        await setWindowSize(app, window, SIZES[0][0], SIZES[0][1]);
+        await window.evaluate(async (all) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.setAgentsEnabled(true);
+          await bridge.connectAgent({
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [all],
+          });
+        }, ALL_SHARED_ID);
+        await openExample(window);
+        // Whether the words for a Library with no Documents were ever drawn, however briefly.
+        await window.evaluate((said) => {
+          const seen = { said: false };
+          (globalThis as { noDocumentsSaid?: typeof seen }).noDocumentsSaid = seen;
+          new MutationObserver(() => {
+            if (document.body.textContent?.includes(said)) seen.said = true;
+          }).observe(document.body, { childList: true, subtree: true, characterData: true });
+        }, words.noDocuments);
+        const noDocumentsSaid = () =>
+          window.evaluate(
+            () => (globalThis as { noDocumentsSaid?: { said: boolean } }).noDocumentsSaid?.said,
+          );
+        const button = noteCheck(window);
+        const stop = window.getByTestId("note-check-stop");
+        await expect(button).toHaveAttribute("data-state", "check");
+
+        // Pressed while the Documents wait to be read: the running state, with Stop and the line.
+        const place = window.getByTestId("note-check-place");
+        const room = await place.boundingBox();
+        await writeFile(mode, "wait");
+        await pointAndClick(window, button);
+        await expect(button).toHaveAttribute("title", words.reading);
+        await motionSettled(window);
+        const waiting = await place.boundingBox();
+        if (!room || !waiting) throw new Error("The Note's Check isn't drawn.");
+        // It grows into the room the strip keeps for a run, from its end: the controls after it stay.
+        expect(waiting.x + waiting.width).toBeCloseTo(room.x + room.width, 0);
+        await atEachSize(app, window, `example-reading-${language}`, async () => {
+          await expect(button).toHaveAttribute("data-state", "checking");
+          await expect(button).toHaveAttribute("title", words.reading);
+          await expect(button.locator(".note-check-words")).toHaveText(words.readingShort);
+          expect(await wordDrawn(button)).toBe(true);
+          expect(await hittable(stop)).toBe(true);
+          await expect(window.getByTestId("check-card")).toHaveCount(0);
+        });
+        expect(await runs()).toBe(0);
+        // Stop ends the wait: nothing was asked, and nothing is said.
+        await pointAndClick(window, stop);
+        await expect(button).toHaveAttribute("data-state", "check");
+        await expect(window.getByTestId("check-card")).toHaveCount(0);
+        expect(await runs()).toBe(0);
+
+        // Pressed again, it waits again, then starts by itself once the Documents are read.
+        await pointAndClick(window, button);
+        await expect(button).toHaveAttribute("title", words.reading);
+        await releaseReading(app);
+        await expect.poll(runs, { timeout: 60_000 }).toBe(1);
+        await expect(button).not.toHaveAttribute("title", words.reading);
+        await atEachSize(app, window, `example-read-checking-${language}`, async () => {
+          await expect(button).toHaveAttribute("data-state", "checking");
+          expect(await hittable(stop)).toBe(true);
+          await expect(window.getByTestId("check-card")).toHaveCount(0);
+        });
+        await pointAndClick(window, stop);
+        await expect(button).toHaveAttribute("data-state", "check");
+        // The Documents read, a check marks the example's sentences against them.
+        await writeFile(mode, "check");
+        await pointAndClick(window, button);
+        await expect(button).toHaveAttribute("data-state", "look", { timeout: 30_000 });
+        expect(await noDocumentsSaid()).toBe(false);
+      } finally {
+        await app.close();
+      }
+    });
+
+    // protects=#3906 a Library with no Documents at all keeps its words, with the User's own AI connected, and waits for nothing; fails_when=the press waits, asks the AI, or the words change
+    test(`with no Documents at all, Check still says to add them first (${language})`, async () => {
+      test.setTimeout(120_000);
+      const mode = join(bin, "mode");
+      const { app, window } = await launchApp(dataDir, {
+        home,
+        ownAi: join(bin, "claude"),
+        extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: mode },
+      });
+      try {
+        await acceptPlainTextKeys(window);
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        await setWindowSize(app, window, SIZES[0][0], SIZES[0][1]);
+        await window.evaluate(async (all) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.setAgentsEnabled(true);
+          await bridge.connectAgent({
+            name: "Claude Code",
+            client: "claude-code",
+            folderIds: [all],
+          });
+        }, ALL_SHARED_ID);
+        await noteOf(window, UNSUPPORTED);
+        await pointAndClick(window, noteCheck(window));
+        const problem = window.getByTestId("check-card").getByTestId("checks-problem");
+        await atEachSize(app, window, `empty-library-${language}`, async () => {
+          await expect(problem).toContainText(words.noDocuments);
+          await expect(noteCheck(window)).not.toHaveAttribute("data-state", "checking");
+        });
+        expect(await readFile(`${mode}.starts`, "utf8").catch(() => "")).not.toMatch(/^run/m);
       } finally {
         await app.close();
       }

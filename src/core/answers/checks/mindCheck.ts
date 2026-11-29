@@ -129,6 +129,11 @@ export interface MindCheckOptions extends RunChecksOptions {
   scopeOf(mindId: string, allDocuments: boolean): MindCheckScope;
   /** Settles once `scopeOf` can tell every copy of the file a Note was imported from, or `stop` aborts (#2216). */
   evidenceReady(stop: AbortSignal, mindId: string): Promise<void>;
+  /**
+   * Settles once none of the Documents `scopeOf` takes is still being read, or after a while
+   * (#3906): false when `stop` aborted it, or the core closed.
+   */
+  documentsRead(stop: AbortSignal, mindId: string, allDocuments: boolean): Promise<boolean>;
   /** The Folder the Mind is in; null for none. */
   mindFolder(mindId: string): string | null;
   /** What the Citations quote, each Document named as it is now. */
@@ -242,6 +247,8 @@ export function createMindCheck(options: MindCheckOptions) {
     running: boolean;
     /** The window went while the run was on: no watch will follow, so the claims end frees the Note. */
     windowGone: boolean;
+    /** Ends its wait for the Documents to be read (`waitForCheckDocuments`), while it waits. */
+    waiting?: AbortController;
   }
 
   /**
@@ -253,7 +260,10 @@ export function createMindCheck(options: MindCheckOptions) {
 
   const release = (requestId: string) => {
     for (const [mindId, held] of checking)
-      if (held.requestId === requestId) checking.delete(mindId);
+      if (held.requestId === requestId) {
+        held.waiting?.abort();
+        checking.delete(mindId);
+      }
   };
 
   const modelOf = (mindId: string): ChatModelChoice | null =>
@@ -663,7 +673,7 @@ export function createMindCheck(options: MindCheckOptions) {
     }
     const { fresh, again } = sent;
     if (fresh.length + again.length === 0) return { kind: "nothing" };
-    const { empty, folderId } = options.scopeOf(mindId, everywhere(allDocuments, sent));
+    const { empty, folderId, reading } = options.scopeOf(mindId, everywhere(allDocuments, sent));
     if (empty) return empty;
     return {
       kind: "ready",
@@ -671,6 +681,7 @@ export function createMindCheck(options: MindCheckOptions) {
       findsClaims: fresh.length > 0,
       inFolder: folderId !== null && sent.widened.size === 0,
       model: modelOf(mindId),
+      ...(reading > 0 && { reading }),
     };
   }
 
@@ -1085,16 +1096,47 @@ export function createMindCheck(options: MindCheckOptions) {
       return true;
     },
 
+    /** See `CoreApi.waitForCheckDocuments`. */
+    async waitForCheckDocuments(input: unknown): Promise<boolean> {
+      if (!isRecord(input)) throw new InvalidInputError({ key: "error.mindCheck.request" });
+      const { requestId } = input;
+      if (typeof requestId !== "string" || requestId === "") {
+        throw new InvalidInputError({ key: "error.mindCheck.request" });
+      }
+      const mindId = parseMindId(input.mindId);
+      options.requireMind(mindId);
+      const held = checking.get(mindId);
+      // Only the request that keeps the Note waits, before its run: one wait for one press.
+      if (held?.requestId !== requestId || held.running || held.waiting) {
+        throw new InvalidInputError({ key: "error.mindCheck.request" });
+      }
+      const waiting = new AbortController();
+      held.waiting = waiting;
+      const tracked = options.track(requestId, mindId);
+      const stop = AbortSignal.any([tracked.signal, waiting.signal]);
+      try {
+        return await options.documentsRead(stop, mindId, input.allDocuments === true);
+      } finally {
+        tracked.done();
+        if (held.waiting === waiting) held.waiting = undefined;
+        // Stopped while it waits, as a run unwinds: the Note is free for the next Check.
+        if (tracked.signal.aborted) release(requestId);
+      }
+    },
+
     /**
      * The window is gone, or its page started again (#2240): a Note its Check was being planned
-     * on, and hadn't run, is free again for another window's Check.
+     * on, and hadn't run, is free again for another window's Check, and its wait ends.
      */
     forgetCheckWindow(clientId: string): void {
       for (const [mindId, held] of checking)
         if (held.clientId === clientId) {
           // A running Check keeps the Note: only the claims end can free it, having lost its window.
           if (held.running) held.windowGone = true;
-          else checking.delete(mindId);
+          else {
+            held.waiting?.abort();
+            checking.delete(mindId);
+          }
         }
     },
 

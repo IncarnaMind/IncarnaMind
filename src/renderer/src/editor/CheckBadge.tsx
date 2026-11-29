@@ -176,7 +176,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   const askedFailed = asked?.asked.state === "failed";
   const waiting = askingMind || askingContradictions || problem || askedFailed;
   const progress = run
-    ? { words: run.words, done: run.done, total: run.total }
+    ? { words: run.words, done: run.done, total: run.total, short: run.short }
     : backgroundRun && asked
       ? { words: asked.words, done: 0, total: 0 }
       : null;
