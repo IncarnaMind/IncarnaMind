@@ -6,10 +6,16 @@
  */
 
 import { beforeAll, describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { ASKED_CHECK_MS } from "../../src/core/agents/askedChecks";
 import { explanationLanguage } from "../../src/core/answers/checks/explanations";
-import type { OwnAiCheckEnd } from "../../src/core/api";
+import {
+  MIND_CONTENT_FIELD,
+  type NoteTurnEvent,
+  type OwnAiCheckEnd,
+  type ReplyCheckEnd,
+} from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -434,8 +440,11 @@ describe("a check the User asks of their own AI, on a Chinese Note they wrote (#
   });
 });
 
-/** A Note the User wrote in Chinese, in a Folder their Claude Code reaches, with no model set up. */
-async function written(adapters: Parameters<typeof startAgentsCore>[1] = {}) {
+/** A Note the User wrote, in Chinese unless `paragraphs` say, in a Folder their Claude Code reaches, with no model set up. */
+async function written(
+  adapters: Parameters<typeof startAgentsCore>[1] = {},
+  paragraphs = [SPRING_ZH, PENGUINS_ZH],
+) {
   const { core } = await startAgentsCore(checkingModel({}), adapters, { modelSetUp: false });
   const sources = await createSourceFolder();
   const [tides] = await addAndProcess(core, [await writeSourceFile(sources, "潮汐.md", TIDES_ZH)]);
@@ -451,7 +460,10 @@ async function written(adapters: Parameters<typeof startAgentsCore>[1] = {}) {
   });
   const mind = await core.createMind({ title: "潮汐笔记", folderId: coast.id });
   const client = await connectToMind(core, mind.id);
-  writeMind(client, [note(SPRING_ZH), note(PENGUINS_ZH)]);
+  writeMind(
+    client,
+    paragraphs.map((text) => note(text)),
+  );
   await client.settled();
   return { core, pairing, launch, mindId: mind.id };
 }
@@ -530,6 +542,90 @@ describe("a check that ends without reporting again what it was asked to explain
     })) as { isError?: boolean };
     expect(over.isError).toBe(true);
     expect((await cards(core, mindId)).size).toBe(2);
+  });
+});
+
+describe("a check of a reply in the Note's conversation, written in another language than the Note (#3886)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=a reply's check asks for explanations in the language of the reply its marks are on; fails_when=the conversation's Note decides it, so a Chinese reply in an English Note keeps English explanations, or its Chinese ones are asked for in English
+  it("asks for explanations in the reply's own language, not its Note's", async () => {
+    const reports: Reported[] = [];
+    const ownAi: OwnAiRunner = {
+      installed: async () => true,
+      purge: async () => true,
+      choosesModes: (client) => client === "claude-code",
+      status: async () => ({ kind: "ready" }),
+      async run(request) {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        const targetId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        if (!targetId.startsWith("reply:")) {
+          const { passages } = structured<{ passages: { text: string }[] }>(
+            await agent.callTool({
+              name: "search",
+              arguments: { query: "大潮 每月 两次 潮差", cited: true },
+            }),
+          );
+          const text = passages.map((each) => each.text).join("\n");
+          const handle = (words: string) =>
+            text.match(new RegExp(`(\\[cite:[a-z0-9]{6}\\.\\d+\\])\\s*[^\\n]*${words}`))?.[1] ?? "";
+          return {
+            kind: "finished",
+            reply: `大潮每月出现两次。 ${handle("两次")} 大潮的潮差是一个月中最大的。 ${handle("潮差")}`,
+          };
+        }
+        const given = structured<Task>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: targetId } }),
+        );
+        const twice = await cited(agent, "大潮 每月 两次", "大潮每月出现两次");
+        const largest = await cited(agent, "大潮 潮差 最大", "大潮的潮差是一个月中最大的。");
+        const results = (spring: string) =>
+          given.sentences.map(({ n }, index) =>
+            index === 0
+              ? { n, verdict: "supported", cites: [twice], explanation: spring }
+              : {
+                  n,
+                  verdict: "supported",
+                  cites: [largest],
+                  explanation: "文档写的是大潮潮差最大。",
+                },
+          );
+        reports.push(await report(agent, targetId, given.task, results(ENGLISH)));
+        reports.push(await report(agent, targetId, given.task, results("文档写的是每月两次。")));
+        return { kind: "finished", reply: "Checked." };
+      },
+    };
+    const { core, mindId } = await written({ ownAi }, [SPRING, NEAP]);
+    const turns: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => turns.push(event));
+    const ends: ReplyCheckEnd[] = [];
+    core.on("agents.replyCheck", (event) => ends.push(event));
+
+    await core.askInNote({ mindId, words: "大潮多久一次？" });
+    await expect.poll(() => turns.some((each) => each.state !== "working")).toBe(true);
+    const turn = turns.find((each) => each.state !== "working");
+    expect(turn?.citations).toHaveLength(2);
+    await core.checkReplyWithOwnAi(turn?.turnId ?? "");
+    await expect.poll(() => ends.length).toBe(1);
+    expect(ends[0]?.outcome).toBe("landed");
+
+    expect(reports[0]).toMatchObject({
+      marked: 2,
+      next: translate("en", "agents.check.replyExplainInChinese", { sentences: "1" }),
+    });
+    expect(reports[1]).toMatchObject({ marked: 2, next: null });
+    const checked = (await core.noteTurnsForMind(mindId)).find((each) => each.id === turn?.turnId);
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, checked?.checkDoc ?? new Uint8Array());
+    const spans = claimSpans(readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }));
+    expect(spans.map((span) => [span.check.state, span.check.says])).toEqual([
+      ["supported", "文档写的是每月两次。"],
+      ["supported", "文档写的是大潮潮差最大。"],
+    ]);
+    doc.destroy();
   });
 });
 

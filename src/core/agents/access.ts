@@ -127,7 +127,13 @@ import type { Footnote } from "../mindText";
 import { insertBlocks } from "../noteAdding";
 import { callMarkupIn } from "../tools/callMarkup";
 import { type Looking, lookingText } from "./ask";
-import type { AskedChecks, CallHears, RunGrant, SelectedInBlock } from "./askedChecks";
+import {
+  type AskedChecks,
+  type CallHears,
+  type RunGrant,
+  replyTurnIdOf,
+  type SelectedInBlock,
+} from "./askedChecks";
 import {
   type AgentCanvasListed,
   type AgentCanvasPublished,
@@ -800,11 +806,18 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["too-long", "agents.check.changeTooLong"],
 ];
 
-/** The line `next` gives for results to explain again in the Note's language (#3886). */
-const EXPLAIN_IN_LINES: Readonly<Record<Language, MessageKey>> = {
-  "zh-CN": "agents.check.explainInChinese",
-  en: "agents.check.explainInEnglish",
-};
+/**
+ * The line `next` gives for results to explain again in the language of the text checked: a
+ * Note's, or a reply's own, as a reply's check marks the reply (#3886).
+ */
+const EXPLAIN_IN_LINES: Readonly<Record<"note" | "reply", Readonly<Record<Language, MessageKey>>>> =
+  {
+    note: { "zh-CN": "agents.check.explainInChinese", en: "agents.check.explainInEnglish" },
+    reply: {
+      "zh-CN": "agents.check.replyExplainInChinese",
+      en: "agents.check.replyExplainInEnglish",
+    },
+  };
 
 // ---------------------------------------------------------------------------
 // What it needs
@@ -5480,9 +5493,14 @@ export function createAgentAccess(
           ...(again ? [t("agents.check.reportAgain"), ...workings] : []),
           ...(explainIn
             ? [
-                t(EXPLAIN_IN_LINES[explainIn.language], {
-                  sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
-                }),
+                t(
+                  EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
+                    explainIn.language
+                  ],
+                  {
+                    sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
+                  },
+                ),
               ]
             : []),
           ...NOT_KEPT_LINES.flatMap(([why, key]) => {
