@@ -60,7 +60,7 @@ function citeOf(passage: string, sentence: string): string | null {
  * The agent the command line would be: every sentence it is given judged supported from the
  * Passages given with it, reported, and the next ones taken from the report, until none is left.
  */
-function judging(log: { drawn: string[][]; bytes: number[]; before?: () => void }) {
+function judging(log: { drawn: string[][]; bytes: number[]; before?: () => void | Promise<void> }) {
   return async (agent: Agent, request: RunRequest): Promise<RunEnd> => {
     const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
     let call = await called(agent, "check_mind_yourself", { mindId });
@@ -70,7 +70,7 @@ function judging(log: { drawn: string[][]; bytes: number[]; before?: () => void 
       const passages = new Map((given.passages ?? []).map((each) => [each.ref, each.text]));
       const sentences = given.sentences ?? [];
       log.drawn.push(sentences.map((each) => each.text));
-      log.before?.();
+      await log.before?.();
       const results = sentences.map((sentence) => {
         const cites = (sentence.passages ?? [])
           .map((ref) => citeOf(passages.get(ref) ?? "", sentence.text))
@@ -173,8 +173,25 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
   it("hands the sentences out a few at a time to runs side by side, counting them as they land", async () => {
     const log = { drawn: [] as string[][], bytes: [] as number[] };
     const firsts: number[] = [];
+    // Each run reports once every run has its first sentences, as a model's turns are slow.
+    const wanted = Math.ceil(STATIONS.length / 15);
+    const waiting: (() => void)[] = [];
+    const everyRunDrew = () =>
+      new Promise<void>((resolve) => {
+        waiting.push(resolve);
+        if (waiting.length === wanted) for (const go of waiting) go();
+      });
     const run = runner(async (agent, request) => {
-      const mine = { drawn: [] as string[][], bytes: [] as number[] };
+      let first = true;
+      const mine = {
+        drawn: [] as string[][],
+        bytes: [] as number[],
+        before: () => {
+          if (!first) return;
+          first = false;
+          return everyRunDrew();
+        },
+      };
       const end = await judging(mine)(agent, request);
       firsts.push(mine.drawn[0]?.length ?? 0);
       log.drawn.push(...mine.drawn);
@@ -192,7 +209,7 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
     expect(firsts).toEqual(run.runs.map(() => 3));
     const given = log.drawn.flat();
     expect([...given].sort()).toEqual([...STATIONS].sort());
-    expect(run.runs).toHaveLength(Math.ceil(STATIONS.length / 15));
+    expect(run.runs).toHaveLength(wanted);
     expect(new Set(run.runs.map((each) => each.server.env.INCARNAMIND_AGENT_TOKEN)).size).toBe(1);
     expect(progress.at(-1)).toEqual(
       expect.objectContaining({ mindId, done: STATIONS.length, total: STATIONS.length }),
