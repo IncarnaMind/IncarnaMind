@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { findQuote } from "../../src/shared/quoteMatch";
-import { readableQuote, readableQuoteText } from "../../src/shared/readableQuote";
+import {
+  plainMarkdownQuote,
+  readableQuote,
+  readableQuoteText,
+} from "../../src/shared/readableQuote";
 import { normaliseText } from "../../src/shared/text";
 
 /*
@@ -123,5 +127,40 @@ describe("the rest of a quote", () => {
   test("a quote with nothing to change is untouched, accents and quote marks included", () => {
     const quote = "Les marées “vives” s’élèvent à l’équinoxe.";
     expect(readableQuoteText(quote)).toBe(quote);
+  });
+});
+
+describe("Markdown quotes read as plain words (#3918)", () => {
+  test.each([
+    ["**职位：** 西湖店店长", "职位： 西湖店店长"],
+    ["**Role:** Dispatcher, Marlow Point depot", "Role: Dispatcher, Marlow Point depot"],
+    [
+      "Use *urgent* _notes_, ~~old~~ `npm test`, and [the guide](https://example.com).",
+      "Use urgent notes, old npm test, and the guide.",
+    ],
+    // Leading block-like characters stay intact (inline-only parsing).
+    ["- 5 points", "- 5 points"],
+    ["2024. Revenue rose", "2024. Revenue rose"],
+    ["# of stores", "# of stores"],
+    ["+ 12%", "+ 12%"],
+    ["-3.2%", "-3.2%"],
+    ["> 40%", "> 40%"],
+    ["**职位：", "职位："],
+    ["西湖店店长**", "西湖店店长"],
+    ["*urgent note", "urgent note"],
+    ["urgent note*", "urgent note"],
+    ["foo_bar_baz", "foo_bar_baz"],
+    ["2 * 3 = 6", "2 * 3 = 6"],
+    ["\\*literal\\*", "*literal*"],
+  ])("%j reads %j for a Markdown Document", (raw, shown) => {
+    expect(plainMarkdownQuote(raw)).toBe(shown);
+    expect(readableQuoteText(raw, { markdown: true })).toBe(shown);
+    expect(readableQuote(raw, whole(raw), "join", { markdown: true })).toBe(shown);
+  });
+
+  test("non-Markdown Documents keep literal emphasis marks untouched", () => {
+    const raw = "**Role:** Dispatcher, Marlow Point depot";
+    expect(readableQuoteText(raw)).toBe(raw);
+    expect(readableQuote(raw, whole(raw))).toBe(raw);
   });
 });

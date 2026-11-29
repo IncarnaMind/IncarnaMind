@@ -11,8 +11,11 @@
  * find a Unit in what it shows. Headings are those the viewer's Markdown
  * reader renders: "#" headings outside fenced code. Pure.
  */
+import { LITERAL_HEADING } from "../../../shared/markdownParse";
 import type { Anchor, TextUnit } from "../../../shared/units";
 import { MAX_SECTION_CHARS } from "./docx";
+
+export { LITERAL_HEADING };
 
 /** The most lines in a block of plain text. */
 export const LINES_PER_BLOCK = 50;
@@ -48,9 +51,6 @@ function splitLines(source: string): Line[] {
 const BLANK = /^[ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+|$)/;
-/** The heading marker a converted file's reader writes: a tab after the #s, which a file's own
- * text rarely has (#762). Its other lines are the file's words, never Markdown structure. */
-export const LITERAL_HEADING = /^(#{1,6})\t/;
 
 /** A heading's words, without its markers and inline markup. */
 export function headingText(line: string): string {

@@ -4074,6 +4074,11 @@
       mask-image: linear-gradient(to bottom, transparent, #000 20px);
     }
   }
+  /* Hold the upward body's current height while the User is at the panel, its menu, or top row (#3795). */
+  .note-ask-panel[data-held] > .note-ask-panel-body {
+    flex: none;
+    height: var(--held-body-height);
+  }
   /*
    * The newest request sent here starts under the top row, with room under it for its steps and
    * reply, once the turns overflow: the turns above scroll away (NoteConversationBody).

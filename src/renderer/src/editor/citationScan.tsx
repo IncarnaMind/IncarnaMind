@@ -12,6 +12,7 @@ import { normaliseText } from "../../../shared/text";
 import type { Anchor } from "../../../shared/units";
 import { core } from "../core";
 import { useT } from "../i18n";
+import { useAppStore } from "../store";
 
 /** What the core says of the Citation's quote: null until it answers, or when it isn't a scan's. */
 export function useScannedQuote(attributes: CitationAttributes): ScannedQuote | null {
@@ -54,7 +55,10 @@ export function useReadableQuote(
   > | null,
 ): string {
   const { documentId, contentHash, pageFrom, pageTo, quote } = attributes ?? {};
-  const alone = readableQuoteText(quote ?? "");
+  const markdown = useAppStore(
+    (state) => state.documents.find((each) => each.id === documentId)?.kind === "markdown",
+  );
+  const alone = readableQuoteText(quote ?? "", { markdown });
   const [read, setRead] = useState<{ quote: string; text: string } | null>(null);
   useEffect(() => {
     if (!documentId || !quote) return;

@@ -8,7 +8,12 @@ import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import { type CitedToken, namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import {
+  type CitedToken,
+  namedNote,
+  proposeNamed,
+  settledOf,
+} from "../../src/core/agents/proposals";
 import { CITATION_NODE, FOOTNOTE_NODE, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { decideProposals, readProposalAttribute, waitingChanges } from "../../src/shared/proposals";
@@ -612,4 +617,194 @@ describe("Markdown blocks from the box at a Note's foot (#3747)", () => {
       expect(shape(readMind(client).toJSON()), `${name} ${markdown}`).toEqual(after);
     }
   }, 180_000);
+
+  // protects=namedNote emits Markdown pipe-table rows with a ¶N name per cell (preserving empty cells and escaping literal pipes) and keeps exact blockId/word parity with settledOf on tables (#3918); fails_when=table cells flatten into separate paragraphs, pipes break columns, or namedNote and settledOf disagree on table cell blocks
+  it("renders tables as pipe rows with per-cell ¶ names and keeps namedNote/settledOf parity (#3918)", () => {
+    const { doc, blocks } = userNote();
+    const initial = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    const tableMarkdown = [
+      "| Store | Status | Notes |",
+      "| --- | --- | --- |",
+      "| West Lake | Active | A \\| B |",
+      "| East Pier | | Pending |",
+    ].join("\n");
+    let ids = 0;
+    doc.transact(() =>
+      proposeNamed(blocks, initial, [{ kind: "add", after: 0, text: tableMarkdown }], {
+        ...optionsWith(() => `tbl-${++ids}`),
+        request: "req-1",
+      }),
+    );
+    const pendingSettled = settledOf(blocks, "pairing", () => true);
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+
+    const after = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    const acceptedSettled = settledOf(blocks, "pairing", () => true);
+    // Settled version before accepting own table insert equals settled version once accepted.
+    expect(acceptedSettled.version).toBe(pendingSettled.version);
+    // Exact blockId parity between namedNote paragraphs and settledOf kept map (empty cell skipped in both).
+    expect([...acceptedSettled.kept.keys()]).toEqual(after.paragraphs.map((p) => p.blockId));
+
+    // Pipe-table rows with ¶N per non-empty cell and preserved empty cell slot.
+    expect(after.text).toContain("| ¶2 Store | ¶3 Status | ¶4 Notes |");
+    expect(after.text).toContain("| --- | --- | --- |");
+    expect(after.text).toContain("| ¶5 West Lake | ¶6 Active | ¶7 A \\| B |");
+    expect(after.text).toContain("| ¶8 East Pier |  | ¶9 Pending |");
+
+    // Rewriting a single cell (including an escaped pipe) updates only that cell and changes settledOf.version.
+    const notesIndex = after.paragraphs.findIndex((p) => p.name === "¶7");
+    expect(notesIndex).toBeGreaterThan(-1);
+    doc.transact(() =>
+      proposeNamed(blocks, after, [{ kind: "rewrite", at: notesIndex, text: "A \\| C" }], {
+        ...optionsWith(() => `tbl-${++ids}`),
+        request: "req-2",
+      }),
+    );
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+    const updated = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    expect(updated.paragraphs[notesIndex]?.text).toBe("A | C");
+    expect(updated.text).toContain("| ¶5 West Lake | ¶6 Active | ¶7 A \\| C |");
+    expect(settledOf(blocks, "pairing", () => true).version).not.toBe(acceptedSettled.version);
+  });
+
+  // protects=table cells preserve line breaks via <br> across namedNote and proposeNamed, unescape pipes left-to-right beside code spans, links, and literal backslashes (\\|) without adding backslashes, and do not emit a nested table twice (#3918); fails_when=cell line breaks flatten to spaces, pipe unescape is removed or adds a backslash to \\|, or a nested table appears twice
+  it("preserves table cell line breaks (<br>) and unescapes pipes left-to-right beside code, links, and \\| (#3918)", () => {
+    const { doc, blocks } = userNote();
+    const initial = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    const tableMarkdown = [
+      "| Case | Value |",
+      "| --- | --- |",
+      "| Break | Line 1<br>Line 2 |",
+      "| Code | `x` \\| y |",
+      "| Link | [doc](https://example.com) \\| y |",
+      "| Slash | keep |",
+    ].join("\n");
+    let ids = 0;
+    doc.transact(() =>
+      proposeNamed(blocks, initial, [{ kind: "add", after: 0, text: tableMarkdown }], {
+        ...optionsWith(() => `esc-${++ids}`),
+        request: "req-1",
+      }),
+    );
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+
+    const read1 = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    // Cell line break is emitted as <br> (not flattened to a space).
+    expect(read1.text).toContain("| ¶4 Break | ¶5 Line 1<br>Line 2 |");
+    expect(read1.text).toContain("| ¶6 Code | ¶7 x \\| y |");
+    expect(read1.text).toContain("| ¶8 Link | ¶9 doc \\| y |");
+
+    const breakIdx = read1.paragraphs.findIndex((p) => p.name === "¶5");
+    const codeIdx = read1.paragraphs.findIndex((p) => p.name === "¶7");
+    const linkIdx = read1.paragraphs.findIndex((p) => p.name === "¶9");
+    const slashIdx = read1.paragraphs.findIndex((p) => p.name === "¶11");
+    expect([breakIdx, codeIdx, linkIdx, slashIdx].every((i) => i > -1)).toBe(true);
+
+    // Rewrite: cell with <br>, escaped pipe beside a code span, escaped pipe beside a link, and literal \\|.
+    // Rewriting with backticks/links triggers the `withoutEmphasisEscapes` path, which fails if unescapeTableCell is removed.
+    doc.transact(() =>
+      proposeNamed(
+        blocks,
+        read1,
+        [
+          { kind: "rewrite", at: breakIdx, text: "First line<br>Second line" },
+          { kind: "rewrite", at: codeIdx, text: "`x` \\| z" },
+          { kind: "rewrite", at: linkIdx, text: "[doc](https://example.com) \\| z" },
+          { kind: "rewrite", at: slashIdx, text: "`a` \\\\| b" },
+        ],
+        {
+          ...optionsWith(() => `esc-${++ids}`),
+          request: "req-2",
+        },
+      ),
+    );
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+
+    const read2 = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    // Line break survives rewrite as a real break in storage (\n) and <br> in namedNote.
+    expect(read2.paragraphs[breakIdx]?.text).toBe("First line\nSecond line");
+    expect(read2.text).toContain("First line<br>Second line");
+    // Escaped pipe beside code span and link unescapes cleanly (would stay \| if unescapeTableCell were removed).
+    expect(read2.paragraphs[codeIdx]?.text).toBe("`x` | z");
+    expect(read2.paragraphs[linkIdx]?.text).toBe("[\u2060doc](https://example.com) | z");
+    // Literal backslash before pipe (\\|) beside code becomes single \| (zero extra backslash) and encodes as \\\|.
+    expect(read2.paragraphs[slashIdx]?.text).toBe("`a` \\\\| b");
+    expect(read2.text).toContain("`a` \\\\\\| b");
+
+    // Round-trip of the literal \| cell using its encoded form (`a` \\\| c) and plain `a \\| c` stays single \|.
+    doc.transact(() =>
+      proposeNamed(
+        blocks,
+        read2,
+        [
+          { kind: "rewrite", at: codeIdx, text: "plain \\\\| w" },
+          { kind: "rewrite", at: slashIdx, text: "`a` \\\\\\| c" },
+        ],
+        {
+          ...optionsWith(() => `esc-${++ids}`),
+          request: "req-3",
+        },
+      ),
+    );
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+    const read3 = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    expect(read3.paragraphs[codeIdx]?.text).toBe("plain \\\\| w");
+    expect(read3.paragraphs[slashIdx]?.text).toBe("`a` \\\\| c");
+    // Verify the underlying Yjs text holds a single literal backslash before pipe (not doubled).
+    const rawOf = (blockId: string) =>
+      blocks
+        .toArray()
+        .flatMap((top) =>
+          top instanceof Y.XmlElement && top.nodeName === "table"
+            ? top
+                .toArray()
+                .flatMap((r) =>
+                  r instanceof Y.XmlElement
+                    ? r
+                        .toArray()
+                        .flatMap((c) =>
+                          c instanceof Y.XmlElement
+                            ? c
+                                .toArray()
+                                .flatMap((p) =>
+                                  p instanceof Y.XmlElement && p.getAttribute("id") === blockId
+                                    ? [p.toString()]
+                                    : [],
+                                )
+                            : [],
+                        )
+                    : [],
+                )
+            : [],
+        )[0] ?? "";
+    expect(rawOf(read3.paragraphs[codeIdx]?.blockId ?? "")).toContain("plain \\| w");
+    expect(rawOf(read3.paragraphs[slashIdx]?.blockId ?? "")).toContain("`a` \\| c");
+  });
+
+  // protects=a nested table inside a table cell is emitted only once under its outermost table (#3918); fails_when=the inner table is rendered a second time as a standalone table
+  it("does not emit a table nested inside a table cell twice (#3918)", () => {
+    const { doc, blocks } = userNote();
+    doc.transact(() => {
+      const outer = new Y.XmlElement("table");
+      const outerRow = new Y.XmlElement("tableRow");
+      const outerCell = new Y.XmlElement("tableCell");
+      const inner = new Y.XmlElement("table");
+      const innerRow = new Y.XmlElement("tableRow");
+      const innerCell = new Y.XmlElement("tableCell");
+      const p = new Y.XmlElement("paragraph");
+      p.setAttribute("id", "nested-cell-p");
+      const t = new Y.XmlText();
+      t.insert(0, "NestedCellText");
+      p.insert(0, [t]);
+      innerCell.insert(0, [p]);
+      innerRow.insert(0, [innerCell]);
+      inner.insert(0, [innerRow]);
+      outerCell.insert(0, [inner]);
+      outerRow.insert(0, [outerCell]);
+      outer.insert(0, [outerRow]);
+      blocks.insert(blocks.length, [outer]);
+    });
+    const read = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+    expect(read.text.match(/NestedCellText/g)).toHaveLength(1);
+  });
 });

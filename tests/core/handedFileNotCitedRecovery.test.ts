@@ -340,7 +340,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
     const waiting = await linkedWaiting();
     const { core, path, dataDir, log, restart } = waiting;
     await writeFile(path, wordFile({ body: paragraph(OFFICE) }));
-    const asked = waiting.handOver();
+    const asked = waiting.handOver().catch(() => undefined);
     await waiting.held.at;
     const document = (await core.listDocuments()).find((each) => each.name === "Harbour review");
     if (!document) throw new Error("Missing Document.");
@@ -355,7 +355,7 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
       reopened = await restart();
     } finally {
       waiting.held.open();
-      await asked.catch(() => undefined);
+      await asked;
     }
 
     const after = (await reopened.listDocuments()).find((each) => each.id === document.id);

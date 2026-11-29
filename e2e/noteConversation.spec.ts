@@ -853,7 +853,7 @@ test("while a run goes the input's round button is Stop with nothing typed and S
     await window.keyboard.press("Enter");
     // Its run under way, as its line says: the request sent next is held behind a run, not
     // behind the first one's checks (#3875).
-    await expect(group.getByTestId("note-ask-pill-text")).toContainText("Looking at your note");
+    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Writing reply");
 
     // The input works while it runs: Stop while it is empty, Send once words are typed.
     await expect(stop).toBeVisible();
@@ -1025,7 +1025,7 @@ test("Stop with a message held stops the reply and sends that message at once, w
     const later = "And add a title";
     await nextRun("wait");
     await send("Make it shorter");
-    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Looking at your note");
+    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Writing reply");
     await send(later);
     await expect(panel.getByTestId("note-column-held")).toBeVisible();
     // The held message runs as the next request does: on what the mode file says when it starts.
@@ -1105,7 +1105,7 @@ test("Edit opens a held message in place with Cancel and Save, Save greyed until
     await stepTo(0);
     await nextRun("queue-turn");
     await send("What does the plan add?");
-    await expect(group.getByTestId("note-ask-pill-text")).toContainText("Writing the answer");
+    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Writing reply");
     await send("And when");
     const editor = panel.getByTestId("note-column-editor");
     await pointAndClick(
@@ -1426,7 +1426,7 @@ test("the mode by the input names the User's own setting for the AI, offers Asks
     await pointAndClick(window, pill);
     await expect(menu.locator("p").first()).toHaveText("Before Claude Code acts");
     await expect(menu.getByRole("menuitemradio")).toHaveText([
-      "Asks firstAsks you first, except to read.",
+      "Asks firstAsks before anything outside your notes and Library.",
       "On its ownActs without asking; a safety check blocks what looks risky.",
     ]);
     await expect(menu.getByTestId("note-ask-mode-default")).toHaveAttribute("aria-checked", "true");
@@ -2530,9 +2530,7 @@ test("a request whose AI reads in the background keeps working, Stop shown, unti
     await window.keyboard.type("Write the summary of these interviews");
     await window.keyboard.press("Enter");
     // Its turn has ended with its helper still reading: the request still works, and can be stopped.
-    await expect(group.getByTestId("note-ask-pill-text")).toContainText(
-      "reading the interviews in parallel",
-    );
+    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Working");
     await window.waitForTimeout(1_500);
     await expect(group.getByTestId("note-ask-stop")).toBeVisible();
     expect((await outcomesOf(window, mindId)).at(-1)).toBe("working");

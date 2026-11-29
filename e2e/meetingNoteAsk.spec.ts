@@ -161,7 +161,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await nextRun("wait");
       await send(window, words.question);
       await expect(line).toHaveAttribute("data-state", "working");
-      await expect(window.getByTestId("note-ask-pill-text")).toHaveText("Looking at your note");
+      await expect(window.getByTestId("note-ask-pill-text")).toHaveText(
+        language === "zh-CN" ? "正在回复" : "Writing reply",
+      );
       await shownBelow(line, sheet);
       await pointAndClick(window, window.getByTestId("note-ask-stop"));
       await expect(line).toHaveCount(0);
