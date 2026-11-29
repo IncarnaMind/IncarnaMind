@@ -1,5 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { dirname, join, resolve, sep } from "node:path";
 import { chromium, type ElectronApplication, expect, type Page } from "@playwright/test";
@@ -77,12 +79,15 @@ export async function assertPackagedMain(app: ElectronApplication): Promise<void
   expect(actual.lifecycleMain?.realMain).toBe(join(actual.appPath, "out", "main", "index.js"));
 }
 
+const stderrLogs = new WeakMap<ChildProcess, string>();
+
+/** Starts a copy with its stderr in `stderrLogPath`, where `devToolsPort` reads its port. */
 export function startLifecycleCopy(
   dataDir: string,
   home: string,
   args: string[],
   extraEnv: Record<string, string> = {},
-  stderrLogPath?: string,
+  stderrLogPath = join(home, `copy-${randomUUID()}.stderr.log`),
 ): ChildProcess {
   const env = launchEnvironment({
     ...lifecycleHomeEnv(home),
@@ -102,16 +107,15 @@ export function startLifecycleCopy(
   ownedExecutables.add(executable);
   if (env.INCARNAMIND_PACKAGED_UPDATED_APP)
     ownedExecutables.add(resolve(env.INCARNAMIND_PACKAGED_UPDATED_APP));
-  if (!stderrLogPath) {
-    return spawn(executable, mainArguments(args, env), { env, stdio: "ignore", detached: true });
-  }
   const fd = openSync(stderrLogPath, "a");
   try {
-    return spawn(executable, mainArguments(args, env), {
+    const copy = spawn(executable, mainArguments(args, env), {
       env,
       stdio: ["ignore", "ignore", fd],
       detached: true,
     });
+    stderrLogs.set(copy, stderrLogPath);
+    return copy;
   } finally {
     closeSync(fd);
   }
@@ -121,6 +125,13 @@ export function startLifecycleCopy(
 // copies given one DevTools port are observed as one copy counted twice.
 const handedOut = new Set<number>();
 
+/**
+ * A port found free and closed, for a copy whose port the test cannot read: one the app or a
+ * fixture relaunches, since Electron's relauncher does not keep its stderr. Another process can
+ * take the port before that copy binds it (#3594), so a copy the test starts itself uses
+ * `--remote-debugging-port=0` and `devToolsPort`. Its callers are the update tests in
+ * `updateLifecycle.spec.ts` and `singleInstance.spec.ts`, for `INCARNAMIND_TEST_UPDATE_NEXT_PORT`.
+ */
 export async function freePort(): Promise<number> {
   for (;;) {
     const port = await closedPort();
@@ -165,6 +176,56 @@ export async function windowsOf(port: number): Promise<number> {
     if (error instanceof TypeError && error.message === "fetch failed") return 0;
     throw error;
   }
+}
+
+async function stderrOf(copy: ChildProcess): Promise<string> {
+  const path = stderrLogs.get(copy);
+  if (path === undefined) throw new Error("The copy was not started by startLifecycleCopy.");
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    // The log goes with the test's home folder when the test cleans up.
+    if (isRecord(error) && error.code === "ENOENT") return "";
+    throw error;
+  }
+}
+
+/** The DevTools port a copy started with `--remote-debugging-port=0` has printed, if any yet. */
+export async function printedDevToolsPort(copy: ChildProcess): Promise<number | undefined> {
+  const printed = (await stderrOf(copy)).match(/DevTools listening on ws:\/\/[^/\s]+:(\d+)\//);
+  return printed ? Number(printed[1]) : undefined;
+}
+
+/**
+ * The DevTools port of a copy started with `--remote-debugging-port=0`, once the copy prints it.
+ * Chromium binds that port itself; a port found free beforehand can be taken first (#3594).
+ * Fails with the copy's exit code and the end of its stderr if it ends without printing one.
+ */
+export async function devToolsPort(copy: ChildProcess, timeout = 60_000): Promise<number> {
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    const ended = copy.exitCode !== null || copy.signalCode !== null;
+    const port = await printedDevToolsPort(copy);
+    if (port !== undefined) return port;
+    if (ended || performance.now() > deadline) {
+      const tail = (await stderrOf(copy)).trimEnd().split("\n").slice(-20).join("\n");
+      const what = ended
+        ? `ended (exit code ${copy.exitCode}, signal ${copy.signalCode}) before printing its DevTools port`
+        : `printed no DevTools port within ${timeout} ms`;
+      throw new Error(`Copy ${copy.pid} ${what}. Its stderr ends:\n${tail}`);
+    }
+    await new Promise((done) => setTimeout(done, 50));
+  }
+}
+
+/**
+ * The windows of a copy started with `--remote-debugging-port=0`: none before it has a port, and
+ * none once it has ended, when its port may be another copy's.
+ */
+export async function windowsOfCopy(copy: ChildProcess): Promise<number> {
+  if (copy.exitCode !== null || copy.signalCode !== null) return 0;
+  const port = await printedDevToolsPort(copy);
+  return port === undefined ? 0 : windowsOf(port);
 }
 
 export async function inCopyWindow(

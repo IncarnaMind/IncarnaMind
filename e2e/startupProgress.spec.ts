@@ -11,18 +11,20 @@ import { heldByAnotherCopy } from "../src/main/instanceLock";
 import { coreOf, createDataFolder, dismissChatSetup, removeDataFolder } from "./app";
 import {
   copiesWith,
-  freePort,
+  devToolsPort,
   helpersOn,
   inCopyWindow,
   killCopies,
+  printedDevToolsPort,
   startLifecycleCopy,
   windowsOf,
+  windowsOfCopy,
 } from "./lifecycle";
 
 let data: string;
 let home: string;
 let tag: string;
-let port: number;
+let started: ChildProcess[];
 const SLOW_FIXTURE_OBSERVATION_MS = 30_000;
 // Not a speed check: a cold Windows runner has taken more than 5 s to paint a copy's first page (#1741).
 const FIRST_WINDOW_MS = 30_000;
@@ -31,7 +33,7 @@ test.beforeEach(async () => {
   data = await createDataFolder();
   home = await mkdtemp(join(tmpdir(), "incarnamind-startup-"));
   tag = `--startup-progress-${randomUUID()}`;
-  port = await freePort();
+  started = [];
 });
 test.afterEach(() => teardownStartup());
 
@@ -46,7 +48,9 @@ async function collectStartupDiagnostics(): Promise<void> {
     JSON.stringify(
       {
         at: new Date().toISOString(),
-        port,
+        ports: await Promise.all(
+          started.map(async (copy) => (await printedDevToolsPort(copy)) ?? null),
+        ),
         owner: (await ownerState()) ?? null,
         pids,
       },
@@ -107,15 +111,14 @@ function start(
   mode = "ready",
   extraPreloads: string[] = [],
   language = "en",
-  debugPort = port,
   choice?: "relaunch",
 ): ChildProcess {
-  return startLifecycleCopy(
+  const copy = startLifecycleCopy(
     data,
     home,
     [
       tag,
-      `--remote-debugging-port=${debugPort}`,
+      "--remote-debugging-port=0",
       ...extraPreloads.flatMap((file) => ["-r", join(__dirname, file)]),
       "-r",
       join(__dirname, "startupProgress.cjs"),
@@ -128,6 +131,8 @@ function start(
       ...(choice && { INCARNAMIND_TEST_STARTUP_CHOICE: choice }),
     },
   );
+  started.push(copy);
+  return copy;
 }
 
 async function done(child: ChildProcess): Promise<void> {
@@ -162,7 +167,8 @@ async function ownerPid(): Promise<number> {
   return owner.pid;
 }
 
-async function ownerWindow(): Promise<void> {
+async function ownerWindow(owner: ChildProcess): Promise<number> {
+  const port = await devToolsPort(owner, FIRST_WINDOW_MS);
   await expect.poll(() => windowsOf(port), { timeout: FIRST_WINDOW_MS }).toBe(1);
   const pid = await ownerPid();
   await expect
@@ -199,12 +205,13 @@ async function ownerWindow(): Promise<void> {
       );
     }
   }
+  return port;
 }
 
 test("failed startup diagnostics still clean the owned process and temporary folders", async () => {
   const owner = start();
   try {
-    await ownerWindow();
+    await ownerWindow(owner);
     expect(copiesWith(tag, true)).toContain(owner.pid);
     await writeFile(join(home, "events.jsonl"), '{"kind":"malformed-diagnostic",\n');
     let originalError: unknown;
@@ -250,19 +257,19 @@ test("failed startup diagnostics still clean the owned process and temporary fol
 test("a lost request-watch event still brings the existing window forward", async () => {
   test.setTimeout(60_000);
   const owner = start("ready", ["instanceWatch.cjs"]);
-  await ownerWindow();
+  await ownerWindow(owner);
   await writeFile(join(home, "hide"), "");
   await expect
     .poll(async () =>
       (await events()).some((event) => event.kind === "hidden" && event.pid === owner.pid),
     )
     .toBe(true);
-  const next = start("ready", [], "en", await freePort());
+  const next = start();
   await done(next);
   expect(copiesWith(tag)).toEqual([owner.pid]);
   expect((await events()).filter((event) => event.kind === "problem")).toEqual([]);
   expect(await readFile(join(data, "logs/incarnamind.log"), "utf8")).toContain("app.secondLaunch");
-  await ownerWindow();
+  await ownerWindow(owner);
   const recorded = await events();
   const hiddenAt = recorded.findLastIndex(
     (event) => event.kind === "hidden" && event.pid === owner.pid,
@@ -280,7 +287,7 @@ test("a slow first startup keeps the next start waiting until the same owner is 
   test.setTimeout(90_000);
   const owner = start("slow");
   await expect.poll(ownerState).toMatchObject({ pid: owner.pid, phase: "starting" });
-  const next = start("ready", [], "en", await freePort());
+  const next = start();
   await expect
     .poll(
       async () =>
@@ -294,21 +301,19 @@ test("a slow first startup keeps the next start waiting until the same owner is 
   ).toBe(true);
   await writeFile(join(home, "continue"), "");
   await done(next);
-  await ownerWindow();
+  await ownerWindow(owner);
   expect(copiesWith(tag)).toEqual([owner.pid]);
 });
 
 test("a killed copy leaves a slow fresh launch alone and keeps its saved text", async () => {
   test.setTimeout(90_000);
   const first = start();
-  await ownerWindow();
-  await inCopyWindow(port, async (window) => {
+  await inCopyWindow(await ownerWindow(first), async (window) => {
     await (await coreOf(window)).evaluate((api) => api.createMind({ title: "Kept after a crash" }));
   });
   const exited = once(first, "exit");
   first.kill("SIGKILL");
   await exited;
-  port = await freePort();
   const next = start("slow");
   await expect
     .poll(
@@ -321,8 +326,7 @@ test("a killed copy leaves a slow fresh launch alone and keeps its saved text", 
   expect(copiesWith(tag)).toEqual([next.pid]);
   expect((await events()).filter((event) => event.kind === "problem")).toEqual([]);
   await writeFile(join(home, "continue"), "");
-  await ownerWindow();
-  await inCopyWindow(port, async (window) => {
+  await inCopyWindow(await ownerWindow(next), async (window) => {
     expect(await (await coreOf(window)).evaluate((api) => api.listMinds())).toMatchObject([
       { title: "Kept after a crash" },
     ]);
@@ -343,13 +347,12 @@ test("a slow storage start leaves the first window showing its page", async () =
       pages: [expect.stringMatching(/^file:\/\//)],
     });
   await writeFile(join(home, "release"), "");
-  await ownerWindow();
+  await ownerWindow(owner);
   expect((await events()).filter((event) => event.kind === "problem")).toEqual([]);
 });
 
 test("a fresh start applies its migrations on the built app's worker thread", async () => {
-  start();
-  await ownerWindow();
+  await ownerWindow(start());
   const log = await readFile(join(data, "logs/incarnamind.log"), "utf8");
   expect(log).toMatch(/storage\.migratedOffThread applied=[1-9]/);
   expect(log).not.toContain("storage.migrateOffThreadFailed");
@@ -360,7 +363,7 @@ for (const language of ["en", "zh-CN"]) {
     test.setTimeout(90_000);
     const child = start("quitting", [], language);
     try {
-      await ownerWindow();
+      await ownerWindow(child);
       expect((await events()).filter((event) => event.kind === "problem")).toEqual([]);
     } catch (error) {
       const observation: Record<string, unknown> = {
@@ -431,7 +434,7 @@ for (const language of ["en", "zh-CN"]) {
     test.setTimeout(90_000);
     const owner = start("slow", [], language);
     await expect.poll(ownerState).toMatchObject({ pid: owner.pid, phase: "starting", progress: 0 });
-    const next = start("ready", [], language, await freePort());
+    const next = start("ready", [], language);
     await done(next);
     const problems = (await events()).filter((event) => event.kind === "problem");
     expect(problems).toHaveLength(1);
@@ -445,7 +448,7 @@ for (const language of ["en", "zh-CN"]) {
     });
     expect(owner.exitCode).toBeNull();
     expect(copiesWith(tag)).toEqual([owner.pid]);
-    expect(await windowsOf(port)).toBe(0);
+    expect(await windowsOfCopy(owner)).toBe(0);
     expect(await ownerState()).toMatchObject({ pid: owner.pid, phase: "starting", progress: 0 });
     expect(
       heldByAnotherCopy(data, (what, error) => {
@@ -456,13 +459,12 @@ for (const language of ["en", "zh-CN"]) {
 
   test(`a quitting copy that stops exiting gives a quitting problem (${language})`, async () => {
     test.setTimeout(90_000);
-    start("quitting", [], language);
-    await ownerWindow();
+    await ownerWindow(start("quitting", [], language));
     await writeFile(join(home, "quit"), "");
     await expect
       .poll(async () => (await events()).some((event) => event.kind === "quitting-blocked"))
       .toBe(true);
-    const next = start("ready", [], language, await freePort());
+    const next = start("ready", [], language);
     await done(next);
     const problems = (await events()).filter((event) => event.kind === "problem");
     expect(problems).toHaveLength(1);
@@ -484,7 +486,7 @@ for (const language of ["en", "zh-CN"]) {
 // protects=choosing Relaunch in the startup error dialog asks Electron to relaunch and releases the folder (#3756); fails_when=Relaunch exits without scheduling a relaunch or leaves the data folder held; no_claim=the OS spawning the second process, which Electron handles after exit.
 test("choosing Relaunch on a startup error schedules a relaunch and releases its folder", async () => {
   await mkdir(join(data, "incarnamind.db"));
-  const child = start("ready", [], "en", port, "relaunch");
+  const child = start("ready", [], "en", "relaunch");
   await done(child);
   const recorded = await events();
   expect(recorded.filter((event) => event.kind === "relaunch")).toHaveLength(1);
