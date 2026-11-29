@@ -485,18 +485,22 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
   it("keeps every draw within what a run reads, giving what didn't fit to the next", async () => {
     const filler =
       "by the tide gauge on the harbour wall beside the lifeboat slip, read by hand at dawn and dusk by whoever keeps the station that week and written up in the ledger kept in the hut";
-    const log = LOG.map((line, at) => `${line.slice(0, -1)}, ${filler}, reading ${at + 1}.`);
-    const lines = log.slice(0, 24);
+    const log = LOG.map(
+      (line, at) =>
+        `${line.slice(0, -1)}, ${filler}, ${filler}, ${filler}, ${filler}, reading ${at + 1} of the month.`,
+    );
+    const lines = log.slice(0, 15);
     const drawn = { drawn: [] as string[][], bytes: [] as number[] };
     const run = runner(judging(drawn));
-    const { core, mindId, ended, marks } = await written(run.adapter, lines, { log });
+    const { core, mindId, ended, marks } = await written(run.adapter, lines, { log, cited: true });
 
     await core.checkWithOwnAi(mindId);
     expect((await ended())[0]?.outcome).toBe("landed");
     expect(Math.max(...drawn.bytes)).toBeLessThan(40_000);
     expect([...drawn.drawn.flat()].sort()).toEqual([...lines].sort());
     expect(await marks()).toEqual(lines.map((line) => [line, "supported"]));
-    // A draw that didn't fit gave the rest to the next.
-    expect(drawn.drawn.slice(1, -1).some((each) => each.length < 10)).toBe(true);
+    // One run: its second draw, with twelve left, didn't fit ten and gave the rest to the next.
+    expect(run.runs).toHaveLength(1);
+    expect(drawn.drawn[1]?.length).toBeLessThan(10);
   });
 });
