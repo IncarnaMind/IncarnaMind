@@ -111,6 +111,11 @@ export function CheckButton({
         <Mark mark={view.mark} />
         <span className="note-check-words">{view.words}</span>
         {view.count !== null && <span className="note-check-count">{view.count}</span>}
+        {view.short !== null && (
+          <span aria-hidden="true" className="note-check-short">
+            {view.short}
+          </span>
+        )}
       </button>
       {onStop && (
         <button

@@ -314,7 +314,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(frontStrip(window).getByTestId("comments-count")).toBeVisible();
 
       // The Note's group at its least width beside another, in a wide window: short still,
-      // Export gives up its word first while Check keeps its word at every width (#3919).
+      // Check gives up its word, kept for a screen reader, and keeps its mark and number.
       await setWindowSize(app, window, 1440, 900);
       await window.keyboard.press("Escape");
       await window.keyboard.press("ControlOrMeta+Alt+Backslash");
@@ -337,10 +337,10 @@ for (const language of ["en", "zh-CN"] as const) {
       const narrow = noteCheck(groups.last());
       await expect(narrow).toHaveAttribute("data-state", "check");
       const holds = async () => {
-        await expect(strip).not.toHaveAttribute("data-check-compact");
-        // Export lost its word first; the Check keeps its word and stays in the row, never in ⋯.
+        await expect(strip).toHaveAttribute("data-check-compact", "");
+        // Export lost its word first; the Check is still in the row, never in the ⋯ menu.
         await expect(strip.locator('[data-testid="export-mind"] > span')).toBeHidden();
-        expect(await wordDrawn(narrow)).toBe(true);
+        expect(await wordDrawn(narrow)).toBe(false);
         expect(await hittable(narrow)).toBe(true);
         expect(await insideOf(narrow, strip)).toBe(true);
         expect(await hittable(strip.getByTestId("page-menu"))).toBe(true);
@@ -349,7 +349,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(narrow.locator(".note-check-count")).toBeVisible();
       await expect(narrow).toHaveAccessibleName(`${words.check} 2`);
       await shot(window, `tight-least-${language}-1440`);
-      // While it runs: its mark, word and Stop stay in the row.
+      // While it runs: its mark and Stop stay in the row.
       await holdModel(app, "hold", true);
       await pointAndClick(window, narrow);
       await expect.poll(() => modelHeld(app)).toBe(true);
@@ -362,7 +362,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await holdModel(app, "hold", false);
       await expect(narrow).toHaveAttribute("data-state", "look", { timeout: 30_000 });
       await holds();
-      await expect(narrow.locator(".note-check-words")).toHaveText(words.look);
+      await expect(narrow.locator(".note-check-short")).toHaveText("2");
     } finally {
       await app.close();
     }

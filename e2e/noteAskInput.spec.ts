@@ -5,7 +5,6 @@
  * 3. A request past the 4,000-character limit warns inline where the User types before sending,
  *    disables Send, and never raises a toast over Send or the pickers.
  * 4. A message sent while a request runs leaves the running request in view.
- * 5. The Check button keeps its word even in a crowded tab strip.
  */
 import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -40,12 +39,10 @@ const EXPECTED = {
   en: {
     tooLong: (count: number) =>
       `${new Intl.NumberFormat("en").format(count)} of 4,000 characters — shorten to send.`,
-    checkWord: "Check",
   },
   "zh-CN": {
     tooLong: (count: number) =>
       `已输入 ${new Intl.NumberFormat("zh-CN").format(count)} 个字符，最多 4,000 个，缩短后再发送。`,
-    checkWord: "核对",
   },
 } as const;
 
@@ -328,7 +325,7 @@ for (const lang of LANGUAGES) {
     }
   });
 
-  test(`a check card near the bottom stays clear of the Note input and a click on the input focuses it; a crowded tab strip keeps the Check button's word (${lang})`, async () => {
+  test(`a check card near the bottom stays clear of the Note input and a click on the input focuses it (${lang})`, async () => {
     test.setTimeout(180_000);
     const { app, window } = await launchApp(dataDir, {
       home,
@@ -453,62 +450,6 @@ for (const lang of LANGUAGES) {
         await expect(input).toHaveValue(`Ask at ${width}`);
         await input.fill("");
       }
-
-      // Crowded tab strip: Check button keeps its word alongside its count ("Check 105" / "核对 105").
-      const manySentences = Array.from(
-        { length: 105 },
-        (_, i) => `Sentence number ${i + 1} states a harbour figure for testing.`,
-      );
-      const bigMindId = await writeNote(
-        window,
-        "Summary of the Wayline pilot interviews",
-        manySentences.map((text) => ({ text })),
-        { folderId },
-      );
-      await openNote(window, bigMindId);
-      await setWindowSize(app, window, 1280, 800);
-      await window.keyboard.press("ControlOrMeta+Alt+Backslash");
-      await expect(window.getByTestId("tab-group")).toHaveCount(2);
-      await motionSettled(window);
-
-      for (const { width, height } of [
-        { width: 1280, height: 800 },
-        { width: 900, height: 760 },
-      ]) {
-        await setWindowSize(app, window, width, height);
-        await motionSettled(window);
-        const stripState = await window.evaluate(() => {
-          const strips = [
-            ...document.querySelectorAll(
-              '[data-testid="tab-strip"]:has([data-testid="note-check"])',
-            ),
-          ];
-          return strips.map((strip) => {
-            const btn = strip.querySelector('[data-testid="note-check"]');
-            const words = btn?.querySelector(".note-check-words");
-            const count = btn?.querySelector(".note-check-count");
-            const wBox = words?.getBoundingClientRect();
-            return {
-              compact: strip.hasAttribute("data-check-compact"),
-              wordsText: words?.textContent ?? "",
-              wordsWidth: wBox ? Math.round(wBox.width) : 0,
-              countText: count?.textContent ?? "",
-            };
-          });
-        });
-        expect(stripState.length).toBeGreaterThan(0);
-        for (const each of stripState) {
-          expect(each.compact, `no compact word hiding at ${width}px`).toBe(false);
-          expect(each.wordsText, `Check word kept at ${width}px`).toBe(EXPECTED[lang].checkWord);
-          expect(each.wordsWidth, `Check word visibly drawn at ${width}px`).toBeGreaterThan(10);
-          expect(each.countText).toBe("105");
-        }
-      }
-      await captureIfRequested(app, window, "p5a-check-keeps-word", lang, [
-        { width: 1280, height: 800 },
-        { width: 900, height: 760 },
-        { width: 1440, height: 900 },
-      ]);
     } finally {
       await app.close();
     }
