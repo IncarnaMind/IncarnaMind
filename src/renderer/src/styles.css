@@ -2966,18 +2966,17 @@
     }
   }
   /*
-   * The conversation opened upward from the input beside the control grows over the Note: what the
-   * meeting says over its control stands above the conversation's top (`--meeting-ask`), clear of
-   * it and of the fade round it.
+   * What the meeting says over its control stands above the input beside it too, which is taller
+   * than the control (#3900). The conversation opened upward from that input grows over the Note:
+   * then it stands above the conversation's top (`--meeting-ask`), clear of it and of the fade
+   * round it.
    */
-  .meeting-foot-row:has(.note-ask[data-upward-open]) {
-    .meeting-foot-stack {
-      position: static;
-    }
-    .meeting-foot-over {
-      bottom: calc(anchor(--meeting-ask top, 100%) + 8px);
-      z-index: 31;
-    }
+  .meeting-foot-row:has(.meeting-foot-ask .note-ask) .meeting-foot-stack {
+    position: static;
+  }
+  .meeting-foot-row:has(.note-ask[data-upward-open]) .meeting-foot-over {
+    bottom: calc(anchor(--meeting-ask top, 100%) + 8px);
+    z-index: 31;
   }
   .meeting-foot-tip {
     display: flex;
@@ -3169,20 +3168,31 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
-    padding: 8px var(--note-ask-end) 0 var(--note-ask-start);
+    padding: 12px var(--note-ask-end) 0 var(--note-ask-start);
     /* The line takes the row, so its one action ends where Send ends. */
     > .note-ask-pill {
       flex: 1 1 auto;
       min-width: 0;
     }
   }
+  /* The typing row: the words, and Send or Stop at their last line's end (#3900). */
   .note-ask-row {
     display: flex;
-    flex-wrap: wrap;
     align-items: flex-end;
-    gap: 2px;
+    gap: 6px;
     min-width: 0;
-    padding: 5px var(--note-ask-end) 5px var(--note-ask-start);
+    padding: 8px var(--note-ask-end) 0 var(--note-ask-start);
+  }
+  /*
+   * Under the words, one line that never wraps: what the request is about at its start, the model
+   * and the mode at its end (#3900). The chip's fill stands 4px out from the words' edge.
+   */
+  .note-ask-under {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 2px var(--note-ask-end) 8px 14px;
   }
   /* From no width up, so the words take the room left and never push Send to a line of its own. */
   .note-ask-input-text {
@@ -3206,14 +3216,38 @@
       white-space: nowrap;
     }
   }
-  /* The Note (and selection, if any) the request is about, before the words (#3731). */
+  /*
+   * The Note (and selection, if any) the request is about (#3731), in the room the model and the
+   * mode leave, up to its own width: its name gives way first, to the least that still shows what it
+   * is, and only then the model's name (#3900). As tall as they are, so the box keeps its height
+   * when they first show.
+   */
   .note-ask-input-about {
     display: flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 55%;
+    flex: 1 1 0;
+    align-items: center;
+    min-width: 4.5rem;
+    min-height: 28px;
+    max-width: max-content;
+    margin-right: auto;
   }
-  /* The target Note chip (and any selection quote), before the words; its × makes it about the whole Note. */
+  /*
+   * Where a request runs in another Note, its chip says where and opens that Note, and the model
+   * can't be changed until it ends: the chip takes its whole width first and the model's name gives
+   * way before it, down to the chevron alone (#3900).
+   */
+  .note-ask-input-about--working {
+    flex: 0 1 auto;
+    min-width: 5rem;
+    & ~ .note-ask-model:not([data-mode]) {
+      flex: 1 0 34px;
+      max-width: max-content;
+    }
+  }
+  .note-ask-input-about--quote {
+    min-width: 7rem;
+  }
+  /* The target Note chip (and any selection quote); its × makes it about the whole Note. */
   .note-ask-input-quote {
     display: inline-flex;
     align-items: center;
@@ -3221,8 +3255,7 @@
     min-width: 0;
     max-width: 100%;
     height: 24px;
-    margin: 4px 6px 4px 0;
-    padding: 0 4px 0 8px;
+    padding: 0 4px 0 9px;
     border-radius: 12px;
     background: var(--color-chip);
     font-size: var(--text-ui);
@@ -3230,8 +3263,8 @@
     color: var(--color-ink-secondary);
   }
   .note-ask-input-chip {
-    padding: 0 9px 0 8px;
-    gap: 5px;
+    padding: 0 10px 0 9px;
+    gap: 6px;
     color: var(--color-ink);
   }
   .note-ask-chip-icon {
@@ -3241,7 +3274,8 @@
     color: var(--color-ink-meta);
   }
   .note-ask-chip-name {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
     max-width: min(11em, 48%);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3273,19 +3307,23 @@
       outline-offset: 1px;
     }
   }
+  /* The model, then the mode, quiet until pointed at; the model's name gives way to its chevron. */
   .note-ask-model {
     display: inline-flex;
     flex: 0 1 auto;
     align-items: center;
     gap: 2px;
-    min-width: 0;
-    height: 32px;
+    min-width: 34px;
+    height: 28px;
     padding: 0 8px;
-    border-radius: 16px;
+    border-radius: 14px;
     font-size: var(--text-ui);
     line-height: 18px;
     white-space: nowrap;
     color: var(--color-ink-meta);
+  }
+  .note-ask-model[data-mode] {
+    flex: none;
   }
   .note-ask-model-name {
     min-width: 0;
@@ -3303,34 +3341,11 @@
       cursor: default;
     }
   }
-  /* Where the model's name would squeeze the words, the chevron alone; its label names the model.
-     The width is the box's, its rows' padding included. */
+  /* Where the model's name would leave the Note's chip no room, the chevron alone; its label names
+     the model. The width is the box's, its rows' padding included. */
   @container note-ask-input (width < 300px) {
     .note-ask-model-name {
       display: none;
-    }
-  }
-  /* A selection quote or working-elsewhere chip takes its own row when inline would squeeze the controls. */
-  @container note-ask-input (width < 700px) {
-    :is(.note-ask-input-about--working, .note-ask-input-about--quote) {
-      flex: 0 0 100%;
-      max-width: 100%;
-    }
-  }
-  /* In the column's width the Note/selection chip takes a row of its own above the words. */
-  @container note-ask-input (width < 440px) {
-    .note-ask-input-about {
-      flex: 0 0 100%;
-      max-width: 100%;
-    }
-    /* With the mode beside the model the words take a row too, the controls under them (#3765). */
-    .note-ask-row:has([data-testid="note-ask-mode-choice"]) {
-      .note-ask-input-text {
-        flex: 0 0 100%;
-      }
-      :is([data-testid="note-ask-model"], [data-testid="note-ask-model-only"]) {
-        margin-left: auto;
-      }
     }
   }
   .note-ask-round {
