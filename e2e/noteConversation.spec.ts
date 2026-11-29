@@ -525,7 +525,7 @@ test("a run stopped after it read says what it read, and after a restart only th
     await window.keyboard.press("Enter");
     await stepTo(4);
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-    await expect(panel.getByTestId("note-column-live")).toContainText("Ferry interview", {
+    await expect(panel.getByTestId("note-column-live")).toContainText("Reading 2 Documents", {
       timeout: 20_000,
     });
     await pointAndClick(window, group.getByTestId("note-ask-stop"));

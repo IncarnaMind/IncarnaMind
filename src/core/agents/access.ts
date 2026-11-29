@@ -2163,6 +2163,7 @@ export function createAgentAccess(
     summary: string,
     effects: Effect[],
     run: (pairing: AdmittedPairing, hears: CallHears | null) => Promise<Done<T>> | Done<T>,
+    failureSummary?: () => string,
   ): Promise<T> {
     const started = deps.clock();
     // A conversation's run hears the rest of a call it started through what it gave as it started.
@@ -2230,12 +2231,17 @@ export function createAgentAccess(
       return done.result;
     } catch (error) {
       if (error instanceof StoppedCall) throw error;
+      const failedName = failureSummary?.() ?? "";
+      const summaryField = failedName ? { summary: clip(failedName, SUMMARY_CHARS) } : {};
       if (error instanceof AgentRefusedError) {
-        record(error.problem === "failed" ? "failed" : "refused", { problem: error.problem });
+        record(error.problem === "failed" ? "failed" : "refused", {
+          problem: error.problem,
+          ...summaryField,
+        });
         throw error instanceof NotReachedError ? withNotShared(error) : error;
       }
       deps.reportError(error);
-      record("failed", { problem: "failed" });
+      record("failed", { problem: "failed", ...summaryField });
       throw new AgentRefusedError("failed", t("agents.problem.failed"));
     } finally {
       hears?.ended();
@@ -4100,78 +4106,92 @@ export function createAgentAccess(
     },
 
     readPassages(input) {
-      return call("read_passages", "", [READ_DOCUMENTS], async (pairing) => {
-        const reach = new Set(scopeOf(pairing, undefined));
-        const cited = input?.cited === true;
-        if (input?.passageId === undefined) {
-          const result =
-            input?.from !== undefined
-              ? readOn(pairing, reach, input.from, cited)
-              : await readStart(pairing, reach, input?.documentId, cited);
-          // The Document it read, by its name: what the Note's line says it is reading (#3677).
+      let failedSummary = "";
+      return call(
+        "read_passages",
+        "",
+        [READ_DOCUMENTS],
+        async (pairing) => {
+          const reach = new Set(scopeOf(pairing, undefined));
+          const cited = input?.cited === true;
+          if (input?.passageId === undefined) {
+            try {
+              const result =
+                input?.from !== undefined
+                  ? readOn(pairing, reach, input.from, cited)
+                  : await readStart(pairing, reach, input?.documentId, cited);
+              // The Document it read, by its name: what the Note's line says it is reading (#3677).
+              return {
+                result,
+                count: result.passages.length,
+                documentIds: [result.documentId],
+                summary: result.document,
+              };
+            } catch (error) {
+              if (typeof input?.documentId === "string" && reach.has(input.documentId)) {
+                failedSummary = deps.documentsNamed([input.documentId])[0]?.name ?? "";
+              }
+              throw error;
+            }
+          }
+          // More than it reads is no reason to refuse: `previous` and `next` say how to read on (#3586).
+          const around = (given: unknown, what: string) =>
+            Math.min(MAX_AROUND, whole(given, what, 0, Number.MAX_SAFE_INTEGER, 0));
+          const before = around(input.before, "before");
+          const after = around(input.after, "after");
+          const passage = passageInScope(pairing, reach, input.passageId);
+          const documentId = passage.documentId;
+          const from = Math.max(0, passage.position - before);
+          const to = passage.position + after;
+          // One more on each side, to say whether there is more to read.
+          const read = deps.passagesBetween(documentId, Math.max(0, from - 1), to + 1);
+          const inRange = read.filter((each) => each.position >= from && each.position <= to);
+          const first = inRange[0];
+          if (!first) throw new NotReachedError(t("agents.problem.not-found"));
+          const previous = read.find((each) => each.position === from - 1)?.passageId ?? null;
+          const next = read.find((each) => each.position === to + 1)?.passageId ?? null;
+          const asked: AgentReadResult = {
+            documentId,
+            document: first.documentName,
+            passages: inRange.map((each) => {
+              const reading = passageReading(each);
+              let textShown = each.text;
+              let timedShown = reading.timedText;
+              if (cited && !deps.notCited(each.passageId)) {
+                const indexed = passageCites.indexPassage(
+                  pairing.id,
+                  each.passageId,
+                  each.contentHash,
+                  each.text,
+                );
+                textShown = formatCitedWindow(each.text, 0, each.text.length, indexed);
+                if (timedShown !== undefined) {
+                  timedShown = formatCitedTimedText(timedShown, indexed);
+                }
+              }
+              return {
+                passageId: each.passageId,
+                location: reading.location,
+                ...(timedShown !== undefined && { timedText: timedShown }),
+                text: textShown,
+              };
+            }),
+            previous,
+            next,
+          };
+          // Too long beside its neighbours: the Passage asked for, read on from it as a part is (#3941).
+          const result = resultFits(asked)
+            ? asked
+            : partOf(pairing, documentId, passage.position, cited);
           return {
             result,
             count: result.passages.length,
-            documentIds: [result.documentId],
-            summary: result.document,
+            documentIds: [documentId],
+            summary: first.documentName,
           };
-        }
-        // More than it reads is no reason to refuse: `previous` and `next` say how to read on (#3586).
-        const around = (given: unknown, what: string) =>
-          Math.min(MAX_AROUND, whole(given, what, 0, Number.MAX_SAFE_INTEGER, 0));
-        const before = around(input.before, "before");
-        const after = around(input.after, "after");
-        const passage = passageInScope(pairing, reach, input.passageId);
-        const documentId = passage.documentId;
-        const from = Math.max(0, passage.position - before);
-        const to = passage.position + after;
-        // One more on each side, to say whether there is more to read.
-        const read = deps.passagesBetween(documentId, Math.max(0, from - 1), to + 1);
-        const inRange = read.filter((each) => each.position >= from && each.position <= to);
-        const first = inRange[0];
-        if (!first) throw new NotReachedError(t("agents.problem.not-found"));
-        const previous = read.find((each) => each.position === from - 1)?.passageId ?? null;
-        const next = read.find((each) => each.position === to + 1)?.passageId ?? null;
-        const asked: AgentReadResult = {
-          documentId,
-          document: first.documentName,
-          passages: inRange.map((each) => {
-            const reading = passageReading(each);
-            let textShown = each.text;
-            let timedShown = reading.timedText;
-            if (cited && !deps.notCited(each.passageId)) {
-              const indexed = passageCites.indexPassage(
-                pairing.id,
-                each.passageId,
-                each.contentHash,
-                each.text,
-              );
-              textShown = formatCitedWindow(each.text, 0, each.text.length, indexed);
-              if (timedShown !== undefined) {
-                timedShown = formatCitedTimedText(timedShown, indexed);
-              }
-            }
-            return {
-              passageId: each.passageId,
-              location: reading.location,
-              ...(timedShown !== undefined && { timedText: timedShown }),
-              text: textShown,
-            };
-          }),
-          previous,
-          next,
-        };
-        // Too long beside its neighbours: the Passage asked for, read on from it as a part is (#3941).
-        const result = resultFits(asked)
-          ? asked
-          : partOf(pairing, documentId, passage.position, cited);
-        return {
-          result,
-          count: result.passages.length,
-          documentIds: [documentId],
-          summary: first.documentName,
-        };
-      });
+        },
+        () => failedSummary,
+      );
     },
 
     cite(input) {
@@ -4741,7 +4761,11 @@ export function createAgentAccess(
         return findPassageInScope(pairing, reach, passageId)?.documentName ?? null;
       }
       if (documentId === undefined || !reach.has(documentId)) return null;
-      return deps.passagesBetween(documentId, 0, 0)[0]?.documentName ?? null;
+      return (
+        deps.passagesBetween(documentId, 0, 0)[0]?.documentName ??
+        deps.documentsNamed([documentId])[0]?.name ??
+        null
+      );
     },
 
     checkCitations(input) {
