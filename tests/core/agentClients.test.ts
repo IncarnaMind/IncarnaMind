@@ -9,7 +9,9 @@ import {
   AGENT_CLIENT_DEFINITIONS,
   clientDefinition,
   codexTable,
+  isCommandInstalled,
   isInexactNumber,
+  isInstalled,
   promptLinkFor,
   serverEntry,
   withCodexTable,
@@ -17,6 +19,7 @@ import {
   writtenCommand,
   writtenEntry,
 } from "../../src/core/agents/clients";
+import { HOSTED_CLIENTS } from "../../src/core/agents/index";
 import { AGENT_CLIENT_IDS } from "../../src/core/api";
 
 const LAUNCH: AgentLaunch = {
@@ -162,6 +165,60 @@ describe("the agents IncarnaMind is set up in", () => {
       expect(promptLinkFor(id, "Fix it?"), id).toBeNull();
     }
     expect(promptLinkFor(null, "Fix it?")).toBeNull();
+  });
+
+  // protects=every command-line AI whose Note conversation needs no set-up is declared once in clients.ts, matches HOSTED_CLIENTS, carries an install URL, and distinguishes its CLI command from a desktop app; fails_when=a Note-conversation CLI is missing noteConversation or installUrl, HOSTED_CLIENTS drifts from clients.ts, or ChatGPT.app alone counts as the Codex CLI
+  it("declares every Note-conversation CLI capability in clients.ts and distinguishes CLI commands from desktop apps", async () => {
+    const noteCli = AGENT_CLIENT_DEFINITIONS.filter((each) => each.noteConversation === true);
+    expect(noteCli.map((each) => each.id)).toEqual(["claude-code", "codex", "opencode"]);
+    expect(HOSTED_CLIENTS).toEqual(noteCli.map((each) => each.id));
+    for (const client of noteCli) {
+      expect(client.commands?.length ?? 0, client.id).toBeGreaterThan(0);
+      expect(client.installUrl, client.id).toMatch(/^https:\/\//);
+    }
+
+    const places = {
+      home: "/home/ada",
+      platform: "darwin" as const,
+      applications: ["/Applications"],
+      commandFolders: ["/usr/local/bin"],
+    };
+    const lookWith = (existing: readonly string[], runnable: readonly string[]) => ({
+      exists: async (path: string) => existing.includes(path),
+      runnable: async (path: string) => runnable.includes(path),
+      read: async () => null,
+      list: async () => [],
+    });
+
+    // OpenCode installed on PATH or in ~/.opencode/bin counts as command-installed; absent does not.
+    const opencode = definition("opencode");
+    expect(
+      await isCommandInstalled(opencode, places, lookWith([], ["/usr/local/bin/opencode"])),
+    ).toBe(true);
+    expect(
+      await isCommandInstalled(
+        opencode,
+        places,
+        lookWith([], ["/home/ada/.opencode/bin/opencode"]),
+      ),
+    ).toBe(true);
+    expect(await isCommandInstalled(opencode, places, lookWith([], []))).toBe(false);
+
+    // Claude Code installed on PATH or in ~/.local/bin counts as command-installed.
+    const claudeCode = definition("claude-code");
+    expect(
+      await isCommandInstalled(claudeCode, places, lookWith([], ["/home/ada/.local/bin/claude"])),
+    ).toBe(true);
+    expect(await isCommandInstalled(claudeCode, places, lookWith([], []))).toBe(false);
+
+    // ChatGPT.app alone makes Codex "installed", but NOT command-installed for a Note's conversation.
+    const codex = definition("codex");
+    const chatGptAppOnly = lookWith(["/Applications/ChatGPT.app"], []);
+    expect(await isInstalled(codex, places, chatGptAppOnly)).toBe(true);
+    expect(await isCommandInstalled(codex, places, chatGptAppOnly)).toBe(false);
+    expect(await isCommandInstalled(codex, places, lookWith([], ["/usr/local/bin/codex"]))).toBe(
+      true,
+    );
   });
 });
 

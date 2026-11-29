@@ -3,9 +3,10 @@ import { useT } from "../../i18n";
 import { clientName } from "../agents/agentWords";
 import { ConnectAgentFields, useAgentConnection } from "../agents/ConnectAgentFields";
 import { ChevronRightLineIcon } from "../icons";
+import { SLOT, Slotted } from "../Slotted";
 import { buttonStyle } from "../ui";
 import { SetupPanel, type StepPlace } from "./SetupPanel";
-import { AppMark, type Choice, type Done } from "./yourAiParts";
+import { AppMark, type Choice, type Done, installHost, linkClass, StepFoot } from "./yourAiParts";
 
 /**
  * Another app… in the Your AI step (#3791): the AI apps that aren't on this computer and Other
@@ -41,12 +42,44 @@ export function AnotherApp({
         crumb={crumb}
         foot={null}
       >
-        <div data-testid="setup-another-connect" className="flex flex-col gap-3">
+        <div data-testid="setup-another-connect" className="flex flex-col gap-3 pb-4">
+          {!chosen.installed && chosen.noteConversation && chosen.installUrl && (
+            <p
+              data-testid="setup-not-installed"
+              className="rounded-lg bg-frame px-3 py-2.5 text-ui leading-5 text-ink-secondary"
+            >
+              <Slotted
+                message={t("setupPage.ai.notInstalled", {
+                  agent: clientName(chosen, t),
+                  site: SLOT,
+                })}
+                slot={
+                  <a
+                    href={chosen.installUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    data-testid="setup-not-installed-link"
+                    className={linkClass}
+                  >
+                    {installHost(chosen.installUrl)}
+                  </a>
+                }
+              />
+            </p>
+          )}
           <ConnectAgentFields
             client={chosen}
             problem={connection.problem}
             actions={({ choice, disabled }) => (
-              <div className="flex justify-end">
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  data-testid="setup-skip"
+                  onClick={place.next}
+                  className={buttonStyle("ghost", "md")}
+                >
+                  {t("providers.setup.later")}
+                </button>
                 <button
                   type="button"
                   data-testid="setup-another-allow"
@@ -78,7 +111,7 @@ export function AnotherApp({
       view="another"
       title={t("setupPage.ai.another.title")}
       crumb={crumb}
-      foot={null}
+      foot={<StepFoot place={place} start={<span />} />}
     >
       <ul data-testid="setup-another" className="grid grid-cols-2 gap-2 max-[520px]:grid-cols-1">
         {clients.map((client) => {
