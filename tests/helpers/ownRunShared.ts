@@ -127,12 +127,17 @@ export function runner(act: (agent: Agent, request: RunRequest) => Promise<RunEn
 
 /**
  * A User with no model set up, the stations' log in "Coast", Claude Code, and a Note of `lines`,
- * each citing its line of the log when `cited`.
+ * each citing its line of the log when `cited`, or the line of the log `quoting` gives for it.
  */
 export async function written(
   ownAi: OwnAiRunner,
   lines: readonly string[],
-  { cited = false, log = LOG, overrides = {} as TestAdapters } = {},
+  {
+    cited = false,
+    log = LOG,
+    overrides = {} as TestAdapters,
+    quoting = (line: string) => line,
+  } = {},
 ) {
   const { core, dataDir } = await startAgentsCore(
     checkingModel({}, []),
@@ -163,7 +168,7 @@ export async function written(
         if (!cited) return paragraph;
         return {
           ...paragraph,
-          content: [...(paragraph.content ?? []), await citationOf(core, stations, line)],
+          content: [...(paragraph.content ?? []), await citationOf(core, stations, quoting(line))],
         };
       }),
     ),

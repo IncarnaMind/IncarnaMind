@@ -25,6 +25,8 @@ import {
   written,
 } from "../helpers/ownRunShared";
 
+const COPY_OF_FIRST = LOG[0] ?? "";
+
 const aborted = (request: RunRequest) =>
   new Promise<void>((resolve) => {
     if (request.signal.aborted) resolve();
@@ -502,5 +504,29 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
     // One run: its second draw, with twelve left, didn't fit ten and gave the rest to the next.
     expect(run.runs).toHaveLength(1);
     expect(drawn.drawn[1]?.length).toBeLessThan(10);
+  });
+
+  // protects=a sentence too long to be shown with its Passages is given no [cite:…] for a quote whose Passage it wasn't shown, so the model cites only what it was sent; fails_when=the sentence's cited keeps the token of a dropped Passage
+  it("gives a sentence too long for its Passages no [cite:…] of a Passage it wasn't shown", async () => {
+    const filler =
+      "by the tide gauge on the harbour wall beside the lifeboat slip, read by hand at dawn and dusk";
+    const long = `${COPY_OF_FIRST.slice(0, -1)}, ${Array(380).fill(filler).join(", ")}.`;
+    let given: Given = {};
+    const run = runner(async (agent, request) => {
+      given = (await called(agent, "check_mind_yourself", { mindId: mindIdOf(request) })).given;
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, ended } = await written(run.adapter, [long], {
+      cited: true,
+      quoting: () => COPY_OF_FIRST,
+    });
+
+    await core.checkWithOwnAi(mindId);
+    await ended();
+    const [sentence] = given.sentences ?? [];
+    expect(sentence?.text).toBe(long);
+    expect(sentence?.passages).toEqual([]);
+    expect(given.passages).toEqual([]);
+    expect(sentence?.cited).toBeUndefined();
   });
 });

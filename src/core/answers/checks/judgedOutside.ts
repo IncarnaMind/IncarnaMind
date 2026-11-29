@@ -399,6 +399,32 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     );
   };
 
+  /**
+   * Forgets each result a shared check landed whose sentence no longer carries it, and lets it be
+   * drawn again (#3946): a sentence's line counts the earlier copies of its words in its paragraph,
+   * so deleting a copy, or adding one before it, gives another copy a judged copy's line.
+   */
+  const unlandMoved = (
+    share: CheckShare,
+    blocks: Y.XmlFragment,
+    lines: readonly Line[],
+    skipped: ReadonlySet<string>,
+  ) => {
+    if (share.landed.size === 0) return;
+    const marks = markedSentences(blocks);
+    for (const line of lines) {
+      const id = lineId(line);
+      if (!share.landed.has(id) || (skipped.has(line.key) && !line.always)) continue;
+      const carried = marks.some(
+        ({ element, from, to, check }) =>
+          element === line.element && from < line.to && to > line.from && check.text === line.text,
+      );
+      if (carried) continue;
+      share.landed.delete(id);
+      if (share.held.delete(id)) share.left += 1;
+    }
+  };
+
   const nameOf = (sentences: readonly Line[]) =>
     targetHash(
       sentences.map((each) => `${each.blockId}\u0000${each.text}\u0000${each.said}`).join("\u0001"),
@@ -500,6 +526,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const open = every
           ? lines.filter((sentence) => !(skipped.has(sentence.key) && !sentence.always))
           : pending(blocks, lines, skipped, scope.reader);
+        if (draw) unlandMoved(draw.share, blocks, lines, skipped);
         const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
         const sentences = draw ? notHeld.slice(0, draw.most) : open;
         let task = nameOf(sentences);
@@ -599,10 +626,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
      */
     progress(mindId: string, share: CheckShare): { done: number; total: number } {
       options.requireMind(mindId);
+      const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
         let done = 0;
         let total = 0;
-        for (const line of linesOf(blocks).lines) {
+        const { lines } = linesOf(blocks);
+        unlandMoved(share, blocks, lines, skipped);
+        for (const line of lines) {
           const id = lineId(line);
           if (!share.all.has(id)) continue;
           total += 1;
@@ -647,6 +677,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const taskBlockIds = new Set<string>();
       const landed = content.edit(mindId, (blocks): Judged<LandedCheck> => {
         const { verification, lines } = linesOf(blocks);
+        if (share) unlandMoved(share, blocks, lines, skipped);
         const open = pending(blocks, lines, skipped, scope.reader);
         const sentences = sentencesOf(task, mindId, lines, open);
         if (!sentences) return { ok: false, reason: "changed" };

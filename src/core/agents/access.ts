@@ -2452,13 +2452,19 @@ export function createAgentAccess(
 
   /**
    * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
-   * quote and the best a search of the Note's Documents finds for their words, each with its
-   * [cite:…].
+   * quote and the best a search of the Note's Documents finds for their words, and the [cite:…]
+   * of each quote it cites, with the Passage that shows it.
    */
   const withPassages = async (
     pairing: AdmittedPairing,
     task: CheckTask,
-  ): Promise<{ sentence: AgentCheckSentence; passages: AgentPassage[] }[]> => {
+  ): Promise<
+    {
+      sentence: AgentCheckSentence;
+      passages: AgentPassage[];
+      cites: { token: string; passage: AgentPassage }[];
+    }[]
+  > => {
     const scope = task.drawn?.documentIds ?? [];
     const inScope = new Set(scope);
     return Promise.all(
@@ -2474,10 +2480,13 @@ export function createAgentAccess(
           asResult(pairing, passage, keywordTerms(quote.quote), true, quote.quote),
         );
         // Copied from a Passage's text, a sentence's [cite:…] is sometimes the next one's (#3946).
-        const tokens = quotes.flatMap(({ quote, passage }) => {
-          if (deps.notCited(passage.passageId)) return [];
+        const cites = quotes.flatMap(({ quote, passage }, at) => {
+          const shown = cited[at];
+          if (!shown || deps.notCited(passage.passageId)) return [];
           const citation = deps.citing.citeQuote(passage.passageId, quote.quote);
-          return citation?.check === "found" ? [citeTag(mint(pairing, citation).token)] : [];
+          return citation?.check === "found"
+            ? [{ token: citeTag(mint(pairing, citation).token), passage: shown }]
+            : [];
         });
         const found =
           scope.length === 0
@@ -2495,10 +2504,7 @@ export function createAgentAccess(
           )
           .slice(0, SEARCHED_PASSAGES)
           .map((passage) => asResult(pairing, passage, terms, true));
-        return {
-          sentence: tokens.length > 0 ? { ...sentence, cited: [...new Set(tokens)] } : sentence,
-          passages: [...cited, ...searched],
-        };
+        return { sentence, passages: [...cited, ...searched], cites };
       }),
     );
   };
@@ -2510,28 +2516,36 @@ export function createAgentAccess(
    * Names each part of a Passage shown once, as many sentences as fit `room` bytes, one at least: a
    * Passage shown around another sentence's words is another part, as it may not hold this one's.
    */
-  const fitted = (
-    found: readonly { sentence: AgentCheckSentence; passages: AgentPassage[] }[],
-    room: number,
-  ) => {
+  const fitted = (found: Awaited<ReturnType<typeof withPassages>>, room: number) => {
     const shown = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
     const refs = new Map<string, string>();
     const passages: AgentCheckPassage[] = [];
     const sentences: AgentCheckSentence[] = [];
     let used = 0;
-    for (const { sentence, passages: read } of found) {
+    for (const { sentence, passages: read, cites } of found) {
       const added: AgentCheckPassage[] = [];
       const named: string[] = [];
+      const refOf = new Map<AgentPassage, string>();
       for (const passage of read) {
         const known =
           refs.get(shown(passage)) ?? added.find((each) => shown(each) === shown(passage))?.ref;
         const ref = known ?? `P${refs.size + added.length + 1}`;
         if (!known) added.push({ ref, ...passage });
         if (!named.includes(ref)) named.push(ref);
+        refOf.set(passage, ref);
       }
-      const sizeOf = () =>
-        bytesOf({ ...sentence, passages: named }) +
-        added.reduce((sum, each) => sum + bytesOf(each), 0);
+      // Each [cite:…] goes with the Passage showing its quote, none with one not sent (#3946).
+      const givenOf = (): AgentCheckSentence => {
+        const cited = [
+          ...new Set(
+            cites
+              .filter(({ passage }) => named.includes(refOf.get(passage) ?? ""))
+              .map(({ token }) => token),
+          ),
+        ];
+        return { ...sentence, passages: named, ...(cited.length > 0 && { cited }) };
+      };
+      const sizeOf = () => bytesOf(givenOf()) + added.reduce((sum, each) => sum + bytesOf(each), 0);
       let size = sizeOf();
       if (sentences.length > 0 && used + size > room) break;
       // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
@@ -2540,7 +2554,7 @@ export function createAgentAccess(
         if (dropped) named.splice(named.indexOf(dropped.ref), 1);
         size = sizeOf();
       }
-      const given = { ...sentence, passages: named };
+      const given = givenOf();
       used += size;
       sentences.push(given);
       for (const each of added) {
