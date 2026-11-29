@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ChatReadiness, CoreBridge, MindCheckPlan, RunEstimate } from "../../src/core/api";
 
 const bridge = vi.hoisted(() => ({
@@ -10,6 +10,7 @@ const bridge = vi.hoisted(() => ({
   checkSentences: vi.fn<CoreBridge["checkSentences"]>(),
   findMindClaims: vi.fn<CoreBridge["findMindClaims"]>(),
   holdMindCheck: vi.fn<CoreBridge["holdMindCheck"]>(),
+  waitForCheckDocuments: vi.fn<CoreBridge["waitForCheckDocuments"]>(),
   cancelCheck: vi.fn<CoreBridge["cancelCheck"]>(),
   listAgentsToAsk: vi.fn<CoreBridge["listAgentsToAsk"]>(),
   askAgent: vi.fn<CoreBridge["askAgent"]>(),
@@ -144,6 +145,7 @@ beforeEach(async () => {
   bridge.estimateRun.mockResolvedValue(estimate);
   bridge.checkMind.mockResolvedValue({ kind: "cancelled" });
   bridge.holdMindCheck.mockResolvedValue(true);
+  bridge.waitForCheckDocuments.mockResolvedValue(true);
   bridge.cancelCheck.mockResolvedValue(undefined);
   bridge.checkContradictions.mockResolvedValue({ kind: "cancelled" });
   bridge.listAgentsToAsk.mockResolvedValue([]);
@@ -1116,6 +1118,188 @@ describe("A Check another window runs or plans", () => {
       stop: null,
     });
     await expect(checkFromAssistant("mind", false, true)).resolves.toBeUndefined();
+  });
+});
+
+describe("A Check pressed while its Documents are read (#3906)", () => {
+  const reading: MindCheckPlan = { kind: "no-documents", folderId: null, unsearchable: "reading" };
+
+  /** The running state as the Note's Check shows it, kept as the store keeps it. */
+  async function keepRunning() {
+    const { setCheckRunning } = await import("../../src/renderer/src/checks");
+    vi.mocked(setCheckRunning).mockImplementation((mindId, value) => {
+      if (value) running.current[mindId] = value;
+      else delete running.current[mindId];
+    });
+    return vi.mocked(setCheckRunning);
+  }
+
+  /** A press whose wait for the Documents ends as the test says. */
+  async function pressWhileReading() {
+    const read = Promise.withResolvers<boolean>();
+    bridge.waitForCheckDocuments.mockReturnValue(read.promise);
+    const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
+    const pressed = startCheckAsking("mind");
+    await vi.waitFor(() => expect(bridge.waitForCheckDocuments).toHaveBeenCalledOnce());
+    const [asked] = bridge.waitForCheckDocuments.mock.calls[0] ?? [];
+    if (!asked) throw new Error("The Check didn't wait.");
+    return { pressed, requestId: asked.requestId, read };
+  }
+
+  afterEach(async () => {
+    const { setCheckRunning } = await import("../../src/renderer/src/checks");
+    vi.mocked(setCheckRunning).mockReset();
+    store.chatReadiness = null;
+  });
+
+  // protects=#3906 one press on a Note whose Documents are still being read shows the Note's running state with Stop while it waits, then runs the check itself once they are read, with no idle Check and no problem between; fails_when=the press says there are no Documents, needs a second press, or the Check goes idle before it runs
+  test("waits in the Note's running state, then runs the check it was pressed for", async () => {
+    belowThePrice();
+    bridge.planMindCheck.mockResolvedValueOnce(reading).mockResolvedValue(plan);
+    const shown = await keepRunning();
+    const { setCheckProblem } = await import("../../src/renderer/src/checks");
+    const { pressed, requestId, read } = await pressWhileReading();
+
+    expect(running.current.mind).toEqual({ requestId, action: "reading" });
+    expect(bridge.waitForCheckDocuments).toHaveBeenCalledWith({
+      requestId,
+      mindId: "mind",
+      allDocuments: false,
+    });
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+    read.resolve(true);
+    await pressed;
+    expect(bridge.checkMind).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId, mindId: "mind", mode: "changed" }),
+    );
+    expect(shown.mock.calls.map(([, state]) => state?.action ?? null)).toEqual([
+      "reading",
+      "whole-mind",
+      null,
+    ]);
+    expect(setCheckProblem).not.toHaveBeenCalled();
+  });
+
+  // protects=#3906 a Check with some Documents read and some still being read waits for the rest too; fails_when=it checks before they are read
+  test("with some Documents read, it waits for the rest", async () => {
+    belowThePrice();
+    bridge.planMindCheck.mockResolvedValueOnce({ ...plan, reading: 2 }).mockResolvedValue(plan);
+    await keepRunning();
+    const { pressed, read } = await pressWhileReading();
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+    read.resolve(true);
+    await pressed;
+    expect(bridge.checkMind).toHaveBeenCalledOnce();
+  });
+
+  // protects=#3906 Stop while the Check waits ends it: nothing runs or is asked, the Note's Check is idle and the Note is free; fails_when=a run starts after Stop, the running state stays, or the Note stays kept
+  test("Stop while it waits runs nothing and frees the Note", async () => {
+    bridge.planMindCheck.mockResolvedValue(reading);
+    const shown = await keepRunning();
+    const { pressed, requestId, read } = await pressWhileReading();
+    read.resolve(false);
+
+    expect(await pressed).toEqual({ kind: "cancelled" });
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+    expect(bridge.checkWithOwnAi).not.toHaveBeenCalled();
+    expect(shown.mock.calls.at(-1)).toEqual(["mind", null]);
+    expect(running.current.mind).toBeUndefined();
+    expect(bridge.cancelCheck).toHaveBeenCalledWith(requestId);
+  });
+
+  // protects=#3906 a second press while the Check waits opens its card and starts nothing more: one wait, one run; fails_when=a second press holds, waits or runs again
+  test("a second press while it waits opens the card and starts nothing", async () => {
+    belowThePrice();
+    bridge.planMindCheck.mockResolvedValueOnce(reading).mockResolvedValue(plan);
+    await keepRunning();
+    const { setCheckCardOpen } = await import("../../src/renderer/src/checks");
+    const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
+    const { pressed, read } = await pressWhileReading();
+
+    expect(await startCheckAsking("mind")).toEqual({ kind: "running" });
+    expect(setCheckCardOpen).toHaveBeenCalledWith("tab", true);
+    read.resolve(true);
+    await pressed;
+    expect(bridge.holdMindCheck).toHaveBeenCalledOnce();
+    expect(bridge.waitForCheckDocuments).toHaveBeenCalledOnce();
+    expect(bridge.checkMind).toHaveBeenCalledOnce();
+  });
+
+  // protects=#3906 with no model set up, the wait ends in the User's own AI asked to check, which then says how its check goes, with the running state kept until it is asked; fails_when=the own AI is asked before the Documents are read, or the Check goes idle between
+  test("with the User's own AI, asks it once the Documents are read", async () => {
+    store.chatReadiness = { ready: false, reason: "no-provider" };
+    bridge.planMindCheck.mockResolvedValueOnce(reading).mockResolvedValue(plan);
+    bridge.checkWithOwnAi.mockResolvedValue({
+      kind: "started",
+      pairing: {
+        id: "cc",
+        name: "Claude Code",
+        folderIds: [],
+        client: "claude-code",
+        propose: false,
+        lastUsedAt: null,
+        createdAt: "2026-11-21T09:00:00.000Z",
+      },
+    });
+    const shown = await keepRunning();
+    const { setCheckProblem } = await import("../../src/renderer/src/checks");
+    const { pressed, read } = await pressWhileReading();
+    expect(bridge.checkWithOwnAi).not.toHaveBeenCalled();
+
+    read.resolve(true);
+    await pressed;
+    expect(bridge.checkWithOwnAi).toHaveBeenCalledWith("mind", undefined);
+    const [askedAt] = bridge.checkWithOwnAi.mock.invocationCallOrder;
+    expect(askedAt).toBeLessThan(shown.mock.invocationCallOrder.at(-1) ?? 0);
+    expect(shown.mock.calls.at(-1)).toEqual(["mind", null]);
+    expect(setCheckProblem).not.toHaveBeenCalled();
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+  });
+
+  // protects=#3906 a Check whose Documents are still not read after its wait, or couldn't be read, says so in the Note's card, in English and Chinese, never "add Documents first", with the running state gone so the line shows; fails_when=it says there are no Documents, or the line waits behind a running state
+  test.each([
+    [
+      "reading",
+      "Nothing to check against yet: the Documents are still being read.",
+      "还没有可核对的文档：文档仍在读取中。",
+    ],
+    [
+      "unreadable",
+      "Nothing to check against: the Documents couldn’t be read.",
+      "没有可核对的文档：无法读取这些文档。",
+    ],
+  ] as const)("ended with the Documents %s, says so", async (unsearchable, en, zh) => {
+    const after: MindCheckPlan = { kind: "no-documents", folderId: null, unsearchable };
+    bridge.planMindCheck.mockResolvedValueOnce(reading).mockResolvedValue(after);
+    const shown = await keepRunning();
+    const { setCheckProblem } = await import("../../src/renderer/src/checks");
+    const { pressed, read } = await pressWhileReading();
+    read.resolve(true);
+    await pressed;
+
+    expect(vi.mocked(setCheckProblem).mock.calls.at(-1)).toEqual(["mind", after]);
+    const [problemAt] = vi.mocked(setCheckProblem).mock.invocationCallOrder;
+    expect(shown.mock.invocationCallOrder.at(-1)).toBeLessThan(problemAt ?? 0);
+    expect(running.current.mind).toBeUndefined();
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+    const { translate } = await import("../../src/shared/i18n");
+    expect(translate("en", `checks.problem.no-documents.${unsearchable}`)).toBe(en);
+    expect(translate("zh-CN", `checks.problem.no-documents.${unsearchable}`)).toBe(zh);
+  });
+
+  // protects=#3906 a Library with no Documents at all keeps its words and waits for nothing; fails_when=the Check waits, or the words change
+  test("an empty Library waits for nothing and keeps its words", async () => {
+    const none: MindCheckPlan = { kind: "no-documents", folderId: null };
+    bridge.planMindCheck.mockResolvedValue(none);
+    const { setCheckProblem } = await import("../../src/renderer/src/checks");
+    const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
+    await startCheckAsking("mind");
+    expect(bridge.waitForCheckDocuments).not.toHaveBeenCalled();
+    expect(vi.mocked(setCheckProblem).mock.calls.at(-1)).toEqual(["mind", none]);
+    const { translate } = await import("../../src/shared/i18n");
+    expect(translate("en", "checks.problem.no-documents.all")).toBe(
+      "Nothing to check against: add Documents first.",
+    );
   });
 });
 

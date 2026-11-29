@@ -65,7 +65,11 @@ export type CheckProblem =
 
 export interface CheckRunning {
   requestId: string;
-  action: Exclude<ClaimCheckAction, "find-support" | "check-against-document"> | "whole-mind";
+  /** "reading": the Note's Check waits for its Documents to be read before it starts (#3906). */
+  action:
+    | Exclude<ClaimCheckAction, "find-support" | "check-against-document">
+    | "whole-mind"
+    | "reading";
 }
 
 /**

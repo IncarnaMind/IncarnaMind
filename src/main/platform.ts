@@ -481,6 +481,21 @@ function testModelFacts(): Pick<CoreAdapters, "modelFacts"> {
 }
 
 /**
+ * Test-only (#3906): with INCARNAMIND_TEST_HOLD_READING=1, PDFs wait to be read until a smoke test
+ * lets them go (`globalThis.incarnamindReading.release`). Only a test build honours it.
+ */
+function testReadingHold(): Pick<CoreAdapters, "readingHeldUntil"> {
+  if (import.meta.env.MODE !== "test" || process.env.INCARNAMIND_TEST_HOLD_READING !== "1") {
+    return {};
+  }
+  const { promise, resolve } = Promise.withResolvers<void>();
+  (globalThis as { incarnamindReading?: { release(): void } }).incarnamindReading = {
+    release: () => resolve(),
+  };
+  return { readingHeldUntil: promise };
+}
+
+/**
  * What `run_code` runs with (ADR-0025): the manifest of IncarnaMind's own Python this build was
  * made with, beside the app's other resources (in a test build, the one the test names), and
  * the plot font Analyses bundle. None on Windows, where code has no OS sandbox to run in.
@@ -1108,6 +1123,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
     analysisRuntime: analysisRuntime(log),
     codeRuntime: codeRuntime(log),
     ...testModelFacts(),
+    ...testReadingHold(),
     paths: {
       dataDir,
       builtInSkills: builtInSkillsFolder(),

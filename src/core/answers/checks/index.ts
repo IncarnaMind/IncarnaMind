@@ -104,6 +104,7 @@ import { parseRecordCite, recordCiteTokens } from "../../recordCites/parser";
 import { recordCiteChoiceAlias, resolveChosenRecordCite } from "../../recordCites/resolver";
 import type { RepliesOut } from "../../runs/replies";
 import { parseSearchScope } from "../../scope";
+import { realTimers } from "../../sources/pace";
 import type { AnswerEngine } from "../engine";
 import { type AnswerCheckInput, createAnswerCheck } from "./answerCheck";
 import { lookResult } from "./answerLook";
@@ -205,6 +206,12 @@ type CheckFlow = "checks" | "chat";
  */
 const JUDGING_THINKS = "answer";
 
+/**
+ * The longest a Check waits for the Documents it is checked against to be read, before it goes on
+ * with those read (#3906): as long as a hand-over waits for a new version's text.
+ */
+export const READ_WAIT_MS = 120_000;
+
 export interface ChecksOptions
   extends Pick<
     VerifyOptions,
@@ -299,6 +306,8 @@ export interface ChecksOptions
   documents: ClaimCheckDependencies["documents"] &
     MindCheckOptions["documents"] &
     Pick<RecordCiteSource, "batesHolders"> & {
+      /** Of these (null: of all), the Documents with nothing to search yet (`Documents.unsearchable`). */
+      unsearchable(documentIds: readonly string[] | null): { reading: number; unreadable: number };
       /** Every live Document's names: what the Citations a sentence already has are named by. */
       names(): readonly LiveDocument[];
       /** The live Documents of these, in the order given. */
@@ -964,21 +973,26 @@ export function createChecks(options: ChecksOptions) {
     const resolved = options.scopeDocuments(wanted, mindId);
     const scope = options.evidence.scope(mindId, resolved, leftOut);
     const searchable = options.documents.searchableCount(scope.documentIds);
+    // A Document not read yet has no Passages, so it counted as none (#3906).
+    const { reading, unreadable } = options.documents.unsearchable(scope.documentIds);
     const empty = (): NoDocuments => {
       const none: NoDocuments = { kind: "no-documents", folderId };
-      if (!inChosen || !wanted) return none;
+      if (reading > 0) return { ...none, unsearchable: "reading" };
+      const held: NoDocuments = unreadable > 0 ? { ...none, unsearchable: "unreadable" } : none;
+      if (!inChosen || !wanted) return held;
       if (
         options.documents.searchableCount(
           options.evidence.scope(mindId, options.scopeDocuments(null, mindId), leftOut).documentIds,
         ) === 0
       )
-        return none;
+        return held;
       const onlyLeftOut =
         options.documents.searchableCount(options.evidence.scope(mindId, resolved).documentIds) > 0;
       return { ...none, chosen: { scope: wanted, onlyLeftOut } };
     };
     return {
       searchable,
+      reading,
       folderId,
       empty: searchable === 0 ? empty() : null,
       check: { scope, marked, wanted },
@@ -1294,6 +1308,49 @@ export function createChecks(options: ChecksOptions) {
   const evidenceReady = (stop: AbortSignal, mindId: string) =>
     options.evidence.ready(stop, () => leftOutOf(mindId));
 
+  /**
+   * Settles once none of the Documents a Mind's check takes is still being read for the first
+   * time (#3906), or READ_WAIT_MS passes: true, the check may go on. False once `stop` aborts or
+   * the core closes. Each change of a Document's status asks again, so one added meanwhile is
+   * waited for too.
+   */
+  function documentsRead(
+    stop: AbortSignal,
+    mindId: string,
+    allDocuments: boolean,
+  ): Promise<boolean> {
+    const ends = AbortSignal.any([stop, options.closed]);
+    const reading = () => scopeOf(mindId, allDocuments).reading > 0;
+    if (ends.aborted) return Promise.resolve(false);
+    if (!reading()) return Promise.resolve(true);
+    return new Promise((resolve, reject) => {
+      const ended = new AbortController();
+      const settle = (read: boolean) => {
+        if (ended.signal.aborted) return;
+        ended.abort();
+        off();
+        resolve(read);
+      };
+      const off = options.onStatus(() => {
+        if (ended.signal.aborted || ends.aborted) return;
+        try {
+          if (!reading()) settle(true);
+        } catch (error) {
+          settle(false);
+          reject(error);
+        }
+      });
+      ends.addEventListener("abort", () => settle(false), { once: true });
+      (options.timers ?? realTimers)
+        .sleep(READ_WAIT_MS, AbortSignal.any([ends, ended.signal]))
+        .then(
+          () => settle(true),
+          // It rejects only once the wait is settled or stopped, which the lines above say.
+          () => undefined,
+        );
+    });
+  }
+
   const watch = createContradictionWatch({
     ...options,
     ...options.watch,
@@ -1348,6 +1405,7 @@ export function createChecks(options: ChecksOptions) {
     prepareUnasked,
     scopeOf: (mindId, allDocuments) => scopeOf(mindId, allDocuments),
     evidenceReady,
+    documentsRead,
     citedNow,
     recordUnread,
     isRunning: (requestId) => running.has(requestId),
@@ -1612,6 +1670,7 @@ export function createChecks(options: ChecksOptions) {
     ) => mindCheck.planMindCheck(mindId, mode, allDocuments === true, figureIds, blockIds),
 
     holdMindCheck: (input: unknown) => mindCheck.holdMindCheck(input),
+    waitForCheckDocuments: (input: unknown) => mindCheck.waitForCheckDocuments(input),
     forgetCheckWindow: (clientId: string) => mindCheck.forgetCheckWindow(clientId),
 
     findMindClaims: (input: unknown) => mindCheck.findMindClaims(input),

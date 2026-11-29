@@ -381,7 +381,9 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
       return { kind: "running" };
     }
     held = true;
-    const { mode, allDocuments, plan, watch, figureIds, blockIds } = await planned();
+    const read = await afterReading(mindId, requestId, await planned(), planned);
+    if (read === null) return { kind: "cancelled" };
+    const { mode, allDocuments, plan, watch, figureIds, blockIds } = read;
     const outcome = await askOrCheck(
       mindId,
       requestId,
@@ -407,9 +409,55 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
     });
     return { kind: "threw", error };
   } finally {
+    // The User's own AI says how its check goes once asked, and a run took the running state over.
+    endReading(mindId, requestId);
     // A shown question keeps the Note for the run it asks for, and a run frees its own hold at its end.
     if (held && !keeps && !ranCheck) await releaseHold(requestId);
   }
+}
+
+/** Whether the Documents a plan checks against are still being read for the first time. */
+const stillReading = (plan: MindCheckPlan): boolean =>
+  plan.kind === "ready"
+    ? plan.reading !== undefined
+    : plan.kind === "no-documents" && plan.unsearchable === "reading";
+
+/**
+ * A Check pressed before its Documents are read waits for them, in the Note's running state with
+ * Stop, then plans again (#3906). Null: the User stopped it, or its window or the app went.
+ */
+async function afterReading(
+  mindId: string,
+  requestId: string,
+  first: Planned,
+  planned: () => Promise<Planned>,
+): Promise<Planned | null> {
+  if (!stillReading(first.plan)) return first;
+  dismissCheckProblem(mindId);
+  setCheckRunning(mindId, { requestId, action: "reading" });
+  const read = await core.waitForCheckDocuments({
+    requestId,
+    mindId,
+    allDocuments: first.allDocuments,
+  });
+  if (!read) return null;
+  const again = await planned();
+  // A plan with nothing to run says why in the card, which shows no line while a check runs.
+  if (again.plan.kind !== "ready") endReading(mindId, requestId);
+  return again;
+}
+
+function endReading(mindId: string, requestId: string): void {
+  const running = useChecks.getState().running[mindId];
+  if (running?.requestId === requestId && running.action === "reading") {
+    setCheckRunning(mindId, null);
+  }
+}
+
+/** A check of this Note other than `requestId` runs: it has the Note's Check, with Stop (#2302). */
+function otherCheckRuns(mindId: string, requestId: string): boolean {
+  const running = useChecks.getState().running[mindId];
+  return running !== undefined && running.requestId !== requestId;
 }
 
 /** Shows the Note, then has the model name the claims to check as `mode` says, and asks with their number and the estimate. */
@@ -623,7 +671,11 @@ function endAs(outcome: CheckAnswer | null): void {
     case "local-mode":
       throw new TranslatableError({ key: "checks.problem.local-mode" });
     case "no-documents":
-      throw new TranslatableError({ key: "checks.problem.no-documents.all" });
+      throw new TranslatableError({
+        key: outcome.unsearchable
+          ? `checks.problem.no-documents.${outcome.unsearchable}`
+          : "checks.problem.no-documents.all",
+      });
     case "nothing":
       throw new TranslatableError({ key: "checks.problem.no-claims" });
   }
@@ -662,7 +714,7 @@ async function runCheck(mindId: string, requestId: string, run: CheckToRun): Pro
   // Answered, the question goes whichever way the run goes.
   clearAsk(mindId);
   try {
-    if (useChecks.getState().running[mindId]) {
+    if (otherCheckRuns(mindId, requestId)) {
       settle(requestId, { kind: "running" });
       return { kind: "running" };
     }
@@ -716,7 +768,7 @@ async function askOrCheck(
 ): Promise<CheckOutcome> {
   // A check of this Note that started while this one was held and planned has the Note's Check,
   // with Stop: this one changes nothing beside it (#2302).
-  if (useChecks.getState().running[mindId]) return { kind: "running" };
+  if (otherCheckRuns(mindId, requestId)) return { kind: "running" };
   if (plan.kind === "unchanged") {
     clearAsk(mindId);
     dismissCheckProblem(mindId);
@@ -766,7 +818,7 @@ async function askOrCheck(
       return null;
     });
   // Nor one that started while the run was estimated.
-  if (useChecks.getState().running[mindId]) return { kind: "running" };
+  if (otherCheckRuns(mindId, requestId)) return { kind: "running" };
   if (estimated !== null && estimateLine(estimated, translateNow, languageNow()) === null) {
     started();
     return runCheck(mindId, requestId, run);
