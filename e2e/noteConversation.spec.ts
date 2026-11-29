@@ -525,7 +525,7 @@ test("a run stopped after it read says what it read, and after a restart only th
     await window.keyboard.press("Enter");
     await stepTo(4);
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-    await expect(panel.getByTestId("note-column-live")).toContainText("Ferry interview", {
+    await expect(panel.getByTestId("note-column-live")).toContainText("Reading 2 Documents", {
       timeout: 20_000,
     });
     await pointAndClick(window, group.getByTestId("note-ask-stop"));
@@ -2540,6 +2540,9 @@ test("a request whose AI reads in the background keeps working, Stop shown, unti
     await ended(window, mindId, before);
     await expect(lines.first()).toHaveText("Ferry interviews");
     await expect(lines).toHaveCount(3);
+    await expect(group.getByTestId("note-ask-pill-open")).toHaveText(
+      "I wrote a summary of the ferry interviews in your note.",
+    );
     await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
     await expect(panel.getByTestId("note-column-reply").last()).toContainText(
       "I wrote a summary of the ferry interviews in your note.",
@@ -2566,6 +2569,57 @@ test("a request whose AI reads in the background keeps working, Stop shown, unti
     const turns = (await outcomesOf(window, mindId)).length;
     await pointAndClick(window, turn.getByTestId("note-ask-try-again"));
     await expect.poll(async () => (await outcomesOf(window, mindId)).length).toBe(turns + 1);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=after a request whose AI worked in the background (two answers in one reply), the line above the input shows the last answer, a reload or a restart brings back no line of the first answer's words, and the conversation keeps both answers in order (#3947); fails_when=the line, rebuilt from the stored reply, shows "I'm reading the interviews…" again, or an answer is gone after the restart
+test("the line above the input shows the last answer of work in the background, and no older words after a reload or a restart (#3947)", async () => {
+  const FIRST =
+    "I'm reading the interviews in parallel and will write the summary into your note once they're done.";
+  const LAST = "I wrote a summary of the ferry interviews in your note.";
+  const conversation = async (window: Page) => {
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    await expect(group.getByTestId("note-ask-pill")).toHaveCount(0);
+    await expect(group.getByTestId("note-ask")).not.toContainText(FIRST);
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    const reply = group.getByTestId("note-ask-panel").getByTestId("note-column-reply").last();
+    await expect(reply).toContainText(FIRST);
+    await expect(reply).toContainText(LAST);
+    const text = await reply.innerText();
+    expect(text.indexOf(FIRST)).toBeLessThan(text.indexOf(LAST));
+  };
+  let { app, window } = await launched();
+  let mindId = "";
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await harbourNote(window);
+    await newMind(window, { title: true });
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
+    await stepTo(0);
+    await nextRun("summary-background");
+    const before = (await outcomesOf(window, mindId)).length;
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("Write the summary of these interviews");
+    await window.keyboard.press("Enter");
+    await expect(group.getByTestId("note-ask-pill-text")).toHaveText("Working");
+    await stepTo(1);
+    await ended(window, mindId, before);
+    await expect(group.getByTestId("note-ask-pill-open")).toHaveText(LAST);
+    await window.reload();
+    await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId, { timeout: 30_000 });
+    await conversation(window);
+  } finally {
+    await app.close();
+  }
+  ({ app, window } = await launched());
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await open(window, mindId);
+    await conversation(window);
   } finally {
     await app.close();
   }

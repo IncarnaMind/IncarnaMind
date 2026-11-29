@@ -13590,6 +13590,14 @@ export interface OwnAiCheckEnd {
   problem: OwnAiCheckProblem | null;
 }
 
+/** How far a check on the User's own AI has come: `done` of the `total` sentences it judges (#3946). */
+export interface OwnAiCheckProgress {
+  mindId: string;
+  pairingId: string;
+  done: number;
+  total: number;
+}
+
 /** Built-in Check actions whose running state is shared across open windows (#3937). */
 export type RunningCheckAction =
   | Exclude<ClaimCheckAction, "find-support" | "check-against-document">
@@ -13933,6 +13941,11 @@ export interface NoteTurnEvent {
   problem: NoteTurnProblem | null;
   /** The AI's reply, as Markdown: whole at the end, and as it is written while it writes. */
   reply: string;
+  /**
+   * At the end of a reply that joins the words of several results (work in the background, #3897),
+   * the last result's: the line above the input shows them (#3947).
+   */
+  newest?: string;
   /** When the request was sent, ISO 8601 UTC: the line counts the seconds from it. */
   startedAt: string;
   applied: NoteChangeApplied[];
@@ -14002,7 +14015,7 @@ export type NoteStep =
    * A step the AI took with a tool of its own (#3653): `by`, how its question was answered, absent
    * when it asked none; `going` while it runs.
    */
-  | { kind: "own"; action: NoteAction; by?: NoteAnswered; going?: boolean }
+  | { kind: "own"; action: NoteAction; by?: NoteAnswered; going?: boolean; failed?: true }
   | {
       kind: "call";
       tool: AgentToolName;
@@ -17223,6 +17236,7 @@ export interface CoreEvents {
   "agents.ownCheckStarted": OwnAiCheckStarted;
   /** A check on the User's own AI ended (see `checkWithOwnAi`). */
   "agents.ownCheck": OwnAiCheckEnd;
+  "agents.ownCheckProgress": OwnAiCheckProgress;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
   "agents.replyCheck": ReplyCheckEnd;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */

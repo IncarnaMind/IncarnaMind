@@ -178,7 +178,7 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   const progress = run
     ? { words: run.words, done: run.done, total: run.total, short: run.short }
     : backgroundRun && asked
-      ? { words: asked.words, done: 0, total: 0 }
+      ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
       : null;
   const wholeCheck = wholeCheckStands(checkedAll, health);
   const stage = cardStageOf({
@@ -462,7 +462,7 @@ function VerifyBadge({
           : phase === "checking"
             ? { words: progress, done: marked - checking, total: marked }
             : backgroundRun && asked
-              ? { words: asked.words, done: 0, total: 0 }
+              ? { words: asked.words, done: 0, total: 0, ...asked.asked.progress }
               : null,
       asked:
         asked && !backgroundRun

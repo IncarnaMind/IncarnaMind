@@ -7,6 +7,7 @@
  * this device for as long as IncarnaMind runs.
  */
 
+import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
   type AgentActivity,
@@ -54,6 +55,8 @@ export interface CheckRun {
    * adds no activity line (#3885, #3889).
    */
   stopped?: () => boolean;
+  /** The Note's sentences this run draws from, with the runs beside it (#3946). */
+  share?: CheckShare;
 }
 
 /**
@@ -144,13 +147,13 @@ export const ASKED_CHECK_MS = 30 * 60_000;
 
 export function createAskedChecks(now: () => string) {
   const asked = new Map<string, { pairingId: string; at: number }>();
-  /** Refusal counts per (pairing, target, reason) so a report refused twice for the same reason stops (#3961). */
+  /** Refusal counts per (pairing, target, runScope, reason) so a report refused twice for the same reason stops (#3961). */
   const refusals = new Map<string, Map<string, number>>();
-  const scopeOf = (pairingId: string, mindId: string) => `${pairingId}\u0000${mindId}`;
+  const scopeOf = (pairingId: string, mindId: string, runScope?: string) =>
+    runScope ? `${pairingId}\u0000${mindId}\u0000${runScope}` : `${pairingId}\u0000${mindId}`;
   const clearMind = (mindId: string) => {
-    const suffix = `\u0000${mindId}`;
     for (const key of refusals.keys()) {
-      if (key.endsWith(suffix)) refusals.delete(key);
+      if (key.split("\u0000")[1] === mindId) refusals.delete(key);
     }
   };
   return {
@@ -179,8 +182,13 @@ export function createAskedChecks(now: () => string) {
       clearMind(mindId);
     },
     /** Records a `report_check` refusal for `reason` and returns how many times it occurred. */
-    recordReportRefusal(pairingId: string, mindId: string, reason: string): number {
-      const key = scopeOf(pairingId, mindId);
+    recordReportRefusal(
+      pairingId: string,
+      mindId: string,
+      reason: string,
+      runScope?: string,
+    ): number {
+      const key = scopeOf(pairingId, mindId, runScope);
       let counts = refusals.get(key);
       if (!counts) {
         counts = new Map();
@@ -195,8 +203,8 @@ export function createAskedChecks(now: () => string) {
       return next;
     },
     /** Clears tracked refusals once a `report_check` succeeds on this Note. */
-    clearReportRefusals(pairingId: string, mindId: string): void {
-      refusals.delete(scopeOf(pairingId, mindId));
+    clearReportRefusals(pairingId: string, mindId: string, runScope?: string): void {
+      refusals.delete(scopeOf(pairingId, mindId, runScope));
     },
   };
 }

@@ -1553,6 +1553,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       outcome: Pick<NoteTurnEvent, "state" | "problem">,
       reply: string,
       endedAtAsk = false,
+      newest?: string,
     ) => {
       if (current === of) current = null;
       if (outcome.state === "failed") {
@@ -1573,6 +1574,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         quiet: false,
         questions: [],
         ...(endedAtAsk && outcome.state === "landed" && { endedAtAsk: true }),
+        ...(newest !== undefined && reply !== "" && { newest: newest.trim() }),
       });
       const ended = endTurn(
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId: of.turnId },
@@ -1699,6 +1701,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             answeredOf(current, step.end),
             step.end.kind === "finished" ? step.end.reply.trim() : "",
             step.end.kind === "finished" && step.end.endedAtAsk === true,
+            step.end.kind === "finished" ? step.end.newest : undefined,
           );
         return;
       }
@@ -1780,6 +1783,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (step.state === "refused") taken.by = "refused";
         if (step.state === "done" || step.state === "failed") {
           delete taken.going;
+          if (
+            step.state === "failed" &&
+            taken.by !== "deny" &&
+            taken.by !== "refused" &&
+            taken.by !== "stopped" &&
+            taken.by !== "closed"
+          ) {
+            taken.failed = true;
+          }
           if (now.calls === 0 && !ownGoing(now)) now.doing = { kind: "thinking" };
         } else if (step.state === "going") {
           now.calledSince = true;
@@ -2010,7 +2022,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
-      doingCall(of, call.tool, call.summary);
+      if (call.outcome === "done" || call.tool !== "read_passages") {
+        doingCall(of, call.tool, call.summary);
+      }
       const ids = call.documentIds ?? [];
       if (call.outcome === "done" && call.tool === "search") for (const id of ids) of.found.add(id);
       const [read] = call.tool === "read_passages" && call.outcome === "done" ? ids : [];
@@ -2204,6 +2218,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             : answeredOf(current, end),
         end.kind === "finished" ? end.reply.trim() : "",
         !lost && !signal.aborted && end.kind === "finished" && end.endedAtAsk === true,
+        end.kind === "finished" ? end.newest : undefined,
       );
     } else if (
       (neverTaken || next.length > 0 || heldCleared) &&

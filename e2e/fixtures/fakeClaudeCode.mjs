@@ -13,7 +13,8 @@
 // ("plan", "timetable", "explain" and "summary" answer in Chinese to a request in Chinese); "fix"
 // rewrites the sentences a request quotes as its ".fix" file says, once its ".step" reaches 2;
 // "summary-two" writes the summary's heading and first paragraph, waits until the mode file's
-// ".step" reaches 1, then adds a second paragraph after them; "summary-long" writes a summary of
+// ".step" reaches 1, then adds a second paragraph after them, keeping what each change was told in
+// the mode file's ".told"; "summary-long" writes a summary of
 // six interviews, four list items each, keeping what its change was told in the mode file's
 // ".told", and "shorten" then takes out every item but the first two; "shorten-stale" does so on
 // what the summary was told, with no read first (#3917);
@@ -302,7 +303,7 @@ async function run(message) {
     mcp_servers: [{ name: "incarnamind", status: "connected" }],
   };
   say(begun);
-  if (own && (mode.startsWith("ask-") || mode === "auto")) {
+  if (own && (mode.startsWith("ask-") || mode === "auto" || mode === "auto-read")) {
     if (mode === "ask-after-read") {
       const note = String(message.message.content).match(/mindId: ([^)]+)\)/)?.[1];
       const input = { mindId: note, named: true };
@@ -463,6 +464,69 @@ async function run(message) {
             "",
             `A second ramp at Kestrel Bay is scheduled for 2029. ${h2}`,
           ].join("\n"),
+    );
+    return;
+  }
+  if (inNote && mode === "many-reads") {
+    const plan = JSON.parse(readFileSync(`${modeFile}.docs`, "utf8"));
+    await gate(1);
+    const readNote = await use("read_mind", { mindId, named: true });
+    await gate(2);
+    let pageRead = await use("read_passages", { documentId: plan.longDocId });
+    if (pageRead?.next) pageRead = await use("read_passages", { from: pageRead.next });
+    if (pageRead?.next) await use("read_passages", { from: pageRead.next });
+    await gate(3);
+    for (const documentId of plan.docIds) {
+      await use("read_passages", { documentId });
+    }
+    await gate(4);
+    await use("read_passages", { documentId: plan.badDocId });
+    const names = [...(readNote?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
+      Number(each[1]),
+    );
+    const paragraph = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
+    await use("propose_changes", {
+      mindId,
+      version: readNote?.version,
+      changes: [
+        {
+          paragraph,
+          text: chinese
+            ? "十份海港记录均指向工作日 07:40 班次的货车装船瓶颈。"
+            : "All ten harbour reports point to the freight-van bottleneck on the 07:40 crossing.",
+        },
+      ],
+    });
+    await gate(5);
+    await ownCall(
+      {
+        tool_name: "Bash",
+        input: {
+          command: "python3 harbour_summary.py --year 2026 --crossing 07:40",
+          description: chinese
+            ? "汇总 2026 年 07:40 班次的延误记录"
+            : "Summarise 07:40 crossing delays for 2026",
+        },
+      },
+      false,
+    );
+    await ownCall(
+      chinese
+        ? {
+            ...QUESTIONS.command,
+            input: {
+              ...QUESTIONS.command.input,
+              description: "统计 07:40 晚点班次并写入 late.md",
+            },
+          }
+        : QUESTIONS.command,
+      true,
+    );
+    await agent.close();
+    end(
+      chinese
+        ? "我已读完十份海港文档并更新了笔记；其中一份损坏的扫描件无法读取。"
+        : "I reviewed the ten harbour reports and updated your note; one damaged scan could not be read.",
     );
     return;
   }
@@ -852,17 +916,21 @@ async function run(message) {
       return;
     }
     if (mode === "summary-two") {
+      const told = [];
       // Each change at the Note's end, as the instructions say for a note with named paragraphs.
       const atEnd = async (text) => {
         const read = await use("read_mind", { mindId, named: true });
         const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
           Number(each[1]),
         );
-        await use("propose_changes", {
-          mindId,
-          version: read?.version,
-          changes: [{ paragraph: `¶${Math.max(0, ...names)}+`, text }],
-        });
+        told.push(
+          await use("propose_changes", {
+            mindId,
+            version: read?.version,
+            changes: [{ paragraph: `¶${Math.max(0, ...names)}+`, text }],
+          }),
+        );
+        writeFileSync(`${modeFile}.told`, JSON.stringify(told));
       };
       await atEnd(
         chinese
@@ -968,6 +1036,20 @@ async function run(message) {
   const given = await use("check_mind_yourself", { mindId });
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);
+  // A Note's check gives its sentences a few at a time: each report brings the next ones (#3946).
+  const reportEach = async (resultOf) => {
+    let batch = given;
+    let at = 0;
+    do {
+      const sentences = batch.sentences ?? [];
+      batch = await use("report_check", {
+        mindId,
+        task: batch.task,
+        results: sentences.map((sentence, index) => resultOf(sentence, at + index)),
+      });
+      at += sentences.length;
+    } while (batch?.task && (batch.sentences ?? []).length > 0);
+  };
   if (mode === "check-reply-good" || mode === "check-reply-mixed") {
     const zhCheck = /[㐀-鿿]/.test(given.sentences.map((each) => each.text).join(" "));
     const found = await use("search", {
@@ -975,25 +1057,21 @@ async function run(message) {
     });
     const cites = (await citesOf(found?.passages ?? [])).filter(Boolean);
     const verdicts = mode === "check-reply-good" ? ["supported"] : ["supported", "contradicted"];
-    await use("report_check", {
-      mindId,
-      task: given.task,
-      results: given.sentences.map((sentence, index) => {
-        const verdict = verdicts[index % verdicts.length];
-        return {
-          n: sentence.n,
-          verdict,
-          ...(cites.length > 0 && { cites: [cites[index % cites.length]] }),
-          explanation:
-            verdict === "supported"
-              ? zhCheck
-                ? "船员访谈确认装运货运厢车导致 07:40 班次晚点。"
-                : "The deckhand interview confirms loading freight vans delays the 07:40 crossing."
-              : zhCheck
-                ? "港务长说明第二座坡道计划在 2027 年建成，而非 2029 年。"
-                : "The harbour master says the second ramp is planned for 2027, not 2029.",
-        };
-      }),
+    await reportEach((sentence, index) => {
+      const verdict = verdicts[index % verdicts.length];
+      return {
+        n: sentence.n,
+        verdict,
+        ...(cites.length > 0 && { cites: [cites[index % cites.length]] }),
+        explanation:
+          verdict === "supported"
+            ? zhCheck
+              ? "船员访谈确认装运货运厢车导致 07:40 班次晚点。"
+              : "The deckhand interview confirms loading freight vans delays the 07:40 crossing."
+            : zhCheck
+              ? "港务长说明第二座坡道计划在 2027 年建成，而非 2029 年。"
+              : "The harbour master says the second ramp is planned for 2027, not 2029.",
+      };
     });
     await agent.close();
     say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
@@ -1008,32 +1086,24 @@ async function run(message) {
     const cites = (await citesOf(found?.passages ?? [])).filter(Boolean);
     const verdicts =
       mode === "check-good" ? ["supported"] : ["supported", "partly supported", "contradicted"];
-    await use("report_check", {
-      mindId,
-      task: given.task,
-      results: given.sentences.map((sentence, index) => {
-        const verdict = verdicts[index % verdicts.length];
-        return {
-          n: sentence.n,
-          verdict,
-          ...(verdict !== "partly supported" && { cites: [cites[index % cites.length]] }),
-          explanation: noteInChinese ? "访谈里是这样说的。" : "The interviews say so.",
-        };
-      }),
+    await reportEach((sentence, index) => {
+      const verdict = verdicts[index % verdicts.length];
+      return {
+        n: sentence.n,
+        verdict,
+        ...(verdict !== "partly supported" && { cites: [cites[index % cites.length]] }),
+        explanation: noteInChinese ? "访谈里是这样说的。" : "The interviews say so.",
+      };
     });
     await agent.close();
     say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
     return;
   }
-  await use("report_check", {
-    mindId,
-    task: given.task,
-    results: given.sentences.map((sentence) => ({
-      n: sentence.n,
-      verdict: "not found",
-      explanation: noteInChinese ? "没有文档这样写。" : "No Document says so.",
-    })),
-  });
+  await reportEach((sentence) => ({
+    n: sentence.n,
+    verdict: "not found",
+    explanation: noteInChinese ? "没有文档这样写。" : "No Document says so.",
+  }));
   await agent.close();
   say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
 }
@@ -1259,6 +1329,15 @@ async function askingModes() {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     end("I counted the late crossings with a script.");
+    return;
+  }
+  if (mode === "auto-read") {
+    await ownCall(QUESTIONS.read, false);
+    end(
+      chinese
+        ? "我已查看 2026 年时刻表文件，07:40 班次在工作日普遍晚点。"
+        : "I read the 2026 timetable file; the 07:40 crossing runs late on weekdays.",
+    );
     return;
   }
   if (mode === "ask-close") {
