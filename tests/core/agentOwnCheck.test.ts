@@ -2255,5 +2255,107 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const midClaims = await shownClaimsOf(legacyMind.mind.id, client);
       expect(midClaims.map((each) => each.sentence.text)).toEqual(["Rent", "350"]);
     });
+
+    it("excludes col-0 full-sentence/merged labels and banners structurally, emits col>0 merged/full-sentence labels once and leaves 0 marks on nothing-to-check, and sends single-cell label guidance in how (#3920)", async () => {
+      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+        await workbookEnv(
+          "# Lease\n\nAnnual harbour rent is 14000 in Q1. Total operating expenses are 100 in Q1 and 500 in FY.\n",
+        );
+      const inline = (ref: string, words: string) =>
+        `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
+      const xlsx = xlsxPackage({
+        sheets: [
+          {
+            name: "Schedule",
+            xml: [
+              "<sheetData>",
+              `<row r="1">${inline("A1", "Topic")}${inline("B1", "Label")}${inline("C1", "Q1")}${inline("D1", "Q2")}${inline("E1", "Q3")}${inline("F1", "Q4")}${inline("G1", "FY")}</row>`,
+              `<row r="2">${inline("A2", "This row records annual harbour rent under the lease.")}<c r="C2"><v>14000</v></c></row>`,
+              `<row r="3">${inline("A3", "Total operating expenses (draft)")}<c r="C3"><v>100</v></c><c r="G3"><v>500</v></c></row>`,
+              `<row r="4">${inline("A4", "Preliminary working schedule for internal committee review")}</row>`,
+              `<row r="5">${inline("A5", "Note")}${inline("B5", "This note explains the internal drafting status and makes no claim about the Documents.")}</row>`,
+              `<row r="8">${inline("A8", "Classification")}${inline("B8", "Internal working label")}</row>`,
+              "</sheetData>",
+              '<mergeCells count="3"><mergeCell ref="A3:B3"/><mergeCell ref="A4:G4"/><mergeCell ref="B8:C8"/></mergeCells>',
+            ].join(""),
+          },
+        ],
+      });
+      const path = await writeSourceFile(sources, "LabelsAndMerges.xlsx", xlsx);
+      const verified = await core.verifyDocument({ path, folderId: folder.id, sheet: "Schedule" });
+      if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+      const mindId = verified.mind.id;
+      await askCheck(mindId);
+
+      const wbTask = structured<Task & { sheets?: string[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      expect(wbTask.how).toContain("numbered sentences and table cells to judge");
+      expect(wbTask.how).toContain("one cell of that row in `sheets`");
+      expect(wbTask.how).toContain("every cell on that row is nothing to check");
+      expect(wbTask.how).toContain("whether a short phrase, a merged label or a full sentence");
+      expect(wbTask.sheets?.[0]).toContain(
+        "Preliminary working schedule for internal committee review",
+      );
+      expect(wbTask.sentences).toEqual([
+        { n: 1, text: "Schedule" },
+        {
+          n: 2,
+          text: "14000",
+          row: "This row records annual harbour rent under the lease.",
+          column: "Q1",
+        },
+        { n: 3, text: "100", row: "Total operating expenses (draft)", column: "Q1" },
+        { n: 4, text: "500", row: "Total operating expenses (draft)", column: "FY" },
+        {
+          n: 5,
+          text: "This note explains the internal drafting status and makes no claim about the Documents.",
+          row: "Note",
+          column: "Label",
+        },
+        { n: 6, text: "Internal working label", row: "Classification", column: "Label" },
+      ]);
+
+      const rentCite = await citeQuote(
+        "Annual harbour rent 14000",
+        "Annual harbour rent is 14000 in Q1.",
+      );
+      const opexCite = await citeQuote(
+        "Total operating expenses 100 500",
+        "Total operating expenses are 100 in Q1 and 500 in FY.",
+      );
+      const reported = structured<Reported>(
+        await report(agent, mindId, wbTask.task, [
+          { n: 1, verdict: "nothing to check" },
+          { n: 2, verdict: "supported", cites: [rentCite] },
+          { n: 3, verdict: "supported", cites: [opexCite] },
+          { n: 4, verdict: "supported", cites: [opexCite] },
+          { n: 5, verdict: "nothing to check" },
+          { n: 6, verdict: "nothing to check" },
+        ]),
+      );
+      expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
+
+      const client = await connectToMind(core, mindId);
+      const claims = await shownClaimsOf(mindId, client);
+      expect(claims.map((each) => each.sentence.text)).toEqual(["14000", "100", "500"]);
+
+      await askCheck(mindId);
+      const done = structured<
+        Task & { checked?: { canBeCited: number; needLook: number; notChecked: number } }
+      >(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+      expect(done.sentences).toEqual([]);
+      expect(done.checked).toMatchObject({ canBeCited: 3, needLook: 0, notChecked: 0 });
+
+      const docs = await core.listDocuments();
+      const verification = verificationOf(client.doc);
+      const health = noteHealth(readMind(client), {
+        claims,
+        skipped: new Set(mindCheckOf(client.doc)?.skipped ?? []),
+        workbook: verification?.workbook ?? null,
+        citationCheck: (attributes) => citationState(attributes, docs, []).check,
+      });
+      expect(health.toCheck).toEqual([]);
+    });
   });
 });

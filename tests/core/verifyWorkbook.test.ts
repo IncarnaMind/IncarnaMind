@@ -19,8 +19,9 @@ import {
   judgedNow,
   legacyCoveredRows,
   legacyWorkbookStandsOn,
+  workbookCellsOf,
 } from "../../src/core/answers/checks/standing";
-import { workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
+import { tableClaim, workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { verificationOf, writeVerification } from "../../src/shared/verification";
 import { connectLegacyAgent } from "../helpers/agents";
@@ -932,6 +933,68 @@ describe("Verify a workbook", () => {
       "Terms",
       "Payment terms — Summary: Clause 12 applies.",
       "Payment terms — Summary: Payment is due in 30 days.",
+    ]);
+  });
+
+  // protects=full-sentence labels in col 0, merged labels in col 0 (A..B with values in C..G and A..G banner rows without a colon), and covered cells of a col > 0 merge are structurally excluded by tableClaim while col > 0 merge anchors emit once (#3920); fails_when=a col-0 sentence or banner row becomes a claim, a covered merge cell emits, or values beside a merged col-0 label lose their row label
+  test("structurally excludes col-0 full-sentence labels, col-0 merged labels/banners, and covered merge cells (#3920)", async () => {
+    const { core, sorted, sources } = await setUp();
+    const inline = (ref: string, words: string) =>
+      `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
+    const book = xlsxPackage({
+      sheets: [
+        {
+          name: "Schedule",
+          xml: [
+            "<sheetData>",
+            `<row r="1">${inline("A1", "Item")}${inline("B1", "Tag")}${inline("C1", "Q1")}${inline("D1", "Q2")}${inline("E1", "Q3")}${inline("F1", "Q4")}${inline("G1", "FY")}</row>`,
+            `<row r="2">${inline("A2", "This row records annual rent paid under the harbour lease.")}<c r="C2"><v>14000</v></c><c r="D2"><v>15000</v></c></row>`,
+            `<row r="3">${inline("A3", "Total operating expenses (draft)")}<c r="C3"><v>100</v></c><c r="D3"><v>200</v></c><c r="E3"><v>300</v></c><c r="F3"><v>400</v></c><c r="G3"><v>500</v></c></row>`,
+            `<row r="4">${inline("A4", "Draft working schedule prepared for committee review")}</row>`,
+            `<row r="5">${inline("A5", "Review note")}${inline("B5", "Internal working classification")}</row>`,
+            "</sheetData>",
+            '<mergeCells count="3"><mergeCell ref="A3:B3"/><mergeCell ref="A4:G4"/><mergeCell ref="B5:C5"/></mergeCells>',
+          ].join(""),
+        },
+      ],
+    });
+    const path = await writeSourceFile(sources, "StructuralLabels.xlsx", book);
+    const verified = await core.verifyDocument({ path, sheet: "Schedule" });
+    if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+
+    const { client } = await tableOf(core, verified.mind.id);
+    const workbookCells = workbookCellsOf(verificationOf(client.doc));
+    if (!workbookCells) throw new Error("Workbook cells missing.");
+    const sentences = everySentence(client.doc.getXmlFragment("blocks"), { headings: true });
+    const claimOf = (text: string) => {
+      const found = sentences.find((each) => each.text === text);
+      if (!found) throw new Error(`Sentence missing: ${text}`);
+      return tableClaim(found, workbookCells);
+    };
+
+    expect(claimOf("This row records annual rent paid under the harbour lease.")).toBe(
+      "not-a-claim",
+    );
+    expect(claimOf("Total operating expenses (draft)")).toBe("not-a-claim");
+    expect(claimOf("Draft working schedule prepared for committee review")).toBe("not-a-claim");
+    expect(claimOf("Review note")).toBe("not-a-claim");
+    expect(claimOf("Internal working classification")).toMatchObject({
+      claim: "Review note — Tag: Internal working classification",
+    });
+
+    expect(
+      (await core.findClaims({ requestId: crypto.randomUUID(), mindId: verified.mind.id })).kind,
+    ).toBe("found");
+    expect(sorted.flat()).toEqual([
+      "Schedule",
+      "This row records annual rent paid under the harbour lease. — Q1: 14000",
+      "This row records annual rent paid under the harbour lease. — Q2: 15000",
+      "Total operating expenses (draft) — Q1: 100",
+      "Total operating expenses (draft) — Q2: 200",
+      "Total operating expenses (draft) — Q3: 300",
+      "Total operating expenses (draft) — Q4: 400",
+      "Total operating expenses (draft) — FY: 500",
+      "Review note — Tag: Internal working classification",
     ]);
   });
 });
