@@ -12,6 +12,7 @@ import { coreOf, createDataFolder, dismissChatSetup, removeDataFolder } from "./
 import {
   copiesWith,
   freePort,
+  helpersOn,
   inCopyWindow,
   killCopies,
   startLifecycleCopy,
@@ -66,6 +67,7 @@ async function teardownStartup(diagnostics = collectStartupDiagnostics): Promise
     try {
       killCopies(tag);
       await expect.poll(() => copiesWith(tag, true)).toEqual([]);
+      await expect.poll(() => helpersOn(data)).toEqual([]);
     } catch (error) {
       failures.push(error);
     }

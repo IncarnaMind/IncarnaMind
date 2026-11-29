@@ -272,6 +272,15 @@ export const copiesWith = (tag: string, relaunching = false): number[] =>
     !args.includes("--type=") || (relaunching && args.includes("--type=relauncher")) ? [pid] : [],
   );
 
+/**
+ * The Chromium helpers still running on `dataDir`: the GPU process, the network service and the
+ * renderers name it in `--user-data-dir`, and they end a moment after their copy's main process.
+ * On Linux the network service then writes its cache index into the folder, so a folder removed
+ * before they have ended comes back (#1741).
+ */
+export const helpersOn = (dataDir: string): number[] =>
+  listedCopies(`--user-data-dir=${dataDir}`).map(({ pid }) => pid);
+
 export function killCopies(tag: string, executable?: string): number[] {
   for (const { pid } of listedCopies(tag, executable)) {
     try {

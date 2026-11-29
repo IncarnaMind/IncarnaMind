@@ -19,6 +19,7 @@ import {
 import {
   copiesWith,
   freePort,
+  helpersOn,
   inCopyWindow,
   killCopies,
   mainExecutable,
@@ -100,6 +101,7 @@ test.afterEach(async () => {
       if (existsSync(path)) await test.info().attach(name, { path, contentType: "text/plain" });
   } finally {
     await expect.poll(() => killCopies(tag), { timeout: 30_000 }).toEqual([]);
+    await expect.poll(() => helpersOn(data)).toEqual([]);
     await removeDataFolder(data);
     await rm(home, { recursive: true, force: true, maxRetries: 3 });
   }
