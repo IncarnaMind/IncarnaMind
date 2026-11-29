@@ -8210,4 +8210,102 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     expect((results[1] as { isError?: boolean }).isError).toBe(true);
     expect(refusal(results[1])).toBe(USERS);
   });
+
+  // protects=paginating a Note with a table larger than MIND_PAGE_CHARS never splits a table row or ¶N name, repeats the table header and separator row on page 2, and a change targeting a cell on page 2 lands accurately on that cell (#3918); fails_when=a page cuts mid-row or mid-¶N, page 2 omits the table header, or editing a page-2 cell misses its target
+  it("paginates a table larger than one page without splitting rows or ¶N names, repeats the header on page 2, and applies a page-2 cell edit (#3918)", async () => {
+    const headerRow = "| Store | Region | Notes |";
+    const sepRow = "| --- | --- | --- |";
+    // ~18.5k chars raw (< MAX_CHANGE_CHARS 20k) expands past MIND_PAGE_CHARS (20k) once ¶N names are added.
+    const bodyRows = Array.from({ length: 210 }, (_, i) => {
+      const n = String(i + 1).padStart(3, "0");
+      return `| Store-${n} | Region-${n} | Quarterly inventory check and staffing summary for location ${n} |`;
+    });
+    const bigTable = [headerRow, sepRow, ...bodyRows].join("\n");
+    expect(bigTable.length).toBeLessThan(20_000);
+    expect(bigTable.length).toBeGreaterThan(17_000);
+
+    let page1Text = "";
+    let page2Text = "";
+    let targetName = "";
+    let targetStore = "";
+    let editResult: unknown = null;
+
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        const done = structured<Proposed>(
+          await change(agent, mindId, version, [{ paragraph: "¶2+", text: bigTable }]),
+        );
+        expect(done.status).toBe("applied");
+      } else {
+        const p1 = structured<{ markdown: string; version: string; nextOffset: number | null }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId, named: true, offset: 0 },
+          }),
+        );
+        expect(p1.nextOffset).not.toBeNull();
+        page1Text = p1.markdown;
+        const p2 = structured<{ markdown: string; version: string; nextOffset: number | null }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId, named: true, offset: p1.nextOffset ?? 0 },
+          }),
+        );
+        page2Text = p2.markdown;
+
+        // Every line of the table on both pages is a complete pipe row and no ¶N name is cut at page edge.
+        expect(page1Text.trimEnd().endsWith("|")).toBe(true);
+        expect(page1Text).not.toMatch(/¶\d*$/);
+        const p2Lines = page2Text.split("\n");
+        expect(p2Lines[0]).toMatch(/^\| ¶\d+ Store \| ¶\d+ Region \| ¶\d+ Notes \|$/);
+        expect(p2Lines[1]).toBe("| --- | --- | --- |");
+        expect(p2Lines[2]).toMatch(/^\| ¶\d+ Store-\d{3} \|/);
+
+        // Pick the first data row on page 2 and rewrite its Notes cell.
+        const rowMatch = p2Lines[2]?.match(
+          /^\| ¶\d+ (Store-\d{3}) \| ¶\d+ Region-\d{3} \| (¶\d+) /,
+        );
+        targetStore = rowMatch?.[1] ?? "";
+        targetName = rowMatch?.[2] ?? "";
+        editResult = structured<Proposed>(
+          await change(agent, mindId, p2.version, [
+            { paragraph: targetName, text: `Updated page-2 notes for ${targetStore}` },
+          ]),
+        );
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the large store table" });
+    await applyEnd(core, client, mindId, await ended());
+
+    await core.askInNote({ mindId, words: "update a cell on page 2 of the table" });
+    await applyEnd(core, client, mindId, await ended(2));
+
+    expect(targetName).toMatch(/^¶\d+$/);
+    expect((editResult as Proposed).status).toBe("applied");
+
+    const tableNodes = (
+      (readMind(client).toJSON().content ?? []) as {
+        type?: string;
+        content?: {
+          content?: { content?: { content?: { text?: string }[] }[] }[];
+        }[];
+      }[]
+    ).filter((node) => node.type === "table");
+    const rows = tableNodes[0]?.content ?? [];
+    const matchedRow = rows.find((row) =>
+      (row.content?.[0]?.content ?? [])
+        .flatMap((p) => (p.content ?? []).map((t) => t.text ?? ""))
+        .join("")
+        .includes(targetStore),
+    );
+    const notesCellText = (matchedRow?.content?.[2]?.content ?? [])
+      .flatMap((p) => (p.content ?? []).map((t) => t.text ?? ""))
+      .join("");
+    expect(notesCellText).toBe(`Updated page-2 notes for ${targetStore}`);
+  });
 });

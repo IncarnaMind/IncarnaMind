@@ -36,7 +36,7 @@ import { CopyRequest } from "./CopyRequest";
 import { HeldMessage } from "./HeldMessage";
 import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
-import { AGENT_DID, AGENT_DOING, AGENT_STARTED, backgroundWords, saidInReply } from "./ownAskWords";
+import { AGENT_DID, AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
@@ -56,7 +56,7 @@ function readsOf(steps: readonly NoteStep[]) {
 }
 
 const stepText = (step: NoteStep, t: Translate, going: boolean): string => {
-  if (step.kind === "said") return t(going ? "noteAsk.doing.reply" : "noteAsk.did.reply");
+  if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
   if (step.kind === "own") {
     return step.action.kind === "other" && step.by === undefined
       ? t("noteAsk.pill.working")
@@ -479,11 +479,10 @@ function Turn({
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
   // Words it answered with while work it put in the background goes on, shown as they come (#3903).
   const answered = state === "working" && trail?.doing?.kind === "background" ? trail.doing : null;
-  const steps = (trail?.steps ?? []).filter(
-    // The reply's own words come as a line too, those of each result it joins: the reply shows them.
-    (step) => !(step.kind === "said" && saidInReply(step.text, answered?.reply ?? turn.reply)),
-  );
-  const made = steps.filter((step) => madeKind(step) !== null);
+  const steps = trail?.steps ?? [];
+  // In-between AI messages are not steps in the finished step list (#3918).
+  const finishedSteps = steps.filter((step) => step.kind !== "said");
+  const made = finishedSteps.filter((step) => madeKind(step) !== null);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle = (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle;
@@ -647,37 +646,47 @@ function Turn({
         ))}
       {state === "landed" && trail && (
         <div className="note-column-steps">
-          <button
-            type="button"
-            data-testid="note-column-steps-toggle"
-            aria-expanded={open}
-            onClick={() => setOpen((was) => !was)}
-            className="answer-steps-line note-column-fold"
-          >
-            <span className="answer-steps-text">{foldedOf(trail, t)}</span>
-            <ChevronRightLineIcon
-              className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
-              aria-hidden="true"
-            />
-          </button>
-          {open && (
-            <ol className="note-column-list">
-              {steps.map((step, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
-                <li key={index} className="note-column-step-item">
-                  {first && step === steps.find(unasked) && <FirstOwnLine agent={agent} />}
-                  <StepLine step={step} going={false} />
-                </li>
-              ))}
-              {trail.model && (
-                <li className="note-column-step">
-                  {t("noteColumn.answered", {
-                    model: shortModel(trail.model),
-                    seconds: workedOf(trail),
-                  })}
-                </li>
+          {finishedSteps.length > 0 ? (
+            <>
+              <button
+                type="button"
+                data-testid="note-column-steps-toggle"
+                aria-expanded={open}
+                onClick={() => setOpen((was) => !was)}
+                className="answer-steps-line note-column-fold"
+              >
+                <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+                <ChevronRightLineIcon
+                  className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
+                  aria-hidden="true"
+                />
+              </button>
+              {open && (
+                <ol className="note-column-list">
+                  {finishedSteps.map((step, index) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
+                    <li key={index} className="note-column-step-item">
+                      {first && step === finishedSteps.find(unasked) && (
+                        <FirstOwnLine agent={agent} />
+                      )}
+                      <StepLine step={step} going={false} />
+                    </li>
+                  ))}
+                  {trail.model && (
+                    <li className="note-column-step">
+                      {t("noteColumn.answered", {
+                        model: shortModel(trail.model),
+                        seconds: workedOf(trail),
+                      })}
+                    </li>
+                  )}
+                </ol>
               )}
-            </ol>
+            </>
+          ) : (
+            <span className="answer-steps-line note-column-fold">
+              <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+            </span>
           )}
         </div>
       )}
@@ -1041,7 +1050,9 @@ function LiveSteps({
   // A step of its own that waits on the question is listed only once it is answered.
   const shown =
     question && last?.kind === "own" && last.by === undefined ? steps.slice(0, -1) : steps;
-  const done = thinking || question || background ? shown : shown.slice(0, -1);
+  const done = (thinking || question || background ? shown : shown.slice(0, -1)).filter(
+    (step) => step.kind !== "said",
+  );
   const going = thinking || question || background ? null : (shown.at(-1) ?? null);
   const seconds = secondsOf(trail);
   const reads = readsOf(steps).count;

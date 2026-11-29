@@ -4,7 +4,7 @@
  * hyphen that split a word at a line end is gone ("em-\nploy" reads "employ"), a quote that stops
  * at one runs to the end of the word, and a real hyphen stays. Shown only; matching is unchanged.
  */
-import { type Block, type Inline, parseMarkdown } from "./markdownParse";
+import { type Inline, parseInlineMarkdown } from "./markdownParse";
 import type { TextRange } from "./quoteMatch";
 import { isCjk } from "./text";
 
@@ -112,38 +112,14 @@ function inlinesToPlain(source: string, inlines: readonly Inline[]): string {
   return out;
 }
 
-function blocksToPlain(source: string, blocks: readonly Block[]): string {
-  const parts: string[] = [];
-  for (const block of blocks) {
-    if (block.kind === "heading" || block.kind === "paragraph") {
-      parts.push(inlinesToPlain(source, block.inlines));
-    } else if (block.kind === "quote") {
-      parts.push(blocksToPlain(source, block.blocks));
-    } else if (block.kind === "list") {
-      for (const item of block.items) {
-        const lead = inlinesToPlain(source, item.inlines);
-        const child = blocksToPlain(source, item.children);
-        parts.push(lead && child ? `${lead}\n${child}` : lead || child);
-      }
-    } else if (block.kind === "verbatim" || block.kind === "frontMatter") {
-      parts.push(source.slice(block.start, block.end));
-    } else if (block.kind === "table") {
-      parts.push(block.head.map((cell) => inlinesToPlain(source, cell)).join(" "));
-      for (const row of block.rows) {
-        parts.push(row.map((cell) => inlinesToPlain(source, cell)).join(" "));
-      }
-    }
-  }
-  return parts.filter((part) => part !== "").join("\n");
-}
-
 /**
- * A quote from a Markdown Document as the viewer renders its words (#3918): parsed by the same
- * Markdown reader, with one edge rule for a quote cut mid-emphasis (an unmatched emphasis mark
- * left at the very start or end). Shown only; matching and opening still use the raw text.
+ * A quote from a Markdown Document with inline Markdown stripped (#3918): parses inline syntax
+ * only so leading signs, numbers, or symbols (`- 5 points`, `2024. ...`, `# of stores`, `+ 12%`,
+ * `> 40%`) stay intact, with one edge rule for an unmatched emphasis mark at the start or end.
+ * Shown only; matching and opening still use the raw text.
  */
 export function plainMarkdownQuote(source: string): string {
-  const extracted = blocksToPlain(source, parseMarkdown(source));
+  const extracted = inlinesToPlain(source, parseInlineMarkdown(source));
   if (extracted === "") return source;
   let plain = extracted;
   const trimmed = source.trim();

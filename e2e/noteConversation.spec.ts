@@ -1374,7 +1374,7 @@ test("the mode by the input names the User's own setting for the AI, offers Asks
     await pointAndClick(window, pill);
     await expect(menu.locator("p").first()).toHaveText("Before Claude Code acts");
     await expect(menu.getByRole("menuitemradio")).toHaveText([
-      "Asks firstAsks you first, except to read or change your notes.",
+      "Asks firstAsks before anything outside your notes and Library.",
       "On its ownActs without asking; a safety check blocks what looks risky.",
     ]);
     await expect(menu.getByTestId("note-ask-mode-default")).toHaveAttribute("aria-checked", "true");

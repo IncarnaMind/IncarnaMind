@@ -535,15 +535,22 @@ describe("the line that says the User has more than the agent was given (#3544)"
       expect(listedScoped.notShared).toBe(translate(language, "agents.notShared"));
       expect(listedScoped.examplesNote).toBe(expected);
 
-      // Examples moved behind a wall never trigger examplesNote.
+      // Moving ONLY the example Documents behind a wall (leaving the example Note unfiled) never leaks examplesNote.
       const vault = await folder("Vault", { keepInside: true });
       await core.moveToFolder({
-        mindIds: [exampleMindId],
         documentIds: exampleDocuments,
         folderId: vault.id,
       });
       expect((await list(scoped.agent)).examplesNote).toBeUndefined();
-      expect((await search(scoped.agent, "gross margin")).examplesNote).toBeUndefined();
+      expect((await search(scoped.agent, query)).examplesNote).toBeUndefined();
+
+      // Moving the example Note behind the wall too keeps examplesNote omitted.
+      await core.moveToFolder({
+        mindIds: [exampleMindId],
+        folderId: vault.id,
+      });
+      expect((await list(scoped.agent)).examplesNote).toBeUndefined();
+      expect((await search(scoped.agent, query)).examplesNote).toBeUndefined();
     },
   );
 });

@@ -9506,7 +9506,7 @@ export const en = {
   // modes by Claude Code's own name for it, and a sentence for the two the input offers.
   "noteAsk.mode.title": "Before {agent} acts",
   "noteAsk.mode.default": "Asks first",
-  "noteAsk.mode.default.about": "Asks you first, except to read or change your notes.",
+  "noteAsk.mode.default.about": "Asks before anything outside your notes and Library.",
   "noteAsk.mode.auto": "On its own",
   "noteAsk.mode.auto.about": "Acts without asking; a safety check blocks what looks risky.",
   "noteAsk.mode.plan": "Plans only",
@@ -9704,7 +9704,6 @@ export const en = {
   "noteAsk.did.hand_over_file": "Added a file to your Library",
   "noteAsk.did.read_deck": "Read the deck",
   "noteAsk.did.propose_deck_changes": "Changed the deck",
-  "noteAsk.did.reply": "Wrote reply",
   "noteAsk.did.other": "Used IncarnaMind",
   "noteAsk.wholeNote": "Ask about the whole note",
   "noteAsk.command": "Ask, or describe a change to this note…",

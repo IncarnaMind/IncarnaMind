@@ -616,6 +616,11 @@ function bareUrl(source: string, at: number, end: number): number {
   return url.length > 0 ? at + url.length : -1;
 }
 
+/** Parses inline Markdown only (emphasis, code, links, images, escapes), keeping block prefixes as literal text (#3918). */
+export function parseInlineMarkdown(source: string): Inline[] {
+  return parseInlines({ source, definitions: new Map() }, 0, source.length);
+}
+
 /** Parses the inline Markdown in `source` from `start` to `end`. */
 function parseInlines(context: Context, start: number, end: number): Inline[] {
   const { source } = context;

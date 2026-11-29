@@ -728,12 +728,47 @@ function tabLines(
   });
 }
 
-/** The nearest enclosing table an element is in; null when it is in none. */
+/** The outermost enclosing table an element is in; null when it is in none. */
 function enclosingTable(element: Y.XmlElement): Y.XmlElement | null {
+  let found: Y.XmlElement | null = null;
   for (let at: unknown = element.parent; at instanceof Y.XmlElement; at = at.parent) {
-    if (at.nodeName === "table") return at;
+    if (at.nodeName === "table") found = at;
   }
-  return null;
+  return found;
+}
+
+const CELL_BREAK = /<br[ \t]*\/?>/gi;
+
+/** Escapes pipe separators and line breaks for one Markdown pipe-table cell (#3918). */
+const escapeTableCell = (text: string): string =>
+  text.replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
+
+/**
+ * Unescapes table-cell `<br>` breaks and `\|` pipe escapes left-to-right before `rewriteText`
+ * (#3918): keeps `\\` pairs intact so downstream `emphasisOf`/`withoutEmphasisEscapes` turns
+ * `\\|` into a single literal `\|` without gaining a backslash, while turning `\|` into `|` even
+ * beside code spans or links where `emphasisOf` falls back to `withoutEmphasisEscapes`.
+ */
+function unescapeTableCell(text: string): string {
+  const withBreaks = text.replace(CELL_BREAK, "\n");
+  let out = "";
+  for (let i = 0; i < withBreaks.length; i++) {
+    if (withBreaks[i] === "\\" && i + 1 < withBreaks.length) {
+      const next = withBreaks[i + 1];
+      if (next === "\\") {
+        out += "\\\\";
+        i++;
+        continue;
+      }
+      if (next === "|") {
+        out += "|";
+        i++;
+        continue;
+      }
+    }
+    out += withBreaks[i];
+  }
+  return out;
 }
 
 /** A table rendered as Markdown pipe rows, each non-empty cell keeping its `¶N` paragraph name(s) (#3918). */
@@ -763,7 +798,7 @@ function namedTable(
         const paragraph = typeof id === "string" ? byId.get(id) : undefined;
         if (paragraph) parts.push(line(paragraph));
       }
-      cells.push(parts.join(" ").replace(/\r?\n/g, " ").replace(/\|/g, "\\|"));
+      cells.push(escapeTableCell(parts.join(" ")));
     }
     if (cells.length === 0) continue;
     if (rows.length === 0) columns = cells.length;
@@ -1731,9 +1766,7 @@ function writeChanges(
       change.kind === "remove"
         ? { text: "", fresh: new Map<number, Attributes>(), kept: [] }
         : rewriteText(
-            enclosingTable(element) !== null
-              ? change.text.replace(/(?<!\\)\\\|/g, "|")
-              : change.text,
+            enclosingTable(element) !== null ? unescapeTableCell(change.text) : change.text,
             read.selection,
             paragraph.name,
             options,

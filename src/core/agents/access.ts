@@ -1812,15 +1812,21 @@ function hasUnlentExamples(
   pairing: AdmittedPairing,
   reached: ReadonlySet<string> = reachedFolders(deps, pairing),
 ): boolean {
-  const lent = new Set(deps.lent?.(pairing).documentIds ?? []);
-  const reachable = documentsForPairing(deps, pairing, [...reached], reached);
-  if (lent.size > 0 || reachable.length > 0) return false;
+  const examples = deps.exampleNotes();
+  if (examples.length === 0) return false;
+  if ((deps.lent?.(pairing).documentIds.length ?? 0) > 0) return false;
+  if (documentsForPairing(deps, pairing, [...reached], reached).length > 0) return false;
+  const walled = (folderId: string | null) => folderId !== null && deps.wallOf(folderId) !== null;
   const minds = new Map(deps.minds().map((mind) => [mind.id, mind]));
-  for (const mindId of deps.exampleNotes()) {
+  const walls = deps
+    .folders()
+    .filter((folder) => walled(folder.id))
+    .map((folder) => folder.id);
+  const behindWalls = new Set(walls.length === 0 ? [] : deps.documentsIn(walls));
+  for (const mindId of examples) {
     const mind = minds.get(mindId);
-    if (!mind) continue;
-    if (mind.folderId !== null && deps.wallOf(mind.folderId) !== null) continue;
-    const docs = deps.exampleDocuments(mindId) ?? [];
+    if (!mind || walled(mind.folderId)) continue;
+    const docs = (deps.exampleDocuments(mindId) ?? []).filter((id) => !behindWalls.has(id));
     if (docs.length > 0 && deps.documentsNamed(docs).length > 0) return true;
   }
   return false;
@@ -3060,20 +3066,85 @@ export function createAgentAccess(
     return folder;
   };
 
-  /** One page of a Mind's text from `offset`, ending at a paragraph's end where one is near. */
+  const PIPE_TABLE_SEP = /^\|(?:\s*:?-{3,}:?\s*\|)+\s*$/;
+
+  const pipeTableAt = (
+    markdown: string,
+    pos: number,
+  ): { start: number; end: number; headerEnd: number; header: string } | null => {
+    const prevGap = markdown.lastIndexOf("\n\n", Math.max(0, pos - 1));
+    const start = prevGap === -1 ? 0 : prevGap + 2;
+    const nextGap = markdown.indexOf("\n\n", start);
+    const end = nextGap === -1 ? markdown.length : nextGap;
+    if (pos < start || pos > end) return null;
+    const firstNl = markdown.indexOf("\n", start);
+    if (firstNl === -1 || firstNl >= end) return null;
+    const secondNl = markdown.indexOf("\n", firstNl + 1);
+    const headerEnd = secondNl === -1 || secondNl > end ? end : secondNl;
+    const firstLine = markdown.slice(start, firstNl);
+    const secondLine = markdown.slice(firstNl + 1, headerEnd);
+    if (!firstLine.startsWith("|") || !PIPE_TABLE_SEP.test(secondLine)) return null;
+    return { start, end, headerEnd, header: `${firstLine}\n${secondLine}` };
+  };
+
+  /**
+   * One page of a Mind's text from `offset`, ending at a paragraph or complete table row, never
+   * splitting a `¶N` paragraph name, and repeating a pipe table's header on continuation pages (#3918).
+   */
   const page = (mind: Mind, markdown: string, offset: number): AgentMindText => {
-    let end = Math.min(markdown.length, offset + MIND_PAGE_CHARS);
+    const startTable = offset > 0 ? pipeTableAt(markdown, offset) : null;
+    const continuesTable =
+      startTable !== null &&
+      offset > startTable.headerEnd &&
+      (markdown[offset] === "\n" ? offset + 1 : offset) < startTable.end;
+    const bodyStart = continuesTable && markdown[offset] === "\n" ? offset + 1 : offset;
+    const prefix = continuesTable && startTable ? `${startTable.header}\n` : "";
+    const budget = Math.max(1, MIND_PAGE_CHARS - prefix.length);
+    let end = Math.min(markdown.length, bodyStart + budget);
     if (end < markdown.length) {
       // At a paragraph's end, if there is one in the last quarter of the page.
       const paragraph = markdown.lastIndexOf("\n\n", end);
-      if (paragraph > offset + (MIND_PAGE_CHARS * 3) / 4) end = paragraph;
+      if (paragraph > bodyStart + (budget * 3) / 4) {
+        end = paragraph;
+      } else {
+        const endTable = pipeTableAt(markdown, end);
+        if (endTable !== null && end > endTable.start && end < endTable.end) {
+          const rowEnd = markdown.lastIndexOf("\n", end);
+          if (rowEnd <= endTable.headerEnd) {
+            if (endTable.start > bodyStart) {
+              end =
+                endTable.start >= 2 && markdown.slice(endTable.start - 2, endTable.start) === "\n\n"
+                  ? endTable.start - 2
+                  : endTable.start;
+            } else {
+              const firstRowEnd = markdown.indexOf("\n", endTable.headerEnd + 1);
+              end = firstRowEnd === -1 ? markdown.length : firstRowEnd;
+            }
+          } else if (rowEnd > bodyStart) {
+            end = rowEnd;
+          } else {
+            const nextRowEnd = markdown.indexOf("\n", bodyStart);
+            end = nextRowEnd === -1 ? markdown.length : nextRowEnd;
+          }
+        }
+      }
+      // Never split a `¶N` paragraph name across pages.
+      if (end < markdown.length && end > bodyStart) {
+        const pilcrow = markdown.lastIndexOf("¶", end - 1);
+        if (pilcrow > bodyStart && end - pilcrow <= 16) {
+          const between = markdown.slice(pilcrow + 1, end);
+          if (/^\d*[✓✗]?$/.test(between) && /^[\d✓✗ ]/.test(markdown[end] ?? "")) {
+            end = pilcrow;
+          }
+        }
+      }
     }
     const folder = deps.folders().find((each) => each.id === mind.folderId);
     return {
       mindId: mind.id,
       title: mind.title || mind.autoTitle || t("mind.untitled"),
       folder: folder?.name ?? "",
-      markdown: markdown.slice(offset, end),
+      markdown: `${prefix}${markdown.slice(bodyStart, end)}`,
       offset,
       nextOffset: end < markdown.length ? end : null,
     };
