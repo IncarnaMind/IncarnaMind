@@ -245,7 +245,7 @@ test("an upward conversation holds still under the pointer across the Word file 
     await expect(panel.locator(".note-column-bubble")).toBeVisible();
 
     await stepTo(1);
-    await expect(panel).toContainText("Saving your note as a Word file.");
+    await expect(panel).toContainText("Writing reply");
     const beforeHandOver = await boxOf(
       window,
       '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
@@ -305,7 +305,7 @@ test("an upward conversation holds while its menu is open or its top row has foc
     const panel = group.getByTestId("note-ask-panel");
     await expect(panel).toBeVisible();
     await stepTo(1);
-    await expect(panel).toContainText("Saving your note as a Word file.");
+    await expect(panel).toContainText("Writing reply");
 
     // Menu open with pointer moved far away: top row stays put and the card scrolls into view.
     await openConversationMenu(window, group);
@@ -378,7 +378,7 @@ test("a conversation at the left stays still across the Word file hand-over and 
     await expect(column).toBeVisible();
 
     await stepTo(1);
-    await expect(column).toContainText("Saving your note as a Word file.");
+    await expect(column).toContainText("Writing reply");
     const beforeHandOver = await boxOf(
       window,
       '[data-testid="note-column"] [data-testid="conversation-name"]',
@@ -441,7 +441,7 @@ test("a pointer parked in the upward body lets go after the rest so the conversa
     const panel = group.getByTestId("note-ask-panel");
     await expect(panel).toBeVisible();
     await stepTo(1);
-    await expect(panel).toContainText("Saving your note as a Word file.");
+    await expect(panel).toContainText("Writing reply");
 
     // Move pointer into the body (not the top row): holds while moving, then stays parked there.
     const bodyBefore = await boxOf(
