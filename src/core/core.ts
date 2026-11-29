@@ -1425,6 +1425,7 @@ export function createCore(adapters: CoreAdapters): Core {
         batches.found(documentId);
         fileInBoundFolder(documentId);
       },
+      onNotCitedChoice: (documentId, at) => handedFiles.settleNotCited(documentId, at),
       handedCopyAt: (path) =>
         handedCopyAt(
           handedFiles,
@@ -6817,6 +6818,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     signal: lifetime.signal,
     setNotCited: (documentId, notCited) => void documents.setNotCited(documentId, notCited),
+    announceDocument: (documentId) => documents.announce(documentId),
     rename: (documentId, name) => void documents.rename(documentId, name),
     assign: (documentId, folderId) => void library.assign(documentId, folderId),
     verify: (input) => inFlow("verify", () => checks.verifyLibraryDocument(input)),
@@ -7737,6 +7739,10 @@ export function createCore(adapters: CoreAdapters): Core {
     const mind = minds.list().find((each) => each.id === mindId);
     return (mind && mindName(mind)) || translate(settings.get().language, "mind.untitled");
   };
+  const hostedOwnTitleOf = (mindId: string) => {
+    const mind = minds.list().find((each) => each.id === mindId);
+    return mind ? mindName(mind) : "";
+  };
   const hostedNoteStatus = () => {
     const untitled = translate(settings.get().language, "mind.untitled");
     const byId = new Map(minds.list().map((each) => [each.id, mindName(each) || untitled]));
@@ -7793,7 +7799,7 @@ export function createCore(adapters: CoreAdapters): Core {
         "agents.noteConversationsChanged",
         conversationId === undefined ? {} : { conversationId },
       ),
-    titleOf: hostedTitleOf,
+    titleOf: hostedOwnTitleOf,
     noteStatus: hostedNoteStatus,
     agentName: (pairingId) =>
       agents.settings().pairings.find((each) => each.id === pairingId)?.name ?? "Claude Code",

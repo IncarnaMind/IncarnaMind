@@ -16,7 +16,7 @@ import {
   useRef,
 } from "react";
 import { enterFrom, useExitToward } from "../motion";
-import { clearOfBadge } from "./claimCardPlace";
+import { clearOfBadge, clearOfNoteAsk, noteAskBoxOf, noteCardPadding } from "./claimCardPlace";
 
 interface PopoverProps extends HTMLAttributes<HTMLDivElement> {
   /** What the popover sits next to. It follows it as the Mind scrolls. */
@@ -116,16 +116,18 @@ export function Popover({
     element.showPopover();
     let shown = entered.current;
     const place = () => {
+      const defaultPadding = placing.current ? null : noteCardPadding(anchor);
       void computePosition(anchor, element, {
         placement,
         strategy: "fixed",
         middleware: [
-          // Nothing hanging from a Note's text covers its check badge (#1686, #3677).
+          // Nothing hanging from a Note's text covers its check badge (#1686, #3677) or Note input (#3919).
           ...(placing.current?.() ?? [
             offset(4),
-            flip(),
-            shift({ padding: 8 }),
+            flip({ padding: defaultPadding ?? 8 }),
+            shift({ padding: defaultPadding ?? 8 }),
             clearOfBadge(anchor),
+            clearOfNoteAsk(anchor),
           ]),
           ...(fromBottom ? [heightPlaced] : []),
         ],
@@ -164,8 +166,10 @@ export function Popover({
       still ? { elementResize: false, layoutShift: false } : undefined,
     );
     const followed = following.current?.();
-    const resized = followed ? new ResizeObserver(place) : null;
+    const askBox = noteAskBoxOf(anchor);
+    const resized = followed || askBox ? new ResizeObserver(place) : null;
     if (followed) resized?.observe(followed);
+    if (askBox && askBox !== followed) resized?.observe(askBox);
     registerNativePopover(element);
     /**
      * Whether an event happened in a popover opened after this one, such as

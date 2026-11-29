@@ -9,7 +9,6 @@ import {
   askAgainInNote,
   discardInNote,
   editRequest,
-  firstWordsOf,
   isGoing,
   type NoteAsk,
   type NoteTrail,
@@ -35,46 +34,14 @@ import { SidebarToggle } from "../SidebarToggle";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { HeldMessage } from "./HeldMessage";
-import { backgroundWords, EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
+import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
-import { saidInReply } from "./ownAskWords";
+import { AGENT_DID, AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
 
 type Translate = ReturnType<typeof useT>;
-
-/** Each Tool's step, while it is the one going and once it is done. */
-const DOING: Partial<Record<string, MessageKey>> = {
-  read_mind: "noteAsk.doing.read_mind",
-  list_minds: "noteAsk.doing.list_minds",
-  search: "noteAsk.doing.search",
-  read_passages: "noteAsk.doing.read_passages",
-  cite: "noteAsk.doing.cite",
-  check_citations: "noteAsk.doing.cite",
-  propose_changes: "noteAsk.doing.propose_changes",
-  create_mind: "noteAsk.doing.create_mind",
-  run_analysis: "noteAsk.doing.run_analysis",
-  calculate: "noteAsk.doing.run_analysis",
-  publish_canvas: "noteAsk.doing.publish_canvas",
-  update_canvas: "noteAsk.doing.publish_canvas",
-  save_as_word: "noteAsk.doing.save_as_word",
-};
-const DID: Partial<Record<string, MessageKey>> = {
-  read_mind: "noteAsk.did.read_mind",
-  list_minds: "noteAsk.did.list_minds",
-  search: "noteAsk.did.search",
-  read_passages: "noteAsk.did.read_passages",
-  cite: "noteAsk.did.cite",
-  check_citations: "noteAsk.did.cite",
-  propose_changes: "noteAsk.did.propose_changes",
-  create_mind: "noteAsk.did.create_mind",
-  run_analysis: "noteAsk.did.run_analysis",
-  calculate: "noteAsk.did.run_analysis",
-  publish_canvas: "noteAsk.did.publish_canvas",
-  update_canvas: "noteAsk.did.publish_canvas",
-  save_as_word: "noteAsk.did.save_as_word",
-};
 
 /** The Tools whose steps make or change a Note the User may open. */
 const MAKES = new Set(["create_mind", "propose_changes", "save_as_word"]);
@@ -89,13 +56,21 @@ function readsOf(steps: readonly NoteStep[]) {
 }
 
 const stepText = (step: NoteStep, t: Translate, going: boolean): string => {
-  if (step.kind === "said") return firstWordsOf(step.text);
-  if (step.kind === "own") return step.action.value;
+  if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
+  if (step.kind === "own") {
+    return step.action.kind === "other" && step.by === undefined
+      ? t("noteAsk.pill.working")
+      : step.action.value;
+  }
   if (!going && step.tool === "read_passages" && step.part !== undefined) {
     return t("noteColumn.readPart", { summary: step.summary, part: step.part });
   }
-  const key = (going ? DOING : DID)[step.tool];
-  return key ? t(key, { summary: step.summary, agent: "" }) : t("noteAsk.did.other");
+  if (going && step.summary === "") {
+    const started = AGENT_STARTED[step.tool];
+    if (started) return t(started);
+  }
+  const key = (going ? AGENT_DOING : AGENT_DID)[step.tool];
+  return t(key, { summary: step.summary, agent: "" });
 };
 
 /** "claude-sonnet-5-5" as people say it: "Sonnet 5.5". */
@@ -134,7 +109,7 @@ function foldedOf(trail: NoteTrail, t: Translate): string {
 /** One step as a line of the conversation: a step of the AI's own, or a Tool call or its words. */
 function StepLine({ step, going }: { step: NoteStep; going: boolean }) {
   const t = useT();
-  if (step.kind === "own") {
+  if (step.kind === "own" && (step.action.kind !== "other" || step.by !== undefined)) {
     return (
       <OwnStepText
         action={step.action}
@@ -256,14 +231,24 @@ const roomForNewest = (element: HTMLElement) => {
   if (!last?.hasAttribute("data-newest")) return;
   if (element.scrollHeight <= element.clientHeight) return;
   const style = getComputedStyle(element);
-  // Its height once it has grown as far as it may: opened upward, it grows with its turns.
+  const held = element.closest("[data-held]") !== null;
+  // Its height once it has grown as far as it may: opened upward, it grows with its turns unless held.
   const most = Number.parseFloat(style.maxHeight);
   const room =
-    (Number.isNaN(most) ? element.clientHeight : Math.max(most, element.clientHeight)) -
+    (held || Number.isNaN(most) ? element.clientHeight : Math.max(most, element.clientHeight)) -
     Number.parseFloat(style.paddingTop) -
     Number.parseFloat(style.paddingBottom);
   element.style.setProperty("--newest-room", `${room}px`);
 };
+
+function endScroll(element: HTMLDivElement, pinnedTurnId: string | null): number {
+  const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+  if (!pinnedTurnId) return bottom;
+  const running = element.querySelector<HTMLElement>(
+    `[data-turn-id="${CSS.escape(pinnedTurnId)}"]`,
+  );
+  return running ? Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8)) : bottom;
+}
 
 /**
  * The conversation's turns, `turns` as read while it is open (null until then), newest in view,
@@ -320,6 +305,9 @@ export function NoteConversationBody({
     turns?.find((turn) => ASKS_NOTHING.has(trails[turn.id]?.mode ?? turn.mode ?? ""))?.id ?? null;
 
   const atEnd = useRef(true);
+  const pinnedRunningTurn = useRef<string | null>(null);
+  pinnedRunningTurn.current =
+    going && ask?.turnId && turns?.some((each, i) => i > ranAt && isHeld(each)) ? ask.turnId : null;
   const shown = useRef({
     conversationId: null as string | null,
     mindId: "",
@@ -357,7 +345,7 @@ export function NoteConversationBody({
       const target = Math.max(0, turn.offsetTop - 8);
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     } else if (atEnd.current) {
-      const target = Math.max(0, element.scrollHeight - element.clientHeight);
+      const target = endScroll(element, pinnedRunningTurn.current);
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     }
     markScrolled(element);
@@ -382,7 +370,7 @@ export function NoteConversationBody({
     };
     const observer = new ResizeObserver(() => {
       roomForNewest(element);
-      const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
+      const bottom = endScroll(element, pinnedRunningTurn.current);
       if (atEnd.current && Math.abs(element.scrollTop - bottom) > 1) element.scrollTop = bottom;
     });
     observer.observe(element);
@@ -420,12 +408,9 @@ export function NoteConversationBody({
           questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
           first={turn.id === firstOwn}
           modeLine={turn.id === modeTurn}
-          newest={
-            index === turns.length - 1 &&
-            (ask?.turnId === turn.id ||
-              (ask?.queued.includes(turn.id) ?? false) ||
-              (ask?.held.includes(turn.id) ?? false))
-          }
+          // Only the active turn claims the viewport's room; a message held or queued behind a
+          // running request stays below it so the running request remains in view (#3919).
+          newest={index === turns.length - 1 && ask?.turnId === turn.id}
           oldest={turn.outcome === "held" && turn.id === turns.find(isHeld)?.id}
           // The reply's one action, Accept all or Undo, is under the last reply, as the line's is,
           // and appears only when the edited Note is the one in front (#3731).
@@ -495,11 +480,10 @@ function Turn({
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
   // Words it answered with while work it put in the background goes on, shown as they come (#3903).
   const answered = state === "working" && trail?.doing?.kind === "background" ? trail.doing : null;
-  const steps = (trail?.steps ?? []).filter(
-    // The reply's own words come as a line too, those of each result it joins: the reply shows them.
-    (step) => !(step.kind === "said" && saidInReply(step.text, answered?.reply ?? turn.reply)),
-  );
-  const made = steps.filter((step) => madeKind(step) !== null);
+  const steps = trail?.steps ?? [];
+  // In-between AI messages are not steps in the finished step list (#3918).
+  const finishedSteps = steps.filter((step) => step.kind !== "said");
+  const made = finishedSteps.filter((step) => madeKind(step) !== null);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle = (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle;
@@ -663,37 +647,47 @@ function Turn({
         ))}
       {state === "landed" && trail && (
         <div className="note-column-steps">
-          <button
-            type="button"
-            data-testid="note-column-steps-toggle"
-            aria-expanded={open}
-            onClick={() => setOpen((was) => !was)}
-            className="answer-steps-line note-column-fold"
-          >
-            <span className="answer-steps-text">{foldedOf(trail, t)}</span>
-            <ChevronRightLineIcon
-              className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
-              aria-hidden="true"
-            />
-          </button>
-          {open && (
-            <ol className="note-column-list">
-              {steps.map((step, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
-                <li key={index} className="note-column-step-item">
-                  {first && step === steps.find(unasked) && <FirstOwnLine agent={agent} />}
-                  <StepLine step={step} going={false} />
-                </li>
-              ))}
-              {trail.model && (
-                <li className="note-column-step">
-                  {t("noteColumn.answered", {
-                    model: shortModel(trail.model),
-                    seconds: workedOf(trail),
-                  })}
-                </li>
+          {finishedSteps.length > 0 ? (
+            <>
+              <button
+                type="button"
+                data-testid="note-column-steps-toggle"
+                aria-expanded={open}
+                onClick={() => setOpen((was) => !was)}
+                className="answer-steps-line note-column-fold"
+              >
+                <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+                <ChevronRightLineIcon
+                  className={`answer-steps-icon ${open ? "rotate-90" : ""}`}
+                  aria-hidden="true"
+                />
+              </button>
+              {open && (
+                <ol className="note-column-list">
+                  {finishedSteps.map((step, index) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
+                    <li key={index} className="note-column-step-item">
+                      {first && step === finishedSteps.find(unasked) && (
+                        <FirstOwnLine agent={agent} />
+                      )}
+                      <StepLine step={step} going={false} />
+                    </li>
+                  ))}
+                  {trail.model && (
+                    <li className="note-column-step">
+                      {t("noteColumn.answered", {
+                        model: shortModel(trail.model),
+                        seconds: workedOf(trail),
+                      })}
+                    </li>
+                  )}
+                </ol>
               )}
-            </ol>
+            </>
+          ) : (
+            <span className="answer-steps-line note-column-fold">
+              <span className="answer-steps-text">{foldedOf(trail, t)}</span>
+            </span>
           )}
         </div>
       )}
@@ -985,6 +979,8 @@ function MadeCard({ step }: { step: NoteStep }) {
   if (kind === "file") return step.file ? <SavedFileCard file={step.file} /> : null;
   const mindId =
     step.mindId ?? minds.find((each) => kind === "note" && each.title === step.summary)?.id;
+  const live = mindId ? minds.find((each) => each.id === mindId) : undefined;
+  const title = (live && mindName(live)) || step.summary || t("mind.untitled");
   const what =
     kind === "note"
       ? t("noteColumn.made.note")
@@ -1004,7 +1000,7 @@ function MadeCard({ step }: { step: NoteStep }) {
         <MindLineIcon />
       </span>
       <span className="note-column-made-text">
-        <span className="note-column-made-title">{step.summary}</span>
+        <span className="note-column-made-title">{title}</span>
         <span className="note-column-made-kind">{what}</span>
       </span>
       <span className="note-column-made-open">{t("noteColumn.made.open")}</span>
@@ -1055,7 +1051,9 @@ function LiveSteps({
   // A step of its own that waits on the question is listed only once it is answered.
   const shown =
     question && last?.kind === "own" && last.by === undefined ? steps.slice(0, -1) : steps;
-  const done = thinking || question || background ? shown : shown.slice(0, -1);
+  const done = (thinking || question || background ? shown : shown.slice(0, -1)).filter(
+    (step) => step.kind !== "said",
+  );
   const going = thinking || question || background ? null : (shown.at(-1) ?? null);
   const seconds = secondsOf(trail);
   const reads = readsOf(steps).count;
@@ -1095,7 +1093,7 @@ function LiveSteps({
               <span />
               <span />
             </span>
-            {going?.kind === "own" ? (
+            {going?.kind === "own" && (going.action.kind !== "other" || going.by !== undefined) ? (
               <OwnStepText action={going.action} by={going.by} going className="min-w-0 flex-1" />
             ) : (
               <span className="min-w-0 flex-1 truncate">

@@ -124,6 +124,8 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // ⌃Tab: the lit row follows.
     await pointAndClick(window, mindRow(window, "Alpha"));
+    // ⌃Tab goes on from the tab in front, so it waits for Alpha's, as a person sees it come (#1741).
+    await expect(shownTab(window)).toContainText("Alpha");
     await window.keyboard.press("Control+Tab");
     await litIsShown(window);
     await window.keyboard.press("Control+Shift+Tab");

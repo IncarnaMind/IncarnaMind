@@ -7,7 +7,9 @@ import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
 import { expect } from "vitest";
 import type { AnalysisRuntime, NamedFile } from "../../src/core/adapters";
+import { agentSocketPath } from "../../src/core/agents";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { agentSocketAnswers } from "./agentClients";
 import { agentsAdapter, type connectLegacyAgent, startAgentsCore } from "./agents";
 import { checkingModel, type Plan } from "./checks";
 import { createMemoryKeychain, createTempDataFolder, startCore, type TestAdapters } from "./core";
@@ -173,10 +175,13 @@ export async function started(
   });
   const reader = await core.connectAgent({ name: "Codex", folderIds: [coast.id] });
   const agentFiles = await createSourceFolder();
+  const socketPath = agentSocketPath(started.dataDir);
+  let current = core;
   /** The same data folder opened again, as after a quit, on `now` when the test moves the clock. */
   const restart = async (now?: () => Date) => {
-    await core.close();
-    return startCore(started.dataDir, {
+    current.close();
+    await expect.poll(() => agentSocketAnswers(socketPath)).toBe(false);
+    const reopened = startCore(started.dataDir, {
       createChatModel: started.models.createChatModel,
       log: started.log,
       agents: await agentsAdapter(started.dataDir),
@@ -184,6 +189,11 @@ export async function started(
       keychain,
       ...(now && { now }),
     });
+    current = reopened;
+    if ((await reopened.getAgents()).enabled) {
+      await reopened.setAgentsEnabled(true);
+    }
+    return reopened;
   };
   return {
     core,

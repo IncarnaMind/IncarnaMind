@@ -61,7 +61,9 @@ vi.mock("../../src/renderer/src/store", () => {
     }),
   };
 });
-vi.mock("../../src/renderer/src/core", () => ({ core: { readScannedQuote: async () => null } }));
+vi.mock("../../src/renderer/src/core", () => ({
+  core: { readScannedQuote: async () => null, readableQuote: async () => null },
+}));
 vi.mock("../../src/renderer/src/openCited", () => ({
   openCited: (...args: unknown[]) => state.open(...args),
 }));

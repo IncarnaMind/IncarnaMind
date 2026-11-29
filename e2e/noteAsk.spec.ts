@@ -56,8 +56,9 @@ test.afterEach(async () => {
 });
 
 /** What the stand-in does at its next start. */
-const nextRun = (mode: "change" | "outside" | "explain" | "wait" | "signed-out" | "write") =>
-  writeFile(join(bin, "mode"), mode);
+const nextRun = (
+  mode: "change" | "outside" | "explain" | "wait" | "signed-out" | "write" | "examples-check",
+) => writeFile(join(bin, "mode"), mode);
 
 async function shot(window: Page, name: string) {
   const folder = process.env.INCARNAMIND_SCREENSHOTS;
@@ -209,7 +210,7 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await nextRun("wait");
     await send("Make it shorter");
     await expect(pill).toHaveAttribute("data-state", "working");
-    await expect(box.getByTestId("note-ask-pill-text")).toHaveText("Looking at your note");
+    await expect(box.getByTestId("note-ask-pill-text")).toHaveText("Writing reply");
     await expect(box.getByTestId("note-ask-seconds")).toHaveText(/^\d+s$/, { timeout: 10_000 });
     const stop = box.getByTestId("note-ask-stop");
     await expect(stop).toBeVisible();
@@ -437,6 +438,66 @@ test("the words and Send have a row of their own in the Note's input, the Note, 
       }
     }
     await pointAndClick(window, group.getByTestId("note-ask-stop"));
+  } finally {
+    await app.close();
+  }
+});
+
+test("when only built-in examples are in the Library, sidebar keeps its count and the AI receives examplesNote without lending them, in English and Chinese (#3918)", async () => {
+  test.setTimeout(90_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    examples: true,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  await acceptPlainTextKeys(window);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.createExamples();
+      await bridge.setAgentsEnabled(true);
+      await bridge.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: ["all"],
+        propose: true,
+      });
+    });
+    for (const language of ["en", "zh-CN"] as const) {
+      if (language === "zh-CN") await setLanguage(window, "zh-CN");
+      const mindId = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return (await bridge.createMind({})).id;
+      });
+      await pointAndClick(
+        window,
+        window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
+      );
+      await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
+      await expect(window.getByTestId("library-row-count")).toHaveText(/[1-9]/, {
+        timeout: 15_000,
+      });
+      const group = window.locator('[data-testid="tab-group"][data-focused]');
+      await nextRun("examples-check");
+      await pointAndClick(window, group.getByTestId("note-ask-input"));
+      await window.keyboard.type(
+        language === "zh-CN" ? "总结一下资料库里的文档" : "Summarise my Library",
+      );
+      await window.keyboard.press("Enter");
+      const pill = group.getByTestId("note-ask-pill");
+      await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 20_000 });
+      await expect(group.getByTestId("note-ask-pill-open")).toContainText(
+        language === "zh-CN"
+          ? "资料库里有自带的示例文档，但只在示例笔记内共享。"
+          : "Built-in example Documents are in the Library, but only shared inside the example note.",
+      );
+      await expect(group.getByTestId("note-ask-pill-open")).toContainText(
+        language === "zh-CN" ? "可见 0 个，命中 0 段" : "0 visible, 0 passages",
+      );
+    }
   } finally {
     await app.close();
   }

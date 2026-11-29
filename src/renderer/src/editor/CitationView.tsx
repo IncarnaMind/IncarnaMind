@@ -959,6 +959,8 @@ export function CitationView({
             {many ? (
               <CitationGroupCard
                 card={cardRef}
+                documentId={attributes.documentId ?? null}
+                contentHash={attributes.contentHash ?? null}
                 check={shownCheck}
                 recheck={shownRecheck}
                 badge={groupBadge}

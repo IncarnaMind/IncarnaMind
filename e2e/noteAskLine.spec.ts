@@ -76,10 +76,11 @@ const LANGUAGES = {
     ],
     ask: "Summarise what these interviews say about the early crossing, with sources.",
     working: "Working",
-    thinking: "Thinking · Comparing what the crew and the passengers said",
+    thinking: "Thinking",
     reading: /^Reading (1 of \d+: )?“Ferry interview \d – [a-z ]+”$/,
     quoting: /^Checking quotes from “Ferry interview \d – [a-z ]+”$/,
-    writing: "Writing “The 07:40 crossing leaves late most weeks”",
+    writing: "Writing the change",
+    written: "The 07:40 crossing leaves late most weeks",
     reply: "I wrote why the early crossing runs late into the note, with its source.",
     undo: "Undo",
     stalled: "Claude Code didn’t answer for three minutes, so it stopped.",
@@ -98,10 +99,11 @@ const LANGUAGES = {
     ],
     ask: "总结一下这些访谈里关于早班渡轮的说法，注明出处。",
     working: "处理中",
-    thinking: "思考中 · 比较船员和乘客的说法",
+    thinking: "思考中",
     reading: /^正在读 (1\/\d+：)?“渡轮访谈 \d – \S+”$/,
     quoting: /^正在核对“渡轮访谈 \d – \S+”中的引文$/,
-    writing: "正在写“07:40 的渡轮大多数周都晚开”",
+    writing: "正在写修改",
+    written: "07:40 的渡轮大多数周都晚开",
     reply: "已把早班渡轮晚点的原因写进笔记，并注明了出处。",
     undo: "撤销",
     stalled: "Claude Code 三分钟没有回应，已停止。",
@@ -193,10 +195,9 @@ for (const [language, words] of Object.entries(LANGUAGES) as [
       await shot(window, `line-writing-${language}`);
 
       // Its change is in the Note while it goes on, before its line ends.
-      const written = words.writing.slice(words.writing.indexOf("“") + 1, -1);
       const pill = group.getByTestId("note-ask-pill");
       await stepTo(5);
-      await expect(frontMind(window)).toContainText(written);
+      await expect(frontMind(window)).toContainText(words.written);
       await expect(pill).toHaveAttribute("data-state", "working");
       await shot(window, `line-after-change-${language}`);
 
@@ -204,13 +205,13 @@ for (const [language, words] of Object.entries(LANGUAGES) as [
       await stepTo(6);
       await expect(pill).toHaveAttribute("data-state", "landed");
       await expect(group.getByTestId("note-ask-pill-open")).toHaveText(words.reply);
-      await expect(frontMind(window)).toContainText(written);
+      await expect(frontMind(window)).toContainText(words.written);
       await shot(window, `line-ended-applied-${language}`);
 
       // Undone, the change goes, and the line with it.
       await pointAndClick(window, group.getByTestId("note-ask-undo"));
       await expect(pill).toHaveCount(0);
-      await expect(frontMind(window)).not.toContainText(written);
+      await expect(frontMind(window)).not.toContainText(words.written);
 
       // A run that sends nothing stops, says so in plain words, with its one action.
       await nextRun("wait");
@@ -227,7 +228,7 @@ for (const [language, words] of Object.entries(LANGUAGES) as [
       await nextRun("page");
       await stepTo(5);
       await pointAndClick(window, again);
-      await expect(frontMind(window)).toContainText(written, { timeout: 30_000 });
+      await expect(frontMind(window)).toContainText(words.written, { timeout: 30_000 });
       await expect(pill).toHaveAttribute("data-state", "working");
       const typed = language === "en" ? "Checked with the crew." : "已和船员核对。";
       // The Note's empty first paragraph, which the change replaces, is drawn as gone already (#3885).
@@ -239,7 +240,7 @@ for (const [language, words] of Object.entries(LANGUAGES) as [
       await expect(frontMind(window)).toContainText(typed);
       await stepTo(6);
       await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 30_000 });
-      await expect(frontMind(window)).toContainText(written);
+      await expect(frontMind(window)).toContainText(words.written);
       await expect(frontMind(window)).toContainText(typed);
     } finally {
       await app.close();
