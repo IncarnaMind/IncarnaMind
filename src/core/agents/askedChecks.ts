@@ -117,6 +117,11 @@ export interface CallHears {
   stopped(): boolean;
   /** The call ended, however it ended. */
   ended(): void;
+  /**
+   * Whether a window is left to apply the request's changes once it ends: not once the window
+   * that asked has closed (#3901). Absent: the one that asked applies them.
+   */
+  applies?(): boolean;
 }
 
 /** A call of a run, as its activity row records it, and the file it saved for the User, if any. */
