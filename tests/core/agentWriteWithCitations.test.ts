@@ -489,7 +489,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(proposed.uncited).toEqual(["Harbour boats double in winter."]);
+    expect(proposed.uncited).toEqual(["¶1: Harbour boats double in winter."]);
     const propInspected = await inspectMind(core, existing.id);
     expect(propInspected.citations).toHaveLength(0);
     expect(propInspected.text).not.toMatch(/\[cite:/);

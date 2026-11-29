@@ -29,6 +29,7 @@ import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { replyingModel } from "../helpers/models";
+import { called, mindIdOf, runner, written } from "../helpers/ownRunShared";
 import { para, plainDeck, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
 
 type Language = "en" | "zh-CN";
@@ -1191,6 +1192,311 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       checkStarted.log.lines.filter((line) => line.includes("agents.resultOverBound")),
     ).toEqual([]);
     await checkAgent.close();
+  });
+
+  // protects=propose_changes returns lastParagraph, names each uncited sentence's paragraph, hints the last paragraph on unknown/invalid paragraph refusals, and stays under the bound at 300 Citations and a 60,000-char Note (#3941); fails_when=a follow-up edit or append needs read_mind, a refusal omits the last name, or cues push a worst-case result past 32 kB / 8k tokens
+  it("gives lastParagraph, paragraph-named uncited, refusal hints, and fits 300 Citations on a 60k Note", {
+    timeout: 180_000,
+  }, async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const sources = await createSourceFolder();
+      const docPath = await writeSourceFile(sources, "Minutes.md", minutes(language, 1, 4_000));
+      const { core, log } = await startAgentsCore(replyingModel("ok"));
+      if (language !== "en") await core.updateSettings({ user: { language } });
+      const [doc] = await addAndProcess(core, [docPath]);
+      const folder = await core.createLibraryGroup({ name: "Ops", description: "Ops" });
+      if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      const minted = structured<{ passages: { passageId: string; text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: doc?.id, cited: true },
+        }),
+      );
+      const token =
+        minted.passages.map((p) => p.text.match(/\[cite:[^\]]+\]/)?.[0]).find(Boolean) ?? "";
+      expect(token).toMatch(/^\[cite:[^\]]+\]$/);
+
+      const mind = await core.createMind({ title: "Draft", folderId: folder.id });
+      const initial = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+      );
+      const uncitedSentence =
+        language === "en"
+          ? "Harbour walls hold up well in autumn storms."
+          : "港口防波堤在秋季风暴中表现稳固。";
+      const firstWrite = structured<{
+        version: string;
+        lastParagraph: string | null;
+        uncited: string[];
+        found: number;
+      }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mind.id,
+            version: initial.version,
+            changes: [
+              {
+                paragraph: "¶0+",
+                text: [
+                  language === "en" ? "# Operations summary" : "# 运营总结",
+                  `${SENTENCES[language][0]} ${token}`,
+                  uncitedSentence,
+                ].join("\n\n"),
+              },
+            ],
+          },
+        }),
+      );
+      expect(firstWrite.lastParagraph).toBe("¶2");
+      expect(firstWrite.uncited).toEqual([`¶2: ${uncitedSentence}`]);
+
+      // Fix uncited paragraph and append after lastParagraph in one call without calling read_mind
+      const secondWrite = structured<{
+        version: string;
+        lastParagraph: string | null;
+        uncited: string[];
+      }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mind.id,
+            version: firstWrite.version,
+            changes: [
+              { paragraph: "¶2", text: `${SENTENCES[language][1]} ${token}` },
+              {
+                paragraph: `${firstWrite.lastParagraph}+`,
+                text: `${SENTENCES[language][2]} ${token}`,
+              },
+            ],
+          },
+        }),
+      );
+      expect(secondWrite.lastParagraph).toBe("¶3");
+      expect(secondWrite.uncited).toEqual([]);
+
+      // Unknown / malformed / first-¶+ paragraph refusals each say the last name (¶3)
+      for (const bad of ["¶+", "¶99", "¶end"]) {
+        const refused = await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: mind.id,
+            version: secondWrite.version,
+            changes: [{ paragraph: bad, text: "Test." }],
+          },
+        });
+        expect((refused as { isError?: boolean }).isError).toBe(true);
+        expect(resultText(refused)).toContain("¶3");
+      }
+
+      // Title-only Note out-of-range refusal names ¶0 (not ¶1 to ¶0)
+      const titleOnly = await core.createMind({ title: "Heading Only", folderId: folder.id });
+      const titleInit = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: titleOnly.id, named: true },
+        }),
+      );
+      const titleSet = structured<{ version: string; lastParagraph: string | null }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: titleOnly.id,
+            version: titleInit.version,
+            changes: [{ paragraph: "¶0+", text: "# Heading Only" }],
+          },
+        }),
+      );
+      expect(titleSet.lastParagraph).toBe("¶0");
+      const titleRefused = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: titleOnly.id,
+          version: titleSet.version,
+          changes: [{ paragraph: "¶1", text: "Body." }],
+        },
+      });
+      expect((titleRefused as { isError?: boolean }).isError).toBe(true);
+      expect(resultText(titleRefused)).toContain("¶0");
+      expect(resultText(titleRefused)).not.toContain("¶1 to ¶0");
+      expect(resultText(titleRefused)).not.toContain("¶1 到 ¶0");
+
+      // Emptying a Note returns lastParagraph: null
+      const cleared = structured<{ lastParagraph: string | null }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: titleOnly.id,
+            version: titleSet.version,
+            changes: [{ paragraph: "¶0", remove: true }],
+          },
+        }),
+      );
+      expect(cleared.lastParagraph).toBeNull();
+
+      // Largest admitted input: 60,000-character Note + 300 bad Citations + 30 long uncited sentences
+      const filler =
+        language === "en"
+          ? "The northern depot shipped 4,812 cartons in the third quarter and logged each pallet at the gate."
+          : "北区仓库第三季度发出四千八百一十二箱货物，并在大门逐托盘登记核对明细。";
+      const bigBody = Array.from({ length: 120 }, (_, i) => `${filler} (${i + 1}) ${token}`).join(
+        "\n\n",
+      );
+      const repeatedBig = `${bigBody}\n\n`
+        .repeat(Math.ceil(60_000 / bigBody.length))
+        .slice(0, 60_000);
+      const bigMind = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: { title: "Sixty Thousand", markdown: repeatedBig, folderId: folder.id },
+        }),
+      );
+      const bigRead = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: bigMind.mindId, named: true },
+        }),
+      );
+      const longUncited =
+        language === "en"
+          ? "Uncited summary claim that stretches past two hundred characters to test the worst-case cue footprint when thirty uncited sentences sit beside three hundred unknown citations on a sixty-thousand-character note."
+          : "这是一句没有任何引用来源且长度超过两百个汉字的极端测试句子，用来验证当六十千字符笔记上同时出现三十条最长未引用句子和三百条错误引用时，新增的段落编号前缀和末段名称提示依然严格控制在统一结果大小上限以内，并且不会导致任何客户端截断或转存为临时文件。";
+      const bad300 = Array.from(
+        { length: 300 },
+        (_, i) => `[cite:zz${String(i).padStart(6, "0")}]`,
+      ).join(" ");
+      const worstChanges = [
+        ...Array.from({ length: 30 }, (_, i) => ({
+          paragraph: i === 0 ? "¶0+" : "¶+",
+          text: `${i + 1}. ${longUncited}`,
+        })),
+        { paragraph: "¶+", text: `${language === "en" ? "Refs" : "引用"}: ${bad300}` },
+      ];
+      const worstRes = await agent.callTool({
+        name: "propose_changes",
+        arguments: { mindId: bigMind.mindId, version: bigRead.version, changes: worstChanges },
+      });
+      const worstSize = expectWithinBound(
+        worstRes,
+        `${language}:propose_changes(60k+300bad+30uncited)`,
+      );
+      const worstOut = structured<{
+        lastParagraph: string | null;
+        uncited: string[];
+        left?: string;
+      }>(worstRes);
+      expect(worstOut.lastParagraph).toMatch(/^¶\d+$/);
+      expect(worstOut.uncited).toHaveLength(20);
+      expect(worstOut.uncited.every((line) => /^¶\d+: /.test(line))).toBe(true);
+      expect(worstOut.left).toBeTruthy();
+      if (MEASURE) {
+        const cueBytes =
+          Buffer.byteLength(`,"lastParagraph":"${worstOut.lastParagraph}"`) +
+          worstOut.uncited.reduce(
+            (sum, line) => sum + Buffer.byteLength(line.match(/^¶\d+: /)?.[0] ?? ""),
+            0,
+          );
+        console.log(
+          `[CUE_OVERHEAD ${language}] total=${worstSize.bytes}B/${worstSize.tokens}t cueBytes=${cueBytes}B lastParagraph=${worstOut.lastParagraph}`,
+        );
+      }
+      expect(log.lines.filter((line) => line.includes("agents.resultOverBound"))).toEqual([]);
+      await agent.close();
+    }
+  });
+
+  // protects=shared-check draws (#3954) stay under the single shared bound (32 kB / 8k tokens) on 110- and 200-sentence EN/ZH Notes and a 60,000-char single-sentence Note; fails_when=any check_mind_yourself or report_check draw exceeds RESULT_BYTES or RESULT_TOKENS or drops a sentence
+  it("bounds shared-check draws (#3954) on 110/200-sentence EN & ZH Notes and a 60k single-sentence Note", {
+    timeout: 300_000,
+  }, async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      for (const count of [110, 200] as const) {
+        const lines = Array.from({ length: count }, (_, i) =>
+          language === "en"
+            ? `Station ${i + 1} logged ${i + 11} high tides in March at the northern pier gauge.`
+            : `第 ${i + 1} 号观测站在三月记录了 ${i + 11} 次北码头高潮位读数。`,
+        );
+        const sizes: { bytes: number; tokens: number; sentences: number }[] = [];
+        const log = { drawn: [] as string[][], bytes: [] as number[] };
+        const run = runner(async (agent, request) => {
+          const mindId = mindIdOf(request);
+          let call = await called(agent, "check_mind_yourself", { mindId });
+          expect(call.bytes).toBeLessThanOrEqual(RESULT_BYTES);
+          expect(resultSize(call.given).tokens).toBeLessThanOrEqual(RESULT_TOKENS);
+          sizes.push({
+            bytes: call.bytes,
+            tokens: resultSize(call.given).tokens,
+            sentences: call.given.sentences?.length ?? 0,
+          });
+          log.bytes.push(call.bytes);
+          let given = call.given;
+          while ((given.sentences?.length ?? 0) > 0 && given.task) {
+            log.drawn.push((given.sentences ?? []).map((s) => s.text));
+            call = await called(agent, "report_check", {
+              mindId,
+              task: given.task,
+              results: (given.sentences ?? []).map((s) => ({
+                n: s.n,
+                verdict: "not found",
+                cites: [],
+              })),
+            });
+            expect(call.bytes).toBeLessThanOrEqual(RESULT_BYTES);
+            expect(resultSize(call.given).tokens).toBeLessThanOrEqual(RESULT_TOKENS);
+            if ((call.given.sentences?.length ?? 0) > 0) {
+              sizes.push({
+                bytes: call.bytes,
+                tokens: resultSize(call.given).tokens,
+                sentences: call.given.sentences?.length ?? 0,
+              });
+            }
+            log.bytes.push(call.bytes);
+            given = call.given;
+          }
+          return { kind: "finished", reply: "" };
+        });
+        const { core, mindId, ended } = await written(run.adapter, lines, { log: lines });
+        if (language !== "en") await core.updateSettings({ user: { language } });
+        await core.checkWithOwnAi(mindId);
+        expect((await ended())[0]?.outcome).toBe("landed");
+        expect([...log.drawn.flat()].sort()).toEqual([...lines].sort());
+        expect(Math.max(...sizes.map((s) => s.bytes))).toBeLessThanOrEqual(RESULT_BYTES);
+        expect(Math.max(...sizes.map((s) => s.tokens))).toBeLessThanOrEqual(RESULT_TOKENS);
+        if (MEASURE) {
+          const nextDraws = sizes
+            .filter((_, idx) => idx >= run.runs.length)
+            .map((s) => s.sentences);
+          console.log(
+            `[DRAW ${language} ${count}] runs=${run.runs.length} draws=${sizes.length} maxBytes=${Math.max(...sizes.map((s) => s.bytes))} maxTokens=${Math.max(...sizes.map((s) => s.tokens))} nextSentencesPerDraw=${JSON.stringify(nextDraws)}`,
+          );
+        }
+      }
+    }
+
+    // 60,000-char single-sentence Note stays within RESULT_BYTES and RESULT_TOKENS
+    const hugeOne = `Station 1 logged 11 high tides, ${"read by hand at dawn and dusk along the pier, ".repeat(1_300)}end.`;
+    let maxBytes = 0;
+    let maxTokens = 0;
+    const oneRun = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const call = await called(agent, "check_mind_yourself", { mindId });
+      maxBytes = call.bytes;
+      maxTokens = resultSize(call.given).tokens;
+      return { kind: "finished", reply: "" };
+    });
+    const one = await written(oneRun.adapter, [hugeOne]);
+    await one.core.checkWithOwnAi(one.mindId);
+    await one.ended();
+    expect(maxBytes).toBeGreaterThan(0);
+    expect(maxBytes).toBeLessThanOrEqual(RESULT_BYTES);
+    expect(maxTokens).toBeLessThanOrEqual(RESULT_TOKENS);
 
     if (MEASURE) {
       console.log("\n=== AFTER MAX TOOL SIZES ===");

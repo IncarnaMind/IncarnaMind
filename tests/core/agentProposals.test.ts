@@ -614,7 +614,7 @@ describe("an outside agent's proposed changes (#352)", () => {
       [[{ paragraph: "¶2a", text: "x" }], /“¶2a” isn’t a paragraph’s name/],
       [
         [{ paragraph: "¶+", text: "x" }],
-        "¶+ adds after the change before it: name a paragraph first, or write at the top of the note, as into an empty one, with ¶0+.",
+        "¶+ adds after the change before it: name a paragraph first (the last is ¶2, so ¶2+ adds at the end), or write at the top of the note with ¶0+.",
       ],
       [
         [
@@ -715,7 +715,7 @@ describe("an outside agent's proposed changes (#352)", () => {
     for (const [paragraph, said] of [
       [
         "¶2a",
-        "“¶2a”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加，用 ¶+ 在上一处修改之后添加。",
+        "“¶2a”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加（这篇笔记的最后一段是 ¶1），用 ¶+ 在上一处修改之后添加。",
       ],
       ["¶9", "笔记中没有 ¶9：¶0 是标题，段落为 ¶1 到 ¶1。"],
     ] as const) {
@@ -1299,8 +1299,8 @@ describe("an outside agent's proposed changes (#352)", () => {
     // Check barUncited still matches on a held >50% rewrite where proposals wait in the editor.
     expect(proposed.status).toBe("applied");
     expect(proposed.uncited).toEqual([
-      "The moon is made of green cheese.",
-      "Harbour walls flood in winter storms.",
+      "¶1: The moon is made of green cheese.",
+      "¶7: Harbour walls flood in winter storms.",
     ]);
     await client.settled();
     expect(pendingProposals(client.blocks)).toEqual([]);
@@ -1322,7 +1322,8 @@ describe("an outside agent's proposed changes (#352)", () => {
     );
     expect(held.status).toBe("waiting");
     await client.settled();
-    expect(barUncited(client)).toEqual(held.uncited);
+    expect(held.uncited.map((line) => line.replace(/^¶\d+: /, ""))).toEqual(barUncited(client));
+    expect(held.uncited[0]).toMatch(/^¶1: /);
   });
 
   it("are refused, with nothing written, when a token sits where it would be read as a formula, or a table makes no table", async () => {

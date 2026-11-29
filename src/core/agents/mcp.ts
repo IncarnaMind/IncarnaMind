@@ -553,10 +553,10 @@ export function createAgentServer(
     {
       title: "Change a Note",
       description:
-        "Write/change Note after read_mind (named). ¶3 rewrites/removes, ¶3+ after, ¶+ continues, ¶0+ top/empty. Cite in one call (skip cite): put each sentence's `[cite:…]` token from search/read_passages (`cited: true`), existing `[cite:…]`, or `[cite:passageId: exact quote]` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; read_mind reads it back.",
+        "Write/change Note after read_mind (named). ¶3 rewrites/removes, ¶3+ after, ¶+ continues, ¶0+ top/empty. Cite in one call (skip cite): put each sentence's `[cite:…]` token from search/read_passages (`cited: true`), existing `[cite:…]`, or `[cite:passageId: exact quote]` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version and lastParagraph (use it with + to append), read_mind reads it back.",
       inputSchema: z.object({
         mindId: z.string(),
-        version: z.string().describe("version from read_mind with named."),
+        version: z.string().describe("version from read_mind (named) or propose_changes."),
         changes: z
           .array(
             z.object({
@@ -573,6 +573,10 @@ export function createAgentServer(
         waiting: z.number(),
         waitingInNote: z.number(),
         version: z.string(),
+        lastParagraph: z
+          .string()
+          .nullable()
+          .describe("Last paragraph name in this version, or null if empty."),
         ...toldCitations,
         uncited: z.array(z.string()),
         refused: leftOut,

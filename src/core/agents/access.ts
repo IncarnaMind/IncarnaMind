@@ -482,7 +482,9 @@ export interface AgentProposed extends AgentToldCitations {
   waitingInNote: number;
   /** What a next change is built on; the Note's text isn't sent back (#3941): `read_mind` reads it. */
   version: string;
-  /** Sentences of the text with no Citation in them, at most `MAX_UNCITED`. */
+  /** The last paragraph's name in this version (e.g. "¶7"), or null when the Note has none (#3941). */
+  lastParagraph: string | null;
+  /** Sentences of the text with no Citation in them, each named by its paragraph, at most `MAX_UNCITED`. */
   uncited: string[];
   /** Each picture or chart that isn't in the Note, and why: the Note has a line saying so (#3413). */
   refused: VisualLeftOut[];
@@ -1510,7 +1512,7 @@ function refuseCallMarkup(value: string, argument: string, t: Say): void {
   }
 }
 
-function parseChanges(value: unknown, t: Say): AskedChange[] {
+function parseChanges(value: unknown, t: Say, lastName?: () => string | null): AskedChange[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHANGES) {
     throw new AgentRefusedError("invalid", t("agents.propose.list", { max: MAX_CHANGES }));
   }
@@ -1519,7 +1521,13 @@ function parseChanges(value: unknown, t: Say): AskedChange[] {
     const name = typeof change.paragraph === "string" ? change.paragraph.trim() : "";
     const read = PARAGRAPH_NAME.exec(name);
     if (!read) {
-      throw new AgentRefusedError("invalid", t("agents.propose.name", { name: clip(name, 20) }));
+      const last = lastName?.() ?? null;
+      throw new AgentRefusedError(
+        "invalid",
+        last !== null
+          ? t("agents.propose.name.last", { name: clip(name, 20), last })
+          : t("agents.propose.name", { name: clip(name, 20) }),
+      );
     }
     const n = read[1] === undefined ? null : Number(read[1]);
     if (change.remove !== undefined && typeof change.remove !== "boolean") {
@@ -1618,11 +1626,17 @@ function countedBy(blocks: Y.XmlFragment, requests: Iterable<string>): ChangeCou
 function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): NamedChange[] {
   const titled = note.paragraphs[0]?.name === "¶0";
   const count = note.paragraphs.length - (titled ? 1 : 0);
+  const last = note.paragraphs.at(-1)?.name ?? null;
   const named = new Set<number>();
   let before: number | null = null;
   return asked.map((change): NamedChange => {
     const n = change.n ?? before;
-    if (n === null) throw new AgentRefusedError("invalid", t("agents.propose.firstAdd"));
+    if (n === null) {
+      throw new AgentRefusedError(
+        "invalid",
+        last !== null ? t("agents.propose.firstAdd.after", { last }) : t("agents.propose.firstAdd"),
+      );
+    }
     const at = note.paragraphs.findIndex((paragraph) => paragraph.name === `¶${n}`);
     if (at < 0) {
       // "¶0+" adds at the top, in a Note with no title as in one with nothing yet (#3747).
@@ -1634,10 +1648,12 @@ function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): N
         "invalid",
         note.paragraphs.length === 0
           ? t("agents.propose.noParagraphs", { name: change.name })
-          : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
-              name: change.name,
-              count,
-            }),
+          : titled && count === 0
+            ? t("agents.propose.outOfRange.titleOnly", { name: change.name })
+            : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
+                name: change.name,
+                count,
+              }),
       );
     }
     before = n;
@@ -2796,7 +2812,10 @@ export function createAgentAccess(
         return { ...sentence, text: body, passages: named, ...(cited.length > 0 && { cited }) };
       };
       let given = givenOf();
-      if (sentences.length > 0 && !resultFits(build([...sentences, given], [...passages, ...added]))) {
+      if (
+        sentences.length > 0 &&
+        !resultFits(build([...sentences, given], [...passages, ...added]))
+      ) {
         break;
       }
       if (sentences.length === 0) {
@@ -5781,7 +5800,17 @@ export function createAgentAccess(
         if (version === "" || version.length > 100) {
           throw new AgentRefusedError("invalid", t("agents.propose.version"));
         }
-        const asked = parseChanges(input?.changes, t);
+        const asked = parseChanges(input?.changes, t, () =>
+          deps.mindBlocks(
+            mind.id,
+            (blocks) =>
+              namedNote(
+                blocks,
+                namedWords(admitted, new Set(scopeOf(admitted, undefined)), []),
+                namingOf(wrote(admitted, mind.id)),
+              ).paragraphs.at(-1)?.name ?? null,
+          ),
+        );
         // The request this call was made for, as it is now: the AI may take one sent meanwhile
         // while the pictures are read, which moves the run on to that request's words (#3765).
         const madeFor =
@@ -5896,10 +5925,12 @@ export function createAgentAccess(
                 "invalid",
                 then.blocks.size === 0
                   ? t("agents.propose.noParagraphs", { name: change.name })
-                  : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
-                      name: change.name,
-                      count: then.blocks.size - (titled ? 1 : 0),
-                    }),
+                  : titled && then.blocks.size === 1
+                    ? t("agents.propose.outOfRange.titleOnly", { name: change.name })
+                    : t(titled ? "agents.propose.outOfRange.titled" : "agents.propose.outOfRange", {
+                        name: change.name,
+                        count: then.blocks.size - (titled ? 1 : 0),
+                      }),
               );
             }
             if (change.kind !== "add") {
@@ -6239,6 +6270,15 @@ export function createAgentAccess(
           : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
         const applied = appliedNow || (askedHere && written.holds === null);
+        const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
+        const paragraphByBlock = new Map(
+          written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),
+        );
+        const uncited = written.uncited.slice(0, MAX_UNCITED).map(({ blockId, sentence }) => {
+          const at = paragraphByBlock.get(blockId);
+          const clipped = clip(sentence, 200);
+          return at ? `${at}: ${clipped}` : clipped;
+        });
         return {
           result: tellCitations(mind.id, citations, leftOut(written.refused), (told, refused) => ({
             mindId: mind.id,
@@ -6263,9 +6303,10 @@ export function createAgentAccess(
               !askedHere && { why: t("agents.propose.outsideSelection") }),
             waitingInNote: written.waitingInNote,
             version: written.now.version,
+            lastParagraph,
             ...told,
-            // As the change's bar counts them, from what was written, the Citations kept too.
-            uncited: written.uncited.slice(0, MAX_UNCITED).map((sentence) => clip(sentence, 200)),
+            // As the change's bar counts them, from what was written, each named by its paragraph.
+            uncited,
             refused,
             next: leftToCheck(unchecked, false),
           })),
@@ -6483,7 +6524,13 @@ export function createAgentAccess(
               return {
                 result:
                   sentences.length > 0
-                    ? buildDrawn({ task, sentences, passages, left: share.left, ...(sheets && { sheets }) })
+                    ? buildDrawn({
+                        task,
+                        sentences,
+                        passages,
+                        left: share.left,
+                        ...(sheets && { sheets }),
+                      })
                     : { mindId: mind.id, title, task, sentences, how: t("agents.check.allGiven") },
                 count: sentences.length,
                 documentIds: [...new Set(passages.map((each) => each.documentId))],

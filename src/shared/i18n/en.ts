@@ -9018,6 +9018,8 @@ export const en = {
     "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
   "agents.propose.name":
     "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, or ¶+ to add after the change before.",
+  "agents.propose.name.last":
+    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it (the last in this note is {last}), or ¶+ to add after the change before.",
   "agents.propose.removeChoice": "remove must be true or false.",
   "agents.propose.removeOnly": "To take {name} out, give remove and no text.",
   "agents.propose.text": "Give the text for {name}.",
@@ -9059,11 +9061,15 @@ export const en = {
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstAdd":
     "¶+ adds after the change before it: name a paragraph first, or write at the top of the note, as into an empty one, with ¶0+.",
+  "agents.propose.firstAdd.after":
+    "¶+ adds after the change before it: name a paragraph first (the last is {last}, so {last}+ adds at the end), or write at the top of the note with ¶0+.",
   "agents.propose.firstWaiting":
     "The first paragraphs are already waiting for review. Let the user review them before proposing more.",
   "agents.propose.noParagraphs":
     "{name} isn’t in the note: it has no paragraphs to name. Write into it with ¶0+.",
   "agents.propose.outOfRange": "{name} isn’t in the note: its paragraphs are ¶1 to ¶{count}.",
+  "agents.propose.outOfRange.titleOnly":
+    "{name} isn’t in the note: ¶0 is its title (the last name), and it has no paragraphs yet. Write after it with ¶0+.",
   "agents.propose.outOfRange.titled":
     "{name} isn’t in the note: ¶0 is its title, and its paragraphs are ¶1 to ¶{count}.",
   "agents.propose.twice": "{name} is named twice: change each paragraph once.",
