@@ -10,6 +10,7 @@ const FRESH_MS = 3000;
 
 interface Request {
   mindId: string;
+  groupId?: string;
   at: number;
 }
 
@@ -17,13 +18,16 @@ export const useExportMenuRequests = create<{ request: Request | null }>()(() =>
   request: null,
 }));
 
-export const requestExportMenu = (mindId: string) =>
-  useExportMenuRequests.setState({ request: { mindId, at: Date.now() } });
+export const requestExportMenu = (mindId: string, groupId?: string) =>
+  useExportMenuRequests.setState({
+    request: { mindId, ...(groupId !== undefined && { groupId }), at: Date.now() },
+  });
 
-/** Takes the request for this Mind, once: true if there was a fresh one. */
-export function takeExportMenuRequest(mindId: string): boolean {
+/** Takes the request for this Mind (and group, when named), once: true if there was a fresh one. */
+export function takeExportMenuRequest(mindId: string, groupId?: string): boolean {
   const { request } = useExportMenuRequests.getState();
   if (!request || request.mindId !== mindId) return false;
+  if (request.groupId !== undefined && request.groupId !== groupId) return false;
   useExportMenuRequests.setState({ request: null });
   return Date.now() - request.at < FRESH_MS;
 }

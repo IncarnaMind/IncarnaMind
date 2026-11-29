@@ -79,7 +79,7 @@ export interface ClaudeCodeTurn {
      */
     meanwhile?(send: (id: string, prompt: string) => void): void;
     taken?(id: string): void;
-    answered?(result: Record<string, unknown>): void;
+    answered?(result: Record<string, unknown>, nextId?: string): void;
     /**
      * A result the turn reads on past while work it put in the background still runs (#3903):
      * the words of the request so far, as it would end with them now.
@@ -428,6 +428,15 @@ function readOwnTurn(
       if (!background.running()) settled.abort();
     }, own.settleMs);
   };
+  let resetBytes = () => {};
+  // Each user-sent message gets at most one byte-cap reset and one ahead-of-echo answer transition (#3815).
+  const bytesReset = new Set<string>();
+  const answeredAhead = new Set<string>();
+  const claimBytesReset = (id: string | undefined): boolean => {
+    if (id === undefined || bytesReset.has(id)) return false;
+    bytesReset.add(id);
+    return true;
+  };
   return readJsonLines(child, {
     agent: "Claude Code",
     signal: AbortSignal.any([turn.signal, unanswered.signal, settled.signal]),
@@ -435,11 +444,18 @@ function readOwnTurn(
     maxBytes: turn.maxResponseBytes,
     rawMaxBytes: turn.partial ? turn.maxResponseBytes * RAW_TIMES : turn.maxResponseBytes,
     counted: (message) => message.type !== "stream_event",
+    startsRequest: (msg) =>
+      msg.type === "user" &&
+      msg.isReplay === true &&
+      object(msg.origin).kind !== "task-notification" &&
+      promptTaken &&
+      claimBytesReset(untaken[0]),
     ...(turn.stallMs !== undefined && { stallMs: turn.stallMs }),
     ...(turn.progressed && { progressed: turn.progressed }),
     // A command in the background can run for minutes without a word.
     busy: () => background.running() || (turn.busy?.() ?? false),
-    begin(stdin) {
+    begin(stdin, reset) {
+      resetBytes = reset;
       input = stdin;
       write(stdin, {
         type: "control_request",
@@ -520,7 +536,7 @@ function readOwnTurn(
           if (id === undefined) return undefined;
           // A result read on past before this message was sent is the answer to the request before it.
           if (kept !== null) {
-            own.answered?.(kept);
+            own.answered?.(kept, id);
             kept = null;
             replied = [];
             last = null;
@@ -594,12 +610,26 @@ function readOwnTurn(
         const replies = [...replied, words].filter(Boolean);
         const whole =
           failed && kept !== null ? kept : { ...msg, result: replies.join("\n\n"), replies };
-        // With a request still to be taken, a result ends only the one before: Claude Code runs
-        // it next.
+        // With a request still to be taken, a non-notification result ends the one before once so
+        // Claude Code runs it next; a task-notification result or a later result after a missed echo
+        // never re-answers or resets limits (#3815).
         if (untaken.length > 0) {
-          replied = [];
-          kept = null;
-          own.answered?.(whole);
+          const nextId = untaken[0];
+          if (origin.kind !== "task-notification") {
+            if (nextId !== undefined && !answeredAhead.has(nextId)) {
+              answeredAhead.add(nextId);
+              replied = [];
+              kept = null;
+              own.answered?.(whole, nextId);
+              if (claimBytesReset(nextId)) resetBytes();
+            }
+            return undefined;
+          }
+          if (kept !== null) {
+            if (words !== "") replied.push(words);
+            last = whole;
+            kept = whole;
+          }
           return undefined;
         }
         if (!background.goesOn()) return whole;

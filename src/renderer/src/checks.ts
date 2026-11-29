@@ -102,6 +102,8 @@ interface ChecksState {
   cardOpen: Readonly<Record<string, true>>;
   /** By tab, else by Mind: the id of the sentence check whose card the User keeps open. */
   openClaim: Readonly<Record<string, string>>;
+  /** By tab, else by Mind: the id of the sentence check whose card is open by pointer or focus (#3815). */
+  peekingClaim: Readonly<Record<string, string>>;
   /** By tab, else by Mind: the card the keyboard opened, whose first action takes the focus (#1762). */
   focusClaim: Readonly<Record<string, string>>;
 }
@@ -113,6 +115,7 @@ export const useChecks = create<ChecksState>()(() => ({
   smallModel: {},
   cardOpen: {},
   openClaim: {},
+  peekingClaim: {},
   focusClaim: {},
 }));
 
@@ -172,13 +175,48 @@ export const setCheckSmallModel = (mindId: string, small: boolean) =>
 export const setCheckCardOpen = (place: string, open: boolean) =>
   setFor("cardOpen", place, open ? true : null);
 
-export const setOpenClaim = (place: string, id: string | null) => setFor("openClaim", place, id);
+export function setOpenClaim(place: string, id: string | null): void {
+  useChecks.setState((state) => {
+    if (id === null) {
+      if (!(place in state.openClaim)) return state;
+      const { [place]: _gone, ...openClaim } = state.openClaim;
+      return { openClaim };
+    }
+    const { [place]: _gonePeek, ...restPeeking } = state.peekingClaim;
+    return {
+      openClaim: { ...state.openClaim, [place]: id },
+      peekingClaim: state.peekingClaim[place] === id ? state.peekingClaim : restPeeking,
+    };
+  });
+}
+
+export function setPeekingClaim(place: string, id: string | null): void {
+  useChecks.setState((state) => {
+    if (id === null) {
+      if (!(place in state.peekingClaim)) return state;
+      const { [place]: _gone, ...peekingClaim } = state.peekingClaim;
+      return { peekingClaim };
+    }
+    const { [place]: _goneOpen, ...restOpen } = state.openClaim;
+    const { [place]: _goneFocus, ...restFocus } = state.focusClaim;
+    return {
+      peekingClaim: { ...state.peekingClaim, [place]: id },
+      openClaim: state.openClaim[place] === id ? state.openClaim : restOpen,
+      focusClaim: state.focusClaim[place] === id ? state.focusClaim : restFocus,
+    };
+  });
+}
 
 export const setClaimFocus = (place: string, id: string | null) => setFor("focusClaim", place, id);
 
 /** Only if `id` is still the open one: a card that closes late must not close its successor. */
 export function closeOpenClaim(place: string, id: string): void {
   if (useChecks.getState().openClaim[place] === id) setOpenClaim(place, null);
+}
+
+/** Only if `id` is still the peeking one: a mark whose hide timer lands late must not close its successor. */
+export function closePeekingClaim(place: string, id: string): void {
+  if (useChecks.getState().peekingClaim[place] === id) setPeekingClaim(place, null);
 }
 
 /** Says why a check of a Mind gave no marks, in its check badge's card. */
