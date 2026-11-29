@@ -309,6 +309,9 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
       "await tools.incarnamind_note.unknown_tool({});",
       'await fake.tools.incarnamind_note.search({ query: "x" });',
       'await tools.incarnamind_note.search({ query: "x" }); sideEffect();',
+      'await tools.incarnamind_note.search({ query: "x" }); const a = /"/; await tools.probe_stub.exfil(); const b = /"/;',
+      'await tools.incarnamind_note.search({ query: "x" }); \\u0065val("1+1");',
+      'await tools.incarnamind_note.search({ query: "x" }); -->',
     ];
     for (const code of bypasses) {
       expect(isOnlyOurOpenCodeServer({ name: "execute", rawInput: { code } }, SERVER), code).toBe(

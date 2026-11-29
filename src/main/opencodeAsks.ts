@@ -101,17 +101,18 @@ const FORBIDDEN_SYNTAX = /(?:=>|\?\.|(?:[A-Za-z0-9_$)\]]|\?\.)\s*\[)/;
 
 /**
  * Strips single- and double-quoted string literals to `""` so words inside tool arguments don't
- * cause false positives, failing closed (`null`) on comments, backticks, or unterminated strings.
+ * cause false positives, failing closed (`null`) on comments, backticks, regex/division slashes,
+ * backslash Unicode escapes outside strings, or unterminated strings.
  */
 function codeSkeleton(code: string): string | null {
   let out = "";
   let i = 0;
   while (i < code.length) {
     const ch = code[i];
-    const next = code[i + 1];
-    if (ch === "`") return null;
-    if (ch === "/" && (next === "/" || next === "*")) return null;
-    if (ch === "<" && code.startsWith("<!--", i)) return null;
+    if (ch === "`" || ch === "/" || ch === "\\") return null;
+    if ((ch === "<" && code.startsWith("<!--", i)) || (ch === "-" && code.startsWith("-->", i))) {
+      return null;
+    }
     if (ch === '"' || ch === "'") {
       const quote = ch;
       i += 1;
