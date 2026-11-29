@@ -14000,7 +14000,7 @@ export type NoteStep =
    * A step the AI took with a tool of its own (#3653): `by`, how its question was answered, absent
    * when it asked none; `going` while it runs.
    */
-  | { kind: "own"; action: NoteAction; by?: NoteAnswered; going?: boolean }
+  | { kind: "own"; action: NoteAction; by?: NoteAnswered; going?: boolean; failed?: true }
   | {
       kind: "call";
       tool: AgentToolName;
