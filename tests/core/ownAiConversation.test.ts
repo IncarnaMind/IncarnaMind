@@ -7800,33 +7800,36 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     },
   );
 
-  // protects=a change asked from a window that has since closed is told it waits for the User, as no window is left to apply it (#3917); fails_when=it is told applied though nothing will apply it
-  it("tells the agent its change waits once the window that asked has closed", async () => {
-    const asked = gate();
-    const said: unknown[] = [];
-    const run = runner(async (agent, request) => {
-      const mindId = mindIdOf(request);
-      const { version } = await readNamed(agent, mindId);
-      asked.reached();
-      await asked.shut;
-      said.push(await change(agent, mindId, version, [{ paragraph: "¶2", text: TENTH }]));
-      return { kind: "finished", reply: "" };
-    });
-    const { core, mindId, client, ended } = await written(run.adapter);
-    const from = { mindId, words: "update the fares", clientId: "window-a" };
-    core.windowCalled(1, "askInNote", from);
-    await core.askInNote(from);
-    await asked.at;
-    core.windowGone(1);
-    asked.open();
-    await ended();
-    expect(structured<Proposed>(said[0])).toMatchObject({
-      status: "waiting",
-      waiting: 1,
-      why: "It waits for the User in the note: the window they asked from has closed, so they accept or reject it there.",
-    });
-    // It waits in the Note for the User to accept or reject.
-    await client.settled();
-    expect(shownWithChanges(client)).toEqual([FERRY, `[-${FARES}-]{+${TENTH}+}`]);
-  });
+  // protects=a change asked from a window that has since closed, or whose page started again, is told it waits for the User, as no window is left to apply it (#3917); fails_when=it is told applied though nothing will apply it
+  it.each(["windowGone", "windowReloaded"] as const)(
+    "tells the agent its change waits once the window that asked is gone (%s)",
+    async (gone) => {
+      const asked = gate();
+      const said: unknown[] = [];
+      const run = runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        const { version } = await readNamed(agent, mindId);
+        asked.reached();
+        await asked.shut;
+        said.push(await change(agent, mindId, version, [{ paragraph: "¶2", text: TENTH }]));
+        return { kind: "finished", reply: "" };
+      });
+      const { core, mindId, client, ended } = await written(run.adapter);
+      const from = { mindId, words: "update the fares", clientId: "window-a" };
+      core.windowCalled(1, "askInNote", from);
+      await core.askInNote(from);
+      await asked.at;
+      core[gone](1);
+      asked.open();
+      await ended();
+      expect(structured<Proposed>(said[0])).toMatchObject({
+        status: "waiting",
+        waiting: 1,
+        why: "It waits for the User in the note: the window they asked from has closed or reloaded, so they accept or reject it there.",
+      });
+      // It waits in the Note for the User to accept or reject.
+      await client.settled();
+      expect(shownWithChanges(client)).toEqual([FERRY, `[-${FARES}-]{+${TENTH}+}`]);
+    },
+  );
 });

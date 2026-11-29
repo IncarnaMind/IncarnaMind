@@ -8939,7 +8939,7 @@ export const en = {
   "agents.propose.heldMostText":
     "It waits for the User in the note: it rewrites most of their own text, so they can choose Apply or Discard.",
   "agents.propose.windowGone":
-    "It waits for the User in the note: the window they asked from has closed, so they accept or reject it there.",
+    "It waits for the User in the note: the window they asked from has closed or reloaded, so they accept or reject it there.",
   "agents.propose.ownOutsideSelection":
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstAdd":

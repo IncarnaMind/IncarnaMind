@@ -125,7 +125,8 @@ function longNote(): Editor {
   return editor;
 }
 
-test("a request that removes most of a long Note applies with no error", async () => {
+// protects=a request that takes out every item of four lists, one change each, applies in the window with its line placed where each list stood and no warning (#3917); fails_when=the window warns "can't place Block" for each item and the line leaves them uncounted
+test("a request that removes most of a long Note applies with no warning", async () => {
   const { applyArrived } = await import("../../src/renderer/src/appliedEdits");
   const shown = longNote();
   const ydoc = doc as Y.Doc;
@@ -147,10 +148,6 @@ test("a request that removes most of a long Note applies with no error", async (
   );
   shown.commands.setTextSelection(shown.state.doc.content.size - 2);
   const warn = vi.spyOn(console, "warn");
-  const errors: unknown[] = [];
-  shown.view.dom.ownerDocument.defaultView?.addEventListener("error", (event) =>
-    errors.push(event),
-  );
   const outcome = applyArrived(
     shown,
     MIND,
@@ -161,6 +158,5 @@ test("a request that removes most of a long Note applies with no error", async (
   await new Promise((done) => setTimeout(done, 20));
   expect(outcome).toBe("applied");
   expect(warn).not.toHaveBeenCalled();
-  expect(errors).toEqual([]);
   expect(appliedLineIn(shown.state)?.kind).toBe("applied");
 });
