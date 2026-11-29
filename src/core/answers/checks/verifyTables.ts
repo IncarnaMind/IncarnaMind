@@ -167,50 +167,151 @@ const onlyWorkedOut = (row: Y.XmlElement, workbook: WorkbookCells | undefined): 
 const isSection = (texts: readonly string[]) =>
   /[:：]$/.test(texts[0] ?? "") && texts.slice(1).every((text) => text === "");
 
-/**
- * A table's row, as one claim on its first cell: "固定资产 — 期末余额: 9,470; 期初余额: 8,860",
- * with what its words refer to: the table's caption, and the section it is in. "not-a-claim" for
- * the heading row, a section's own row and every other cell; null outside a table.
- */
-export function tableClaim(
-  sentence: SelectedSentence,
-  workbook?: WorkbookCells,
-): { claim: string; context: string } | "not-a-claim" | null {
-  const cell = sentence.element.parent;
+interface FoundTable {
+  cell: Y.XmlElement;
+  row: Y.XmlElement;
+  table: Y.XmlElement;
+  cells: unknown[];
+  column: number;
+  rows: Y.XmlElement[];
+  headings: string[];
+}
+
+function tableOf(element: Y.XmlElement): FoundTable | null {
+  const cell = element.parent;
   const row = cell instanceof Y.XmlElement ? cell.parent : null;
   const table = row instanceof Y.XmlElement ? row.parent : null;
   if (!(cell instanceof Y.XmlElement && row instanceof Y.XmlElement)) return null;
   if (!(table instanceof Y.XmlElement && table.nodeName === "table")) return null;
-  if (onlyWorkedOut(row, workbook)) return "not-a-claim";
-  const texts = cellsOf(row, workbook);
-  const anchor = texts.findIndex((text) => text !== "");
-  if (cell.nodeName === "tableHeader" || row.toArray().indexOf(cell) !== anchor) {
-    return "not-a-claim";
-  }
-  if (isSection(texts)) return "not-a-claim";
-  const rows = table.toArray().filter((each) => each instanceof Y.XmlElement);
+  const cells = row.toArray();
+  const column = cells.indexOf(cell);
+  if (column < 0) return null;
+  const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
   const first = rows[0];
   const headed =
     first instanceof Y.XmlElement && first.toArray()[0] instanceof Y.XmlElement
       ? (first.toArray()[0] as Y.XmlElement).nodeName === "tableHeader"
       : false;
   const headings = headed && first ? cellsOf(first) : [];
-  const label = anchor === 0 ? texts[0] : "";
-  const values = texts.flatMap((text, column) => {
-    if (text === "" || (label && column === 0)) return [];
-    const heading = headings[column] ?? "";
-    return [heading ? `${heading}: ${text}` : text];
-  });
-  if (values.length === 0) return "not-a-claim";
-  const section = rows
+  return { cell, row, table, cells, column, rows, headings };
+}
+
+const sectionAbove = (rows: readonly Y.XmlElement[], row: Y.XmlElement, workbook?: WorkbookCells) =>
+  rows
     .slice(0, rows.indexOf(row))
     .reverse()
     .map((each) => cellsOf(each, workbook))
     .find(isSection)?.[0];
+
+const captionOf = (table: Y.XmlElement): string => {
   const before = table.prevSibling;
-  const caption =
-    before instanceof Y.XmlElement && before.nodeName !== "table" ? wordsOf(before).trim() : "";
+  return before instanceof Y.XmlElement && before.nodeName !== "table"
+    ? wordsOf(before).trim()
+    : "";
+};
+
+function rowClaim(
+  sentence: SelectedSentence,
+  workbook?: WorkbookCells,
+): { claim: string; context: string } | "not-a-claim" | null {
+  const found = tableOf(sentence.element);
+  if (!found) return null;
+  const { cell, row, table, column, rows, headings } = found;
+  if (onlyWorkedOut(row, workbook)) return "not-a-claim";
+  const texts = cellsOf(row, workbook);
+  const anchor = texts.findIndex((text) => text !== "");
+  if (cell.nodeName === "tableHeader" || column !== anchor) {
+    return "not-a-claim";
+  }
+  if (isSection(texts)) return "not-a-claim";
+  const label = anchor === 0 ? texts[0] : "";
+  const values = texts.flatMap((text, col) => {
+    if (text === "" || (label && col === 0)) return [];
+    const heading = headings[col] ?? "";
+    return [heading ? `${heading}: ${text}` : text];
+  });
+  if (values.length === 0) return "not-a-claim";
+  const section = sectionAbove(rows, row, workbook);
+  const caption = captionOf(table);
   const claim = `${label ? `${label} — ` : ""}${values.join("; ")}`;
   const context = [caption, section].filter((each) => each).join("\n");
+  return { claim, context: context || claim };
+}
+
+/**
+ * The row-anchored claim a workbook check used before per-cell claims (#3920): kept for standing
+ * checks of marks already stored on column 0.
+ */
+export function legacyWorkbookRowClaim(
+  sentence: SelectedSentence,
+  workbook: WorkbookCells,
+): { claim: string; context: string } | "not-a-claim" | null {
+  return rowClaim(sentence, workbook);
+}
+
+/**
+ * The row label (column 0 when the cell is in a later column) and column heading of a workbook
+ * table cell, read directly from its table regardless of whether the cell holds a numeric figure.
+ */
+export function workbookCellHeadings(element: Y.XmlElement): { row?: string; column?: string } {
+  const found = tableOf(element);
+  if (!found || found.cell.nodeName === "tableHeader") return {};
+  const texts = cellsOf(found.row);
+  const row = found.column > 0 ? (texts[0] ?? "") : "";
+  const column = (found.headings[found.column] ?? "")
+    .split("\n")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" · ");
+  return { ...(row && { row }), ...(column && { column }) };
+}
+
+/**
+ * A table's claim and context: for PDFs, decks and pre-upgrade workbooks, one row-anchored claim
+ * on the row's first non-empty cell; for verified workbooks with typed-cell tracking (#3920),
+ * one claim per non-formula value cell with the whole row in its context. "not-a-claim" for
+ * headers, section rows, formula cells and non-claim cells; null outside a table.
+ */
+export function tableClaim(
+  sentence: SelectedSentence,
+  workbook?: WorkbookCells,
+): { claim: string; context: string } | "not-a-claim" | null {
+  if (!workbook || workbook.typed === null) return rowClaim(sentence, workbook);
+  const found = tableOf(sentence.element);
+  if (!found) return null;
+  const { cell, row, table, cells, column, rows, headings } = found;
+  if (cell.nodeName === "tableHeader") return "not-a-claim";
+  if (onlyWorkedOut(row, workbook)) return "not-a-claim";
+  const texts = cellsOf(row);
+  if (isSection(texts)) return "not-a-claim";
+  if (isIn(cell, workbook.formulas)) return "not-a-claim";
+  const text = texts[column] ?? "";
+  if (text === "") return "not-a-claim";
+  if (column === 0) {
+    if (!isIn(cell, workbook.typed)) return "not-a-claim";
+    const hasLaterValue = cells.some(
+      (each, index) => index > 0 && (texts[index] ?? "") !== "" && !isIn(each, workbook.formulas),
+    );
+    if (hasLaterValue) return "not-a-claim";
+  }
+  const rowLabel = column > 0 ? (texts[0] ?? "") : "";
+  const colHeading = headings[column] ?? "";
+  const value = colHeading ? `${colHeading}: ${text}` : text;
+  const claim = rowLabel ? `${rowLabel} — ${value}` : value;
+  const fullLabel = texts[0] ?? "";
+  const fullValues = texts.flatMap((each, col) => {
+    if (each === "" || (fullLabel && col === 0)) return [];
+    const heading = headings[col] ?? "";
+    return [heading ? `${heading}: ${each}` : each];
+  });
+  const fullRow =
+    fullValues.length > 0
+      ? `${fullLabel ? `${fullLabel} — ` : ""}${fullValues.join("; ")}`
+      : headings[0]
+        ? `${headings[0]}: ${fullLabel}`
+        : fullLabel;
+  const section = sectionAbove(rows, row);
+  const caption = captionOf(table);
+  const context = [caption, section, fullRow].filter((each) => each).join("\n");
   return { claim, context: context || claim };
 }

@@ -5,7 +5,7 @@
  * Note's checks and Check this Note's choice of what to check again all read results through it.
  */
 import { createHash } from "node:crypto";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import {
   type ClaimCheckShown,
   claimCheckShown,
@@ -26,7 +26,7 @@ import {
   type SelectedSentence,
   wordsOf,
 } from "./sentences";
-import { tableClaim, type WorkbookCells } from "./verifyTables";
+import { legacyWorkbookRowClaim, tableClaim, type WorkbookCells } from "./verifyTables";
 
 // A total's footing is worked out, never a model's check of it: what a run sends reads each total's
 // own check alone, so one that couldn't be made is sent whether a cell out in another check holds
@@ -189,6 +189,56 @@ export function judgedWithOf(
   return fingerprintOf(standsOn(sentence, verification));
 }
 
+/**
+ * What a pre-#3920 row-anchored workbook mark stood on (column 0 with the row's values and its
+ * sheet text, or its table/frame context before #3506); null outside a per-cell workbook or on a
+ * cell that wasn't a legacy row anchor.
+ */
+export function legacyWorkbookStandsOn(
+  sentence: SelectedSentence,
+  verification: Verification | null,
+): { claim: string; context: string } | null {
+  const workbook = workbookCellsOf(verification);
+  if (!verification || !workbook || workbook.typed === null) return null;
+  const row = legacyWorkbookRowClaim(sentence, workbook);
+  if (row === null || row === "not-a-claim") return null;
+  const sheet = sheetOf(sentence, verification);
+  const held = sheet === null ? undefined : verification.sheets?.[String(sheet)];
+  if (sheet !== null && held !== undefined) {
+    return { claim: row.claim, context: row.context ? `${row.context}\n\n${held}` : held };
+  }
+  const table = row.context !== row.claim ? [row.context] : [];
+  return {
+    claim: row.claim,
+    context: [
+      wordsOf(sentence.element, 0, sentence.from).trim(),
+      ...table,
+      ...framesAbove(sentence.element),
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+  };
+}
+
+function judgedWithForMark(
+  sentence: SelectedSentence,
+  check: Pick<ClaimCheckAttributes, "judgedWith">,
+  verification: Verification | null,
+): string {
+  const current = judgedWithOf(sentence, verification);
+  if (check.judgedWith === current) return current;
+  const legacy = legacyWorkbookStandsOn(sentence, verification);
+  if (legacy === null) return current;
+  const legacyHash = fingerprintOf(legacy);
+  if (
+    check.judgedWith === legacyHash ||
+    tableClaim(sentence, workbookCellsOf(verification)) === "not-a-claim"
+  ) {
+    return legacyHash;
+  }
+  return current;
+}
+
 const verificationIn = (blocks: Y.XmlFragment): Verification | null =>
   blocks.doc ? (readVerification(blocks.doc.getMap<unknown>(MIND_SETTINGS_FIELD)) ?? null) : null;
 
@@ -207,9 +257,51 @@ export function judgedNow(blocks: Y.XmlFragment): Map<string, string> {
     const sentence = sentences.find(
       (each) => each.element === element && each.from < to && each.to > from,
     );
-    if (sentence) judged.set(check.id, judgedWithOf(sentence, verification));
+    if (sentence) judged.set(check.id, judgedWithForMark(sentence, check, verification));
   }
   return judged;
+}
+
+const SETTLED_LEGACY: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
+  "supported",
+  "unsupported",
+  "contradicted",
+]);
+
+const isSettledLegacy = (check: Pick<ClaimCheckAttributes, "state" | "reason">): boolean =>
+  SETTLED_LEGACY.has(check.state) ||
+  (check.state === "not-checked" && check.reason === "library-unsettled");
+
+/**
+ * Workbook table rows whose pre-#3920 row-anchored mark still stands for `reader`: their cells
+ * are already covered and need no re-check until the row, sheet or Documents change.
+ */
+export function legacyCoveredRows(
+  blocks: Y.XmlFragment,
+  verification: Verification | null,
+  reader: Reader,
+): ReadonlySet<Y.XmlElement> {
+  const covered = new Set<Y.XmlElement>();
+  if (!verification?.workbook?.typedBlocks) return covered;
+  const marks = markedSentences(blocks);
+  if (marks.length === 0) return covered;
+  const sentences = everySentence(blocks, { headings: true });
+  const reading = readingOf(blocks, reader);
+  for (const { element, from, to, check } of marks) {
+    if (check.judgedWith === undefined || !isSettledLegacy(check)) continue;
+    const cell = element.parent;
+    const row = cell instanceof Y.XmlElement ? cell.parent : null;
+    if (!(row instanceof Y.XmlElement && row.nodeName === "tableRow")) continue;
+    const sentence = sentences.find(
+      (each) => each.element === element && each.from < to && each.to > from,
+    );
+    if (!sentence || check.text !== sentence.text) continue;
+    const legacy = legacyWorkbookStandsOn(sentence, verification);
+    if (legacy === null || fingerprintOf(legacy) !== check.judgedWith) continue;
+    if (reading.ofSentence(sentence, check).state === "needs-recheck") continue;
+    covered.add(row);
+  }
+  return covered;
 }
 
 /** Whoever reads a Note's results, and the Note's Documents and settings as they are now. */
@@ -254,7 +346,7 @@ export function readingOf(blocks: Y.XmlFragment, reader: Reader) {
         citations: sentence.citations,
         note: note({ blockId: sentence.blockId, from: sentence.from }),
         noteText: () => noteTextOf(sentence),
-        judgedWith: () => judgedWithOf(sentence, verification),
+        judgedWith: () => judgedWithForMark(sentence, check, verification),
       }),
     /** A result at its mark, read with the sentences its mark is in. */
     ofMarked: (marked: MarkedPlace, check: ClaimCheckAttributes): ClaimCheckShown =>

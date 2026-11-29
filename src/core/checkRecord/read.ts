@@ -48,6 +48,7 @@ import {
   signOffsOf,
 } from "../../shared/signOffs";
 import { textOriginOf } from "../../shared/textOrigins";
+import { verificationOf } from "../../shared/verification";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
 import { inValueCell } from "../answers/checks/figureOccurrences";
@@ -57,7 +58,7 @@ import {
   everySentence,
   type SelectedSentence,
 } from "../answers/checks/sentences";
-import { readingOf } from "../answers/checks/standing";
+import { legacyCoveredRows, readingOf } from "../answers/checks/standing";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANSWER_BLOCK,
@@ -433,6 +434,28 @@ export function readRecord(sources: RecordSources): {
   }
 
   const doc = fragment.doc;
+  const verification = doc ? verificationOf(doc) : null;
+  const workbook = verification?.workbook ?? null;
+  const formulaIds = workbook ? new Set(workbook.formulaBlocks) : null;
+  const typedIds = workbook?.typedBlocks ? new Set(workbook.typedBlocks) : null;
+  const legacyRows = verification
+    ? legacyCoveredRows(fragment, verification, {
+        versions,
+        folderId,
+        scope,
+        reach: sources.reach ?? null,
+        footing,
+      })
+    : null;
+  const rowOnlyWorkedOut = (row: Y.XmlElement): boolean => {
+    if (!formulaIds || !typedIds) return false;
+    const ids = row.toArray().flatMap((cell) => {
+      const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
+      const id = para instanceof Y.XmlElement ? para.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
+      return typeof id === "string" ? [id] : [];
+    });
+    return ids.some((id) => formulaIds.has(id)) && !ids.some((id) => typedIds.has(id));
+  };
   const skipped = new Set((doc ? mindCheckOf(doc)?.skipped : undefined) ?? []);
   const every = everySentence(fragment);
   const opinions = doc ? resolveOpinions(every, readOpinionSentences(doc)) : [];
@@ -454,6 +477,14 @@ export function readRecord(sources: RecordSources): {
       )
     )
       continue;
+    if (workbook) {
+      if (formulaIds?.has(sentence.blockId)) continue;
+      const cell = sentence.element.parent;
+      const row = cell instanceof Y.XmlElement ? cell.parent : null;
+      if (row instanceof Y.XmlElement && row.nodeName === "tableRow") {
+        if (legacyRows?.has(row) || rowOnlyWorkedOut(row)) continue;
+      }
+    }
     const chart = sentence.element.nodeName === CHART_NODE;
     countSentence(uncounted, {
       from: place++,

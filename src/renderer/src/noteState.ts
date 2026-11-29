@@ -32,6 +32,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import { checkUnreadOf } from "../../shared/unreadFiles";
+import { verificationOf, type WorkbookCheck } from "../../shared/verification";
 import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
 import { BLOCK_ID_ATTRIBUTE, noteExtensions } from "./editor/noteSchema";
@@ -404,6 +405,7 @@ interface ParsedNote {
   filedAnswers: ReadonlySet<string>;
   footing: ReadonlyMap<string, Omit<FigureFootingNow, "id">>;
   figurePlaces: ReturnType<typeof figurePlacesOf>;
+  workbook: WorkbookCheck | null;
 }
 
 function parseNote(
@@ -433,6 +435,7 @@ function parseNote(
     filedAnswers,
     footing: new Map(footing.map(({ id, ...live }) => [id, live])),
     figurePlaces: figurePlacesOf(cellFigures),
+    workbook: verificationOf(doc)?.workbook ?? null,
   };
 }
 
@@ -472,6 +475,7 @@ function evaluateParsedNote(
     tableShown: (table) =>
       tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
     tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
+    workbook: parsed.workbook,
   });
   const requests = new Set(
     claims.map((claim) => claim.check.request).filter((request) => request !== ""),
@@ -611,6 +615,7 @@ export async function decodeHomeSnapshot(
           tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
         tableKept: (table) =>
           keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
+        workbook: parsed.workbook,
       });
       const requests = new Set(
         claims.map((claim) => claim.check.request).filter((request) => request !== ""),

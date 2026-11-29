@@ -6,9 +6,21 @@
  */
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import { type Core, MIND_SETTINGS_FIELD } from "../../src/core";
+import * as Y from "yjs";
+import { type ClaimCheckAttributes, type Core, MIND_SETTINGS_FIELD } from "../../src/core";
 import { FIND_WORKBOOK_CLAIMS_INSTRUCTIONS } from "../../src/core/answers/checks/claims";
-import { markedSentences } from "../../src/core/answers/checks/sentences";
+import {
+  everySentence,
+  markedSentences,
+  markSentence,
+} from "../../src/core/answers/checks/sentences";
+import {
+  fingerprintOf,
+  judgedNow,
+  legacyCoveredRows,
+  legacyWorkbookStandsOn,
+} from "../../src/core/answers/checks/standing";
+import { workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { verificationOf, writeVerification } from "../../src/shared/verification";
 import { connectLegacyAgent } from "../helpers/agents";
@@ -43,13 +55,17 @@ function planWorkbook(): WorkbookBuilder {
   return book;
 }
 
-const RENT = "Rent — 2026: 14000; 2027: 14000";
-const SALARIES = "Salaries — 2026: 41500; 2027: 43000";
+const RENT_2026 = "Rent — 2026: 14000";
+const RENT_2027 = "Rent — 2027: 14000";
+const SALARIES_2026 = "Salaries — 2026: 41500";
+const SALARIES_2027 = "Salaries — 2027: 43000";
 
 async function setUp(
   plans: Record<string, Plan> = {
-    [RENT]: { verdict: "supported" },
-    [SALARIES]: { verdict: "supported" },
+    [RENT_2026]: { verdict: "supported" },
+    [RENT_2027]: { verdict: "supported" },
+    [SALARIES_2026]: { verdict: "supported" },
+    [SALARIES_2027]: { verdict: "supported" },
   },
   options?: { sort?: (prompt: string) => string | undefined },
 ) {
@@ -152,7 +168,7 @@ describe("Verify a workbook", () => {
     ).toBe("found");
 
     // The sheet's name is shown too: the model, not a rule on its length, finds it states nothing.
-    expect(sorted.flat()).toEqual(["Plan", RENT, SALARIES]);
+    expect(sorted.flat()).toEqual(["Plan", RENT_2026, RENT_2027, SALARIES_2026, SALARIES_2027]);
   });
 
   test("a range checks only its cells", async () => {
@@ -345,10 +361,12 @@ describe("Verify a workbook", () => {
     });
   });
 
-  // protects=no mark sits beside a figure the check never judged (#3412): a row of a formula's result and a note is no claim, and a row with typed-in numbers is judged with its formula's result; fails_when=a row is judged on its words with its formula's result left out, and its mark is shown beside that result
-  test("a row whose number is a formula's result is no claim, even with a note beside it; a row with typed-in numbers is judged with its total", async () => {
-    const ROW = "Rent — 2026: 14000; 2027: 14000; Total: 28000";
-    const { core, sorted, sources } = await setUp({ [ROW]: { verdict: "supported" } });
+  // protects=no mark sits beside a figure the check never judged (#3412): a row of a formula's result and a note is no claim, and each typed-in cell in a row is judged with the row's formula total in context (#3920); fails_when=a formula-only row is sorted as a claim, or a row's formula total is hidden from a typed cell's check context
+  test("a row whose number is a formula's result is no claim, even with a note beside it; a row with typed-in numbers is judged per cell with its total in context", async () => {
+    const { core, sorted, checkPrompts, sources } = await setUp({
+      [RENT_2026]: { verdict: "supported" },
+      [RENT_2027]: { verdict: "supported" },
+    });
     const book = new WorkbookBuilder();
     book
       .sheet("Plan")
@@ -372,7 +390,12 @@ describe("Verify a workbook", () => {
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id })).kind,
     ).toBe("found");
 
-    expect(sorted.flat()).toEqual(["Plan", ROW]);
+    expect(sorted.flat()).toEqual(["Plan", RENT_2026, RENT_2027]);
+
+    expect(
+      (await core.verifyClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id })).kind,
+    ).toBe("checked");
+    expect(checkPrompts.join("\n")).toContain("Total: 28000");
   });
 
   // protects=a whole workbook is checked in one call, each sheet its own table, within the check's one limit on typed-in numbers (#3412); fails_when=only one sheet is read, a differing cell doesn't name its sheet, or the limit is counted a sheet at a time
@@ -449,13 +472,17 @@ describe("Verify a workbook", () => {
     expect(verificationOf(client.doc)?.workbook).toMatchObject({ unsaved: 3, unchecked: 0 });
   });
 
-  // protects=a workbook whose cells are all inline strings with figures written as text is listed, turned into a check Note, and its rows read as claims, while an empty or notes-only sheet still says there is nothing to check (#3575); fails_when=a text-only workbook returns no-text, a headerless row with a text figure is swallowed as a header, or a notes-only / headers-only sheet is checked
-  test("a sheet whose figures are written as text is checked as table rows; empty, header-only and single-column notes sheets still say nothing to check (#3575)", async () => {
-    const CAP = "Liability cap — Clause: Clause 12.1; Amount: GBP 500,000";
-    const NOTICE = "Notice period — Clause: Clause 15.2; Amount: 14 days";
+  // protects=a workbook whose cells are all inline strings with figures written as text is listed, turned into a check Note, and its value cells read as claims, while an empty or notes-only sheet still says there is nothing to check (#3575, #3920); fails_when=a text-only workbook returns no-text, a headerless row with a text figure is swallowed as a header, or a notes-only / headers-only sheet is checked
+  test("a sheet whose figures are written as text is checked as table cells; empty, header-only and single-column notes sheets still say nothing to check (#3575)", async () => {
+    const CAP_CLAUSE = "Liability cap — Clause: Clause 12.1";
+    const CAP_AMOUNT = "Liability cap — Amount: GBP 500,000";
+    const NOTICE_CLAUSE = "Notice period — Clause: Clause 15.2";
+    const NOTICE_AMOUNT = "Notice period — Amount: 14 days";
     const { core, sorted, sources } = await setUp({
-      [CAP]: { verdict: "supported" },
-      [NOTICE]: { verdict: "contradicted" },
+      [CAP_CLAUSE]: { verdict: "supported" },
+      [CAP_AMOUNT]: { verdict: "supported" },
+      [NOTICE_CLAUSE]: { verdict: "supported" },
+      [NOTICE_AMOUNT]: { verdict: "contradicted" },
     });
     const inline = (ref: string, words: string) =>
       `<c r="${ref}" t="inlineStr"><is><t>${words}</t></is></c>`;
@@ -506,7 +533,13 @@ describe("Verify a workbook", () => {
     expect(
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: verified.mind.id })).kind,
     ).toBe("found");
-    expect(sorted.flat()).toEqual(["Schedule", CAP, NOTICE]);
+    expect(sorted.flat()).toEqual([
+      "Schedule",
+      CAP_CLAUSE,
+      CAP_AMOUNT,
+      NOTICE_CLAUSE,
+      NOTICE_AMOUNT,
+    ]);
 
     const headerless = await core.verifyDocument({ path, sheet: "Headerless" });
     if (!headerless.ok) throw new Error(`Not verified: ${headerless.reason}`);
@@ -527,15 +560,15 @@ describe("Verify a workbook", () => {
     ]);
   });
 
-  // protects=a workbook's check hands the whole sheet (section headings, units and notes) to both the sort and the row judge (#3506); fails_when=the sheet is omitted from verification, sort or claim prompts
+  // protects=a workbook's check hands the whole sheet (section headings, units and notes) to both the sort and the cell judge (#3506, #3920); fails_when=the sheet is omitted from verification, sort or claim prompts
   test("whole-sheet context reaches both sort and claim checks (#3506)", async () => {
     const { core, path, sortPrompts, sortSystems, checkPrompts } = await setUp(
-      { [RENT]: { verdict: "supported" } },
+      { [RENT_2026]: { verdict: "supported" } },
       {
         sort: (prompt) => {
           const replies: Record<string, string> = {};
           for (const { number, text } of listedSentences(prompt)) {
-            replies[String(number)] = text === RENT ? "claim" : "no";
+            replies[String(number)] = text === RENT_2026 ? "claim" : "no";
           }
           return JSON.stringify(replies);
         },
@@ -566,15 +599,17 @@ describe("Verify a workbook", () => {
     expect(checked).toMatchObject({ kind: "checked" });
     const joined = checkPrompts.join("\n");
     expect(joined).toContain("<sheet>");
-    expect(joined).toContain(RENT);
-    expect(joined).not.toContain(`<sentence>\n${SALARIES}`);
+    expect(joined).toContain(RENT_2026);
+    expect(joined).not.toContain(`<sentence>\n${SALARIES_2026}`);
   });
 
-  // protects=a workbook checked before whole-sheet context was added (no `sheets` held in its Verification) keeps every stored result and is not sent again on open (#3506); fails_when=a pre-upgrade workbook loses standing or re-checks already-checked rows
+  // protects=a workbook checked before whole-sheet context was added (no `sheets` held in its Verification) keeps every stored result and is not sent again on open (#3506); fails_when=a pre-upgrade workbook loses standing or re-checks already-checked cells
   test("a pre-upgrade workbook with no sheets in Verification keeps every result and sends nothing on re-check (#3506)", async () => {
     const { core, path, checkPrompts } = await setUp({
-      [RENT]: { verdict: "supported", quote: "Rent is 14,000 a year." },
-      [SALARIES]: { verdict: "unsupported" },
+      [RENT_2026]: { verdict: "supported", quote: "Rent is 14,000 a year." },
+      [RENT_2027]: { verdict: "supported", quote: "Rent is 14,000 a year." },
+      [SALARIES_2026]: { verdict: "unsupported" },
+      [SALARIES_2027]: { verdict: "unsupported" },
     });
     const verified = await core.verifyDocument({ path, sheet: "Plan" });
     if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
@@ -597,7 +632,7 @@ describe("Verify a workbook", () => {
 
     // Every stored result's judgedWith matches judgedWithNow (no Needs re-check on open).
     const marks = markedSentences(client.doc.getXmlFragment("blocks"));
-    expect(marks).toHaveLength(2);
+    expect(marks).toHaveLength(4);
     const { lines } = await core.judgedWithNow(verified.mind.id);
     const versions = new Map(
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
@@ -612,18 +647,25 @@ describe("Verify a workbook", () => {
         judgedWith: () => lines[check.id] ?? null,
       }),
     );
-    expect(shown.map((s) => s.state)).toEqual(["supported", "unsupported"]);
+    expect(shown.map((s) => s.state)).toEqual([
+      "supported",
+      "supported",
+      "unsupported",
+      "unsupported",
+    ]);
     expect(marks.every(({ check }) => check.judgedWith === lines[check.id])).toBe(true);
 
-    // Checking changed sentences does not re-send either already-checked row because both still stand.
+    // Checking changed sentences does not re-send already-checked cells because all still stand.
     await core.checkMind({
       requestId: crypto.randomUUID(),
       mindId: verified.mind.id,
       mode: "changed",
     });
     const sentAfter = checkPrompts.slice(callsAfterFirstCheck).join("\n");
-    expect(sentAfter).not.toContain(RENT);
-    expect(sentAfter).not.toContain(SALARIES);
+    expect(sentAfter).not.toContain(RENT_2026);
+    expect(sentAfter).not.toContain(RENT_2027);
+    expect(sentAfter).not.toContain(SALARIES_2026);
+    expect(sentAfter).not.toContain(SALARIES_2027);
   });
 
   // protects=because a workbook row stands on its whole sheet (#3506), handing over a next version with 1 cell changed in a sheet of 5 rows re-checks all 5 rows on that sheet while carrying every row on an unchanged sibling sheet; fails_when=unchanged rows on a modified sheet silently carry stale sheet context or an unchanged sibling sheet is re-checked
@@ -726,5 +768,139 @@ describe("Verify a workbook", () => {
     } finally {
       await agent.close();
     }
+  });
+
+  // protects=column 0 is a per-cell workbook claim only when it holds a typed-in number and no non-formula value sits in col > 0 (#3920); fails_when=a row-number column (#) is sorted as a claim or a single-input formula sheet (Formulas.xlsx) loses its typed-in col-0 input
+  test("column 0 is a claim only for a typed-in number with no later non-formula value, and workbookCellHeadings reads headings on text and numeric cells (#3920)", async () => {
+    const { core, sorted, sources } = await setUp();
+    const formulas = new WorkbookBuilder();
+    formulas.sheet("Calc").number("A1", 2).formula("B1", "A1*3", 6).formula("C1", "A1+1", 3);
+    const formulasPath = await writeSourceFile(sources, "Calc.xlsx", formulas.xlsx());
+    const calcResult = await core.verifyDocument({ path: formulasPath, sheet: "Calc" });
+    if (!calcResult.ok) throw new Error(`Not verified: ${calcResult.reason}`);
+    expect(
+      (await core.findClaims({ requestId: crypto.randomUUID(), mindId: calcResult.mind.id })).kind,
+    ).toBe("found");
+    expect(sorted.splice(0).flat()).toEqual(["Calc", "2"]);
+
+    const numbered = new WorkbookBuilder();
+    numbered
+      .sheet("Sources")
+      .text("A1", "#")
+      .text("B1", "Source")
+      .text("C1", "Amount")
+      .number("A2", 1)
+      .text("B2", "Lease agreement")
+      .number("C2", 14000);
+    const numberedPath = await writeSourceFile(sources, "Sources.xlsx", numbered.xlsx());
+    const numberedResult = await core.verifyDocument({ path: numberedPath, sheet: "Sources" });
+    if (!numberedResult.ok) throw new Error(`Not verified: ${numberedResult.reason}`);
+    expect(
+      (await core.findClaims({ requestId: crypto.randomUUID(), mindId: numberedResult.mind.id }))
+        .kind,
+    ).toBe("found");
+    expect(sorted.splice(0).flat()).toEqual([
+      "Sources",
+      "1 — Source: Lease agreement",
+      "1 — Amount: 14000",
+    ]);
+
+    const { client } = await tableOf(core, numberedResult.mind.id);
+    const sentences = everySentence(client.doc.getXmlFragment("blocks"), { headings: true });
+    const lease = sentences.find((each) => each.text === "Lease agreement");
+    const amount = sentences.find((each) => each.text === "14000");
+    const heading = sentences.find((each) => each.text === "Sources");
+    if (!lease || !amount || !heading) throw new Error("Expected sentences missing.");
+    expect(workbookCellHeadings(lease.element)).toEqual({ row: "1", column: "Source" });
+    expect(workbookCellHeadings(amount.element)).toEqual({ row: "1", column: "Amount" });
+    expect(workbookCellHeadings(heading.element)).toEqual({});
+  });
+
+  // protects=pre-#3920 row-anchored marks on column 0 keep standing while their row and sheet are unchanged, and go stale as soon as a figure in the row is edited (#3920); fails_when=existing workbook marks flash needs-recheck on open or stay standing after an edit
+  test("a pre-#3920 col-0 workbook mark stays standing until a value in its row changes (#3920)", async () => {
+    const { core, path } = await setUp();
+    const verified = await core.verifyDocument({ path, sheet: "Plan" });
+    if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+    const client = await connectToMind(core, verified.mind.id);
+    await client.settled();
+    const verification = verificationOf(client.doc);
+    if (!verification) throw new Error("Verification missing.");
+
+    const blocks = client.doc.getXmlFragment("blocks");
+    const rentLabel = everySentence(blocks, { headings: true }).find(
+      (each) => each.text === "Rent",
+    );
+    if (!rentLabel) throw new Error("Rent label cell missing.");
+    const legacy = legacyWorkbookStandsOn(rentLabel, verification);
+    if (!legacy) throw new Error("Legacy row claim missing.");
+    expect(legacy.claim).toBe("Rent — 2026: 14000; 2027: 14000");
+
+    const legacyCheck: ClaimCheckAttributes = {
+      id: "legacy-rent",
+      request: "req-legacy",
+      action: "check-against-documents",
+      state: "supported",
+      reason: null,
+      detail: null,
+      providerId: null,
+      modelId: "outside-ai",
+      text: "Rent",
+      evidence: null,
+      says: "Rent is 14,000.",
+      unsupported: null,
+      calculation: null,
+      citedCaseUnchecked: false,
+      citedCaseFound: false,
+      scope: { folderId: null, widened: false },
+      versions: [],
+      excluded: [],
+      checkedAt: "2026-11-28T12:00:00.000Z",
+      outside: true,
+      judgedWith: fingerprintOf(legacy),
+    };
+    client.doc.transact(() => {
+      markSentence(rentLabel.element, rentLabel.from, rentLabel.to, legacyCheck);
+    });
+    await client.settled();
+
+    const versions = new Map(
+      (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
+    );
+    const reader = { versions, folderId: null, scope: null, reach: null };
+    expect(judgedNow(blocks).get("legacy-rent")).toBe(legacyCheck.judgedWith);
+    expect(legacyCoveredRows(blocks, verification, reader).size).toBe(1);
+    expect(
+      claimCheckShown(legacyCheck, {
+        footing: "not-yet-known",
+        text: "Rent",
+        versions,
+        folderId: null,
+        scope: null,
+        judgedWith: () => judgedNow(blocks).get("legacy-rent") ?? null,
+      }).state,
+    ).toBe("supported");
+
+    // Editing B2 ("14000" -> "15000") invalidates the legacy col-0 mark and uncovers the row.
+    client.doc.transact(() => {
+      const b2 = everySentence(blocks, { headings: true }).find((each) => each.text === "14000");
+      const textNode = b2?.element.toArray()[0];
+      if (!(textNode instanceof Y.XmlText)) throw new Error("B2 text node missing.");
+      textNode.delete(0, textNode.length);
+      textNode.insert(0, "15000");
+    });
+    await client.settled();
+
+    expect(judgedNow(blocks).get("legacy-rent")).not.toBe(legacyCheck.judgedWith);
+    expect(legacyCoveredRows(blocks, verification, reader).size).toBe(0);
+    expect(
+      claimCheckShown(legacyCheck, {
+        footing: "not-yet-known",
+        text: "Rent",
+        versions,
+        folderId: null,
+        scope: null,
+        judgedWith: () => judgedNow(blocks).get("legacy-rent") ?? null,
+      }),
+    ).toEqual({ state: "needs-recheck", why: "context" });
   });
 });

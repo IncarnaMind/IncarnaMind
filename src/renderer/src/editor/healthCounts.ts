@@ -52,6 +52,7 @@ import {
 import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
+import type { WorkbookCheck } from "../../../shared/verification";
 import { claimPlaces, keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 
@@ -110,6 +111,8 @@ export interface SentenceInput {
   omitted?: readonly KeptMark[];
   /** Whether the Note keeps the run a bound table names; one it lost is counted as a typed table. */
   tableKept?: (table: ProseMirrorNode) => boolean;
+  /** A verified workbook's cells: formulas are worked out by the engine, and standing col-0 legacy marks cover their rows (#3920). */
+  workbook?: WorkbookCheck | null;
 }
 
 export interface NoteHealthInput extends SentenceInput {
@@ -195,6 +198,13 @@ const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
   return holds;
 };
 
+const STANDING_ROW_STATES: ReadonlySet<ShownClaim["shown"]["state"]> = new Set([
+  "supported",
+  "unsupported",
+  "contradicted",
+  "own-view",
+]);
+
 function eachSentence(
   doc: ProseMirrorNode,
   input: SentenceInput,
@@ -204,8 +214,52 @@ function eachSentence(
   const skipped = input.skipped ?? new Set<string>();
   const uncheckedBlocks = input.uncheckedBlocks ?? new Set<string>();
   const kept = input.kept ?? [];
+  const workbook = input.workbook ?? null;
+  const formulaIds = workbook ? new Set(workbook.formulaBlocks) : null;
+  const typedIds = workbook?.typedBlocks ? new Set(workbook.typedBlocks) : null;
+  const skippedCells = new Set<number>();
   doc.descendants((node, pos) => {
     if (UNCOUNTED.has(node.type.name) || proposed(node)) return false;
+    if (workbook) {
+      if (node.type.name === "tableRow") {
+        let offset = pos + 1;
+        const cells: { from: number; to: number; blockId: unknown }[] = [];
+        node.forEach((child) => {
+          const from = offset;
+          const to = offset + child.nodeSize;
+          cells.push({ from, to, blockId: child.firstChild?.attrs[BLOCK_ID_ATTRIBUTE] });
+          offset = to;
+        });
+        const rowEnd = pos + node.nodeSize;
+        const rowClaims = input.claims.filter((claim) => claim.from >= pos && claim.to <= rowEnd);
+        if (
+          typedIds !== null &&
+          rowClaims.length === 0 &&
+          cells.some((c) => typeof c.blockId === "string" && formulaIds?.has(c.blockId)) &&
+          !cells.some((c) => typeof c.blockId === "string" && typedIds.has(c.blockId))
+        ) {
+          return false;
+        }
+        const first = cells[0];
+        const firstStanding =
+          first !== undefined &&
+          rowClaims.some(
+            (claim) =>
+              claim.from >= first.from &&
+              claim.to <= first.to &&
+              claim.check.judgedWith !== undefined &&
+              STANDING_ROW_STATES.has(claim.shown.state),
+          );
+        const laterMarked = cells
+          .slice(1)
+          .some((c) => rowClaims.some((claim) => claim.from >= c.from && claim.to <= c.to));
+        if (firstStanding && !laterMarked) {
+          for (const c of cells.slice(1)) skippedCells.add(c.from);
+        }
+        return true;
+      }
+      if (node.type.name === "tableCell" && skippedCells.has(pos)) return false;
+    }
     // An Analysis's own table and its caption are its run's, never sentences to check (#2378).
     if (
       node.type.name === "table" &&
@@ -253,6 +307,15 @@ function eachSentence(
     }
     if (!node.isTextblock) return true;
     if (node.type.name !== "paragraph") return false;
+    const ownId = node.attrs[BLOCK_ID_ATTRIBUTE];
+    if (
+      formulaIds !== null &&
+      typeof ownId === "string" &&
+      formulaIds.has(ownId) &&
+      !input.claims.some((each) => each.from < pos + node.nodeSize && each.to > pos)
+    ) {
+      return false;
+    }
     const blockId = doc.resolve(pos + 1).node(1).attrs[BLOCK_ID_ATTRIBUTE];
     const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
     const { sentences, inline } = claimPlaces(node, pos, proposed);
