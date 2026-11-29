@@ -1063,8 +1063,10 @@ export interface AgentAccessDeps {
     libraryVersion?: string | null,
     share?: CheckShare,
   ): Judged<LandedCheck>;
-  /** Gives a drawn task's sentences back to its share, for another draw to take. */
-  giveBack(mindId: string, task: string, share: CheckShare): void;
+  /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
+  giveBack(task: string, share: CheckShare): void;
+  /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
+  trim(mindId: string, task: string, share: CheckShare, kept: number): void;
   /**
    * What a Note's checks found, sentence by sentence, as its check record lists them for an agent
    * that reaches `reach` and the Library lists at `libraryVersion` (null when it has no grant).
@@ -2527,9 +2529,18 @@ export function createAgentAccess(
         if (!known) added.push({ ref, ...passage });
         if (!named.includes(ref)) named.push(ref);
       }
-      const given = { ...sentence, passages: named };
-      const size = bytesOf(given) + added.reduce((sum, each) => sum + bytesOf(each), 0);
+      const sizeOf = () =>
+        bytesOf({ ...sentence, passages: named }) +
+        added.reduce((sum, each) => sum + bytesOf(each), 0);
+      let size = sizeOf();
       if (sentences.length > 0 && used + size > room) break;
+      // A sentence alone too long with its Passages is shown with fewer, so its run can read it.
+      while (size > room && added.length > 0) {
+        const dropped = added.pop();
+        if (dropped) named.splice(named.indexOf(dropped.ref), 1);
+        size = sizeOf();
+      }
+      const given = { ...sentence, passages: named };
       used += size;
       sentences.push(given);
       for (const each of added) {
@@ -2545,12 +2556,14 @@ export function createAgentAccess(
    * sentences gives back those of it that have no result yet, so none is left with no run.
    */
   let heldTask: string | null = null;
+  /** Every task this connection was given in a check IncarnaMind started, in the order given. */
+  const tasksGiven: string[] = [];
   /** How many draws this connection made: each run's first is small, so its first marks come soon. */
   let draws = 0;
 
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
-   * their Passages; a draw too long for `room` bytes gives back those that don't fit.
+   * their Passages; a draw too long for `room` bytes keeps those that fit and gives back the rest.
    */
   const drawShared = async (
     pairing: AdmittedPairing,
@@ -2578,23 +2591,54 @@ export function createAgentAccess(
         : drawn;
     }
     draws += 1;
-    heldTask = drawn.value.task;
-    const read = await withPassages(pairing, drawn.value);
-    const fit = fitted(read, room);
-    const sheets = drawn.value.sheets;
-    if (fit.sentences.length === read.length) {
-      return { ok: true, value: { task: drawn.value.task, ...fit, ...(sheets && { sheets }) } };
+    const { task, sheets } = drawn.value;
+    heldTask = task;
+    tasksGiven.push(task);
+    const fit = fitted(await withPassages(pairing, drawn.value), room);
+    if (fit.sentences.length < drawn.value.sentences.length) {
+      deps.trim(mindId, task, share, fit.sentences.length);
     }
-    // Given back and drawn again at once, the draw takes the same first sentences.
-    deps.giveBack(mindId, drawn.value.task, share);
-    const again = take(fit.sentences.length);
-    if (!again.ok) return again;
-    heldTask = again.value.task;
-    const same = again.value.sentences.every((each, at) => each.text === read[at]?.sentence.text);
-    const kept = same
-      ? fitted(read.slice(0, again.value.sentences.length), Number.POSITIVE_INFINITY)
-      : fitted(await withPassages(pairing, again.value), Number.POSITIVE_INFINITY);
-    return { ok: true, value: { task: again.value.task, ...kept, ...(sheets && { sheets }) } };
+    return { ok: true, value: { task, ...fit, ...(sheets && { sheets }) } };
+  };
+
+  /**
+   * Refuses, whole, a report in a check IncarnaMind started that names a task this connection
+   * wasn't given, or a sentence its task doesn't hold: a sentence's number names one sentence in
+   * the whole check, and a result meant for another lands on none (#3946).
+   */
+  const inItsTask = (share: CheckShare, task: string, numbers: readonly number[]) => {
+    const holds = (each: string) => share.tasks.get(each);
+    const mine = tasksGiven.filter((each) => holds(each)?.givenBack === false);
+    const words = () =>
+      mine
+        .map((each) => {
+          const held = holds(each)?.numbers ?? [];
+          const first = held[0];
+          const last = held[held.length - 1];
+          return t("agents.check.taskHolds", {
+            task: each,
+            sentences: first === last ? String(first) : `${first}–${last}`,
+          });
+        })
+        .join(deps.language() === "zh-CN" ? "；" : "; ");
+    const entry = holds(task);
+    if (!tasksGiven.includes(task) || !entry) {
+      throw mine.length === 0
+        ? new AgentRefusedError("changed", t("agents.check.taskChanged"))
+        : new AgentRefusedError("invalid", t("agents.check.notYourTask", { task, tasks: words() }));
+    }
+    if (entry.givenBack) throw new AgentRefusedError("changed", t("agents.check.taskChanged"));
+    const foreign = [...new Set(numbers.filter((n) => !entry.numbers.includes(n)))];
+    if (foreign.length > 0) {
+      throw new AgentRefusedError(
+        "invalid",
+        t("agents.check.notInTask", {
+          sentences: unitsOf(foreign.map(String), deps.language()),
+          task,
+          tasks: words(),
+        }),
+      );
+    }
   };
 
   const recheckKept = (kept: AgentCitation) =>
@@ -5798,7 +5842,7 @@ export function createAgentAccess(
           const mind = noteToCheck(pairing, input?.mindId);
           const share = grant?.kind === "check" ? grant.share : undefined;
           if (share) {
-            if (heldTask) deps.giveBack(mind.id, heldTask, share);
+            if (heldTask) deps.giveBack(heldTask, share);
             heldTask = null;
             const how = howToJudge(mind.folderId, true);
             const drawn = await drawShared(
@@ -5813,7 +5857,7 @@ export function createAgentAccess(
             workOut.checks(pairing.id, mind.id);
             const { task, sentences, passages, sheets } = drawn.value;
             // A Note with nothing to check is answered from its marks, below, as by the link.
-            if (sentences.length > 0 || share.given.size > 0) {
+            if (sentences.length > 0 || share.all.size > 0) {
               return {
                 result: {
                   mindId: mind.id,
@@ -5971,6 +6015,12 @@ export function createAgentAccess(
             },
           ];
         });
+        if (share)
+          inItsTask(
+            share,
+            task,
+            judged.map((each) => each.n),
+          );
         const scopeMindId =
           grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
         const landed = deps.landJudged(
@@ -5985,7 +6035,10 @@ export function createAgentAccess(
         // A report on sentences that changed since is refused, and the ask stands, as the refusal
         // tells the agent to take them again: the User may go on writing while their AI checks.
         if (!landed.ok) {
-          if (share && landed.reason === "changed") deps.giveBack(mind.id, task, share);
+          if (share && landed.reason === "changed") {
+            deps.giveBack(task, share);
+            if (heldTask === task) heldTask = null;
+          }
           throw notJudged(landed.reason, mind);
         }
         const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
@@ -5995,7 +6048,9 @@ export function createAgentAccess(
         const lines = [
           ...(again
             ? [
-                t(share ? "agents.check.reportAgain.shared" : "agents.check.reportAgain"),
+                share
+                  ? t("agents.check.reportAgain.shared", { task })
+                  : t("agents.check.reportAgain"),
                 ...workings,
               ]
             : []),
@@ -6023,9 +6078,19 @@ export function createAgentAccess(
               : [];
           }),
         ];
-        const more = share
-          ? await drawShared(pairing, mind.id, share, false, DRAWN_RESULT_BYTES - 2_000)
-          : null;
+        // Only the task this connection holds now draws more: a report again on an earlier one doesn't.
+        const more =
+          share && task === heldTask
+            ? await drawShared(
+                pairing,
+                mind.id,
+                share,
+                false,
+                DRAWN_RESULT_BYTES -
+                  bytesOf({ marked, unconfirmed, unreported, next: lines.join("\n") }) -
+                  2_000,
+              )
+            : null;
         notStopped(hears);
         const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
         if (next) lines.push(t("agents.check.more"));

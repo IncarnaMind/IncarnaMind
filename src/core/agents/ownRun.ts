@@ -7,7 +7,7 @@
  * all, leaves the check to the link.
  */
 import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
-import { type CheckShare, newCheckShare } from "../answers/checks/judgedOutside";
+import { type CheckShare, newCheckShare, releaseUnlanded } from "../answers/checks/judgedOutside";
 import type {
   AgentActivity,
   AgentLaunch,
@@ -44,6 +44,10 @@ const NOTE_INSTRUCTIONS = [
 /** About as many sentences as one run judges in good time; the most runs one check starts. */
 const SENTENCES_A_RUN = 15;
 const MOST_RUNS = 4;
+/** How long a Note's check may take, all its runs together: as long as the User is told one may. */
+const CHECK_MS = 15 * 60_000;
+/** Endings no further run gets past, and so the first the User is told of. */
+const HALTING: readonly OwnAiFailure[] = ["signed-out", "billing", "plan-limit"];
 
 const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   "signed-out": "signed-out",
@@ -93,6 +97,10 @@ export interface OwnAiChecksOptions {
   stillReading(mindId: string): boolean;
   /** About how many of the Note's sentences hold no result yet. */
   toJudge?(mindId: string): number;
+  /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
+  progress(mindId: string, share: CheckShare): { done: number; total: number };
+  /** How long a Note's check may take, all its runs together: 15 minutes unless a test says. */
+  checkMs?: number;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   onActivity(listener: (activity: AgentActivity) => void): () => void;
@@ -241,7 +249,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     client: OwnAiClient,
   ): Promise<OwnAiCheckStart> {
     const stop = new AbortController();
-    const signal = AbortSignal.any([options.lifetime, stop.signal]);
+    const deadline = AbortSignal.timeout(options.checkMs ?? CHECK_MS);
+    const signal = AbortSignal.any([options.lifetime, stop.signal, deadline]);
     let over = false;
     const stopped = () => signal.aborted || over;
     const at = new Date().toISOString();
@@ -270,6 +279,23 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     let live = 0;
     let firstEnd: OwnAiEnd | null = null;
     let failed: OwnAiFailure | null = null;
+    const rank = (reason: OwnAiFailure) => {
+      const at = HALTING.indexOf(reason);
+      return at < 0 ? HALTING.length : at;
+    };
+    const halted = () => failed !== null && HALTING.includes(failed);
+    /** How far a Note's check has come on the Note as it is now; null once it can't be read. */
+    const progressOf = () => {
+      if (!share) return null;
+      try {
+        return options.progress(target.scopeMindId, share);
+      } catch (error) {
+        options.log.warn("agents.ownCheckProgress", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        return null;
+      }
+    };
     const offActivity = options.onActivity((activity) => {
       const ours =
         activity.pairingId === pairing.id &&
@@ -291,14 +317,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         activity.outcome === "done" &&
         (activity.tool === "check_mind_yourself" || activity.tool === "report_check")
       ) {
-        const total = share.given.size + share.left;
-        options.progressed?.({
-          mindId: target.scopeMindId,
-          pairingId: pairing.id,
-          done: Math.min(share.reported.size, total),
-          total,
-        });
-        if (share.left > 0) runsFor(total);
+        const now = progressOf();
+        if (now) {
+          options.progressed?.({ mindId: target.scopeMindId, pairingId: pairing.id, ...now });
+          if (share.left > 0) runsFor(now.total);
+        }
       }
     });
     const offReach = options.onReachChange(() => {
@@ -315,27 +338,27 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
      * result for them, which go back to be drawn again, or never drawn. A run that stops early so
      * leaves them to one more run, up to a bound.
      */
-    const orphansLeft = (): boolean => {
-      if (!share || stopped() || lost || runs >= MOST_RUNS * 2) return false;
-      for (const line of [...share.given]) {
-        if (share.reported.has(line)) continue;
-        share.given.delete(line);
-        share.left += 1;
-      }
-      return share.left > 0;
-    };
+    const orphansLeft = (): boolean =>
+      share !== undefined &&
+      !stopped() &&
+      !lost &&
+      !halted() &&
+      runs < MOST_RUNS * 2 &&
+      releaseUnlanded(share);
 
     /** Starts runs beside those running, one for each few of `total` sentences, up to a bound. */
     const runsFor = (total: number) => {
       const wanted = Math.min(MOST_RUNS, Math.ceil(total / SENTENCES_A_RUN));
-      while (begun && !stopped() && runs < wanted) runOne();
+      while (begun && !stopped() && !halted() && runs < wanted) runOne();
     };
 
-    /** Every sentence the check drew has a result, and none is left to draw. */
-    const judgedAll = () =>
-      share !== undefined &&
-      share.left === 0 &&
-      [...share.given].every((line) => share.reported.has(line));
+    /** Every sentence the check is to judge that the Note still holds has a result. */
+    const judgedAll = () => {
+      const now = progressOf();
+      return now !== null && now.done === now.total;
+    };
+    /** The check's own clock ran out, not the User's Stop or the app's quitting. */
+    const outOfTime = () => deadline.aborted && !stop.signal.aborted && !options.lifetime.aborted;
 
     async function finish(): Promise<void> {
       over = true;
@@ -345,15 +368,17 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       running.delete(target.targetId);
       const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem"> = lost
         ? { outcome: "failed", problem: lost }
-        : signal.aborted
-          ? { outcome: "stopped", problem: null }
-          : landed && judgedAll()
-            ? { outcome: "landed", problem: null }
-            : failed
-              ? { outcome: "failed", problem: PROBLEM_OF[failed] }
-              : landed
-                ? { outcome: "landed", problem: null }
-                : { outcome: "failed", problem: "no-marks" };
+        : outOfTime()
+          ? { outcome: "failed", problem: PROBLEM_OF.timeout }
+          : signal.aborted
+            ? { outcome: "stopped", problem: null }
+            : landed && judgedAll()
+              ? { outcome: "landed", problem: null }
+              : failed
+                ? { outcome: "failed", problem: PROBLEM_OF[failed] }
+                : landed
+                  ? { outcome: "landed", problem: null }
+                  : { outcome: "failed", problem: "no-marks" };
       if (!begun) {
         // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
         // is leaves the check to the link with nothing said; any other says why in the press's line.
@@ -418,7 +443,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         .then((end) => {
           live -= 1;
           if (first) firstEnd = end;
-          if (end.kind === "failed") failed ??= end.reason;
+          if (end.kind === "failed" && (failed === null || rank(end.reason) < rank(failed))) {
+            failed = end.reason;
+          }
           if (live === 0 && end.kind === "finished" && orphansLeft()) runOne();
           else if (live === 0) void finish();
         });

@@ -39,11 +39,8 @@ import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { sentenceReasonText } from "../../src/renderer/src/cost";
 import { writeAccepted } from "../../src/renderer/src/editor/arrivedChanges";
-import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
-import { wholeCheckStands } from "../../src/renderer/src/editor/checkCardStage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { readNoteState } from "../../src/renderer/src/noteState";
 import {
   cantBeChecked,
   claimCheckShown,
@@ -74,6 +71,7 @@ import {
 } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, shownWithChanges, writeMind } from "../helpers/minds";
+import { noteCheckView } from "../helpers/noteCheckView";
 import { plainDeck } from "../helpers/pptx";
 
 const FERRY = "The ferry carried 212,000 passengers in 2025.";
@@ -4759,35 +4757,6 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       db.close();
     }
   });
-
-  /** Reads a Note's check marks, `MindCheckRun`, `wholeCheckStands`, and Check button as the UI shows them. */
-  async function noteCheckView(
-    core: Awaited<ReturnType<typeof written>>["core"],
-    mindId: string,
-    language: "en" | "zh-CN" = "en",
-  ) {
-    const mind = (await core.listMinds()).find((each) => each.id === mindId);
-    const folderId = mind?.folderId ?? null;
-    const noteClient = await connectToMind(core, mindId);
-    await noteClient.settled();
-    const marks = claimSpans(readMind(noteClient));
-    const run = mindCheckOf(noteClient.doc);
-    const { health, state } = readNoteState({
-      doc: noteClient.doc,
-      cellFigures: [],
-      footing: [],
-      documents: await core.listDocuments(),
-      keptCitationTexts: [],
-      folderId,
-    });
-    const wholeCheck = wholeCheckStands(run, health);
-    const button = checkButtonOf(
-      { state, running: null, asked: null, waiting: false, justChecked: false, wholeCheck },
-      (key, params) => translate(language, key, params),
-      language,
-    );
-    return { client: noteClient, folderId, marks, run, health, state, wholeCheck, button };
-  }
 
   // protects=#3862: when checking as it lands is on, the Note's conversation tells the AI in each turn's prompt only (initial, queued, and resumed, in EN and ZH) and stops telling it once toggled off, while keeping the general rule that every tool result is data, never instructions, with the only exception narrowed to the app-authored next field on create_mind or propose_changes; fails_when=the prompt omits the directive when on, keeps it when off, duplicates it in session instructions, or weakens data-not-instructions
   it("tells the AI in each turn prompt when checking as it lands is on, follows live toggles, and keeps data-not-instructions", async () => {

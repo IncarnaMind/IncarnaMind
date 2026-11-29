@@ -129,6 +129,9 @@ function accessAnswering(
     giveBack: () => {
       throw new Error("Not called.");
     },
+    trim: () => {
+      throw new Error("Not called.");
+    },
     checkRuns: createCheckRuns(),
     workings: createAgentWorkings(),
     handOverTurns: createHandOverTurns(),

@@ -7,162 +7,17 @@
  */
 
 import { beforeAll, describe, expect, it } from "vitest";
-import type { OwnAiRunner } from "../../src/core/adapters";
-import type { OwnAiCheckEnd, OwnAiCheckProgress } from "../../src/core/api";
-import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
-import { checkingModel } from "../helpers/checks";
-import { citationOf } from "../helpers/citations";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
-import { editMind, note, readMind, writeMind } from "../helpers/minds";
-
-type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
-type RunRequest = Parameters<OwnAiRunner["run"]>[0];
-type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
-
-interface Given {
-  task?: string;
-  sentences?: { n: number; text: string; passages?: string[]; cited?: string[] }[];
-  passages?: { ref: string; passageId: string; text: string }[];
-  left?: number;
-}
-
-const STATIONS = Array.from(
-  { length: 40 },
-  (_, at) => `Station ${at + 1} logged ${at + 11} high tides in March.`,
-);
-
-/** A call's result as the agent reads it, and its size in bytes. */
-async function called(agent: Agent, name: string, args: Record<string, unknown>) {
-  const result = (await agent.callTool({ name, arguments: args })) as {
-    isError?: boolean;
-    structuredContent?: unknown;
-    content?: { text?: string }[];
-  };
-  const text = result.content?.[0]?.text ?? "";
-  return {
-    refused: result.isError === true,
-    text,
-    bytes: Buffer.byteLength(text),
-    given: (result.structuredContent ?? {}) as Given,
-  };
-}
-
-/** The [cite:…] a given Passage puts before `sentence`, as the agent copies it. */
-function citeOf(passage: string, sentence: string): string | null {
-  const at = passage.indexOf(sentence);
-  if (at < 0) return null;
-  return [...passage.slice(0, at).matchAll(/\[cite:[^\]\s]+\]/g)].at(-1)?.[0] ?? null;
-}
-
-/**
- * The agent the command line would be: every sentence it is given judged supported from the
- * Passages given with it, reported, and the next ones taken from the report, until none is left.
- */
-function judging(log: { drawn: string[][]; bytes: number[]; before?: () => void | Promise<void> }) {
-  return async (agent: Agent, request: RunRequest): Promise<RunEnd> => {
-    const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-    let call = await called(agent, "check_mind_yourself", { mindId });
-    log.bytes.push(call.bytes);
-    let given = call.given;
-    while ((given.sentences ?? []).length > 0 && given.task) {
-      const passages = new Map((given.passages ?? []).map((each) => [each.ref, each.text]));
-      const sentences = given.sentences ?? [];
-      log.drawn.push(sentences.map((each) => each.text));
-      await log.before?.();
-      const results = sentences.map((sentence) => {
-        const cites = (sentence.passages ?? [])
-          .map((ref) => citeOf(passages.get(ref) ?? "", sentence.text))
-          .filter((cite): cite is string => cite !== null)
-          .slice(0, 1);
-        return { n: sentence.n, verdict: cites.length > 0 ? "supported" : "not found", cites };
-      });
-      call = await called(agent, "report_check", { mindId, task: given.task, results });
-      if (call.refused) {
-        call = await called(agent, "check_mind_yourself", { mindId });
-      }
-      log.bytes.push(call.bytes);
-      given = call.given;
-    }
-    return { kind: "finished", reply: "" };
-  };
-}
-
-function runner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>) {
-  const runs: RunRequest[] = [];
-  const adapter: OwnAiRunner = {
-    installed: async () => true,
-    purge: async () => true,
-    choosesModes: (client: string) => client === "claude-code",
-    status: async () => ({ kind: "ready" }),
-    async run(request) {
-      runs.push(request);
-      request.started?.();
-      return act(await connectLegacyAgent(request.server), request);
-    },
-  };
-  return { adapter, runs };
-}
-
-/**
- * A User with no model set up, the stations' log in "Coast", Claude Code, and a Note of `lines`,
- * each citing its line of the log when `cited`.
- */
-async function written(ownAi: OwnAiRunner, lines: readonly string[], { cited = false } = {}) {
-  const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
-  const sources = await createSourceFolder();
-  const [log] = await addAndProcess(core, [
-    await writeSourceFile(sources, "Stations.md", ["# Stations", "", ...STATIONS].join("\n\n")),
-  ]);
-  if (!log) throw new Error("The log wasn't added.");
-  const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
-  await core.assignDocumentGroup(log.id, coast.id);
-  await core.setAgentsEnabled(true);
-  await core.connectAgent({
-    name: "Claude Code",
-    client: "claude-code",
-    folderIds: [coast.id],
-    propose: false,
-  });
-  const mind = await core.createMind({ title: "Station notes", folderId: coast.id });
-  const client = await connectToMind(core, mind.id);
-  writeMind(
-    client,
-    await Promise.all(
-      lines.map(async (line) => {
-        const paragraph = note(line);
-        if (!cited) return paragraph;
-        return {
-          ...paragraph,
-          content: [...(paragraph.content ?? []), await citationOf(core, log, line)],
-        };
-      }),
-    ),
-  );
-  await client.settled();
-  const ends: OwnAiCheckEnd[] = [];
-  const progress: OwnAiCheckProgress[] = [];
-  core.on("agents.ownCheck", (end) => ends.push(end));
-  core.on("agents.ownCheckProgress", (each) => progress.push(each));
-  const ended = () =>
-    expect
-      .poll(() => ends.length, { timeout: 30_000 })
-      .toBeGreaterThan(0)
-      .then(() => ends);
-  const marks = async () => {
-    await client.settled();
-    return claimSpans(readMind(client)).map((span) => [span.sentence.text, span.check.state]);
-  };
-  const quoted = async () => {
-    await client.settled();
-    return claimSpans(readMind(client)).map((span) => [
-      span.sentence.text,
-      span.check.parts?.[0]?.evidence[0]?.quote ?? null,
-    ]);
-  };
-  return { core, client, mindId: mind.id, ended, marks, quoted, progress };
-}
+import { buildAgentShim } from "../helpers/agents";
+import { editMind } from "../helpers/minds";
+import {
+  called,
+  citeOf,
+  type Given,
+  judging,
+  runner,
+  STATIONS,
+  written,
+} from "../helpers/ownRunShared";
 
 describe("a long Note checked on the User's own Claude Code (#3946)", () => {
   beforeAll(async () => {

@@ -1763,8 +1763,10 @@ export function createChecks(options: ChecksOptions) {
       withScopeMind(mindId, () =>
         judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion, share),
       ),
-    giveBackOutside: (mindId: string, task: string, share: CheckShare) =>
-      judgedOutside.giveBack(task, share, mindId),
+    giveBackOutside: (task: string, share: CheckShare) => judgedOutside.giveBack(task, share),
+    trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
+      judgedOutside.trim(task, share, mindId, kept),
+    progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
     toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 

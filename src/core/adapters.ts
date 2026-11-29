@@ -1515,6 +1515,11 @@ export interface CoreAdapters {
    */
   ownAiQuietMs?: number;
   /**
+   * How long a Note's check on the User's own AI may take, all its runs side by side together
+   * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.
+   */
+  ownAiCheckMs?: number;
+  /**
    * The Connectors directory's entries, in its JSON form, in place of the
    * list that ships with the app; tests point an entry at a local stand-in.
    */

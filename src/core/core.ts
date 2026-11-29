@@ -7368,7 +7368,8 @@ export function createCore(adapters: CoreAdapters): Core {
         checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw),
       landJudged: (mindId, documentIds, agent, task, judged, libVersion, share) =>
         checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion, share),
-      giveBack: (mindId, task, share) => checks.giveBackOutside(mindId, task, share),
+      giveBack: (task, share) => checks.giveBackOutside(task, share),
+      trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       show: (place) => events.emit("agents.citationShown", place),
@@ -7774,6 +7775,8 @@ export function createCore(adapters: CoreAdapters): Core {
     heldBack: hostedHeldBack,
     stillReading: (mindId) => checks.stillReading(mindId),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
+    progress: (mindId, share) => checks.progressOutside(mindId, share),
+    ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     onActivity: (listener) => events.on("agents.activity", listener),
     started: (event) => events.emit("agents.ownCheckStarted", event),

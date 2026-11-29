@@ -118,18 +118,47 @@ export interface CheckTask {
 
 /**
  * One check's sentences shared out to the runs that judge them side by side (#3946): each draw
- * takes the next sentences in the Note's order that no run was given.
+ * takes the next sentences in the Note's order that no task holds, numbered on from the last
+ * draw's, so a number names one sentence in the whole check.
  */
 export interface CheckShare {
-  /** Each sentence a run was given, by its line. */
-  readonly given: Set<string>;
-  /** Each sentence a run reported a result for, by its line. */
-  readonly reported: Set<string>;
-  /** How many sentences no run was given yet, as the last draw counted them. */
+  /** Every sentence the check is to judge, by its line: each one a draw found with no result. */
+  readonly all: Set<string>;
+  /** The task holding each sentence given out, by its line: one task at a time. */
+  readonly held: Map<string, string>;
+  /** Each sentence a result landed for in this check, by its line. */
+  readonly landed: Set<string>;
+  /** Each task drawn, with its sentences' numbers, and whether it was given back. */
+  readonly tasks: Map<string, { numbers: number[]; givenBack: boolean }>;
+  /** How many sentences no task holds, as the last draw counted them and give-backs since. */
   left: number;
+  /** The number the next sentence drawn takes. */
+  next: number;
 }
 
-export const newCheckShare = (): CheckShare => ({ given: new Set(), reported: new Set(), left: 0 });
+export const newCheckShare = (): CheckShare => ({
+  all: new Set(),
+  held: new Map(),
+  landed: new Set(),
+  tasks: new Map(),
+  left: 0,
+  next: 1,
+});
+
+/**
+ * Gives back every sentence a task holds with no result yet, as when every run has ended: true when
+ * any is left to draw.
+ */
+export function releaseUnlanded(share: CheckShare): boolean {
+  for (const [line, task] of share.held) {
+    if (share.landed.has(line)) continue;
+    share.held.delete(line);
+    share.left += 1;
+    const entry = share.tasks.get(task);
+    if (entry) entry.givenBack = true;
+  }
+  return share.left > 0;
+}
 
 export type NotJudgedReason =
   /** The Note is checked against Documents the agent may not read. */
@@ -284,6 +313,8 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
 interface GivenTask {
   mindId: string;
   sentences: readonly GivenSentence[];
+  /** Each sentence's number, in `sentences`' order: from 1, or on from a shared check's last draw. */
+  numbers: readonly number[];
   /** The sentences whose explanation this check asked for again in the Note's language (#3886). */
   explainAsked: Set<string>;
 }
@@ -376,7 +407,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   // A report lands on the sentences its task gave, not on those still without a result: the
   // agent's own earlier report on the task changes which those are, never the task (#3432).
   const given = new Map<string, GivenTask>();
-  const keep = (task: string, mindId: string, sentences: readonly Line[]) => {
+  const keep = (
+    task: string,
+    mindId: string,
+    sentences: readonly Line[],
+    numbers: readonly number[],
+  ) => {
     given.delete(task);
     given.set(task, {
       mindId,
@@ -386,6 +422,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         text,
         said,
       })),
+      numbers,
       explainAsked: new Set(),
     });
     for (const oldest of given.keys()) {
@@ -463,15 +500,25 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const open = every
           ? lines.filter((sentence) => !(skipped.has(sentence.key) && !sentence.always))
           : pending(blocks, lines, skipped, scope.reader);
-        const notGiven = draw ? open.filter((each) => !draw.share.given.has(lineId(each))) : open;
-        const sentences = draw ? notGiven.slice(0, draw.most) : open;
+        const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
+        const sentences = draw ? notHeld.slice(0, draw.most) : open;
+        let task = nameOf(sentences);
+        let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
-          for (const each of sentences) draw.share.given.add(lineId(each));
-          draw.share.left = notGiven.length - sentences.length;
+          const { share } = draw;
+          for (const each of open) share.all.add(lineId(each));
+          numbers = sentences.map((_, index) => share.next + index);
+          share.next += sentences.length;
+          if (sentences.length > 0) {
+            // The same sentences drawn again, after a run gave them back, are another run's task.
+            task = `${task}.${share.tasks.size + 1}`;
+            share.tasks.set(task, { numbers, givenBack: false });
+            for (const each of sentences) share.held.set(lineId(each), task);
+          }
+          share.left = notHeld.length - sentences.length;
         }
         const grids = new Map<Y.XmlElement, TableLayout>();
-        const task = nameOf(sentences);
-        keep(task, mindId, sentences);
+        keep(task, mindId, sentences, numbers);
         const sheets = verification?.sheets
           ? Object.entries(verification.sheets)
               .sort(([a], [b]) => Number(a) - Number(b))
@@ -482,7 +529,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           value: {
             task,
             sentences: sentences.map((sentence, index) => ({
-              n: index + 1,
+              n: numbers[index] ?? index + 1,
               text: sentence.said,
               // A file's row is given whole with its headings.
               ...(verification === null && cellHeadings(sentence.element, grids)),
@@ -512,14 +559,57 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       );
     },
 
-    /** Gives a drawn task's sentences with no result yet back to `share`, for another draw (#3946). */
-    giveBack(task: string, share: CheckShare, mindId: string): void {
-      const kept = given.get(task);
-      if (kept?.mindId !== mindId) return;
-      for (const each of kept.sentences) {
-        const line = lineId(each);
-        if (!share.reported.has(line) && share.given.delete(line)) share.left += 1;
+    /**
+     * Gives back the sentences a drawn task still holds with no result, for another draw (#3946);
+     * sentences another task holds since stay with it.
+     */
+    giveBack(task: string, share: CheckShare): void {
+      const entry = share.tasks.get(task);
+      if (!entry || entry.givenBack) return;
+      entry.givenBack = true;
+      for (const [line, holder] of share.held) {
+        if (holder !== task || share.landed.has(line)) continue;
+        share.held.delete(line);
+        share.left += 1;
       }
+    },
+
+    /** Keeps a drawn task's first `kept` sentences and gives the rest back, unseen (#3946). */
+    trim(task: string, share: CheckShare, mindId: string, kept: number): void {
+      const entry = share.tasks.get(task);
+      const known = given.get(task);
+      if (!entry || known?.mindId !== mindId) return;
+      for (const each of known.sentences.slice(kept)) {
+        const line = lineId(each);
+        if (share.held.get(line) !== task) continue;
+        share.held.delete(line);
+        share.left += 1;
+      }
+      entry.numbers = entry.numbers.slice(0, kept);
+      given.set(task, {
+        ...known,
+        sentences: known.sentences.slice(0, kept),
+        numbers: known.numbers.slice(0, kept),
+      });
+    },
+
+    /**
+     * How far a shared check has come on the Note as it is now (#3946): of its sentences still in
+     * the Note, how many carry a result it landed.
+     */
+    progress(mindId: string, share: CheckShare): { done: number; total: number } {
+      options.requireMind(mindId);
+      return content.read(mindId, (blocks) => {
+        let done = 0;
+        let total = 0;
+        for (const line of linesOf(blocks).lines) {
+          const id = lineId(line);
+          if (!share.all.has(id)) continue;
+          total += 1;
+          if (share.landed.has(id)) done += 1;
+        }
+        return { done, total };
+      });
     },
 
     /** Marks the task's sentences with `judged`, the agent `agent` named as the model that judged. */
@@ -567,6 +657,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // its mark; an explanation in another language is asked for again once in a check (#3886).
         const kept = given.get(task);
         const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
+        const numbers =
+          kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
+        const numberOf = (index: number) => numbers[index] ?? index + 1;
         const unconfirmed: number[] = [];
         const explainAgain: number[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
@@ -574,8 +667,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const landedResult = new Set<number>();
         let marked = 0;
         for (const each of judged) {
-          const sentence = sentences[each.n - 1];
+          const sentence = sentences[numbers.indexOf(each.n)];
           if (!sentence || reported.has(each.n)) continue;
+          // In a shared check a sentence lands from the one task that holds it (#3946).
+          if (share && share.held.get(lineId(sentence)) !== task) continue;
           reported.add(each.n);
           const { worked } = each;
           if (
@@ -669,20 +764,29 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           landedResult.add(each.n);
         }
         const unreported = sentences.flatMap((sentence, index) =>
-          reported.has(index + 1) || !stillOpen(sentence) ? [] : [index + 1],
+          reported.has(numberOf(index)) || !stillOpen(sentence) ? [] : [numberOf(index)],
         );
-        if (share) {
-          for (const n of reported) {
-            const sentence = sentences[n - 1];
-            if (sentence) share.reported.add(lineId(sentence));
-          }
+        for (const [index, sentence] of sentences.entries()) {
+          if (share && landedResult.has(numberOf(index))) share.landed.add(lineId(sentence));
         }
         fileCheck = verification !== null;
         if (!fileCheck) {
-          for (const [index, sentence] of sentences.entries()) {
+          // A shared check's record is the check's, not one report's: each of its sentences with no
+          // result yet is still to check, held by another run, given back or never drawn (#3946).
+          const ofCheck = share
+            ? lines.flatMap((sentence) =>
+                share.all.has(lineId(sentence))
+                  ? [{ sentence, done: share.landed.has(lineId(sentence)) }]
+                  : [],
+              )
+            : sentences.map((sentence, index) => ({
+                sentence,
+                done: landedResult.has(numberOf(index)),
+              }));
+          for (const { sentence, done } of ofCheck) {
             const id = lineId(sentence);
             taskSentenceIds.add(id);
-            if (landedResult.has(index + 1)) landedSentenceIds.add(id);
+            if (done) landedSentenceIds.add(id);
             for (const blockId of blockIdsOf(sentence.element)) taskBlockIds.add(blockId);
           }
         }
