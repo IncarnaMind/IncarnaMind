@@ -856,6 +856,88 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
       await rm(conversations, { recursive: true, force: true });
     }
   });
+
+  // protects=purge(key) does not return early after purging OpenCode sessions: Codex threads and Claude Code transcripts for the same conversation key are also purged; fails_when=an OpenCode session file causes purge to skip Codex or Claude Code cleanup
+  it("continues purging Codex threads and Claude Code transcripts even after purging OpenCode sessions for the same key", async () => {
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-purge-multi-"));
+    const ocSessionsDir = join(conversations, ".opencode-sessions");
+    const codexThreadsDir = join(conversations, ".codex-threads");
+    const deleted: string[] = [];
+    try {
+      await mkdir(join(conversations, KEY), { recursive: true });
+      await mkdir(ocSessionsDir, { recursive: true });
+      await mkdir(codexThreadsDir, { recursive: true });
+      await writeFile(join(ocSessionsDir, `${KEY}.json`), JSON.stringify(["ses_multi_1"]));
+      await writeFile(join(codexThreadsDir, `${KEY}.json`), JSON.stringify(["thr_multi_1"]));
+      launch.mockImplementation(async (_command: string, args: string[]) => {
+        if (args[0] === "--version") {
+          const child = spawnNode(process.execPath, ["-e", 'console.log("opencode v2.4.2")'], {
+            detached: process.platform !== "win32",
+            stdio: "pipe",
+          });
+          await new Promise<void>((resolve) => child.once("spawn", resolve));
+          return child;
+        }
+        if (args[0] === "acp") {
+          deleted.push("opencode");
+          const script = `
+            const rl = require("node:readline").createInterface({ input: process.stdin });
+            rl.on("line", (line) => {
+              const m = JSON.parse(line);
+              if (m.method === "initialize") console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1 } }));
+              if (m.method === "session/delete") console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }));
+            });
+          `;
+          const child = spawnNode(process.execPath, ["-e", script], {
+            detached: process.platform !== "win32",
+            stdio: "pipe",
+          });
+          await new Promise<void>((resolve) => child.once("spawn", resolve));
+          return child;
+        }
+        if (args[0] === "app-server") {
+          deleted.push("codex");
+          const script = `
+            const rl = require("node:readline").createInterface({ input: process.stdin });
+            rl.on("line", (line) => {
+              const m = JSON.parse(line);
+              if (m.method === "initialize") console.log(JSON.stringify({ id: m.id, result: { userAgent: "codex/0.170.0" } }));
+              if (m.method === "thread/read") console.log(JSON.stringify({ id: m.id, result: { thread: { cwd: ${JSON.stringify(join(conversations, KEY))} } } }));
+              if (m.method === "thread/delete") console.log(JSON.stringify({ id: m.id, result: {} }));
+            });
+          `;
+          const child = spawnNode(process.execPath, ["-e", script], {
+            detached: process.platform !== "win32",
+            stdio: "pipe",
+          });
+          await new Promise<void>((resolve) => child.once("spawn", resolve));
+          return child;
+        }
+        if (args[0] === "purge") {
+          deleted.push("claude");
+          const child = spawnNode(process.execPath, ["-e", "process.exit(0)"], {
+            detached: process.platform !== "win32",
+            stdio: "pipe",
+          });
+          await new Promise<void>((resolve) => child.once("spawn", resolve));
+          return child;
+        }
+        throw new Error(`Unexpected spawn args: ${args.join(" ")}`);
+      });
+
+      const ok = await createOwnAi({
+        command: process.execPath,
+        codexCommand: process.execPath,
+        opencodeCommand: process.execPath,
+        conversations,
+      }).purge(KEY);
+      expect(ok).toBe(true);
+      expect(deleted).toEqual(["opencode", "codex", "claude"]);
+      expect(existsSync(join(conversations, KEY))).toBe(false);
+    } finally {
+      await rm(conversations, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("what Claude Code asks in a Note's conversation, and does with its own tools (#3653)", () => {

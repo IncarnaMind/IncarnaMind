@@ -5,7 +5,7 @@ import { OPENCODE_HOSTED_SERVICE } from "../../../shared/opencodeModel";
 import { core } from "../core";
 import { dataKindKey } from "../dataKinds";
 import { useGap, useT } from "../i18n";
-import { openCodeHostedConsentBody } from "../opencodeHosted";
+import { consentPurposeKey, openCodeHostedConsentBody } from "../opencodeHosted";
 import { useAppStore } from "../store";
 import { ProviderDataUseNotice } from "./providers/ProviderDataUseNotice";
 import {
@@ -70,7 +70,7 @@ export function ConsentDialog() {
   const codexRun =
     request?.flow.id === "hosted-agents" && request.flow.service.agentClient === "codex";
   const service = request?.flow.service.name ?? "";
-  const purpose = request ? t(`consent.flow.${request.flow.id}.purpose`) : "";
+  const purpose = request ? t(consentPurposeKey(request.flow)) : "";
   const isFirstAsk = request !== undefined && request.newKinds.length === request.flow.sends.length;
 
   return (

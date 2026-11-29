@@ -82,4 +82,50 @@ describe("a home of its own on another computer (#3653)", () => {
       rmSync(folder, { recursive: true, force: true });
     }
   });
+
+  // protects=OPENCODE_CONFIG and OPENCODE_DB resolved file paths and shell variable patterns (quoted, braced, quote-split) are flagged as steering OpenCode across file marks, command marks, and Claude Code's steering hook; fails_when=a write or command targeting $OPENCODE_CONFIG or $OPENCODE_DB isn't marked as steering OpenCode
+  it("flags OPENCODE_CONFIG and OPENCODE_DB paths and shell variables as steering OpenCode", () => {
+    const folder = realpathSync(mkdtempSync(join(tmpdir(), "own-places-oc-vars-")));
+    try {
+      const customConfigFile = join(folder, "custom-settings", "my-oc.json");
+      const customDbFile = join(folder, "custom-db", "store.sqlite");
+      const places = {
+        folders: [folder],
+        home: join(folder, "home"),
+        codexHome: join(folder, "codex"),
+        opencodeConfig: join(folder, "custom-config", "opencode"),
+        opencodeData: join(folder, "custom-data", "opencode"),
+        opencodeConfigFile: customConfigFile,
+        opencodeDb: customDbFile,
+      };
+      const steering = agentSteering(places);
+
+      // Direct file writes to resolved OPENCODE_CONFIG and OPENCODE_DB paths.
+      expect(steering.mark(customConfigFile, folder)).toEqual({ steers: "opencode" });
+      expect(steering.mark(customDbFile, folder)).toEqual({ steers: "opencode" });
+
+      // Shell commands referencing $OPENCODE_CONFIG, $OPENCODE_DB, quote-split variants, or the resolved paths.
+      for (const command of [
+        'echo "{}" > $OPENCODE_CONFIG',
+        'echo "{}" > "$OPENCODE_CONFIG"',
+        'echo "{}" > "${OPENCODE_CONFIG}"',
+        'echo "{}" > "$OPENCODE""_CONFIG"',
+        'sqlite3 $OPENCODE_DB "DELETE FROM permission;"',
+        'sqlite3 "$OPENCODE_DB" "DELETE FROM permission;"',
+        'sqlite3 "${OPENCODE_DB}" "DELETE FROM permission;"',
+        'sqlite3 "$OPEN""CODE_DB" "DELETE FROM permission;"',
+        `echo "{}" > "${customConfigFile}"`,
+        `rm -f "${customDbFile}"`,
+      ]) {
+        expect(steering.names(command), command).toBe("opencode");
+        expect(steering.commandMark(command), command).toEqual({ steers: "opencode" });
+        expect(
+          steeringAnswer({ tool_name: "Bash", tool_input: { command }, cwd: folder }, places),
+          command,
+        ).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask" } });
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
 });

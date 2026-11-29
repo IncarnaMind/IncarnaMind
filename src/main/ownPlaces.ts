@@ -21,6 +21,10 @@ export interface Places {
   opencodeConfig?: string;
   /** OpenCode's data folder (`${XDG_DATA_HOME:-~/.local/share}/opencode`), which holds `opencode.db`. */
   opencodeData?: string;
+  /** OpenCode's explicit config file (`OPENCODE_CONFIG`), if set in the login shell environment. */
+  opencodeConfigFile?: string;
+  /** OpenCode's explicit database path (`OPENCODE_DB`), if set in the login shell environment. */
+  opencodeDb?: string;
 }
 
 // On Windows the system's own resolver also gives a short 8.3 name (CLAUDE~1) its long one.
@@ -340,6 +344,23 @@ export const opencodeDataOf = (environment: Readonly<Record<string, string | und
     "opencode",
   );
 
+/** OpenCode's explicit config file (`OPENCODE_CONFIG`), if set in the login shell environment. */
+export const opencodeConfigFileOf = (
+  environment: Readonly<Record<string, string | undefined>>,
+): string | undefined => environment.OPENCODE_CONFIG?.trim() || undefined;
+
+/** OpenCode's explicit database path (`OPENCODE_DB`), if set in the login shell environment. */
+export const opencodeDbOf = (
+  environment: Readonly<Record<string, string | undefined>>,
+): string | undefined => environment.OPENCODE_DB?.trim() || undefined;
+
+const expandHome = (value: string, home: string): string =>
+  value === "~"
+    ? home
+    : value.startsWith("~/") || value.startsWith("~\\")
+      ? join(home, value.slice(2))
+      : value;
+
 const asPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 type Steered = NonNullable<NoteAction["steers"]>;
@@ -363,6 +384,8 @@ const steeringLists = (
   codexHome: string,
   opencodeConfig: string,
   opencodeData: string,
+  opencodeConfigFile: string | undefined,
+  opencodeDb: string | undefined,
 ): [Steered, SteeringNames][] => [
   [
     "claude-code",
@@ -411,6 +434,8 @@ const steeringLists = (
           join(opencodeData, "opencode.db"),
           join(home, ".config", "opencode"),
           join(home, ".local", "share", "opencode", "opencode.db"),
+          ...(opencodeConfigFile ? [expandHome(opencodeConfigFile, home)] : []),
+          ...(opencodeDb ? [expandHome(opencodeDb, home)] : []),
         ]),
       ],
       named: new RegExp(
@@ -421,9 +446,13 @@ const steeringLists = (
           String.raw`\bXDG_CONFIG_HOME\b[^\s;|&]*[\\/]opencode(?:$|[^\w.-])`,
           String.raw`\bXDG_DATA_HOME\b[^\s;|&]*[\\/]opencode(?:$|[^\w.-])`,
           "OPENCODE_CONFIG_DIR",
+          String.raw`\bOPENCODE_CONFIG\b`,
+          String.raw`\bOPENCODE_DB\b`,
           String.raw`\bopencode\s+(?:mcp|plugins?|auth|service)\b`,
           asPattern(opencodeConfig),
           asPattern(join(opencodeData, "opencode.db")),
+          ...(opencodeConfigFile ? [asPattern(expandHome(opencodeConfigFile, home))] : []),
+          ...(opencodeDb ? [asPattern(expandHome(opencodeDb, home))] : []),
         ].join("|"),
         "i",
       ),
@@ -436,10 +465,17 @@ function allSteering(
   codexHome: string,
   opencodeConfig: string,
   opencodeData: string,
+  opencodeConfigFile: string | undefined,
+  opencodeDb: string | undefined,
 ) {
-  const lists = steeringLists(home, codexHome, opencodeConfig, opencodeData).map(
-    ([agent, names]) => [agent, steeringOf(names)] as const,
-  );
+  const lists = steeringLists(
+    home,
+    codexHome,
+    opencodeConfig,
+    opencodeData,
+    opencodeConfigFile,
+    opencodeDb,
+  ).map(([agent, names]) => [agent, steeringOf(names)] as const);
   const steering = (path: string, cwd: string) => {
     const found = lists.map(([agent, each]) => [agent, each.steering(path, cwd)] as const);
     return (
@@ -473,10 +509,26 @@ export function agentSteering(places: Places) {
   const codexHome = places.codexHome || join(home, ".codex");
   const opencodeConfig = places.opencodeConfig || join(home, ".config", "opencode");
   const opencodeData = places.opencodeData || join(home, ".local", "share", "opencode");
-  const at = `${home}\u0000${codexHome}\u0000${opencodeConfig}\u0000${opencodeData}`;
+  const opencodeConfigFile = places.opencodeConfigFile?.trim() || undefined;
+  const opencodeDb = places.opencodeDb?.trim() || undefined;
+  const at = [
+    home,
+    codexHome,
+    opencodeConfig,
+    opencodeData,
+    opencodeConfigFile ?? "",
+    opencodeDb ?? "",
+  ].join("\u0000");
   const found = kept.get(at);
   if (found) return found;
-  const steering = allSteering(home, codexHome, opencodeConfig, opencodeData);
+  const steering = allSteering(
+    home,
+    codexHome,
+    opencodeConfig,
+    opencodeData,
+    opencodeConfigFile,
+    opencodeDb,
+  );
   kept.set(at, steering);
   return steering;
 }

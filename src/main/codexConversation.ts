@@ -17,8 +17,10 @@ import { type Asking, itemActionOf, questionOf, refusalOf } from "./codexAsks";
 import {
   agentSteering,
   codexHomeOf,
+  opencodeConfigFileOf,
   opencodeConfigOf,
   opencodeDataOf,
+  opencodeDbOf,
   type Places,
 } from "./ownPlaces";
 import { sayingNow } from "./streamedInput";
@@ -147,6 +149,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     codexHome: codexHomeOf(environment),
     opencodeConfig: opencodeConfigOf(environment),
     opencodeData: opencodeDataOf(environment),
+    opencodeConfigFile: opencodeConfigFileOf(environment),
+    opencodeDb: opencodeDbOf(environment),
   };
   const asking: Asking = {
     places,

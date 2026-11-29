@@ -15,6 +15,7 @@ import {
   findOpenCode,
   inspectOpenCodePermissions,
   LOWEST_OPENCODE,
+  mergeOpenCodeConfig,
   OPENCODE_UNASKED_MODE,
   opencodeAsksNothing,
   opencodeStatus,
@@ -131,20 +132,50 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     expect(Object.keys(agents?.[0] ?? {})).toEqual(["id", "mode", "permissions"]);
   });
 
-  // protects=asks-nothing is true only when none of write, edit, shell and webfetch asks and all four resolve to allow; fails_when=a single asking action or plan mode still claims asks-nothing
-  it("resolves asks-nothing across write, edit, shell and webfetch", () => {
+  // protects=asks-nothing is true when ANY one of write, edit or shell runs unasked (even when webfetch is denied), reusing the "never" mode key, and false only when write, edit and shell all ask or deny; fails_when=webfetch:deny suppresses the asks-nothing line or a single unasked core action goes unannounced
+  it("resolves asks-nothing when any of write, edit or shell runs unasked and reuses never mode", () => {
+    expect(OPENCODE_UNASKED_MODE).toBe("never");
     const agents = parseOpenCodeAgents(PINNED_V242_SAMPLE);
     expect(opencodeAsksNothing(agents?.[0]?.permissions ?? [])).toBe(true);
-    expect(opencodeAsksNothing(agents?.[1]?.permissions ?? [])).toBe(false);
+    // In v2.4.2's default plan agent, shell (and write) still resolve to allow.
+    expect(opencodeAsksNothing(agents?.[1]?.permissions ?? [])).toBe(true);
 
-    for (const action of ["write", "edit", "shell", "webfetch", "bash"] as const) {
+    // webfetch: deny with write/edit/shell on allow MUST still report asks-nothing.
+    expect(
+      opencodeAsksNothing([
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "webfetch", resource: "*", effect: "deny" },
+      ]),
+    ).toBe(true);
+
+    // Any single one of write, edit, or shell on allow (with the other two asking) reports asks-nothing.
+    for (const unasked of ["write", "edit", "shell"] as const) {
       expect(
         opencodeAsksNothing([
-          { action: "*", resource: "*", effect: "allow" },
-          { action, resource: "*", effect: "ask" },
+          { action: "*", resource: "*", effect: "ask" },
+          { action: unasked, resource: "*", effect: "allow" },
         ]),
-      ).toBe(false);
+      ).toBe(true);
     }
+
+    // All three of write, edit, and shell asking (or bash:ask blocking shell) -> false.
+    expect(
+      opencodeAsksNothing([
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "write", resource: "*", effect: "ask" },
+        { action: "edit", resource: "*", effect: "ask" },
+        { action: "shell", resource: "*", effect: "ask" },
+      ]),
+    ).toBe(false);
+    expect(
+      opencodeAsksNothing([
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "write", resource: "*", effect: "ask" },
+        { action: "edit", resource: "*", effect: "ask" },
+        { action: "bash", resource: "*", effect: "ask" },
+      ]),
+    ).toBe(false);
+    expect(opencodeAsksNothing([{ action: "*", resource: "*", effect: "deny" }])).toBe(false);
 
     // A narrow ask rule for shell prevents treating shell as unasked.
     expect(
@@ -186,6 +217,68 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     ).toBe("allow");
   });
 
+  // protects=mergeOpenCodeConfig preserves all User keys in inherited OPENCODE_CONFIG_CONTENT (permission string/object, permissions array, provider, model, mcp, instructions) while adding IncarnaMind's per-run settings, and rejects invalid JSON or non-objects cleanly; fails_when=User permission/provider settings are dropped or invalid JSON is silently overwritten
+  it("merges inherited OPENCODE_CONFIG_CONTENT preserving User rules and fails on invalid JSON", () => {
+    const mergedObj = mergeOpenCodeConfig(
+      JSON.stringify({
+        permission: { bash: "ask", edit: "ask" },
+        provider: { custom: { baseURL: "https://example.test" } },
+        model: "custom/m1",
+        instructions: ["/user/global.md"],
+        mcp: { servers: { github: { type: "local", command: ["gh-mcp"] } } },
+      }),
+      "incarnamind_note",
+      "/tmp/inst.md",
+    );
+    expect(mergedObj.kind).toBe("ok");
+    const parsed = JSON.parse(mergedObj.kind === "ok" ? mergedObj.content : "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(parsed.provider).toEqual({ custom: { baseURL: "https://example.test" } });
+    expect(parsed.model).toBe("custom/m1");
+    expect(parsed.instructions).toEqual(["/user/global.md", "/tmp/inst.md"]);
+    expect(parsed.permission).toEqual({
+      bash: "ask",
+      edit: "ask",
+      incarnamind_note: "allow",
+      "incarnamind_note*": "allow",
+    });
+    expect(parsed.mcp).toEqual({
+      servers: {
+        github: { type: "local", command: ["gh-mcp"] },
+        incarnamind: { type: "local", command: ["true"], disabled: true },
+      },
+    });
+    expect(parsed.share).toBe("disabled");
+    expect(parsed.update).toBe("disable");
+
+    // String permission expands to "*" + our server allow rules.
+    const mergedStr = mergeOpenCodeConfig(
+      JSON.stringify({ permission: "ask", mcp: { foo: { type: "local", command: ["foo"] } } }),
+      "incarnamind_note",
+    );
+    expect(mergedStr.kind).toBe("ok");
+    const parsedStr = JSON.parse(mergedStr.kind === "ok" ? mergedStr.content : "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(parsedStr.permission).toEqual({
+      "*": "ask",
+      incarnamind_note: "allow",
+      "incarnamind_note*": "allow",
+    });
+    expect(parsedStr.mcp).toEqual({
+      foo: { type: "local", command: ["foo"] },
+      incarnamind: { type: "local", command: ["true"], enabled: false },
+    });
+
+    // Invalid JSON or non-plain-object fails closed.
+    for (const bad of ["{not json", "[]", '"hello"', "42", "null", "true"]) {
+      expect(mergeOpenCodeConfig(bad, "incarnamind_note")).toEqual({ kind: "invalid" });
+    }
+  });
+
   // protects=malformed or unrecognized debug output returns null rather than guessing; fails_when=a broken payload returns an empty list or throws
   it("rejects unrecognized JSON shapes", () => {
     for (const bad of [
@@ -216,7 +309,7 @@ describe("inspectOpenCodePermissions via debug agents --standalone", () => {
       join(cwd, "opencode.json"),
       JSON.stringify({ permissions: [{ action: "*", resource: "*", effect: "allow" }] }),
     );
-    await mode("debug-edit-ask");
+    await mode("");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await inspectOpenCodePermissions("opencode", cwd, "build", "2.4.2")).toBeNull();
     expect(warn).not.toHaveBeenCalled();
@@ -232,20 +325,26 @@ describe("inspectOpenCodePermissions via debug agents --standalone", () => {
     expect(await inspectOpenCodePermissions("opencode", cwd, "build", "2.4.2")).toBe(
       OPENCODE_UNASKED_MODE,
     );
+
+    // webfetch denied while write/edit/shell are allow STILL emits asks-nothing.
+    await mode("debug-webfetch-deny");
+    expect(await inspectOpenCodePermissions("opencode", cwd, "build", "2.4.2")).toBe(
+      OPENCODE_UNASKED_MODE,
+    );
   });
 
-  // protects=every partial-ask setting (write, edit, shell, webfetch, narrow shell) returns null with no warning; fails_when=any asking rule shows the asks-nothing line
-  it.each([
-    "debug-write-ask",
-    "debug-edit-ask",
-    "debug-shell-ask",
-    "debug-webfetch-ask",
-    "debug-narrow-shell-ask",
-  ])("returns null with no warning when %s", async (testMode) => {
-    await mode(testMode);
+  // protects=when write, edit and shell all ask (including narrow shell ask), returns null with no warning; when any one of write/edit/shell runs unasked, emits OPENCODE_UNASKED_MODE ("never"); fails_when=all-asking emits asks-nothing or single unasked core action hides the notice
+  it("returns null when write, edit and shell all ask, and emits never when any core action is unasked", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await mode("debug-narrow-shell-ask");
     expect(await inspectOpenCodePermissions("opencode", bin, "build", "2.4.2")).toBeNull();
     expect(warn).not.toHaveBeenCalled();
+
+    // Only edit is ask while write & shell stay allow -> still emits OPENCODE_UNASKED_MODE.
+    await mode("debug-edit-ask");
+    expect(await inspectOpenCodePermissions("opencode", bin, "build", "2.4.2")).toBe(
+      OPENCODE_UNASKED_MODE,
+    );
   });
 
   // protects=fail-soft on failure, unrecognized JSON, missing agent, missing binary or timeout: emits no asks-nothing line, logs exactly one console.warn containing the version and zero raw output or headers; fails_when=inspection throws, warns twice, omits version, or logs headers
@@ -297,6 +396,10 @@ describe("OpenCode version and ACP capability guard", () => {
     starts = [];
     expect(await opencodeStatus("opencode")).toEqual({ status: { kind: "unsupported" } });
     expect(starts.map((each) => each.args)).toEqual([["--version"]]);
+
+    // Version is parsed from stdout ONLY: a higher version printed to stderr must never bypass the 2.4.2 gate.
+    await mode("version-stderr-noise");
+    expect(await opencodeVersion("opencode")).toEqual({ kind: "unsupported", found: "2.3.0" });
   });
 
   // protects=missing or broken ACP on >= 2.4.2 returns unsupported; working ACP returns ready and invokes `opencode acp` without --standalone; fails_when=broken ACP claims ready or passes --standalone to acp

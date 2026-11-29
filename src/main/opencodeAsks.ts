@@ -12,6 +12,33 @@ import { object } from "./agentCommand";
 import { type agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
+const FILE_TOOL_NAMES = new Set([
+  "write",
+  "edit",
+  "patch",
+  "apply_patch",
+  "read",
+  "glob",
+  "grep",
+  "list",
+  "ls",
+]);
+const BUILTIN_TOOL_NAMES = new Set([
+  ...FILE_TOOL_NAMES,
+  "shell",
+  "bash",
+  "webfetch",
+  "websearch",
+  "web_search",
+  "skill",
+  "execute",
+]);
+const ALLOWED_OPTION_KINDS = new Set([
+  "allow_once",
+  "allow_always",
+  "reject_once",
+  "reject_always",
+]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -67,9 +94,11 @@ export function mergeOpenCodeToolCall(
     } else if (key === "name") {
       const nextName = text(value);
       const prevName = text(merged.name);
+      // Only keep an earlier file-tool name across OpenCode's sequential external_directory + file
+      // asks; never keep an unrelated earlier tool (such as incarnamind_note_*) on an external_directory ask.
       if (
         nextName !== "" &&
-        !(nextName === "external_directory" && prevName !== "" && prevName !== "external_directory")
+        !(nextName === "external_directory" && FILE_TOOL_NAMES.has(prevName))
       ) {
         merged.name = nextName;
       }
@@ -354,11 +383,28 @@ function fileToolAction(
 }
 
 function mcpToolName(name: string): { server: string; tool: string } | null {
-  if (!name.startsWith("mcp__")) return null;
-  const rest = name.slice("mcp__".length);
-  const at = rest.indexOf("__");
-  return at > 0 ? { server: rest.slice(0, at), tool: rest.slice(at + 2) } : null;
+  if (name.startsWith("mcp__")) {
+    const rest = name.slice("mcp__".length);
+    const at = rest.indexOf("__");
+    return at > 0 && at + 2 < rest.length
+      ? { server: rest.slice(0, at), tool: rest.slice(at + 2) }
+      : null;
+  }
+  if (BUILTIN_TOOL_NAMES.has(name) || name === "external_directory") return null;
+  for (const sep of [":", ".", "_"]) {
+    const at = name.indexOf(sep);
+    if (at > 0 && at + 1 < name.length) {
+      return { server: name.slice(0, at), tool: name.slice(at + 1) };
+    }
+  }
+  return null;
 }
+
+const inputEntriesOf = (input: Record<string, unknown>) =>
+  Object.entries(input).map(([key, value]) => ({
+    name: key,
+    value: typeof value === "string" ? value : JSON.stringify(value),
+  }));
 
 /**
  * Maps an OpenCode ACP tool call to a `NoteAction` for the conversation step list or card.
@@ -462,21 +508,33 @@ export function actionOfOpenCodeTool(
     return skill === "" ? null : { kind: "skill", value: skill };
   }
 
+  if (name === "external_directory") {
+    const file = fileToolAction("edit", toolCall, places, steering);
+    if (file) return file;
+  }
+
   const mcp = mcpToolName(name);
   if (mcp && mcp.server !== server) {
     return {
       kind: "tool",
       value: mcp.tool,
       server: mcp.server,
-      input: Object.entries(input).map(([key, value]) => ({
-        name: key,
-        value: typeof value === "string" ? value : JSON.stringify(value),
-      })),
+      input: inputEntriesOf(input),
     };
   }
 
-  if (forCard) return null;
-  const fallback = name || text(toolCall.title);
+  if (forCard) {
+    if (BUILTIN_TOOL_NAMES.has(name)) return null;
+    const label = name || title;
+    if (label === "") return null;
+    const content = Object.keys(input).length > 0 ? JSON.stringify(input, null, 2) : undefined;
+    return {
+      kind: "other",
+      value: label,
+      ...(content !== undefined && { content }),
+    };
+  }
+  const fallback = name || title;
   return fallback === "" ? null : { kind: "other", value: fallback };
 }
 
@@ -510,7 +568,8 @@ export function allowOnceOfOpenCode(
 /**
  * Builds the card question for an OpenCode ACP `session/request_permission` request. Omits
  * `allow_always` completely (OpenCode sends no rule pattern or scope and writes a global rule
- * to `opencode.db`), offering Deny and Allow once only.
+ * to `opencode.db`), offering Deny and Allow once only. Fails closed when `allow_once` is missing,
+ * any option kind is unrecognized, or the tool has no identifiable name/title or required fields.
  */
 export function questionOfOpenCode(
   params: Record<string, unknown>,
@@ -520,6 +579,7 @@ export function questionOfOpenCode(
   server: string,
 ): OpenCodeQuestion | null {
   const options = Array.isArray(params.options) ? params.options.map(object) : [];
+  if (options.some((each) => !ALLOWED_OPTION_KINDS.has(text(each.kind)))) return null;
   const allowId = optionIdOf(options, "allow_once");
   if (!allowId) return null;
   const rejectId = optionIdOf(options, "reject_once");

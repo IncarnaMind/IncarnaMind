@@ -134,6 +134,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   service: "service",
   update: "update",
   "provider-needed": "provider-needed",
+  "bad-config": "bad-config",
   other: "failed",
 };
 

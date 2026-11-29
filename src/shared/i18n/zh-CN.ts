@@ -3710,7 +3710,7 @@ export const zhCN = {
   "consent.data.note-requests.opencode":
     "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。OpenCode 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
   "consent.data.own-ai-context.opencode":
-    "在笔记的对话里，OpenCode 按它自己的设置加入的内容：你的全局 OpenCode 配置、说明和技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。对话文件夹里的项目配置在此关闭",
+    "在笔记的对话里，OpenCode 按它自己的设置加入的内容：你的全局 OpenCode 配置、说明和技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用对话文件夹里的项目配置",
   "consent.data.own-ai-context":
     "在笔记的对话里，Claude Code 按它自己的设置加入的内容：你的 CLAUDE.md 文件、它的记忆、你的技能，以及你自己的服务器、连接器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.source-quotes":
@@ -8113,6 +8113,7 @@ export const zhCN = {
   "consent.flow.hosted-agents": "在后台运行你的 AI",
   "consent.flow.hosted-agents.purpose":
     "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
+  "consent.flow.hosted-agents.purpose.opencode": "在你于笔记底部提问时，在这台电脑上启动 OpenCode",
   "consent.flow.agent-install": "安装 Claude Code",
   "consent.flow.agent-install.purpose": "从 Anthropic 下载并安装 Claude Code 到你的用户文件夹",
   "consent.data.installer-request":
@@ -9026,7 +9027,6 @@ export const zhCN = {
   "ownAsk.mode.dangerFullAccess": "{agent} 设为完全访问，所以在这里它不问你就会操作。",
   "ownAsk.mode.auto_review": "{agent} 设为由它的审核者决定，所以在这里它不问你就会操作。",
   "ownAsk.mode.guardian_subagent": "{agent} 设为由它的审核者决定，所以在这里它不问你就会操作。",
-  "ownAsk.mode.opencode_unasked": "{agent} 设为从不询问，所以在这里它不问你就会操作。",
   "noteAsk.did.read_mind": "读了“{summary}”",
   "noteAsk.did.list_minds": "查看了你的笔记",
   "noteAsk.did.search": "在你的文档中搜索了“{summary}”",
@@ -9058,6 +9058,7 @@ export const zhCN = {
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
   "noteAsk.problem.provider-needed":
     "未发送任何内容：请在终端运行 opencode auth login 配置你自己的模型服务。",
+  "noteAsk.problem.bad-config": "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.plan-limit": "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",

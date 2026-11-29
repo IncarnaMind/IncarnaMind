@@ -7,7 +7,16 @@
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
-import { findOnPath, object, older, processes, readJsonLines, short } from "./agentCommand";
+import { SERVER_KEY } from "../core/agents/clients";
+import {
+  findOnPath,
+  object,
+  older,
+  processes,
+  readJsonLines,
+  short,
+  wholeTree,
+} from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
 
 /**
@@ -17,11 +26,96 @@ import { isRunnableFile } from "./claudeBinary";
  */
 export const LOWEST_OPENCODE = "2.4.2";
 
-/** Mode emitted when OpenCode's compiled permissions allow write, edit, shell and webfetch unasked. */
-export const OPENCODE_UNASKED_MODE = "opencode_unasked";
+/** Mode emitted when OpenCode's compiled permissions allow write, edit or shell without asking. */
+export const OPENCODE_UNASKED_MODE = "never";
 
 const PROBE_MS = 15_000;
-const CORE_ACTIONS = ["write", "edit", "shell", "webfetch"] as const;
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * Merges IncarnaMind's per-run OpenCode settings onto the User's inherited `OPENCODE_CONFIG_CONTENT`
+ * (if set), preserving every User key (`permission`, `permissions`, `provider`, `model`, `agent`,
+ * `mcp`, `instructions`, etc.). Returns `{ kind: "invalid" }` when the inherited value is non-empty
+ * and does not parse as a plain JSON object so callers fail closed before spawning.
+ */
+export function mergeOpenCodeConfig(
+  inherited: string | undefined,
+  runServer: string,
+  instructionsFile?: string,
+): { kind: "ok"; content: string } | { kind: "invalid" } {
+  let base: Record<string, unknown> = {};
+  if (inherited !== undefined && inherited.trim() !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(inherited);
+    } catch {
+      return { kind: "invalid" };
+    }
+    if (!isPlainObject(parsed)) return { kind: "invalid" };
+    base = parsed;
+  }
+
+  const merged: Record<string, unknown> = { ...base };
+
+  if (instructionsFile !== undefined) {
+    if (Array.isArray(base.instructions)) {
+      merged.instructions = [...base.instructions, instructionsFile];
+    } else if (typeof base.instructions === "string" && base.instructions !== "") {
+      merged.instructions = [base.instructions, instructionsFile];
+    } else {
+      merged.instructions = [instructionsFile];
+    }
+  }
+
+  const disableStanding = {
+    type: "local",
+    command: ["true"],
+    disabled: true,
+  };
+  const userMcp = isPlainObject(base.mcp) ? base.mcp : null;
+  if (userMcp === null) {
+    merged.mcp = { servers: { [SERVER_KEY]: disableStanding } };
+  } else if ("servers" in userMcp && isPlainObject(userMcp.servers)) {
+    merged.mcp = {
+      ...userMcp,
+      servers: { ...userMcp.servers, [SERVER_KEY]: disableStanding },
+    };
+  } else {
+    // Legacy v1 `mcp.<name>` map: OpenCode v2 normalizes `enabled: false` with type/command into
+    // `mcp.servers.<name>.disabled = true` while keeping every other User server intact.
+    merged.mcp = {
+      ...userMcp,
+      [SERVER_KEY]: { type: "local", command: ["true"], enabled: false },
+    };
+  }
+
+  if (Array.isArray(base.permissions)) {
+    merged.permissions = [
+      ...base.permissions,
+      { action: runServer, resource: "*", effect: "allow" },
+      { action: `${runServer}*`, resource: "*", effect: "allow" },
+    ];
+  } else if (typeof base.permission === "string") {
+    merged.permission = {
+      "*": base.permission,
+      [runServer]: "allow",
+      [`${runServer}*`]: "allow",
+    };
+  } else if (isPlainObject(base.permission)) {
+    merged.permission = {
+      ...base.permission,
+      [runServer]: "allow",
+      [`${runServer}*`]: "allow",
+    };
+  } else {
+    merged.permissions = [{ action: `${runServer}*`, resource: "*", effect: "allow" }];
+  }
+
+  merged.share = "disabled";
+  merged.update = "disable";
+  return { kind: "ok", content: JSON.stringify(merged) };
+}
 
 export type OpenCodePermissionEffect = "allow" | "ask" | "deny";
 
@@ -76,7 +170,7 @@ export async function opencodeVersion(
     ...(signal && { signal }),
   });
   if (result.kind === "absent") return { kind: "absent" };
-  const found = result.kind === "exited" ? result.out.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
+  const found = result.kind === "exited" ? result.stdout.match(/\d+\.\d+\.\d+/)?.[0] : undefined;
   if (result.kind !== "exited" || result.code !== 0 || !found || older(found, LOWEST_OPENCODE)) {
     return { kind: "unsupported", ...(found !== undefined && { found }) };
   }
@@ -87,7 +181,11 @@ export async function opencodeVersion(
  * Verifies that `opencode acp` is present and answers ACP v1 `initialize` with no model call and
  * no session created. Caller must verify `opencodeVersion(path)` is `>= 2.4.2` first.
  */
-export async function probeOpenCodeAcp(path: string, signal?: AbortSignal): Promise<boolean> {
+export async function probeOpenCodeAcp(
+  path: string,
+  signal?: AbortSignal,
+  notedProcesses?: string,
+): Promise<boolean> {
   const timeout = AbortSignal.timeout(PROBE_MS);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   if (combined.aborted) return false;
@@ -105,10 +203,13 @@ export async function probeOpenCodeAcp(path: string, signal?: AbortSignal): Prom
   } catch {
     return false;
   }
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  const tree = wholeTree(child, closed, notedProcesses);
   try {
     return await readJsonLines<boolean>(child, {
       agent: "OpenCode",
       signal: combined,
+      end: () => tree.end(),
       maxBytes: 256 * 1024,
       rawMaxBytes: 1024 * 1024,
       begin(stdin) {
@@ -144,6 +245,7 @@ export async function probeOpenCodeAcp(path: string, signal?: AbortSignal): Prom
 export async function opencodeStatus(
   path: string,
   signal?: AbortSignal,
+  notedProcesses?: string,
 ): Promise<{ status: OwnAiStatus; version?: string }> {
   const version = await opencodeVersion(path, signal);
   if (version.kind === "absent") return { status: { kind: "missing" } };
@@ -153,7 +255,7 @@ export async function opencodeStatus(
     );
     return { status: { kind: "unsupported" } };
   }
-  if (!(await probeOpenCodeAcp(path, signal))) {
+  if (!(await probeOpenCodeAcp(path, signal, notedProcesses))) {
     console.info(`OpenCode ${version.version} has no working ACP server here.`);
     return { status: { kind: "unsupported" } };
   }
@@ -215,12 +317,13 @@ function wildcardMatch(pattern: string, value: string): boolean {
  */
 export function effectiveActionEffect(
   permissions: readonly OpenCodePermissionRule[],
-  action: string,
+  action: string | readonly string[],
 ): OpenCodePermissionEffect | null {
+  const names = typeof action === "string" ? [action] : action;
   let effect: OpenCodePermissionEffect | null = null;
   let narrowAsk = false;
   for (const rule of permissions) {
-    if (!wildcardMatch(rule.action, action)) continue;
+    if (!names.some((each) => wildcardMatch(rule.action, each))) continue;
     if (wildcardMatch(rule.resource, "*")) {
       effect = rule.effect;
       narrowAsk = false;
@@ -232,11 +335,12 @@ export function effectiveActionEffect(
   return effect;
 }
 
-/** Whether none of `write`, `edit`, `shell` (or legacy `bash`) and `webfetch` asks and all four core actions resolve to `allow`. */
+/** Whether any one of `write`, `edit`, or `shell` (including legacy `bash`) runs unasked. */
 export function opencodeAsksNothing(permissions: readonly OpenCodePermissionRule[]): boolean {
   return (
-    CORE_ACTIONS.every((action) => effectiveActionEffect(permissions, action) === "allow") &&
-    effectiveActionEffect(permissions, "bash") !== "ask"
+    effectiveActionEffect(permissions, "write") === "allow" ||
+    effectiveActionEffect(permissions, "edit") === "allow" ||
+    effectiveActionEffect(permissions, ["shell", "bash"]) === "allow"
   );
 }
 
@@ -252,6 +356,7 @@ export async function inspectOpenCodePermissions(
   version: string,
   signal?: AbortSignal,
   timeoutMs?: number,
+  configContent?: string,
 ): Promise<typeof OPENCODE_UNASKED_MODE | null> {
   const warn = (reason: string) => {
     console.warn(
@@ -264,6 +369,7 @@ export async function inspectOpenCodePermissions(
     env: {
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
       OPENCODE_DISABLE_AUTOUPDATE: "1",
+      ...(configContent !== undefined && { OPENCODE_CONFIG_CONTENT: configContent }),
     },
     ...(signal && { signal }),
     ...(timeoutMs !== undefined && { timeoutMs }),

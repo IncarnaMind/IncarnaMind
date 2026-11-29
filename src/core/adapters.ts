@@ -1797,6 +1797,8 @@ export type OwnAiFailure =
    * declined (#3653, ADR-0022).
    */
   | "provider-needed"
+  /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
+  | "bad-config"
   | "other";
 
 /**

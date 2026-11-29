@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import type { Language } from "../../src/core/language";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import {
+  consentPurposeKey,
   modelDescriptionOf,
   openCodeHostedConsentBody,
 } from "../../src/renderer/src/opencodeHosted";
@@ -90,6 +91,31 @@ describe("OpenCode hosted-model ConsentDialog, NoteModelChoice, and PrivacyServi
           ? "Nothing was sent — run opencode auth login in your terminal to set up your own provider."
           : "未发送任何内容：请在终端运行 opencode auth login 配置你自己的模型服务。",
       );
+      expect(t("noteAsk.problem.bad-config")).toBe(
+        language === "en"
+          ? "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON."
+          : "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
+      );
+      expect(
+        t(
+          consentPurposeKey({
+            id: "hosted-agents",
+            service: { id: "agent:oc1", name: "OpenCode", agentClient: "opencode" },
+            sends: [],
+          }),
+        ),
+      ).toBe(
+        language === "en"
+          ? "start OpenCode on this computer when you ask in a note"
+          : "在你于笔记底部提问时，在这台电脑上启动 OpenCode",
+      );
+      expect(
+        consentPurposeKey({
+          id: "hosted-agents",
+          service: { id: "agent:cc1", name: "Claude Code", agentClient: "claude-code" },
+          sends: [],
+        }),
+      ).toBe("consent.flow.hosted-agents.purpose");
     },
   );
 

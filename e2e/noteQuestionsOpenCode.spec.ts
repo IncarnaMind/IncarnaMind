@@ -175,6 +175,9 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await send(window, "conv-command", "Mark the late crossings");
     const consent = window.getByTestId("consent-dialog");
     await expect(consent).toBeVisible({ timeout: 20_000 });
+    await expect(consent).toContainText("start OpenCode on this computer when you ask in a note");
+    await expect(consent).not.toContainText("press Check");
+    await expect(consent).not.toContainText("call help");
     await expect(consent).toContainText("OpenCode keeps each conversation on this computer");
     await expect(consent).toContainText("your global OpenCode configuration");
     await expect(consent).not.toContainText("Claude Code");
@@ -244,7 +247,11 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
       "Didn’t run touch marker.txt · stopped before you answered",
     ]);
 
-    // 7. Asks-nothing line shows ONCE per conversation when compiled permissions allow all four core actions.
+    // 7. Fresh conversation where OpenCode runs unasked: asks-nothing line shows ONCE across two turns.
+    await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    const panel = group(window).getByTestId("note-ask-panel");
+    await fromConversationMenu(window, panel, "conversation-new");
+    await fromConversationMenu(window, panel, "note-ask-fold");
     before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-unasked", "Count them unasked");
     await ended(window, mindId, before);
@@ -252,7 +259,6 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await send(window, "conv-unasked", "Count them unasked again");
     await ended(window, mindId, before);
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
-    const panel = group(window).getByTestId("note-ask-panel");
     const modeLines = panel.getByTestId("own-mode");
     await expect(modeLines).toHaveCount(1);
     await expect(modeLines).toHaveText(

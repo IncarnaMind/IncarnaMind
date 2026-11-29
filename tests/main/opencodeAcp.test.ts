@@ -26,6 +26,7 @@ const shell = vi.hoisted(() => ({
   XDG_CONFIG_HOME: "",
   XDG_DATA_HOME: "",
   OPENCODE_DISABLE_FREE_MODELS: undefined as string | undefined,
+  OPENCODE_CONFIG_CONTENT: undefined as string | undefined,
 }));
 vi.mock("../../src/main/processes", () => ({
   createLoginShellProcesses: () => ({
@@ -39,6 +40,9 @@ vi.mock("../../src/main/processes", () => ({
       };
       if (shell.OPENCODE_DISABLE_FREE_MODELS !== undefined) {
         env.OPENCODE_DISABLE_FREE_MODELS = shell.OPENCODE_DISABLE_FREE_MODELS;
+      }
+      if (shell.OPENCODE_CONFIG_CONTENT !== undefined) {
+        env.OPENCODE_CONFIG_CONTENT = shell.OPENCODE_CONFIG_CONTENT;
       }
       return env;
     },
@@ -64,6 +68,7 @@ beforeEach(async () => {
   shell.XDG_CONFIG_HOME = join(bin, "xdg-config");
   shell.XDG_DATA_HOME = join(bin, "xdg-data");
   shell.OPENCODE_DISABLE_FREE_MODELS = undefined;
+  shell.OPENCODE_CONFIG_CONTENT = undefined;
   starts = [];
   launch.mockImplementation(
     async (
@@ -417,13 +422,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     );
   });
 
-  // protects=when compiled permissions allow write/edit/shell/webfetch unasked, mode opencode_unasked is emitted and unasked steps show cleanly; when debug agents fails, it fails soft with one warning containing the version and the conversation still runs normally; fails_when=debug failure aborts the conversation or emits asks-nothing
-  it("emits opencode_unasked when all four core actions are unasked, and fails soft when debug agents fails", async () => {
+  // protects=when compiled permissions allow write, edit or shell unasked, mode "never" is emitted and unasked steps show cleanly; when debug agents fails, it fails soft with one warning containing the version and the conversation still runs normally; fails_when=debug failure aborts the conversation or emits asks-nothing
+  it("emits never when write/edit/shell run unasked, and fails soft when debug agents fails", async () => {
     await mode("conv-unasked");
     const unasked = converse();
     expect(await unasked.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
     expect(unasked.asked).toEqual([]);
-    expect(unasked.steps).toContainEqual({ kind: "mode", mode: "opencode_unasked" });
+    expect(unasked.steps).toContainEqual({ kind: "mode", mode: "never" });
     expect(unasked.steps.filter((step) => step.kind === "own")).toEqual([
       {
         kind: "own",
@@ -817,5 +822,116 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await expect(stoppedRun.ended).rejects.toThrow();
     expect(confirmAborted).toBe(true);
     expect(await sent("session/prompt")).toEqual([]);
+  });
+
+  // protects=inherited OPENCODE_CONFIG_CONTENT is merged and passed identically to BOTH opencode acp and debug agents --standalone (preserving User permission and provider keys); fails_when=User config is clobbered on either spawn
+  it("merges inherited OPENCODE_CONFIG_CONTENT identically for both acp and debug agents", async () => {
+    shell.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+      permission: { bash: "ask", edit: "ask", write: "ask" },
+      provider: { custom: { baseURL: "https://custom.example" } },
+    });
+    await mode("conv-unasked");
+    starts = [];
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    // Inherited bash/edit/write: ask prevents asks-nothing mode even when fake base is conv-unasked.
+    expect(run.steps.filter((step) => step.kind === "mode")).toEqual([]);
+    const acpEnv = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
+      OPENCODE_CONFIG_CONTENT: string | null;
+    };
+    const debugArgs = JSON.parse(await readFile(join(bin, "debug-args.json"), "utf8")) as {
+      configContent: string | null;
+    };
+    expect(acpEnv.OPENCODE_CONFIG_CONTENT).toBeTruthy();
+    expect(debugArgs.configContent).toBe(acpEnv.OPENCODE_CONFIG_CONTENT);
+    const merged = JSON.parse(acpEnv.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+      permission?: Record<string, unknown>;
+      provider?: Record<string, unknown>;
+    };
+    expect(merged.permission).toMatchObject({
+      bash: "ask",
+      edit: "ask",
+      write: "ask",
+      incarnamind_note: "allow",
+      "incarnamind_note*": "allow",
+    });
+    expect(merged.provider).toEqual({ custom: { baseURL: "https://custom.example" } });
+  });
+
+  // protects=invalid inherited OPENCODE_CONFIG_CONTENT aborts with bad-config and one warning before spawning acp or debug agents; fails_when=invalid JSON still spawns OpenCode or silently overwrites the User's setting
+  it("rejects invalid inherited OPENCODE_CONFIG_CONTENT before spawning acp or debug agents", async () => {
+    shell.OPENCODE_CONFIG_CONTENT = "{invalid json";
+    starts = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const bad = converse();
+    expect(await bad.ended).toEqual({ kind: "failed", reason: "bad-config" });
+    expect(starts.filter((each) => each.args[0] === "acp" || each.args[0] === "debug")).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("OPENCODE_CONFIG_CONTENT");
+  });
+
+  // protects=reused toolCallId from incarnamind_note_* to external_directory is NEVER auto-allowed, direct-mode <server>_<tool> asks get a card, and debug agents --standalone is cached per conversation so Turn 2 skips re-running it; fails_when=merged history auto-allows external_directory, direct MCP tool is silently refused, or Turn 2 re-spawns debug agents
+  it("guards reused toolCallId from auto-allow, cards direct-mode MCP asks, and caches debug agents across turns", async () => {
+    // 1. Reused toolCallId: incarnamind_note_read_mind -> external_directory MUST get a card (never auto-allowed).
+    await mode("conv-reused-id-extdir");
+    const reused = converse({ answer: async () => "deny" });
+    expect(await reused.ended).toEqual({ kind: "finished", reply: "", endedAtAsk: true });
+    expect(reused.asked).toHaveLength(1);
+    expect(reused.asked[0]?.action.value).toContain("secret-outside.txt");
+
+    // 2. Direct-mode <server>_<tool> ask gets a Deny/Allow once card with whole rawInput.
+    await mode("conv-direct-mcp");
+    const direct = converse();
+    expect(await direct.ended).toEqual({ kind: "finished", reply: "Created issue." });
+    expect(direct.asked).toHaveLength(1);
+    expect(direct.asked[0]).toMatchObject({
+      action: {
+        kind: "tool",
+        server: "github",
+        value: "create_issue",
+        input: [
+          { name: "repo", value: "acme/harbour" },
+          { name: "title", value: "Track ferry delay" },
+          { name: "body", value: "Line 1\nLine 2" },
+        ],
+      },
+      suggested: [],
+    });
+
+    // 3. debug agents --standalone runs ONCE when a conversation opens and is cached on Turn 2.
+    await mode("conv-unasked");
+    starts = [];
+    const sharedOwn = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    });
+    const runTurn = (resume: boolean) => {
+      const steps: OwnAiProgress[] = [];
+      const ended = sharedOwn.run({
+        client: "opencode",
+        server: SERVER,
+        tools: "all",
+        own: { ask: async () => "once" },
+        instructions: INSTRUCTIONS,
+        prompt: "Count them",
+        conversation: { key: "cached-conv-key", sessionId: "s1", resume },
+        listModels: true,
+        progress: (step) => steps.push(step),
+        signal: new AbortController().signal,
+      });
+      return { ended, steps };
+    };
+    const turn1 = runTurn(false);
+    expect(await turn1.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    expect(turn1.steps).toContainEqual({ kind: "mode", mode: "never" });
+    expect(starts.filter((each) => each.args[0] === "debug")).toHaveLength(1);
+
+    const turn2 = runTurn(true);
+    expect(await turn2.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    expect(turn2.steps).toContainEqual({ kind: "mode", mode: "never" });
+    // Turn 2 did NOT re-run `debug agents --standalone`!
+    expect(starts.filter((each) => each.args[0] === "debug")).toHaveLength(1);
   });
 });

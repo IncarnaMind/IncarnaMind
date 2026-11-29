@@ -157,13 +157,13 @@ describe("the AI a file on the card steers", () => {
     expect(steersWords((key, params) => translate(language, key, params), agent)).toBe(words);
   });
 
-  // protects=OpenCode's asks-nothing mode uses the same OwnAsk ASKS_NOTHING line, and OpenCode consent kinds resolve to OpenCode's own words (never Claude Code's or Codex's); fails_when=opencode_unasked is omitted or consent falls back to Claude Code's wording
-  test("OpenCode asks-nothing mode and consent data kind keys", () => {
-    expect(ASKS_NOTHING.has("opencode_unasked")).toBe(true);
-    expect(translate("en", "ownAsk.mode.opencode_unasked", { agent: "OpenCode" })).toBe(
+  // protects=OpenCode's asks-nothing mode reuses OwnAsk ASKS_NOTHING "never" key, and OpenCode consent kinds resolve to OpenCode's own words (never Claude Code's or Codex's); fails_when=never is omitted, duplicate key is needed, or consent falls back to Claude Code's wording
+  test("OpenCode asks-nothing mode reuses never and consent data kind keys use OpenCode wording", () => {
+    expect(ASKS_NOTHING.has("never")).toBe(true);
+    expect(translate("en", "ownAsk.mode.never", { agent: "OpenCode" })).toBe(
       "OpenCode is set never to ask, so here it acts without asking you.",
     );
-    expect(translate("zh-CN", "ownAsk.mode.opencode_unasked", { agent: "OpenCode" })).toBe(
+    expect(translate("zh-CN", "ownAsk.mode.never", { agent: "OpenCode" })).toBe(
       "OpenCode 设为从不询问，所以在这里它不问你就会操作。",
     );
     expect(dataKindKey("hosted-agents", "note-requests", "opencode")).toBe(
@@ -174,6 +174,9 @@ describe("the AI a file on the card steers", () => {
     );
     expect(translate("en", "consent.data.own-ai-context.opencode")).not.toContain("Claude Code");
     expect(translate("en", "consent.data.own-ai-context.opencode")).not.toContain("Codex");
+    expect(translate("zh-CN", "consent.data.own-ai-context.opencode")).toContain(
+      "这里不使用对话文件夹里的项目配置",
+    );
   });
 });
 

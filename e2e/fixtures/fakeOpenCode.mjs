@@ -45,6 +45,11 @@ if (args[0] === "--version") {
     console.log("opencode dev");
     process.exit(0);
   }
+  if (mode === "version-stderr-noise") {
+    process.stderr.write("warning: runtime notice 9.9.9\n");
+    process.stdout.write("opencode v2.3.0\n");
+    process.exit(0);
+  }
   console.log(process.env.INCARNAMIND_TEST_OPENCODE_VERSION || "opencode v2.4.2");
   process.exit(0);
 }
@@ -74,6 +79,7 @@ if (args[0] === "debug" && args[1] === "agents") {
     cwd: process.cwd(),
     disableProjectConfig: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
     disableAutoupdate: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null,
+    configContent: process.env.OPENCODE_CONFIG_CONTENT ?? null,
   });
   if (!args.includes("--standalone")) {
     console.error(
@@ -114,10 +120,15 @@ if (args[0] === "debug" && args[1] === "agents") {
   }
 
   let buildPermissions =
-    mode === "conv-unasked" || mode === "debug-allow-all"
+    mode === "conv-unasked" || mode === "debug-allow-all" || mode === "debug-webfetch-deny"
       ? [...ALLOW_ALL_PERMISSIONS]
       : [...ASKING_PERMISSIONS];
-  if (mode === "debug-edit-ask") {
+  if (mode === "debug-webfetch-deny") {
+    buildPermissions = [
+      ...ALLOW_ALL_PERMISSIONS,
+      { action: "webfetch", resource: "*", effect: "deny" },
+    ];
+  } else if (mode === "debug-edit-ask") {
     buildPermissions = [...ALLOW_ALL_PERMISSIONS, { action: "edit", resource: "*", effect: "ask" }];
   } else if (mode === "debug-write-ask") {
     buildPermissions = [
@@ -137,8 +148,44 @@ if (args[0] === "debug" && args[1] === "agents") {
   } else if (mode === "debug-narrow-shell-ask") {
     buildPermissions = [
       ...ALLOW_ALL_PERMISSIONS,
+      { action: "write", resource: "*", effect: "ask" },
+      { action: "edit", resource: "*", effect: "ask" },
       { action: "shell", resource: "rm *", effect: "ask" },
     ];
+  }
+
+  // Apply OPENCODE_CONFIG_CONTENT permission / permissions rules, matching OpenCode v2.4.2.
+  if (process.env.OPENCODE_CONFIG_CONTENT) {
+    try {
+      const cfg = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
+      if (cfg && typeof cfg === "object") {
+        if (typeof cfg.permission === "string") {
+          buildPermissions.push({ action: "*", resource: "*", effect: cfg.permission });
+        } else if (
+          cfg.permission &&
+          typeof cfg.permission === "object" &&
+          !Array.isArray(cfg.permission)
+        ) {
+          for (const [act, eff] of Object.entries(cfg.permission)) {
+            if (typeof eff === "string") {
+              buildPermissions.push({
+                action: act === "bash" ? "shell" : act,
+                resource: "*",
+                effect: eff,
+              });
+            }
+          }
+        }
+        if (Array.isArray(cfg.permissions)) {
+          for (const rule of cfg.permissions) {
+            if (rule && typeof rule === "object") buildPermissions.push(rule);
+          }
+        }
+      }
+    } catch {
+      console.error("Invalid OPENCODE_CONFIG_CONTENT");
+      process.exit(1);
+    }
   }
 
   // Only honor a planted cwd/opencode.json when OPENCODE_DISABLE_PROJECT_CONFIG is NOT "1".
@@ -820,6 +867,62 @@ async function runPrompt(promptMode, promptText) {
   if (promptMode === "conv-meanwhile") {
     sendText("Working on the first request.");
     await new Promise((resolve) => setTimeout(resolve, 150));
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-reused-id-extdir") {
+    const toolCallId = "call-reused-id";
+    const outsidePath = join(dirname(currentCwd), "secret-outside.txt");
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "read_mind",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_note_read_mind",
+      rawInput: { mindId: "m1" },
+    });
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "External directory",
+        kind: "other",
+        name: "external_directory",
+        rawInput: { filePath: outsidePath },
+        locations: [{ path: outsidePath }],
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Allowed external ask.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-direct-mcp") {
+    const toolCallId = `call-direct-mcp-${randomUUID().slice(0, 8)}`;
+    const rawInput = { repo: "acme/harbour", title: "Track ferry delay", body: "Line 1\nLine 2" };
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "github_create_issue",
+        kind: "other",
+        name: "github_create_issue",
+        rawInput,
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Created issue.");
     return { stopReason: "end_turn" };
   }
 

@@ -132,17 +132,15 @@ export const saidInReply = (said: string, reply: string): boolean => {
 
 /**
  * The modes of the AI's own that ask nothing (#3653): Claude Code's auto mode and the one that skips
- * every question, Codex's, and OpenCode when none of write, edit, shell or webfetch asks.
+ * every question, Codex's, and OpenCode ("never") when write, edit or shell runs unasked.
  */
 export const ASKS_NOTHING: ReadonlySet<string> = new Set([
   "auto",
   "bypassPermissions",
-  // Codex's approval policy, its full access, and a reviewer of its own that decides in the
-  // User's place.
+  // Codex's approval policy (reused by OpenCode when write, edit or shell runs unasked), Codex's
+  // full access, and a reviewer of its own that decides in the User's place.
   "never",
   "dangerFullAccess",
   "auto_review",
   "guardian_subagent",
-  // OpenCode's compiled permissions allow write, edit, shell and webfetch without asking.
-  "opencode_unasked",
 ]);

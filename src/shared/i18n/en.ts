@@ -8661,6 +8661,8 @@ export const en = {
   "consent.flow.hosted-agents": "Your AI, run in the background",
   "consent.flow.hosted-agents.purpose":
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
+  "consent.flow.hosted-agents.purpose.opencode":
+    "start OpenCode on this computer when you ask in a note",
   "consent.flow.agent-install": "Install Claude Code",
   "consent.flow.agent-install.purpose":
     "download and install Claude Code from Anthropic into your user folder",
@@ -9677,8 +9679,6 @@ export const en = {
     "{agent} is set to let its reviewer decide, so here it acts without asking you.",
   "ownAsk.mode.guardian_subagent":
     "{agent} is set to let its reviewer decide, so here it acts without asking you.",
-  "ownAsk.mode.opencode_unasked":
-    "{agent} is set never to ask, so here it acts without asking you.",
   "noteAsk.did.read_mind": "Read “{summary}”",
   "noteAsk.did.list_minds": "Looked through your notes",
   "noteAsk.did.search": "Searched your Documents for “{summary}”",
@@ -9711,6 +9711,8 @@ export const en = {
     "This version of {agent} can’t work in a note. Update it, then send it again.",
   "noteAsk.problem.provider-needed":
     "Nothing was sent — run opencode auth login in your terminal to set up your own provider.",
+  "noteAsk.problem.bad-config":
+    "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
   "noteAsk.problem.plan-limit":

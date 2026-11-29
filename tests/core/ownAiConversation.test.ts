@@ -3564,7 +3564,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       async (agent, request) => {
         turnCount += 1;
         request.progress?.({ kind: "models", models: [OPENCODE_MODEL] });
-        request.progress?.({ kind: "mode", mode: "opencode_unasked" });
+        request.progress?.({ kind: "mode", mode: "never" });
         if (turnCount === 1) {
           const given = await request.own?.ask(
             { step: "oc-1", action: COMMAND, suggested: [] },
@@ -3607,7 +3607,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(firstEnd).toMatchObject({
       state: "landed",
       reply: "Counted on OpenCode.",
-      mode: "opencode_unasked",
+      mode: "never",
       modeNew: true,
     });
     expect(answers).toEqual(["once"]);
@@ -3635,7 +3635,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(secondEnd).toMatchObject({
       state: "landed",
       reply: "Second turn.",
-      mode: "opencode_unasked",
+      mode: "never",
       modeNew: false,
     });
     expect(run.runs[1]).toMatchObject({

@@ -208,6 +208,19 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
     });
     expect(completed.rawInput).toEqual(afterExtDir.rawInput);
     expect(completed.status).toBe("completed");
+
+    // Reusing a toolCallId from incarnamind_note_* for external_directory MUST NOT keep the old name.
+    const reused = mergeOpenCodeToolCall(
+      { toolCallId: "call-reuse", name: "incarnamind_note_read_mind", kind: "other" },
+      {
+        toolCallId: "call-reuse",
+        name: "external_directory",
+        kind: "other",
+        rawInput: { filePath: "/outside/secret.txt" },
+      },
+    );
+    expect(reused.name).toBe("external_directory");
+    expect(isDirectOurOpenCodeServer(reused, SERVER)).toBe(false);
   });
 
   // protects=ACP tool calls that omit non-standard toolCall.name fall back to _meta.toolName/_meta.tool, title:"execute", or forCard kind:"other" with rawInput.code, and recognize input.filepath; fails_when=standard ACP ToolCall without name silently drops execute cards or file paths
@@ -473,5 +486,64 @@ describe("OpenCode steering protection across Claude Code, Codex and OpenCode (#
       rmSync(configDir, { recursive: true, force: true });
       rmSync(dataDir, { recursive: true, force: true });
     }
+  });
+
+  // protects=direct-mode <server>_<tool> MCP asks show a Deny/Allow once card with the whole input instead of failing closed silently, while missing allow_once, unknown option kinds, or unnamed tools still fail closed; fails_when=a User's direct-mode MCP tool ask returns null or an unknown option kind slips through
+  it("maps direct-mode <server>_<tool> MCP asks to a card and fails closed on unrecognized option kinds", () => {
+    const asked = questionOfOpenCode(
+      { options: OPTIONS },
+      {
+        toolCallId: "call-gh-1",
+        name: "github_create_issue",
+        kind: "other",
+        rawInput: { repo: "acme/harbour", title: "Delay", body: "Line 1\nLine 2" },
+      },
+      places,
+      steering,
+      SERVER,
+    );
+    expect(asked).toMatchObject({
+      step: "call-gh-1",
+      action: {
+        kind: "tool",
+        server: "github",
+        value: "create_issue",
+        input: [
+          { name: "repo", value: "acme/harbour" },
+          { name: "title", value: "Delay" },
+          { name: "body", value: "Line 1\nLine 2" },
+        ],
+      },
+      suggested: [],
+    });
+    expect(asked?.answer("once")).toEqual({ outcome: { outcome: "selected", optionId: "once" } });
+    expect(asked?.answer("deny")).toEqual({ outcome: { outcome: "selected", optionId: "reject" } });
+
+    // Unknown option kind -> fails closed (null).
+    expect(
+      questionOfOpenCode(
+        {
+          options: [
+            { optionId: "once", name: "Allow once", kind: "allow_once" },
+            { optionId: "weird", name: "Weird", kind: "grant_root" },
+          ],
+        },
+        { toolCallId: "call-gh-2", name: "github_create_issue", rawInput: {} },
+        places,
+        steering,
+        SERVER,
+      ),
+    ).toBeNull();
+
+    // No identifiable tool name or title -> fails closed (null).
+    expect(
+      questionOfOpenCode(
+        { options: OPTIONS },
+        { toolCallId: "call-blank", kind: "other", rawInput: { a: 1 } },
+        places,
+        steering,
+        SERVER,
+      ),
+    ).toBeNull();
   });
 });

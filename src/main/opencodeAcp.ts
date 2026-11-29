@@ -10,11 +10,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
-import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { needsOpenCodeHostedConsent } from "../shared/opencodeModel";
 import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
-import { inspectOpenCodePermissions, opencodeVersion } from "./opencode";
+import {
+  inspectOpenCodePermissions,
+  mergeOpenCodeConfig,
+  type OPENCODE_UNASKED_MODE,
+  opencodeVersion,
+} from "./opencode";
 import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
@@ -27,8 +31,10 @@ import {
 import {
   agentSteering,
   codexHomeOf,
+  opencodeConfigFileOf,
   opencodeConfigOf,
   opencodeDataOf,
+  opencodeDbOf,
   type Places,
 } from "./ownPlaces";
 import { sayingNow } from "./streamedInput";
@@ -162,24 +168,6 @@ function mcpServersFor(server: AgentLaunch) {
   ];
 }
 
-function configContentFor(instructionsFile: string): string {
-  return JSON.stringify({
-    mcp: {
-      servers: {
-        [SERVER_KEY]: {
-          type: "local",
-          command: ["true"],
-          disabled: true,
-        },
-      },
-    },
-    instructions: [instructionsFile],
-    permissions: [{ action: `${SERVER}*`, resource: "*", effect: "allow" }],
-    share: "disabled",
-    update: "disable",
-  });
-}
-
 export interface OpenCodeConversation {
   /** Resolved `opencode` executable path (`>= 2.4.2`). */
   path: string;
@@ -203,6 +191,18 @@ export interface OpenCodeConversation {
    * own hosted service (`opencode/*`), empty, or lacks an explicit provider prefix.
    */
   confirmModel?(model: string, signal: AbortSignal): Promise<boolean>;
+  /**
+   * Optional cached permission inspector (so `debug agents --standalone` runs once when a
+   * conversation opens or resumes rather than before every turn). Receives the exact merged
+   * `OPENCODE_CONFIG_CONTENT` used for `opencode acp` and the raw inherited env string for cache keying.
+   */
+  inspectPermissions?(
+    activeAgent: string,
+    mergedConfigContent: string,
+    inheritedConfigContent: string,
+    version: string,
+    signal: AbortSignal,
+  ): Promise<typeof OPENCODE_UNASKED_MODE | null>;
   model?: string;
   listModels?: boolean;
   progress?(step: OwnAiProgress): void;
@@ -218,17 +218,28 @@ export interface OpenCodeConversation {
 /**
  * Runs a Note conversation turn (and any requests sent meanwhile) on the User's own OpenCode via
  * `opencode acp`. Never sets `OPENCODE_DISABLE_FREE_MODELS`; always sets
- * `OPENCODE_DISABLE_PROJECT_CONFIG=1` and `OPENCODE_DISABLE_AUTOUPDATE=1`.
+ * `OPENCODE_DISABLE_PROJECT_CONFIG=1` and `OPENCODE_DISABLE_AUTOUPDATE=1`, and merges our run
+ * settings onto any inherited `OPENCODE_CONFIG_CONTENT` (failing cleanly with `"bad-config"`
+ * before spawning if the inherited value is not valid JSON).
  */
 export async function runOpenCodeConversation(run: OpenCodeConversation): Promise<OwnAiEnd> {
   const { progress, own } = run;
   const environment = await processes.environment();
+  const inheritedConfigContent = environment.OPENCODE_CONFIG_CONTENT ?? "";
+  // Validate inherited OPENCODE_CONFIG_CONTENT before touching disk or spawning any OpenCode process.
+  const precheck = mergeOpenCodeConfig(environment.OPENCODE_CONFIG_CONTENT, SERVER);
+  if (precheck.kind === "invalid") {
+    console.warn("OpenCode couldn't start because OPENCODE_CONFIG_CONTENT isn't valid JSON.");
+    return { kind: "failed", reason: "bad-config" };
+  }
   const places: Places = {
     folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
     home: environment.HOME || "",
     codexHome: codexHomeOf(environment),
     opencodeConfig: opencodeConfigOf(environment),
     opencodeData: opencodeDataOf(environment),
+    opencodeConfigFile: opencodeConfigFileOf(environment),
+    opencodeDb: opencodeDbOf(environment),
   };
   const steering = agentSteering(places);
 
@@ -240,13 +251,22 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
   try {
     const instructionsFile = join(scratch, "instructions.md");
     await writeFile(instructionsFile, run.instructions, { mode: 0o600 });
+    const mergedConfig = mergeOpenCodeConfig(
+      environment.OPENCODE_CONFIG_CONTENT,
+      SERVER,
+      instructionsFile,
+    );
+    if (mergedConfig.kind === "invalid") {
+      return { kind: "failed", reason: "bad-config" };
+    }
+    const configContent = mergedConfig.content;
 
     const child = await processes.spawn(run.path, ["acp"], {
       cwd: run.cwd,
       env: {
         OPENCODE_DISABLE_PROJECT_CONFIG: "1",
         OPENCODE_DISABLE_AUTOUPDATE: "1",
-        OPENCODE_CONFIG_CONTENT: configContentFor(instructionsFile),
+        OPENCODE_CONFIG_CONTENT: configContent,
       },
       processGroup: true,
     });
@@ -432,13 +452,23 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           if (lifecycle.signal.aborted || run.signal.aborted) return;
           if (modelName !== "") progress?.({ kind: "model", model: modelName });
           const inspectSignal = AbortSignal.any([run.signal, lifecycle.signal]);
-          const unaskedMode = await inspectOpenCodePermissions(
-            run.path,
-            run.cwd,
-            activeAgent,
-            version,
-            inspectSignal,
-          );
+          const unaskedMode = run.inspectPermissions
+            ? await run.inspectPermissions(
+                activeAgent,
+                configContent,
+                inheritedConfigContent,
+                version,
+                inspectSignal,
+              )
+            : await inspectOpenCodePermissions(
+                run.path,
+                run.cwd,
+                activeAgent,
+                version,
+                inspectSignal,
+                undefined,
+                configContent,
+              );
           if (lifecycle.signal.aborted || run.signal.aborted) return;
           if (unaskedMode) progress?.({ kind: "mode", mode: unaskedMode });
           sendPrompt(run.prompt, null);
@@ -507,7 +537,8 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         callId !== "" ? mergeOpenCodeToolCall(toolCalls.get(callId), rawTool) : rawTool;
       if (callId !== "") toolCalls.set(callId, merged);
 
-      if (isDirectOurOpenCodeServer(merged, SERVER)) {
+      // Decide auto-allow strictly from the incoming ask's own fields, never merged history.
+      if (isDirectOurOpenCodeServer(rawTool, SERVER)) {
         const allow = allowOnceOfOpenCode(params);
         if (allow) {
           writer.respond(id, allow);
@@ -730,6 +761,7 @@ export async function deleteOpenCodeSessions(
   sessions: readonly string[],
   cwd: string,
   signal: AbortSignal,
+  notedProcesses?: string,
 ): Promise<boolean> {
   if (sessions.length === 0) return true;
   const version = await opencodeVersion(path, signal);
@@ -743,6 +775,8 @@ export async function deleteOpenCodeSessions(
     },
     processGroup: true,
   });
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  const tree = wholeTree(child, closed, notedProcesses);
   let rpc: ReturnType<typeof acpWriter<boolean>> | null = null;
   let left = sessions.length;
   let all = true;
@@ -754,6 +788,7 @@ export async function deleteOpenCodeSessions(
   return readJsonLines<boolean>(child, {
     agent: "OpenCode",
     signal,
+    end: () => tree.end(),
     maxBytes: 1024 * 1024,
     rawMaxBytes: 8 * 1024 * 1024,
     begin(stdin) {
