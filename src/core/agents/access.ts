@@ -2534,7 +2534,7 @@ export function createAgentAccess(
         added.reduce((sum, each) => sum + bytesOf(each), 0);
       let size = sizeOf();
       if (sentences.length > 0 && used + size > room) break;
-      // A sentence alone too long with its Passages is shown with fewer, so its run can read it (#3946).
+      // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
       while (size > room && added.length > 0) {
         const dropped = added.pop();
         if (dropped) named.splice(named.indexOf(dropped.ref), 1);
@@ -6077,7 +6077,7 @@ export function createAgentAccess(
               : [];
           }),
         ];
-        // Only the task this connection holds draws more: a report again on an earlier one doesn't (#3946).
+        // Only the task held now draws more, not a report again on an earlier one (#3946).
         const more =
           share && task === heldTask
             ? await drawShared(
