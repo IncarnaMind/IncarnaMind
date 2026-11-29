@@ -646,7 +646,6 @@ async function startWhileQuitting(
     for (let index = 0; index < starts; index += 1) {
       start({
         INCARNAMIND_TEST_QUIT_MARK: mark,
-        ...(late && { INCARNAMIND_TEST_QUIT_AFTER_RELEASE: "1" }),
         ...(stallAgain && { INCARNAMIND_TEST_STALL_STARTUP: attempts }),
       });
     }
