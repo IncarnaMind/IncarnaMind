@@ -229,7 +229,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(config.mcp.servers.incarnamind.disabled).toBe(true);
     expect(config.instructions).toHaveLength(1);
     expect(config.permissions).toEqual([
-      { action: "incarnamind_note*", resource: "*", effect: "allow" },
+      { action: "incarnamind_note", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
     ]);
     expect(config.share).toBe("disabled");
     expect(config.update).toBe("disable");
@@ -759,7 +760,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       bash: "ask",
       edit: "ask",
       incarnamind_note: "allow",
-      "incarnamind_note*": "allow",
+      "incarnamind_note_*": "allow",
     });
     expect(merged.provider).toEqual({ custom: { baseURL: "https://custom.example" } });
     expect("snapshot" in merged).toBe(false);
@@ -841,5 +842,18 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(turn2.steps).toContainEqual({ kind: "mode", mode: "never" });
     // Turn 2 did NOT re-run `debug agents --standalone`!
     expect(starts.filter((each) => each.args[0] === "debug")).toHaveLength(1);
+  });
+
+  // protects=child-session agent_message_chunk and agent_thought_chunk notifications carrying _meta["opencode/child-session"] are ignored so subagent output never leaks into the primary Note reply (#3653); fails_when=child-session chunks appear in reply or progress steps
+  it("ignores child-session message and thought chunks from subagents", async () => {
+    await mode("conv-child-session");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Primary start. Primary end." });
+    expect(
+      run.steps
+        .filter((step) => step.kind === "said")
+        .every((step) => !step.text.includes("CHILD_LEAK")),
+    ).toBe(true);
+    expect(run.steps.filter((step) => step.kind === "thinking")).toEqual([]);
   });
 });

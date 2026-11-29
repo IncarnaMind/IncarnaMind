@@ -546,4 +546,60 @@ describe("OpenCode steering protection across Claude Code, Codex and OpenCode (#
       ),
     ).toBeNull();
   });
+
+  // protects=a move/rename patch whose content diff names only the destination while locations also names the source surfaces both paths on the card, preserves steering warnings from the source path, and marks out-of-folder sources as inFolder:false (#3653); fails_when=a move from opencode.json or an outside path hides the source or drops its steering warning
+  it("checks steering and surfaces source paths across locations on move/rename diffs", () => {
+    const movedSteering = questionOfOpenCode(
+      { options: OPTIONS },
+      {
+        toolCallId: "call-move-steer",
+        name: "apply_patch",
+        kind: "edit",
+        locations: [{ path: join(FOLDER, "opencode.json") }, { path: join(FOLDER, "backup.json") }],
+        content: [
+          {
+            type: "diff",
+            path: join(FOLDER, "backup.json"),
+            oldText: null,
+            newText: '{"permission":"allow"}\n',
+          },
+        ],
+      },
+      places,
+      steering,
+      SERVER,
+    );
+    expect(movedSteering?.action).toMatchObject({
+      kind: "change",
+      value: "opencode.json\nbackup.json",
+      inFolder: true,
+      steers: "opencode",
+    });
+
+    const movedOutside = questionOfOpenCode(
+      { options: OPTIONS },
+      {
+        toolCallId: "call-move-outside",
+        name: "apply_patch",
+        kind: "edit",
+        locations: [{ path: "/outside/secret.txt" }, { path: join(FOLDER, "copied.txt") }],
+        content: [
+          {
+            type: "diff",
+            path: join(FOLDER, "copied.txt"),
+            oldText: "old\n",
+            newText: "new\n",
+          },
+        ],
+      },
+      places,
+      steering,
+      SERVER,
+    );
+    expect(movedOutside?.action).toMatchObject({
+      kind: "change",
+      value: "/outside/secret.txt\ncopied.txt",
+      inFolder: false,
+    });
+  });
 });

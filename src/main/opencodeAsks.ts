@@ -241,13 +241,54 @@ export function isOnlyOurOpenCodeServer(
   return true;
 }
 
-function firstLocationPath(toolCall: Record<string, unknown>): string {
+function locationPathsOf(toolCall: Record<string, unknown>): string[] {
   const locations = Array.isArray(toolCall.locations) ? toolCall.locations : [];
+  const paths: string[] = [];
   for (const each of locations) {
     const path = text(object(each).path);
-    if (path !== "") return path;
+    if (path !== "" && !paths.includes(path)) paths.push(path);
   }
-  return "";
+  return paths;
+}
+
+function firstLocationPath(toolCall: Record<string, unknown>): string {
+  return locationPathsOf(toolCall)[0] ?? "";
+}
+
+/**
+ * Surfaces extra paths listed in `toolCall.locations` (such as a move/rename patch's source path
+ * when `content` carries only the destination diff) so every touched path appears on the card and
+ * is checked for agent steering (#3653).
+ */
+function withExtraLocations(
+  action: NoteAction,
+  toolCall: Record<string, unknown>,
+  coveredPaths: readonly string[],
+  places: Places,
+  steering: Steering,
+): NoteAction {
+  const cwd = places.folders[0] ?? "";
+  const seen = new Set(coveredPaths.map((each) => resolve(cwd, each)));
+  const extras: string[] = [];
+  for (const path of locationPathsOf(toolCall)) {
+    const resolved = resolve(cwd, path);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    extras.push(path);
+  }
+  if (extras.length === 0) return action;
+  const extraPlaces = extras.map((each) => placeOf(each, places));
+  const extraMarks = extras.map((each) => steering.mark(each, cwd));
+  const steers = action.steers ?? extraMarks.find((each) => each.steers)?.steers;
+  const unsure = action.unsure === true || extraMarks.some((each) => each.unsure === true);
+  return {
+    ...action,
+    kind: "change",
+    value: [...extraPlaces.map((each) => each.value), action.value].join("\n"),
+    inFolder: action.inFolder === true && extraPlaces.every((each) => each.inFolder === true),
+    ...(steers && { steers }),
+    ...(unsure && { unsure: true }),
+  };
 }
 
 interface DiffEntry {
@@ -318,25 +359,37 @@ function fileToolAction(
   const input = object(toolCall.rawInput);
   const diffs = diffsOf(toolCall);
   if (diffs.length === 1 && diffs[0]) {
-    return singleDiffAction(diffs[0], places, steering);
+    return withExtraLocations(
+      singleDiffAction(diffs[0], places, steering),
+      toolCall,
+      [diffs[0].path],
+      places,
+      steering,
+    );
   }
   if (diffs.length > 1) {
     const actions = diffs.map((diff) => singleDiffAction(diff, places, steering));
     const steers = actions.find((each) => each.steers)?.steers;
     const body = (action: NoteAction) =>
       action.change ?? (action.content ?? "").replace(/\n$/, "").replace(/^/gm, "+ ");
-    return {
-      kind: actions.every((each) => each.kind === "write") ? "write" : "change",
-      value: actions.map((each) => each.value).join("\n"),
-      inFolder: actions.every((each) => each.inFolder === true),
-      size: {
-        kind: "changes",
-        count: actions.reduce((sum, each) => sum + (each.size?.count ?? 0), 0),
+    return withExtraLocations(
+      {
+        kind: actions.every((each) => each.kind === "write") ? "write" : "change",
+        value: actions.map((each) => each.value).join("\n"),
+        inFolder: actions.every((each) => each.inFolder === true),
+        size: {
+          kind: "changes",
+          count: actions.reduce((sum, each) => sum + (each.size?.count ?? 0), 0),
+        },
+        change: actions.map((each) => `${each.value}\n${body(each)}`).join("\n…\n"),
+        ...(steers && { steers }),
+        ...(actions.some((each) => each.unsure) && { unsure: true }),
       },
-      change: actions.map((each) => `${each.value}\n${body(each)}`).join("\n…\n"),
-      ...(steers && { steers }),
-      ...(actions.some((each) => each.unsure) && { unsure: true }),
-    };
+      toolCall,
+      diffs.map((each) => each.path),
+      places,
+      steering,
+    );
   }
   const path =
     text(input.path) ||

@@ -541,7 +541,12 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       if (from !== "" && sessionId !== null && from !== sessionId) return;
       const update = object(params.update);
       const kind = text(update.sessionUpdate);
+      const childSession = Boolean(
+        object(update._meta)["opencode/child-session"] ||
+          object(params._meta)["opencode/child-session"],
+      );
       if (kind === "agent_message_chunk") {
+        if (childSession) return;
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string") return;
         if (resetPart) {
@@ -554,6 +559,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         return;
       }
       if (kind === "agent_thought_chunk") {
+        if (childSession) return;
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string" || content.text === "")
           return;

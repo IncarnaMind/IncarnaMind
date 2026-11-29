@@ -937,6 +937,22 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-child-session") {
+    sendText("Primary start. ");
+    sendUpdate({
+      sessionUpdate: "agent_thought_chunk",
+      _meta: { "opencode/child-session": "ses_child_1" },
+      content: { type: "text", text: "Child subagent thought" },
+    });
+    sendUpdate({
+      sessionUpdate: "agent_message_chunk",
+      _meta: { "opencode/child-session": "ses_child_1" },
+      content: { type: "text", text: "CHILD_LEAK_TEXT" },
+    });
+    sendText("Primary end.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-limit") {
     throw Object.assign(new Error("Rate limit exceeded (429)"), { code: -32603 });
   }

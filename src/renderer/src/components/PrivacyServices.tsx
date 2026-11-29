@@ -229,25 +229,23 @@ function ServiceItem({ group }: { group: ServiceGroup }) {
           <DetailsLine
             testId="data-service-decision"
             details={
-              <>
-                <Uses
-                  uses={uses}
-                  service={service}
-                  partly={decision.kind === "partly"}
-                  onAllow={allowUse}
-                  onStop={(use) => void stopUse(use)}
-                />
-                {service.agentClient === "opencode" && (
-                  <p data-testid="data-service-opencode-servers" className="pt-1.5 text-ink-meta">
-                    {t("agents.connect.opencodeServers")}
-                  </p>
-                )}
-              </>
+              <Uses
+                uses={uses}
+                service={service}
+                partly={decision.kind === "partly"}
+                onAllow={allowUse}
+                onStop={(use) => void stopUse(use)}
+              />
             }
           >
             {line}
           </DetailsLine>
           <ProviderDataUseNotice service={service} />
+          {service.agentClient === "opencode" && (
+            <p data-testid="data-service-opencode-servers" className="text-ink-meta">
+              {t("agents.connect.opencodeServers")}
+            </p>
+          )}
         </>
       }
       control={

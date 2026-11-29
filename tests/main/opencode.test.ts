@@ -251,7 +251,7 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
       bash: "ask",
       edit: "ask",
       incarnamind_note: "allow",
-      "incarnamind_note*": "allow",
+      "incarnamind_note_*": "allow",
     });
     expect(parsed.mcp).toEqual({
       servers: {
@@ -264,7 +264,7 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     expect(parsed.share).toBe("disabled");
     expect(parsed.update).toBe("disable");
 
-    // String permission expands to "*" + our server allow rules.
+    // String permission expands to "*" + our server allow rules (never overbroad `incarnamind_note*`).
     const mergedStr = mergeOpenCodeConfig(
       JSON.stringify({ permission: "ask", mcp: { foo: { type: "local", command: ["foo"] } } }),
       "incarnamind_note",
@@ -277,12 +277,40 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     expect(parsedStr.permission).toEqual({
       "*": "ask",
       incarnamind_note: "allow",
-      "incarnamind_note*": "allow",
+      "incarnamind_note_*": "allow",
     });
     expect(parsedStr.mcp).toEqual({
       foo: { type: "local", command: ["foo"] },
       incarnamind: { type: "local", command: ["true"], enabled: false },
     });
+
+    // Empty config and array permissions allow only `incarnamind_note` and `incarnamind_note_*`.
+    const mergedEmpty = mergeOpenCodeConfig(undefined, "incarnamind_note");
+    expect(mergedEmpty.kind).toBe("ok");
+    expect(
+      (
+        JSON.parse(mergedEmpty.kind === "ok" ? mergedEmpty.content : "{}") as Record<
+          string,
+          unknown
+        >
+      ).permissions,
+    ).toEqual([
+      { action: "incarnamind_note", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
+    ]);
+    const mergedArr = mergeOpenCodeConfig(
+      JSON.stringify({ permissions: [{ action: "edit", resource: "*", effect: "ask" }] }),
+      "incarnamind_note",
+    );
+    expect(mergedArr.kind).toBe("ok");
+    expect(
+      (JSON.parse(mergedArr.kind === "ok" ? mergedArr.content : "{}") as Record<string, unknown>)
+        .permissions,
+    ).toEqual([
+      { action: "edit", resource: "*", effect: "ask" },
+      { action: "incarnamind_note", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
+    ]);
 
     // Invalid JSON or non-plain-object fails closed.
     for (const bad of ["{not json", "[]", '"hello"', "42", "null", "true"]) {

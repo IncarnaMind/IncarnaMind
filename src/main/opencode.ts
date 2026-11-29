@@ -94,22 +94,25 @@ export function mergeOpenCodeConfig(
     merged.permissions = [
       ...base.permissions,
       { action: runServer, resource: "*", effect: "allow" },
-      { action: `${runServer}*`, resource: "*", effect: "allow" },
+      { action: `${runServer}_*`, resource: "*", effect: "allow" },
     ];
   } else if (typeof base.permission === "string") {
     merged.permission = {
       "*": base.permission,
       [runServer]: "allow",
-      [`${runServer}*`]: "allow",
+      [`${runServer}_*`]: "allow",
     };
   } else if (isPlainObject(base.permission)) {
     merged.permission = {
       ...base.permission,
       [runServer]: "allow",
-      [`${runServer}*`]: "allow",
+      [`${runServer}_*`]: "allow",
     };
   } else {
-    merged.permissions = [{ action: `${runServer}*`, resource: "*", effect: "allow" }];
+    merged.permissions = [
+      { action: runServer, resource: "*", effect: "allow" },
+      { action: `${runServer}_*`, resource: "*", effect: "allow" },
+    ];
   }
 
   delete merged.snapshot;
