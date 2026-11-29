@@ -1,6 +1,13 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { DOMParser } from "linkedom";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { InvalidInputError } from "../../src/core/errors";
-import { dismissNewest, registerDismissable } from "../../src/renderer/src/escapeDismiss";
+import {
+  dismissNewest,
+  registerDismissable,
+  useEscapeToDismiss,
+} from "../../src/renderer/src/escapeDismiss";
 import { type Clock, CONFIRMATION_SHOWN_MS, createNotices } from "../../src/renderer/src/notices";
 import { errorForWindow } from "../../src/shared/errorWording";
 
@@ -169,6 +176,10 @@ describe("Esc", () => {
     expect(log).toEqual(["second", "first"]);
   });
 
+  afterEach(() => {
+    for (const close of closers.splice(0)) close();
+  });
+
   test("closes an error and a confirmation alike, and does nothing with none on screen", () => {
     expect(dismissNewest()).toBe(false);
     notices.getState().showError(failed("One."));
@@ -181,5 +192,68 @@ describe("Esc", () => {
     closers.pop()?.();
     dismissNewest();
     expect(notices.getState().confirmation).toBeNull();
+  });
+
+  // protects=useEscapeToDismiss closes only the notice that was newest when Esc was pressed, never one that appeared after the keypress (#3813); fails_when=a fast async result mounted before setTimeout(0) gets dismissed by the same Esc; no_claim=native dialog close order.
+  test("never dismisses a notice that appears after Esc was pressed, while still closing one already shown", async () => {
+    const document = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+    const window = document.defaultView;
+    const rawQuery = document.querySelector.bind(document);
+    document.querySelector = (selector: string) =>
+      selector.includes(":popover-open") ? rawQuery("dialog[open]") : rawQuery(selector);
+    for (const [name, value] of Object.entries({
+      document,
+      window,
+      HTMLElement: window.HTMLElement,
+      Element: window.Element,
+      Node: window.Node,
+      Event: window.Event,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    })) {
+      vi.stubGlobal(name, value);
+    }
+    const container = document.createElement("div", {});
+    document.body.append(container);
+    const root = createRoot(container);
+    const Listener = () => {
+      useEscapeToDismiss();
+      return null;
+    };
+    const pressEscape = () =>
+      window.dispatchEvent(
+        Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), {
+          key: "Escape",
+          isComposing: false,
+        }),
+      );
+    try {
+      await act(async () => {
+        root.render(createElement(Listener));
+      });
+      const log: string[] = [];
+
+      // Case 1: none shown at Esc, then a notice mounts before setTimeout(0) runs -> stays.
+      pressEscape();
+      show(() => log.push("after-empty"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(log).toEqual([]);
+
+      // Case 2: "after-empty" is now shown at Esc, and a newer notice stacks on top before
+      // setTimeout(0) runs -> neither is dismissed.
+      pressEscape();
+      show(() => log.push("stacked"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(log).toEqual([]);
+
+      // Case 3: normal Esc when "stacked" is already shown -> closes "stacked".
+      pressEscape();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(log).toEqual(["stacked"]);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      vi.unstubAllGlobals();
+    }
   });
 });
