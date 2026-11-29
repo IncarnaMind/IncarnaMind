@@ -71,6 +71,7 @@ function rootFragment(element: Y.XmlElement): Y.XmlFragment | null {
 }
 
 const ROW_LINE = /^Row (\d+): /;
+const OMITTED_ROWS_FOOTER = /^… \(\d+ more rows omitted\)$/;
 
 function patchSheets(
   blocks: Y.XmlFragment,
@@ -144,7 +145,7 @@ function patchSheets(
           skipContinuation = false;
         }
       } else if (skipContinuation) {
-        if (line.startsWith("… (") || line.startsWith('Sheet "')) {
+        if (OMITTED_ROWS_FOOTER.test(line) || line.startsWith('Sheet "')) {
           skipContinuation = false;
           lines.push(line);
         }

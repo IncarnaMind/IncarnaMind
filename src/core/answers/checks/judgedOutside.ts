@@ -648,7 +648,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             if (
               matched &&
               mark.check.judgedWith ===
-                judgedWithOf(matched, verification, skipped, framingSheets, tableCache)
+                judgedWithOf(matched, verification, skippedBefore, framingSheets, tableCache)
             ) {
               continue;
             }
