@@ -22,6 +22,7 @@ import type {
   OrganizeTarget,
   OwnAiCheckEnd,
   OwnAiCheckProblem,
+  OwnAiCheckProgress,
   OwnAiCheckStarted,
 } from "../../core/api";
 import { hasListName } from "./components/agents/agentWords";
@@ -51,6 +52,8 @@ export interface AgentAsked {
   sorting?: { read: readonly string[]; answered: readonly string[] };
   /** IncarnaMind runs it on the agent in the background, and says when it ends (#3606). */
   background?: true;
+  /** How many of the sentences that background check judges have a result so far (#3946). */
+  progress?: { done: number; total: number };
   /** Why the background run didn't land, with the versions for one too old. */
   problem?: { problem: OwnAiCheckProblem; versions?: { found: string; lowest: string } };
 }
@@ -199,6 +202,13 @@ function ended(end: OwnAiCheckEnd): void {
   );
 }
 
+function progressed({ mindId, pairingId, done, total }: OwnAiCheckProgress): void {
+  const key = keyOf({ kind: "check", mindId });
+  const now = useAgentAsked.getState().byKey[key];
+  if (!now?.background || now.agent.id !== pairingId || now.state !== "working") return;
+  put(key, { ...now, progress: { done, total } });
+}
+
 /** A background own-AI check started in any window: show it as working with Stop in all windows (#3937). */
 export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
   listen();
@@ -224,6 +234,7 @@ function listen(): void {
   core.on("agents.activity", heard);
   core.on("agents.ownCheckStarted", heardOwnCheckStarted);
   core.on("agents.ownCheck", ended);
+  core.on("agents.ownCheckProgress", progressed);
   useAppStore.subscribe(forgetChecks);
 }
 

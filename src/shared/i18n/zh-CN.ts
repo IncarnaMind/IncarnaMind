@@ -8242,6 +8242,18 @@ export const zhCN = {
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",
   "agents.check.reportAgain":
     "还有句子没有结果。重新调用 check_mind_yourself 取剩下的句子。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的 cite 引用、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
+  "agents.check.reportAgain.shared":
+    "task {task} 中还有句子没有结果：用 task {task} 把它们重新交给 report_check。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的引用（来自 cite 或所给段落）、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
+  "agents.check.more":
+    "以下是这篇笔记接下来的句子，附有 task 和段落：按同样的方式判断，再用这个 task 交给 report_check。",
+  "agents.check.notInTask":
+    "这次交回的结果都没有保留：task {task} 没有给出第 {sentences} 句。句子的编号在整次核对中各不相同：每句请用给出它的 task 交回（{tasks}）。",
+  "agents.check.notYourTask":
+    "这次交回的结果都没有保留：task {task} 不是这次核对给你的。每句请用给出它的 task 交回（{tasks}）。",
+  "agents.check.taskHolds": "task {task} 给出的是第 {sentences} 句",
+  "agents.check.taskHolds.one": "task {task} 给出的是第 {sentences} 句",
+  "agents.check.allGiven":
+    "这篇笔记的句子都已交给同时核对它的其他运行，没有留给你的句子了。回复一句简短的话即可。",
   "agents.check.changeTakesNone":
     "第 {sentences} 句的修改没有保留：这个结论的句子不需要修改。这句无需再做什么。",
   "agents.check.changeSame":

@@ -346,9 +346,13 @@ app.on("browser-window-created", (_event, created) => {
   const contentsId = created.webContents.id;
   created.on("closed", () => core?.windowGone(contentsId));
   created.webContents.on("render-process-gone", () => core?.windowGone(contentsId));
-  created.webContents.on("did-start-navigation", (details) => {
-    if (!details.isMainFrame || details.isSameDocument) return;
-    core?.windowReloaded(contentsId);
+  // Once the new page is in, never as one starts: will-navigate below cancels a link the page
+  // follows only after it started (#3947).
+  created.webContents.on("did-navigate", () => core?.windowReloaded(contentsId));
+  // A reload that ends on an error page sends did-fail-load, not did-navigate; -3 (ERR_ABORTED) is
+  // one cancelled, as will-navigate cancels a link.
+  created.webContents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => {
+    if (mainFrame && code !== -3) core?.windowReloaded(contentsId);
   });
 });
 let startupComplete = false;

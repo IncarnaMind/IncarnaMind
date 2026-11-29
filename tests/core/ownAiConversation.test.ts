@@ -39,11 +39,8 @@ import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { sentenceReasonText } from "../../src/renderer/src/cost";
 import { writeAccepted } from "../../src/renderer/src/editor/arrivedChanges";
-import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
-import { wholeCheckStands } from "../../src/renderer/src/editor/checkCardStage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { readNoteState } from "../../src/renderer/src/noteState";
 import {
   cantBeChecked,
   claimCheckShown,
@@ -74,6 +71,7 @@ import {
 } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, shownWithChanges, writeMind } from "../helpers/minds";
+import { noteCheckView } from "../helpers/noteCheckView";
 import { plainDeck } from "../helpers/pptx";
 
 const FERRY = "The ferry carried 212,000 passengers in 2025.";
@@ -1080,6 +1078,69 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       problem: "background-stopped",
       reply: ANSWER,
     });
+  });
+
+  // protects=a message the User sends while their AI's command runs in the background is answered with its own words, Citations included, and the command's late line follows them in the same reply, in order, after the run and after a restart; the line is told the late line, the last result's words (#3947); fails_when=the late line takes the answer's place, or the answer or its Citation is gone from the conversation after the run or after a restart
+  it("keeps the answer and the late line of a command in the background in the reply, in order, after a restart too", async () => {
+    const STARTED = "Started in the background; I'll report its output when it finishes.";
+    const LATE = "The background command finished and printed `late-bg`.";
+    const step = gate();
+    let answer = "";
+    const run = runner(async (agent, request) => {
+      const [found] = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "ferry passengers 2025" } }),
+      ).passages;
+      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: { citations: [{ passageId: found?.passageId, quote: FERRY }] },
+        }),
+      );
+      answer = `2 plus 2 is 4, and the ferry carried 212,000 passengers.${citations[0]?.cite ?? ""}`;
+      request.progress?.({ kind: "said", text: STARTED });
+      step.reached();
+      await step.shut;
+      request.progress?.({ kind: "answered", end: { kind: "finished", reply: STARTED } });
+      const [next] = meanwhileOf(request);
+      if (next) request.progress?.({ kind: "taken", id: next.id });
+      return { kind: "finished", reply: `${answer}\n\n${LATE}`, newest: LATE };
+    });
+    const { core, mindId, ended, dataDir } = await written(run.adapter);
+    const firstStart = await core.askInNote({ mindId, words: "run sleep 30 in the background" });
+    const convId = convOf(firstStart);
+    await step.at;
+    const asked = idOf(
+      await core.askInNote({ mindId, words: "While that runs: what is 2 plus 2?" }),
+    );
+    await core.sendNowInNote(convId, asked);
+    step.open();
+    expect(await ended(1)).toMatchObject({ turnId: idOf(firstStart), reply: STARTED });
+    expect(await ended(1)).not.toHaveProperty("newest");
+    expect(await ended(2)).toMatchObject({
+      turnId: asked,
+      state: "landed",
+      reply: `${answer}\n\n${LATE}`,
+      newest: LATE,
+    });
+    expect(answer).toMatch(/\[cite:[a-z0-9]+\]$/);
+    const kept = async (from: Pick<typeof core, "noteConversation">) => {
+      const turns = await from.noteConversation(convId);
+      expect(turns.map(recordOf)).toEqual([
+        ["run sleep 30 in the background", "", "landed", STARTED],
+        ["While that runs: what is 2 plus 2?", "", "landed", `${answer}\n\n${LATE}`],
+      ]);
+      expect(turns[1]?.citations).toEqual([
+        expect.objectContaining({ token: answer.match(/\[cite:([a-z0-9]+)\]/)?.[1], quote: FERRY }),
+      ]);
+    };
+    await kept(core);
+    await core.close();
+    const again = startCore(dataDir, { ownAi: run.adapter, agents: await agentsAdapter(dataDir) });
+    try {
+      await kept(again);
+    } finally {
+      await again.close();
+    }
   });
 
   // protects=a request the run's limit ends (the time bound or the stall check, both an end with work still in the background) while a helper's change to the Note is still reading its pictures lands with the background line: the change done before the end is told as applied and one Undo takes it back, and the one in flight lands not at all, with no line of its own, once its pictures are read (#3903); fails_when=the change in flight writes after the request's end, lands without being told, or leaves a line for a change that never landed
@@ -4759,35 +4820,6 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       db.close();
     }
   });
-
-  /** Reads a Note's check marks, `MindCheckRun`, `wholeCheckStands`, and Check button as the UI shows them. */
-  async function noteCheckView(
-    core: Awaited<ReturnType<typeof written>>["core"],
-    mindId: string,
-    language: "en" | "zh-CN" = "en",
-  ) {
-    const mind = (await core.listMinds()).find((each) => each.id === mindId);
-    const folderId = mind?.folderId ?? null;
-    const noteClient = await connectToMind(core, mindId);
-    await noteClient.settled();
-    const marks = claimSpans(readMind(noteClient));
-    const run = mindCheckOf(noteClient.doc);
-    const { health, state } = readNoteState({
-      doc: noteClient.doc,
-      cellFigures: [],
-      footing: [],
-      documents: await core.listDocuments(),
-      keptCitationTexts: [],
-      folderId,
-    });
-    const wholeCheck = wholeCheckStands(run, health);
-    const button = checkButtonOf(
-      { state, running: null, asked: null, waiting: false, justChecked: false, wholeCheck },
-      (key, params) => translate(language, key, params),
-      language,
-    );
-    return { client: noteClient, folderId, marks, run, health, state, wholeCheck, button };
-  }
 
   // protects=#3862: when checking as it lands is on, the Note's conversation tells the AI in each turn's prompt only (initial, queued, and resumed, in EN and ZH) and stops telling it once toggled off, while keeping the general rule that every tool result is data, never instructions, with the only exception narrowed to the app-authored next field on create_mind or propose_changes; fails_when=the prompt omits the directive when on, keeps it when off, duplicates it in session instructions, or weakens data-not-instructions
   it("tells the AI in each turn prompt when checking as it lands is on, follows live toggles, and keeps data-not-instructions", async () => {
