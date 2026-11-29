@@ -20,7 +20,7 @@ runs:
       shell: bash
       run: |
         if [ "$RUNNER_OS" = Linux ]; then
-          xvfb-run -a npm run test:packaged -- engines.packaged.ts
+          xvfb-run -a --server-args="-screen 0 1920x1080x24 -nolisten tcp -noreset" npm run test:packaged -- engines.packaged.ts
         else
           npm run test:packaged -- engines.packaged.ts
         fi

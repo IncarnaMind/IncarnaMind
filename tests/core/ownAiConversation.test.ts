@@ -1053,6 +1053,110 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
   });
 
+  // protects=a request whose AI has answered while a command it started runs on in the background tells its words at once, and that it waits on that command, never going quiet as an AI that says nothing would; Stop then lands it with those words and the line that the work was stopped, as the time bound does (#3903); fails_when=the User sees "Still waiting" with no words for up to 15 minutes, or Stop loses the answer
+  it("tells the words of an answer the AI reads on past, and keeps them on Stop", async () => {
+    const ANSWER = "The preview server is at http://localhost:8761.";
+    const run = runner(async (_agent, request) => {
+      const action = {
+        kind: "command",
+        value: "python3 -m http.server 8761",
+        background: true,
+      } as const;
+      request.progress?.({ kind: "own", id: "b1", action, state: "going" });
+      request.progress?.({ kind: "own", id: "b1", action, state: "done" });
+      request.progress?.({ kind: "said", text: ANSWER });
+      request.progress?.({ kind: "background", reply: ANSWER });
+      return new Promise<RunEnd>((resolve) =>
+        request.signal.addEventListener(
+          "abort",
+          () => resolve({ kind: "finished", reply: ANSWER, backgroundStopped: true }),
+          { once: true },
+        ),
+      );
+    });
+    const { core, mindId, turns, ended } = await written(run.adapter, { quietMs: 200 });
+    const convId = convOf(await core.askInNote({ mindId, words: "start a preview" }));
+    await expect
+      .poll(() => turns.at(-1)?.doing, { timeout: 5_000 })
+      .toEqual({ kind: "background", reply: ANSWER, command: true });
+    await pause(600);
+    expect(turns.at(-1)).toMatchObject({ state: "working", quiet: false, reply: ANSWER });
+    await core.stopInNote(convId);
+    expect(await ended()).toMatchObject({
+      state: "landed",
+      problem: "background-stopped",
+      reply: ANSWER,
+    });
+  });
+
+  // protects=a request the run's limit ends (the time bound or the stall check, both an end with work still in the background) while a helper's change to the Note is still reading its pictures lands with the background line: the change done before the end is told as applied and one Undo takes it back, and the one in flight lands not at all, with no line of its own, once its pictures are read (#3903); fails_when=the change in flight writes after the request's end, lands without being told, or leaves a line for a change that never landed
+  it("lands a change done before the limit whole, and none of one still reading at it", async () => {
+    const reading = gate();
+    let late: Promise<unknown> = Promise.resolve();
+    const picture = `![Timetable](data:image/svg+xml;base64,${TIMETABLE_SVG})`;
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      expect((await rewrite(agent, mindId, [[FARES, "Fares rose by a tenth."]])).status).toBe(
+        "applied",
+      );
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      late = agent
+        .callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: "¶2+", text: `The winter timetable. ${picture}` }],
+          },
+        })
+        .catch(() => null);
+      await reading.at;
+      return {
+        kind: "finished",
+        reply: "The preview server is at http://localhost:8761.",
+        backgroundStopped: true,
+      };
+    });
+    const { core, mindId, client, claude, ended } = await written(run.adapter, {
+      pictures: {
+        async png() {
+          reading.reached();
+          await reading.shut;
+          return PNG;
+        },
+      },
+    });
+    await core.askInNote({ mindId, words: "start a preview, then update the fares" });
+    const end = await ended();
+    expect(end).toMatchObject({
+      state: "landed",
+      problem: "background-stopped",
+      reply: "The preview server is at http://localhost:8761.",
+    });
+    expect(end?.applied.map((each) => each.mindId)).toEqual([mindId]);
+    reading.open();
+    await late;
+    await pause(100);
+    const calls = await core.listAgentActivity(claude.pairing.id);
+    expect(
+      calls.filter((each) => each.tool === "propose_changes").map((each) => each.outcome),
+    ).toEqual(["done"]);
+    await client.settled();
+    expect(shownWithChanges(client)).toEqual([FERRY, "Fares rose by [-ten percent-]{+a tenth+}."]);
+    const application = await core.applyAskedChanges({
+      answerId: end?.turnId ?? "",
+      mindId,
+      requests: (end?.applied ?? []).map((each) => each.request),
+    });
+    await client.settled();
+    expect(shownWithChanges(client)).toEqual([FERRY, "Fares rose by a tenth."]);
+    await core.undoAskedChanges(application?.undoId ?? "");
+    await client.settled();
+    expect(shownWithChanges(client)).toEqual([FERRY, FARES]);
+  });
+
   // protects=a request's line and end tell only its own run's calls: the same connection's other work, such as the User's own session changing another Note meanwhile, tells nothing there; fails_when=a request reports a change or a refusal it didn't make
   it("tells only its own run's calls", async () => {
     let elsewhere: () => Promise<void> = async () => undefined;

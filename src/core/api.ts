@@ -14036,7 +14036,12 @@ export type NoteDoing =
   | { kind: "writing"; tool: AgentToolName; text: string }
   /** The Document of the quote the AI is writing, by its name (#3677). */
   | { kind: "quoting"; document: string }
-  | { kind: "compacting" };
+  | { kind: "compacting" }
+  /**
+   * It answered with `reply`, and waits on work it put in the background (#3903): `command`, that
+   * work is a command it started so.
+   */
+  | { kind: "background"; reply: string; command: boolean };
 
 /**
  * A request the User made of their own AI about a Note (#3419), as IncarnaMind keeps it for that

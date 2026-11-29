@@ -203,6 +203,9 @@ const testOwnCodex =
 /** Test-only launch flag: the same for the User's OpenCode (#3653), so no test starts the computer's own `opencode`. */
 const testOwnOpenCode =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_OPENCODE : undefined;
+/** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
+const testOwnAiRunMs =
+  import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
 
 function ollamaApp(): OllamaApp {
   if (import.meta.env.MODE === "test") {
@@ -1219,6 +1222,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
                 stallMs: testOwnAiStallMs,
                 codexStallMs: testOwnAiStallMs,
               }),
+              ...(testOwnAiRunMs > 0 && { runMs: testOwnAiRunMs }),
             }),
           }),
           claudeCodeInstaller: testClaudeCodeInstaller(

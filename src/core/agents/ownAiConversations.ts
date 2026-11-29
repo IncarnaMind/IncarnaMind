@@ -157,6 +157,7 @@ const BEGUN: Record<OwnAiProgress["kind"], boolean> = {
   compacted: true,
   taken: true,
   answered: true,
+  background: true,
 };
 
 export interface OwnAiConversationsOptions {
@@ -1495,7 +1496,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             calls > 0 ||
             confirming > 0 ||
             compacting ||
-            waitingOn.size > 0
+            waitingOn.size > 0 ||
+            current?.doing?.kind === "background"
           )
             return;
           if (performance.now() - heardAt < quietMs) return;
@@ -1765,6 +1767,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       const now = current;
       if (!now) return;
+      if (step.kind === "background") {
+        now.written = step.reply;
+        now.doing = {
+          kind: "background",
+          reply: step.reply,
+          command: now.steps.some(
+            (each) =>
+              each.kind === "own" && each.action.kind === "command" && each.action.background,
+          ),
+        };
+        now.saidForStep = false;
+        tellWorking();
+        return;
+      }
       if (step.kind === "own") {
         const taken = ownStep(now, step.id, step.action);
         if (step.state === "refused") taken.by = "refused";
@@ -2207,7 +2223,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         current,
         lost
           ? { state: "failed", problem: lost }
-          : signal.aborted
+          : signal.aborted && !(end.kind === "finished" && end.backgroundStopped)
             ? { state: "stopped", problem: null }
             : answeredOf(current, end),
         end.kind === "finished" ? end.reply.trim() : "",
