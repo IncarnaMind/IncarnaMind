@@ -109,6 +109,8 @@ export interface CheckTask {
    */
   task: string;
   sentences: { n: number; text: string; row?: string; column?: string }[];
+  /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
+  sheets?: string[];
 }
 
 export type NotJudgedReason =
@@ -445,6 +447,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const grids = new Map<Y.XmlElement, TableLayout>();
         const task = nameOf(sentences);
         keep(task, mindId, sentences);
+        const sheets = verification?.sheets
+          ? Object.entries(verification.sheets)
+              .sort(([a], [b]) => Number(a) - Number(b))
+              .map(([, sheet]) => sheet)
+          : undefined;
         return {
           ok: true,
           value: {
@@ -455,6 +462,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               // A file's row is given whole with its headings.
               ...(verification === null && cellHeadings(sentence.element, grids)),
             })),
+            ...(sheets && sheets.length > 0 && { sheets }),
           },
         };
       });

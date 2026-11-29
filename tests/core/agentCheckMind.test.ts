@@ -4,7 +4,7 @@
  * Documents on the User's model, the Note carries the marks, and the agent gets back each claim
  * that needs a look with what the Document says.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
@@ -15,6 +15,7 @@ import {
   type AnswerAnalysis,
 } from "../../src/core/api";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { checkRows, noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noAnalysisOutput } from "../../src/shared/analysis";
@@ -33,6 +34,7 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
+import { xlsxOf } from "../helpers/office";
 
 const TIDES = [
   "# Tides",
@@ -1835,5 +1837,196 @@ describe("an outside agent has its Note checked (#3317)", () => {
       claims: [{ sentence: CLAIM, result: "not-checked", reason: "library-unsettled" }],
     });
     expect(calls).toHaveLength(1);
+  });
+
+  // protects=check_mind_yourself delivers ordered workbook sheet context (`sheets`) for handed-over workbooks while omitting it for plain Notes, and carries the own-AI judging rules (#3506); fails_when=a workbook check task drops sheet unit/notes context, a plain Note gains unexpected `sheets`, or `how` drops the sheet/sources/qualifier/change rules.
+  it("includes ordered workbook sheets context in check_mind_yourself for handed-over workbooks and omits it for plain Notes (#3506)", async () => {
+    const sources = await createSourceFolder();
+    const { core } = await startAgentsCore(
+      scriptedModel(() => ({ text: "" })),
+      {
+        canvasFiles: createCanvasFiles(join(sources, "canvases")),
+      },
+    );
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Report.md",
+        "# Report\n\nExpected 2026 growth is about 5%.\n",
+      ),
+    ]);
+    if (!doc) throw new Error("Missing Report.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "Finance", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const wbPath = join(sources, "outlook.xlsx");
+    writeFileSync(
+      wbPath,
+      xlsxOf([
+        {
+          name: "Notes",
+          rows: [["All amounts in USD thousands unless stated otherwise."]],
+        },
+        {
+          name: "Summary",
+          rows: [
+            ["GBP m unless stated. Benchmarks are working assumptions."],
+            ["Metric", "Value"],
+            ["Expected revenue growth 2026", "5.0%"],
+          ],
+        },
+        {
+          name: "Sources",
+          rows: [
+            ["#", "Source", "Used for"],
+            [1, "Report.md", "Board outlook of about 5% growth"],
+          ],
+        },
+      ]),
+    );
+
+    const handed = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: wbPath } }),
+    );
+    const wbTask = structured<{
+      task: string;
+      how: string;
+      sentences: { n: number; text: string }[];
+      sheets?: string[];
+    }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: handed.mindId } }));
+
+    expect(wbTask.sheets).toHaveLength(3);
+    expect(wbTask.sheets?.[0]).toContain('Sheet "Notes":');
+    expect(wbTask.sheets?.[0]).toContain("All amounts in USD thousands unless stated otherwise.");
+    expect(wbTask.sheets?.[1]).toContain('Sheet "Summary":');
+    expect(wbTask.sheets?.[1]).toContain("GBP m unless stated");
+    expect(wbTask.sheets?.[2]).toContain('Sheet "Sources":');
+    expect(wbTask.sheets?.[2]).toContain("Board outlook of about 5% growth");
+    expect(wbTask.sentences.map((s) => s.text).join("\n")).not.toContain(
+      "All amounts in USD thousands",
+    );
+    expect(wbTask.how).toContain("When `sheets` are included");
+    expect(wbTask.how).toContain("source or reference list");
+    expect(wbTask.how).toContain("never to another table that has its own");
+    expect(wbTask.how).toContain("always give `change` when contradicted");
+
+    // A long text-only cover/notes sheet is capped the same way as checked sheets (MAX_SHEET_TEXT_CHARS = 8,000).
+    const longNotesPath = join(sources, "long-notes.xlsx");
+    writeFileSync(
+      longNotesPath,
+      xlsxOf([
+        {
+          name: "Notes",
+          rows: Array.from({ length: 250 }, (_, index) => [
+            `Note line ${index + 1}: ${"x".repeat(45)}`,
+          ]),
+        },
+        {
+          name: "Summary",
+          rows: [
+            ["Metric", "Value"],
+            ["Expected revenue growth 2026", "5.0%"],
+          ],
+        },
+      ]),
+    );
+    const longHanded = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: longNotesPath } }),
+    );
+    const longTask = structured<{ sheets?: string[]; sentences: { n: number; text: string }[] }>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: longHanded.mindId },
+      }),
+    );
+    expect(longTask.sheets).toHaveLength(2);
+    expect(longTask.sheets?.[0]).toContain("more rows omitted");
+    expect(longTask.sheets?.[0]?.length ?? 0).toBeLessThanOrEqual(8_100);
+    expect(longTask.sentences.map((s) => s.text).join("\n")).not.toContain("Note line 1:");
+
+    const { mindId: noteId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Plain note", folderId: folder.id, markdown: "Growth is about 5%." },
+      }),
+    );
+    const noteTask = structured<{ sheets?: string[] }>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
+    );
+    expect(noteTask.sheets).toBeUndefined();
+  });
+
+  // protects=the frozen in-app check request holds none of the new own-AI wording from #3506, while check_mind_yourself carries it (#3506); fails_when=any own-AI-only wording leaks into the in-app claim-check prompt.
+  it("keeps the new own-AI judging wording out of in-app check requests (#3506)", async () => {
+    const calls: ModelCall[] = [];
+    const model = scriptedModel(
+      (call) => {
+        calls.push(call);
+        return { text: "Verdict: supported\nExplanation: Stated.\nEvidence: []" };
+      },
+      { generate: (call) => ({ text: sortReply(call.prompt) }) },
+    );
+    const { core } = await startAgentsCore(model);
+    const saved = await core.saveChatProvider({
+      kind: "anthropic",
+      apiKey: "sk-test",
+      modelId: "claude-haiku-5-5",
+    });
+    if (saved.service) await core.allowDataFlow("checks", saved.service.id);
+
+    const sources = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Outlook.md", "# Outlook\n\nGrowth is about 5%.\n"),
+    ]);
+    if (!doc) throw new Error("Missing Outlook.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "Outlook", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const { mindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Check", folderId: folder.id, markdown: "Growth is about 5%." },
+      }),
+    );
+
+    const ownTask = structured<{ how: string }>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+    const ownOnlyPhrases = [
+      "never to another table that has its own",
+      "displays an approximate Document figure",
+      "what the writer explicitly labels as their own assumption",
+      "source or reference list",
+      "When `sheets` are included",
+      "always give `change` when contradicted",
+      "label or qualifier the Passage never states or denies",
+    ];
+    for (const phrase of ownOnlyPhrases) {
+      expect(ownTask.how).toContain(phrase);
+    }
+
+    calls.length = 0;
+    await core.checkMind({ requestId: "in-app-check", mindId, mode: "all" });
+    const inAppText = calls.map((call) => `${call.system ?? ""}\n${call.prompt}`).join("\n");
+    expect(inAppText.length).toBeGreaterThan(0);
+    for (const phrase of ownOnlyPhrases) {
+      expect(inAppText).not.toContain(phrase);
+    }
   });
 });
