@@ -569,6 +569,8 @@ export interface AgentCheckTask {
   /** How to judge the sentences and hand the results back; with none, that none is left. */
   how: string;
   sentences: { n: number; text: string; row?: string; column?: string }[];
+  /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
+  sheets?: string[];
   /** With no sentence left, the results the Note holds (#3465). */
   checked?: AgentCheckedNote;
 }
@@ -5489,8 +5491,14 @@ export function createAgentAccess(
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
-          const { task, sentences } = found.value;
-          const given = { mindId: mind.id, title: mindName(mind), task, sentences };
+          const { task, sentences, sheets } = found.value;
+          const given = {
+            mindId: mind.id,
+            title: mindName(mind),
+            task,
+            sentences,
+            ...(sheets && { sheets }),
+          };
           if (sentences.length > 0) {
             return {
               result: { ...given, how: howToJudge(mind.folderId) },
