@@ -24,6 +24,7 @@ import {
   pointAndClick,
   pointAt,
   removeDataFolder,
+  secondWindow,
   setLanguage,
   setWindowSize,
   sidebarFolder,
@@ -115,6 +116,33 @@ async function sendNoteAsk(window: Page, text: string) {
   await window.keyboard.type(text);
   await window.keyboard.press("Enter");
   return { box, input };
+}
+
+/**
+ * Every control that reviews a change, noted in the window the moment any of them is drawn: what
+ * the returned function reads.
+ */
+async function watchReview(window: Page): Promise<() => Promise<string[]>> {
+  await window.evaluate(() => {
+    const review = [
+      "proposals-line",
+      "proposals-accept-all",
+      "proposals-reject-all",
+      "change-bar",
+      "change-accept",
+      "change-reject",
+      "note-ask-accept-all",
+    ];
+    const seen = new Set<string>();
+    Object.assign(globalThis, { reviewSeen: seen });
+    new MutationObserver(() => {
+      for (const id of review) {
+        if (document.querySelector(`[data-testid="${id}"]`)) seen.add(id);
+      }
+    }).observe(document.body, { subtree: true, childList: true, attributes: true });
+  });
+  return () =>
+    window.evaluate(() => [...(globalThis as unknown as { reviewSeen: Set<string> }).reviewSeen]);
 }
 
 async function acceptCheckpointsOf(window: Page, mindId: string): Promise<number> {
@@ -568,6 +596,183 @@ test.describe("Note-input and AI-owned Note Cmd+Z (#3839)", () => {
         await undoKey(window);
         await expect(frontMind(window)).toContainText(second);
         await expect(frontMind(window)).not.toContainText(written);
+      } finally {
+        await app.close();
+      }
+    });
+  }
+
+  for (const language of ["en", "zh-CN"] as const) {
+    // protects=a change made while a Note-input request still runs is written into the Note as it is made, and nothing to accept or reject is ever on screen while it runs or after; one Undo after the end takes both changes back; Stop part-way keeps what it wrote, with its line and the one Undo that takes it back, and writes nothing more (ADR-0034, #3885); fails_when=a change waits under Accept all / Reject all or Accept / Reject until the request ends, Undo takes back only part of the request, or a stopped request takes back or leaves waiting what it wrote
+    test(`a change made while the request runs is written at once, with nothing to review, and one Undo takes the request back, stopped or not (${language})`, async () => {
+      test.setTimeout(120_000);
+      const copy =
+        language === "en"
+          ? {
+              title: "Harbour notes",
+              seed: "The harbour handled 1,240 ship calls in 2025.",
+              ask: "Add a summary of the ferry interviews",
+              first: "The 07:40 crossing from Kestrel Bay leaves late most weeks",
+              second: "Commuters miss the 08:15 train when it does.",
+            }
+          : {
+              title: "港口笔记",
+              seed: "2025 年港口接待了 1,240 次靠港。",
+              ask: "加一段渡轮访谈的总结",
+              first: "红隼湾工作日 07:40 的班次大多晚点",
+              second: "晚点时，通勤者会错过 08:15 的火车。",
+            };
+      const { app, window } = await launchApp(dataDir, {
+        home,
+        ownAi: join(bin, "claude"),
+        extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+      });
+      await acceptPlainTextKeys(window);
+      try {
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        await setWindowSize(app, window, 1440, 900);
+        const { folderId } = await connectClaude(window);
+        const mindId = await writeNote(window, copy.title, [{ text: copy.seed }], { folderId });
+        await openMind(window, mindId);
+        const reviewSeen = await watchReview(window);
+
+        await setStep(0);
+        await nextRun("summary-two");
+        const { box } = await sendNoteAsk(window, copy.ask);
+        const pill = box.getByTestId("note-ask-pill");
+        await expect(frontMind(window)).toContainText(copy.first, { timeout: 30_000 });
+        await expect(pill).toHaveAttribute("data-state", "working");
+        expect(await reviewSeen()).toEqual([]);
+
+        await setStep(1);
+        await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 30_000 });
+        await expect(frontMind(window)).toContainText(copy.second);
+        await expect(frontMind(window)).toContainText(copy.first);
+        await expect(box.getByTestId("note-ask-undo")).toBeVisible();
+        expect(await reviewSeen()).toEqual([]);
+
+        await pointAndClick(window, box.getByTestId("note-ask-undo"));
+        await expect(frontMind(window)).not.toContainText(copy.first);
+        await expect(frontMind(window)).not.toContainText(copy.second);
+        await expect(frontMind(window)).toContainText(copy.seed);
+
+        await setStep(0);
+        await nextRun("summary-two");
+        await sendNoteAsk(window, copy.ask);
+        await expect(frontMind(window)).toContainText(copy.first, { timeout: 30_000 });
+        await pointAndClick(window, box.getByTestId("note-ask-stop"));
+        await expect(box.getByTestId("note-ask-stop")).toHaveCount(0);
+        await expect(box.getByTestId("note-ask-undo")).toBeVisible();
+        await expect(frontMind(window)).toContainText(copy.first);
+        await expect(frontMind(window)).not.toContainText(copy.second);
+        await expect(frontMind(window).locator("ins, del, .proposal-node")).toHaveCount(0);
+        expect(await reviewSeen()).toEqual([]);
+        await pointAndClick(window, box.getByTestId("note-ask-undo"));
+        await expect(frontMind(window)).not.toContainText(copy.first);
+        await expect(frontMind(window)).toContainText(copy.seed);
+        expect(await reviewSeen()).toEqual([]);
+      } finally {
+        await app.close();
+      }
+    });
+  }
+
+  for (const language of ["en", "zh-CN"] as const) {
+    // protects=a second window with the same Note open draws a running request's changes as written too, from the first change through the end, Stop pressed there included, so neither window ever shows Accept or Reject for them; the window that asked applies them, and its one Undo takes the whole request back in both (#3901); fails_when=the second window shows a running request's changes waiting under Accept all / Reject all or Accept / Reject, or flashes them so when the request ends
+    test(`a second window on the same Note shows a running request's changes as written, never to review (${language})`, async () => {
+      test.setTimeout(150_000);
+      const copy =
+        language === "en"
+          ? {
+              title: "Harbour notes",
+              seed: "The harbour handled 1,240 ship calls in 2025.",
+              ask: "Add a summary of the ferry interviews",
+              first: "The 07:40 crossing from Kestrel Bay leaves late most weeks",
+              second: "Commuters miss the 08:15 train when it does.",
+            }
+          : {
+              title: "港口笔记",
+              seed: "2025 年港口接待了 1,240 次靠港。",
+              ask: "加一段渡轮访谈的总结",
+              first: "红隼湾工作日 07:40 的班次大多晚点",
+              second: "晚点时，通勤者会错过 08:15 的火车。",
+            };
+      const { app, window } = await launchApp(dataDir, {
+        home,
+        ownAi: join(bin, "claude"),
+        extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+      });
+      await acceptPlainTextKeys(window);
+      try {
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        await setWindowSize(app, window, 1440, 900);
+        const { folderId } = await connectClaude(window);
+        const mindId = await writeNote(window, copy.title, [{ text: copy.seed }], { folderId });
+        await openMind(window, mindId);
+        const other = await secondWindow(app);
+        await setWindowSize(app, other, 1440, 900);
+        await openMind(other, mindId);
+        const reviewSeen = await watchReview(window);
+        const reviewSeenThere = await watchReview(other);
+        const otherBox = noteAskBox(other);
+
+        await setStep(0);
+        await nextRun("summary-two");
+        const { box } = await sendNoteAsk(window, copy.ask);
+        await expect(frontMind(other)).toContainText(copy.first, { timeout: 30_000 });
+        await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "working");
+        expect(await reviewSeenThere()).toEqual([]);
+
+        await setStep(1);
+        await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+          timeout: 30_000,
+        });
+        for (const each of [window, other]) {
+          await expect(frontMind(each)).toContainText(copy.second);
+          await expect(frontMind(each)).toContainText(copy.first);
+          await expect(frontMind(each).locator("ins, del, .proposal-node")).toHaveCount(0);
+        }
+        expect(await reviewSeen()).toEqual([]);
+        expect(await reviewSeenThere()).toEqual([]);
+        await pointAndClick(window, box.getByTestId("note-ask-undo"));
+        for (const each of [window, other]) {
+          await expect(frontMind(each)).not.toContainText(copy.first);
+          await expect(frontMind(each)).toContainText(copy.seed);
+        }
+
+        // Stopped from the window that didn't ask, showing the conversation picked from History:
+        // what was written stays, with its Undo.
+        const toggle = other
+          .locator('[data-testid="tab-group"][data-focused]')
+          .getByTestId("note-ask-conversation-toggle");
+        await pointAndClick(other, toggle);
+        await pointAndClick(other, other.getByTestId("conversation-history-button"));
+        const history = other.getByTestId("note-history-popover");
+        await pointAndClick(other, history.getByTestId("note-history-row-pick").first());
+        await expect(history).toHaveCount(0);
+        await expect(other.getByTestId("conversation-name")).toHaveText(copy.ask);
+        await pointAndClick(other, toggle);
+        await expect(other.getByTestId("conversation-name")).toHaveCount(0);
+        await setStep(0);
+        await nextRun("summary-two");
+        await sendNoteAsk(window, copy.ask);
+        await expect(frontMind(other)).toContainText(copy.first, { timeout: 30_000 });
+        await pointAndClick(other, otherBox.getByTestId("note-ask-stop"));
+        await expect(box.getByTestId("note-ask-undo")).toBeVisible({ timeout: 30_000 });
+        for (const each of [window, other]) {
+          await expect(frontMind(each)).toContainText(copy.first);
+          await expect(frontMind(each)).not.toContainText(copy.second);
+          await expect(frontMind(each).locator("ins, del, .proposal-node")).toHaveCount(0);
+        }
+        expect(await reviewSeen()).toEqual([]);
+        expect(await reviewSeenThere()).toEqual([]);
+        await pointAndClick(window, box.getByTestId("note-ask-undo"));
+        for (const each of [window, other]) {
+          await expect(frontMind(each)).not.toContainText(copy.first);
+          await expect(frontMind(each)).toContainText(copy.seed);
+        }
       } finally {
         await app.close();
       }

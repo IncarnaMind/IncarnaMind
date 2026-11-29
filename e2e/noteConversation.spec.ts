@@ -2454,6 +2454,67 @@ test("a request that writes into an empty Note starts at its first line, the emp
   }
 });
 
+test("a request whose AI reads in the background keeps working, Stop shown, until its helper has finished and the summary is in the Note; one that ends with no words and no change says so and offers to ask again, in English and Chinese (#3897)", async () => {
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await harbourNote(window);
+    await newMind(window, { title: true });
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const editor = group.getByTestId("mind-editor");
+    const lines = editor.locator(":scope > :is(h1, h2, h3, p)");
+    const panel = group.getByTestId("note-ask-panel");
+    const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
+    await stepTo(0);
+    await nextRun("summary-background");
+    const before = (await outcomesOf(window, mindId)).length;
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("Write the summary of these interviews");
+    await window.keyboard.press("Enter");
+    // Its turn has ended with its helper still reading: the request still works, and can be stopped.
+    await expect(group.getByTestId("note-ask-pill-text")).toContainText(
+      "reading the interviews in parallel",
+    );
+    await window.waitForTimeout(1_500);
+    await expect(group.getByTestId("note-ask-stop")).toBeVisible();
+    expect((await outcomesOf(window, mindId)).at(-1)).toBe("working");
+    await expect(lines).toHaveCount(1);
+    await capture(window, "conversation-background-working-en");
+    await stepTo(1);
+    await ended(window, mindId, before);
+    await expect(lines.first()).toHaveText("Ferry interviews");
+    await expect(lines).toHaveCount(3);
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    await expect(panel.getByTestId("note-column-reply").last()).toContainText(
+      "I wrote a summary of the ferry interviews in your note.",
+    );
+    await capture(window, "conversation-background-landed-en");
+
+    await nextRun("silent");
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("Where is the summary?");
+    await window.keyboard.press("Enter");
+    await ended(window, mindId, before + 1);
+    const turn = panel.getByTestId("note-column-turn").last();
+    const problem = turn.getByTestId("note-ask-problem");
+    const again = turn.getByTestId("note-ask-try-again");
+    await expect(problem).toContainText("Claude Code ended without a reply.");
+    await expect(again).toHaveText("Try again");
+    await expect(turn.getByTestId("note-column-steps-toggle")).toHaveCount(0);
+    await capture(window, "conversation-no-reply-en");
+    await setLanguage(window, "zh-CN");
+    await expect(problem).toContainText("Claude Code 没有回复就结束了。");
+    await expect(again).toHaveText("重试");
+    await capture(window, "conversation-no-reply-zh");
+    await setLanguage(window, "en");
+    const turns = (await outcomesOf(window, mindId)).length;
+    await pointAndClick(window, turn.getByTestId("note-ask-try-again"));
+    await expect.poll(async () => (await outcomesOf(window, mindId)).length).toBe(turns + 1);
+  } finally {
+    await app.close();
+  }
+});
+
 test("the conversation follows across Notes at rest and during a run, marks Note changes above bubbles, locks while running, and shows Open instead of Undo when a reply edits another Note, in English and Chinese (#3731)", async () => {
   const { app, window } = await launched();
   try {

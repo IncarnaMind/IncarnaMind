@@ -665,9 +665,10 @@ export function CitationView({
 
   const menuId = useId();
   const objectMenu = useObjectMenu({ kind: "citation", id: menuId });
+  const canOpen = Boolean(state.documentId ?? attributes.documentId) && !onScreen;
   const here = {
     ...(state.reason !== "document-removed" &&
-      !onScreen && {
+      canOpen && {
         "citation.open": () => openFromCardRef.current(),
       }),
     ...(choices.update && { "citation.update": choices.update }),
@@ -1505,15 +1506,17 @@ function CitationCard({
         )}
         {state.check === "not-found" ? (
           <>
-            <button
-              type="button"
-              data-testid="citation-open-anyway"
-              className="citation-card-action citation-card-action--primary"
-              // With the quote: the viewer washes it amber wherever it does find it.
-              onClick={() => onOpen(true)}
-            >
-              {t(`citation.openAnyway.${opens}`)}
-            </button>
+            {Boolean(state.documentId ?? attributes.documentId) && (
+              <button
+                type="button"
+                data-testid="citation-open-anyway"
+                className="citation-card-action citation-card-action--primary"
+                // With the quote: the viewer washes it amber wherever it does find it.
+                onClick={() => onOpen(true)}
+              >
+                {t(`citation.openAnyway.${opens}`)}
+              </button>
+            )}
             {onRemove && (
               <button
                 type="button"
@@ -1535,7 +1538,7 @@ function CitationCard({
               </button>
             )}
           </>
-        ) : onUpdate || onKeep ? null : (
+        ) : onUpdate || onKeep || !(state.documentId ?? attributes.documentId) ? null : (
           <button
             type="button"
             data-testid="citation-open"

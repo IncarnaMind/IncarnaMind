@@ -119,3 +119,12 @@ export function lastingWords(
       .join(t("ownAsk.lasting.then")),
   };
 }
+
+/**
+ * Whether words the AI said while it worked are the reply's own, or one of the results the reply
+ * joins (#3897), each set apart by a blank line.
+ */
+export const saidInReply = (said: string, reply: string): boolean => {
+  const words = said.trim();
+  return words !== "" && reply !== "" && `\n\n${reply}`.includes(`\n\n${words}`);
+};

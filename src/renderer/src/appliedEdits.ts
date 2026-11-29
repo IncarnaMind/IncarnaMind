@@ -83,14 +83,13 @@ import {
 import { historyEditor, keptHistory, onHistoryEnd, onHistoryShown } from "./editor/keptHistories";
 import { noteExtensions } from "./editor/noteSchema";
 import {
-  applyingIn,
+  drawApplying,
   editorDoc,
   type PendingProposal,
   pendingIn,
   proposalsIn,
   resolveInEditor,
   rewrittenParagraphOf,
-  setApplying,
 } from "./editor/proposalReview";
 import { blockAt } from "./editor/writingPlace";
 import { speak } from "./editWithAi";
@@ -260,7 +259,7 @@ function followHistory(history: object, editor: Editor | null): void {
 const lineHolds = (line: AppliedLine, applied: KeptApplying | undefined) =>
   line.kind === "held" || (applied?.followed?.onTop() ?? false);
 
-function asEditStep(edit: KeptApplying, editor: Editor, change: () => void): void {
+function asEditStep<T>(edit: KeptApplying, editor: Editor, change: () => T): T {
   const stack = undoStackOf(editor);
   const last = edit.steps.at(-1);
   if (stack && last && stack.undoStack.at(-1) === last) {
@@ -269,7 +268,7 @@ function asEditStep(edit: KeptApplying, editor: Editor, change: () => void): voi
   } else stack?.stopCapturing();
   const before = stack?.undoStack.at(-1);
   try {
-    change();
+    return change();
   } finally {
     const after = stack?.undoStack.at(-1);
     if (after && after !== before) edit.steps.push(after);
@@ -296,16 +295,6 @@ function dropSteps(edit: Applying): void {
   const stack = undoStackOf(edit.editor);
   if (stack) takeOutOfHistory(stack, new Set(edit.steps));
   edit.steps = [];
-}
-
-function drawApplying(editor: Editor, request: string, applying: boolean): void {
-  if (editor.isDestroyed) return;
-  const now = applyingIn(editor.state);
-  if (now.has(request) === applying) return;
-  const next = new Set(now);
-  if (applying) next.add(request);
-  else next.delete(request);
-  setApplying(editor, next);
 }
 
 /** Before the edit is asked for, so none of its updates is missed. Null before the editor is bound. */
@@ -534,6 +523,84 @@ function keptLineOf(leftOut: readonly LeftOutPart[]): KeptLine | null {
 }
 
 export const appliedMessage = (blocks: ChangedBlocks) => appliedText(t, blocks);
+
+/**
+ * Counts blocks newly inserted into the Note for the applied-edit line ("Added N paragraphs").
+ */
+function insertedBlocksOf(doc: ProseMirrorNode, ids: readonly string[]): ChangedBlocks {
+  let paragraphs = 0;
+  let tables = 0;
+  let firstText = "";
+  for (const id of ids) {
+    const found = blockAt(doc, id);
+    if (!found) continue;
+    if (found.node.type.name === "table") {
+      tables++;
+      continue;
+    }
+    found.node.descendants((node) => {
+      if (node.type.name === "table") {
+        tables++;
+        return false;
+      }
+      if (node.type.name === "paragraph" || node.type.name === "heading") {
+        paragraphs++;
+        if (firstText === "" && node.textContent.trim() !== "") {
+          firstText = node.textContent;
+        }
+        return false;
+      }
+      return !node.isTextblock;
+    });
+    if (found.node.type.name === "paragraph" || found.node.type.name === "heading") {
+      paragraphs++;
+      if (firstText === "" && found.node.textContent.trim() !== "") {
+        firstText = found.node.textContent;
+      }
+    }
+  }
+  const named =
+    paragraphs === 1 && tables === 0 && firstText.trim() !== ""
+      ? { start: firstText.trim().slice(0, 60), added: true as const }
+      : undefined;
+  return {
+    paragraphs: Math.max(paragraphs, tables === 0 ? ids.length : 0),
+    tables,
+    added: true,
+    ...(named && { named }),
+  };
+}
+
+/**
+ * Runs a local insertion (such as "Put it in the Note", #3889) as one Undo step of the Note with
+ * the applied-edit line and Undo button over what was written.
+ */
+export function applyInsertedBlocks(
+  editor: Editor,
+  mindId: string,
+  insert: () => string[] | null,
+): string[] | null {
+  const edit = beginEdit(editor, mindId, crypto.randomUUID());
+  if (!edit) return null;
+  const insertedIds = asEditStep(edit, editor, insert);
+  foldSteps(edit, editor);
+  if (!insertedIds || insertedIds.length === 0 || editor.isDestroyed) {
+    edit.forget();
+    return null;
+  }
+  edit.followed = followSteps(editor, edit.steps);
+  lastApplied.set(historyOwnerOf(editor), edit);
+  const inserted = insertedBlocksOf(editor.state.doc, insertedIds);
+  setAppliedLine(editor, {
+    kind: "applied",
+    blockId: insertedIds[0] ?? null,
+    blocks: inserted,
+    reason: null,
+    kept: null,
+  });
+  offerEditorUndo(editor, (t) => appliedText(t, inserted), pageUndoPlace);
+  return insertedIds;
+}
 
 /** Accepts the edit's Proposals as part of its Undo step, and shows the line over it. Returns what changed. */
 function apply(edit: KeptApplying, editor: Editor, request: string, parts?: number): ChangedBlocks {

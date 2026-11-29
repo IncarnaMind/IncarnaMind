@@ -1446,6 +1446,7 @@ export const zhCN = {
   "claim.change.underReview": "这些文字上有一处待你处理的修改，请先接受或拒绝它。",
   "claim.change.title": "建议改为",
   "claim.askToFix": "交给 {agent} 修改",
+  "claim.fixing": "{agent} 正在修改这句话…",
   "claim.group.otherwise": "说法不同",
   "claim.group.so": "说法一致",
   "claim.quotes.show": "查看引文",
@@ -4723,6 +4724,7 @@ export const zhCN = {
   "citation.badge.notFound.on": "未在{location}找到引文",
   "citation.badge.notFound.in": "未在“{location}”中找到引文",
   "citation.badge.notFound.document": "未在“{document}”中找到引文",
+  "citation.badge.notFound.unknown": "未找到引文",
   "citation.badge.found.transcript": "已在转写稿 {location} 处找到引文",
   "citation.badge.notFound.transcript": "未在转写稿 {location} 处找到引文",
   "citation.badge.found.screen": "从共享屏幕读取",
@@ -6900,6 +6902,7 @@ export const zhCN = {
   "meetings.bar.more": "录制的更多操作",
   "meetings.foot.writeNotes": "整理笔记",
   "meetings.foot.writeNotesRequest": "根据通话整理笔记",
+  "meetings.memo.writeNotesRequest": "根据录音整理笔记",
   "meetings.foot.tip": "正在这台电脑上转写。转写稿在这里打开。告诉所有人你正在录音。",
   "meetings.foot.tipCloud": "正在用{provider}转写。转写稿在这里打开。告诉所有人你正在录音。",
   "meetings.foot.tipClose": "关闭",
@@ -8189,6 +8192,7 @@ export const zhCN = {
     "这次运行中，IncarnaMind 只为 hand_over_file 按路径打开文件。请使用共享给这个智能体的文档和笔记。",
   "agents.problem.read-only":
     "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
+  "agents.problem.stopped": "用户已在 IncarnaMind 中停止这个请求，没有写入任何内容。",
   "agents.problem.changed": "智能体读取后，这篇笔记有了改动。重新读取，再提出修改。",
   "agents.problem.waiting": "{paragraph} 已有修订待处理。先在 IncarnaMind 中接受或拒绝。",
   "agents.problem.busy": "IncarnaMind 正在写入 {paragraph}。写完后再试。",
@@ -8235,6 +8239,14 @@ export const zhCN = {
     "第 {sentences} 句的修改没有保留：其中含有句中代表引用或数字的占位字符。如需给出修改，请为这句重新交回同样的结论，只写它前后的文字。",
   "agents.check.changeTooLong":
     "第 {sentences} 句的修改没有保留：它比一句话能有的长度更长（{max} 个字符）。如需给出修改，请为这句重新交回同样的结论，只改这一句。",
+  "agents.check.explainInChinese":
+    "第 {sentences} 句已经标记，但说明是英文，而这篇笔记是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+  "agents.check.explainInEnglish":
+    "第 {sentences} 句已经标记，但说明是中文，而这篇笔记是英文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+  "agents.check.replyExplainInChinese":
+    "第 {sentences} 句已经标记，但说明是英文，而这条回复是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
+  "agents.check.replyExplainInEnglish":
+    "第 {sentences} 句已经标记，但说明是中文，而这条回复是英文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.note.writtenBy": "{name} 写入，{when}",
   "agents.note.wrote": "{name} 新建了笔记“{mind}”",
   "agents.note.changed.one": "{name} 修改了“{mind}”中的 1 个段落",
@@ -8710,6 +8722,8 @@ export const zhCN = {
   "agents.asked.stop": "停止",
   "agents.asked.checkAgain": "再次核对",
   "agents.asked.short.failed": "{agent}已停止",
+  "agents.asked.short.unavailable": "无法核对",
+  "agents.ownCheck.openSettings": "打开设置",
   "agents.ownCheck.problem.signed-out": "{agent} 尚未登录：在终端中登录后，再点“核对”。",
   "agents.ownCheck.problem.too-old":
     "{agent} {found} 版本过旧：请更新到 {lowest} 或更高版本，再点“核对”。",
@@ -8734,6 +8748,7 @@ export const zhCN = {
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.unreadable": "{agent} 未完成就停止了。在 {agent} 中打开这次核对。",
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",
+  "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "提问，或描述要做的修改…",
   "noteAsk.send": "发送",
@@ -8785,6 +8800,11 @@ export const zhCN = {
   "noteAsk.done.held.one": "这篇笔记中有 1 处修改等你确认。",
   "noteAsk.done.held.other": "这篇笔记中有 {count} 处修改等你确认。",
   "noteAsk.busy": "{agent} 还在处理上一个请求。先停止它，再提新的请求。",
+  "agents.ask.inNote.fix":
+    "我笔记里的这句话{verdict}。请根据我的文档改正它，删去文档里没有的内容，其他内容不要改动：\n\n{sentence}{quote}",
+  "agents.ask.inNote.quote": "\n\n我的文档写的是：{quote}",
+  "agents.ask.inNote.fixAll":
+    "我笔记里有 {count} 句需要留意。请根据我的文档逐句改正，删去文档里没有的内容，其他内容不要改动：\n\n{sentences}",
   "noteAsk.readOnly": "{agent} 只能读取。允许它提出修改吗？",
   "noteAsk.allow": "允许",
   "noteAsk.showConversation": "显示对话",
@@ -8836,6 +8856,7 @@ export const zhCN = {
   "noteColumn.moveLeft": "移到左侧",
   "noteColumn.moveDown": "移回笔记下方",
   "noteColumn.copy": "拷贝",
+  "noteColumn.putInNote": "放入笔记",
   "noteColumn.sendAgain": "再次发送",
   "noteColumn.edit": "编辑",
   "noteColumn.waiting": "等待中",
@@ -9017,6 +9038,8 @@ export const zhCN = {
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",
   "noteAsk.problem.compaction": "{agent} 压缩这篇笔记的对话十分钟仍未完成，已停止。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
+  "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
+  "noteAsk.problem.background-stopped": "{agent} 的后台任务仍在运行，已停止。",
   "noteAsk.problem.isolation": "{agent} 带有你所在组织设置的钩子或插件，无法在这里运行。",
   "noteAsk.problem.access": "{agent} 已无法读取这篇笔记，已停止。",
   "noteAsk.problem.beyond-reach":

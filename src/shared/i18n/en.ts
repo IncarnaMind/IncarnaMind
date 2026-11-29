@@ -1512,6 +1512,7 @@ export const en = {
     "A change waiting for you covers these words. Accept or reject it first.",
   "claim.change.title": "Suggested change",
   "claim.askToFix": "Ask {agent} to fix it",
+  "claim.fixing": "{agent} is fixing this sentence…",
   "claim.group.otherwise": "Says otherwise",
   "claim.group.so": "Says so",
   "claim.quotes.show": "Show quotes",
@@ -4966,6 +4967,7 @@ export const en = {
   "citation.badge.notFound.on": "Quote not found on {location}",
   "citation.badge.notFound.in": "Quote not found in {location}",
   "citation.badge.notFound.document": "Quote not found in {document}",
+  "citation.badge.notFound.unknown": "Quote not found",
   "citation.badge.found.transcript": "Quote found in the transcript at {location}",
   "citation.badge.notFound.transcript": "Quote not found in the transcript at {location}",
   "citation.badge.found.screen": "Read from the shared screen",
@@ -7356,6 +7358,7 @@ export const en = {
   "meetings.bar.more": "More for the recording",
   "meetings.foot.writeNotes": "Write notes",
   "meetings.foot.writeNotesRequest": "Write the notes from the call",
+  "meetings.memo.writeNotesRequest": "Write the notes from the recording",
   "meetings.foot.tip":
     "Transcribing on this computer. The Transcript opens here. Tell everyone you’re recording.",
   "meetings.foot.tipCloud":
@@ -8754,6 +8757,7 @@ export const en = {
     "This note changed after the agent read it. Read it again, then propose the changes again.",
   "agents.problem.waiting":
     "{paragraph} already has changes waiting in IncarnaMind. Accept or reject them there first.",
+  "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
   "agents.problem.busy": "IncarnaMind is writing {paragraph} now. Try again once it’s done.",
   // Why a change built on an older version of a note was refused (#3371): its true cause.
   "agents.problem.changedByYou":
@@ -8807,6 +8811,14 @@ export const en = {
     "No change was kept for sentence {sentences}: it holds the character that stands for a Citation or figure in the sentence. To give one, report that sentence again with the same verdict and only the words around it.",
   "agents.check.changeTooLong":
     "No change was kept for sentence {sentences}: it is longer than one sentence can be ({max} characters). To give one, report that sentence again with the same verdict and a change of that sentence alone.",
+  "agents.check.explainInChinese":
+    "Marked with an explanation in English, and the note is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
+  "agents.check.explainInEnglish":
+    "Marked with an explanation in Chinese, and the note is in English: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in English; a quote, title or name can stay as its Document writes it.",
+  "agents.check.replyExplainInChinese":
+    "Marked with an explanation in English, and the reply is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
+  "agents.check.replyExplainInEnglish":
+    "Marked with an explanation in Chinese, and the reply is in English: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in English; a quote, title or name can stay as its Document writes it.",
   // An outside agent writes a new note (#3306).
   "agents.note.writtenBy": "Written by {name}, {when}",
   // A note an outside agent wrote or changed, said where the Library's work shows (#3371).
@@ -9329,6 +9341,8 @@ export const en = {
   "agents.asked.stop": "Stop",
   "agents.asked.checkAgain": "Check again",
   "agents.asked.short.failed": "{agent} stopped",
+  "agents.asked.short.unavailable": "Couldn’t check",
+  "agents.ownCheck.openSettings": "Open Settings",
   "agents.ownCheck.problem.signed-out":
     "{agent} isn’t signed in: sign in to it in a terminal, then Check again.",
   "agents.ownCheck.problem.too-old":
@@ -9363,6 +9377,8 @@ export const en = {
     "{agent} stopped before finishing. Open the check in {agent}.",
   "agents.ownCheck.problem.service":
     "{agent} stopped before finishing. Check your sign-in and usage in {agent}.",
+  "agents.ownCheck.problem.unavailable":
+    "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "Ask, or describe a change…",
   "noteAsk.send": "Send",
@@ -9414,6 +9430,12 @@ export const en = {
   "noteAsk.done.held.one": "1 change waits for you in this note.",
   "noteAsk.done.held.other": "{count} changes wait for you in this note.",
   "noteAsk.busy": "{agent} is still working on your last request. Stop it to ask something else.",
+  // A check card's fix, as the User would type it in the Note's input (#3896).
+  "agents.ask.inNote.fix":
+    "This sentence in my note {verdict}. Correct it from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentence}{quote}",
+  "agents.ask.inNote.quote": "\n\nMy Documents say: {quote}",
+  "agents.ask.inNote.fixAll":
+    "These {count} sentences in my note need a look. Correct each from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentences}",
   "noteAsk.readOnly": "{agent} may only read. Let it propose changes?",
   "noteAsk.allow": "Allow",
   "noteAsk.showConversation": "Show conversation",
@@ -9470,6 +9492,7 @@ export const en = {
   "noteColumn.moveLeft": "Move to the left",
   "noteColumn.moveDown": "Move back under the note",
   "noteColumn.copy": "Copy",
+  "noteColumn.putInNote": "Put it in the note",
   // A request sent: send the same words again, or put them back in the input to change them.
   "noteColumn.sendAgain": "Send again",
   "noteColumn.edit": "Edit",
@@ -9666,6 +9689,9 @@ export const en = {
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
+  "noteAsk.problem.no-reply": "{agent} ended without a reply.",
+  "noteAsk.problem.background-stopped":
+    "{agent} was still working in the background, so that work was stopped.",
   "noteAsk.problem.isolation":
     "{agent} can’t run here beside a hook or plugin your organization set.",
   "noteAsk.problem.access": "{agent} can no longer read this note, so it stopped.",

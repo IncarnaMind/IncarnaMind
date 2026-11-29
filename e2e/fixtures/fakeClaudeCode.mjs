@@ -10,7 +10,10 @@
 // "explain" answers and changes nothing ("plan" too, about the harbour plan, and "timetable", about
 // the 07:40 crossing); "write" writes a new Note, "Ferry summary"; "summary" writes a summary into
 // the Note asked from, from its top when it has no named paragraph and at its end otherwise
-// ("plan", "timetable", "explain" and "summary" answer in Chinese to a request in Chinese);
+// ("plan", "timetable", "explain" and "summary" answer in Chinese to a request in Chinese); "fix"
+// rewrites the sentences a request quotes as its ".fix" file says, once its ".step" reaches 2;
+// "summary-two" writes the summary's heading and first paragraph, waits until the mode file's
+// ".step" reaches 1, then adds a second paragraph after them;
 // "long" reads the ferry interviews step by step, each step waiting until the number in the mode
 // file's ".step" file reaches it, then answers with Citations; "page" streams its thinking, a read,
 // a quote and a change as partial messages do, held the same way, and writes the change; "lost" finds no conversation to resume, then changes as "change" does; "make" writes
@@ -44,6 +47,10 @@
 // does between tool calls: it says it looks at the note, takes what was sent at step 1, reads the
 // note, takes what was sent at step 2, then answers the last request taken; "queue-turn" says it
 // writes its answer and answers at step 1, takes the next at step 2 and answers that at step 3.
+// Work in the background (#3897), as Claude Code 2.1.332 says it: "summary-background" says it
+// reads the interviews in parallel, starts a helper in the background and ends its turn; once the
+// mode file's ".step" reaches 1 the helper ends, and a turn of its own writes the summary as
+// "summary" does. "silent" ends with no words and changes nothing.
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -51,6 +58,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const args = process.argv.slice(2);
+/** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
+const writtenInChinese = (sentences) => {
+  const text = sentences.map((each) => each.text).join("\n");
+  const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  return han > 0 && han >= (text.match(/\p{Script=Latin}+/gu)?.length ?? 0);
+};
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
 const readOr = (path, fallback) => {
   try {
@@ -271,7 +284,7 @@ async function run(message) {
   const agent = new Client({ name: "fake-claude-code", version: "1.0.0" });
   await agent.connect(new StdioClientTransport({ ...serverOf(), stderr: "pipe" }));
   const { tools } = await agent.listTools();
-  say({
+  const begun = {
     type: "system",
     subtype: "init",
     model,
@@ -282,7 +295,8 @@ async function run(message) {
       ...tools.map((tool) => `mcp__incarnamind__${tool.name}`),
     ],
     mcp_servers: [{ name: "incarnamind", status: "connected" }],
-  });
+  };
+  say(begun);
   if (own && (mode.startsWith("ask-") || mode === "auto")) {
     if (mode === "ask-after-read") {
       const note = String(message.message.content).match(/mindId: ([^)]+)\)/)?.[1];
@@ -362,13 +376,67 @@ async function run(message) {
     const cited = await use("cite", {
       citations: passages.map((each) => ({
         passageId: each.passageId,
-        quote: each.text.split(/(?<=[.!?])\s/)[0].trim(),
+        quote: each.text.split(/(?<=[.!?。！？])\s*/)[0].trim(),
       })),
     });
     return (cited?.citations ?? []).map((each) =>
       each.cite ? (each.cite.startsWith("[cite:") ? each.cite : `[cite:${each.cite}]`) : null,
     );
   };
+  if (prompt.startsWith("In their note") && mode === "plain-greeting") {
+    await agent.close();
+    end(
+      chinese ? "你好！告诉我你想了解什么。" : "Hey! Let me know what you would like to look into.",
+    );
+    return;
+  }
+  if (
+    prompt.startsWith("In their note") &&
+    (mode === "cited-reply" || mode === "cited-reply-bad")
+  ) {
+    const found = await use("search", {
+      query: chinese ? "渡轮 晚点 坡道" : "ferry crossing ramp",
+      cited: true,
+    });
+    const passages = found?.passages ?? [];
+    const allHandles = passages.flatMap(
+      (each) => each.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/g) ?? [],
+    );
+    const h1 = allHandles[0] ?? "";
+    const h2 = allHandles[1] ?? allHandles[0] ?? "";
+    const firstPassageId = passages[0]?.passageId ?? "";
+    await agent.close();
+    if (mode === "cited-reply-bad") {
+      end(
+        chinese
+          ? [
+              `07:40 班次多数工作日会晚点，因为装运货运厢车耗时过长。${h1}`,
+              "",
+              `渡轮周日每小时一班。[cite:${firstPassageId}: 渡轮周日每小时一班。]`,
+            ].join("\n")
+          : [
+              `The 07:40 crossing leaves late most weeks because loading the freight vans takes too long. ${h1}`,
+              "",
+              `The ferry runs hourly on Sundays. [cite:${firstPassageId}: The ferry runs hourly on Sundays.]`,
+            ].join("\n"),
+      );
+      return;
+    }
+    end(
+      chinese
+        ? [
+            `07:40 班次多数工作日会晚点，因为装运货运厢车耗时过长。${h1}`,
+            "",
+            `隼湾的第二座坡道计划在 2029 年完工。${h2}`,
+          ].join("\n")
+        : [
+            `The 07:40 crossing leaves late most weeks because loading the freight vans takes too long. ${h1}`,
+            "",
+            `A second ramp at Kestrel Bay is scheduled for 2029. ${h2}`,
+          ].join("\n"),
+    );
+    return;
+  }
   if (prompt.startsWith("In their note") && mode === "long") {
     // Thinks after its reads, as Claude Code sends a tick about every second.
     let ticking = null;
@@ -613,7 +681,26 @@ async function run(message) {
       });
       return;
     }
-    if (mode === "summary" || mode === "summary-gated") {
+    if (mode === "silent") {
+      await agent.close();
+      end("");
+      return;
+    }
+    if (mode === "summary-background") {
+      const reading = chinese
+        ? "我正在并行阅读这些访谈，读完后把总结写进你的笔记。"
+        : "I'm reading the interviews in parallel and will write the summary into your note once they're done.";
+      sayText(reading);
+      const task = { task_id: "a1", run_id: "r1", task_type: "local_agent" };
+      say({ type: "system", subtype: "task_started", ...task, is_backgrounded: true });
+      say({ type: "system", subtype: "background_tasks_changed", tasks: [task] });
+      end(reading);
+      await gate(1);
+      say({ type: "system", subtype: "task_notification", ...task, status: "completed" });
+      say({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+      say(begun);
+    }
+    if (mode === "summary" || mode === "summary-gated" || mode === "summary-background") {
       if (mode === "summary-gated") {
         sayText(chinese ? "正在查看你的笔记。" : "Looking at your note.");
         await gate(1);
@@ -645,6 +732,45 @@ async function run(message) {
         result: chinese
           ? "我已在你的笔记里写好渡轮访谈的总结。"
           : "I wrote a summary of the ferry interviews in your note.",
+        ...(mode === "summary-background" && {
+          origin: { kind: "task-notification", producer: "session-task", runId: "r1" },
+        }),
+      });
+      return;
+    }
+    if (mode === "summary-two") {
+      // Each change at the Note's end, as the instructions say for a note with named paragraphs.
+      const atEnd = async (text) => {
+        const read = await use("read_mind", { mindId, named: true });
+        const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
+          Number(each[1]),
+        );
+        await use("propose_changes", {
+          mindId,
+          version: read?.version,
+          changes: [{ paragraph: `¶${Math.max(0, ...names)}+`, text }],
+        });
+      };
+      await atEnd(
+        chinese
+          ? "## 渡轮访谈\n\n红隼湾工作日 07:40 的班次大多晚点，因为货车先上船。"
+          : "## Ferry interviews\n\nThe 07:40 crossing from Kestrel Bay leaves late most weeks, because the freight vans load first.",
+      );
+      sayText(chinese ? "再补充一段。" : "Adding one more paragraph.");
+      await gate(1);
+      await atEnd(
+        chinese
+          ? "晚点时，通勤者会错过 08:15 的火车。"
+          : "Commuters miss the 08:15 train when it does.",
+      );
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: chinese
+          ? "我已在你的笔记里写好渡轮访谈的总结。"
+          : "I wrote a summary of the ferry interviews in your note.",
       });
       return;
     }
@@ -659,6 +785,37 @@ async function run(message) {
         subtype: "success",
         is_error: false,
         result: "I wrote a new note, “Ferry summary”, from this one.",
+      });
+      return;
+    }
+    if (mode === "fix") {
+      // Once the mode file's ".step" reaches 2, writes each sentence quoted in the request as the
+      // mode file's ".fix" (JSON, sentence to its new words) gives it, in the paragraph that holds it.
+      sayText(chinese ? "正在改正这句话。" : "Fixing the sentence.");
+      await gate(2);
+      const fixes = JSON.parse(readOr(`${modeFile}.fix`, "{}"));
+      const read = await use("read_mind", { mindId, named: true });
+      const quoted = [...prompt.matchAll(/“([^”]+)”/g)].map((each) => each[1]);
+      const changes = (read?.markdown ?? "").split("\n").flatMap((line) => {
+        const name = line.match(/^¶\d+/)?.[0];
+        if (!name) return [];
+        let words = line
+          .slice(name.length)
+          .replace(/^\s*\(the User (?:wrote|changed) this\)/, "")
+          .trim();
+        const found = quoted.filter((each) => fixes[each] && words.includes(each));
+        for (const each of found) words = words.replace(each, fixes[each]);
+        return found.length > 0 ? [{ paragraph: name, text: words }] : [];
+      });
+      if (changes.length > 0) {
+        await use("propose_changes", { mindId, version: read.version, changes });
+      }
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: chinese ? "已改正。" : "Fixed it from your Documents.",
       });
       return;
     }
@@ -696,6 +853,39 @@ async function run(message) {
     return;
   }
   const given = await use("check_mind_yourself", { mindId });
+  // In the note's language, as report_check takes an explanation (#3886).
+  const noteInChinese = writtenInChinese(given.sentences);
+  if (mode === "check-reply-good" || mode === "check-reply-mixed") {
+    const zhCheck = /[㐀-鿿]/.test(given.sentences.map((each) => each.text).join(" "));
+    const found = await use("search", {
+      query: zhCheck ? "渡轮 晚点 坡道" : "ferry crossing ramp late",
+    });
+    const cites = (await citesOf(found?.passages ?? [])).filter(Boolean);
+    const verdicts = mode === "check-reply-good" ? ["supported"] : ["supported", "contradicted"];
+    await use("report_check", {
+      mindId,
+      task: given.task,
+      results: given.sentences.map((sentence, index) => {
+        const verdict = verdicts[index % verdicts.length];
+        return {
+          n: sentence.n,
+          verdict,
+          ...(cites.length > 0 && { cites: [cites[index % cites.length]] }),
+          explanation:
+            verdict === "supported"
+              ? zhCheck
+                ? "船员访谈确认装运货运厢车导致 07:40 班次晚点。"
+                : "The deckhand interview confirms loading freight vans delays the 07:40 crossing."
+              : zhCheck
+                ? "港务长说明第二座坡道计划在 2027 年建成，而非 2029 年。"
+                : "The harbour master says the second ramp is planned for 2027, not 2029.",
+        };
+      }),
+    });
+    await agent.close();
+    say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
+    return;
+  }
   if (mode === "check-mixed" || mode === "check-good") {
     // Waits for the spec's step 1, then hands back verdicts resting on Citations it found:
     // "check-good" every sentence supported; "check-mixed" one each supported, partly supported
@@ -714,7 +904,7 @@ async function run(message) {
           n: sentence.n,
           verdict,
           ...(verdict !== "partly supported" && { cites: [cites[index % cites.length]] }),
-          explanation: "The interviews say so.",
+          explanation: noteInChinese ? "访谈里是这样说的。" : "The interviews say so.",
         };
       }),
     });
@@ -728,7 +918,7 @@ async function run(message) {
     results: given.sentences.map((sentence) => ({
       n: sentence.n,
       verdict: "not found",
-      explanation: "No Document says so.",
+      explanation: noteInChinese ? "没有文档这样写。" : "No Document says so.",
     })),
   });
   await agent.close();

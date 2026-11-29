@@ -14,9 +14,10 @@ import type {
   OwnAiCheckEnd,
   OwnAiCheckProblem,
   OwnAiCheckStart,
+  ReplyCheckEnd,
 } from "../api";
 import { TranslatableError } from "../errors";
-import { CHECK_RUN_TOOLS } from "./askedChecks";
+import { CHECK_RUN_TOOLS, replyTargetId } from "./askedChecks";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
 const INSTRUCTIONS = [
@@ -48,7 +49,17 @@ export interface OwnAiChecksOptions {
   runner: OwnAiRunner | undefined;
   /** The agents the User can ask about this Note now, the one connected or used last first. */
   askable(mindId: string): AgentPairing[];
-  checkGrant(pairingId: string, mindId: string): { launch: AgentLaunch; end(): Promise<void> };
+  checkGrant(
+    pairingId: string,
+    mindId: string,
+    stopped?: () => boolean,
+  ): { launch: AgentLaunch; end(): Promise<void> };
+  replyCheckGrant?(
+    pairingId: string,
+    turnId: string,
+    scopeMindId: string,
+    stopped?: () => boolean,
+  ): { launch: AgentLaunch; end(): Promise<void> };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
   /**
@@ -62,10 +73,21 @@ export interface OwnAiChecksOptions {
   onReachChange(listener: () => void): () => void;
   onActivity(listener: (activity: AgentActivity) => void): () => void;
   ended(end: OwnAiCheckEnd): void;
+  replyEnded?(end: ReplyCheckEnd): void;
   titleOf(mindId: string): string;
   lifetime: AbortSignal;
   log: Logger;
 }
+
+type CheckTarget =
+  | { kind: "note"; targetId: string; scopeMindId: string }
+  | {
+      kind: "reply";
+      targetId: string;
+      turnId: string;
+      conversationId: string;
+      scopeMindId: string;
+    };
 
 /** The command line a pairing's agent runs on, if IncarnaMind can start it for a check. */
 export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
@@ -112,28 +134,32 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     return { kind: "link" };
   }
 
-  async function check(mindId: string, pairingId?: string): Promise<OwnAiCheckStart> {
+  async function startTarget(target: CheckTarget, pairingId?: string): Promise<OwnAiCheckStart> {
     // Another press is still deciding: this one goes as it goes, so no line waits for an end
     // that never comes.
-    const deciding = pressing.get(mindId);
+    const deciding = pressing.get(target.targetId);
     if (deciding) return deciding;
-    const already = running.get(mindId);
+    const already = running.get(target.targetId);
     if (already) return { kind: "started", pairing: already.pairing };
-    const press = decide(mindId, pairingId);
-    pressing.set(mindId, press);
+    const press = decide(target, pairingId);
+    pressing.set(target.targetId, press);
     try {
       return await press;
     } finally {
-      pressing.delete(mindId);
+      pressing.delete(target.targetId);
     }
   }
 
-  async function decide(mindId: string, pairingId: string | undefined): Promise<OwnAiCheckStart> {
+  async function decide(
+    target: CheckTarget,
+    pairingId: string | undefined,
+  ): Promise<OwnAiCheckStart> {
     const { runner } = options;
     if (!runner) return { kind: "link" };
+    if (target.kind === "reply" && !options.replyCheckGrant) return { kind: "link" };
     const tried = new Set<string>();
     for (;;) {
-      const picked = await pick(runner, mindId, pairingId, tried);
+      const picked = await pick(runner, target.scopeMindId, pairingId, tried);
       if ("kind" in picked) return picked;
       const { pairing, client } = picked;
       if (options.ensureReachable) {
@@ -152,8 +178,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         }
       }
       // The consent can wait as long as the User does: what it found may no longer hold.
-      if (options.lifetime.aborted || options.heldBack(pairing, mindId)) return { kind: "link" };
-      const start = await launch(runner, mindId, pairing, client);
+      if (options.lifetime.aborted || options.heldBack(pairing, target.scopeMindId))
+        return { kind: "link" };
+      const start = await launch(runner, target, pairing, client);
       if (start.kind !== "link") return start;
       // An agent that can't be held to IncarnaMind's Tools here gives way to the next.
       tried.add(pairing.id);
@@ -166,14 +193,19 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
    */
   function launch(
     runner: OwnAiRunner,
-    mindId: string,
+    target: CheckTarget,
     pairing: AgentPairing,
     client: OwnAiClient,
   ): Promise<OwnAiCheckStart> {
     const stop = new AbortController();
     const signal = AbortSignal.any([options.lifetime, stop.signal]);
-    running.set(mindId, { pairing, stop });
-    const grant = options.checkGrant(pairing.id, mindId);
+    let over = false;
+    const stopped = () => signal.aborted || over;
+    running.set(target.targetId, { pairing, stop });
+    const grant =
+      target.kind === "reply" && options.replyCheckGrant
+        ? options.replyCheckGrant(pairing.id, target.turnId, target.scopeMindId, stopped)
+        : options.checkGrant(pairing.id, target.scopeMindId, stopped);
     let landed = false;
     let lost: OwnAiCheckProblem | null = null;
     let begun = false;
@@ -182,14 +214,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       told = resolve;
     });
     const offActivity = options.onActivity((activity) => {
-      const aboutNote = activity.effects.some(
-        ({ scope }) => scope.kind === "mind" && scope.mindId === mindId,
+      const aboutTarget = activity.effects.some(
+        ({ scope }) => scope.kind === "mind" && scope.mindId === target.targetId,
       );
       if (
         activity.pairingId === pairing.id &&
         activity.tool === "report_check" &&
         activity.outcome === "done" &&
-        aboutNote
+        aboutTarget
       ) {
         landed = true;
       }
@@ -198,23 +230,27 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         activity.tool === "check_mind_yourself" &&
         activity.outcome === "refused" &&
         activity.problem === "outside-scope" &&
-        aboutNote
+        aboutTarget
       ) {
         lost ??= "beyond-reach";
         stop.abort();
       }
     });
     const offReach = options.onReachChange(() => {
-      lost ??= options.heldBack(pairing, mindId);
+      lost ??= options.heldBack(pairing, target.scopeMindId);
       if (lost) stop.abort();
     });
+    const prompt =
+      target.kind === "reply"
+        ? `The User pressed Check on a reply in their note “${options.titleOf(target.scopeMindId)}” (mindId: ${target.targetId}). Check it.`
+        : `The User pressed Check on their note “${options.titleOf(target.scopeMindId)}” (mindId: ${target.targetId}). Check it.`;
     void runner
       .run({
         client,
         server: grant.launch,
         tools: CHECK_RUN_TOOLS,
         instructions: INSTRUCTIONS,
-        prompt: `The User pressed Check on their note “${options.titleOf(mindId)}” (mindId: ${mindId}). Check it.`,
+        prompt,
         signal,
         started() {
           begun = true;
@@ -230,10 +266,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         return { kind: "failed" as const, reason: "other" as const };
       })
       .then(async (end) => {
+        over = true;
         offActivity();
         offReach();
         await grant.end();
-        running.delete(mindId);
+        running.delete(target.targetId);
         const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem"> = lost
           ? { outcome: "failed", problem: lost }
           : signal.aborted
@@ -258,15 +295,45 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         if (outcome.outcome === "failed") {
           options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
         }
-        options.ended({ mindId, pairingId: pairing.id, ...outcome });
+        if (target.kind === "reply") {
+          options.replyEnded?.({
+            turnId: target.turnId,
+            conversationId: target.conversationId,
+            mindId: target.scopeMindId,
+            pairingId: pairing.id,
+            ...outcome,
+          });
+        } else {
+          options.ended({ mindId: target.scopeMindId, pairingId: pairing.id, ...outcome });
+        }
       });
     return start;
   }
 
   return {
-    check,
+    check(mindId: string, pairingId?: string): Promise<OwnAiCheckStart> {
+      return startTarget({ kind: "note", targetId: mindId, scopeMindId: mindId }, pairingId);
+    },
     stop(mindId: string): void {
       running.get(mindId)?.stop.abort();
+    },
+    checkReply(
+      target: { turnId: string; conversationId: string; mindId: string },
+      pairingId?: string,
+    ): Promise<OwnAiCheckStart> {
+      return startTarget(
+        {
+          kind: "reply",
+          targetId: replyTargetId(target.turnId),
+          turnId: target.turnId,
+          conversationId: target.conversationId,
+          scopeMindId: target.mindId,
+        },
+        pairingId,
+      );
+    },
+    stopReply(turnId: string): void {
+      running.get(replyTargetId(turnId))?.stop.abort();
     },
   };
 }

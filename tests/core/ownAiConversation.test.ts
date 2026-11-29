@@ -15,7 +15,7 @@ import { getSchema } from "@tiptap/core";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { type Core, DATABASE_FILE } from "../../src/core";
-import type { OwnAiAsk, OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import type { OwnAiAsk, OwnAiRunner, OwnAiStatus, Pictures } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
 import {
   type AgentLaunch,
@@ -205,6 +205,17 @@ interface Gate {
 }
 
 /** A promise to hold a step at, and how to let it go. */
+/** A PNG of one pixel, as the app's drawer gives an SVG back. */
+const PNG = Uint8Array.from(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  ),
+);
+const TIMETABLE_SVG = Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>',
+).toString("base64");
+
 function gate(): Gate {
   let open = () => {};
   const shut = new Promise<void>((resolve) => {
@@ -281,12 +292,14 @@ async function written(
     quietMs,
     held,
     client: agentClient = "claude-code",
+    pictures,
   }: {
     readOnly?: boolean;
     cited?: boolean;
     quietMs?: number;
     held?: Gate;
     client?: "claude-code" | "codex";
+    pictures?: Pictures;
   } = {},
 ) {
   const files = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
@@ -303,7 +316,12 @@ async function written(
     : files;
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { canvasFiles, ownAi, ...(quietMs !== undefined && { ownAiQuietMs: quietMs }) },
+    {
+      canvasFiles,
+      ownAi,
+      ...(quietMs !== undefined && { ownAiQuietMs: quietMs }),
+      ...(pictures && { pictures }),
+    },
     { modelSetUp: false },
   );
   const { core } = started;
@@ -719,7 +737,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       expect.objectContaining({ kind: "own", action: { kind: "other", value: "ToolSearch" } }),
     );
     expect(run.runs[0]?.prompt).toContain(
-      "Your reply is shown to the User: plain words, no Tool names, ids or paths, in their words' language, else in English.",
+      "Your reply is shown to the User inside IncarnaMind: plain words, no Tool names, raw ids or paths, in their words' language, else in English.",
     );
   });
 
@@ -965,6 +983,67 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       ],
     });
     expect((await ended())?.applied).toHaveLength(1);
+  });
+
+  // protects=a request its AI ends with no words and nothing changed ends as a problem the User reads and can ask again, never an empty landed reply; one that ends with no words but changed the Note lands, its change being the answer (#3897); fails_when=the conversation shows an empty "Worked for Ns" with no reply, or a quiet change reads as a failure
+  it("says the AI ended without a reply when it wrote nothing and changed nothing", async () => {
+    const silent = runner(async () => ({ kind: "finished", reply: "" }));
+    const quiet = await written(silent.adapter);
+    const convId = convOf(
+      await quiet.core.askInNote({ mindId: quiet.mindId, words: "where is the summary?" }),
+    );
+    expect(await quiet.ended()).toMatchObject({ state: "failed", problem: "no-reply", reply: "" });
+    expect(await quiet.core.noteConversation(convId)).toMatchObject([
+      { outcome: "failed", problem: "no-reply" },
+    ]);
+
+    const changing = runner(async (agent, request) => {
+      await rewrite(agent, mindIdOf(request), [[FARES, FARES.toUpperCase()]]);
+      return { kind: "finished", reply: "" };
+    });
+    const changed = await written(changing.adapter);
+    await changed.core.askInNote({ mindId: changed.mindId, words: "in capitals" });
+    expect(await changed.ended()).toMatchObject({ state: "landed", problem: null });
+  });
+
+  // protects=a request whose only answer is what a call of IncarnaMind's wrote, a page here, lands with no words; one whose only steps were tools of its AI's own that change nothing, as ToolSearch, ends as no reply (#3897); fails_when=the User sees their page and "ended without a reply" with Try again, which makes it again, or an empty landed reply after a step that did nothing
+  it("counts what a call wrote as the answer, and steps that change nothing as none", async () => {
+    const publishing = runner(async (agent) => {
+      await agent.callTool({ name: "publish_canvas", arguments: PAGE });
+      return { kind: "finished", reply: "" };
+    });
+    const published = await written(publishing.adapter);
+    await published.core.askInNote({ mindId: published.mindId, words: "make a page of it" });
+    expect(await published.ended()).toMatchObject({ state: "landed", problem: null });
+
+    const SEARCHED = { kind: "other", value: "ToolSearch" } as const;
+    const looking = runner(async (_agent, request) => {
+      request.progress?.({ kind: "own", id: "call-1", action: SEARCHED, state: "going" });
+      request.progress?.({ kind: "own", id: "call-1", action: SEARCHED, state: "done" });
+      return { kind: "finished", reply: "" };
+    });
+    const looked = await written(looking.adapter);
+    await looked.core.askInNote({ mindId: looked.mindId, words: "where is the summary?" });
+    expect(await looked.ended()).toMatchObject({ state: "failed", problem: "no-reply" });
+  });
+
+  // protects=a request that ended at the run's limit with work still in the background lands with what its AI had said, and the line says that work was stopped, kept with the conversation (#3897); fails_when=its words are lost, or it reads as a plain landed reply as though everything finished
+  it("lands with what was said when work in the background was stopped", async () => {
+    const run = runner(async () => ({
+      kind: "finished",
+      reply: "Reading the interviews in parallel now.",
+      backgroundStopped: true,
+    }));
+    const { core, mindId, ended } = await written(run.adapter);
+    const convId = convOf(await core.askInNote({ mindId, words: "summarise the interviews" }));
+    expect(await ended()).toMatchObject({
+      state: "landed",
+      problem: "background-stopped",
+      reply: "Reading the interviews in parallel now.",
+    });
+    expect(await core.noteConversation(convId)).toMatchObject([
+      { outcome: "landed", problem: "background-stopped" },
+    ]);
   });
 
   // protects=a request's line and end tell only its own run's calls: the same connection's other work, such as the User's own session changing another Note meanwhile, tells nothing there; fails_when=a request reports a change or a refusal it didn't make
@@ -1835,7 +1914,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(shownWithChanges(client)).toEqual([FERRY, "Fares rose by a tenth."]);
   });
 
-  // protects=a later request writing into an empty Note while an earlier request's notes still wait there for the User, its run stopped, is refused as before, and the waiting notes stay once; fails_when=the later request reads the earlier one's notes as its own and writes beside them
+  // protects=a later request writing into an empty Note while an earlier request's notes still wait there for the User, its run stopped with them told as applied and no window having applied them, is refused as before, and the waiting notes stay once; fails_when=a Stop leaves out of its end what it wrote, or the later request reads the earlier one's notes as its own and writes beside them
   it("refuses a later request's first paragraphs while an earlier one's wait in an empty Note", async () => {
     const wrote = gate();
     let refused = "";
@@ -1866,7 +1945,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const convId = convOf(await core.askInNote({ mindId, words: "write the notes" }));
     await wrote.at;
     await core.stopInNote(convId);
-    await ended();
+    // What it wrote before Stop stays: its end tells it as applied, for the window that asked to
+    // apply with its Undo (ADR-0034).
+    expect(await ended()).toMatchObject({ state: "stopped", applied: [{ mindId }] });
     await core.askInNote({ mindId, words: "write the notes again", conversationId: convId });
     await ended(2);
     expect(refused).toBe(translate("en", "agents.propose.firstWaiting"));
@@ -1874,7 +1955,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(shownWithChanges(client)).toEqual(["+ Ana sends the rota by Friday.", "- "]);
   });
 
-  // protects=after Stop the change stays waiting, and the next request reads it truthfully as waiting, not as its own; fails_when=a later run reads another run's change as in the Note
+  // protects=after Stop the change is told as applied, and while no window has applied it the next request reads it truthfully as waiting, not as its own; fails_when=a later run reads another run's change as in the Note
   it("reads a stopped request's change as waiting in the next request", async () => {
     let first = true;
     let read = "";
@@ -1905,7 +1986,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await expect.poll(() => run.runs.length).toBe(1);
     await pause(300);
     await core.stopInNote(convId);
-    await ended();
+    expect(await ended()).toMatchObject({ state: "stopped", applied: [{ mindId }] });
     await core.askInNote({ mindId, words: "what does it say now?", conversationId: convId });
     await ended(2);
     expect(read).toContain(`¶2 ${translate("en", "agents.mind.waiting")} ${FARES}`);
@@ -2067,6 +2148,257 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await client.settled();
     expect(shownWithChanges(client)).toEqual([FERRY, FARES]);
   });
+
+  // protects=every window hears which window asked a request, and so applies its changes once it ends, while it runs and at its end; once that window closes or its page starts again mid-run, every window hears at once that none will, and a request asked with no window named names none (#3901); fails_when=a second window can't tell whether the window that asked will apply the changes it draws as written
+  it.each(["windowGone", "windowReloaded"] as const)(
+    "tells every window which window applies a request's changes, and when it is gone (%s)",
+    async (gone) => {
+      const wrote = gate();
+      const run = runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        expect((await rewrite(agent, mindId, [[FARES, "Fares rose by a tenth."]])).status).toBe(
+          "applied",
+        );
+        wrote.reached();
+        await wrote.shut;
+        return { kind: "finished", reply: "" };
+      });
+      const { core, mindId, turns, ended } = await written(run.adapter);
+      const asked = { mindId, words: "update the fares", clientId: "window-a" };
+      core.windowCalled(1, "askInNote", asked);
+      const start = await core.askInNote(asked);
+      const turnId = idOf(start);
+      await wrote.at;
+      await expect
+        .poll(() => turns.filter((each) => each.turnId === turnId).at(-1)?.applied.length)
+        .toBe(1);
+      expect(turns.filter((each) => each.turnId === turnId).map((each) => each.askedIn)).toEqual(
+        turns.filter((each) => each.turnId === turnId).map(() => "window-a"),
+      );
+      expect(await core.noteTurnNow(convOf(start))).toMatchObject({
+        askedIn: "window-a",
+      });
+      core[gone](1);
+      expect(turns.at(-1)).toMatchObject({ turnId, state: "working", askedIn: null });
+      wrote.open();
+      expect(await ended()).toMatchObject({ turnId, state: "landed", askedIn: null });
+    },
+  );
+
+  // protects=a window that goes before its request starts, while the request is still checked or while it is held behind another, names no window for it, and one that goes after the request ended but before applying its changes has every window told again of that end with no window named (#3901); fails_when=the core names a window that is gone, so the other windows keep the changes looking written with no window to apply them
+  it("names no window that went before the request started, while it was held, or before applying its end", async () => {
+    const checking = gate();
+    let checked = false;
+    const step = gate();
+    const run = runner(async (agent, request) => {
+      if (run.runs.length === 1) {
+        await rewrite(agent, mindIdOf(request), [[FARES, "Fares rose by a tenth."]]);
+        step.reached();
+        await step.shut;
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, turns, ended } = await written({
+      ...run.adapter,
+      installed: async () => {
+        if (!checked) {
+          checked = true;
+          checking.reached();
+          await checking.shut;
+        }
+        return true;
+      },
+    });
+    const fromA = { mindId, words: "update the fares", clientId: "window-a" };
+    core.windowCalled(1, "askInNote", fromA);
+    const starting = core.askInNote(fromA);
+    await checking.at;
+    core.windowGone(1);
+    checking.open();
+    const start = await starting;
+    const turnId = idOf(start);
+    await step.at;
+    expect(turns.filter((each) => each.turnId === turnId).map((each) => each.askedIn)).toEqual(
+      turns.filter((each) => each.turnId === turnId).map(() => null),
+    );
+
+    const fromB = { mindId, words: "and the ferry", clientId: "window-b" };
+    core.windowCalled(2, "askInNote", fromB);
+    const held = await core.askInNote(fromB);
+    expect(held).toMatchObject({ kind: "sent" });
+    core.windowGone(2);
+    step.open();
+    expect(await ended(2)).toMatchObject({ turnId: idOf(held), askedIn: null });
+
+    const fromC = {
+      mindId,
+      words: "and once more",
+      clientId: "window-c",
+      conversationId: convOf(start),
+    };
+    core.windowCalled(3, "askInNote", fromC);
+    const last = idOf(await core.askInNote(fromC));
+    expect(await ended(3)).toMatchObject({ turnId: last, state: "landed", askedIn: "window-c" });
+    const told = turns.length;
+    core.windowGone(3);
+    expect(turns.slice(told)).toEqual([
+      expect.objectContaining({ turnId: last, state: "landed", askedIn: null }),
+    ]);
+  });
+
+  // protects=Discard of a turn it can't remove, such as the one running, leaves that request naming the window that asked it (#3901); fails_when=a Discard that removed nothing makes the request name no window, so its changes show as waiting in every other window at its end though the window that asked applies them
+  it("keeps the window that asked when Discard removes nothing", async () => {
+    const step = gate();
+    const run = runner(async (agent, request) => {
+      step.reached();
+      await step.shut;
+      await rewrite(agent, mindIdOf(request), [[FARES, "Fares rose by a tenth."]]);
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, ended } = await written(run.adapter);
+    const start = await core.askInNote({ mindId, words: "update the fares", clientId: "window-a" });
+    await step.at;
+    await core.discardInNote(convOf(start), idOf(start));
+    step.open();
+    expect(await ended()).toMatchObject({ turnId: idOf(start), askedIn: "window-a" });
+  });
+
+  // protects=a request whose window stays open names it at its end, and one asked with no window named names none (#3901); fails_when=the end tells no window to apply the changes, or names one that never asked
+  it("names the window that asked at the request's end, and none when none was named", async () => {
+    const run = runner(async (agent, request) => {
+      if (run.runs.length === 1) {
+        await rewrite(agent, mindIdOf(request), [[FARES, "Fares rose by a tenth."]]);
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, ended } = await written(run.adapter);
+    const convId = convOf(
+      await core.askInNote({ mindId, words: "update the fares", clientId: "window-a" }),
+    );
+    expect(await ended()).toMatchObject({ state: "landed", askedIn: "window-a" });
+    await core.askInNote({ mindId, words: "and again", conversationId: convId });
+    expect(await ended(2)).toMatchObject({ state: "landed", askedIn: null });
+  });
+
+  // protects=Stop part-way keeps every change the request made in the Note asked from, told as applied, which one Undo takes back, and leaves its change in another Note waiting there (ADR-0034, #3885); fails_when=a stopped request takes back what it wrote, leaves part of it out of its end, or takes away the change waiting in another Note
+  it("keeps on Stop what the request wrote, with one Undo, and its change elsewhere waiting", async () => {
+    const wrote = gate();
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      expect((await rewrite(agent, mindId, [[FARES, "Fares rose by a tenth."]])).status).toBe(
+        "applied",
+      );
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      const second = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [
+              { paragraph: "¶2", text: "Fares rose by a tenth, to £4." },
+              { paragraph: "¶2+", text: "The winter timetable starts in November." },
+            ],
+          },
+        }),
+      );
+      expect(second.status).toBe("applied");
+      expect((await rewrite(agent, otherId, [[FARES, "Fares rose by a tenth."]])).status).toBe(
+        "waiting",
+      );
+      wrote.reached();
+      return untilStopped(agent, request);
+    });
+    const { core, mindId, otherId, client, otherClient, ended } = await written(run.adapter);
+    const convId = convOf(await core.askInNote({ mindId, words: "update the fares" }));
+    await wrote.at;
+    await core.stopInNote(convId);
+    const end = await ended();
+    expect(end).toMatchObject({ state: "stopped" });
+    expect(end?.applied.map((each) => each.mindId)).toEqual([mindId, mindId]);
+    const application = await core.applyAskedChanges({
+      answerId: end?.turnId ?? "",
+      mindId,
+      requests: (end?.applied ?? []).map((each) => each.request),
+    });
+    await client.settled();
+    expect(shownWithChanges(client)).toEqual([
+      FERRY,
+      "Fares rose by a tenth, to £4.",
+      "The winter timetable starts in November.",
+    ]);
+    await core.undoAskedChanges(application?.undoId ?? "");
+    await client.settled();
+    expect(shownWithChanges(client)).toEqual([FERRY, FARES]);
+    await otherClient.settled();
+    expect(shownWithChanges(otherClient).join("\n")).toContain("{+");
+  });
+
+  // protects=a change or a new Note still reading its pictures when Stop is pressed is refused once they are read: nothing of it lands, as applied, as waiting or as an empty Note, no activity line is added for it, and what the request wrote before Stop stays (ADR-0034, #3885); fails_when=a call in flight at Stop writes after the request's end, or leaves a line or a Note behind
+  it.each(["propose_changes", "create_mind"] as const)(
+    "refuses %s still reading its pictures when Stop is pressed",
+    async (tool) => {
+      const reading = gate();
+      let late: Promise<unknown> = Promise.resolve();
+      const picture = `![Timetable](data:image/svg+xml;base64,${TIMETABLE_SVG})`;
+      const run = runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        expect((await rewrite(agent, mindId, [[FARES, "Fares rose by a tenth."]])).status).toBe(
+          "applied",
+        );
+        const read = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        late = agent
+          .callTool(
+            tool === "propose_changes"
+              ? {
+                  name: tool,
+                  arguments: {
+                    mindId,
+                    version: read.version,
+                    changes: [{ paragraph: "¶2+", text: `The winter timetable. ${picture}` }],
+                  },
+                }
+              : {
+                  name: tool,
+                  arguments: { title: "Timetable", markdown: `The winter timetable. ${picture}` },
+                },
+          )
+          .catch(() => null);
+        return untilStopped(agent, request);
+      });
+      const { core, mindId, client, claude, ended } = await written(run.adapter, {
+        pictures: {
+          async png() {
+            reading.reached();
+            await reading.shut;
+            return PNG;
+          },
+        },
+      });
+      const notes = (await core.listMinds()).length;
+      const convId = convOf(await core.askInNote({ mindId, words: "update the fares" }));
+      await reading.at;
+      await core.stopInNote(convId);
+      expect(await ended()).toMatchObject({ state: "stopped", applied: [{ mindId }] });
+      reading.open();
+      await late;
+      await pause(100);
+      const calls = await core.listAgentActivity(claude.pairing.id);
+      expect(calls.filter((each) => each.tool === tool).map((each) => each.outcome)).toEqual(
+        tool === "propose_changes" ? ["done"] : [],
+      );
+      expect(await core.listMinds()).toHaveLength(notes);
+      await client.settled();
+      expect(shownWithChanges(client)).toEqual([
+        FERRY,
+        "Fares rose by [-ten percent-]{+a tenth+}.",
+      ]);
+    },
+  );
 
   // protects=a Stop pressed while a request's checks run, before its run has begun, stops it as it begins and starts nothing of the User's agent: the line shows the request working, with Stop, the moment it is sent (#3677); fails_when=the request starts after its checks and runs on as if Stop was never pressed
   it("stops a request as it begins when Stop came while its checks ran", async () => {
@@ -2392,19 +2724,37 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(turn?.reply).toContain(`[cite:${turn?.citations[0]?.token}]`);
     expect(turn?.citations.map((each) => each.token)).not.toContain("k3x9a2b7");
 
-    // Checked again against the Document as it is now: deleted, changed, or out of the
-    // connection's reach, it is no Citation any more.
+    // Checked again against the Document as it is now (#3889): deleted or changed keeps the
+    // Citation with its non-found status instead of silently dropping it; moved out of the
+    // connection's reach still withholds it so reach boundaries stay sealed.
     const citationsNow = async (each: Awaited<ReturnType<typeof written>>, convId: string) =>
       (await each.core.noteConversation(convId))[0]?.citations ?? [];
     await here.core.deleteDocument(here.reportId);
-    expect(await citationsNow(here, hereConv)).toEqual([]);
+    expect(await citationsNow(here, hereConv)).toEqual([
+      expect.objectContaining({
+        documentName: "Report",
+        quote: FERRY,
+        citation: expect.objectContaining({
+          check: "cant-check",
+          checkReason: "document-removed",
+        }),
+      }),
+    ]);
 
     const changed = await written(run.adapter);
     const changedRes = await cited(changed);
     expect(changedRes.turn?.citations).toHaveLength(1);
     await writeSourceFile(changed.sources, "Report.md", "# Report\n\nThe ferry ran all year.\n");
     await addAndProcess(changed.core, [join(changed.sources, "Report.md")]);
-    expect(await citationsNow(changed, changedRes.convId)).toEqual([]);
+    expect(await citationsNow(changed, changedRes.convId)).toEqual([
+      expect.objectContaining({
+        documentName: "Report",
+        quote: FERRY,
+        citation: expect.objectContaining({
+          check: "not-found",
+        }),
+      }),
+    ]);
 
     const moved = await written(run.adapter);
     const movedRes = await cited(moved);

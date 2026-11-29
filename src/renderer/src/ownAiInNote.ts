@@ -1,17 +1,20 @@
 /**
  * The input at a Note's foot, for a User whose own AI is a command-line one IncarnaMind runs in
  * the background (ADR-0034, #3627, #3731): what is asked, how each request goes as the core tells
- * it ("agents.noteTurn"), and the changes it made in the Note it was asked from, applied at once
- * in the window that asked, with the applied-edit line and its Undo, as the assistant's are
- * (`applyTurn`). Active-conversation, History and persistence state live in `./noteConversations`.
+ * it ("agents.noteTurn"), and the changes it makes in the Note it was asked from, drawn as written
+ * as they come in every window (#3885, #3901) and applied in the window that asked once it ends,
+ * with the applied-edit line and its Undo, as the assistant's are (`applyTurn`). Active-
+ * conversation, History and persistence state live in `./noteConversations`.
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
+import type * as Y from "yjs";
 import { create } from "zustand";
 import type {
   AgentPairing,
   NoteAnswer,
   NoteChangeApplied,
+  NoteCitation,
   NoteHeldEdit,
   NoteMode,
   NoteQuestion,
@@ -20,7 +23,7 @@ import type {
   NoteTurnEvent,
   NoteTurnProblem,
 } from "../../core/api";
-import { NODE_CHARACTER } from "../../shared/proposals";
+import { NODE_CHARACTER, proposalRequestOf } from "../../shared/proposals";
 import { runnerName } from "./askedAgent";
 import {
   agentsToAsk,
@@ -32,6 +35,8 @@ import {
 import type { ChangedMind } from "./changedMinds";
 import { clientId } from "./clientId";
 import { core } from "./core";
+import { mindIdOf, onMindEditorOpen, openMindEditors } from "./editor/openEditors";
+import { drawApplying } from "./editor/proposalReview";
 import { currentTabOf } from "./layoutSlice";
 import {
   connectNoteAskState,
@@ -97,6 +102,10 @@ export interface NoteAsk {
   problem: NoteTurnProblem | null;
   versions: { found: string; lowest: string } | null;
   reply: string;
+  /** The Citations verified on this reply (#3889). */
+  citations: NoteCitation[];
+  /** The reply's Yjs check document once checked, or null (#3889). */
+  checkDoc: Uint8Array | null;
   /** Paragraphs changed at once in the Note asked from (`mindId`). */
   changed: number;
   waiting: NoteTurnEvent["waiting"];
@@ -224,15 +233,99 @@ function keepTrail(event: NoteTurnEvent): void {
   });
 }
 
-/** The turns this window asked for, whose changes it applies. */
+/** The turns this window asked for that haven't ended, whose changes it applies once they do. */
 const askedHere = new Set<string>();
+/**
+ * Every request running now that this window has heard of, from whichever window it was asked: by
+ * turn, the Note it writes in, the connection asked, and the changes it has made there so far
+ * (#3885, #3901).
+ */
+const writingNow = new Map<
+  string,
+  { mindId: string; pairingId: string; writing: NoteChangeApplied[] }
+>();
 /** The tab a turn asked here came from, so its changes land on that tab's kept history (#3839). */
 const askedTab = new Map<string, string>();
+/**
+ * By conversation, its last request that ended while another window, which asked it, was still
+ * there to apply its changes: drawn as written here meanwhile (#3901).
+ */
+const appliedElsewhere = new Map<string, { turnId: string; writing: NoteChangeApplied[] }>();
 /** What this window sent into a running request, by its turn, for when its AI takes it (#3765). */
 const sentHere = new Map<string, NoteAsked>();
 
+/** What this window asked of each request `ask` holds until its reply ends. */
+export const heldAsked = (ask: NoteAsk): NoteAsked[] =>
+  ask.held.flatMap((turnId) => sentHere.get(turnId) ?? []);
+
 /** By turn: the changes of a turn asked here that ended, being applied in this window. */
 const applying = new Map<string, Promise<void>>();
+
+/**
+ * Whether a change just come into `mindId` is one a running request is making there as asked: it
+ * is drawn as written from its first frame, in every window, never as waiting for the User, and
+ * applies with the rest of the request once it ends (#3885, #3901).
+ */
+export function writingAsAsked(doc: Y.Doc, mindId: string, request: string): boolean {
+  const made = proposalRequestOf(doc, request);
+  if (made?.source !== "outside-agent" || made.requested !== "edit") return false;
+  const trails = useNoteTrails.getState().byTurn;
+  return [...writingNow].some(
+    ([turnId, each]) =>
+      each.mindId === mindId &&
+      each.pairingId === made.pairingId &&
+      (trails[turnId]?.state ?? (askedHere.has(turnId) ? "working" : null)) === "working",
+  );
+}
+
+/** The changes a running request made in the Notes open here, drawn as written or as waiting. */
+function drawWriting(changes: readonly NoteChangeApplied[], writing: boolean, mindId?: string) {
+  for (const editor of openMindEditors()) {
+    const shows = mindIdOf(editor);
+    if (mindId !== undefined && shows !== mindId) continue;
+    for (const each of changes) {
+      if (each.mindId === shows) drawApplying(editor, each.request, writing);
+    }
+  }
+}
+
+// A Note opened while a request still writes in it.
+onMindEditorOpen((mindId) => {
+  for (const each of writingNow.values()) drawWriting(each.writing, true, mindId);
+});
+
+/**
+ * What a request's changes look like here as it is heard of: written while it runs; once it ends,
+ * still written where the window that asked applies them, here or in another window open now, and
+ * waiting again where none will, as when that window goes before it has.
+ */
+function drawHeard(event: NoteTurnEvent): void {
+  if (event.state === "working") {
+    if (useNoteAsks.getState().endedByTurn[event.turnId]) return;
+    const writing = event.applied.filter((each) => !each.own);
+    // A request sent into a run from another Note writes in the Note the run was asked from.
+    writingNow.set(event.turnId, {
+      mindId: event.mindId,
+      pairingId: event.pairingId,
+      writing,
+    });
+    drawWriting(writing, true);
+    return;
+  }
+  const elsewhere = appliedElsewhere.get(event.conversationId);
+  const ran =
+    writingNow.get(event.turnId) ?? (elsewhere?.turnId === event.turnId ? elsewhere : null);
+  if (!ran) return;
+  writingNow.delete(event.turnId);
+  appliedElsewhere.delete(event.conversationId);
+  if (askedHere.has(event.turnId)) return;
+  if (event.askedIn !== null && event.askedIn !== clientId) {
+    // Until the window that asked applies them; told again should it go first.
+    appliedElsewhere.set(event.conversationId, { turnId: event.turnId, writing: ran.writing });
+    return;
+  }
+  drawWriting(ran.writing, false);
+}
 
 /**
  * Once a turn asked here ended, its changes applied in this window: until then the core holds
@@ -335,6 +428,7 @@ const rowOf = (mindId: string, applied: readonly NoteChangeApplied[]): ChangedMi
 
 function heard(event: NoteTurnEvent): void {
   keepTrail(event);
+  drawHeard(event);
   const changedHere = changedInNote(event);
   if (event.state !== "working") {
     const endedState = event.state;
@@ -358,21 +452,16 @@ function heard(event: NoteTurnEvent): void {
       (was.startedAt === null || event.startedAt >= was.startedAt));
   if (!shown) {
     // Not the line's, an ended request asked here still has its changes applied.
-    if (event.state === "stopped") {
-      askedHere.delete(event.turnId);
-      askedTab.delete(event.turnId);
-      sentHere.delete(event.turnId);
-    } else if (event.state !== "working") applyEnded(event);
+    if (event.state !== "working") applyEnded(event);
     return;
   }
   // A turn that ended stays ended: nothing of it said later takes it back to working.
   if (was?.turnId === event.turnId && was.state !== "working" && event.state === "working") return;
-  // Stopped, the request leaves nothing behind: no line, no reply (#3677).
-  if (event.state === "stopped") {
-    askedHere.delete(event.turnId);
-    askedTab.delete(event.turnId);
-    sentHere.delete(event.turnId);
+  // Stopped, the request leaves no reply (#3677); what it wrote here before Stop stays, with its
+  // line and Undo, as at an end (ADR-0034).
+  if (event.state === "stopped" && changedHere === 0) {
     putConversation(event.conversationId, null);
+    applyEnded(event);
     return;
   }
   putConversation(event.conversationId, {
@@ -386,7 +475,9 @@ function heard(event: NoteTurnEvent): void {
     startedAt: event.startedAt,
     problem: event.problem,
     versions: null,
-    reply: event.reply,
+    reply: event.state === "stopped" ? "" : event.reply,
+    citations: event.state === "stopped" ? [] : event.citations,
+    checkDoc: event.state === "stopped" ? null : event.checkDoc,
     changed: changedHere,
     waiting: event.waiting,
     made: event.made,
@@ -452,8 +543,14 @@ export function listen(): void {
   if (listening) return;
   listening = true;
   core.on("agents.noteTurn", heard);
-  core.on("agents.noteConversationsChanged", () => {
+  core.on("agents.noteConversationsChanged", (changed) => {
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
+    if (changed.conversationId) {
+      const cols = useNoteColumns.getState();
+      if (Object.values(cols.activeByPairing).includes(changed.conversationId)) {
+        useNoteColumns.setState((state) => ({ changed: state.changed + 1 }));
+      }
+    }
   });
 }
 
@@ -551,6 +648,7 @@ export async function askInNote(
     start = await core.askInNote({
       mindId,
       words: asked.words,
+      clientId,
       ...(opts.pairingId !== undefined && { pairingId: opts.pairingId }),
       ...(targetConversationId !== undefined && { conversationId: targetConversationId }),
       ...(opts.intoRunning === true && { intoRunning: true }),
@@ -625,6 +723,14 @@ export async function askInNote(
     }
     selectConversation(start.pairing.id, start.conversationId);
     askedHere.add(start.turnId);
+    // Its first change may come before the core's first word of it: drawn as written all the same.
+    if (!writingNow.has(start.turnId) && !useNoteAsks.getState().endedByTurn[start.turnId]) {
+      writingNow.set(start.turnId, {
+        mindId,
+        pairingId: start.pairing.id,
+        writing: [],
+      });
+    }
     if (tabId) askedTab.set(start.turnId, tabId);
     useNoteAsks.setState((state) => ({
       lastByMind: {
@@ -651,6 +757,8 @@ export async function askInNote(
     problem: start.kind === "problem" ? start.problem : null,
     versions: start.kind === "problem" ? (start.versions ?? null) : null,
     reply: "",
+    citations: [],
+    checkDoc: null,
     changed: 0,
     waiting: [],
     made: [],
@@ -701,6 +809,8 @@ function sendingAsk(
     problem: null,
     versions: null,
     reply: "",
+    citations: [],
+    checkDoc: null,
     changed: 0,
     waiting: [],
     made: [],

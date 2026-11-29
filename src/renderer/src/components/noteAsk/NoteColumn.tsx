@@ -20,6 +20,7 @@ import {
   useNoteTrails,
   withoutCitations,
 } from "../../ownAiInNote";
+import { putReplyInNote } from "../../putReplyInNote";
 import { useAppStore } from "../../store";
 import {
   AskArrowIcon,
@@ -36,7 +37,9 @@ import { CopyRequest } from "./CopyRequest";
 import { HeldMessage } from "./HeldMessage";
 import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
+import { saidInReply } from "./ownAskWords";
 import { Reply } from "./Reply";
+import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
 
 type Translate = ReturnType<typeof useT>;
@@ -406,7 +409,10 @@ export function NoteConversationBody({
         <Turn
           key={turn.id}
           mindId={mindId}
+          pairingId={pairingId}
           conversationId={conversationId}
+          editor={editor}
+          inPanel={className === "note-ask-panel-body"}
           turn={turn}
           showNoteLabel={index === 0 || turns[index - 1]?.mindId !== turn.mindId}
           trail={trails[turn.id]}
@@ -442,7 +448,10 @@ export function NoteConversationBody({
 
 function Turn({
   mindId,
+  pairingId,
   conversationId,
+  editor,
+  inPanel,
   turn,
   showNoteLabel,
   trail,
@@ -457,7 +466,11 @@ function Turn({
   failed,
 }: {
   mindId: string;
+  pairingId: string;
   conversationId: string | null;
+  editor: Editor;
+  /** Upward floating panel folds after "Put it in the Note" so the Note and applied line show. */
+  inPanel: boolean;
   turn: NoteTurn;
   /** First turn or switched Note since previous turn: show which Note it was asked from (#3731). */
   showNoteLabel: boolean;
@@ -478,13 +491,15 @@ function Turn({
   const t = useT();
   const minds = useAppStore((state) => state.minds);
   const [open, setOpen] = useState(false);
+  const [putting, setPutting] = useState(false);
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
   const steps = (trail?.steps ?? []).filter(
-    // The reply's own words come as a line too: the reply shows them.
-    (step) => !(step.kind === "said" && turn.reply !== "" && turn.reply.startsWith(step.text)),
+    // The reply's own words come as a line too, those of each result it joins: the reply shows them.
+    (step) => !(step.kind === "said" && saidInReply(step.text, turn.reply)),
   );
   const made = steps.filter((step) => madeKind(step) !== null);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
+  const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle = (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle;
   const editedElsewhere =
     state === "landed" && turn.mindId !== "" && turn.mindId !== mindId && changedInTurn > 0;
@@ -676,10 +691,52 @@ function Turn({
       )}
       {state === "landed" && turn.reply !== "" && (
         <div data-testid="note-column-reply" className="note-column-reply">
-          <Reply text={turn.reply} citations={turn.citations} />
+          <Reply
+            text={turn.reply}
+            citations={turn.citations}
+            mindId={replyMindId}
+            turnId={turn.id}
+            checkDoc={turn.checkDoc}
+          />
           {elsewhereCard}
           <MadeCards steps={made} />
           <div className="note-column-reply-foot">
+            {turn.citations.length > 0 && changedInTurn === 0 && made.length === 0 && (
+              <div className="note-column-reply-actions">
+                <ReplyCheckButton
+                  turnId={turn.id}
+                  mindId={replyMindId}
+                  pairingId={pairingId || undefined}
+                  reply={turn.reply}
+                  citations={turn.citations}
+                  checkDoc={turn.checkDoc}
+                  place="reply"
+                />
+                <button
+                  type="button"
+                  data-testid="note-column-put-in-note"
+                  disabled={putting}
+                  onClick={() => {
+                    if (putting) return;
+                    setPutting(true);
+                    void putReplyInNote(editor, mindId, {
+                      text: turn.reply,
+                      citations: turn.citations,
+                      checkDoc: turn.checkDoc,
+                      modelId: trail?.model ?? null,
+                    })
+                      .then((placed) => {
+                        if (placed && inPanel) setColumnOpen(false);
+                      })
+                      .catch(useAppStore.getState().reportError)
+                      .finally(() => setPutting(false));
+                  }}
+                  className="note-ask-pill-action note-column-put-in-note"
+                >
+                  {t("noteColumn.putInNote")}
+                </button>
+              </div>
+            )}
             <span className="note-column-reply-meta">
               <button
                 type="button"
@@ -699,6 +756,11 @@ function Turn({
             </span>
           </div>
         </div>
+      )}
+      {state === "landed" && turn.problem === "background-stopped" && (
+        <p data-testid="note-column-background-stopped" className="note-column-notice">
+          {t("noteAsk.problem.background-stopped", { agent, found: "", lowest: "" })}
+        </p>
       )}
       {state === "landed" && turn.endedAtAsk && (
         <p data-testid="note-column-ended-at-ask" className="note-column-notice">
