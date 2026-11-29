@@ -8324,6 +8324,8 @@ export const zhCN = {
     "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",
   "agents.propose.heldMostText":
     "它在笔记里等用户确认：这会改写用户自己写的大部分内容，由用户选择应用或放弃。",
+  "agents.propose.windowGone":
+    "它在笔记里等用户确认：用户提出请求的窗口已经关闭，由用户在笔记里接受或拒绝这些修订。",
   "agents.propose.ownOutsideSelection":
     "{paragraph} 已有你在本次请求中对用户选中文字的修改，请求结束后写入笔记。超出这些文字的修改要等用户确认，不能替换它：只改选中的文字，单独调用一次。",
   "agents.propose.firstAdd":

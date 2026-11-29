@@ -37,6 +37,7 @@ import { hasMarkIn, markValueOf } from "../../shared/markKeys";
 import {
   isEmptyLine,
   pendingProposals,
+  proposalRequestOf,
   readProposalAttribute,
   readProposalRef,
   resolveProposals,
@@ -534,6 +535,38 @@ export function namedNote(
     .map((each) => each.text)
     .join("\n\n");
   return { paragraphs, text, version };
+}
+
+/** A Citation by what it cites: never by whether it was found, nor by the token it reads as. */
+const SETTLED_WORDS: NamedWords = {
+  citation: (attributes) => {
+    const { passageId, quote } = citationAttributesOf(attributes);
+    return `[${passageId ?? ""}\u0000${quote ?? ""}]`;
+  },
+  waiting: "",
+  busy: "",
+};
+
+/**
+ * The Note's words once the changes a pairing made in it that still wait are in: its Blocks, their
+ * words and what they cite, and which wait for another's change. A window applying those changes,
+ * saving the Note again, a Check's marks or whose words they are leave it as it was; a change of
+ * the words, the User's or another's, gives it a new one (#3917).
+ */
+export function settledVersion(blocks: Y.XmlFragment, pairingId: string): string {
+  const copy = new Y.Doc();
+  try {
+    if (blocks.doc) Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
+    const settled = copy.getXmlFragment(MIND_CONTENT_FIELD);
+    const made = (request: string) => {
+      const record = proposalRequestOf(copy, request);
+      return record?.source === "outside-agent" && record.pairingId === pairingId;
+    };
+    copy.transact(() => resolveProposals(settled, (proposal) => made(proposal.request), "accept"));
+    return namedNote(settled, SETTLED_WORDS, { title: true }).version;
+  } finally {
+    copy.destroy();
+  }
 }
 
 /**

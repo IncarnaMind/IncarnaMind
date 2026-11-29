@@ -136,7 +136,7 @@ function besidePlace(doc: ProseMirrorNode, { block, side }: Beside): number | nu
   return side === "before" ? found.pos : found.pos + found.node.nodeSize;
 }
 
-/** Undefined: nothing beside it stays. */
+/** Undefined: no Block stays to place it by. */
 function besideStaying(
   doc: ProseMirrorNode,
   pos: number,
@@ -164,7 +164,8 @@ function besideStaying(
   for (let at = $pos.index() - 1; at >= 0; at--) {
     if (stays(parent.child(at))) return beside(at, "after");
   }
-  return undefined;
+  // Every item of a list taken out, one change each: it goes where the list stood (#3917).
+  return besideStaying(doc, $pos.before(), picked, accepted);
 }
 
 /** The requests' changes, read before they are applied, as `anchorChanges` places them after. */

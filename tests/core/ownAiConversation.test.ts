@@ -7504,3 +7504,216 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     }
   });
 });
+
+describe("a request after the AI's own changes in a Note's conversation (#3917)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  interface Proposed {
+    status: string;
+    waiting: number;
+    version: string;
+    why?: string;
+  }
+  const readNamed = async (agent: Agent, mindId: string) =>
+    structured<{ markdown: string; version: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+    );
+  const change = (
+    agent: Agent,
+    mindId: string,
+    version: string,
+    changes: Record<string, unknown>[],
+  ) => agent.callTool({ name: "propose_changes", arguments: { mindId, version, changes } });
+  const USERS =
+    "The User changed this note after you read it. Read it again with named, then make your changes again.";
+  const PEOPLE = "In 2025 about 212,000 people took the ferry.";
+  const TENTH = "Fares went up by a tenth.";
+  const LAST_BOAT = "The last boat leaves at 22:00.";
+
+  /** The window that asked applies the request's changes once it ends, as `applyTurn` does. */
+  async function applyEnd(
+    core: Core,
+    client: Awaited<ReturnType<typeof connectToMind>>,
+    mindId: string,
+    end: NoteTurnEvent | undefined,
+  ) {
+    const application = await core.applyAskedChanges({
+      answerId: end?.turnId ?? "",
+      mindId,
+      requests: (end?.applied ?? []).map((each) => each.request),
+    });
+    await client.settled();
+    return application;
+  }
+
+  // protects=a request in the Note's conversation, run by a new Claude Code process, may build on the version the last request's change was told, once the window applied that change and a Check read the Note's Citation again (#3917); fails_when=it is refused as the User's change though the User did nothing
+  it("applies a follow-up built on the version the last request was told, after the window applied it", async () => {
+    let told = "";
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        const done = structured<Proposed>(
+          await change(agent, mindId, version, [{ paragraph: "¶2", text: TENTH }]),
+        );
+        expect(done.status).toBe("applied");
+        told = done.version;
+      } else {
+        said.push(await change(agent, mindId, told, [{ paragraph: "¶2+", text: TIMETABLE }]));
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter, { cited: true });
+    await core.askInNote({ mindId, words: "update the fares" });
+    await applyEnd(core, client, mindId, await ended());
+    // A Check reads the first paragraph's Citation again: the Note's words stay as they were.
+    editMind(client, (blocks) =>
+      blocks.map((block) => ({
+        ...block,
+        content: block.content?.map((each) =>
+          each.type === "citation"
+            ? { ...each, attrs: { ...each.attrs, check: "checking" } }
+            : each,
+        ),
+      })),
+    );
+    await client.settled();
+
+    await core.askInNote({ mindId, words: "add the timetable" });
+    const end = await ended(2);
+    expect(structured<Proposed>(said[0]).status).toBe("applied");
+    await applyEnd(core, client, mindId, end);
+    expect(shownWithChanges(client).slice(1)).toEqual([TENTH, TIMETABLE]);
+  });
+
+  // protects=a request whose change rewrites most of the User's own text is told it waits, as the window holds it, and a follow-up built on what it was told applies while it waits and once the User applied it (#3917); fails_when=the change is told applied while the Note holds it, or the follow-up is refused as the User's change
+  it("tells the agent a change waits when the window holds it, and applies follow-ups built on it", async () => {
+    let told = "";
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        said.push(
+          await change(agent, mindId, version, [
+            { paragraph: "¶1", text: PEOPLE },
+            { paragraph: "¶2", text: TENTH },
+          ]),
+        );
+      } else {
+        const after = run.runs.length === 2 ? "¶2+" : "¶3+";
+        const text = run.runs.length === 2 ? TIMETABLE : LAST_BOAT;
+        said.push(await change(agent, mindId, told, [{ paragraph: after, text }]));
+      }
+      told = structured<Proposed>(said.at(-1)).version;
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "say it in plainer words" });
+    const first = await ended();
+    expect(structured<Proposed>(said[0])).toMatchObject({
+      status: "waiting",
+      waiting: 2,
+      why: "It waits for the User in the note: it rewrites most of their own text, so they can choose Apply or Discard.",
+    });
+    expect((await applyEnd(core, client, mindId, first))?.held).toBe(true);
+
+    await core.askInNote({ mindId, words: "add the timetable" });
+    const second = await ended(2);
+    expect(structured<Proposed>(said[1]).status).toBe("applied");
+    expect((await applyEnd(core, client, mindId, second))?.held).toBeFalsy();
+
+    // The User applies what was held.
+    const held = new Set((first?.applied ?? []).map((each) => each.request));
+    client.doc.transact(() =>
+      decideProposals(
+        client.doc.getXmlFragment(MIND_CONTENT_FIELD),
+        (proposal) => held.has(proposal.request),
+        "accept",
+      ),
+    );
+    await client.settled();
+    await core.askInNote({ mindId, words: "add the last boat" });
+    const third = await ended(3);
+    expect(structured<Proposed>(said[2]).status).toBe("applied");
+    await applyEnd(core, client, mindId, third);
+    expect(shownWithChanges(client)).toEqual([PEOPLE, TENTH, TIMETABLE, LAST_BOAT]);
+  });
+
+  // protects=a follow-up built on what the agent was told before the User typed in the Note, or undid its change, is still refused, naming the User, and the User's words stay (#3917); fails_when=the stale change lands over the User's words, or is refused as the agent's own change
+  it.each(["typed", "undid"] as const)(
+    "refuses a follow-up built before the User %s, naming the User",
+    async (did) => {
+      let told = "";
+      const said: unknown[] = [];
+      const run = runner(async (agent, request) => {
+        const mindId = mindIdOf(request);
+        if (run.runs.length === 1) {
+          const { version } = await readNamed(agent, mindId);
+          told = structured<Proposed>(
+            await change(agent, mindId, version, [{ paragraph: "¶2", text: TENTH }]),
+          ).version;
+        } else {
+          said.push(await change(agent, mindId, told, [{ paragraph: "¶1", text: PEOPLE }]));
+        }
+        return { kind: "finished", reply: "" };
+      });
+      const { core, mindId, client, ended } = await written(run.adapter);
+      await core.askInNote({ mindId, words: "update the fares" });
+      const application = await applyEnd(core, client, mindId, await ended());
+      if (did === "typed") {
+        editMind(client, (blocks) =>
+          blocks.map((block, index) =>
+            index === 0
+              ? { ...block, content: [...(block.content ?? []), { type: "text", text: " Mine." }] }
+              : block,
+          ),
+        );
+        await client.settled();
+      } else {
+        await core.undoAskedChanges(application?.undoId ?? "");
+        await client.settled();
+      }
+
+      await core.askInNote({ mindId, words: "say people" });
+      await ended(2);
+      expect(refusal(said[0])).toBe(USERS);
+      expect(shownWithChanges(client)).toEqual(
+        did === "typed" ? [`${FERRY} Mine.`, TENTH] : [FERRY, FARES],
+      );
+    },
+  );
+
+  // protects=a change asked from a window that has since closed is told it waits for the User, as no window is left to apply it (#3917); fails_when=it is told applied though nothing will apply it
+  it("tells the agent its change waits once the window that asked has closed", async () => {
+    const asked = gate();
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const { version } = await readNamed(agent, mindId);
+      asked.reached();
+      await asked.shut;
+      said.push(await change(agent, mindId, version, [{ paragraph: "¶2", text: TENTH }]));
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    const from = { mindId, words: "update the fares", clientId: "window-a" };
+    core.windowCalled(1, "askInNote", from);
+    await core.askInNote(from);
+    await asked.at;
+    core.windowGone(1);
+    asked.open();
+    await ended();
+    expect(structured<Proposed>(said[0])).toMatchObject({
+      status: "waiting",
+      waiting: 1,
+      why: "It waits for the User in the note: the window they asked from has closed, so they accept or reject it there.",
+    });
+    // It waits in the Note for the User to accept or reject.
+    await client.settled();
+    expect(shownWithChanges(client)).toEqual([FERRY, `[-${FARES}-]{+${TENTH}+}`]);
+  });
+});
