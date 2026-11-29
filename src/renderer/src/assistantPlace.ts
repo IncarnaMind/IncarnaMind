@@ -20,12 +20,12 @@ export const SIDE_DOCK_FROM = 1000;
 export const CARD_MERGE_BELOW = 736;
 /**
  * A group's least width: a Note's strip at rest, tight (`useTabStripFit`), its shown tab at its
- * least width. The tab with its list's 10px each side (152), "+" (24), the check's room with the
- * controls' margins (94), the ⋯ (32) and the strip's end (4), as styles.css draws them; in both
- * languages, since a tight strip shows no words but the tab's. The first group also keeps its
- * `lead` before its tabs.
+ * least width and its Check keeping its word (#3919). The tab with its list's 10px each side
+ * (152), "+" (24), the tight check button with its word and controls' margins (100), the ⋯ (32)
+ * and the strip's end (4), as styles.css draws them. The first group also keeps its `lead` before
+ * its tabs.
  */
-export const GROUP_MIN_WIDTH = 306;
+export const GROUP_MIN_WIDTH = 312;
 
 /** A side dock's width: at least this, and it leaves the card `CARD_MIN_WIDTH`. */
 export const SIDE_MIN = 280;

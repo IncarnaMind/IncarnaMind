@@ -2005,9 +2005,6 @@
   .note-check-mark--wide {
     width: 18px;
   }
-  .note-check-short {
-    display: none;
-  }
   /* The running dot, in a mark's own room, so the words after it stay put when the run ends. */
   .note-check-dot {
     display: grid;
@@ -2097,28 +2094,10 @@
   .tab-strip[data-check-unheld] .note-check {
     min-width: var(--note-check-reserve, 0px);
   }
-  /* A tight strip still short of room (useTabStripFit): the Check gives up its word before the
-     shown tab goes under its least width, and never leaves the row (#3794). Its word is kept for a
-     screen reader; its mark and number stay. */
-  .tab-strip[data-check-compact] .note-head-badge {
-    .note-check {
-      min-width: var(--note-check-reserve, 0px);
-    }
-    .note-check-button {
-      gap: 4px;
-      padding: 0 8px;
-    }
-    .note-check-words {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-    .note-check-short {
-      display: inline;
-    }
+  /* A tight strip trims Check's padding slightly while keeping its word intact (#3919). */
+  .tab-strip[data-tight] .note-head-badge .note-check-button {
+    gap: 4px;
+    padding: 0 8px;
   }
   .home-recent-state {
     color: var(--color-ink-meta);
@@ -3213,6 +3192,21 @@
     &:has(.note-ask-input-text:focus) {
       border-color: var(--color-accent);
     }
+    &[data-too-long],
+    &[data-too-long]:has(.note-ask-input-text:focus) {
+      border-color: var(--color-warning);
+    }
+  }
+  /* Inline length warning shown under the typing row before sending (#3919). */
+  .note-ask-limit {
+    margin: 0;
+    padding: 2px var(--note-ask-end) 4px var(--note-ask-start);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
+  }
+  .note-ask-limit--held {
+    padding: 2px 0 0;
   }
   /* At the Note's foot it floats over the page; in the column it is part of a flat pane. */
   .note-ask > .note-ask-box {
@@ -3734,6 +3728,10 @@
     background: var(--color-sheet);
     &:focus-within {
       border-color: var(--color-accent);
+    }
+    &[data-too-long],
+    &[data-too-long]:focus-within {
+      border-color: var(--color-warning);
     }
   }
   .note-column-editor-text {

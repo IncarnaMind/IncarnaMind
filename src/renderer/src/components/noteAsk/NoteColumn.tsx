@@ -420,12 +420,9 @@ export function NoteConversationBody({
           questions={working && ask?.turnId === turn.id ? ask.questions : turn.questions}
           first={turn.id === firstOwn}
           modeLine={turn.id === modeTurn}
-          newest={
-            index === turns.length - 1 &&
-            (ask?.turnId === turn.id ||
-              (ask?.queued.includes(turn.id) ?? false) ||
-              (ask?.held.includes(turn.id) ?? false))
-          }
+          // Only the active turn claims the viewport's room; a message held or queued behind a
+          // running request stays below it so the running request remains in view (#3919).
+          newest={index === turns.length - 1 && ask?.turnId === turn.id}
           oldest={turn.outcome === "held" && turn.id === turns.find(isHeld)?.id}
           // The reply's one action, Accept all or Undo, is under the last reply, as the line's is,
           // and appears only when the edited Note is the one in front (#3731).

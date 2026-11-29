@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { movedClearOfBadge } from "../../src/renderer/src/editor/claimCardPlace";
+import {
+  movedClearOfBadge,
+  movedClearOfNoteAsk,
+} from "../../src/renderer/src/editor/claimCardPlace";
 
 // The page's check badge and a sentence's card, as the app lays them out at 900 px (#1686).
 const BADGE = { left: 829, top: 544, right: 876, bottom: 572 };
@@ -52,5 +55,26 @@ describe("a check card near the page's check badge (#1686)", () => {
     expect(movedClearOfBadge({ ...huge, x: 0, y: 0 }, 40, { ...BADGE, left: 0, right: 900 })).toBe(
       null,
     );
+  });
+});
+
+describe("a check card near the floating Note input (#3919)", () => {
+  const NOTE_ASK = { left: 320, top: 796, right: 860, bottom: 884 };
+
+  test("one clear of the Note input stays where it is", () => {
+    expect(movedClearOfNoteAsk({ ...CARD, x: 480, y: 300 }, 280, NOTE_ASK)).toBeNull();
+  });
+
+  test("one covering the Note input moves above its mark, clear of the input", () => {
+    const moved = movedClearOfNoteAsk({ ...CARD, x: 480, y: 690 }, 676, NOTE_ASK);
+    expect(moved).toEqual({ y: 468 });
+    expect(apart(480, moved?.y ?? 0, NOTE_ASK)).toBe(true);
+  });
+
+  test("when the mark is near the top, it moves immediately above the Note input", () => {
+    const tall = { width: 360, height: 500 };
+    const moved = movedClearOfNoteAsk({ ...tall, x: 480, y: 350 }, 340, NOTE_ASK);
+    expect(moved).toEqual({ y: 288 });
+    expect(apart(480, moved?.y ?? 0, NOTE_ASK, tall)).toBe(true);
   });
 });

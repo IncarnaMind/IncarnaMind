@@ -162,7 +162,7 @@ const stripsNow = (window: Page) =>
         conversationShown: drawn(
           strip.querySelector('[data-testid="note-ask-conversation-toggle"]'),
         ),
-        compact: strip.hasAttribute("data-check-compact"),
+        checkWordShown: drawn(check?.querySelector(".note-check-words") ?? null),
         controls: controlsBox,
         check: checkBox,
         checkHit: check ? hit(check) : null,
@@ -440,8 +440,8 @@ for (const language of ["en", "zh-CN"] as const) {
           expect(strip.othersCut, about).toBe(false);
           expect(strip.check, about).not.toBeNull();
           expect(strip.checkHit, about).toBe(true);
+          expect(strip.checkWordShown, about).toBe(true);
           expect(strip.moreHit, about).toBe(true);
-          if (strip.compact) expect(strip.exportWordShown, about).toBe(false);
         }
       }).toPass();
 
@@ -453,18 +453,13 @@ for (const language of ["en", "zh-CN"] as const) {
           if (tab < SHOWN_LEAST_PX - 0.5) {
             expect(strip.exportShown, about).toBe(false);
             expect(strip.conversationShown, about).toBe(false);
-            // The Check gave up its word before the tab went under its least width.
-            expect(strip.compact, about).toBe(true);
           }
-          // Its word goes only once Export's has gone, and Export leaves the row only once the
-          // Check has given up its word.
-          if (strip.compact) expect(strip.exportWordShown, about).toBe(false);
-          if (!strip.exportShown) expect(strip.compact, about).toBe(true);
+          // The Check keeps its word at every width the window allows (#3919).
+          if (strip.check) expect(strip.checkWordShown, about).toBe(true);
           // The Note's other controls give up their room, and then the Check its start, only past
-          // the tab's icon and ✕, and only once the Check has given up its word.
+          // the tab's icon and ✕.
           if (strip.othersCut || strip.checkCut) {
             expect(tab, about).toBeLessThanOrEqual(strip.chrome + 1);
-            expect(strip.compact, about).toBe(true);
             expect(strip.exportShown, about).toBe(false);
           }
           expect(strip.moreHit, about).toBe(true);
