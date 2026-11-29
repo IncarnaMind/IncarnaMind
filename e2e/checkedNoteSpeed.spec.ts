@@ -1,0 +1,530 @@
+import { realpath, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { AgentLaunch, CoreBridge } from "../src/core/api";
+import {
+  acceptPlainTextKeys,
+  createDataFolder,
+  dismissChatSetup,
+  expectReadyDocuments,
+  frontMind,
+  installKeyLatency,
+  launchApp,
+  noteCheck,
+  pointAndClick,
+  removeDataFolder,
+  setWindowSize,
+  sidebarFolder,
+  takeKeyLatency,
+} from "./app";
+import { INPUT_CEILING_MS } from "./feel";
+
+/*
+ * A Note of bullet points the User's own AI wrote from ten interview transcripts, each sentence
+ * ending in one to three Citations, then checked by that AI, its results handed back ten at a time
+ * (#3943). No model: the spec plays the AI over IncarnaMind's server. Checked, the Note types,
+ * scrolls and opens as it does unchecked, and so while its marks arrive; its cards open at once.
+ */
+
+let dataDir: string;
+let sources: string;
+let home: string;
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+  sources = await realpath(await createDataFolder());
+  home = await realpath(await createDataFolder());
+});
+test.afterEach(async () => {
+  await removeDataFolder(dataDir);
+  await removeDataFolder(sources);
+  await removeDataFolder(home);
+});
+
+const PEOPLE = [
+  ["Odile Fenwright", "store manager", "Harrowgate Lane"],
+  ["Bastian Quell", "night baker", "Mill Cross"],
+  ["Mireille Okonta", "delivery driver", "the North depot"],
+  ["Tobiah Strand", "area manager", "the North shops"],
+  ["Linnet Varga", "finance analyst", "head office"],
+  ["Casimir Holt", "store manager", "Fenby Road"],
+  ["Wenna Achebe-Lowe", "customer service lead", "the call centre"],
+  ["Rafferty Nyquist", "IT lead", "the tablet rollout"],
+  ["Selby Oduya", "trainee baker", "Kettle Street"],
+  ["Thea Brannock", "union representative", "the bakers' branch"],
+] as const;
+const ITEMS = [
+  "sourdough",
+  "white bloomer",
+  "seeded rye",
+  "croissant",
+  "iced bun",
+  "baguette",
+  "wholemeal",
+  "focaccia",
+];
+const STATEMENTS = 24;
+const SECTIONS = 10;
+const TITLE = "Pilot interviews: summary";
+
+const person = (d: number) => PEOPLE[d % PEOPLE.length] ?? PEOPLE[0];
+const ordered = (d: number, k: number) => 40 + d * 7 + k * 3;
+const sold = (d: number, k: number) => ordered(d, k) - (k % 5) - 2;
+const item = (d: number, k: number) => ITEMS[(d + k) % ITEMS.length] ?? "";
+
+const statement = (d: number, k: number) =>
+  `In week ${k + 1} the ${item(d, k)} order at ${person(d)[2]} came to ${ordered(d, k)} trays, and ${sold(d, k)} of them sold before noon.`;
+
+function transcript(d: number): { name: string; text: string } {
+  const [name, role] = person(d);
+  const lines = [`# Interview ${d + 1}: ${name}, ${role}`, "", "Recorded for the pilot review."];
+  for (let k = 0; k < STATEMENTS; k++)
+    lines.push("", `Interviewer: How did week ${k + 1} go?`, "", `${name}: ${statement(d, k)}`);
+  return {
+    name: `Interview ${String(d + 1).padStart(2, "0")} - ${name}.md`,
+    text: lines.join("\n"),
+  };
+}
+
+/** Sentence `i` of the Note, and the statements it cites: one to three. */
+function noteSentence(i: number): { text: string; cites: [number, number][] } {
+  const d = i % PEOPLE.length;
+  const k = Math.floor(i / PEOPLE.length) % 20;
+  const cites: [number, number][] = [[d, k]];
+  if (i % 3 >= 1) cites.push([d, 20 + (k % 4)]);
+  if (i % 3 === 2) cites.push([(d + 1) % PEOPLE.length, k]);
+  return {
+    text: `${person(d)[0].split(" ")[0]} says the ${item(d, k)} order at ${person(d)[2]} came to ${ordered(d, k)} trays in week ${k + 1}, with ${sold(d, k)} sold before noon.`,
+    cites,
+  };
+}
+
+/** What the AI reports for sentence `i`: most supported, one in eight needs a look, a few not found. */
+function verdictOf(i: number): "supported" | "overstated" | "not found" {
+  if (i % 25 === 12) return "not found";
+  if (i % 8 === 5) return "overstated";
+  return "supported";
+}
+
+async function connect(launch: AgentLaunch): Promise<Client> {
+  const agent = new Client({ name: "test-agent", version: "1.0.0" });
+  await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+  return agent;
+}
+
+/** The ten transcripts in their Folder, and Claude Code connected to it. */
+async function library(window: Page): Promise<{ launch: AgentLaunch; folderId: string }> {
+  const paths: string[] = [];
+  for (let d = 0; d < PEOPLE.length; d++) {
+    const doc = transcript(d);
+    const path = join(sources, doc.name);
+    await writeFile(path, `${doc.text}\n`);
+    paths.push(path);
+  }
+  const made = await window.evaluate(async (files) => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const folder = await core.createLibraryGroup({ name: "Pilot interviews", description: "" });
+    await core.addDocuments(files, { groupId: folder.id });
+    await core.setAgentsEnabled(true);
+    const agent = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    return { launch: agent.launch, folderId: folder.id };
+  }, paths);
+  await expectReadyDocuments(window, PEOPLE.length);
+  return made;
+}
+
+/** Each statement's `[cite:…]` handle as read_passages gives it, by "d:k". */
+async function handles(window: Page, agent: Client): Promise<Map<string, string>> {
+  const docs = await window.evaluate(async () =>
+    (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments()).map(
+      (each) => each.id,
+    ),
+  );
+  const lines = new Map<string, string>();
+  for (const documentId of docs) {
+    let from: string | null = null;
+    do {
+      const read = (
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId, cited: true, ...(from && { from }) },
+        })
+      ).structuredContent as { passages: { text: string }[]; next: string | null };
+      for (const passage of read.passages)
+        for (const match of passage.text.matchAll(/\[cite:([a-z2-9]{5,6}\.\d+)\] ([^\n]*)/g))
+          if (match[1] && match[2]) lines.set(match[2], match[1]);
+      from = read.next;
+    } while (from);
+  }
+  const found = new Map<string, string>();
+  for (let d = 0; d < PEOPLE.length; d++)
+    for (let k = 0; k < STATEMENTS; k++) {
+      const handle = lines.get(`${person(d)[0]}: ${statement(d, k)}`);
+      if (!handle) throw new Error(`No handle for statement ${d}:${k}.`);
+      found.set(`${d}:${k}`, handle);
+    }
+  return found;
+}
+
+/** The Note's Markdown: ten sections of bullet points, each sentence ending in its Citations. */
+function markdownOf(count: number, cite: Map<string, string>): string {
+  const per = Math.ceil(count / SECTIONS);
+  const parts: string[] = [];
+  for (let s = 0; s * per < count; s++) {
+    parts.push(`## ${person(s)[1][0]?.toUpperCase()}${person(s)[1].slice(1)}s and their shops`);
+    const bullets: string[] = [];
+    for (let i = s * per; i < Math.min(count, (s + 1) * per); i++) {
+      const sentence = noteSentence(i);
+      const tags = sentence.cites.map(([d, k]) => `[cite:${cite.get(`${d}:${k}`)}]`).join("");
+      bullets.push(`- ${sentence.text.slice(0, -1)} ${tags}.`);
+    }
+    parts.push(bullets.join("\n"));
+  }
+  return parts.join("\n\n");
+}
+
+/** The results for the sentences given, as the AI reports them. */
+function resultsFor(
+  given: readonly { n: number; text: string }[],
+  count: number,
+  cite: Map<string, string>,
+) {
+  return given.flatMap((each): Record<string, unknown>[] => {
+    const i = Array.from({ length: count }, (_, at) => at).find((at) =>
+      each.text.startsWith(noteSentence(at).text.slice(0, 40)),
+    );
+    if (i === undefined) return [];
+    const sentence = noteSentence(i);
+    const verdict = verdictOf(i);
+    const cites = sentence.cites.map(([d, k]) => `[cite:${cite.get(`${d}:${k}`)}]`);
+    if (verdict === "not found")
+      return [{ n: each.n, verdict, explanation: "No interview gives this figure." }];
+    if (verdict === "overstated")
+      return [
+        {
+          n: each.n,
+          verdict,
+          cites,
+          otherwise: cites.slice(0, 1),
+          explanation: "The interview gives the order, not that it held every week.",
+        },
+      ];
+    return [{ n: each.n, verdict, cites }];
+  });
+}
+
+/** Opens the Note from the sidebar, timed from the press to its last bullet and mark drawn. */
+async function openFromSidebar(
+  window: Page,
+  mindId: string,
+  bullets: number,
+  marks: number,
+): Promise<number> {
+  const folderRow = sidebarFolder(window, "Pilot interviews").getByTestId("folder-row");
+  if ((await folderRow.getAttribute("aria-expanded")) !== "true")
+    await pointAndClick(window, folderRow);
+  await window.evaluate(
+    ({ id, wanted, marked }) => {
+      const w = window as unknown as { __opened?: number | null };
+      w.__opened = null;
+      document.addEventListener(
+        "pointerdown",
+        (event) => {
+          const start = event.timeStamp;
+          const pane = `article[data-mind-id="${CSS.escape(id)}"]`;
+          const wait = () => {
+            const drawn = document.querySelectorAll(`${pane} .ProseMirror li`).length;
+            const shown = document.querySelectorAll(`${pane} [data-testid="claim-mark"]`).length;
+            if (drawn >= wanted && shown >= marked)
+              requestAnimationFrame(() => {
+                w.__opened = performance.now() - start;
+              });
+            else requestAnimationFrame(wait);
+          };
+          requestAnimationFrame(wait);
+        },
+        { capture: true, once: true },
+      );
+    },
+    { id: mindId, wanted: bullets, marked: marks },
+  );
+  await pointAndClick(
+    window,
+    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
+  );
+  await expect
+    .poll(
+      () => window.evaluate(() => (window as unknown as { __opened: number | null }).__opened),
+      {
+        timeout: 60_000,
+      },
+    )
+    .not.toBeNull();
+  return Math.round(
+    (await window.evaluate(() => (window as unknown as { __opened: number }).__opened)) ?? 0,
+  );
+}
+
+/** Twenty keys at the end of bullet `index`, as a person types them: keydown to the next frame. */
+async function typeAt(window: Page, index: number): Promise<number> {
+  const target = frontMind(window).locator(".ProseMirror li").nth(index);
+  await target.scrollIntoViewIfNeeded();
+  await pointAndClick(window, target);
+  await takeKeyLatency(window);
+  await window.keyboard.press("End");
+  await takeKeyLatency(window, { keys: 1 });
+  await window.keyboard.type(" and more".padEnd(20, "x").slice(0, 20), { delay: 40 });
+  const typed = await takeKeyLatency(window, { keys: 20 });
+  // Takes the words back, so each measure types into the same Note.
+  for (let n = 0; n < 20; n++) await window.keyboard.press("Backspace");
+  await takeKeyLatency(window, { keys: 20 });
+  return typed.p95;
+}
+
+/** The Note scrolled from its top to its end by the wheel: its longest frame. */
+async function scrollThrough(window: Page): Promise<number> {
+  const pane = frontMind(window);
+  const box = await pane.evaluate((element) => {
+    const scroller = element.closest<HTMLElement>('[data-testid="mind-scroller"]');
+    if (!scroller) return null;
+    scroller.scrollTop = 0;
+    const { x, y, width, height } = scroller.getBoundingClientRect();
+    return { x, y, width, height, scroll: scroller.scrollHeight - scroller.clientHeight };
+  });
+  if (!box) throw new Error("The Note's scroller isn't drawn.");
+  await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+  await window.evaluate(() => {
+    const w = window as unknown as { __frames: number[]; __framing: boolean };
+    w.__frames = [];
+    w.__framing = true;
+    let last = performance.now();
+    const tick = (now: number) => {
+      w.__frames.push(now - last);
+      last = now;
+      if (w.__framing) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  for (let moved = 0; moved < box.scroll + 400; moved += 80) await window.mouse.wheel(0, 80);
+  await expect
+    .poll(() =>
+      pane.evaluate((element) => {
+        const scroller = element.closest<HTMLElement>('[data-testid="mind-scroller"]');
+        return (
+          !!scroller && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4
+        );
+      }),
+    )
+    .toBe(true);
+  const frames = await window.evaluate(async () => {
+    const w = window as unknown as { __frames: number[]; __framing: boolean };
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    w.__framing = false;
+    return w.__frames.slice(1);
+  });
+  return Math.round(Math.max(0, ...frames));
+}
+
+/**
+ * The middle of what was measured. A busy computer can hold a frame or a key back for a second
+ * while the app does a few milliseconds' work, at any pass, checked or not; what the Note's own
+ * work costs shows in every pass.
+ */
+const middleOf = (values: readonly number[]) =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+
+/** From a press on `target` to `selector` drawn with a label other than before it, and a frame after. */
+async function timePress(window: Page, target: Locator, selector: string): Promise<number> {
+  const before = await window.evaluate(
+    (sel) => document.querySelector(sel)?.getAttribute("aria-label") ?? null,
+    selector,
+  );
+  await window.evaluate(
+    ({ sel, was }) => {
+      const w = window as unknown as { __pressed?: number | null };
+      w.__pressed = null;
+      document.addEventListener(
+        "pointerdown",
+        (event) => {
+          const start = event.timeStamp;
+          const wait = () => {
+            const shown = [...document.querySelectorAll<HTMLElement>(sel)].find(
+              (each) => each.checkVisibility() && each.getAttribute("aria-label") !== was,
+            );
+            if (shown)
+              requestAnimationFrame(() => {
+                w.__pressed = performance.now() - start;
+              });
+            else requestAnimationFrame(wait);
+          };
+          requestAnimationFrame(wait);
+        },
+        { capture: true, once: true },
+      );
+    },
+    { sel: selector, was: before },
+  );
+  await pointAndClick(window, target);
+  await expect
+    .poll(() =>
+      window.evaluate(() => (window as unknown as { __pressed: number | null }).__pressed),
+    )
+    .not.toBeNull();
+  return Math.round(
+    (await window.evaluate(() => (window as unknown as { __pressed: number }).__pressed)) ?? 0,
+  );
+}
+
+async function checkTask(agent: Client, mindId: string, again: boolean) {
+  const reply = await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again } });
+  expect(reply.isError ?? false, JSON.stringify(reply.content)).toBe(false);
+  return reply.structuredContent as { task: string; sentences: { n: number; text: string }[] };
+}
+
+for (const size of [110, 200])
+  test(`a Note of ${size} checked sentences types, scrolls and opens as it does unchecked`, async () => {
+    test.setTimeout(1_200_000);
+    const { app, window } = await launchApp(dataDir, { home });
+    try {
+      await acceptPlainTextKeys(window);
+      await dismissChatSetup(window);
+      await setWindowSize(app, window, 1440, 900);
+      await installKeyLatency(window);
+      const { launch, folderId } = await library(window);
+      const agent = await connect(launch);
+      try {
+        const cite = await handles(window, agent);
+        const { mindId } = (
+          await agent.callTool({
+            name: "create_mind",
+            arguments: { title: TITLE, markdown: markdownOf(size, cite), folderId },
+          })
+        ).structuredContent as { mindId: string };
+        const elsewhere = await window.evaluate(
+          async () =>
+            (
+              await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.createMind({
+                title: "Elsewhere",
+              })
+            ).id,
+        );
+        /** Opened again from the sidebar each time, as the User comes back to it. */
+        const measure = async (marks: number) => {
+          await window.evaluate(async (id) => {
+            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.changeLayout(
+              "main",
+              { type: "open", item: { kind: "mind", mindId: id }, where: { in: "place" } },
+            );
+          }, elsewhere);
+          await expect(frontMind(window)).toHaveAttribute("data-mind-id", elsewhere);
+          const opened = await openFromSidebar(window, mindId, size, marks);
+          const bullets = await frontMind(window).locator(".ProseMirror li").count();
+          const typed = [
+            await typeAt(window, 1),
+            await typeAt(window, Math.floor(bullets / 2)),
+            await typeAt(window, bullets - 2),
+          ];
+          const scrolled = [
+            await scrollThrough(window),
+            await scrollThrough(window),
+            await scrollThrough(window),
+          ];
+          return { opened, typed: middleOf(typed), scrolled: middleOf(scrolled) };
+        };
+        /**
+         * The AI hands its results back ten at a time, a quarter second apart, while `during` runs
+         * again and again; a change to the Note sends it back for the sentences left, as
+         * report_check tells it to.
+         */
+        const arrive = async (again: boolean, during: () => Promise<number>) => {
+          let marked = 0;
+          let finished = false;
+          const reporting = (async () => {
+            try {
+              let { task, sentences } = await checkTask(agent, mindId, again);
+              let results = resultsFor(sentences, size, cite);
+              for (let sent = 0; results.length > 0 && sent < 100; sent++) {
+                const reply = await agent.callTool({
+                  name: "report_check",
+                  arguments: { mindId, task, results: results.slice(0, 10) },
+                });
+                if (reply.isError === true) {
+                  ({ task, sentences } = await checkTask(agent, mindId, false));
+                  results = resultsFor(sentences, size, cite);
+                  continue;
+                }
+                marked += (reply.structuredContent as { marked: number }).marked;
+                results = results.slice(10);
+                await new Promise((resolve) => setTimeout(resolve, 250));
+              }
+            } finally {
+              finished = true;
+            }
+          })();
+          const runs: number[] = [];
+          while (!finished) runs.push(await during());
+          await reporting;
+          return { marked, middle: middleOf(runs) };
+        };
+
+        const unchecked = await measure(0);
+        const bullets = await frontMind(window).locator(".ProseMirror li").count();
+        const typedWhile = await arrive(false, () => typeAt(window, bullets - 2));
+        await expect(frontMind(window).locator('[data-testid="claim-mark"]')).toHaveCount(size);
+        const checked = await measure(size);
+        const scrolledWhile = await arrive(true, () => scrollThrough(window));
+        const markCard = await timePress(
+          window,
+          frontMind(window).locator('[data-testid="claim-mark"]:not([data-quiet])').first(),
+          '[data-testid="claim-card"]',
+        );
+        await window.keyboard.press("Escape");
+        const checkCard = await timePress(window, noteCheck(window), '[data-testid="check-card"]');
+        const next = await timePress(
+          window,
+          window.getByTestId("health-look"),
+          '[data-testid="claim-card"]',
+        );
+        const result = {
+          unchecked,
+          checked,
+          whileArriving: { typed: typedWhile.middle, scrolled: scrolledWhile.middle },
+          cards: { markCard, checkCard, next },
+        };
+        console.log(`A Note of ${size} checked sentences (ms): ${JSON.stringify(result)}`);
+        test.info().annotations.push({ type: "speed", description: JSON.stringify(result) });
+
+        expect(typedWhile.marked, "every sentence marked").toBeGreaterThanOrEqual(size);
+        // Every check read again at each key, or every mark and Citation drawn again, made a
+        // checked Note's keys many times slower than the same Note's unchecked.
+        const keys = unchecked.typed * 1.5 + 15;
+        expect(checked.typed, "the slowest keys, checked").toBeLessThanOrEqual(keys);
+        expect(typedWhile.middle, "the slowest keys while marks arrive").toBeLessThanOrEqual(keys);
+        expect(checked.typed, "the slowest keys, checked").toBeLessThanOrEqual(INPUT_CEILING_MS);
+        // Every check's Citations drawn again for each batch of results held a frame for as long.
+        const frames = unchecked.scrolled * 1.5 + 35;
+        expect(checked.scrolled, "the longest frame scrolling, checked").toBeLessThanOrEqual(
+          frames,
+        );
+        expect(
+          scrolledWhile.middle,
+          "the longest frame scrolling while marks arrive",
+        ).toBeLessThanOrEqual(frames);
+        expect(checked.opened, "opening the checked Note").toBeLessThanOrEqual(
+          unchecked.opened * 2 + 100,
+        );
+        for (const [name, time] of Object.entries(result.cards))
+          expect(time, name).toBeLessThanOrEqual(INPUT_CEILING_MS);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await app.close();
+    }
+  });

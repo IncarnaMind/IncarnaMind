@@ -318,6 +318,38 @@ describe("Citations side by side with one number (#3654)", () => {
     ]);
   });
 
+  test("keep each group a change leaves as it was, so its Citation isn't drawn again (#3943)", () => {
+    let state = stateWith([
+      paragraph("a", text("Slow"), placed("tides", 2), placed("tides", 2), placed("moon", 1)),
+      paragraph("b", placed("harbour", 1), text(" and "), placed("moon", 3)),
+    ]);
+    const groupsOf = (now: EditorState) =>
+      new Map(
+        (
+          (
+            now.plugins[0]?.getState(now) as { decorations: DecorationSet } | undefined
+          )?.decorations.find() ?? []
+        ).flatMap((each) => {
+          const group = each.spec.citationGroup as CitationGroup | undefined;
+          return group ? [[group.key, group] as const] : [];
+        }),
+      );
+    const before = groupsOf(state);
+
+    // Typed beside them in a Block of several Citations, which numbers the Note again.
+    state = state.apply(state.tr.insertText("ly", 5));
+    const typed = groupsOf(state);
+    expect([...typed.keys()]).toEqual(["a:1", "a:2", "a:3", "b:1", "b:2"]);
+    for (const [key, group] of typed) expect(group, key).toBe(before.get(key));
+
+    // Typed between the two Citations of one chip: they part, and only they are drawn again.
+    state = state.apply(state.tr.insertText("x", 8));
+    const parted = groupsOf(state);
+    expect(parted.get("a:1")).toEqual({ key: "a:1", shows: true, members: ["a:1"] });
+    expect(parted.get("a:2")).toEqual({ key: "a:2", shows: true, members: ["a:2"] });
+    for (const key of ["a:3", "b:1", "b:2"]) expect(parted.get(key), key).toBe(before.get(key));
+  });
+
   test("are crossed by the caret in one step, and removed by one Backspace or Delete", () => {
     const state = stateWith([
       paragraph(

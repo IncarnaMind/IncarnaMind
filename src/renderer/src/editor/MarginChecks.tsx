@@ -18,6 +18,7 @@ import {
   everyResultShown,
   markOf,
   markShown,
+  readsTheSame,
   type ShownClaim,
   setClaimEveryResult,
   setClaimInline,
@@ -235,8 +236,7 @@ const sameMarks = (a: readonly Mark[], b: readonly Mark[]) =>
       mark.shown === other.shown &&
       mark.selected === other.selected &&
       mark.delay === other.delay &&
-      mark.claim?.check === other.claim?.check &&
-      mark.claim?.sentence.text === other.claim?.sentence.text
+      readsTheSame(mark.claim, other.claim)
     );
   });
 
@@ -383,6 +383,10 @@ export function MarginChecks({
     let typedIn: HTMLElement | null = null;
     /** The text block typed in when the marks were last measured, and its height then. */
     let typed: { block: HTMLElement; height: number } | null = null;
+    /** Where `typedIn` starts in the document. */
+    let typedAt = 0;
+    /** The checks' marks as last measured, by key: where each stood. */
+    let last = new Map<string, Measured>();
     const measure = () => {
       frame = 0;
       const column = layer.current;
@@ -394,6 +398,12 @@ export function MarginChecks({
       const only =
         !all && block && typed?.block === block && typed.height === height ? block : null;
       if (only && !only.querySelector("[data-claim-check]")) return;
+      // Nothing outside that block moved: each other mark stays where it was measured, rather
+      // than every sentence of the Note being measured again at each key (#3943).
+      const typedNode = only ? editor.state.doc.nodeAt(typedAt) : null;
+      const movedIn = (claim: ShownClaim) =>
+        !typedNode ||
+        (claim.sentence.from >= typedAt && claim.sentence.from < typedAt + typedNode.nodeSize);
       all = false;
       typed = block ? { block, height } : null;
       const rect = column.getBoundingClientRect();
@@ -405,31 +415,49 @@ export function MarginChecks({
       const selecting =
         !selection.empty &&
         (selection instanceof TextSelection || selection instanceof AllSelection);
+      const measuredBefore = last;
+      last = new Map();
       for (const claim of shownClaims(editor.state)) {
         const state = markOf(claim);
-        let coords: SentenceBox | null;
-        try {
-          coords = folded
-            ? endOfSentence(editor, claim.sentence.to)
-            : startOfSentence(editor, claim.sentence.from, claim.sentence.to);
-        } catch {
-          continue;
+        const key = `claim:${claim.check.id}`;
+        const before = movedIn(claim) ? undefined : measuredBefore.get(key);
+        let place: Pick<
+          Measured,
+          "middle" | "lineTop" | "lineBottom" | "startLeft" | "inlineLeft"
+        > | null = before ?? null;
+        if (!place) {
+          let coords: SentenceBox | null;
+          try {
+            coords = folded
+              ? endOfSentence(editor, claim.sentence.to)
+              : startOfSentence(editor, claim.sentence.from, claim.sentence.to);
+          } catch {
+            continue;
+          }
+          if (!coords) continue;
+          place = {
+            middle: (coords.top + coords.bottom) / 2 - rect.top,
+            lineTop: coords.top - rect.top,
+            lineBottom: coords.bottom - rect.top,
+            startLeft: folded ? 0 : coords.at,
+            inlineLeft: folded ? Math.round(coords.at - rect.left + INLINE_GAP) : null,
+          };
         }
-        if (!coords) continue;
         const mark: Measured = {
-          key: `claim:${claim.check.id}`,
+          key,
           state,
           claim,
           shown: markShown(claim, everyResult),
           selected:
             selecting && selection.from <= claim.sentence.from && claim.sentence.to <= selection.to,
-          middle: (coords.top + coords.bottom) / 2 - rect.top,
-          lineTop: coords.top - rect.top,
-          lineBottom: coords.bottom - rect.top,
-          startLeft: folded ? 0 : coords.at,
-          inlineLeft: folded ? Math.round(coords.at - rect.left + INLINE_GAP) : null,
+          middle: place.middle,
+          lineTop: place.lineTop,
+          lineBottom: place.lineBottom,
+          startLeft: place.startLeft,
+          inlineLeft: place.inlineLeft,
           delay: null,
         };
+        last.set(key, mark);
         if (seen.current.get(mark.key) === "checking" && state !== "checking" && mark.shown)
           revealing.add(mark.key);
         seen.current.set(mark.key, state);
@@ -509,6 +537,7 @@ export function MarginChecks({
         return;
       }
       typedIn = block;
+      typedAt = at ?? 0;
       schedule();
     };
     editor.on("transaction", onTransaction);
@@ -602,7 +631,9 @@ export function MarginChecks({
         onRevealed={() => {
           reveals.current.delete(`${mark.key}:${mark.state}`);
           setMarks((drawn) =>
-            drawn.map((each) => (each === mark ? { ...each, delay: null } : each)),
+            drawn.map((each) =>
+              each.key === mark.key && each.state === mark.state ? { ...each, delay: null } : each,
+            ),
           );
         }}
       />

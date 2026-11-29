@@ -8,6 +8,7 @@ import {
   ComposerDockContext,
   PageSlotsContext,
   type ReviewShown,
+  WordPageContext,
 } from "../../editor/mindContext";
 import { useT } from "../../i18n";
 import { assistantTabOf } from "../../layoutSlice";
@@ -54,6 +55,7 @@ export function MindTab({ mindId }: { mindId: string }) {
   const scrollbar = useScrollbarRoom(scroller);
   const [outlineButton, setOutlineButton] = useState<HTMLElement | null>(null);
   const [outline, setOutline] = useState<HTMLElement | null>(null);
+  const [onPaper, setOnPaper] = useState(false);
   const assistantSlot = useContext(ComposerDockContext);
   const place = useTabPlace();
   const tabId = place?.tabId;
@@ -94,11 +96,12 @@ export function MindTab({ mindId }: { mindId: string }) {
         <div ref={setOutline} className="contents" />
         <div
           data-ask-undo={askUndo ? askTurnId : undefined}
+          data-word-look={onPaper || undefined}
           className="mind-tab-page relative flex min-h-0 min-w-0 flex-grow flex-col"
         >
           {askUndo && <style>{`${saidInConversation(askTurnId)}{display:none}`}</style>}
           {/* The page's own corners and foot stand above the input at its foot (#3627). */}
-          <div className="relative flex min-h-0 flex-grow flex-col">
+          <div className="mind-tab-sheet relative flex min-h-0 flex-grow flex-col">
             {/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target, in the capture phase because the note's own handlers accept every drag over the text; "Import a Word file…" does it without dragging. */}
             <div
               ref={setScroller}
@@ -141,7 +144,9 @@ export function MindTab({ mindId }: { mindId: string }) {
                       }}
                     >
                       <CompareSheetSlotContext.Provider value={sheetSlot}>
-                        <MindEditor mindId={mind.id} />
+                        <WordPageContext.Provider value={setOnPaper}>
+                          <MindEditor mindId={mind.id} />
+                        </WordPageContext.Provider>
                       </CompareSheetSlotContext.Provider>
                     </PageSlotsContext.Provider>
                   </ComposerDockContext.Provider>

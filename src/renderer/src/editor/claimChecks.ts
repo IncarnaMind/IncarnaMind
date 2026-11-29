@@ -247,47 +247,51 @@ export interface ClaimSpan {
   place?: { blockId: string; from: number; to: number };
 }
 
-/** Every check in the document, top to bottom. */
-export function claimSpans(doc: ProseMirrorNode): ClaimSpan[] {
+/**
+ * A mark's attributes read as a check, once while the mark lasts: ProseMirror never changes a
+ * mark's or a node's attributes in place, so the same mark gives the same check object (#3943).
+ */
+const readChecks = new WeakMap<object, ClaimCheckAttributes | null>();
+
+function checkOf(value: unknown): ClaimCheckAttributes | null {
+  if (typeof value !== "object" || value === null) return readClaimCheck(value);
+  const known = readChecks.get(value);
+  if (known !== undefined) return known;
+  const check = readClaimCheck(value);
+  readChecks.set(value, check);
+  return check;
+}
+
+/**
+ * The checks in each text block, placed as if the block began the document: a block a change
+ * leaves alone is the same node, so its checks are found once, not again at every keystroke (#3943).
+ */
+const blockChecks = new WeakMap<ProseMirrorNode, readonly ClaimSpan[]>();
+
+function checksOfBlock(block: ProseMirrorNode): readonly ClaimSpan[] {
+  const known = blockChecks.get(block);
+  if (known) return known;
   const spans: ClaimSpan[] = [];
-  doc.descendants((block, pos) => {
-    if (block.type.name === CHART_NODE) {
-      const check = readClaimCheck(block.attrs[CLAIM_CHECK_MARK]);
-      if (check)
-        spans.push({
-          kind: "chart",
-          check,
-          from: pos,
-          to: pos + block.nodeSize,
-          sentence: {
-            from: pos,
-            to: pos + block.nodeSize,
-            text: chartCheckText(readChart(block.attrs)),
-          },
-        });
-      return false;
+  const found = new Map<string, { check: ClaimCheckAttributes; from: number; to: number }>();
+  block.forEach((child, offset) => {
+    if (child.type.name === CITATION_NODE) return;
+    const from = 1 + offset;
+    const to = from + child.nodeSize;
+    const mark = child.marks.find((each) => each.type.name === CLAIM_CHECK_MARK);
+    const check = mark
+      ? checkOf(mark.attrs)
+      : child.type.name === CALCULATED_FIGURE_NODE
+        ? checkOf(child.attrs[CLAIM_CHECK_MARK])
+        : null;
+    // As the core reads marks: a blank space never stretches one over the next sentence (#3541).
+    if (check && !(child.isText && child.text?.trim() === "")) {
+      const seen = found.get(check.id);
+      if (seen) seen.to = to;
+      else found.set(check.id, { check, from, to });
     }
-    if (!block.isTextblock) return true;
-    const found = new Map<string, { check: ClaimCheckAttributes; from: number; to: number }>();
-    block.forEach((child, offset) => {
-      if (child.type.name === CITATION_NODE) return;
-      const from = pos + 1 + offset;
-      const to = from + child.nodeSize;
-      const mark = child.marks.find((each) => each.type.name === CLAIM_CHECK_MARK);
-      const check = mark
-        ? readClaimCheck(mark.attrs)
-        : child.type.name === CALCULATED_FIGURE_NODE
-          ? readClaimCheck(child.attrs[CLAIM_CHECK_MARK])
-          : null;
-      // As the core reads marks: a blank space never stretches one over the next sentence (#3541).
-      if (check && !(child.isText && child.text?.trim() === "")) {
-        const known = found.get(check.id);
-        if (known) known.to = to;
-        else found.set(check.id, { check, from, to });
-      }
-    });
-    if (found.size === 0) return false;
-    const places = claimPlaces(block, pos);
+  });
+  if (found.size > 0) {
+    const places = claimPlaces(block, 0);
     const { text, starts, ends, sentences } = places;
     for (const { check, from, to } of found.values()) {
       let markedStart = starts.indexOf(from);
@@ -325,6 +329,39 @@ export function claimSpans(doc: ProseMirrorNode): ClaimSpan[] {
           typeof placeTo === "number" && { place: { blockId, from: placeFrom, to: placeTo } }),
       });
     }
+  }
+  blockChecks.set(block, spans);
+  return spans;
+}
+
+/** Every check in the document, top to bottom. */
+export function claimSpans(doc: ProseMirrorNode): ClaimSpan[] {
+  const spans: ClaimSpan[] = [];
+  doc.descendants((block, pos) => {
+    if (block.type.name === CHART_NODE) {
+      const check = checkOf(block.attrs[CLAIM_CHECK_MARK]);
+      if (check)
+        spans.push({
+          kind: "chart",
+          check,
+          from: pos,
+          to: pos + block.nodeSize,
+          sentence: {
+            from: pos,
+            to: pos + block.nodeSize,
+            text: chartCheckText(readChart(block.attrs)),
+          },
+        });
+      return false;
+    }
+    if (!block.isTextblock) return true;
+    for (const span of checksOfBlock(block))
+      spans.push({
+        ...span,
+        from: span.from + pos,
+        to: span.to + pos,
+        sentence: { ...span.sentence, from: span.sentence.from + pos, to: span.sentence.to + pos },
+      });
     return false;
   });
   return spans;
@@ -343,26 +380,34 @@ function noteParagraphs(doc: ProseMirrorNode): NoteParagraph[] {
   return paragraphs;
 }
 
-/** The Note as a check's `Id.` and `supra` read it now, its paragraphs read once and only if needed. */
+/**
+ * The Note as a check's `Id.` and `supra` read it now, its paragraphs read once and only if needed;
+ * `onRead` hears when they are.
+ */
 function noteOf(
   doc: ProseMirrorNode,
-): (span: ClaimSpan) => { note: RecordCiteNote; noteText(): string } {
+): (span: ClaimSpan, onRead: () => void) => { note: RecordCiteNote; noteText(): string } {
   let paragraphs: NoteParagraph[] | undefined;
   const read = () => {
     paragraphs ??= noteParagraphs(doc);
     return paragraphs;
   };
-  return ({ place, sentence }) => ({
+  return ({ place, sentence }, onRead) => ({
     note: {
-      paragraphs: read,
+      paragraphs: () => {
+        onRead();
+        return read();
+      },
       ...(place && { place: { blockId: place.blockId, from: place.from } }),
     },
-    noteText: () =>
-      place
+    noteText: () => {
+      onRead();
+      return place
         ? (read()
             .find((paragraph) => paragraph.blockId === place.blockId)
             ?.text.slice(place.from, place.to) ?? sentence.text)
-        : sentence.text,
+        : sentence.text;
+    },
   });
 }
 
@@ -411,6 +456,8 @@ export interface ShownClaim extends ClaimSpan {
    * show. `check` is what the mark stores, which every change to the mark starts from.
    */
   reads: ClaimCheckAttributes;
+  /** The sentence's Citations as `claimsOf` read the check with them: the same array while they are the same. */
+  citations?: readonly Partial<CitationAttributes>[];
   /**
    * A needs-recheck its sentence's edit made, where the check would still hold with the words it was
    * checked on: what an edit leaves to check only if nothing else moved since (#2313).
@@ -452,18 +499,148 @@ const NO_CONTEXT: ClaimContext = {
   scope: null,
 };
 
-/** The Citations in a sentence's stretch of the document, as its card finds them (`citationsOf`). */
-function citationsWithin(
+/** The Citation nodes' attributes in a sentence's stretch of the document, as its card finds them (`citationsOf`). */
+function citationNodesWithin(
   doc: ProseMirrorNode,
   { from, to }: { from: number; to: number },
-): Partial<CitationAttributes>[] {
-  const found: Partial<CitationAttributes>[] = [];
+): Record<string, unknown>[] {
+  const found: Record<string, unknown>[] = [];
   doc.nodesBetween(from, to, (node, pos) => {
-    if (node.type.name === CITATION_NODE && pos >= from && pos < to)
-      found.push(citationAttributesOf(node.attrs));
+    if (node.type.name === CITATION_NODE && pos >= from && pos < to) found.push(node.attrs);
     return true;
   });
   return found;
+}
+
+/** The Citations in a sentence's stretch of the document, as its card finds them (`citationsOf`). */
+const citationsWithin = (doc: ProseMirrorNode, sentence: { from: number; to: number }) =>
+  citationNodesWithin(doc, sentence).map(citationAttributesOf);
+
+/** How a check of a sentence read, and what it was read with. */
+interface Reading {
+  text: string;
+  /** The sentence's Citation nodes' attributes: the same objects while the Citations are the same. */
+  held: readonly Record<string, unknown>[];
+  context: ClaimContext;
+  /** Whether it read the rest of the Note, as an `Id.` or `supra` does: any change may move that. */
+  readNote: boolean;
+  /** Null for a sentence that only names its source, which no check reads (#3093). */
+  shown: Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | "kept" | null;
+}
+
+/**
+ * The last reading of each check (`claimsOf`): one a change leaves with its sentence, its Citations
+ * and what it reads of the context the same is read again unchanged, not worked out anew at every
+ * keystroke for every checked sentence in the Note (#3943).
+ */
+const readings = new WeakMap<ClaimCheckAttributes, Reading>();
+
+/** What of the context only a check of figures reads: how they foot, where they are, what frames them. */
+const OF_FIGURES: ReadonlySet<keyof ClaimContext> = new Set([
+  "footing",
+  "figureContexts",
+  "figurePlaces",
+]);
+
+/**
+ * Whether a check reads the same against two contexts: everything of them it reads is the same. Of
+ * what results would be judged with now it reads only its own line.
+ */
+function readsAlike(check: ClaimCheckAttributes, a: ClaimContext, b: ClaimContext): boolean {
+  if (a === b) return true;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof ClaimContext)[]);
+  for (const key of keys) {
+    if (a[key] === b[key]) continue;
+    if (key === "scope" && a.scope && b.scope && sameScope(a.scope, b.scope)) continue;
+    if (key === "judgedNow" && a.judgedNow?.get(check.id) === b.judgedNow?.get(check.id)) continue;
+    if (OF_FIGURES.has(key) && !check.figures?.length) continue;
+    return false;
+  }
+  return true;
+}
+
+const sameItems = (a: readonly unknown[], b: readonly unknown[]) =>
+  a.length === b.length && a.every((each, at) => each === b[at]);
+
+/** How a check shows now, against its sentence and Citations as they are and the context. */
+function shownClaim(
+  doc: ProseMirrorNode,
+  span: ClaimSpan,
+  citations: readonly Partial<CitationAttributes>[],
+  context: ClaimContext,
+  note: ReturnType<typeof noteOf>,
+  onRead: () => void,
+): Pick<ShownClaim, "shown" | "reads" | "citations" | "holdsWithItsText"> | "kept" {
+  let shown = shownNow(span.check, {
+    ...context,
+    text: span.sentence.text,
+    citations,
+    ...note(span, onRead),
+  });
+  const holdsWithItsText =
+    shown.state === "needs-recheck" && shown.why === "edited"
+      ? shownNow(span.check, {
+          ...context,
+          text: span.check.text,
+          citations,
+          ...note(span, onRead),
+        })
+      : null;
+  if (span.kind === "chart") {
+    const node = doc.nodeAt(span.from);
+    const chart = readChart(node?.attrs ?? {});
+    const expected = chartPoints(chart).length * (chart.kind === "scatter" ? 2 : 1);
+    if (
+      (!span.check.figures?.length || span.check.figures.length !== expected) &&
+      shown.state !== "kept" &&
+      shown.state !== "checking" &&
+      shown.state !== "needs-recheck" &&
+      (!span.check.figures?.length || shown.state === "supported")
+    )
+      shown = { state: "not-checked", reason: "unread" };
+  }
+  if (shown.state === "kept") return "kept";
+  return {
+    shown,
+    reads: asCitedNow(span.check, citations, span.sentence.text),
+    citations,
+    ...(holdsWithItsText !== null && {
+      holdsWithItsText:
+        holdsWithItsText.state === "supported" ||
+        holdsWithItsText.state === "unsupported" ||
+        holdsWithItsText.state === "contradicted" ||
+        holdsWithItsText.state === "own-view" ||
+        holdsWithItsText.state === "kept",
+    }),
+  };
+}
+
+function readingOf(
+  doc: ProseMirrorNode,
+  span: ClaimSpan,
+  context: ClaimContext,
+  note: ReturnType<typeof noteOf>,
+): Reading {
+  const held = citationNodesWithin(doc, span.sentence);
+  const before = readings.get(span.check);
+  if (
+    before &&
+    !before.readNote &&
+    before.text === span.sentence.text &&
+    sameItems(before.held, held) &&
+    readsAlike(span.check, before.context, context)
+  )
+    return before;
+  let readNote = false;
+  const citations = held.map(citationAttributesOf);
+  const shown = onlyNamesItsSource(span.sentence.text, citations)
+    ? null
+    : shownClaim(doc, span, citations, context, note, () => {
+        readNote = true;
+      });
+  const reading: Reading = { text: span.sentence.text, held, context, readNote, shown };
+  readings.set(span.check, reading);
+  return reading;
 }
 
 /** The checks in a document as they show now, and the sentences the User keeps as their own view. */
@@ -475,53 +652,13 @@ export function claimsOf(
   const kept: KeptMark[] = [];
   const note = noteOf(doc);
   for (const span of claimSpans(doc)) {
-    const citations = span.kind === "chart" ? [] : citationsWithin(doc, span.sentence);
-    // No check reads a sentence that only names its source, so an earlier mark on it shows no card (#3093).
-    if (span.kind !== "chart" && onlyNamesItsSource(span.sentence.text, citations)) continue;
-    let shown = shownNow(span.check, {
-      ...context,
-      text: span.sentence.text,
-      citations,
-      ...note(span),
-    });
-    const holdsWithItsText =
-      shown.state === "needs-recheck" && shown.why === "edited"
-        ? shownNow(span.check, {
-            ...context,
-            text: span.check.text,
-            citations,
-            ...note(span),
-          })
-        : null;
-    if (span.kind === "chart") {
-      const node = doc.nodeAt(span.from);
-      const chart = readChart(node?.attrs ?? {});
-      const expected = chartPoints(chart).length * (chart.kind === "scatter" ? 2 : 1);
-      if (
-        (!span.check.figures?.length || span.check.figures.length !== expected) &&
-        shown.state !== "kept" &&
-        shown.state !== "checking" &&
-        shown.state !== "needs-recheck" &&
-        (!span.check.figures?.length || shown.state === "supported")
-      )
-        shown = { state: "not-checked", reason: "unread" };
-    }
-    if (shown.state === "kept") {
-      kept.push({ from: span.from, to: span.to, text: span.sentence.text });
-    } else
-      claims.push({
-        ...span,
-        shown,
-        reads: asCitedNow(span.check, citations, span.sentence.text),
-        ...(holdsWithItsText !== null && {
-          holdsWithItsText:
-            holdsWithItsText.state === "supported" ||
-            holdsWithItsText.state === "unsupported" ||
-            holdsWithItsText.state === "contradicted" ||
-            holdsWithItsText.state === "own-view" ||
-            holdsWithItsText.state === "kept",
-        }),
-      });
+    // A chart's check reads its points, which no reading keeps: it is read each time.
+    const shown =
+      span.kind === "chart"
+        ? shownClaim(doc, span, [], context, note, () => undefined)
+        : readingOf(doc, span, context, note).shown;
+    if (shown === "kept") kept.push({ from: span.from, to: span.to, text: span.sentence.text });
+    else if (shown) claims.push({ ...span, ...shown });
   }
   return { claims, kept };
 }
@@ -692,6 +829,35 @@ export function waitingParts({
 export function shownClaims(state: EditorState): readonly ShownClaim[] {
   return claimsKey.getState(state)?.claims ?? [];
 }
+
+/** Each check by its id, among the checks of one state; null for an id two sentences hold. */
+const claimIndexes = new WeakMap<readonly ShownClaim[], ReadonlyMap<string, ShownClaim | null>>();
+
+/** `claim`'s check where its sentence is now; `claim` itself once it is gone, or can't be told apart. */
+export function claimNow(state: EditorState, claim: ShownClaim): ShownClaim {
+  const claims = shownClaims(state);
+  let index = claimIndexes.get(claims);
+  if (!index) {
+    const byId = new Map<string, ShownClaim | null>();
+    for (const each of claims) byId.set(each.check.id, byId.has(each.check.id) ? null : each);
+    index = byId;
+    claimIndexes.set(claims, index);
+  }
+  return index.get(claim.check.id) ?? claim;
+}
+
+/** Whether two readings of a check show the same, wherever its sentence has moved. */
+export const readsTheSame = (a: ShownClaim | null, b: ShownClaim | null): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.kind === b.kind &&
+    a.check === b.check &&
+    a.reads === b.reads &&
+    a.shown === b.shown &&
+    a.citations === b.citations &&
+    a.holdsWithItsText === b.holdsWithItsText &&
+    a.sentence.text === b.sentence.text);
 
 /** The table row a position is in, as the Note's check reads a row's figures together; null outside a table. */
 function rowAround(doc: ProseMirrorNode, at: number): { from: number; to: number } | null {

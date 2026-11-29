@@ -194,6 +194,8 @@ export function citationForm(
 
 /** How long the editor waits after a change before it asks again: a run of changes asks once. */
 const SETTLE_MS = 150;
+/** What was asked last when the style is Numbered; no request's key is ever this. */
+const NUMBERED = "numbered";
 
 /**
  * Keeps the Mind's formatting (`useCitationFormatting`) in step with its editor: asks the core
@@ -219,9 +221,11 @@ export function useCitationFormattingFor(
     const ask = () => {
       timer = undefined;
       if (editor.isDestroyed) return;
-      // Numbered needs nothing formatted: its markers are numbered in the editor.
+      // Numbered needs nothing formatted: its markers are numbered in the editor. Answered once,
+      // so a change to the Note doesn't hand every Citation a new formatting to draw (#3943).
       if (style === "numbered") {
-        progress.asked = "";
+        if (progress.asked === NUMBERED) return;
+        progress.asked = NUMBERED;
         progress.latest++;
         update(mindId, {
           style,
