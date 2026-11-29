@@ -11,6 +11,7 @@ import {
   boxRight,
   createDataFolder,
   dismissChatSetup,
+  expectInputRows,
   focusSettled,
   launchApp,
   openMeetingSheet,
@@ -178,7 +179,7 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  // protects=at 900 wide the conversation opens upward from the input and leaves the meeting's control at its left in view and pressable: the chevron raises the sheet (#3762); fails_when=the open conversation lies over the control or takes its press
+  // protects=at 900 wide the box beside the meeting's control keeps its rows and the meeting's tip stands above it (#3900); the conversation opens upward from the input and leaves the meeting's control at its left in view and pressable: the chevron raises the sheet (#3762); fails_when=the box covers the tip, its rows wrap, or the open conversation lies over the control or takes its press
   test(`at 900 wide, the conversation open upward leaves the meeting's control in view and pressable (${language})`, async () => {
     const { app, window, folderId } = await launched(language);
     try {
@@ -187,6 +188,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await nextRun("explain");
       await send(window, words.question);
       await expect(window.getByTestId("note-ask-pill-open")).toHaveText(words.answer);
+      // Beside the control the box keeps its rows (#3900), and the meeting's tip over the control
+      // stands above the box, taller than the control, with nothing over it.
+      await expectInputRows(window.getByTestId("note-ask-box"));
+      const tip = window.getByTestId("meeting-foot-tip");
+      await expect(tip).toBeVisible();
+      expect(boxBottom(await boxOf(tip))).toBeLessThanOrEqual(
+        (await boxOf(window.getByTestId("note-ask-box"))).y,
+      );
+      expect(await uncovered(tip)).toBe(true);
       await pointAndClick(window, window.getByTestId("note-ask-handle-toggle"));
       const panel = window.getByTestId("note-ask-panel");
       await expect(panel).toBeVisible();
