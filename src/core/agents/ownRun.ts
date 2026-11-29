@@ -74,8 +74,11 @@ export interface OwnAiChecksOptions {
   heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
   /** None of the Note's Documents is read yet, and some are being read. */
   stillReading(mindId: string): boolean;
-  /** About how many sentences of the Note, or of the reply checked, hold no result yet. */
-  toJudge?(mindId: string): number;
+  /**
+   * How many sentences of the task last given for the Note, or for the reply checked, have no
+   * result from it yet; null when none was given.
+   */
+  toJudge?(mindId: string): number | null;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   onActivity(listener: (activity: AgentActivity) => void): () => void;

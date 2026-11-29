@@ -268,6 +268,8 @@ interface GivenTask {
   sentences: readonly GivenSentence[];
   /** The sentences whose explanation this check asked for again in the Note's language (#3886). */
   explainAsked: Set<string>;
+  /** The sentences a result landed on since the task was given (#3955). */
+  judged: Set<string>;
 }
 
 interface GivenSentence {
@@ -325,16 +327,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   /**
    * The sentences with no result that stands for the agent now, in the Note's order: those the
    * Note counts as not checked yet, as the Note's own Check reads them, and those whose result no
-   * longer stands for `reader` (`readingOf`); with no reader, every settled result stands.
+   * longer stands for `reader` (`readingOf`).
    */
   const pending = (
     blocks: Y.XmlFragment,
     lines: readonly Line[],
     skipped: ReadonlySet<string>,
-    reader: Reader | null,
+    reader: Reader,
   ): Line[] => {
     const marks = markedSentences(blocks);
-    const reading = reader ? readingOf(blocks, reader) : null;
+    const reading = readingOf(blocks, reader);
     return lines.filter(
       (sentence) =>
         !(skipped.has(sentence.key) && !sentence.always) &&
@@ -345,7 +347,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             to > sentence.from &&
             check.text === sentence.text &&
             isSettled(check) &&
-            reading?.ofSentence(sentence, check).state !== "needs-recheck",
+            reading.ofSentence(sentence, check).state !== "needs-recheck",
         ),
     );
   };
@@ -369,6 +371,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         said,
       })),
       explainAsked: new Set(),
+      judged: new Set(),
     });
     for (const oldest of given.keys()) {
       if (given.size <= TASKS_KEPT) break;
@@ -469,16 +472,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     },
 
     /**
-     * About how many of the Note's sentences hold no result yet, every settled result standing:
-     * whether a check an agent ran left any to judge (#3955).
+     * How many sentences of the task last given for the Note have no result from it yet, or null
+     * when none was given since the app started: whether a check an agent ran left any (#3955).
      */
-    toJudge(mindId: string): number {
+    toJudge(mindId: string): number | null {
       options.requireMind(mindId);
-      const skipped = skippedOf(mindId);
-      return content.read(
-        mindId,
-        (blocks) => pending(blocks, linesOf(blocks).lines, skipped, null).length,
-      );
+      const last = [...given.values()].findLast((each) => each.mindId === mindId);
+      return last ? last.sentences.filter((each) => !last.judged.has(lineId(each))).length : null;
     },
 
     /** Marks the task's sentences with `judged`, the agent `agent` named as the model that judged. */
@@ -625,6 +625,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           });
           marked++;
           landedResult.add(each.n);
+        }
+        for (const n of landedResult) {
+          const sentence = sentences[n - 1];
+          if (sentence && kept?.mindId === mindId) kept.judged.add(lineId(sentence));
         }
         const unreported = sentences.flatMap((sentence, index) =>
           reported.has(index + 1) || !stillOpen(sentence) ? [] : [index + 1],

@@ -428,7 +428,7 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     expect(await away.ended()).toMatchObject({ outcome: "failed", problem: "access" });
   });
 
-  // protects=a check whose every sentence got its mark before a limit stopped the run is done, and says so; one stopped part way keeps the marks that landed and is told so with why it stopped; one that marked nothing is told only why it stopped (#3955); fails_when=a complete check reads "Claude Code stopped before it finished", or a partial one hides that its marks stay
+  // protects=a check whose every sentence got its mark before a limit stopped the run is done, and says so; one stopped part way, a check of every sentence again among them, keeps the marks that landed and is told so with why it stopped; one that marked nothing is told only why it stopped (#3955); fails_when=a complete check reads "Claude Code stopped before it finished", or a partial one hides that its marks stay
   it("lands a check done before a limit stopped it, and keeps the marks of one stopped part way", async () => {
     const complete = await written(
       runner(async (agent, request) => {
@@ -492,6 +492,57 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
       marked: true,
     });
     expect(await partial.marks()).toEqual([[SPRING, "supported"]]);
+
+    // Asked to judge every sentence again, it judged one before the limit: the other's older
+    // mark doesn't make the check done.
+    let presses = 0;
+    const again = await written(
+      runner(async (agent, request) => {
+        presses++;
+        if (presses === 1) return checks(agent, request);
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again: true } }),
+        );
+        expect(given.sentences.map((each) => each.text)).toEqual([SPRING, NEAP]);
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "spring tides" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: passages.map(({ passageId }) => ({
+                passageId,
+                quote: "Spring tides happen twice a month",
+              })),
+            },
+          }),
+        );
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: given.task,
+              results: [
+                {
+                  n: given.sentences.find((each) => each.text === SPRING)?.n,
+                  verdict: "supported",
+                  cites: [citations.find((each) => each.cite !== null)?.cite ?? ""],
+                },
+              ],
+            },
+          }),
+        );
+        return { kind: "failed", reason: "too-much" };
+      }).adapter,
+    );
+    await again.core.checkWithOwnAi(again.mindId);
+    expect(await again.ended()).toMatchObject({ outcome: "landed" });
+    await again.core.checkWithOwnAi(again.mindId);
+    await expect.poll(() => again.ends.length).toBe(2);
+    expect(again.ends[1]).toMatchObject({ outcome: "failed", problem: "too-much", marked: true });
 
     const none = await written(
       runner(async () => ({ kind: "failed", reason: "too-much" })).adapter,
