@@ -821,6 +821,7 @@ const turnOf = (request: string, at: string, outcome: NoteTurn["outcome"] = "lan
     problem: null,
     at,
     citations: [],
+    checkDoc: null,
     questions: [],
     closed: [],
     mode: null,

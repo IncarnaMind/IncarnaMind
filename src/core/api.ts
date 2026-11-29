@@ -13557,6 +13557,16 @@ export interface OwnAiCheckEnd {
   problem: OwnAiCheckProblem | null;
 }
 
+/** A check of a Note-input reply on the User's own AI ended (#3889). */
+export interface ReplyCheckEnd {
+  turnId: string;
+  conversationId: string;
+  mindId: string;
+  pairingId: string;
+  outcome: "landed" | "stopped" | "failed";
+  problem: OwnAiCheckProblem | null;
+}
+
 /**
  * The words selected in one top-level Block of a Note, for a request typed at its foot (#3627):
  * the Block's plain text before the selection and after it, which a change inside leaves as they
@@ -13696,10 +13706,15 @@ export interface NoteTurn {
   /** ISO 8601, UTC. */
   at: string;
   /**
-   * The reply's Citations IncarnaMind gave this connection, each by its token; a `[cite:…]` in the
-   * reply that isn't here is not one of them, and is not shown as a Citation.
+   * The reply's Citations IncarnaMind verified for this connection, each by its token; a `[cite:…]`
+   * in the reply that isn't here is not one of them, and is not shown as a Citation.
    */
   citations: NoteCitation[];
+  /**
+   * The Yjs document update of this reply once checked, holding its Blocks, Citations, `ClaimCheck`
+   * marks and `MindCheckRun` (#3889). Null before the reply has been checked.
+   */
+  checkDoc: Uint8Array | null;
   /** While it works: what its AI asks now and waits on, oldest first (#3653). */
   questions: NoteQuestion[];
   /** What its AI asked and waited on when IncarnaMind closed: none of it ran (#3653). */
@@ -13892,6 +13907,10 @@ export interface NoteTurnEvent {
    * from once it ends; null once that window is gone, or when none was named (#3901).
    */
   askedIn: string | null;
+  /** Verified Citations in a landed reply; empty while working or for replies with none (#3889). */
+  citations: NoteCitation[];
+  /** Persisted check document for this reply once checked; null until checked (#3889). */
+  checkDoc: Uint8Array | null;
 }
 
 /**
@@ -16660,6 +16679,13 @@ export interface CoreApi {
   /** Stops the check running on the User's own AI for the Note, if one is: nothing of it lands. */
   stopOwnAiCheck(mindId: string): Promise<void>;
   /**
+   * Checks a landed Note-input reply on the User's own command-line AI, in the background, using
+   * the same sentence check a Note runs (ADR-0032, #3889).
+   */
+  checkReplyWithOwnAi(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
+  /** Stops the check running on the User's own AI for the reply turn, if one is. */
+  stopReplyCheck(turnId: string): Promise<void>;
+  /**
    * Sends a request typed at a Note's foot to the User's own command-line AI, in the background, in
    * the Note's one conversation (ADR-0034): on `pairingId`, or the first agent that can run it.
    * Asks once for the consent to send it. Its progress and end are told by "agents.noteTurn".
@@ -17102,6 +17128,8 @@ export interface CoreEvents {
   "agents.request": AgentRequest;
   /** A check on the User's own AI ended (see `checkWithOwnAi`). */
   "agents.ownCheck": OwnAiCheckEnd;
+  /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
+  "agents.replyCheck": ReplyCheckEnd;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */
   "agents.noteTurn": NoteTurnEvent;
   /** The mode the input shows for a conversation may have changed (see `noteModels`). */
@@ -17642,6 +17670,8 @@ const methods: Record<CoreApiMethod, true> = {
   frontAgent: true,
   checkWithOwnAi: true,
   stopOwnAiCheck: true,
+  checkReplyWithOwnAi: true,
+  stopReplyCheck: true,
   askInNote: true,
   stopInNote: true,
   discardInNote: true,

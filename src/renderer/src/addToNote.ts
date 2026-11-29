@@ -127,7 +127,7 @@ export function addInEditor(
   editor: Editor,
   blocks: readonly NodeJSON[],
   atCursor: boolean,
-  inTheSameStep: () => void,
+  inTheSameStep: (ids: readonly string[]) => void,
 ) {
   const place = notePlace(
     editor.state.doc,
@@ -157,7 +157,7 @@ export function addInEditor(
       tr.setSelection(Selection.near(tr.doc.resolve(end), -1));
       return true;
     });
-    if (added) inTheSameStep();
+    if (added) inTheSameStep(ids);
     return added;
   };
   const doc = ySyncPluginKey.getState(editor.state)?.doc;

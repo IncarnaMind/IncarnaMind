@@ -14,6 +14,7 @@ import type {
   AgentPairing,
   NoteAnswer,
   NoteChangeApplied,
+  NoteCitation,
   NoteHeldEdit,
   NoteMode,
   NoteQuestion,
@@ -101,6 +102,10 @@ export interface NoteAsk {
   problem: NoteTurnProblem | null;
   versions: { found: string; lowest: string } | null;
   reply: string;
+  /** The Citations verified on this reply (#3889). */
+  citations: NoteCitation[];
+  /** The reply's Yjs check document once checked, or null (#3889). */
+  checkDoc: Uint8Array | null;
   /** Paragraphs changed at once in the Note asked from (`mindId`). */
   changed: number;
   waiting: NoteTurnEvent["waiting"];
@@ -471,6 +476,8 @@ function heard(event: NoteTurnEvent): void {
     problem: event.problem,
     versions: null,
     reply: event.state === "stopped" ? "" : event.reply,
+    citations: event.state === "stopped" ? [] : event.citations,
+    checkDoc: event.state === "stopped" ? null : event.checkDoc,
     changed: changedHere,
     waiting: event.waiting,
     made: event.made,
@@ -536,8 +543,14 @@ export function listen(): void {
   if (listening) return;
   listening = true;
   core.on("agents.noteTurn", heard);
-  core.on("agents.noteConversationsChanged", () => {
+  core.on("agents.noteConversationsChanged", (changed) => {
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
+    if (changed.conversationId) {
+      const cols = useNoteColumns.getState();
+      if (Object.values(cols.activeByPairing).includes(changed.conversationId)) {
+        useNoteColumns.setState((state) => ({ changed: state.changed + 1 }));
+      }
+    }
   });
 }
 
@@ -744,6 +757,8 @@ export async function askInNote(
     problem: start.kind === "problem" ? start.problem : null,
     versions: start.kind === "problem" ? (start.versions ?? null) : null,
     reply: "",
+    citations: [],
+    checkDoc: null,
     changed: 0,
     waiting: [],
     made: [],
@@ -794,6 +809,8 @@ function sendingAsk(
     problem: null,
     versions: null,
     reply: "",
+    citations: [],
+    checkDoc: null,
     changed: 0,
     waiting: [],
     made: [],

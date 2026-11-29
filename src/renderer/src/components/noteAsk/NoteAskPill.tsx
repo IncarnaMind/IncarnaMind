@@ -30,6 +30,7 @@ import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { ownDoingWords } from "./ownAskWords";
+import { ReplyCheckButton } from "./ReplyCheckButton";
 
 /** What the pill says of each Tool while it runs, with what the call names as `{summary}`. */
 const DOING: Partial<Record<AgentToolName, MessageKey>> = {
@@ -312,7 +313,7 @@ export function NoteAskPill({
           {words}
         </button>
       )}
-      <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} />
+      <EndAction ask={ask} mindId={mindId} editor={editor} named={words === ""} onOpen={onOpen} />
     </div>
   );
 }
@@ -407,11 +408,13 @@ export function EndAction({
   mindId,
   editor,
   named,
+  onOpen,
 }: {
   ask: NoteAsk;
   mindId: string;
   editor: Editor;
   named: boolean;
+  onOpen?: () => void;
 }) {
   const t = useT();
   const minds = useAppStore((state) => state.minds);
@@ -490,7 +493,31 @@ export function EndAction({
       </button>
     );
   }
-  if (!undoable || ask.turnId === null) return null;
+  if (!undoable || ask.turnId === null) {
+    // Only on the folded foot line (`onOpen` present): the opened reply already places Check beside
+    // "Put it in the Note" in its own footer (`NoteColumn.tsx`).
+    if (
+      onOpen &&
+      ask.turnId !== null &&
+      ask.changed === 0 &&
+      ask.citations.length > 0 &&
+      ask.reply.trim() !== ""
+    ) {
+      return (
+        <ReplyCheckButton
+          turnId={ask.turnId}
+          mindId={mindId}
+          pairingId={ask.pairingId}
+          reply={ask.reply}
+          citations={ask.citations}
+          checkDoc={ask.checkDoc}
+          place="line"
+          onOpenReply={onOpen}
+        />
+      );
+    }
+    return null;
+  }
   const { turnId } = ask;
   if (inMyNotes && tabId) {
     return (

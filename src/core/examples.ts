@@ -11,9 +11,9 @@
  * the User's own, one of whose sentences a check already found contradicted.
  * Its Citations are checked like any others, against the stored text, once
  * all its Documents have been read, and its draft's checks are written then,
- * with the Passages that decide them. They retain no Document version (#79):
- * the example's Documents change only when it follows the interface
- * language, which writes the Mind again.
+ * with the Passages that decide them. Those checks' own retained versions
+ * (#79) do not keep the example from following the interface language, which
+ * writes the Mind again and releases them.
  *
  * Which Mind and Linked folder are an example's is a device value, so no
  * table changes: the renderer marks them "Example", and `remove` deletes both.
@@ -110,8 +110,11 @@ export interface ExamplesOptions {
   mindFolder(mindId: string): string | null;
   /** Now, ISO 8601 UTC. */
   now(): string;
-  /** Whether a check result in some Mind relies on one of these Documents (#819). */
-  checksRelyOn(documentIds: readonly string[]): boolean;
+  /**
+   * Whether a check result outside `exceptMindId` (in another Mind or a
+   * checked reply) relies on one of these Documents (#819).
+   */
+  checksRelyOn(documentIds: readonly string[], exceptMindId: string): boolean;
   /**
    * Whether a Citation in a Mind other than `exceptMindId`, or in an Answer of a
    * Conversation, quotes one of these Documents.
@@ -703,10 +706,10 @@ export function createExamples(options: ExamplesOptions) {
         const documentIds = options.documentsIn(examples.linkedFolderId).map((each) => each.id);
         // Swapping its Documents would leave the checks that relied on them needing a check
         // again, and a Citation copied out of it without its original page, for no change the
-        // User made: it stays as it is. Its own Answer's Citations don't count: the swap
-        // writes them again.
+        // User made: it stays as it is. Its own Answer's Citations and its own draft's checks
+        // don't count: the swap writes them again.
         if (
-          options.checksRelyOn(documentIds) ||
+          options.checksRelyOn(documentIds, examples.mindId) ||
           options.citationsRelyOn(documentIds, examples.mindId)
         ) {
           continue;
