@@ -188,7 +188,7 @@ export function liveDocumentOf(
   documents: readonly LiveDocument[],
 ): LiveDocument | undefined {
   const { byId, byContent } = indexOf(documents);
-  const own = attributes.documentId ?? null;
+  const own = attributes.documentId || null;
   return (
     (own === null ? undefined : byId.get(own)) ??
     (attributes.contentHash ? byContent.get(attributes.contentHash) : undefined)
@@ -272,7 +272,7 @@ export function citationState(
           changedAfterCited: false,
         };
   }
-  const own = attributes.documentId ?? null;
+  const own = attributes.documentId || null;
   if (documents === null) {
     return {
       check,
@@ -311,6 +311,13 @@ export function citationState(
     };
   }
   if (!live) {
+    if (
+      own === null &&
+      !attributes.contentHash &&
+      (check === "not-found" || check === "cant-check")
+    ) {
+      return { check, reason, documentId: null, changedAfterCited: false };
+    }
     return { check: "cant-check", reason: "document-removed", documentId: null, changedAfterCited };
   }
   return {
@@ -799,7 +806,9 @@ export function badgeMessage(
     case "found":
       return { key: `citation.badge.found.${where}`, params };
     case "not-found":
-      return { key: `citation.badge.notFound.${where}`, params };
+      return where === "document" && !params.document
+        ? { key: "citation.badge.notFound.unknown" }
+        : { key: `citation.badge.notFound.${where}`, params };
     case "cant-check":
       // Words a scan may have misread: the User looks at the page (#535).
       return {

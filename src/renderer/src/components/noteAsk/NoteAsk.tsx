@@ -139,7 +139,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   const turns = useOpenConversation(
     conversationId,
     open,
-    `${ask?.turnId ?? ""}:${ask?.state ?? ""}:${ask?.queued.join(",") ?? ""}:${ask?.held.join(",") ?? ""}:${changed}`,
+    `${ask?.turnId ?? ""}:${ask?.state ?? ""}:${ask?.checkDoc?.byteLength ?? 0}:${ask?.queued.join(",") ?? ""}:${ask?.held.join(",") ?? ""}:${changed}`,
   );
   // Upward, it opens once its turns are read, whole in one step: an empty box growing a moment
   // later would cover what the User had scrolled into view, and a change's bar docked above it.

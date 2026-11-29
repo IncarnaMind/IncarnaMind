@@ -71,8 +71,8 @@ export interface VersionRetention {
   release(kind: RetentionKind, ownerId: string): void;
   /** The versions one owner retains, in the order they were first retained. */
   retainedBy(kind: RetentionKind, ownerId: string): RetainedVersion[];
-  /** Whether any owner of this kind retains a version of one of these Documents. */
-  isRetained(kind: RetentionKind, documentIds: readonly string[]): boolean;
+  /** Whether any owner of this kind (other than `exceptOwnerId`) retains a version of one of these Documents. */
+  isRetained(kind: RetentionKind, documentIds: readonly string[], exceptOwnerId?: string): boolean;
 }
 
 interface Row {
@@ -217,15 +217,23 @@ export function createVersionRetention(db: Database, now: () => string) {
       return ownRows(parseKind(kindInput), parseOwner(ownerInput)).map(toVersion);
     },
 
-    isRetained(kindInput: unknown, documentIds: readonly string[]): boolean {
+    isRetained(
+      kindInput: unknown,
+      documentIds: readonly string[],
+      exceptOwnerInput?: unknown,
+    ): boolean {
       const kind = parseKind(kindInput);
+      const exceptOwnerId = exceptOwnerInput === undefined ? null : parseOwner(exceptOwnerInput);
       if (documentIds.length === 0) return false;
       const marks = documentIds.map(() => "?").join(", ");
+      const except = exceptOwnerId === null ? "" : " AND owner_id <> ?";
+      const params =
+        exceptOwnerId === null ? [kind, ...documentIds] : [kind, ...documentIds, exceptOwnerId];
       return (
         db.get<{ found: number }>(
           `SELECT 1 AS found FROM retained_versions
-           WHERE kind = ? AND document_id IN (${marks}) AND deleted_at IS NULL LIMIT 1`,
-          [kind, ...documentIds],
+           WHERE kind = ? AND document_id IN (${marks})${except} AND deleted_at IS NULL LIMIT 1`,
+          params,
         ) !== undefined
       );
     },

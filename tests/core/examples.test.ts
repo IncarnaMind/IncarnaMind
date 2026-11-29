@@ -16,9 +16,10 @@ import {
 import { EXAMPLE_SETS } from "../../src/core/exampleSets";
 import type { Language } from "../../src/core/language";
 import { openDatabase } from "../../src/core/storage";
+import { checkKeyOf } from "../../src/shared/markKeys";
 import { askAssistant } from "../helpers/assistant";
 import { checkedResult, citingModel } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { waitForDocuments, waitForProcessing } from "../helpers/documents";
 import { appendParagraph, connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -960,6 +961,82 @@ describe("the example Mind follows the interface language (#709)", { timeout: 60
     expect(await titles(again)).toEqual([set.title, "Mine"].sort());
     const stillThere = (await again.listDocuments()).map((each) => each.id);
     for (const document of documents) expect(stillThere).toContain(document.id);
+  });
+
+  // protects=an untouched example swaps language despite its own pre-seeded ClaimCheck mark being retained on persist (releasing the old Document's retention), while carrying a ClaimCheck mark without Citations into another Mind retains its evidence and keeps the example until that Mind is permanently deleted; fails_when=the example's own check retention blocks language swapping, old retention leaks across swap, or a carried ClaimCheck mark in another Mind fails to retain its Document; no_claim=the check's UI card.
+  test("the example's own retained check still allows swapping, while a carried ClaimCheck mark in another Mind retains its Document and keeps the example", async () => {
+    const { core, dataDir } = await startWithExamples("en");
+    const made = await core.createExamples();
+    const exampleMindId = made.mindId as string;
+    await foundIn(core, exampleMindId, "Net debt to EBITDA");
+
+    const enDocs = await core.listDocuments({ linkedFolderId: made.linkedFolderId as string });
+    const enDocIds = enDocs.map((each) => each.id);
+    const activeCheckRetentions = (ownerId: string) =>
+      queryDatabase<{ document_id: string }>(
+        dataDir,
+        "SELECT document_id FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
+        [ownerId],
+      ).map((row) => row.document_id);
+
+    // Persisting the example's pre-seeded check retains its evidence under the example Mind itself.
+    expect(activeCheckRetentions(exampleMindId).some((id) => enDocIds.includes(id))).toBe(true);
+
+    // Switching language still swaps the untouched example and releases the old English Document's retention.
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    await vi.waitFor(async () => {
+      expect((await core.listMinds()).map((mind) => mind.title)).toEqual([
+        EXAMPLE_SETS.credit["zh-CN"].title,
+      ]);
+    });
+    await foundIn(
+      core,
+      exampleMindId,
+      EXAMPLE_SETS.credit["zh-CN"].quotes[0]?.quote.slice(0, 6) ?? "",
+    );
+    expect(activeCheckRetentions(exampleMindId).some((id) => enDocIds.includes(id))).toBe(false);
+
+    const zhDocs = await core.listDocuments();
+    const zhCheck = checksOf(await exampleMind(core, exampleMindId))[0];
+    expect(zhCheck).toBeDefined();
+
+    // Carrying the ClaimCheck mark (with no Citation nodes) into another Mind retains the Chinese
+    // Document under that Mind on persist and keeps the example in Chinese across language changes.
+    const mine = await core.createMind({ title: "Mine" });
+    const client = await connectToMind(core, mine.id);
+    client.doc.transact(() => {
+      const p = new Y.XmlElement("paragraph");
+      const text = new Y.XmlText();
+      text.insert(0, zhCheck?.text ?? "", {
+        [checkKeyOf("carried-example-check")]: {
+          ...zhCheck?.check,
+          id: "carried-example-check",
+        },
+      });
+      p.insert(0, [text]);
+      client.blocks.insert(client.blocks.length, [p]);
+    });
+    await client.settled();
+
+    const evidenceDocId = (zhCheck?.check.evidence as { documentId?: string } | undefined)
+      ?.documentId;
+    expect(evidenceDocId).toBeTruthy();
+    expect(activeCheckRetentions(mine.id)).toContain(evidenceDocId);
+
+    await core.updateSettings({ user: { language: "en" } });
+    expect(await titles(core)).toEqual([EXAMPLE_SETS.credit["zh-CN"].title, "Mine"].sort());
+    const stillThere = (await core.listDocuments()).map((each) => each.id);
+    for (const document of zhDocs) expect(stillThere).toContain(document.id);
+
+    // Permanently deleting the Mind releases its carried-mark retention so the example swaps back.
+    await core.deleteMind(mine.id);
+    await core.deletePermanently([{ kind: "mind", id: mine.id }]);
+    expect(activeCheckRetentions(mine.id)).toEqual([]);
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    await core.updateSettings({ user: { language: "en" } });
+    await vi.waitFor(async () =>
+      expect(await titles(core)).toEqual([EXAMPLE_SETS.credit.en.title]),
+    );
   });
 });
 

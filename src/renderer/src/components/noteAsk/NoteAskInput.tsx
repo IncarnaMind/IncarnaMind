@@ -18,14 +18,14 @@ export interface InputCarry {
 }
 
 /**
- * The Note's one input (#3677, #3731): one rounded box, the only thing that draws its outline. Its
- * rows lay out inside it on the same left and right edges: the conversation when it opens upward,
- * the top row while the AI has a line, and the input row (a chip naming the Note this request is
- * about—plus selected text, or "Working in …" locked to the running Note while viewing another—
- * the words, the model, the mode, and Send, which is Stop while a request runs and nothing is
- * typed: words typed then go into its run, #3765). It is at the Note's foot, or at the column's
- * foot while the column is open, drawn anew in each place, so it takes the focus and the caret
- * along with the words its owner keeps.
+ * The Note's one input (#3677, #3731, #3900): one rounded box, the only thing that draws its
+ * outline. Its rows lay out inside it on the same right edge: the conversation when it opens
+ * upward, the top row while the AI has a line, the typing row (the words, and Send, which is Stop
+ * while a request runs and nothing is typed: words typed then go into its run, #3765), and under
+ * it what the request is about (a chip naming the Note—plus selected text, or "Working in …"
+ * locked to the running Note while viewing another) with the model and the mode at its end. It is
+ * at the Note's foot, or at the column's foot while the column is open, drawn anew in each place,
+ * so it takes the focus and the caret along with the words its owner keeps.
  */
 export function NoteAskInput({
   mindId,
@@ -115,6 +115,65 @@ export function NoteAskInput({
         </div>
       )}
       <div data-testid="note-ask-row" className="note-ask-row">
+        <TypingTextarea
+          ref={input}
+          data-testid="note-ask-input"
+          data-note-ask-input={mindId}
+          aria-label={placeholder}
+          placeholder={placeholder}
+          rows={1}
+          value={words}
+          onChange={(event) => onWords(event.target.value)}
+          onInput={(event) => {
+            const native = event.nativeEvent;
+            const inputType = "inputType" in native ? native.inputType : "";
+            if (inputType === "historyUndo" && event.currentTarget.value === "") {
+              markFieldUndoPending(event.currentTarget);
+            } else {
+              clearFieldUndoPending(event.currentTarget);
+            }
+          }}
+          onBlur={(event) => clearFieldUndoPending(event.currentTarget)}
+          onCompositionStart={(event) => {
+            const element = event.currentTarget;
+            element.setAttribute("data-composing", "");
+            composing.current = { words: element.value, at: element.selectionStart };
+          }}
+          onCompositionEnd={(event) => {
+            event.currentTarget.removeAttribute("data-composing");
+            composing.current = null;
+          }}
+          onKeyDown={onKeyDown}
+          className="note-ask-input-text"
+        />
+        {working && words.trim() === "" ? (
+          <button
+            type="button"
+            data-testid="note-ask-stop"
+            aria-label={t("noteAsk.stop")}
+            title={t("noteAsk.stop")}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onStop}
+            className="note-ask-round"
+          >
+            <StopLineIcon />
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-testid="note-ask-send"
+            aria-label={t("noteAsk.send")}
+            title={t("noteAsk.send")}
+            disabled={words.trim() === ""}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={onSend}
+            className="note-ask-round"
+          >
+            <AskArrowIcon />
+          </button>
+        )}
+      </div>
+      <div data-testid="note-ask-under" className="note-ask-under">
         <div
           className={`note-ask-input-about ${workingElsewhere ? "note-ask-input-about--working" : quote !== "" ? "note-ask-input-about--quote" : ""}`}
         >
@@ -167,65 +226,8 @@ export function NoteAskInput({
             </span>
           )}
         </div>
-        <TypingTextarea
-          ref={input}
-          data-testid="note-ask-input"
-          data-note-ask-input={mindId}
-          aria-label={placeholder}
-          placeholder={placeholder}
-          rows={1}
-          value={words}
-          onChange={(event) => onWords(event.target.value)}
-          onInput={(event) => {
-            const native = event.nativeEvent;
-            const inputType = "inputType" in native ? native.inputType : "";
-            if (inputType === "historyUndo" && event.currentTarget.value === "") {
-              markFieldUndoPending(event.currentTarget);
-            } else {
-              clearFieldUndoPending(event.currentTarget);
-            }
-          }}
-          onBlur={(event) => clearFieldUndoPending(event.currentTarget)}
-          onCompositionStart={(event) => {
-            const element = event.currentTarget;
-            element.setAttribute("data-composing", "");
-            composing.current = { words: element.value, at: element.selectionStart };
-          }}
-          onCompositionEnd={(event) => {
-            event.currentTarget.removeAttribute("data-composing");
-            composing.current = null;
-          }}
-          onKeyDown={onKeyDown}
-          className="note-ask-input-text"
-        />
         <NoteModelChoice mindId={mindId} conversationId={conversationId} busy={working} />
         <NoteModeChoice mindId={mindId} conversationId={conversationId} />
-        {working && words.trim() === "" ? (
-          <button
-            type="button"
-            data-testid="note-ask-stop"
-            aria-label={t("noteAsk.stop")}
-            title={t("noteAsk.stop")}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onStop}
-            className="note-ask-round"
-          >
-            <StopLineIcon />
-          </button>
-        ) : (
-          <button
-            type="button"
-            data-testid="note-ask-send"
-            aria-label={t("noteAsk.send")}
-            title={t("noteAsk.send")}
-            disabled={words.trim() === ""}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onSend}
-            className="note-ask-round"
-          >
-            <AskArrowIcon />
-          </button>
-        )}
       </div>
     </div>
   );

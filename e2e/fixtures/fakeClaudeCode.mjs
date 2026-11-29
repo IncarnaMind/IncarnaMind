@@ -371,13 +371,67 @@ async function run(message) {
     const cited = await use("cite", {
       citations: passages.map((each) => ({
         passageId: each.passageId,
-        quote: each.text.split(/(?<=[.!?])\s/)[0].trim(),
+        quote: each.text.split(/(?<=[.!?。！？])\s*/)[0].trim(),
       })),
     });
     return (cited?.citations ?? []).map((each) =>
       each.cite ? (each.cite.startsWith("[cite:") ? each.cite : `[cite:${each.cite}]`) : null,
     );
   };
+  if (prompt.startsWith("In their note") && mode === "plain-greeting") {
+    await agent.close();
+    end(
+      chinese ? "你好！告诉我你想了解什么。" : "Hey! Let me know what you would like to look into.",
+    );
+    return;
+  }
+  if (
+    prompt.startsWith("In their note") &&
+    (mode === "cited-reply" || mode === "cited-reply-bad")
+  ) {
+    const found = await use("search", {
+      query: chinese ? "渡轮 晚点 坡道" : "ferry crossing ramp",
+      cited: true,
+    });
+    const passages = found?.passages ?? [];
+    const allHandles = passages.flatMap(
+      (each) => each.text.match(/\[cite:[a-z0-9]{6}\.\d+\]/g) ?? [],
+    );
+    const h1 = allHandles[0] ?? "";
+    const h2 = allHandles[1] ?? allHandles[0] ?? "";
+    const firstPassageId = passages[0]?.passageId ?? "";
+    await agent.close();
+    if (mode === "cited-reply-bad") {
+      end(
+        chinese
+          ? [
+              `07:40 班次多数工作日会晚点，因为装运货运厢车耗时过长。${h1}`,
+              "",
+              `渡轮周日每小时一班。[cite:${firstPassageId}: 渡轮周日每小时一班。]`,
+            ].join("\n")
+          : [
+              `The 07:40 crossing leaves late most weeks because loading the freight vans takes too long. ${h1}`,
+              "",
+              `The ferry runs hourly on Sundays. [cite:${firstPassageId}: The ferry runs hourly on Sundays.]`,
+            ].join("\n"),
+      );
+      return;
+    }
+    end(
+      chinese
+        ? [
+            `07:40 班次多数工作日会晚点，因为装运货运厢车耗时过长。${h1}`,
+            "",
+            `隼湾的第二座坡道计划在 2029 年完工。${h2}`,
+          ].join("\n")
+        : [
+            `The 07:40 crossing leaves late most weeks because loading the freight vans takes too long. ${h1}`,
+            "",
+            `A second ramp at Kestrel Bay is scheduled for 2029. ${h2}`,
+          ].join("\n"),
+    );
+    return;
+  }
   if (prompt.startsWith("In their note") && mode === "long") {
     // Thinks after its reads, as Claude Code sends a tick about every second.
     let ticking = null;
@@ -774,6 +828,37 @@ async function run(message) {
   const given = await use("check_mind_yourself", { mindId });
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);
+  if (mode === "check-reply-good" || mode === "check-reply-mixed") {
+    const zhCheck = /[㐀-鿿]/.test(given.sentences.map((each) => each.text).join(" "));
+    const found = await use("search", {
+      query: zhCheck ? "渡轮 晚点 坡道" : "ferry crossing ramp late",
+    });
+    const cites = (await citesOf(found?.passages ?? [])).filter(Boolean);
+    const verdicts = mode === "check-reply-good" ? ["supported"] : ["supported", "contradicted"];
+    await use("report_check", {
+      mindId,
+      task: given.task,
+      results: given.sentences.map((sentence, index) => {
+        const verdict = verdicts[index % verdicts.length];
+        return {
+          n: sentence.n,
+          verdict,
+          ...(cites.length > 0 && { cites: [cites[index % cites.length]] }),
+          explanation:
+            verdict === "supported"
+              ? zhCheck
+                ? "船员访谈确认装运货运厢车导致 07:40 班次晚点。"
+                : "The deckhand interview confirms loading freight vans delays the 07:40 crossing."
+              : zhCheck
+                ? "港务长说明第二座坡道计划在 2027 年建成，而非 2029 年。"
+                : "The harbour master says the second ramp is planned for 2027, not 2029.",
+        };
+      }),
+    });
+    await agent.close();
+    say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
+    return;
+  }
   if (mode === "check-mixed" || mode === "check-good") {
     // Waits for the spec's step 1, then hands back verdicts resting on Citations it found:
     // "check-good" every sentence supported; "check-mixed" one each supported, partly supported
