@@ -388,7 +388,12 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     );
     expect(worked * 1000).toBeLessThanOrEqual(endedAt - sentAt - (answeredAt - shownAt) + 1000);
     await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
-    expect(await stepsIn(panel)).toEqual([`Didn’t run ${COMMAND} · denied`]);
+    expect(await stepsIn(panel)).toEqual([`Not run, you denied it: ${DESCRIBED}`]);
+    // Pressing the command row reveals the exact command in its code box.
+    await pointAndClick(window, panel.getByTestId("own-step").last());
+    await expect(panel.getByTestId("note-column-command-code")).toHaveText(COMMAND);
+    await pointAndClick(window, panel.getByTestId("own-step").last());
+    await expect(panel.getByTestId("note-column-command-code")).toHaveCount(0);
     await fromConversationMenu(window, panel, "note-ask-fold");
 
     // A card far taller than the box, in a low window: its answers are in view as it opens, and
@@ -648,10 +653,18 @@ test("each kind of question shows as a card in the conversation's column, what i
       await pointAndClick(window, column.getByTestId("note-column-steps-toggle").last());
       await expect(
         column.getByTestId("note-column-turn").last().getByTestId("own-step"),
-      ).toContainText(`${did} `);
-      await expect(
-        column.getByTestId("note-column-turn").last().getByTestId("own-step"),
-      ).toContainText(answer === "once" ? "· allowed once" : "· denied");
+      ).toContainText(
+        kind === "described"
+          ? "Not run, you denied it: Count every late crossing"
+          : shown === "command" && answer === "deny"
+            ? "Didn’t run a command: you denied it"
+            : `${did} `,
+      );
+      if (shown !== "command") {
+        await expect(
+          column.getByTestId("note-column-turn").last().getByTestId("own-step"),
+        ).toContainText(answer === "once" ? "· allowed once" : "· denied");
+      }
     }
   } finally {
     await app.close();
@@ -782,8 +795,8 @@ test("in the conversation's column, a suggested answer reads in Chinese; a lasti
     });
     await pointAndClick(window, column.getByTestId("note-column-steps-toggle").last());
     expect((await stepsIn(column)).slice(-2)).toEqual([
-      `Ran ${COMMAND} · allowed, not asked again`,
-      `Ran ${COMMAND}`,
+      `${DESCRIBED} · allowed, not asked again`,
+      DESCRIBED,
     ]);
     const conversations = join(dataDir, "Own AI conversations");
     const [folder] = (await readdir(conversations)).filter((name) => !name.startsWith("."));
@@ -992,6 +1005,8 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
       "Claude Code is set to decide for itself, so here it acts without asking you.",
     );
     await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
+    await expect(panel.getByTestId("own-first")).toHaveCount(0);
+    await pointAndClick(window, panel.getByTestId("own-step").last());
     await expect(panel.getByTestId("own-first")).toHaveText(
       "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
     );
@@ -1038,12 +1053,23 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
       .toBe("gone");
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     const stopped = panel.getByTestId("note-column-turn").last();
-    expect(await stepsIn(stopped)).toEqual([`Didn’t run ${COMMAND} · stopped before you answered`]);
-    // One line says it stopped, every word of it shown in a narrow window too.
+    expect(await stepsIn(stopped)).toEqual([`Not run, stopped before you answered: ${DESCRIBED}`]);
+    // One single non-wrapping line with the stopped state first so narrow ellipsis never hides it.
     await expect(stopped.getByTestId("note-column-interrupted")).toHaveCount(0);
     await setWindowSize(app, window, 900, 760);
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(900);
-    expect(await cutIn(stopped.getByTestId("own-step"))).toEqual([]);
+    const narrowStopped = await stopped.getByTestId("own-step").evaluate((el) => {
+      const label = el.querySelector<HTMLElement>(".note-column-step-label");
+      const style = label ? getComputedStyle(label) : null;
+      return {
+        height: Math.round(el.getBoundingClientRect().height),
+        whiteSpace: style?.whiteSpace ?? "",
+        textOverflow: style?.textOverflow ?? "",
+      };
+    });
+    expect(narrowStopped.height).toBeLessThanOrEqual(28);
+    expect(narrowStopped.whiteSpace).toBe("nowrap");
+    expect(narrowStopped.textOverflow).toBe("ellipsis");
     await setWindowSize(app, window, 1440, 900);
     await shot(window, "card-stopped-en");
     await fromConversationMenu(window, panel, "note-ask-fold");
@@ -1057,7 +1083,7 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
     const readThenStopped = panel.getByTestId("note-column-turn").last();
     expect(await stepsIn(readThenStopped)).toEqual([
-      `Didn’t run ${COMMAND} · stopped before you answered`,
+      `Not run, stopped before you answered: ${DESCRIBED}`,
     ]);
     await expect(readThenStopped.getByTestId("note-column-interrupted")).toHaveText(
       "Stopped. It had read “Harbour notes”.",

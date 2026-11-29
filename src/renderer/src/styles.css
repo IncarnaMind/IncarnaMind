@@ -3795,12 +3795,20 @@
   }
   .note-column-fold {
     margin: 0 0 0 -6px;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
     &[aria-expanded="true"] {
       color: var(--color-ink-secondary);
     }
   }
   button.note-column-fold:hover {
     background: var(--color-hover);
+    color: var(--color-ink-secondary);
+  }
+  button.note-column-fold:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
   }
   .note-column-live-line {
     gap: 8px;
@@ -3819,70 +3827,168 @@
   .note-column-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    width: 100%;
-    margin: 0;
-    padding: 0;
+    gap: 2px;
+    width: calc(100% - 6px);
+    margin: 2px 0 6px 6px;
+    padding: 2px 0 2px 12px;
+    border-left: 1px solid var(--color-rule);
     list-style: none;
-    font-size: var(--text-ui);
-    line-height: 18px;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
   }
-  .note-column-step {
+  .note-column-step-item {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%;
     min-width: 0;
-    font-size: var(--text-ui);
-    line-height: 18px;
+    max-width: 100%;
+  }
+  .note-column-step-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    min-height: 22px;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
+  }
+  .note-column-step-row--failed {
+    color: var(--color-ink-secondary);
+  }
+  .note-column-step-icon {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-ink-meta);
+    & > svg {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+    }
+    &[data-step-icon="failed"] > svg {
+      width: auto;
+      height: 12px;
+    }
+  }
+  .note-column-step-label {
+    min-width: 0;
+    flex: 0 1 auto;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    color: var(--color-ink-secondary);
   }
-  .note-column-step--failed {
-    color: var(--color-ink);
+  .note-column-step-suffix {
+    flex: none;
+    margin-left: -6px;
+    white-space: pre;
+    color: var(--color-ink-meta);
   }
-  .note-column-list .note-column-step--failed {
-    overflow: visible;
-    white-space: normal;
-  }
-  .note-column-list .note-column-step--failed .own-step-parts {
-    display: inline;
-  }
-  .note-column-failed-list {
-    margin-top: 2px;
-  }
-  .note-column-reads-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
+  .note-column-step-toggle {
+    width: fit-content;
     max-width: calc(100% + 6px);
     margin-left: -6px;
-    padding: 1px 6px;
+    padding: 2px 6px;
     border-radius: 5px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-secondary);
     text-align: left;
     &:hover {
       background: var(--color-hover);
+      color: var(--color-ink-secondary);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
     }
     &[aria-expanded="true"] {
-      color: var(--color-ink);
+      color: var(--color-ink-secondary);
     }
+    & > .answer-steps-icon {
+      flex-shrink: 0;
+      margin-left: -2px;
+    }
+  }
+  .note-column-command-code {
+    width: calc(100% - 20px);
+    max-width: calc(100% - 20px);
+    box-sizing: border-box;
+    margin: 2px 0 4px 20px;
+    padding: 8px 10px;
+    border: 1px solid var(--color-rule);
+    border-radius: 6px;
+    background: var(--color-frame);
+    font-family: var(--font-mono);
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+    font-variant-ligatures: none;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 160px;
+    overflow: auto;
+    &:has(+ .note-column-command-notice) {
+      margin-bottom: 2px;
+    }
+  }
+  .note-column-command-notice {
+    width: calc(100% - 20px);
+    max-width: calc(100% - 20px);
+    margin: 0 0 4px 20px;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+    white-space: normal;
+  }
+  .note-column-own-footer {
+    width: 100%;
+    max-width: 100%;
+    margin: 6px 0 0;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+    white-space: normal;
+  }
+  .note-column-failed-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    margin: 2px 0 4px;
+    padding: 0;
+    list-style: none;
+  }
+  .note-column-step {
+    min-width: 0;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--color-ink-meta);
   }
   .note-column-reads-list {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    width: 100%;
-    margin: 0;
-    padding: 0 0 0 12px;
-    border-left: 1px solid var(--color-rule);
+    width: calc(100% - 20px);
+    max-width: calc(100% - 20px);
+    min-width: 0;
+    margin: 0 0 4px 20px;
+    padding: 0;
     list-style: none;
   }
   .note-column-read-doc {
+    width: 100%;
+    max-width: 100%;
     min-width: 0;
     font-size: var(--text-small);
-    line-height: 17px;
+    line-height: var(--text-small--line-height);
     color: var(--color-ink-meta);
     overflow: hidden;
     white-space: nowrap;
@@ -3945,13 +4051,6 @@
   }
   .note-column-step-item > .note-column-step {
     max-width: 100%;
-  }
-  .note-column-step-item {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    min-width: 0;
   }
   .note-column-made {
     display: flex;
@@ -4384,26 +4483,26 @@
   .own-step-by {
     color: var(--color-ink-meta);
   }
-  /* In the conversation a step wraps, every word of what it names shown, at any width. */
-  .note-column-list .own-step-parts {
-    display: block;
+  /* Interrupted turn when the app closed before an answer: wraps every word, with Ask again at its end. */
+  .own-closed.note-column-list {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border-left: 0;
+    font-size: var(--text-ui);
+  }
+  .own-closed .own-step-parts {
+    display: inline;
     overflow: visible;
     white-space: normal;
   }
-  .note-column-list .own-step-fixed {
+  .own-closed .own-step-fixed {
     white-space: pre-wrap;
   }
-  .note-column-list .own-step-code {
+  .own-closed .own-step-code {
     overflow: visible;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .own-first {
-    margin: 2px 0;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-    white-space: normal;
   }
   .own-mode {
     margin: 0;
@@ -4415,9 +4514,6 @@
   /* What didn't run, and Ask again after its last word. */
   .own-closed .note-column-step-item {
     display: block;
-  }
-  .own-closed .own-step-parts {
-    display: inline;
   }
   .own-closed .note-ask-pill-action {
     margin-left: 4px;

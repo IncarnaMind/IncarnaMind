@@ -302,7 +302,7 @@ async function run(message) {
     mcp_servers: [{ name: "incarnamind", status: "connected" }],
   };
   say(begun);
-  if (own && (mode.startsWith("ask-") || mode === "auto")) {
+  if (own && (mode.startsWith("ask-") || mode === "auto" || mode === "auto-read")) {
     if (mode === "ask-after-read") {
       const note = String(message.message.content).match(/mindId: ([^)]+)\)/)?.[1];
       const input = { mindId: note, named: true };
@@ -497,7 +497,30 @@ async function run(message) {
       ],
     });
     await gate(5);
-    await ownCall(QUESTIONS.command, true);
+    await ownCall(
+      {
+        tool_name: "Bash",
+        input: {
+          command: "python3 harbour_summary.py --year 2026 --crossing 07:40",
+          description: chinese
+            ? "汇总 2026 年 07:40 班次的延误记录"
+            : "Summarise 07:40 crossing delays for 2026",
+        },
+      },
+      false,
+    );
+    await ownCall(
+      chinese
+        ? {
+            ...QUESTIONS.command,
+            input: {
+              ...QUESTIONS.command.input,
+              description: "统计 07:40 晚点班次并写入 late.md",
+            },
+          }
+        : QUESTIONS.command,
+      true,
+    );
     await agent.close();
     end(
       chinese
@@ -1299,6 +1322,15 @@ async function askingModes() {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     end("I counted the late crossings with a script.");
+    return;
+  }
+  if (mode === "auto-read") {
+    await ownCall(QUESTIONS.read, false);
+    end(
+      chinese
+        ? "我已查看 2026 年时刻表文件，07:40 班次在工作日普遍晚点。"
+        : "I read the 2026 timetable file; the 07:40 crossing runs late on weekdays.",
+    );
     return;
   }
   if (mode === "ask-close") {

@@ -281,6 +281,19 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await expect(column.getByTestId("note-column-reads-toggle")).toContainText("读了 10 个文档");
     await pointAndClick(window, column.getByTestId("note-column-reads-toggle"));
     await expect(column.getByTestId("note-column-read-doc")).toHaveCount(10);
+    const firstReadDocBox = await column
+      .getByTestId("note-column-read-doc")
+      .first()
+      .evaluate((el) => {
+        const list = el.closest(".note-column-list")?.getBoundingClientRect();
+        const item = el.getBoundingClientRect();
+        return {
+          fitsInsideList: list ? item.right <= list.right + 1 : false,
+          truncated: el.scrollWidth > el.clientWidth,
+        };
+      });
+    expect(firstReadDocBox.fitsInsideList).toBe(true);
+    expect(firstReadDocBox.truncated).toBe(true);
     await capture(window, "working-steps-reads-open-zh");
     await pointAndClick(window, colToggle);
     await setLanguage(window, "en");
@@ -312,20 +325,62 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await capture(window, "reply-done-collapsed-with-failure-zh");
     await setLanguage(window, "en");
 
-    // Opening "Worked for Ns" shows the same grouped steps: 10-doc run, failed read, Note change, denied command.
+    // Opening "Worked for Ns" shows the same grouped steps: 10-doc run, failed read, Note change, ran command (purpose), denied command (state first + purpose) — no raw command, no "Answered by" row, and own-tools notice out of the list.
     await pointAndClick(window, doneToggle);
+    await window.mouse.move(10, 10);
+    const stepsList = column.getByTestId("note-column-steps-list");
     await expect(column.getByTestId("note-column-failed-steps")).toHaveCount(0);
     await expect(column.getByTestId("note-column-reads-toggle")).toContainText("Read 10 Documents");
-    await expect(column.getByTestId("note-column-steps-list")).toContainText(
-      `Couldn’t read “${BAD_DOC_NAME}”`,
+    await expect(stepsList).toContainText(`Couldn’t read “${BAD_DOC_NAME}”`);
+    await expect(stepsList).toContainText("Changed “Harbour notes”");
+    await expect(stepsList).toContainText("Summarise 07:40 crossing delays for 2026");
+    await expect(stepsList).toContainText(
+      "Not run, you denied it: Count the late 07:40 crossings and write them to late.md",
     );
-    await expect(column.getByTestId("note-column-steps-list")).toContainText(
-      "Changed “Harbour notes”",
-    );
-    await expect(column.getByTestId("note-column-steps-list")).not.toContainText("couldn’t finish");
-    await expect(column.getByTestId("note-column-steps-list")).not.toContainText("%");
-    await expect(column.getByTestId("note-column-steps-list")).not.toContainText("it is long");
+    await expect(stepsList).not.toContainText("harbour_summary.py");
+    await expect(stepsList).not.toContainText("late_crossings.py");
+    await expect(stepsList).not.toContainText("Answered by");
+    await expect(stepsList).not.toContainText("couldn’t finish");
+    await expect(stepsList).not.toContainText("%");
+    await expect(stepsList).not.toContainText("it is long");
+    await expect(stepsList.getByTestId("own-first")).toHaveCount(0);
+
+    // Every step row stays on one single non-wrapping line.
+    const rowHeights = await stepsList
+      .locator(".note-column-step-row")
+      .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().height)));
+    expect(rowHeights.length).toBeGreaterThanOrEqual(6);
+    for (const height of rowHeights) {
+      expect(height).toBeLessThanOrEqual(28);
+    }
     await capture(window, "reply-done-steps-open-en");
+
+    // Pressing the unasked command row opens its raw command AND the own-tools notice directly under the code box.
+    const cmdRows = stepsList.locator('[data-testid="own-step"][data-kind="command"]');
+    await expect(cmdRows).toHaveCount(2);
+    await pointAndClick(window, cmdRows.nth(0));
+    await window.mouse.move(10, 10);
+    await expect(cmdRows.nth(0)).toHaveAttribute("aria-expanded", "true");
+    await expect(stepsList.getByTestId("note-column-command-code")).toContainText(
+      "harbour_summary.py",
+    );
+    await expect(stepsList.getByTestId("own-first")).toHaveText(
+      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+    );
+    await pointAndClick(window, cmdRows.nth(0));
+    await expect(stepsList.getByTestId("note-column-command-code")).toHaveCount(0);
+    await expect(stepsList.getByTestId("own-first")).toHaveCount(0);
+
+    // Pressing the denied command row opens its raw command with NO own-tools notice under it.
+    await pointAndClick(window, cmdRows.nth(1));
+    await window.mouse.move(10, 10);
+    await expect(cmdRows.nth(1)).toHaveAttribute("aria-expanded", "true");
+    await expect(stepsList.getByTestId("note-column-command-code")).toContainText(
+      "late_crossings.py",
+    );
+    await expect(stepsList.getByTestId("own-first")).toHaveCount(0);
+    await pointAndClick(window, cmdRows.nth(1));
+    await expect(stepsList.getByTestId("note-column-command-code")).toHaveCount(0);
 
     // Starting a second request ALWAYS begins with its live steps closed.
     await stepTo(0);
@@ -342,6 +397,53 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     ).toHaveCount(0);
     await stepTo(99);
     await ended(window, mindId, beforeSecond);
+  } finally {
+    await app.close();
+  }
+});
+
+test("own-tools notice shows as a quiet foot line when an unasked turn has no command row, never while closed (#3940)", async () => {
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  await acceptPlainTextKeys(window);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await setupHarbourTenDocs(window);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const panel = group.getByTestId("note-ask-panel");
+
+    await nextRun("auto-read");
+    const before = (await outcomesOf(window, mindId)).length;
+    await pointAndClick(window, group.getByTestId("note-ask-input"));
+    await window.keyboard.type("Read the timetable file");
+    await window.keyboard.press("Enter");
+    await ended(window, mindId, before);
+
+    await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+    await expect(panel).toBeVisible();
+    // Never shown while steps are closed.
+    await expect(panel.getByTestId("own-first")).toHaveCount(0);
+
+    // Opening steps shows the notice as the quiet last item at the foot of the list.
+    await pointAndClick(window, panel.getByTestId("note-column-steps-toggle").last());
+    const list = panel.getByTestId("note-column-steps-list");
+    await expect(list.getByTestId("own-first")).toHaveText(
+      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+    );
+    const lastIsNotice = await list.evaluate((ol) =>
+      Boolean(ol.lastElementChild?.querySelector('[data-testid="own-first"]')),
+    );
+    expect(lastIsNotice).toBe(true);
+
+    // Same in Simplified Chinese.
+    await setLanguage(window, "zh-CN");
+    await expect(list.getByTestId("own-first")).toHaveText(
+      "Claude Code 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
+    );
   } finally {
     await app.close();
   }

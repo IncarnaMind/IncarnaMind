@@ -388,8 +388,28 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     const visibleFailures = container.querySelector('[data-testid="note-column-failed-steps"]');
     expect(visibleFailures?.textContent).toContain("Couldn’t read “Corrupt scan.pdf”");
-    expect(visibleFailures?.textContent).toContain("python3 totals.py");
-    expect(visibleFailures?.textContent).toContain("couldn’t finish");
+    expect(visibleFailures?.textContent).toContain("Couldn’t finish a command");
+    expect(visibleFailures?.textContent).not.toContain("python3 totals.py");
+    expect(
+      visibleFailures?.querySelectorAll('[data-step-icon="failed"]').length,
+    ).toBeGreaterThanOrEqual(2);
+
+    // Pressing the failed command row reveals the raw command verbatim, and pressing again hides it.
+    const failedCmdBtn = visibleFailures?.querySelector(
+      '[data-testid="own-step"][data-kind="command"]',
+    ) as HTMLButtonElement | null;
+    expect(failedCmdBtn?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => {
+      failedCmdBtn?.click();
+    });
+    expect(failedCmdBtn?.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      visibleFailures?.querySelector('[data-testid="note-column-command-code"]')?.textContent,
+    ).toBe("python3 totals.py");
+    await act(async () => {
+      failedCmdBtn?.click();
+    });
+    expect(visibleFailures?.querySelector('[data-testid="note-column-command-code"]')).toBeNull();
 
     // In Chinese, natural failure phrasing with no bare 失败.
     await act(async () => {
@@ -397,8 +417,9 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     });
     const zhFailures = container.querySelector('[data-testid="note-column-failed-steps"]');
     expect(zhFailures?.textContent).toContain("无法读取“Corrupt scan.pdf”");
-    expect(zhFailures?.textContent).toContain("未能完成");
+    expect(zhFailures?.textContent).toContain("命令未能完成");
     expect(zhFailures?.textContent).not.toContain("失败");
+    expect(zhFailures?.textContent).not.toContain("python3 totals.py");
 
     // Opening the steps moves the failures into chronological order without duplicating them.
     await act(async () => {
@@ -408,6 +429,97 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(
       container.querySelector('[data-testid="note-column-steps-list"]')?.textContent,
     ).toContain("无法读取“Corrupt scan.pdf”");
+  });
+
+  // protects=command rows show only plain words (no raw command) and reveal the command in its own code box on press, every step row has a fixed-column icon, and no "Answered by" row repeats the model or elapsed time; fails_when=a closed command row prints raw shell text, clicking fails to reveal the command, or an "Answered by" row appears
+  test("hides raw commands behind a press, renders kind icons, and omits the Answered by row", async () => {
+    const turn = makeTurn("turn-commands", {
+      outcome: "landed",
+      reply: "Done reviewing the reports.",
+    });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-commands": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            { kind: "call", tool: "read_mind", summary: "Harbour notes", done: true },
+            readStep("doc-1", "Report 1"),
+            readStep("doc-2", "Report 2"),
+            { kind: "call", tool: "read_passages", summary: "Corrupt scan", done: false },
+            { kind: "call", tool: "propose_changes", summary: "Harbour notes", done: true },
+            {
+              kind: "own",
+              action: { kind: "command", value: "python3 harbour_summary.py --year 2026" },
+            },
+            {
+              kind: "own",
+              action: { kind: "command", value: "python3 late_crossings.py > late.md" },
+              by: "deny",
+            },
+          ],
+          model: "claude-sonnet-5-5",
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:08.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 2,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 1,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    const toggle = container.querySelector(
+      '[data-testid="note-column-steps-toggle"]',
+    ) as HTMLButtonElement | null;
+    await act(async () => {
+      toggle?.click();
+    });
+
+    const list = container.querySelector('[data-testid="note-column-steps-list"]');
+    expect(list?.textContent).not.toContain("Answered by");
+    expect(list?.textContent).not.toContain("harbour_summary.py");
+    expect(list?.textContent).not.toContain("late_crossings.py");
+    expect(list?.textContent).toContain("Ran a command");
+    expect(list?.textContent).toContain("Didn’t run a command: you denied it");
+    expect(list?.querySelectorAll('[data-step-icon="read"]').length).toBeGreaterThanOrEqual(2);
+    expect(list?.querySelector('[data-step-icon="changed"]')).not.toBeNull();
+    expect(list?.querySelector('[data-step-icon="failed"]')).not.toBeNull();
+    expect(list?.querySelectorAll('[data-step-icon="command"]')).toHaveLength(2);
+
+    const cmdButtons = [
+      ...(list?.querySelectorAll('[data-testid="own-step"][data-kind="command"]') ?? []),
+    ] as HTMLButtonElement[];
+    expect(cmdButtons).toHaveLength(2);
+    expect(cmdButtons[0]?.textContent).toBe("Ran a command");
+    expect(cmdButtons[1]?.textContent).toBe("Didn’t run a command: you denied it");
+
+    // Pressing the denied command row shows the exact command verbatim, pressing again closes it.
+    await act(async () => {
+      cmdButtons[1]?.click();
+    });
+    expect(cmdButtons[1]?.getAttribute("aria-expanded")).toBe("true");
+    expect(list?.querySelector('[data-testid="note-column-command-code"]')?.textContent).toBe(
+      "python3 late_crossings.py > late.md",
+    );
+    await act(async () => {
+      cmdButtons[1]?.click();
+    });
+    expect(list?.querySelector('[data-testid="note-column-command-code"]')).toBeNull();
+
+    // Chinese plain command wording, still no raw command when closed.
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(cmdButtons[0]?.textContent).toBe("运行了命令");
+    expect(cmdButtons[1]?.textContent).toBe("未运行命令：你已拒绝");
+    expect(list?.textContent).not.toContain("由 ");
   });
 
   // protects=a question the AI asks still shows its card by itself alongside the waiting line, and pressing the waiting line opens prior steps; fails_when=the question card disappears or prior steps cannot be opened
@@ -490,5 +602,295 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(
       container.querySelector('[data-testid="note-column-reads-toggle"]')?.textContent,
     ).toContain("Read 2 Documents");
+  });
+
+  // protects=command rows display AI-supplied purposes (plain text via visible(), collapsing line breaks, showing direction-changing marks, never rendering markdown/links), put state first when denied or failed, fall back to "Ran a command" when purpose is empty, and keep the "· by" suffix in a non-shrinking span; fails_when=a purpose renders raw markdown, hides control characters, loses its state prefix, or merges the by suffix into the truncating label
+  test("formats command rows with AI purposes, state-first errors, sanitization, and non-shrinking by suffix", async () => {
+    const longPurpose =
+      "Count every late crossing across all ten harbour reports and group delays by weekday, vessel, and pier ramp for the autumn 2026 review";
+    const turn = makeTurn("turn-purposes", {
+      outcome: "landed",
+      reply: "Summarised the harbour commands.",
+    });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-purposes": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 summary.py",
+                description: "Summarise 07:40 delays",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 empty_desc.py",
+                description: "   \n\t  ",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 denied.py",
+                description: "Write late crossings to late.md",
+              },
+              by: "deny",
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 failed.py",
+                description: "Verify totals against CSV",
+              },
+              failed: true,
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 tricky.py",
+                description: "Check [link](https://example.test)\nwith \u202Ebidi\tand **stars**",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 long.py",
+                description: longPurpose,
+              },
+              by: "once",
+            },
+          ],
+          model: "claude-sonnet-5-5",
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:07.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+
+    const list = container.querySelector('[data-testid="note-column-steps-list"]');
+    const buttons = [
+      ...(list?.querySelectorAll('[data-testid="own-step"][data-kind="command"]') ?? []),
+    ] as HTMLButtonElement[];
+    expect(buttons).toHaveLength(6);
+
+    // 0: with purpose
+    expect(buttons[0]?.textContent).toBe("Summarise 07:40 delays");
+    // 1: whitespace-only purpose falls back to "Ran a command"
+    expect(buttons[1]?.textContent).toBe("Ran a command");
+    // 2: denied with purpose puts state FIRST
+    expect(buttons[2]?.textContent).toBe("Not run, you denied it: Write late crossings to late.md");
+    // 3: failed with purpose puts state FIRST
+    expect(buttons[3]?.textContent).toBe("Couldn’t finish: Verify totals against CSV");
+    // 4: line breaks & tabs collapsed, RLO visible as code, markdown/link stays plain text
+    expect(buttons[4]?.textContent).toBe(
+      "Check [link](https://example.test) with ⟨U+202E⟩bidi and **stars**",
+    );
+    expect(buttons[4]?.querySelector("a")).toBeNull();
+    expect(buttons[4]?.querySelector("strong")).toBeNull();
+    // 5: very long purpose stays in shrinking .note-column-step-label while " · allowed once" stays in non-shrinking .note-column-step-suffix
+    const longLabel = buttons[5]?.querySelector(".note-column-step-label");
+    const longSuffix = buttons[5]?.querySelector(".note-column-step-suffix");
+    expect(longLabel?.textContent).toBe(longPurpose);
+    expect(longSuffix?.textContent).toBe(" · allowed once");
+
+    // Chinese state-first phrasing
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(buttons[1]?.textContent).toBe("运行了命令");
+    expect(buttons[2]?.textContent).toBe("未运行，你已拒绝：Write late crossings to late.md");
+    expect(buttons[3]?.textContent).toBe("未能完成：Verify totals against CSV");
+    expect(buttons[5]?.querySelector(".note-column-step-suffix")?.textContent).toBe(
+      " · 已允许一次",
+    );
+  });
+
+  // protects=when a first-own turn has unasked command rows, the own-tools notice is absent from the step list and appears directly under the code box of every opened unasked command row (never under allowed/denied commands, never when steps are closed); fails_when=the notice appears in the step list, appears under a denied/allowed command, or fails to show under a second unasked command
+  test("places the own-tools notice under every opened unasked command code box and never under asked commands", async () => {
+    const turn = makeTurn("turn-own-cmd", { outcome: "landed", reply: "Finished." });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-own-cmd": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 first.py",
+                description: "First unasked command",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 second.py",
+                description: "Second unasked command",
+              },
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 denied.py",
+                description: "Denied command",
+              },
+              by: "deny",
+            },
+            {
+              kind: "own",
+              action: {
+                kind: "command",
+                value: "python3 allowed.py",
+                description: "Allowed command",
+              },
+              by: "once",
+            },
+          ],
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:05.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 0,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    // Never shown when steps are closed.
+    expect(container.querySelector('[data-testid="own-first"]')).toBeNull();
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    // Still absent from the list while no command row is opened.
+    expect(container.querySelector('[data-testid="own-first"]')).toBeNull();
+
+    const buttons = [
+      ...container.querySelectorAll('[data-testid="own-step"][data-kind="command"]'),
+    ] as HTMLButtonElement[];
+    expect(buttons).toHaveLength(4);
+
+    // Opening denied or allowed command rows does NOT show the notice.
+    await act(async () => {
+      buttons[2]?.click();
+      buttons[3]?.click();
+    });
+    expect(container.querySelector('[data-testid="own-first"]')).toBeNull();
+
+    // Opening each unasked command row shows the notice directly under its code box.
+    await act(async () => {
+      buttons[0]?.click();
+      buttons[1]?.click();
+    });
+    const notices = [...container.querySelectorAll('[data-testid="own-first"]')];
+    expect(notices).toHaveLength(2);
+    for (const notice of notices) {
+      expect(notice.textContent).toBe(
+        "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+      );
+      expect(notice.previousElementSibling?.getAttribute("data-testid")).toBe(
+        "note-column-command-code",
+      );
+    }
+
+    // Works in Chinese too.
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(container.querySelector('[data-testid="own-first"]')?.textContent).toBe(
+      "Claude Code 在这里也会按自己的设置使用自己的工具，IncarnaMind 看不到，也无法撤销。",
+    );
+  });
+
+  // protects=when a first-own turn used its own tools unasked with no command row, the own-tools notice appears as a quiet last line at the foot of the opened steps list, never between rows and never while closed; fails_when=the notice is dropped, placed between rows, or shown while closed
+  test("places the own-tools notice at the foot of opened steps when an unasked turn has no command row", async () => {
+    const turn = makeTurn("turn-own-no-cmd", { outcome: "landed", reply: "Read the files." });
+    useNoteTrails.setState({
+      byTurn: {
+        "turn-own-no-cmd": {
+          conversationId: CONV_ID,
+          mindId: MIND_ID,
+          state: "landed",
+          doing: null,
+          steps: [
+            { kind: "call", tool: "read_mind", summary: "Harbour notes", done: true },
+            { kind: "own", action: { kind: "read", value: "~/Documents/timetable-2026.csv" } },
+            { kind: "call", tool: "propose_changes", summary: "Harbour notes", done: true },
+          ],
+          model: null,
+          startedAt: "2026-11-29T10:00:00.000Z",
+          endedAt: "2026-11-29T10:00:04.000Z",
+          fresh: false,
+          renewed: false,
+          documentsFound: 0,
+          mode: null,
+          askingSince: null,
+          waitedMs: 0,
+          changed: 1,
+        },
+      },
+    });
+
+    await renderTurns([turn]);
+    // Never shown while closed.
+    expect(container.querySelector('[data-testid="own-first"]')).toBeNull();
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    const list = container.querySelector('[data-testid="note-column-steps-list"]');
+    const notices = [...(list?.querySelectorAll('[data-testid="own-first"]') ?? [])];
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.textContent).toBe(
+      "Claude Code also uses its own tools here, on its own settings. IncarnaMind can’t see or undo them.",
+    );
+    // Must be the VERY LAST item in the list (never between rows).
+    expect(list?.lastElementChild?.querySelector('[data-testid="own-first"]')).toBe(notices[0]);
   });
 });

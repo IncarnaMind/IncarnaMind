@@ -229,7 +229,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await ended(window, mindId, before);
     const folder = await conversationFolder();
     await expect.poll(() => readFile(join(folder, "marker.txt"), "utf8")).toBe("");
-    expect(await lastSteps(window)).toEqual(["Ran touch marker.txt · allowed once"]);
+    expect(await lastSteps(window)).toEqual(["Create the marker file · allowed once"]);
 
     // 3. Denied step ends turn with endedAtAsk line (never empty reply).
     await rm(join(folder, "marker.txt"));
@@ -241,7 +241,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await ended(window, mindId, before);
     const stopped = "OpenCode stopped and didn’t run what it asked to.";
     await expect(group(window).getByTestId("note-ask-pill-open")).toHaveText(stopped);
-    expect(await lastSteps(window)).toEqual(["Didn’t run touch marker.txt · denied"]);
+    expect(await lastSteps(window)).toEqual(["Not run, you denied it: Create the marker file"]);
     expect(await endedAtAskLine(window)).toBe(stopped);
     expect(await readFile(join(bin, "answers.jsonl"), "utf8")).toContain('"optionId":"reject"');
 
@@ -274,7 +274,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
     await expect.poll(() => pids.filter(processRunning), { timeout: 10_000 }).toEqual([]);
     expect(await lastSteps(window)).toEqual([
-      "Didn’t run touch marker.txt · stopped before you answered",
+      "Not run, stopped before you answered: Create the marker file",
     ]);
 
     // 7. Fresh conversation where OpenCode runs unasked: asks-nothing line shows ONCE across two turns.

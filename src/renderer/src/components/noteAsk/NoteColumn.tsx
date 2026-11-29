@@ -30,60 +30,23 @@ import {
   RetryLineIcon,
   TrashLineIcon,
 } from "../icons";
-import { ProblemMark } from "../ProblemLine";
 import { SidebarToggle } from "../SidebarToggle";
 import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
-import {
-  failedStepsOf,
-  type GroupedDocumentRead,
-  type GroupedStepRow,
-  groupNoteSteps,
-  isFailedStep,
-  liveReadRun,
-} from "./groupNoteSteps";
+import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
 import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
-import {
-  AGENT_DID,
-  AGENT_DOING,
-  AGENT_STARTED,
-  backgroundWords,
-  failedCallText,
-} from "./ownAskWords";
+import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
 import { ReplyCheckButton } from "./ReplyCheckButton";
 import { SavedFileCard } from "./SavedFileCard";
+import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
 
 type Translate = ReturnType<typeof useT>;
 
 /** The Tools whose steps make or change a Note the User may open. */
 const MAKES = new Set(["create_mind", "propose_changes", "save_as_word"]);
-
-const stepText = (step: NoteStep, t: Translate, going: boolean): string => {
-  if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
-  if (step.kind === "own") {
-    if (!going && step.failed && step.action.kind === "other" && step.by === undefined) {
-      return t("noteColumn.failed.step");
-    }
-    return step.action.kind === "other" && step.by === undefined
-      ? t("noteAsk.pill.working")
-      : step.action.value;
-  }
-  if (!going && step.done === false) {
-    return failedCallText(step.tool, step.summary, t);
-  }
-  if (!going && step.tool === "read_passages" && step.summary === "") {
-    return t("noteColumn.readDoc.any");
-  }
-  if (going && step.summary === "") {
-    const started = AGENT_STARTED[step.tool];
-    if (started) return t(started);
-  }
-  const key = (going ? AGENT_DOING : AGENT_DID)[step.tool];
-  return t(key, { summary: step.summary, agent: "" });
-};
 
 /** "claude-sonnet-5-5" as people say it: "Sonnet 5.5". */
 export const shortModel = (id: string): string => {
@@ -111,125 +74,6 @@ const workedOf = (trail: NoteTrail) => secondsOf(trail, trail.waitedMs);
 /** The steps folded to one line after the reply (#3940): how long the request worked. */
 const foldedOf = (trail: NoteTrail, t: Translate): string =>
   t("noteColumn.worked", { seconds: workedOf(trail) });
-
-/** One step as a line of the conversation: a step of the AI's own, or a Tool call or its words. */
-function StepLine({ step, going }: { step: NoteStep; going: boolean }) {
-  const t = useT();
-  const failed = !going && isFailedStep(step);
-  if (step.kind === "own" && (step.action.kind !== "other" || step.by !== undefined)) {
-    if (failed) {
-      return (
-        <span className="note-column-step note-column-step--failed">
-          <ProblemMark />
-          <OwnStepText
-            action={step.action}
-            by={step.by}
-            going={false}
-            className="note-column-step-own"
-          />
-          <span className="own-step-by">{` · ${t("noteColumn.step.failed")}`}</span>
-        </span>
-      );
-    }
-    return (
-      <OwnStepText
-        action={step.action}
-        by={step.by}
-        going={going || step.going}
-        className="note-column-step"
-      />
-    );
-  }
-  return (
-    <span className={`note-column-step${failed ? " note-column-step--failed" : ""}`}>
-      {failed && <ProblemMark />}
-      {stepText(step, t, going)}
-    </span>
-  );
-}
-
-/** A run of two or more Document reads, collapsed to one count row that opens to each name (#3940). */
-function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[] }) {
-  const t = useT();
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <li className="note-column-step-item">
-      <button
-        type="button"
-        data-testid="note-column-reads-toggle"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((was) => !was)}
-        className="note-column-reads-toggle"
-      >
-        <span className="truncate">{t("noteColumn.readDocs", { count: documents.length })}</span>
-        <ChevronRightLineIcon
-          className={`answer-steps-icon ${expanded ? "rotate-90" : ""}`}
-          aria-hidden="true"
-        />
-      </button>
-      {expanded && (
-        <ul data-testid="note-column-reads-list" className="note-column-reads-list">
-          {documents.map((doc) => (
-            <li
-              key={doc.key}
-              data-testid="note-column-read-doc"
-              title={doc.summary || undefined}
-              className="note-column-read-doc"
-            >
-              {doc.summary || t("noteColumn.readDoc.any")}
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-
-/** The grouped steps shared by the live working line and the finished turn (#3940). */
-function GroupedStepsList({
-  rows,
-  firstOwn,
-  agent,
-  footer,
-}: {
-  rows: readonly GroupedStepRow[];
-  firstOwn?: NoteStep;
-  agent: string;
-  footer?: ReactNode;
-}) {
-  const t = useT();
-  return (
-    <ol data-testid="note-column-steps-list" className="note-column-list">
-      {rows.map((row, index) => {
-        if (row.kind === "reads") {
-          const [only] = row.documents;
-          if (row.documents.length === 1 && only) {
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: grouped rows append in order
-              <li key={index} className="note-column-step-item">
-                <span className="note-column-step">
-                  {only.summary !== ""
-                    ? t("noteAsk.did.read_passages", { summary: only.summary })
-                    : t("noteColumn.readDoc.any")}
-                </span>
-              </li>
-            );
-          }
-          // biome-ignore lint/suspicious/noArrayIndexKey: grouped rows append in order
-          return <ReadGroupRow key={index} documents={row.documents} />;
-        }
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: grouped rows append in order
-          <li key={index} className="note-column-step-item">
-            {row.step === firstOwn && <FirstOwnLine agent={agent} />}
-            <StepLine step={row.step} going={false} />
-          </li>
-        );
-      })}
-      {footer}
-    </ol>
-  );
-}
 
 /** Whether a step is one the AI took with a tool of its own and didn't ask about. */
 export const unasked = (step: NoteStep) => step.kind === "own" && step.by === undefined;
@@ -712,17 +556,7 @@ function Turn({
           </ol>
         )}
       {(state === "stopped" || state === "failed") && trail && failedCallSteps.length > 0 && (
-        <ol
-          data-testid="note-column-failed-steps"
-          className="note-column-list note-column-failed-list"
-        >
-          {failedCallSteps.map((step, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
-            <li key={index} className="note-column-step-item">
-              <StepLine step={step} going={false} />
-            </li>
-          ))}
-        </ol>
+        <FailedStepsList steps={failedCallSteps} />
       )}
       {(state === "stopped" || state === "failed") && <MadeCards steps={made} />}
       {state === "stopped" &&
@@ -789,35 +623,9 @@ function Turn({
                 />
               </button>
               {open ? (
-                <GroupedStepsList
-                  rows={groupedFinished}
-                  firstOwn={first ? finishedSteps.find(unasked) : undefined}
-                  agent={agent}
-                  footer={
-                    trail.model ? (
-                      <li className="note-column-step">
-                        {t("noteColumn.answered", {
-                          model: shortModel(trail.model),
-                          seconds: workedOf(trail),
-                        })}
-                      </li>
-                    ) : null
-                  }
-                />
+                <GroupedStepsList rows={groupedFinished} showOwnNotice={first} agent={agent} />
               ) : (
-                failedSteps.length > 0 && (
-                  <ol
-                    data-testid="note-column-failed-steps"
-                    className="note-column-list note-column-failed-list"
-                  >
-                    {failedSteps.map((step, index) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: steps never reorder
-                      <li key={index} className="note-column-step-item">
-                        <StepLine step={step} going={false} />
-                      </li>
-                    ))}
-                  </ol>
-                )
+                <FailedStepsList steps={failedSteps} />
               )}
             </>
           ) : (
@@ -1144,16 +952,6 @@ function MadeCard({ step }: { step: NoteStep }) {
   );
 }
 
-/** Said once in a conversation, above the first step the AI took with a tool of its own unasked. */
-function FirstOwnLine({ agent }: { agent: string }) {
-  const t = useT();
-  return (
-    <p data-testid="own-first" className="own-first">
-      {t("ownAsk.first", { agent })}
-    </p>
-  );
-}
-
 /**
  * While the AI works, one non-wrapping line of the step under way, the time so far, and a chevron
  * (#3940); pressing the line opens the grouped steps so far, closed at the start of every request.
@@ -1189,7 +987,6 @@ function LiveSteps({
     question && last?.kind === "own" && last.by === undefined ? steps.slice(0, -1) : steps;
   const grouped = groupNoteSteps(shown);
   const canOpen = grouped.length > 0;
-  const firstOwn = first ? shown.find(unasked) : undefined;
   const seconds = secondsOf(trail);
   const timeText = seconds >= 3 ? t("noteAsk.seconds", { count: seconds }) : null;
   const liveRead = liveReadRun(shown, trail.doing);
@@ -1209,6 +1006,9 @@ function LiveSteps({
     }
     if (doing?.kind === "background") {
       return <span className="note-column-live-text">{backgroundWords(t, doing)}</span>;
+    }
+    if (doing?.kind === "own" && doing.action.kind === "command") {
+      return <span className="note-column-live-text">{t("noteAsk.doing.own.command")}</span>;
     }
     if (doing?.kind === "own" && doing.action.kind !== "other") {
       return <OwnStepText action={doing.action} going className="note-column-live-text" />;
@@ -1241,6 +1041,9 @@ function LiveSteps({
     }
     if (doing?.kind === "thinking") {
       return <span className="note-column-live-text">{t("noteAsk.pill.thinking")}</span>;
+    }
+    if (last?.kind === "own" && last.going && last.action.kind === "command") {
+      return <span className="note-column-live-text">{t("noteAsk.doing.own.command")}</span>;
     }
     if (last?.kind === "own" && last.going && last.action.kind !== "other") {
       return <OwnStepText action={last.action} going className="note-column-live-text" />;
@@ -1295,7 +1098,7 @@ function LiveSteps({
           {lineInner}
         </div>
       )}
-      {open && canOpen && <GroupedStepsList rows={grouped} firstOwn={firstOwn} agent={agent} />}
+      {open && canOpen && <GroupedStepsList rows={grouped} showOwnNotice={first} agent={agent} />}
     </div>
   );
 }
