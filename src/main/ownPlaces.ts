@@ -400,7 +400,9 @@ function partsBelow({ value, fromHome }: Word, home: string): string[] | null {
 export function steeringOf(names: SteeringNames) {
   /**
    * Whether a word of a command is a Tool result the AI saved, named whole from its home: there, a
-   * file with no other name, and no folder on the way from its own folder a link.
+   * file with no other name, and every folder on the way from the home a folder, not a link. Each
+   * folder is looked at before anything below it, so no lookup goes through a link, which on
+   * Windows may lead to another computer before the User answers.
    */
   const savedResult = (word: Word): boolean => {
     const back = names.readBack;
@@ -409,12 +411,11 @@ export function steeringOf(names: SteeringNames) {
     if (parts.some((part) => part === "" || part === "." || part === "..")) return false;
     const paths = process.platform === "win32" ? win32 : posix;
     try {
-      const file = lstatSync(paths.join(back.home, ...parts));
-      if (!file.isFile() || file.nlink !== 1) return false;
-      for (let at = parts.length - 1; at > 1; at -= 1) {
+      for (let at = 1; at < parts.length; at += 1) {
         if (!lstatSync(paths.join(back.home, ...parts.slice(0, at))).isDirectory()) return false;
       }
-      return true;
+      const file = lstatSync(paths.join(back.home, ...parts));
+      return file.isFile() && file.nlink === 1;
     } catch {
       return false;
     }
