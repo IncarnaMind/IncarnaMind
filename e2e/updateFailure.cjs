@@ -237,9 +237,10 @@ dialog.showMessageBoxSync = (options) => {
 };
 const relaunch = app.relaunch.bind(app);
 app.relaunch = (options) => {
-  record("relaunch", { options, dataHeld: dataHeld() });
   // A relaunched copy's stderr is not kept, so it can't tell the spec a port it picked (#3594).
-  relaunch(options?.args ? { ...options, args: options.args.map(nextPortArg) } : options);
+  const relaunched = options?.args ? { ...options, args: options.args.map(nextPortArg) } : options;
+  record("relaunch", { options: relaunched, dataHeld: dataHeld() });
+  relaunch(relaunched);
 };
 autoUpdater.quitAndInstall = () => {
   installRequests += 1;

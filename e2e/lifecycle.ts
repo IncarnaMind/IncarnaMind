@@ -181,7 +181,13 @@ export async function windowsOf(port: number): Promise<number> {
 async function stderrOf(copy: ChildProcess): Promise<string> {
   const path = stderrLogs.get(copy);
   if (path === undefined) throw new Error("The copy was not started by startLifecycleCopy.");
-  return readFile(path, "utf8");
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    // The log goes with the test's home folder when the test cleans up.
+    if (isRecord(error) && error.code === "ENOENT") return "";
+    throw error;
+  }
 }
 
 /** The DevTools port a copy started with `--remote-debugging-port=0` has printed, if any yet. */
@@ -212,8 +218,12 @@ export async function devToolsPort(copy: ChildProcess, timeout = 60_000): Promis
   }
 }
 
-/** The windows of a copy started with `--remote-debugging-port=0`: none before it has a port. */
+/**
+ * The windows of a copy started with `--remote-debugging-port=0`: none before it has a port, and
+ * none once it has ended, when its port may be another copy's.
+ */
 export async function windowsOfCopy(copy: ChildProcess): Promise<number> {
+  if (copy.exitCode !== null || copy.signalCode !== null) return 0;
   const port = await printedDevToolsPort(copy);
   return port === undefined ? 0 : windowsOf(port);
 }

@@ -111,7 +111,9 @@ test.afterEach(async () => {
 });
 
 async function knownPorts(): Promise<number[]> {
-  const printed = await Promise.all(started.map(printedDevToolsPort));
+  // An ended copy's port may be another copy's by now.
+  const running = started.filter((copy) => copy.exitCode === null && copy.signalCode === null);
+  const printed = await Promise.all(running.map(printedDevToolsPort));
   return [...new Set([...printed.flatMap((port) => (port === undefined ? [] : [port])), nextPort])];
 }
 
