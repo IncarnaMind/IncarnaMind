@@ -394,6 +394,13 @@ function shownText(
   );
 }
 
+/** Whose a run's words are, by the AI text mark the Note stores; null for words that tell nobody's. */
+function whoseRun(attributes: Attributes): "user" | "ai" | null {
+  // Waiting words aren't in the Note yet, and code never carries the AI text mark.
+  if (hasMarkIn(PROPOSAL_INSERT_MARK, attributes) || INLINE_CODE_MARK in attributes) return null;
+  return attributes[GENERATED_MARK] != null ? "ai" : "user";
+}
+
 /** Whether a paragraph's words are the User's: every one, some, or none (or none that can be told). */
 function usersWordsIn(element: Y.XmlElement): NamedParagraph["users"] {
   let theirs = 0;
@@ -402,12 +409,10 @@ function usersWordsIn(element: Y.XmlElement): NamedParagraph["users"] {
     if (!(node instanceof Y.XmlText)) continue;
     for (const run of node.toDelta() as { insert: unknown; attributes?: Attributes }[]) {
       if (typeof run.insert !== "string") continue;
-      const attributes = run.attributes ?? {};
-      // Waiting words aren't in the Note yet, and code never carries the AI text mark.
-      if (hasMarkIn(PROPOSAL_INSERT_MARK, attributes) || INLINE_CODE_MARK in attributes) continue;
+      const whose = whoseRun(run.attributes ?? {});
       const counted = run.insert.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-      if (attributes[GENERATED_MARK] != null) ai += counted;
-      else theirs += counted;
+      if (whose === "ai") ai += counted;
+      else if (whose === "user") theirs += counted;
     }
   }
   if (theirs === 0) return null;
@@ -633,12 +638,7 @@ function settledIn(
             if (typeof run.insert !== "string") continue;
             const attributes = run.attributes ?? {};
             words.push(run.insert, settledLook(attributes));
-            // As `usersWordsIn` counts them: waiting words aren't in the Note, code is never marked.
-            const theirs =
-              attributes[GENERATED_MARK] == null &&
-              !hasMarkIn(PROPOSAL_INSERT_MARK, attributes) &&
-              !(INLINE_CODE_MARK in attributes);
-            if (theirs) users.push(run.insert);
+            if (whoseRun(attributes) === "user") users.push(run.insert);
           }
           continue;
         }
