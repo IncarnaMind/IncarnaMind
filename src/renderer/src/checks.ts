@@ -393,6 +393,9 @@ export function stopCheck(mindId: string): void {
   for (const requestId of written.includes(running.requestId) ? written : [running.requestId]) {
     void core.cancelCheck(requestId);
   }
+  // A Check waiting for its Documents has sent nothing yet: it ends here, and the steps after its
+  // wait find it gone (#3906).
+  if (running.action === "reading") setCheckRunning(mindId, null);
 }
 
 /** Checks a sentence again, as it was checked, or in every Document. */

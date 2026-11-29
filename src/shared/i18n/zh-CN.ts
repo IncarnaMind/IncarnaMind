@@ -8748,6 +8748,7 @@ export const zhCN = {
   "agents.ownCheck.problem.access": "{agent} 已无法读取这篇笔记，核对已停止。",
   "agents.ownCheck.problem.beyond-reach":
     "这篇笔记要核对的文档超出了 {agent} 的可读范围。请在“设置”中检查它的文件夹权限。",
+  "agents.ownCheck.problem.reading": "文档仍在读取中，请过一分钟再点“核对”。",
   "agents.ownCheck.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "agents.ownCheck.problem.taken-back": "{agent} 已停止：已在“设置 › 隐私”中关闭后台运行。",
   "agents.ownCheck.problem.failed": "{agent} 未完成就停止了。再试一次。",

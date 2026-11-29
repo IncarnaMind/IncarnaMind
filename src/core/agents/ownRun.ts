@@ -69,6 +69,8 @@ export interface OwnAiChecksOptions {
   consented(pairing: AgentPairing): Promise<boolean>;
   /** Why a run of the agent for the Note may no longer go on, or null while it may. */
   heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
+  /** None of the Note's Documents is read yet, and some are being read. */
+  stillReading(mindId: string): boolean;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   onActivity(listener: (activity: AgentActivity) => void): () => void;
@@ -162,6 +164,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const picked = await pick(runner, target.scopeMindId, pairingId, tried);
       if ("kind" in picked) return picked;
       const { pairing, client } = picked;
+      // A reply's Check doesn't wait for its Note's Documents as the Note's Check does (#3906):
+      // it says they are being read, and starts nothing.
+      if (options.stillReading(target.scopeMindId))
+        return { kind: "problem", pairing, problem: "reading" };
       if (options.ensureReachable) {
         try {
           await options.ensureReachable();

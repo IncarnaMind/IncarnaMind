@@ -1207,6 +1207,40 @@ describe("A Check pressed while its Documents are read (#3906)", () => {
     expect(bridge.cancelCheck).toHaveBeenCalledWith(requestId);
   });
 
+  // protects=#3906 Stop pressed once the Documents are read, while the Check plans again or is estimated and has sent nothing yet, still ends it: no run, no ask of the User's own AI; fails_when=the Check runs or asks after Stop because its wait had already ended
+  test.each([
+    ["plans again", "in-app"],
+    ["plans again", "own AI"],
+    ["is estimated", "in-app"],
+  ] as const)("Stop after the wait, while it %s, sends nothing (%s)", async (step, way) => {
+    if (way === "own AI") store.chatReadiness = { ready: false, reason: "no-provider" };
+    else belowThePrice();
+    await keepRunning();
+    const stopHere = Promise.withResolvers<void>();
+    // What Stop leaves on a Check that sent nothing yet: no running state (stopCheck).
+    const pressStop = () => {
+      delete running.current.mind;
+      stopHere.resolve();
+    };
+    bridge.planMindCheck.mockResolvedValueOnce(reading).mockImplementation(async () => {
+      if (step === "plans again") pressStop();
+      return plan;
+    });
+    const estimated = bridge.estimateRun.getMockImplementation();
+    bridge.estimateRun.mockImplementation(async (input) => {
+      if (step === "is estimated") pressStop();
+      if (!estimated) throw new Error("No estimate set.");
+      return estimated(input);
+    });
+    const { startCheckAsking } = await import("../../src/renderer/src/mindCheck");
+
+    expect(await startCheckAsking("mind")).toEqual({ kind: "cancelled" });
+    await stopHere.promise;
+    expect(bridge.checkMind).not.toHaveBeenCalled();
+    expect(bridge.checkWithOwnAi).not.toHaveBeenCalled();
+    expect(running.current.mind).toBeUndefined();
+  });
+
   // protects=#3906 a second press while the Check waits opens its card and starts nothing more: one wait, one run; fails_when=a second press holds, waits or runs again
   test("a second press while it waits opens the card and starts nothing", async () => {
     belowThePrice();

@@ -381,7 +381,9 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
       return { kind: "running" };
     }
     held = true;
-    const read = await afterReading(mindId, requestId, await planned(), planned);
+    const first = await planned();
+    const waits = stillReading(first.plan);
+    const read = await afterReading(mindId, requestId, first, planned);
     if (read === null) return { kind: "cancelled" };
     const { mode, allDocuments, plan, watch, figureIds, blockIds } = read;
     const outcome = await askOrCheck(
@@ -398,6 +400,7 @@ async function start(mindId: string, planned: () => Promise<Planned>): Promise<C
       () => {
         ranCheck = true;
       },
+      () => waits && stoppedWaiting(mindId),
     );
     keeps = outcome !== null && outcome.kind === "asked";
     return outcome;
@@ -442,10 +445,15 @@ async function afterReading(
   });
   if (!read) return null;
   const again = await planned();
+  if (stoppedWaiting(mindId)) return null;
   // A plan with nothing to run says why in the card, which shows no line while a check runs.
   if (again.plan.kind !== "ready") endReading(mindId, requestId);
   return again;
 }
+
+/** Stop pressed on a Check after its wait, before it sent anything, ended its running state. */
+const stoppedWaiting = (mindId: string): boolean =>
+  useChecks.getState().running[mindId] === undefined;
 
 function endReading(mindId: string, requestId: string): void {
   const running = useChecks.getState().running[mindId];
@@ -765,6 +773,7 @@ async function askOrCheck(
   run: CheckToRun,
   plan: MindCheckPlan,
   started: () => void,
+  stopped: () => boolean,
 ): Promise<CheckOutcome> {
   // A check of this Note that started while this one was held and planned has the Note's Check,
   // with Stop: this one changes nothing beside it (#2302).
@@ -819,6 +828,7 @@ async function askOrCheck(
     });
   // Nor one that started while the run was estimated.
   if (otherCheckRuns(mindId, requestId)) return { kind: "running" };
+  if (stopped()) return { kind: "cancelled" };
   if (estimated !== null && estimateLine(estimated, translateNow, languageNow()) === null) {
     started();
     return runCheck(mindId, requestId, run);

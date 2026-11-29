@@ -1945,6 +1945,10 @@ export function createChecks(options: ChecksOptions) {
     /** Updates retained Document versions for any ClaimCheck marks currently in `mindId` (#3889). */
     retainEvidence,
 
+    /** None of the Documents the Note is checked against is read yet, and some are being read (#3906). */
+    stillReading: (mindId: string): boolean =>
+      scopeOf(mindId, false).empty?.unsearchable === "reading",
+
     /** Stops a request: its sentences not checked yet are marked "stopped", and a Note it kept is free. */
     cancel(requestId: string): void {
       const active = running.get(requestId);

@@ -9375,6 +9375,7 @@ export const en = {
   "agents.ownCheck.problem.access": "{agent} can no longer read this note, so the check stopped.",
   "agents.ownCheck.problem.beyond-reach":
     "This note checks against Documents {agent} can’t read. Check its Folders in Settings.",
+  "agents.ownCheck.problem.reading": "The Documents are still being read. Check again in a minute.",
   "agents.ownCheck.problem.local-mode":
     "{agent} stopped: “Keep everything on this computer” is on.",
   "agents.ownCheck.problem.taken-back":

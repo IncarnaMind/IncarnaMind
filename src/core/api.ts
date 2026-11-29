@@ -13539,6 +13539,8 @@ export type OwnAiCheckProblem =
   | "access"
   /** The Note is checked against Documents outside the Folders shared with this agent (#3819). */
   | "beyond-reach"
+  /** None of the Documents it is checked against is read yet: some are still being read (#3906). */
+  | "reading"
   | "local-mode"
   | "taken-back"
   /** It showed something other than its words, its reasoning and the check's Tools, and was stopped. */
@@ -13629,7 +13631,7 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | OwnAiCheckProblem
+  | Exclude<OwnAiCheckProblem, "reading">
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"
