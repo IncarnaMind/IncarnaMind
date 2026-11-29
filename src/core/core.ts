@@ -1425,6 +1425,7 @@ export function createCore(adapters: CoreAdapters): Core {
         batches.found(documentId);
         fileInBoundFolder(documentId);
       },
+      onNotCitedChoice: (documentId, at) => handedFiles.settleNotCited(documentId, at),
       handedCopyAt: (path) =>
         handedCopyAt(
           handedFiles,
@@ -6817,6 +6818,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     signal: lifetime.signal,
     setNotCited: (documentId, notCited) => void documents.setNotCited(documentId, notCited),
+    announceDocument: (documentId) => documents.announce(documentId),
     rename: (documentId, name) => void documents.rename(documentId, name),
     assign: (documentId, folderId) => void library.assign(documentId, folderId),
     verify: (input) => inFlow("verify", () => checks.verifyLibraryDocument(input)),
