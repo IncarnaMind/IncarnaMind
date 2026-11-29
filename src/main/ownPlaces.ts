@@ -7,7 +7,18 @@
  */
 import { lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  posix,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from "node:path";
 import type { NoteAction } from "../core/api";
 
 /** Where a file is: from the conversation's folder when it is in it, else from home as "~". */
@@ -359,6 +370,30 @@ const readFilesOf = ([program, ...rest]: Word[]): Word[] | null =>
   READERS.has(program?.value ?? "") ? rest.filter((word) => !word.redirected) : null;
 
 /**
+ * The parts below `home` of a word that names a file whole from it, as the shell finds the file;
+ * null for any other word. On Windows, Claude Code runs a command in Git Bash, which finds
+ * C:\…\ (in quotes), C:/… and /c/…; a backslash out of quotes is an escape that never reaches the
+ * word, so a path written so isn't one.
+ */
+function partsBelow({ value, fromHome }: Word, home: string): string[] | null {
+  if (/[$`{},*?[\]]/.test(value)) return null;
+  if (fromHome)
+    return value.startsWith("~/") && !value.includes("\\") ? value.slice(2).split("/") : null;
+  if (process.platform !== "win32") {
+    const posixed = !value.includes("\\") && value.startsWith(`${home}/`);
+    return posixed ? value.slice(home.length + 1).split("/") : null;
+  }
+  const own = /^([a-z]):[\\/](.+)$/i.exec(home);
+  const msys = /^\/([a-z])\/(.*)$/.exec(value);
+  const drive = msys ?? /^([a-z]):[\\/](.*)$/i.exec(value);
+  if (!own?.[1] || !own[2] || !drive?.[1] || drive[2] === undefined) return null;
+  if (drive[1].toLowerCase() !== own[1].toLowerCase()) return null;
+  const parts = drive[2].split(msys ? "/" : /[\\/]/);
+  const homeParts = own[2].split(/[\\/]/);
+  return homeParts.every((part, at) => parts[at] === part) ? parts.slice(homeParts.length) : null;
+}
+
+/**
  * Whether files and commands reach what an AI reads as its own, by its `names`: a file of them
  * written in the conversation's folder, or in its own home, steers every later request there.
  */
@@ -367,20 +402,17 @@ export function steeringOf(names: SteeringNames) {
    * Whether a word of a command is a Tool result the AI saved, named whole from its home: there, a
    * file with no other name, and no folder on the way from its own folder a link.
    */
-  const savedResult = ({ value, fromHome }: Word): boolean => {
+  const savedResult = (word: Word): boolean => {
     const back = names.readBack;
-    if (!back || /[$`{},*?[\]\\]/.test(value)) return false;
-    const below = fromHome
-      ? value.startsWith("~/") && value.slice(2)
-      : value.startsWith(`${back.home}/`) && value.slice(back.home.length + 1);
-    if (!below || !back.below.test(below)) return false;
-    const parts = below.split("/");
+    const parts = back ? partsBelow(word, back.home) : null;
+    if (!back || !parts || !back.below.test(parts.join("/"))) return false;
     if (parts.some((part) => part === "" || part === "." || part === "..")) return false;
+    const paths = process.platform === "win32" ? win32 : posix;
     try {
-      const file = lstatSync(join(back.home, ...parts));
+      const file = lstatSync(paths.join(back.home, ...parts));
       if (!file.isFile() || file.nlink !== 1) return false;
       for (let at = parts.length - 1; at > 1; at -= 1) {
-        if (!lstatSync(join(back.home, ...parts.slice(0, at))).isDirectory()) return false;
+        if (!lstatSync(paths.join(back.home, ...parts.slice(0, at))).isDirectory()) return false;
       }
       return true;
     } catch {
@@ -389,11 +421,14 @@ export function steeringOf(names: SteeringNames) {
   };
 
   /**
-   * A command with each word of it taken out that is a Tool result the AI saved, where every simple
-   * command of it only reads the files it names; any other command as it is (#3947).
+   * A command a POSIX shell runs with each word of it taken out that is a Tool result the AI saved,
+   * where every simple command of it only reads the files it names; any other command as it is
+   * (#3947).
    */
-  const withoutReadBack = (command: string): string => {
-    const files = (names.readBack ? simpleCommandsOf(command) : null)?.map(readFilesOf);
+  const withoutReadBack = (command: string, posixShell: boolean): string => {
+    const files = (names.readBack && posixShell ? simpleCommandsOf(command) : null)?.map(
+      readFilesOf,
+    );
     if (!files || files.some((each) => each === null)) return command;
     return files
       .flatMap((each) => each ?? [])
@@ -478,10 +513,12 @@ export function steeringOf(names: SteeringNames) {
      * does, with the quotes, backslashes and PowerShell's backticks a shell takes out of a name
      * taken out too: it may write one. A command that writes one without naming it, as a script, a
      * pattern, a name it builds or an archive it unpacks, is not seen. A Tool result the AI saved,
-     * in a command that only reads, isn't one of them.
+     * in a command a POSIX shell runs that only reads, isn't one of them.
      */
-    names(command: string): boolean {
-      const folded = withoutReadBack(command).normalize("NFKC").replace(UNSEEN_IN_NAMES, "");
+    names(command: string, posixShell = false): boolean {
+      const folded = withoutReadBack(command, posixShell)
+        .normalize("NFKC")
+        .replace(UNSEEN_IN_NAMES, "");
       return names.named.test(folded) || names.named.test(folded.replace(/["'`\\]/g, ""));
     },
   };
@@ -647,8 +684,8 @@ function allSteering(
       found.find(([, said]) => said === "known") ?? found.find(([, said]) => said === "unknown")
     );
   };
-  const names = (command: string): Steered | null =>
-    lists.find(([, each]) => each.names(command))?.[0] ?? null;
+  const names = (command: string, posixShell = false): Steered | null =>
+    lists.find(([, each]) => each.names(command, posixShell))?.[0] ?? null;
   return {
     /** Whether a file is any AI's own: "known", "unknown" where that can't be told, or null. */
     steering: (path: string, cwd: string) => steering(path, cwd)?.[1] ?? null,
@@ -658,11 +695,11 @@ function allSteering(
       if (!found) return {};
       return found[1] === "known" ? { steers: found[0] } : { unsure: true };
     },
-    /** Whose own files a command names, if anyone's. */
+    /** Whose own files a command names, if anyone's; `posixShell` where a POSIX shell runs it. */
     names,
     /** What a command's card says of it: whose own files it names. */
-    commandMark(command: string): { steers?: Steered } {
-      const agent = names(command);
+    commandMark(command: string, posixShell = false): { steers?: Steered } {
+      const agent = names(command, posixShell);
       return agent ? { steers: agent } : {};
     },
   };

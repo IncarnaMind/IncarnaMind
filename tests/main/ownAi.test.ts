@@ -2000,7 +2000,7 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
     ]);
   });
 
-  // protects=a command that only reads a Tool result Claude Code saved to read back, named whole from its home, goes on unasked and its card says nothing of steering; everything else under ~/.claude/projects/ asks as on main: a session's or a helper's log, a saved result by a file tool or by a command that does more than read (a pattern, a brace, an expansion, a climb, cd, ln, find, a shell, a script, sed, awk, a program that writes a file it is told, a redirection), a link or a second name on the way, one not there, one under another .claude, and a file a steering name of the conversation's folder leads to (#3947); fails_when=the AI reading the long result it was told to read stops to ask the User, or a command that names a saved result writes Claude Code's memory or settings unasked; no_claim=Windows, where a whole path's backslashes are a POSIX shell's escapes
+  // protects=a command that only reads a Tool result Claude Code saved to read back, named whole from its home, goes on unasked and its card says nothing of steering; everything else under ~/.claude/projects/ asks as on main: a session's or a helper's log, a saved result by a file tool or by a command that does more than read (a pattern, a brace, an expansion, a climb, cd, ln, find, a shell, a script, sed, awk, a program that writes a file it is told, a redirection), a link or a second name on the way, one not there, one under another .claude, and a file a steering name of the conversation's folder leads to (#3947); fails_when=the AI reading the long result it was told to read stops to ask the User, or a command that names a saved result writes Claude Code's memory or settings unasked; no_claim=Windows, where a whole path's backslashes are a POSIX shell's escapes: its forms are in tests/main/ownPlacesSavedResults.test.ts
   it.skipIf(process.platform === "win32")(
     "lets a command read Claude Code's saved Tool results unasked, and asks for everything else in its folder",
     async () => {
@@ -2210,23 +2210,29 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
     },
   );
 
-  // protects=the card of a command that only reads a saved Tool result says nothing of steering, and one beside it that writes Claude Code's memory says it steers Claude Code (#3947); fails_when=the User is told reading a saved result changes how Claude Code behaves, or a write to its memory isn't marked
+  // protects=the card of a command that only reads a saved Tool result, its path quoted whole as Git Bash finds it on Windows too, says nothing of steering; one beside it that writes Claude Code's memory, and a PowerShell command reading the same result, say it steers Claude Code (#3947); fails_when=the User is told reading a saved result changes how Claude Code behaves, on Windows or anywhere, or a write to its memory isn't marked, or a PowerShell command is read as a POSIX shell's
   it("marks a write to Claude Code's memory as steering and a read of a saved result not", async () => {
     const session = "0b6c2f4e-3d1a-4c5b-9e8f-7a6b5c4d3e2f";
     const project = join(homedir(), ".claude", "projects", "-Users-ada-Own-AI-conversations-1f2e");
     const saved = join(project, session, "tool-results", "b2vjdd36z.txt");
     await mkdir(dirname(saved), { recursive: true });
     await writeFile(saved, "x\n");
-    const commands = [`cat ${saved}`, `echo x >> ${project}/memory/a.md`];
-    useClaude({
-      run: asking(commands.map((command) => ({ tool_name: "Bash", input: { command } }))),
-    });
+    const calls = [
+      { tool_name: "Bash", input: { command: `cat "${saved}"` } },
+      { tool_name: "Bash", input: { command: `echo x >> "${join(project, "memory", "a.md")}"` } },
+      { tool_name: "PowerShell", input: { command: `Get-Content "${saved}"` } },
+    ];
+    useClaude({ run: asking(calls) });
     const asked: OwnAiAsk[] = [];
     await converse(async (question) => {
       asked.push(question);
       return "deny";
     }).finally(() => rm(join(homedir(), ".claude", "projects"), { recursive: true, force: true }));
-    expect(asked.map(({ action }) => action.steers ?? null)).toEqual([null, "claude-code"]);
+    expect(asked.map(({ action }) => action.steers ?? null)).toEqual([
+      null,
+      "claude-code",
+      "claude-code",
+    ]);
   });
 
   // protects=a steering file is known by its name in any case (macOS's and Windows's disks open claude.md as CLAUDE.md), with a look-alike letter a disk folds (the long s, U+017F, is s) or a character an older Mac disk leaves out of names, as Windows opens it (dots or spaces at a part's end, a stream after a colon), where a symbolic link by another name really leads, a link to a folder not there yet too, as a hard link, in a command whatever quotes or backslashes are in its name, and the User's own servers in .claude.json; the path walked as given and folded; where a steering name of the folder or a folder above it, or ~/.claude, really is, a link to a file not written yet too; it asks where the walk can't tell (a loop, past its limit, through /proc or /dev/fd, on another computer) and every tool it asks for is one the hook's matcher names; a file or command that only looks alike, and one on a drive with nothing on it, goes on; fails_when=under "Allow all edits" Claude Code writes claude.md, .Claude/settings.local.json, CLAUDE.md. or CLAUDE.md::$DATA, CLAUDE<U+200B>.md, a link to CLAUDE.md or ~/.claude.json, or runs mv draft.md claude.md, unasked
