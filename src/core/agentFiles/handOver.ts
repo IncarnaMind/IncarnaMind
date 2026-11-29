@@ -98,6 +98,8 @@ export interface HandOverDeps {
   readKept(path: string): Promise<Uint8Array>;
   /** Someone else's file, checked: never the evidence for its own claims; false: a source again. */
   setNotCited(documentId: string, notCited: boolean): void;
+  /** Tells listeners a Document's row changed (such as its Not cited mark, #3860). */
+  announceDocument(documentId: string): void;
   rename(documentId: string, name: string): void;
   assign(documentId: string, folderId: string): void;
   verify(input: {
@@ -201,8 +203,6 @@ interface Made {
    * version: never taken back, only looked at for what the User did to it since.
    */
   linked: { documentId: string; shape: DocumentShape } | null;
-  /** The Linked folder's Document it made Not cited, as the file it first became an item's. */
-  notCited: string | null;
   /** The check's Note it made, as it left it, and the Note before it with its name and the one given. */
   checked: {
     mindId: string;
@@ -220,12 +220,12 @@ const nothingMade = (item: boolean): Made => ({
   added: null,
   rewrote: null,
   linked: null,
-  notCited: null,
   checked: null,
   title: null,
 });
 
 const NOTHING_TO_UNDO = async (): Promise<void> => {};
+const NOTHING_TO_SETTLE = (): void => {};
 
 /**
  * How the item of a file IncarnaMind wrote for an agent is known, in place of a path (#3751): no
@@ -325,11 +325,6 @@ export function createHandOver(deps: HandOverDeps) {
   const { store } = deps;
   /** Each check started, by its Note, while this run of IncarnaMind lasts. */
   const runs = new Map<string, CheckRun>();
-  /**
-   * The Linked folders' Documents a hand-over made Not cited while this run lasts, rather than the
-   * User, for a refusal of a later try to take back. One a quit cut short is told by nothing stored.
-   */
-  const notCitedHere = new Set<string>();
   // The turn starts with the start, called now: it reads the tables before the core can close, and
   // every hand-over and hand edit waits for it.
   let queue: Promise<unknown> = start().catch((error: unknown) =>
@@ -455,12 +450,14 @@ export function createHandOver(deps: HandOverDeps) {
     file: StoredHandedFile,
     version: StoredHandedVersion,
     undo: () => Promise<void> = NOTHING_TO_UNDO,
+    settle: () => void = NOTHING_TO_SETTLE,
   ): HandOverDone => ({
     file: store.get(file.id) ?? file,
     version: version.number,
     mindId: version.mindId,
     unread: version.unread,
     undo,
+    settle,
   });
 
   /** Whether the file holds these bytes now; one that can't be read can't be told to, so doesn't. */
@@ -547,9 +544,7 @@ export function createHandOver(deps: HandOverDeps) {
    */
   async function takeBack(file: StoredHandedFile, made: Made): Promise<void> {
     const { version, checked, added, rewrote } = made;
-    // A try before that failed set it, and this one, going on from there, found it set.
-    const own = store.get(file.id)?.documentId ?? null;
-    const notCited = made.notCited ?? (own !== null && notCitedHere.has(own) ? own : null);
+    const linkedDocId = store.get(file.id)?.documentId ?? made.linked?.documentId ?? null;
     // The refusal is still the call's answer; what couldn't be taken back is named for the log.
     const failed = (step: string, error: unknown) =>
       deps.log.error("handedFile.takeBack.failed", {
@@ -575,6 +570,7 @@ export function createHandOver(deps: HandOverDeps) {
           fileId: file.id,
           version: version?.number ?? null,
         });
+        if (linkedDocId !== null && made.checked !== null) store.settleNotCited(linkedDocId);
         return;
       }
       if (rewrote && before && hashBytes(before) !== rewrote.contentHash) {
@@ -670,16 +666,9 @@ export function createHandOver(deps: HandOverDeps) {
       } else kept("check note");
     }
     // The file in its Linked folder stays; with no item it is no agent's file, and a source again.
-    if (notCited !== null) {
+    if (linkedDocId !== null) {
       await step("not cited", () => {
-        if (
-          store.holding(notCited).length === 0 &&
-          deps.liveDocument(notCited) &&
-          deps.document(notCited).notCited
-        ) {
-          deps.setNotCited(notCited, false);
-          notCitedHere.delete(notCited);
-        }
+        if (store.takeBackNotCited(linkedDocId)) deps.announceDocument(linkedDocId);
       });
     }
     if (added && version) {
@@ -701,12 +690,18 @@ export function createHandOver(deps: HandOverDeps) {
   }
 
   /**
-   * The start: the take-backs a quit cut short finished, then the clean-up. The tables are read at
-   * once, so a core closed as it starts reads nothing closed and removes nothing.
+   * The start: unsettled Linked-folder Not cited marks and cut-short take-backs finished, then the
+   * clean-up. The tables are read at once, so a core closed as it starts reads nothing closed and
+   * removes nothing.
    */
   function start(): Promise<void> {
     let cut: CutShort[];
     try {
+      const restored = store.recoverNotCited();
+      for (const documentId of restored) deps.announceDocument(documentId);
+      if (restored.length > 0) {
+        deps.log.info("handedFile.notCited.restored", { count: restored.length });
+      }
       cut = cutShortTakeBacks();
     } catch (error) {
       // Which copies a cut-short take-back still needs isn't known: the clean-up waits for a start
@@ -859,7 +854,14 @@ export function createHandOver(deps: HandOverDeps) {
       if (error instanceof AgentRefusedError) await takeBack(file, made);
       throw error;
     }
-    return { ...done, undo: () => inTurn(() => takeBack(file, made)) };
+    const documentId = done.file.documentId;
+    return {
+      ...done,
+      undo: () => inTurn(() => takeBack(file, made)),
+      settle: () => {
+        if (documentId !== null) store.settleNotCited(documentId);
+      },
+    };
   }
 
   /** This agent's item whose newest version IncarnaMind wrote with these bytes, its check begun (#3751). */
@@ -1006,7 +1008,6 @@ export function createHandOver(deps: HandOverDeps) {
   async function linkedDocument(
     file: StoredHandedFile,
     input: HandOverInput,
-    takes: Made,
   ): Promise<string | null> {
     let { documentId } = deps.placeOf(input.place);
     if (documentId === null) {
@@ -1016,17 +1017,10 @@ export function createHandOver(deps: HandOverDeps) {
     if (documentId === null) return null;
     stillThere(file);
     // Set once, as the Document first becomes a handed file's: what the User chose since stands.
-    if (
-      store.holding(documentId).length === 0 &&
-      agentMadeIt(deps.document(documentId), input.connectedAt)
-    ) {
-      if (!deps.document(documentId).notCited) {
-        takes.notCited = documentId;
-        notCitedHere.add(documentId);
-      }
-      deps.setNotCited(documentId, true);
+    const markNotCited = agentMadeIt(deps.document(documentId), input.connectedAt);
+    if (store.linkDocument(file.id, documentId, markNotCited)) {
+      deps.announceDocument(documentId);
     }
-    store.setDocument(file.id, documentId);
     return documentId;
   }
 
@@ -1044,7 +1038,7 @@ export function createHandOver(deps: HandOverDeps) {
   ): Promise<HandOverDone> {
     let documentId = liveDocumentOf(file);
     if (documentId === null && requireReach(input, file).linkedFolderId !== null) {
-      documentId = await linkedDocument(file, input, takes);
+      documentId = await linkedDocument(file, input);
     }
     if (documentId === null) {
       // The first version, or one after the User deleted the item's Document: a Document of its

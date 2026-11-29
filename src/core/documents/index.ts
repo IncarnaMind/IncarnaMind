@@ -3642,16 +3642,27 @@ export function createDocuments(options: DocumentsOptions) {
       if (typeof notCitedInput !== "boolean") {
         throw new InvalidInputError({ key: "error.document.notCitedChoice" });
       }
-      const row = find(id);
-      if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      if ((row.not_cited === 1) !== notCitedInput) {
-        db.run("UPDATE documents SET not_cited = ?, updated_at = ? WHERE id = ?", [
-          notCitedInput ? 1 : 0,
-          now(),
-          id,
-        ]);
-        announce(id);
-      }
+      let changed = false;
+      db.transaction(() => {
+        const row = find(id);
+        if (!row) throw new NotFoundError({ key: "error.document.notFound" });
+        const at = now();
+        // An explicit choice takes ownership away from any unsettled hand-over mark (#3860).
+        db.run(
+          `UPDATE agent_file_not_cited SET deleted_at = ?, updated_at = ?
+           WHERE document_id = ? AND deleted_at IS NULL`,
+          [at, at, id],
+        );
+        if ((row.not_cited === 1) !== notCitedInput) {
+          db.run("UPDATE documents SET not_cited = ?, updated_at = ? WHERE id = ?", [
+            notCitedInput ? 1 : 0,
+            at,
+            id,
+          ]);
+          changed = true;
+        }
+      });
+      if (changed) announce(id);
       const updated = find(id);
       if (!updated) throw new NotFoundError({ key: "error.document.notFound" });
       return toDocument(updated);
