@@ -654,6 +654,8 @@ const EditableTextBody = memo(
         onKeyDown={(event) => {
           // Escape in an input method's composition cancels the composition, not the typing.
           if (event.key === "Escape" && !event.nativeEvent.isComposing && !composing.current) {
+            event.preventDefault();
+            event.stopPropagation();
             event.currentTarget.blur();
           }
           // A run's formatting comes from the file: the browser's own bold and italic would be lost on save.
