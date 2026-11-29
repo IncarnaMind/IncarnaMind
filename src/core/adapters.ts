@@ -1792,11 +1792,6 @@ export type OwnAiFailure =
    * brings it.
    */
   | "update"
-  /**
-   * Before anything reached the model, OpenCode would send to its own hosted service and the User
-   * declined (#3653, ADR-0022).
-   */
-  | "provider-needed"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
   | "other";
@@ -1956,11 +1951,6 @@ export interface OwnAiRunner {
      * sent nothing. One that ends "unsupported" always ends before it.
      */
     started?(): void;
-    /**
-     * Confirms with the User before sending a prompt on an OpenCode-hosted or unnamed-provider
-     * model (`opencode/*`, empty, or unknown provider). Returning false holds the prompt unsent.
-     */
-    confirmModel?(model: string, signal: AbortSignal): Promise<boolean>;
     signal: AbortSignal;
   }): Promise<OwnAiEnd>;
   /**

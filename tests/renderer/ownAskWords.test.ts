@@ -267,6 +267,27 @@ describe("the AI a file on the card steers", () => {
     expect(translate("zh-CN", "consent.data.own-ai-context.opencode")).toContain(
       "这里不使用对话文件夹里的项目配置",
     );
+    for (const language of ["en", "zh-CN"] as const) {
+      const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+        translate(language, key, params);
+      const oc = { quiet: false, agent: "OpenCode", documentsFound: 0 };
+      const cc = { quiet: false, agent: "Claude Code", documentsFound: 0 };
+      for (const doing of [
+        { kind: "call", tool: "read_mind", summary: "Harbour notes", count: 1 } as const,
+        { kind: "call", tool: "propose_changes", summary: "", count: 0 } as const,
+        { kind: "own", action: { kind: "command", value: "ls -la" } } as const,
+        { kind: "own", action: { kind: "other", value: "incarnamind_note_read_mind" } } as const,
+        { kind: "thinking" } as const,
+        { kind: "said", text: "" } as const,
+      ]) {
+        const line = doingOf({ ...oc, doing }, t);
+        expect(line).toBe(doingOf({ ...cc, doing }, t));
+        expect(line).not.toMatch(/read_mind|propose_changes|incarnamind_note|ls -la/);
+      }
+      expect(doingOf({ ...oc, quiet: true, doing: null }, t)).toBe(
+        t("noteAsk.pill.quiet", { agent: "OpenCode" }),
+      );
+    }
   });
 });
 

@@ -213,7 +213,7 @@ export function createConsent(
   };
 
   /** Raises a consent request, or joins the one already waiting for this flow and service. */
-  const ask = (flow: DataFlow, newKinds: DataKind[], model?: string): Pending => {
+  const ask = (flow: DataFlow, newKinds: DataKind[]): Pending => {
     const waiting = waitingFor(flow);
     if (waiting) return waiting;
     const key = keyOf(flow);
@@ -224,12 +224,7 @@ export function createConsent(
       settle = resolve;
       fail = reject;
     });
-    const request: ConsentRequest = {
-      requestId: randomUUID(),
-      flow,
-      newKinds,
-      ...(model !== undefined && { model }),
-    };
+    const request: ConsentRequest = { requestId: randomUUID(), flow, newKinds };
     const entry: Pending = { key, request, promise, settle, fail };
     pending.set(request.requestId, entry);
     events.emit("consent.requested", request);
@@ -387,7 +382,7 @@ export function createConsent(
       flowId: DataFlowId,
       service: ExternalService,
       sends?: readonly DataKind[],
-      options: { background?: boolean; model?: string } = {},
+      options: { background?: boolean } = {},
     ): Promise<void> {
       for (;;) {
         const flow = flowFor(flowId, service);
@@ -399,7 +394,7 @@ export function createConsent(
           throw new ConsentNeededError(flow);
         }
         // The decision is recorded before the request settles, so the loop re-checks it.
-        await ask(flow, missing, options.model).promise;
+        await ask(flow, missing).promise;
       }
     },
 

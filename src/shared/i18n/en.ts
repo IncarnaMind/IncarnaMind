@@ -3827,17 +3827,6 @@ export const en = {
   "privacy.changeAnyTime": "Change it any time in Settings → Privacy.",
   "consent.dialog.allow": "Allow",
   "consent.dialog.decline": "Don’t allow",
-  "consent.dialog.opencodeHosted.title": "Send this request to OpenCode’s servers?",
-  "consent.dialog.opencodeHosted.body":
-    "OpenCode will use {model}, which runs on OpenCode’s own servers (opencode.ai).",
-  "consent.dialog.opencodeHosted.bodyUnknown":
-    "OpenCode will use {model}, which may run on OpenCode’s own servers (opencode.ai).",
-  "consent.dialog.opencodeHosted.bodyNoModel":
-    "OpenCode didn’t say which model it will use, so it may run on OpenCode’s own servers (opencode.ai).",
-  "consent.dialog.opencodeHosted.sends":
-    "Your request and what it reads from your Documents go there.",
-  "consent.dialog.opencodeHosted.allow": "Send",
-  "consent.dialog.opencodeHosted.decline": "Don’t send",
 
   "consent.flow.chat": "Chat",
   "consent.flow.chat.purpose": "answer your Questions",
@@ -9276,6 +9265,8 @@ export const en = {
     "Only while no AI model is set up here: nothing opens, no chat is added, and it may use only IncarnaMind, which stops it at anything else.",
   "agents.connect.codexInstructions":
     "In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",
+  "agents.connect.opencodeServers":
+    "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
   "agents.connect.details": "Details",
   "agents.connect.fileChange": "IncarnaMind adds these lines to {path}:",
   "agents.connect.backup":
@@ -9742,8 +9733,6 @@ export const en = {
     "{agent} {found} is older than IncarnaMind needs ({lowest} or later). Update it, then send it again.",
   "noteAsk.problem.update":
     "This version of {agent} can’t work in a note. Update it, then send it again.",
-  "noteAsk.problem.provider-needed":
-    "Nothing was sent — set up your own provider in OpenCode with opencode auth login.",
   "noteAsk.problem.bad-config":
     "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON.",
   "noteAsk.problem.no-answer":

@@ -51,6 +51,7 @@ export function YourAiConsent({
   const agents = joinAppNames(names, language);
   const claudeCode = connects.find((client) => client.id === "claude-code");
   const codex = connects.some((client) => client.id === "codex");
+  const opencode = connects.some((client) => client.id === "opencode");
   const said = one
     ? t(propose ? "setupPage.ai.consent.one.write" : "setupPage.ai.consent.one", { agent })
     : t(propose ? "setupPage.ai.consent.many.write" : "setupPage.ai.consent.many", { agents });
@@ -96,6 +97,11 @@ export function YourAiConsent({
           {t("agents.connect.background.codex.details")}
           {gap(t("agents.connect.background.codex.details"), t("agents.connect.codexInstructions"))}
           {t("agents.connect.codexInstructions")}
+        </p>
+      )}
+      {opencode && (
+        <p data-testid="setup-consent-opencode-servers" className={dialogTextClass}>
+          {t("agents.connect.opencodeServers")}
         </p>
       )}
       {installs && <InstallDisclosure testId="setup-consent-install" />}

@@ -1,29 +1,20 @@
 /**
- * OpenCode hosted-model consent UI, model-picker description, Settings › Privacy client mapping,
- * and model-classification helper (#3653, ADR-0022).
+ * OpenCode hosted-model picker description, connect/consent disclosure copy, and model
+ * classification helper (#3653, ADR-0022).
  */
 import { describe, expect, test } from "vitest";
 import type { Language } from "../../src/core/language";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
-import {
-  consentPurposeKey,
-  modelDescriptionOf,
-  openCodeHostedConsentBody,
-} from "../../src/renderer/src/opencodeHosted";
-import { agentClientOf } from "../../src/renderer/src/privacyServices";
+import { consentPurposeKey, modelDescriptionOf } from "../../src/renderer/src/opencodeHosted";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
-import {
-  isOpenCodeHostedModel,
-  needsOpenCodeHostedConsent,
-  OPENCODE_HOSTED_SERVICE,
-} from "../../src/shared/opencodeModel";
+import { isOpenCodeHostedModel } from "../../src/shared/opencodeModel";
 
 const translatorFor = (language: Language) => (key: MessageKey, params?: MessageParams) =>
   translate(language, key, params);
 
 describe("OpenCode hosted-model detection", () => {
-  // protects=only explicit non-opencode provider/model pairs bypass hosted-model consent; opencode/*, empty, and unnamed-provider models all fail closed and ask first; fails_when=an opencode/* model, blank string, or providerless name skips consent, or a user provider triggers it
-  test("classifies hosted, missing, unknown-provider, and user-provider models accurately", () => {
+  // protects=isOpenCodeHostedModel detects opencode/* (case-insensitive) and returns false for user providers or malformed names; fails_when=an opencode/* model is missed or a user provider is misclassified
+  test("classifies opencode/* and user-provider models accurately", () => {
     expect(isOpenCodeHostedModel("opencode/big-pickle")).toBe(true);
     expect(isOpenCodeHostedModel("OpenCode/glm-4.7-free")).toBe(true);
     expect(isOpenCodeHostedModel("  opencode/gpt-5-nano  ")).toBe(true);
@@ -34,62 +25,19 @@ describe("OpenCode hosted-model detection", () => {
     expect(isOpenCodeHostedModel("anthropic/claude-haiku-5-5")).toBe(false);
     expect(isOpenCodeHostedModel("openai/gpt-5")).toBe(false);
     expect(isOpenCodeHostedModel("ollama/llama3")).toBe(false);
-
-    expect(needsOpenCodeHostedConsent("opencode/big-pickle")).toBe(true);
-    expect(needsOpenCodeHostedConsent("OPENCODE/big-pickle")).toBe(true);
-    expect(needsOpenCodeHostedConsent("")).toBe(true);
-    expect(needsOpenCodeHostedConsent("   ")).toBe(true);
-    expect(needsOpenCodeHostedConsent("mystery-model")).toBe(true);
-    expect(needsOpenCodeHostedConsent("opencode/")).toBe(true);
-    expect(needsOpenCodeHostedConsent("/big-pickle")).toBe(true);
-    expect(needsOpenCodeHostedConsent("anthropic/ ")).toBe(true);
-    expect(needsOpenCodeHostedConsent("anthropic/claude-haiku-5-5")).toBe(false);
-    expect(needsOpenCodeHostedConsent("openai/gpt-5")).toBe(false);
-    expect(needsOpenCodeHostedConsent("ollama/llama3")).toBe(false);
-    expect(needsOpenCodeHostedConsent("test-provider/sol-2")).toBe(false);
   });
 });
 
-describe("OpenCode hosted-model ConsentDialog, NoteModelChoice, and PrivacyServices copy", () => {
-  // protects=ConsentDialog shows the exact EN/ZH sentence for opencode/*, unknown-provider, and empty models, plus Don't send/Send buttons and provider-needed problem copy; fails_when=a model variant falls back to generic wording or omits opencode.ai
+describe("OpenCode connect/consent disclosure and NoteModelChoice copy", () => {
+  // protects=where OpenCode is chosen or consented, plain EN/ZH copy states that with no model set up in OpenCode what is sent and read goes to opencode.ai, purpose uses OpenCode's note-only line, bad-config explains invalid JSON, and data kinds resolve to OpenCode wording; fails_when=disclosure omits opencode.ai or falls back to Claude Code wording
   test.each(["en", "zh-CN"] as const)(
-    "ConsentDialog hosted-model copy branches cleanly in %s",
+    "OpenCode disclosure, purpose, data kinds, and bad-config copy in %s",
     (language) => {
       const t = translatorFor(language);
-      expect(openCodeHostedConsentBody("opencode/big-pickle", t)).toBe(
+      expect(t("agents.connect.opencodeServers")).toBe(
         language === "en"
-          ? "OpenCode will use opencode/big-pickle, which runs on OpenCode’s own servers (opencode.ai)."
-          : "OpenCode 将使用 opencode/big-pickle，该模型运行在 OpenCode 自己的服务器（opencode.ai）上。",
-      );
-      expect(openCodeHostedConsentBody("mystery-model", t)).toBe(
-        language === "en"
-          ? "OpenCode will use mystery-model, which may run on OpenCode’s own servers (opencode.ai)."
-          : "OpenCode 将使用 mystery-model，该模型可能运行在 OpenCode 自己的服务器（opencode.ai）上。",
-      );
-      expect(openCodeHostedConsentBody("", t)).toBe(
-        language === "en"
-          ? "OpenCode didn’t say which model it will use, so it may run on OpenCode’s own servers (opencode.ai)."
-          : "OpenCode 未说明要使用哪个模型，请求可能会发往 OpenCode 自己的服务器（opencode.ai）。",
-      );
-      expect(openCodeHostedConsentBody(undefined, t)).toBe(openCodeHostedConsentBody("", t));
-      expect(t("consent.dialog.opencodeHosted.title")).toBe(
-        language === "en"
-          ? "Send this request to OpenCode’s servers?"
-          : "将此请求发送到 OpenCode 的服务器？",
-      );
-      expect(t("consent.dialog.opencodeHosted.sends")).toBe(
-        language === "en"
-          ? "Your request and what it reads from your Documents go there."
-          : "你的请求以及它从你的文档中读取的内容会发往那里。",
-      );
-      expect(t("consent.dialog.opencodeHosted.decline")).toBe(
-        language === "en" ? "Don’t send" : "不发送",
-      );
-      expect(t("consent.dialog.opencodeHosted.allow")).toBe(language === "en" ? "Send" : "发送");
-      expect(t("noteAsk.problem.provider-needed")).toBe(
-        language === "en"
-          ? "Nothing was sent — set up your own provider in OpenCode with opencode auth login."
-          : "未发送任何内容：请先在 OpenCode 中配置你自己的模型服务（opencode auth login）。",
+          ? "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai)."
+          : "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
       );
       expect(t("noteAsk.problem.bad-config")).toBe(
         language === "en"
@@ -116,6 +64,12 @@ describe("OpenCode hosted-model ConsentDialog, NoteModelChoice, and PrivacyServi
           sends: [],
         }),
       ).toBe("consent.flow.hosted-agents.purpose");
+      expect(dataKindKey(null, "note-requests", "opencode")).toBe(
+        "consent.data.note-requests.opencode",
+      );
+      expect(dataKindKey(null, "own-ai-context", "opencode")).toBe(
+        "consent.data.own-ai-context.opencode",
+      );
     },
   );
 
@@ -139,17 +93,4 @@ describe("OpenCode hosted-model ConsentDialog, NoteModelChoice, and PrivacyServi
       ).toBe("Your Anthropic key");
     },
   );
-
-  // protects=PrivacyServices resolves opencode-hosted rows loaded from SQL (without agentClient) to OpenCode's own data-kind wording; fails_when=Settings › Privacy falls back to Claude Code's wording for OpenCode (opencode.ai)
-  test("PrivacyServices maps persisted opencode-hosted rows to OpenCode wording", () => {
-    const fromSql = { id: OPENCODE_HOSTED_SERVICE.id };
-    const client = agentClientOf(fromSql);
-    expect(client).toBe("opencode");
-    expect(dataKindKey(null, "note-requests", client)).toBe("consent.data.note-requests.opencode");
-    expect(dataKindKey(null, "own-ai-context", client)).toBe(
-      "consent.data.own-ai-context.opencode",
-    );
-    expect(agentClientOf({ id: "agent:1", agentClient: "codex" })).toBe("codex");
-    expect(agentClientOf({ id: "https://api.openai.com" })).toBeUndefined();
-  });
 });

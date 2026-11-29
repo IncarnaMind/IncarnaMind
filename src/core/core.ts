@@ -62,7 +62,6 @@ import { missingNumberWords } from "../shared/missingNumbers";
 import { sameName } from "../shared/names";
 import { mindName, numberedName } from "../shared/naming";
 import { noteWriterOf, recordNoteWriter } from "../shared/noteWriter";
-import { OPENCODE_HOSTED_SERVICE } from "../shared/opencodeModel";
 import { paperFor } from "../shared/printDocument";
 import { cleanStagedProposals, resolveProposals, restoreRevised } from "../shared/proposals";
 import { readableQuoteText } from "../shared/readableQuote";
@@ -7791,31 +7790,6 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
-    confirmOpenCodeModel: async (model, signal) => {
-      if (signal.aborted) return false;
-      const stop = () => {
-        consent.refuseWaiting(
-          (request) =>
-            request.flow.id === "hosted-agents" &&
-            request.flow.service.id === OPENCODE_HOSTED_SERVICE.id,
-          () => new Error("Stopped."),
-        );
-      };
-      signal.addEventListener("abort", stop, { once: true });
-      try {
-        // Never gate on consent.takenBack: revoking in Settings › Privacy must ask again next send.
-        await consent.ensure("hosted-agents", OPENCODE_HOSTED_SERVICE, undefined, { model });
-        return !signal.aborted;
-      } catch (error) {
-        if (signal.aborted) return false;
-        if (error instanceof ConsentDeclinedError || error instanceof ConsentNeededError) {
-          return false;
-        }
-        throw error;
-      } finally {
-        signal.removeEventListener("abort", stop);
-      }
-    },
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
     turned: (turn) => events.emit("agents.noteTurn", turn),

@@ -10576,8 +10576,6 @@ export interface ConsentRequest {
   flow: DataFlow;
   /** What the User hasn't accepted yet: everything the first time, only the new kinds when a flow starts sending more. */
   newKinds: DataKind[];
-  /** The model the request will run on, when the dialog names it (OpenCode hosted models). */
-  model?: string;
 }
 
 export interface DataFlowStatus {
@@ -13641,8 +13639,6 @@ export type NoteTurnProblem =
   | "no-reply"
   /** It landed with what it had said, the work it put in the background stopped unfinished (#3897). */
   | "background-stopped"
-  /** OpenCode would send to its own hosted service and the User declined (#3653, ADR-0022). */
-  | "provider-needed"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config";
 

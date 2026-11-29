@@ -1,17 +1,4 @@
 import type { DataFlowStatus, ExternalService, RegisteredDataFlow } from "../../core/api";
-import { OPENCODE_HOSTED_SERVICE } from "../../shared/opencodeModel";
-
-/**
- * Resolves the agent client wording for a service row, including persisted `opencode-hosted` rows
- * loaded from SQL where `agentClient` is not stored on the table.
- */
-export function agentClientOf(
-  service: Pick<ExternalService, "id" | "agentClient">,
-): string | undefined {
-  return (
-    service.agentClient ?? (service.id === OPENCODE_HOSTED_SERVICE.id ? "opencode" : undefined)
-  );
-}
 
 export interface ServiceUse {
   flow: RegisteredDataFlow["id"];

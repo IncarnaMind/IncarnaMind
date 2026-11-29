@@ -632,17 +632,6 @@ export function createOwnAi({
         });
       },
     };
-    const confirmModel = request.confirmModel
-      ? (() => {
-          const confirm = request.confirmModel;
-          return (model: string, confirmSignal: AbortSignal) => {
-            waiting++;
-            return confirm(model, confirmSignal).finally(() => {
-              waiting--;
-            });
-          };
-        })()
-      : undefined;
     try {
       await mkdir(cwd, { recursive: true, mode: 0o700 });
       return await runOpenCodeConversation({
@@ -698,7 +687,6 @@ export function createOwnAi({
           if (!inspectSignal.aborted) opencodeModeCache.set(conversation.key, { cacheKey, mode });
           return mode;
         },
-        ...(confirmModel && { confirmModel }),
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
         ...(request.progress && { progress: request.progress }),

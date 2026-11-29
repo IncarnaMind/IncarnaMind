@@ -11,7 +11,6 @@ import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
-import { needsOpenCodeHostedConsent } from "../shared/opencodeModel";
 import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import {
   inspectOpenCodePermissions,
@@ -187,11 +186,6 @@ export interface OpenCodeConversation {
     meanwhile?(send: (id: string, prompt: string) => void): void;
   };
   /**
-   * Confirms with the User before writing `session/prompt` when the effective model is OpenCode's
-   * own hosted service (`opencode/*`), empty, or lacks an explicit provider prefix.
-   */
-  confirmModel?(model: string, signal: AbortSignal): Promise<boolean>;
-  /**
    * Optional cached permission inspector (so `debug agents --standalone` runs once when a
    * conversation opens or resumes rather than before every turn). Receives the exact merged
    * `OPENCODE_CONFIG_CONTENT` used for `opencode acp` and the raw inherited env string for cache keying.
@@ -277,7 +271,6 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     let sessionId: string | null = null;
     let version = run.version ?? "";
     let turning = false;
-    let confirming = false;
     let first = true;
     let denied = false;
     let reply = "";
@@ -382,73 +375,14 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       queued.push({ id, prompt });
     };
 
-    const declineUnprompted = (openedId: string) => {
-      if (lifecycle.signal.aborted || run.signal.aborted) return;
-      // Delete only a freshly opened, never-prompted session; never delete an already-persisted
-      // conversation session resumed for a later turn.
-      if (run.session === null && rpc) {
-        let settled = false;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          failAsync({ kind: "failed", reason: "provider-needed" });
-        };
-        const timer = setTimeout(finish, 2_000);
-        lifecycle.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
-        rpc.request("session/delete", { sessionId: openedId }, () => {
-          clearTimeout(timer);
-          if (settled) return undefined;
-          settled = true;
-          return { kind: "failed", reason: "provider-needed" };
-        });
-        return;
-      }
-      failAsync({ kind: "failed", reason: "provider-needed" });
-    };
-
     const finishSetupAndPrompt = (
       openedId: string,
       activeAgent: string,
       currentModel: string,
       hasModelSwitch: boolean,
     ) => {
-      const proceed = (modelName: string) => {
+      const inspectAndPrompt = (modelName: string) => {
         void (async () => {
-          if (lifecycle.signal.aborted || run.signal.aborted) return;
-          if (needsOpenCodeHostedConsent(modelName)) {
-            if (!run.confirmModel) {
-              declineUnprompted(openedId);
-              return;
-            }
-            confirming = true;
-            let allowed = false;
-            try {
-              allowed = await run.confirmModel(
-                modelName,
-                AbortSignal.any([run.signal, lifecycle.signal]),
-              );
-            } catch (error) {
-              console.warn(
-                "Could not confirm OpenCode's hosted model with the User:",
-                error instanceof Error ? error.message : String(error),
-              );
-              allowed = false;
-            } finally {
-              confirming = false;
-            }
-            if (lifecycle.signal.aborted || run.signal.aborted) return;
-            if (!allowed) {
-              declineUnprompted(openedId);
-              return;
-            }
-          }
-          try {
-            await run.kept(openedId);
-          } catch (error) {
-            console.warn("Could not keep the id of OpenCode's session:", error);
-            failAsync({ kind: "failed", reason: "other" });
-            return;
-          }
           if (lifecycle.signal.aborted || run.signal.aborted) return;
           if (modelName !== "") progress?.({ kind: "model", model: modelName });
           const inspectSignal = AbortSignal.any([run.signal, lifecycle.signal]);
@@ -474,32 +408,39 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           sendPrompt(run.prompt, null);
         })();
       };
-      if (!hasModelSwitch || !run.model || !rpc) {
-        proceed(currentModel);
-        return;
-      }
-      const wanted = run.model;
-      rpc.request(
-        "session/set_config_option",
-        { sessionId: openedId, configId: "model", value: wanted },
-        (changed) => {
-          if (changed.error !== undefined) {
-            console.warn("OpenCode refused model selection:", text(object(changed.error).message));
-            const reason = failureOf(changed.error);
-            // Keep the opened session tracked so conversation deletion cleans it up.
-            void (async () => {
-              await run.kept(openedId).catch((error: unknown) => {
-                console.warn("Could not keep the id of OpenCode's session:", error);
-              });
-              failAsync({ kind: "failed", reason });
-            })();
+      // Persist the opened session ID before model switching so even a refused model selection
+      // leaves the session tracked for cleanup on conversation delete.
+      void (async () => {
+        try {
+          await run.kept(openedId);
+        } catch (error) {
+          console.warn("Could not keep the id of OpenCode's session:", error);
+          failAsync({ kind: "failed", reason: "other" });
+          return;
+        }
+        if (lifecycle.signal.aborted || run.signal.aborted) return;
+        if (!hasModelSwitch || !run.model || !rpc) {
+          inspectAndPrompt(currentModel);
+          return;
+        }
+        const wanted = run.model;
+        rpc.request(
+          "session/set_config_option",
+          { sessionId: openedId, configId: "model", value: wanted },
+          (changed) => {
+            if (changed.error !== undefined) {
+              console.warn(
+                "OpenCode refused model selection:",
+                text(object(changed.error).message),
+              );
+              return { kind: "failed", reason: failureOf(changed.error) };
+            }
+            const updated = configOf(object(changed.result));
+            inspectAndPrompt(updated.currentModel || wanted);
             return undefined;
-          }
-          const updated = configOf(object(changed.result));
-          proceed(updated.currentModel || wanted);
-          return undefined;
-        },
-      );
+          },
+        );
+      })();
     };
 
     const onSessionOpened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
@@ -683,7 +624,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       },
       stallMs: run.stallMs,
       busy: () => {
-        if (confirming || questions.size > 0) return true;
+        if (questions.size > 0) return true;
         const since = performance.now() - STEP_MS;
         return [...going.values()].some((at) => at > since);
       },

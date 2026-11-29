@@ -139,7 +139,6 @@ const INSTRUCTIONS = "You are asked from a Note in IncarnaMind.";
 
 function converse({
   answer = async () => "once" as NoteAnswer,
-  confirmModel,
   resume = false,
   model,
   signal = new AbortController().signal,
@@ -148,7 +147,6 @@ function converse({
   prompt = "In their note “Tides”, the User asks: count the late crossings",
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
-  confirmModel?: (model: string, signal: AbortSignal) => Promise<boolean>;
   resume?: boolean;
   model?: string;
   signal?: AbortSignal;
@@ -177,7 +175,6 @@ function converse({
       },
       ...(meanwhile && { meanwhile }),
     },
-    ...(confirmModel && { confirmModel }),
     instructions: INSTRUCTIONS,
     prompt,
     conversation: { key: KEY, sessionId: "session-1", resume },
@@ -685,55 +682,22 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await readFile(kept, "utf8")).toBe("not valid json");
   });
 
-  // protects=OpenCode hosted (opencode/*), missing, or unknown-provider models hold session/prompt strictly until confirmModel resolves true; Don't send writes zero session/prompt, deletes a freshly opened unprompted session without persisting it, and returns provider-needed; explicit user providers send immediately without calling confirmModel; Stop aborts confirmModel without writing session/prompt (#3653, ADR-0022); fails_when=session/prompt is written before consent, declined fresh session is persisted, explicit user provider triggers consent, or Stop fails to abort confirmModel
-  it("holds session/prompt before hosted-model consent, cleans up on Don't send, skips consent for user providers, and handles missing/unknown models and Stop", async () => {
+  // protects=OpenCode sends session/prompt straight through without an extra model-consent gate whether using opencode/*, a user provider, an unnamed model, or switching to opencode/big-pickle (#3653, ADR-0034); fails_when=session/prompt is held or blocked on opencode/* or unnamed models
+  it("sends session/prompt directly for opencode/*, user providers, and unnamed models without an extra gate", async () => {
     const clearRequests = () => writeFile(join(bin, "requests.jsonl"), "");
 
-    // 1. opencode/big-pickle: zero session/prompt written while confirmModel is pending; sends after Allow.
+    // 1. opencode/big-pickle sends straight through, persists session, and reports model & models.
     await mode("conv-hosted-default");
     await clearRequests();
-    let releaseConfirm: (allow: boolean) => void = () => undefined;
-    const confirmedModels: string[] = [];
-    const hosted = converse({
-      confirmModel: (m) => {
-        confirmedModels.push(m);
-        return new Promise<boolean>((resolve) => {
-          releaseConfirm = resolve;
-        });
-      },
-    });
-    await expect.poll(() => confirmedModels).toEqual(["opencode/big-pickle"]);
-    expect(await sent("session/prompt")).toEqual([]);
-    expect(hosted.started()).toBe(0);
-    expect(hosted.steps.some((step) => step.kind === "model")).toBe(false);
-    expect(hosted.steps.some((step) => step.kind === "models")).toBe(true);
-    releaseConfirm(true);
+    const hosted = converse();
     expect(await hosted.ended).toEqual({ kind: "finished", reply: "Done." });
     expect(await sent("session/prompt")).toHaveLength(1);
     expect(hosted.started()).toBe(1);
+    expect(hosted.steps.some((step) => step.kind === "models")).toBe(true);
     expect(hosted.steps).toContainEqual({ kind: "model", model: "opencode/big-pickle" });
+    expect(existsSync(join(conversations, ".opencode-sessions", `${KEY}.json`))).toBe(true);
 
-    // Clean persisted session from step 1 so step 2 tests a fresh unprompted decline.
-    expect(await hosted.own.purge(KEY)).toBe(true);
-    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
-
-    // 2. Don't send: zero session/prompt written, fresh session deleted & not persisted, returns provider-needed.
-    await clearRequests();
-    const declined = converse({ confirmModel: async () => false });
-    expect(await declined.ended).toEqual({ kind: "failed", reason: "provider-needed" });
-    expect(await sent("session/prompt")).toEqual([]);
-    expect(declined.started()).toBe(0);
-    expect(existsSync(join(conversations, ".opencode-sessions", `${KEY}.json`))).toBe(false);
-    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
-
-    // Missing confirmModel fails closed with zero session/prompt written.
-    await clearRequests();
-    const failClosed = converse();
-    expect(await failClosed.ended).toEqual({ kind: "failed", reason: "provider-needed" });
-    expect(await sent("session/prompt")).toEqual([]);
-    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
-
-    // 3. Explicit user providers (anthropic/*, openai/*, ollama/*): send immediately, confirmModel never called.
+    // 2. Explicit user providers (anthropic/*, openai/*, ollama/*) send straight through.
     for (const providerMode of [
       "conv-provider-anthropic",
       "conv-provider-openai",
@@ -741,87 +705,27 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     ]) {
       await mode(providerMode);
       await clearRequests();
-      const calls: string[] = [];
-      const userRun = converse({
-        confirmModel: async (m) => {
-          calls.push(m);
-          return false;
-        },
-      });
+      const userRun = converse();
       expect(await userRun.ended).toEqual({ kind: "finished", reply: "Done." });
-      expect(calls).toEqual([]);
       expect(await sent("session/prompt")).toHaveLength(1);
     }
 
-    // 4. Resumed session switching to opencode/big-pickle and declining preserves the persisted session.
-    const keptBefore = JSON.parse(
-      await readFile(join(conversations, ".opencode-sessions", `${KEY}.json`), "utf8"),
-    ) as string[];
-    const sessionsBefore = JSON.parse(
-      await readFile(join(bin, "sessions.json"), "utf8"),
-    ) as string[];
+    // 3. Resumed session switching to opencode/big-pickle sends straight through.
     await mode("conv-mixed-models");
     await clearRequests();
-    const declinedSwitch = converse({
-      resume: true,
-      model: "opencode/big-pickle",
-      confirmModel: async () => false,
-    });
-    expect(await declinedSwitch.ended).toEqual({ kind: "failed", reason: "provider-needed" });
-    expect(await sent("session/prompt")).toEqual([]);
-    expect(
-      JSON.parse(await readFile(join(conversations, ".opencode-sessions", `${KEY}.json`), "utf8")),
-    ).toEqual(keptBefore);
-    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual(sessionsBefore);
+    const switched = converse({ resume: true, model: "opencode/big-pickle" });
+    expect(await switched.ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(await sent("session/prompt")).toHaveLength(1);
+    expect(switched.steps).toContainEqual({ kind: "model", model: "opencode/big-pickle" });
 
-    // 5. Missing model ("") and unknown-provider model ("mystery-model"): both hold and call confirmModel.
-    for (const [edgeMode, expectedModel] of [
-      ["conv-no-model", ""],
-      ["conv-unknown-provider", "mystery-model"],
-    ] as const) {
+    // 4. Missing model ("") and unknown-provider model ("mystery-model") send straight through.
+    for (const edgeMode of ["conv-no-model", "conv-unknown-provider"] as const) {
       await mode(edgeMode);
       await clearRequests();
-      const seen: string[] = [];
-      const edgeDeclined = converse({
-        confirmModel: async (m) => {
-          seen.push(m);
-          expect(await sent("session/prompt")).toEqual([]);
-          return false;
-        },
-      });
-      expect(await edgeDeclined.ended).toEqual({ kind: "failed", reason: "provider-needed" });
-      expect(seen).toEqual([expectedModel]);
-      expect(await sent("session/prompt")).toEqual([]);
+      const edgeRun = converse();
+      expect(await edgeRun.ended).toEqual({ kind: "finished", reply: "Done." });
+      expect(await sent("session/prompt")).toHaveLength(1);
     }
-
-    // 6. Stop while confirmModel is pending aborts confirmSignal and writes zero session/prompt.
-    await mode("conv-hosted-default");
-    await clearRequests();
-    const stop = new AbortController();
-    let confirmAborted = false;
-    let reachedConfirm = false;
-    const stoppedRun = converse({
-      signal: stop.signal,
-      confirmModel: (_m, confirmSignal) => {
-        reachedConfirm = true;
-        return new Promise<boolean>((resolve) => {
-          confirmSignal.addEventListener(
-            "abort",
-            () => {
-              confirmAborted = true;
-              resolve(false);
-            },
-            { once: true },
-          );
-        });
-      },
-    });
-    await expect.poll(() => reachedConfirm).toBe(true);
-    expect(await sent("session/prompt")).toEqual([]);
-    stop.abort();
-    await expect(stoppedRun.ended).rejects.toThrow();
-    expect(confirmAborted).toBe(true);
-    expect(await sent("session/prompt")).toEqual([]);
   });
 
   // protects=inherited OPENCODE_CONFIG_CONTENT is merged and passed identically to BOTH opencode acp and debug agents --standalone (preserving User permission and provider keys); fails_when=User config is clobbered on either spawn

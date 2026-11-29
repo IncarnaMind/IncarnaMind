@@ -3618,16 +3618,6 @@ export const zhCN = {
   "privacy.changeAnyTime": "你可以随时在“设置”的“隐私”中更改。",
   "consent.dialog.allow": "允许",
   "consent.dialog.decline": "不允许",
-  "consent.dialog.opencodeHosted.title": "将此请求发送到 OpenCode 的服务器？",
-  "consent.dialog.opencodeHosted.body":
-    "OpenCode 将使用 {model}，该模型运行在 OpenCode 自己的服务器（opencode.ai）上。",
-  "consent.dialog.opencodeHosted.bodyUnknown":
-    "OpenCode 将使用 {model}，该模型可能运行在 OpenCode 自己的服务器（opencode.ai）上。",
-  "consent.dialog.opencodeHosted.bodyNoModel":
-    "OpenCode 未说明要使用哪个模型，请求可能会发往 OpenCode 自己的服务器（opencode.ai）。",
-  "consent.dialog.opencodeHosted.sends": "你的请求以及它从你的文档中读取的内容会发往那里。",
-  "consent.dialog.opencodeHosted.allow": "发送",
-  "consent.dialog.opencodeHosted.decline": "不发送",
 
   "consent.flow.chat": "对话",
   "consent.flow.chat.purpose": "回答你的问题",
@@ -8660,6 +8650,8 @@ export const zhCN = {
     "只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话。它只能使用 IncarnaMind，做其他事会被 IncarnaMind 停下。",
   "agents.connect.codexInstructions":
     "这样运行时，Codex 也会读取你自己的说明文件，即 Codex 文件夹里的 AGENTS.md（如有 AGENTS.override.md，则改读它）。",
+  "agents.connect.opencodeServers":
+    "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
   "agents.connect.details": "详情",
   "agents.connect.fileChange": "IncarnaMind 会在 {path} 中添加以下内容：",
   "agents.connect.backup": "它会把该文件现在的样子保留一份在 {path}，直到你断开连接。",
@@ -9088,8 +9080,6 @@ export const zhCN = {
   "noteAsk.problem.too-old":
     "{agent} {found} 版本过旧，需要 {lowest} 或更高版本。更新后再发送一次。",
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
-  "noteAsk.problem.provider-needed":
-    "未发送任何内容：请先在 OpenCode 中配置你自己的模型服务（opencode auth login）。",
   "noteAsk.problem.bad-config": "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.plan-limit": "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。",

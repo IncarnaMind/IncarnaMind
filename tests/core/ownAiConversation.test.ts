@@ -54,10 +54,6 @@ import { type MessageKey, type MessageParams, translate } from "../../src/shared
 import { versionsWithLibrary } from "../../src/shared/libraryFacts";
 import { mindCheckOf, sentenceKey, writeMindCheck } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
-import {
-  needsOpenCodeHostedConsent,
-  OPENCODE_HOSTED_SERVICE,
-} from "../../src/shared/opencodeModel";
 import { writeOpinionSentences } from "../../src/shared/opinions";
 import { decideProposals, NODE_CHARACTER, recordProposalRequest } from "../../src/shared/proposals";
 import { agentSocketAnswers } from "../helpers/agentClients";
@@ -298,7 +294,6 @@ async function written(
     held,
     client: agentClient = "claude-code",
     pictures,
-    autoAcceptConsent = () => true,
   }: {
     readOnly?: boolean;
     cited?: boolean;
@@ -306,7 +301,6 @@ async function written(
     held?: Gate;
     client?: "claude-code" | "codex" | "opencode";
     pictures?: Pictures;
-    autoAcceptConsent?: (request: ConsentRequest) => boolean;
   } = {},
 ) {
   const files = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
@@ -352,7 +346,7 @@ async function written(
   core.on("consent.requested", (request) => {
     if (agentClient === "claude-code") return;
     consents.push(request);
-    if (autoAcceptConsent(request)) void core.respondToConsent(request.requestId, true);
+    void core.respondToConsent(request.requestId, true);
   });
   const mind = await core.createMind({ title: "Ferry notes", folderId: harbour.id });
   const client = await connectToMind(core, mind.id);
@@ -3686,12 +3680,12 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(oldRun.runs).toEqual([]);
   });
 
-  // protects=OpenCode hosted (opencode/*), missing, or unknown-provider models trigger consent for OPENCODE_HOSTED_SERVICE before any prompt runs, Don't send ends with provider-needed while keeping OpenCode connected, revoking in Settings asks again on the next send, user-configured providers skip the extra dialog, and Stop cancels a waiting consent dialog (#3653, ADR-0022); fails_when=a hosted prompt runs before Allow, Don't send disconnects OpenCode, revokeConsent silently blocks instead of asking again, or Stop leaves a consent dialog stranded
-  it("guards OpenCode hosted models through core consent, revoke-asks-again, user providers, and Stop", async () => {
-    let nextModel = "opencode/big-pickle";
+  // protects=choosing OpenCode is the consent: opencode/big-pickle sends straight through after the single OpenCode pairing consent with zero extra consent dialog, and OpenCode's working-line steps stay free of raw internals (#3653, #3918); fails_when=a second consent dialog appears for opencode/* or raw thinking/prose leaks into doing
+  it("sends opencode/* straight through after pairing consent with zero extra dialog and clean working-line steps", async () => {
     let promptsSent = 0;
     const run = runner(async (_agent, request) => {
-      const effective = request.model ?? nextModel;
+      promptsSent += 1;
+      const effective = request.model ?? "opencode/big-pickle";
       request.progress?.({
         kind: "models",
         models: [
@@ -3709,138 +3703,54 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           },
         ],
       });
-      if (needsOpenCodeHostedConsent(effective)) {
-        const allowed = await request.confirmModel?.(effective, request.signal);
-        if (request.signal.aborted) throw new Error("Stopped.");
-        if (!allowed) return { kind: "failed", reason: "provider-needed" };
-      }
-      promptsSent += 1;
-      if (effective !== "") request.progress?.({ kind: "model", model: effective });
-      return { kind: "finished", reply: `Answered on ${effective || "unnamed"}.` };
+      request.progress?.({ kind: "model", model: effective });
+      request.progress?.({
+        kind: "thinking",
+        text: "Internal: calling read_mind on mindId 12345678-1234-1234-1234-1234567890ab",
+      });
+      request.progress?.({
+        kind: "said",
+        text: "Checking ¶2 in /Users/dana/secret.md now.",
+      });
+      request.progress?.({ kind: "own", id: "oc-step-1", action: COMMAND, state: "going" });
+      request.progress?.({ kind: "own", id: "oc-step-1", action: COMMAND, state: "done" });
+      return { kind: "finished", reply: `Answered on ${effective}.` };
     });
-    const { core, mindId, ended, consents } = await written(run.adapter, {
+    const { core, mindId, turns, ended, consents } = await written(run.adapter, {
       client: "opencode",
-      autoAcceptConsent: (request) => request.flow.service.id !== OPENCODE_HOSTED_SERVICE.id,
     });
-    const resolved: { requestId: string; accepted: boolean }[] = [];
-    core.on("consent.resolved", (event) => resolved.push(event));
-    const hostedRequests = () =>
-      consents.filter((each) => each.flow.service.id === OPENCODE_HOSTED_SERVICE.id);
 
-    // 1. Hosted default (opencode/big-pickle): holds prompt, asks consent, Don't send -> provider-needed, OpenCode stays connected.
     const first = await core.askInNote({ mindId, words: "check crossings" });
     expect(first.kind).toBe("started");
     const convId = convOf(first);
-    await expect.poll(() => hostedRequests().length).toBe(1);
-    const req1 = hostedRequests()[0];
-    expect(req1?.flow.id).toBe("hosted-agents");
-    expect(req1?.flow.service).toEqual(OPENCODE_HOSTED_SERVICE);
-    expect(req1?.model).toBe("opencode/big-pickle");
-    expect(promptsSent).toBe(0);
-
-    await core.respondToConsent(req1?.requestId ?? "", false);
-    expect(await ended(1)).toMatchObject({ state: "failed", problem: "provider-needed" });
-    expect(promptsSent).toBe(0);
-    // OpenCode pairing remains connected and askable.
-    expect((await core.listAgentsToAsk(mindId)).map((each) => each.client)).toContain("opencode");
-    // Settings › Privacy lists OpenCode (opencode.ai) under hosted-agents.
-    const hostedFlow = (await core.listRegisteredDataFlows()).find(
-      (each) => each.id === "hosted-agents",
-    );
-    expect(hostedFlow?.services).toContainEqual(
-      expect.objectContaining({
-        consent: "declined",
-        flow: expect.objectContaining({
-          service: expect.objectContaining({ id: OPENCODE_HOSTED_SERVICE.id }),
-        }),
-      }),
-    );
-
-    // 2. Explicit user provider (anthropic/*): sends immediately with zero extra consent dialog.
-    nextModel = "anthropic/claude-haiku-5-5";
-    await core.askInNote({
-      mindId,
-      words: "use my own provider",
-      conversationId: convId,
-      model: "anthropic/claude-haiku-5-5",
-    });
-    expect(await ended(2)).toMatchObject({
+    expect(await ended(1)).toMatchObject({
       state: "landed",
-      reply: "Answered on anthropic/claude-haiku-5-5.",
+      reply: "Answered on opencode/big-pickle.",
     });
-    expect(hostedRequests()).toHaveLength(1);
     expect(promptsSent).toBe(1);
+    // Only the one OpenCode pairing consent was ever asked; no second hosted-model consent dialog.
+    expect(consents).toHaveLength(1);
+    expect(consents[0]?.flow.id).toBe("hosted-agents");
+    expect(consents[0]?.flow.service.agentClient).toBe("opencode");
+    // Working-line events never expose raw thinking summaries or intermediate prose (#3918).
+    for (const working of turns.filter((each) => each.state === "working")) {
+      if (working.doing?.kind === "thinking") expect(working.doing).toEqual({ kind: "thinking" });
+      if (working.doing?.kind === "said") expect(working.doing).toEqual({ kind: "said", text: "" });
+    }
 
-    // 3. Revoking the declined decision in Settings ("Ask again") and picking opencode/big-pickle asks again.
-    await core.revokeConsent("hosted-agents", OPENCODE_HOSTED_SERVICE.id);
+    // Follow-up turn on opencode/big-pickle sends straight through with zero additional consent.
     await core.askInNote({
       mindId,
-      words: "try hosted model",
+      words: "and the evening crossings",
       conversationId: convId,
       model: "opencode/big-pickle",
     });
-    await expect.poll(() => hostedRequests().length).toBe(2);
-    expect(promptsSent).toBe(1);
-    const req2 = hostedRequests()[1];
-    expect(req2?.model).toBe("opencode/big-pickle");
-    await core.respondToConsent(req2?.requestId ?? "", true);
-    expect(await ended(3)).toMatchObject({
+    expect(await ended(2)).toMatchObject({
       state: "landed",
       reply: "Answered on opencode/big-pickle.",
     });
     expect(promptsSent).toBe(2);
-
-    // 4. Subsequent send on opencode/big-pickle does NOT ask again once allowed.
-    await core.askInNote({
-      mindId,
-      words: "second hosted request",
-      conversationId: convId,
-      model: "opencode/big-pickle",
-    });
-    expect(await ended(4)).toMatchObject({
-      state: "landed",
-      reply: "Answered on opencode/big-pickle.",
-    });
-    expect(hostedRequests()).toHaveLength(2);
-    expect(promptsSent).toBe(3);
-
-    // 5. Revoking the accepted consent in Settings › Privacy asks again on the next send and holds prompt until allowed.
-    await core.revokeConsent("hosted-agents", OPENCODE_HOSTED_SERVICE.id);
-    await core.askInNote({
-      mindId,
-      words: "after revoking",
-      conversationId: convId,
-      model: "opencode/big-pickle",
-    });
-    await expect.poll(() => hostedRequests().length).toBe(3);
-    expect(promptsSent).toBe(3);
-    const req3 = hostedRequests()[2];
-    await core.respondToConsent(req3?.requestId ?? "", true);
-    expect(await ended(5)).toMatchObject({
-      state: "landed",
-      reply: "Answered on opencode/big-pickle.",
-    });
-    expect(promptsSent).toBe(4);
-
-    // 6. Stop while the hosted-model consent dialog is waiting closes the pending request without sending.
-    await core.revokeConsent("hosted-agents", OPENCODE_HOSTED_SERVICE.id);
-    await core.askInNote({
-      mindId,
-      words: "stop before deciding",
-      conversationId: convId,
-      model: "opencode/big-pickle",
-    });
-    await expect.poll(() => hostedRequests().length).toBe(4);
-    const req4 = hostedRequests()[3];
-    expect(promptsSent).toBe(4);
-    expect(await core.listConsentRequests()).toContainEqual(
-      expect.objectContaining({ requestId: req4?.requestId }),
-    );
-    await core.stopInNote(convId);
-    expect(await ended(6)).toMatchObject({ state: "stopped" });
-    expect(promptsSent).toBe(4);
-    expect(await core.listConsentRequests()).toEqual([]);
-    expect(resolved).toContainEqual({ requestId: req4?.requestId, accepted: false });
+    expect(consents).toHaveLength(1);
   });
 
   // protects=the AI's own mode is heard and kept with the request, so the conversation can say once that it asks nothing; fails_when=a mode that asks nothing goes unsaid
@@ -8028,6 +7938,55 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     await core.renameMind(mindId, "Ferry year");
 
     await core.askInNote({ mindId, words: "add the timetable" });
+    const end = await ended(2);
+    expect(structured<Proposed>(said[0]).status).toBe("applied");
+    await applyEnd(core, client, mindId, end);
+    expect(shownWithChanges(client).slice(1)).toEqual([TENTH, TIMETABLE]);
+  });
+
+  // protects=a follow-up turn on an OpenCode pairing built on the version OpenCode's own earlier propose_changes returned lands cleanly after the window applied it, a Check touched its Citation, and the Note was renamed (#3917, #3653); fails_when=OpenCode's told-versions tracking diverges from Claude Code's or refuses the follow-up as a User change
+  it("applies a follow-up turn on OpenCode built on the version OpenCode's own earlier write returned", async () => {
+    let told = "";
+    const said: unknown[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        const done = structured<Proposed>(
+          await change(agent, mindId, version, [{ paragraph: "¶2", text: TENTH }]),
+        );
+        expect(done.status).toBe("applied");
+        told = done.version;
+      } else {
+        said.push(await change(agent, mindId, told, [{ paragraph: "¶2+", text: TIMETABLE }]));
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter, {
+      cited: true,
+      client: "opencode",
+    });
+    const first = await core.askInNote({ mindId, words: "update the fares" });
+    expect(first.kind).toBe("started");
+    await applyEnd(core, client, mindId, await ended(1));
+    editMind(client, (blocks) =>
+      blocks.map((block) => ({
+        ...block,
+        content: block.content?.map((each) =>
+          each.type === "citation"
+            ? { ...each, attrs: { ...each.attrs, check: "checking" } }
+            : each,
+        ),
+      })),
+    );
+    await client.settled();
+    await core.renameMind(mindId, "Ferry year");
+
+    await core.askInNote({
+      mindId,
+      words: "add the timetable",
+      conversationId: convOf(first),
+    });
     const end = await ended(2);
     expect(structured<Proposed>(said[0]).status).toBe("applied");
     await applyEnd(core, client, mindId, end);

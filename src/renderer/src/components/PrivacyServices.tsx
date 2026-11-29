@@ -6,7 +6,6 @@ import { core } from "../core";
 import { dataKindKey } from "../dataKinds";
 import { useLanguage, useT } from "../i18n";
 import {
-  agentClientOf,
   decisionOf,
   groupByService,
   inEffect,
@@ -173,7 +172,7 @@ function ServiceItem({ group }: { group: ServiceGroup }) {
         return sendsMoreLine(
           t,
           [...new Set(uses.flatMap((use) => use.status.added ?? []))],
-          agentClientOf(service),
+          service.agentClient,
         );
       case "not-asked":
         return t("consent.settings.status.not-asked");
@@ -230,13 +229,20 @@ function ServiceItem({ group }: { group: ServiceGroup }) {
           <DetailsLine
             testId="data-service-decision"
             details={
-              <Uses
-                uses={uses}
-                service={service}
-                partly={decision.kind === "partly"}
-                onAllow={allowUse}
-                onStop={(use) => void stopUse(use)}
-              />
+              <>
+                <Uses
+                  uses={uses}
+                  service={service}
+                  partly={decision.kind === "partly"}
+                  onAllow={allowUse}
+                  onStop={(use) => void stopUse(use)}
+                />
+                {service.agentClient === "opencode" && (
+                  <p data-testid="data-service-opencode-servers" className="pt-1.5 text-ink-meta">
+                    {t("agents.connect.opencodeServers")}
+                  </p>
+                )}
+              </>
             }
           >
             {line}
@@ -276,7 +282,7 @@ const waitingStatus = (use: ServiceUse, t: ReturnType<typeof useT>, client?: str
 
 function Uses({
   uses,
-  service,
+  service: { name, agentClient },
   partly,
   onAllow,
   onStop,
@@ -287,8 +293,6 @@ function Uses({
   onAllow(use: ServiceUse): void;
   onStop(use: ServiceUse): void;
 }) {
-  const { name } = service;
-  const agentClient = agentClientOf(service);
   const t = useT();
   const language = useLanguage();
   const decision = useCheckDecision();

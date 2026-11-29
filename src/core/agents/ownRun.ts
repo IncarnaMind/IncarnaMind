@@ -42,7 +42,6 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   service: "service",
   // A check's sealed run registers no hook and excludes OpenCode.
   update: "failed",
-  "provider-needed": "failed",
   "bad-config": "failed",
   other: "failed",
 };
