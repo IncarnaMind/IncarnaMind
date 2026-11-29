@@ -203,6 +203,8 @@ function Tab({ tab, groupId, selected, divider, dragged }: TabProps) {
   const { changeLayout, closeTab, renameTab } = useAppStore.getState();
   const isMind = tab.item.kind === "mind";
   const objectMenu = useObjectMenu({ kind: "tab", id: tab.id });
+  /** Whether the press now on the ✕ began while the ✕ wasn't drawn. */
+  const pressedUndrawnClose = useRef(false);
 
   /** Shows the tab; a click on it puts the focus in what it shows, the keyboard keeps it here. */
   const show = (clicked: boolean) => {
@@ -315,9 +317,18 @@ function Tab({ tab, groupId, selected, divider, dragged }: TabProps) {
             data-testid="tab-close"
             aria-label={t("tabs.close", { title })}
             title={withKeys(t, t("tabs.close", { title }), shortcutLabel("tab.close"))}
+            onPointerDown={(event) => {
+              // A tap is hit-tested before it hovers the tab, so it can land on a ✕ not yet drawn;
+              // the tab's hover then draws it under the finger before the click arrives.
+              pressedUndrawnClose.current = getComputedStyle(event.currentTarget).opacity === "0";
+            }}
             onClick={(event) => {
               event.stopPropagation();
-              closeTab(tab.id);
+              // A press from the keyboard or a screen reader counts no clicks and closes, as its name says.
+              const onTheTab = pressedUndrawnClose.current && event.detail > 0;
+              pressedUndrawnClose.current = false;
+              if (onTheTab) show(true);
+              else closeTab(tab.id);
             }}
             className="tab-close"
           >

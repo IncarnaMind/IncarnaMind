@@ -83,8 +83,14 @@ type Get = () => LayoutSlice;
 
 /** How many times the assistant was placed in this window, to tell the latest answer. */
 let placings = 0;
-/** How many layout changes have started, so an older answer never reverts a newer tab switch. */
+/** How many layout changes have started. */
 let layoutChanges = 0;
+/**
+ * The newest change whose layout is shown, at once or as answered. An older answer never reverts
+ * it, but is shown while nothing newer is: what follows the shown tab must see each tab the core
+ * showed, or a row lit for a tab that a newer change hid again stays lit (#1741).
+ */
+let layoutShownFor = 0;
 
 export function createLayoutSlice(
   set: Set,
@@ -122,12 +128,16 @@ export function createLayoutSlice(
       if (immediate) {
         if (inFlightOptimistic === 0) confirmed = previous;
         inFlightOptimistic += 1;
+        layoutShownFor = changeId;
         set({ layout: immediate });
       }
       try {
         const layout = keep(await core.changeLayout(WINDOW_ID, change));
         confirmed = layout;
-        if (changeId === layoutChanges) set({ layout });
+        if (changeId >= layoutShownFor) {
+          layoutShownFor = changeId;
+          set({ layout });
+        }
         return layout;
       } catch (error) {
         const restore = confirmed ?? previous;

@@ -9409,6 +9409,7 @@ export const en = {
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "Ask, or describe a change…",
+  "noteAsk.tooLong": "{count} of {max} characters — shorten to send.",
   "noteAsk.send": "Send",
   "noteAsk.stop": "Stop",
   "noteAsk.working": "{agent} is working…",

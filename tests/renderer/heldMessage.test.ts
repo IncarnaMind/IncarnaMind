@@ -18,7 +18,9 @@ const calls = vi.hoisted(() => ({
 }));
 
 vi.mock("../../src/renderer/src/i18n", () => ({
-  useT: () => (key: MessageKey) => translate("en", key),
+  useLanguage: () => "en",
+  useT: () => (key: MessageKey, values?: Record<string, string | number>) =>
+    translate("en", key, values),
 }));
 vi.mock("../../src/renderer/src/ownAiInNote", () => ({
   editHeldInNote: calls.editHeldInNote,
@@ -191,5 +193,16 @@ describe("a held message's editor", () => {
     root = null;
     await act(async () => opening.settle(true));
     await vi.waitFor(() => expect(edits()).toEqual(["open", "cancel"]));
+  });
+
+  // protects=editing a held message past the length limit warns inline and disables Save before sending (#3919); fails_when=Save stays enabled or no inline limit line appears
+  test("warns inline and disables Save when edited text exceeds the length limit", async () => {
+    await press("note-column-edit");
+    await type("a".repeat(4001));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("4,001");
+    expect((one("note-column-edit-save") as HTMLButtonElement).disabled).toBe(true);
+    await type("a".repeat(4000));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect((one("note-column-edit-save") as HTMLButtonElement).disabled).toBe(false);
   });
 });

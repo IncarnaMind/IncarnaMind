@@ -1,7 +1,16 @@
-import { type KeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
+import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { clearFieldUndoPending, markFieldUndoPending } from "../../commands/edit";
-import { useT } from "../../i18n";
+import { useLanguage, useT } from "../../i18n";
 import { AskArrowIcon, MindLineIcon, RemoveIcon, StopLineIcon } from "../icons";
+import { ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { NoteModeChoice } from "./NoteModeChoice";
 import { NoteModelChoice } from "./NoteModelChoice";
@@ -67,6 +76,8 @@ export function NoteAskInput({
   panel?: ReactNode;
 }) {
   const t = useT();
+  const language = useLanguage();
+  const limitId = useId();
   const input = useRef<HTMLTextAreaElement | null>(null);
   const composing = useRef<{ words: string; at: number } | null>(null);
   const caretAfter = useRef<{ at: number; words: string } | null>(null);
@@ -104,10 +115,17 @@ export function NoteAskInput({
     input.current.setSelectionRange(after.at, after.at);
   }, [words]);
   const placeholder = t("noteAsk.placeholder");
+  const trimmedLength = words.trim().length;
+  const tooLong = trimmedLength > MAX_NOTE_ASK_CHARS;
   const workingElsewhere =
     working && workingMindId !== null && workingMindId !== "" && workingMindId !== mindId;
   return (
-    <div data-testid="note-ask-box" data-mind-id={mindId} className="note-ask-box">
+    <div
+      data-testid="note-ask-box"
+      data-mind-id={mindId}
+      data-too-long={tooLong ? "" : undefined}
+      className="note-ask-box"
+    >
       {panel}
       {line && (
         <div data-testid="note-ask-top" className="note-ask-top">
@@ -120,6 +138,8 @@ export function NoteAskInput({
           data-testid="note-ask-input"
           data-note-ask-input={mindId}
           aria-label={placeholder}
+          aria-invalid={tooLong || undefined}
+          aria-describedby={tooLong ? limitId : undefined}
           placeholder={placeholder}
           rows={1}
           value={words}
@@ -146,7 +166,7 @@ export function NoteAskInput({
           onKeyDown={onKeyDown}
           className="note-ask-input-text"
         />
-        {working && words.trim() === "" ? (
+        {working && trimmedLength === 0 ? (
           <button
             type="button"
             data-testid="note-ask-stop"
@@ -164,7 +184,7 @@ export function NoteAskInput({
             data-testid="note-ask-send"
             aria-label={t("noteAsk.send")}
             title={t("noteAsk.send")}
-            disabled={words.trim() === ""}
+            disabled={trimmedLength === 0 || tooLong}
             onMouseDown={(event) => event.preventDefault()}
             onClick={onSend}
             className="note-ask-round"
@@ -173,6 +193,15 @@ export function NoteAskInput({
           </button>
         )}
       </div>
+      {tooLong && (
+        <p id={limitId} role="alert" data-testid="note-ask-too-long" className="note-ask-limit">
+          <ProblemMark />
+          {t("noteAsk.tooLong", {
+            count: new Intl.NumberFormat(language).format(trimmedLength),
+            max: new Intl.NumberFormat(language).format(MAX_NOTE_ASK_CHARS),
+          })}
+        </p>
+      )}
       <div data-testid="note-ask-under" className="note-ask-under">
         <div
           className={`note-ask-input-about ${workingElsewhere ? "note-ask-input-about--working" : quote !== "" ? "note-ask-input-about--quote" : ""}`}

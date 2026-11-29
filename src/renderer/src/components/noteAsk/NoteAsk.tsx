@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import type { NoteTurn } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
+import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { askFirstAgent, useReadAgentsToAsk } from "../../askYourAi";
 import { clearFieldUndoPending, hasFieldUndoPending } from "../../commands/edit";
 import { pressesKeys, pressesShortcut } from "../../commands/keymap";
@@ -33,6 +34,7 @@ import {
   selectedForRequest,
   sendOldestNow,
   setColumnOpen,
+  setNoteDraft,
   stopInNote,
   useActiveConversation,
   useColumnOpen,
@@ -88,8 +90,6 @@ export function NoteAsk({ mindId, editor }: { mindId: string; editor: Editor }) 
   return <NoteAskBox mindId={mindId} editor={editor} />;
 }
 
-const setDraftWords = (draft: string) => useNoteColumns.setState({ draft });
-
 function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   const t = useT();
   const minds = useAppStore((state) => state.minds);
@@ -99,7 +99,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
   const { pairing, conversationId, seeded, ask } = useActiveConversation(mindId);
   const pairingId = pairing?.id ?? "";
   const runsOn = useNoteAgentName(mindId);
-  const words = useNoteColumns((state) => state.draft);
+  const words = useNoteColumns((state) => state.draftByMind[mindId] ?? "");
   const carry = useRef<InputCarry | null>(null);
   const [quote, setQuote] = useState(() => selectedForRequest(editor.state)?.quote ?? "");
   const [whole, setWhole] = useState(false);
@@ -188,10 +188,10 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       const { [mindId]: _taken, ...rest } = state.byMind;
       return { byMind: rest };
     });
-    const current = useNoteColumns.getState().draft;
+    const current = useNoteColumns.getState().draftByMind[mindId] ?? "";
     const next = withGivenBack(current, edited);
     if (next === current) return;
-    setDraftWords(next);
+    setNoteDraft(mindId, next);
     setWhole(true);
     requestAnimationFrame(() => {
       focusNoteAsk(mindId);
@@ -203,20 +203,20 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
 
   const send = async (now = false) => {
     const typed = words.trim();
-    if (typed === "") return;
+    if (typed === "" || typed.length > MAX_NOTE_ASK_CHARS) return;
     // Sent into a run going, it is about the whole Note: its AI takes no new selection mid-run, so
     // the input shows no quote meanwhile (#3765). While the working chip names another Note, keep
     // sending to that originating Note even if the run finishes moments before the core hears this.
     const targetMindId = going && ask?.mindId ? ask.mindId : mindId;
     const selected = whole || going ? null : selectedForRequest(editor.state);
-    setDraftWords("");
+    setNoteDraft(mindId, "");
     // The quote goes with the words, as they leave the input.
     setWhole(true);
-    // A request that didn't go keeps what the User typed for sending again, unless they have typed
-    // another meanwhile (including after switching Notes): a failed one's line still sends it again.
+    // A request that didn't go keeps what the User typed in this Note's input, unless they have
+    // typed another there meanwhile: a failed one's line still sends it again.
     const giveBack = () => {
-      if (useNoteColumns.getState().draft.trim() !== "") return;
-      setDraftWords(typed);
+      if ((useNoteColumns.getState().draftByMind[mindId] ?? "").trim() !== "") return;
+      setNoteDraft(mindId, typed);
       setWhole(whole);
     };
     try {
@@ -388,7 +388,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       }}
       words={words}
       onWords={(typed) => {
-        setDraftWords(typed);
+        setNoteDraft(mindId, typed);
         clearNoteAsk(conversationId, mindId, pairingId);
       }}
       quote={whole || going ? "" : quote}
