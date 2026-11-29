@@ -1,4 +1,11 @@
-import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  type CDPSession,
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+  test,
+} from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import {
   createDataFolder,
@@ -190,6 +197,36 @@ test("tabs close, reopen, move and switch by mouse and keyboard; a deleted Mind'
   await expect(window.getByTestId("mind-none-open")).toBeVisible();
   await expect(window.getByTestId("mind-pane")).toHaveCount(0);
   await expect(window.getByTestId("export-mind")).toHaveCount(0);
+  await app.close();
+});
+
+/** A finger's tap on the middle of an element, through a window whose touch is turned on. */
+async function tap(cdp: CDPSession, locator: Locator) {
+  const box = await boxOf(locator);
+  const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+test("a tap on the right end of a tab not shown shows it, where its ✕ isn't drawn; a tap on the ✕ once drawn closes it", async () => {
+  const { app, window } = await launchApp(dataDir);
+  await dismissChatSetup(window);
+  for (const title of ["Alpha", "Beta", "Gamma"]) await newMind(window, title);
+  await expect(activeTab(window)).toContainText("Gamma");
+  const pane = await boxOf(frontMind(window));
+  await window.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
+  const close = tabNamed(window, "Alpha").getByTestId("tab-close");
+  await expect(close).toHaveCSS("opacity", "0");
+
+  const cdp = await window.context().newCDPSession(window);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  await tap(cdp, close);
+  await expect(activeTab(window)).toContainText("Alpha");
+  await expect(titlesOf(window)).toHaveText(["Alpha", "Beta", "Gamma"]);
+  await expect(close).toHaveCSS("opacity", "1");
+
+  await tap(cdp, close);
+  await expect(titlesOf(window)).toHaveText(["Beta", "Gamma"]);
   await app.close();
 });
 
