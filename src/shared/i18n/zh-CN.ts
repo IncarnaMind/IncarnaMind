@@ -8164,6 +8164,80 @@ export const zhCN = {
     "等待期间，这个智能体能读取的内容有了变化，因此没有返回任何内容。请再调用一次。",
   "agents.problem.wallShared": "“{folder}”只在本文件夹内工作，不能和其他文件夹共用一个智能体",
   "agents.problem.not-found": "共享给此智能体的文件夹中没有这个段落、文档、笔记或引用。",
+  "agents.written.left.one":
+    "为免结果过长，还有 1 个需要查看的引用没有列出：请调用 check_citations，written 设为“{written}”，from 设为 {from}。",
+  "agents.written.left.other":
+    "为免结果过长，还有 {count} 个需要查看的引用没有列出：请调用 check_citations，written 设为“{written}”，from 设为 {from}。",
+  "agents.written.nothingLeft":
+    "没有可列出的内容了：需要查看的引用都已在那次写入的结果里。写入的编号只在本连接此后的 20 次写入内有效。",
+  "agents.check.left.one":
+    "为免结果过长，还有 1 个引用没有列出：请用同样的文本再次调用 check_citations，from 设为 {from}。",
+  "agents.check.left.other":
+    "为免结果过长，还有 {count} 个引用没有列出：请用同样的文本再次调用 check_citations，from 设为 {from}。",
+  "agents.mind.left":
+    "这不是整篇笔记：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
+  "agents.canvas.left":
+    "这不是整个页面：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
+  "agents.request.clipped": "为免结果过长，请求的最后 {count} 个字符不在这里：{rest}",
+  "agents.request.restInNote":
+    "这些是它所针对的笔记中的文字：用 read_mind 并把 mindId 设为“{mindId}”即可读取。",
+  "agents.request.restInDocument":
+    "这些是当前打开的文档中的文字：用 read_passages 并把 documentId 设为“{documentId}”即可读取。",
+  "agents.request.restNowhere": "请向用户询问其余的请求内容。",
+  "agents.mind.listLeft.one":
+    "为免结果过长，还有 1 篇较早的笔记没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
+  "agents.mind.listLeft.other":
+    "为免结果过长，还有 {count} 篇较早的笔记没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
+  "agents.mind.afterUnknown":
+    "列表中没有这个编号的笔记：请先不带 after 调用 list_minds，再传入其提示中给出的编号。",
+  "agents.create.tooLong":
+    "markdown 超过 {max} 个字符。请先用 create_mind 写入前 {max} 个字符，再用 propose_changes（¶+）添加其余部分，每处修改最多 {change} 个字符。",
+  "agents.handOver.left.one":
+    "为免结果过长，还有 1 项核对结果没有列出：调用 read_mind 并把 mindId 设为“{mindId}”可查看完整的核对笔记。",
+  "agents.handOver.left.other":
+    "为免结果过长，还有 {count} 项核对结果没有列出：调用 read_mind 并把 mindId 设为“{mindId}”可查看完整的核对笔记。",
+  "agents.handOver.leftNoNote.one": "为免结果过长，还有 1 项核对结果没有列出。",
+  "agents.handOver.leftNoNote.other": "为免结果过长，还有 {count} 项核对结果没有列出。",
+  "agents.deck.left.one":
+    "这不是整份幻灯片：共 {total} 张，还剩 1 张（第 {first} 张）。请调用 read_deck，slides 设为 [{first}]。",
+  "agents.deck.left.other":
+    "这不是整份幻灯片：共 {total} 张，还剩 {count} 张（第 {first}–{last} 张）。请调用 read_deck，把 slides 设为 nextSlides 中的后续页码。",
+  "agents.deck.shapesLeft.one":
+    "第 {slide} 张幻灯片还有 1 个形状放不下：请调用 read_deck，slides 设为 [{slide}]，fromShape 设为 {fromShape}。",
+  "agents.deck.shapesLeft.other":
+    "第 {slide} 张幻灯片还有 {count} 个形状放不下：请调用 read_deck，slides 设为 [{slide}]，fromShape 设为 {fromShape}。",
+  "agents.deck.shapeClipped":
+    "第 {slide} 张幻灯片的某个形状或演讲者备注已截断以控制长度：调用 read_passages 可读取全文。",
+  "agents.deck.proposeLeft.one":
+    "为免结果过长，还有 1 条提醒没有列出（{overflow} 处超出文本框、{unfound} 个未找到的引用）。",
+  "agents.deck.proposeLeft.other":
+    "为免结果过长，还有 {count} 条提醒没有列出（{overflow} 处超出文本框、{unfound} 个未找到的引用）。",
+  "agents.search.left.one":
+    "本页还有 1 个段落放不下：请缩小搜索范围，或调用 read_passages 读取文档。",
+  "agents.search.left.other":
+    "本页还有 {count} 个段落放不下：请缩小搜索范围，或调用 read_passages 读取文档。",
+  "agents.search.clipped":
+    "该段落已截断以控制长度：请调用 read_passages 并把 passageId 设为“{passageId}”分段读取。",
+  "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
+  "agents.write.refusedLeft.one": "为免结果过长，还有 1 项未写入的内容没有列出。",
+  "agents.write.refusedLeft.other": "为免结果过长，还有 {count} 项未写入的内容没有列出。",
+  "agents.mind.listDocsTrimmed": "部分文件夹中的文档多于这里列出的数量：可通过 search 查找。",
+  "agents.mind.listFoldersLeft.one": "还有 1 个文件夹放不下，未在此列出。",
+  "agents.mind.listFoldersLeft.other": "还有 {count} 个文件夹放不下，未在此列出。",
+  "agents.check.claimsLeft.one": "还有 1 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
+  "agents.check.claimsLeft.other":
+    "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
+  "agents.check.sentencesLeft.one":
+    "共 {total} 句，还剩 1 句：请调用 check_mind_yourself，from 设为 {from}。",
+  "agents.check.sentencesLeft.other":
+    "共 {total} 句，还剩 {count} 句：请调用 check_mind_yourself，from 设为 {from}。",
+  "agents.check.sheetsClipped": "部分工作表上下文放不下：调用 read_passages 可读取工作簿内容。",
+  "agents.check.reportLeft":
+    "该报告已缩短（还有 {count} 项未列出）：请调用 check_mind_yourself 获取剩余句子。",
+  "agents.analysis.left":
+    "这不是完整报告：共 {total} 个字符，还剩 {count} 个。请调用 run_analysis，runId 设为“{runId}”，offset 设为 {offset} 接着读，或减少代码输出。",
+  "agents.analysis.clipped": "该消息的最后 {count} 个字符放不下：请减少代码输出。",
+  "agents.analysis.runNotFound": "在共享文件夹内找不到这个编号的分析记录，请重新运行分析。",
   "agents.cite.left.one":
     "为免结果过长，你的 {total} 条引文中最后 1 条没有核对：请在下一次调用中重新发送。",
   "agents.cite.left.other":
@@ -8322,13 +8396,15 @@ export const zhCN = {
   "agents.mind.busy": "(正在写入)",
   "agents.mind.usersWrote": "(用户写的)",
   "agents.mind.usersChanged": "(用户改过)",
-  "agents.propose.list": "列出 1 到 {max} 处修改。",
+  "agents.propose.list":
+    "列出 1 到 {max} 处修改。其余的请在下一次 propose_changes 调用中发送，基于这次返回的 version。",
   "agents.propose.name":
     "“{name}”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加，用 ¶+ 在上一处修改之后添加。",
   "agents.propose.removeChoice": "remove 必须是 true 或 false。",
   "agents.propose.removeOnly": "要删除 {name}，只给出 remove，不要给出文字。",
   "agents.propose.text": "给出 {name} 的文字。",
-  "agents.propose.textTooLong": "{name} 的文字超过 {max} 个字符。",
+  "agents.propose.textTooLong":
+    "{name} 的文字超过 {max} 个字符。每处修改最多 {max} 个字符，其余的作为更多修改发送，每处用 ¶+ 接在前一处之后，每次调用最多 {changes} 处。",
   "agents.propose.version": "给出 read_mind 加 named 时返回的 version。",
   "agents.propose.outsideSelection":
     "它在笔记里等用户确认：改动超出了用户选中的文字。只改这些文字的修改单独调用一次，就会直接生效。",

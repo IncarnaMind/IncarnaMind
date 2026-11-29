@@ -899,6 +899,7 @@ export function createAgents(options: AgentsOptions) {
             connectionsChanged();
           },
           reportError: options.reportError,
+          oversized: (tool, size) => options.log.warn("agents.resultOverBound", { tool, ...size }),
         }),
       (error: unknown) => {
         options.reportError(error);

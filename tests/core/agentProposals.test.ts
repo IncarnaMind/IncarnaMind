@@ -99,6 +99,7 @@ interface Named {
 interface Proposed {
   status: "applied" | "waiting";
   waiting: number;
+  found: number;
   citations: { cite: string; check: string; changed: boolean; document: string | null }[];
   uncited: string[];
 }
@@ -318,7 +319,8 @@ describe("an outside agent's proposed changes (#352)", () => {
     expect(structured<Proposed>(await propose())).toMatchObject({
       status: "applied",
       waiting: 0,
-      citations: [expect.objectContaining({ check: "found" })],
+      found: 1,
+      citations: [],
     });
     expect(refusal(await propose())).toContain("Your own change");
     await client.settled();
@@ -379,9 +381,8 @@ describe("an outside agent's proposed changes (#352)", () => {
       }),
     );
     expect(proposed.status).toBe("waiting");
-    expect(proposed.citations).toEqual([
-      expect.objectContaining({ cite: spring, check: "found", document: "Tides", changed: false }),
-    ]);
+    expect(proposed.found).toBe(1);
+    expect(proposed.citations).toEqual([]);
     expect(proposed.uncited).toContain("King tides are the biggest of the year.");
     await client.settled();
 
@@ -547,8 +548,8 @@ describe("an outside agent's proposed changes (#352)", () => {
         },
       }),
     );
+    expect(proposed.found).toBe(1);
     expect(proposed.citations).toEqual([
-      expect.objectContaining({ cite: mine, check: "found" }),
       expect.objectContaining({ cite: theirs, check: "unknown" }),
     ]);
     // The other agent's check of its own token still finds it.
@@ -945,9 +946,10 @@ describe("an outside agent's proposed changes (#352)", () => {
         }),
       );
 
-    expect((await propose(`Spring tides come twice a month ${spring}.`)).citations).toEqual([
-      expect.objectContaining({ cite: spring, check: "found" }),
-    ]);
+    expect(await propose(`Spring tides come twice a month ${spring}.`)).toMatchObject({
+      found: 1,
+      citations: [],
+    });
     await client.settled();
     expect(citationsIn(client)).toHaveLength(1);
 

@@ -1,0 +1,1201 @@
+/**
+ * No Tool's result is larger than every agent's app keeps of one result whole (#3941): each Tool,
+ * called with its largest admitted input through the shim the app ships, sends a result within the
+ * bound, in English and Chinese, and what doesn't fit says how much is left and the call for it.
+ */
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { AgentAccess } from "../../src/core/agents/access";
+import { createAgentServer } from "../../src/core/agents/mcp";
+import {
+  RESULT_BYTES,
+  RESULT_TOKENS,
+  resultFits,
+  resultSize,
+  safeSlice,
+} from "../../src/core/agents/resultBound";
+import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
+import { createNodeDeckFiles } from "../../src/core/decks/places";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { citingModel } from "../helpers/citations";
+import { createTempDataFolder } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
+import { replyingModel } from "../helpers/models";
+import { para, plainDeck, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
+
+type Language = "en" | "zh-CN";
+type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
+
+const MEASURE = process.env.MEASURE_TOOLS === "1";
+
+const SENTENCES: Record<Language, readonly string[]> = {
+  en: [
+    "The northern depot shipped 4,812 cartons in the third quarter, up from 3,960 a year earlier.",
+    "Maria Chen said the freight contract renews on 14 March unless either side gives ninety days' notice.",
+    "Average dwell time at the southern yard fell to 2.6 days after the second crane came into service.",
+    "The board approved a capital budget of £2.1 million for the cold-store extension, subject to planning consent.",
+    "Customer complaints about late deliveries dropped by 18% once the new routing software went live.",
+  ],
+  "zh-CN": [
+    "北区仓库第三季度发出四千八百一十二箱货物，比去年同期的三千九百六十箱有所增加。",
+    "陈玛丽表示，运输合同将于三月十四日续签，除非任何一方提前九十天发出通知。",
+    "第二台起重机投入使用后，南区堆场的平均停留时间降至二点六天。",
+    "董事会批准了冷库扩建的二百一十万英镑资本预算，但须获得规划许可。",
+    "新的路线软件上线后，关于延迟交货的客户投诉下降了百分之十八。",
+  ],
+};
+
+function minutes(language: Language, n: number, chars: number, breaks = true): string {
+  const lines: string[] = [language === "en" ? `# Meeting ${n}` : `# 会议 ${n}`, ""];
+  let size = 0;
+  for (let i = 0; size < chars; i++) {
+    const base = SENTENCES[language][i % 5] ?? "";
+    const line =
+      language === "en"
+        ? `${base.replace(/\.$/, "")} (item ${n}-${i}).`
+        : `${base.replace(/。$/, "")}（第${n}-${i}项）。`;
+    lines.push(line);
+    if (i % 4 === 3) lines.push("");
+    size += line.length;
+  }
+  return breaks ? lines.join("\n") : lines.join(language === "en" ? " " : "");
+}
+
+const tokensIn = (text: string) => [...text.matchAll(/\[cite:[^\]]+\]/g)].map((match) => match[0]);
+const structured = <T>(result: unknown): T => {
+  const { isError, structuredContent } = result as { isError?: boolean; structuredContent: T };
+  expect(isError ?? false, resultText(result)).toBe(false);
+  return structuredContent;
+};
+const refusalText = (result: unknown): string => {
+  const { isError } = result as { isError?: boolean };
+  expect(isError).toBe(true);
+  return resultText(result);
+};
+
+interface Measured {
+  chars: number;
+  bytes: number;
+  tokens: number;
+}
+
+const maxByTool = new Map<string, Measured>();
+function recordMax(key: string, size: Measured): void {
+  const prev = maxByTool.get(key);
+  if (!prev || size.bytes > prev.bytes || size.tokens > prev.tokens) {
+    maxByTool.set(key, size);
+  }
+}
+
+function expectWithinBound(result: unknown, what: string): Measured {
+  const text = resultText(result);
+  const sent = JSON.parse(text) as object;
+  const size = resultSize(sent);
+  expect(resultFits(sent), `${what}: ${JSON.stringify(size)}`).toBe(true);
+  expect(text.length, what).toBeLessThanOrEqual(RESULT_BYTES);
+  recordMax(what, size);
+  return size;
+}
+
+function parseWrittenAndFrom(left: string): { written: string; from: number } {
+  const written =
+    /written\s+[“"]([^”"]+)[”"]/.exec(left)?.[1] ??
+    /written\s*设为\s*[“"]([^”"]+)[”"]/.exec(left)?.[1];
+  const from = /from(?:\s*设为)?\s*(\d+)/.exec(left)?.[1];
+  expect(written, left).toBeTruthy();
+  expect(from, left).toBeTruthy();
+  return { written: written ?? "", from: Number(from) };
+}
+
+function parseFrom(left: string): number {
+  const from = /from(?:\s*设为)?\s*(\d+)/.exec(left)?.[1];
+  expect(from, left).toBeTruthy();
+  return Number(from);
+}
+
+function parseAfter(left: string): string {
+  const after =
+    /after\s+[“"]([^”"]+)[”"]/.exec(left)?.[1] ?? /after\s*设为\s*[“"]([^”"]+)[”"]/.exec(left)?.[1];
+  expect(after, left).toBeTruthy();
+  return after ?? "";
+}
+
+function parseRunAndOffset(left: string): { runId: string; offset: number } {
+  const runId =
+    /runId\s+[“"]([^”"]+)[”"]/.exec(left)?.[1] ?? /runId\s*设为\s*[“"]([^”"]+)[”"]/.exec(left)?.[1];
+  const offset = /offset(?:\s*设为)?\s*(\d+)/.exec(left)?.[1];
+  expect(runId, left).toBeTruthy();
+  expect(offset, left).toBeTruthy();
+  return { runId: runId ?? "", offset: Number(offset) };
+}
+
+function wideWorkbook(cols: number, rows: number): Buffer {
+  const book = new WorkbookBuilder();
+  const sheet = book.sheet("Wide");
+  for (let c = 0; c < cols; c++) sheet.text(refOf(c, 1), `Col_${c + 1}`);
+  for (let r = 2; r <= rows + 1; r++) {
+    for (let c = 0; c < cols; c++) sheet.number(refOf(c, r), r * 100 + c);
+  }
+  return book.xlsx();
+}
+
+function numberedDeck(slideCount: number, language: Language, linesPerSlide = 4): Uint8Array {
+  const slides = Array.from({ length: slideCount }, (_, i) => ({
+    title: language === "en" ? `Slide ${i + 1}: Depot operations` : `第 ${i + 1} 页：仓库运营`,
+    lines: Array.from({ length: linesPerSlide }, (__, j) =>
+      language === "en"
+        ? `${SENTENCES.en[(i + j) % 5]} (s${i + 1}-${j + 1})`
+        : `${SENTENCES["zh-CN"][(i + j) % 5]}（${i + 1}-${j + 1}）`,
+    ),
+  }));
+  return plainDeck(slides);
+}
+
+function singleSlideWithManyShapes(shapeCount: number, textCharsPerShape: number): Uint8Array {
+  const HEAD = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`;
+  const ROOT_RELS = {
+    name: "_rels/.rels",
+    data: `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
+  };
+  const bodyText = "Depot carton shipment review for the quarterly audit. ".repeat(
+    Math.ceil(textCharsPerShape / 54),
+  );
+  const shapes = Array.from({ length: shapeCount }, (_, i) =>
+    sp({
+      id: i + 2,
+      name: `Box ${i + 1}`,
+      spPr: xfrm(100_000, 100_000 + i * 200_000, 4_000_000, 400_000),
+      body: txBody(para(bodyText.slice(0, textCharsPerShape))),
+    }),
+  ).join("");
+  return new Uint8Array(pptxOf({ slides: [{ shapes }], parts: [ROOT_RELS] }));
+}
+
+function overflowDeck(shapeCount: number): Uint8Array {
+  const HEAD = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`;
+  const ROOT_RELS = {
+    name: "_rels/.rels",
+    data: `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>`,
+  };
+  const shapes = Array.from(
+    { length: shapeCount },
+    (_, i) =>
+      `<p:sp><p:nvSpPr><p:cNvPr id="${i + 2}" name="Small Box ${i + 1}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="457200" y="${200_000 + i * 200_000}"/><a:ext cx="1200000" cy="300000"/></a:xfrm></p:spPr><p:txBody><a:bodyPr><a:noAutofit/></a:bodyPr><a:lstStyle/>${para("Short.")}</p:txBody></p:sp>`,
+  ).join("");
+  return new Uint8Array(pptxOf({ slides: [{ shapes }], parts: [ROOT_RELS] }));
+}
+
+/** A minimal in-process client transport paired with StdioServerTransport over PassThrough streams. */
+function pairTransport(toServer: PassThrough, toClient: PassThrough): Transport {
+  let buf = "";
+  const transport: Transport = {
+    start: async () => {
+      toClient.on("data", (chunk: Buffer) => {
+        buf += chunk.toString("utf8");
+        let idx = buf.indexOf("\n");
+        while (idx !== -1) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (line) transport.onmessage?.(JSON.parse(line));
+          idx = buf.indexOf("\n");
+        }
+      });
+    },
+    send: async (message) => {
+      toServer.write(`${JSON.stringify(message)}\n`);
+    },
+    close: async () => {
+      toServer.end();
+      toClient.end();
+    },
+  };
+  return transport;
+}
+
+async function citeTokens(agent: Agent, documentIds: string[], want: number): Promise<string[]> {
+  const found: string[] = [];
+  for (const documentId of documentIds) {
+    let from: string | null | undefined;
+    do {
+      const part = structured<{ passages: { text: string }[]; next: string | null }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId, cited: true, ...(from && { from }) },
+        }),
+      );
+      for (const passage of part.passages) found.push(...tokensIn(passage.text));
+      from = part.next;
+    } while (from && found.length < want);
+    if (found.length >= want) break;
+  }
+  return found.slice(0, want);
+}
+
+function noteText(language: Language, tokens: readonly string[], badEvery = 0): string {
+  return tokens
+    .map((token, i) => {
+      const cite = badEvery > 0 && i % badEvery === 0 ? token.replace(/\]$/, "x]") : token;
+      return language === "en"
+        ? `Finding ${i}: the depot figures moved as the minutes record ${cite}.`
+        : `第${i}条发现：仓库数据如会议纪要所记录的那样变化${cite}。`;
+    })
+    .join(language === "en" ? " " : "");
+}
+
+interface Told {
+  citations: { cite: string; check: string; quote: string | null; text?: string }[];
+  found: number;
+  left?: string;
+}
+
+async function restOf(agent: Agent, told: Told, tag: string): Promise<Told["citations"]> {
+  const all = [...told.citations];
+  let left = told.left;
+  while (left) {
+    const { written, from } = parseWrittenAndFrom(left);
+    const page = await agent.callTool({
+      name: "check_citations",
+      arguments: { written, from },
+    });
+    expectWithinBound(page, tag);
+    const listed = structured<{ citations: Told["citations"]; left?: string }>(page);
+    all.push(...listed.citations);
+    left = listed.left;
+  }
+  return all;
+}
+
+describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=shared bound stays under Claude Code (50k chars), Codex (40k bytes / 10k tokens), and OpenCode (51.2k bytes) for both Latin and Chinese, and safeSlice never splits surrogate pairs; fails_when=a value over either limit passes resultFits or safeSlice leaves a lone surrogate
+  it("keeps the bound under each app's line and slices safely", () => {
+    expect(RESULT_BYTES).toBeLessThan(50_000);
+    expect(RESULT_BYTES).toBeLessThan(10_000 * 4);
+    expect(RESULT_BYTES).toBeLessThan(51_200);
+    expect(RESULT_TOKENS).toBeLessThan(10_000);
+    const at = { text: "a".repeat(RESULT_BYTES - 11) };
+    expect(resultSize(at).bytes).toBe(RESULT_BYTES);
+    expect(resultFits(at)).toBe(true);
+    expect(resultFits({ text: "a".repeat(RESULT_BYTES - 10) })).toBe(false);
+    expect(resultFits({ text: "仓".repeat(RESULT_TOKENS - 20) })).toBe(true);
+    expect(resultFits({ text: "仓".repeat(RESULT_TOKENS) })).toBe(false);
+    const emoji = "a😀b";
+    expect(safeSlice(emoji, 2)).toBe("a");
+    expect(safeSlice(emoji, 3)).toBe("a😀");
+  });
+
+  // protects=any oversized Tool result logs only tool name and sizes via agents.resultOverBound, never content; fails_when=oversized callback isn't called or leaks payload text
+  it("logs only tool name and sizes if any result ever exceeds the bound", async () => {
+    const secret = "SECRET_CANARY_PAYLOAD_999";
+    const huge = `${secret} ${"x".repeat(RESULT_BYTES + 2_000)}`;
+    const logged: { tool: string; size: Measured }[] = [];
+    const access = {
+      readRequest: async () => ({ mindId: null, title: "", request: huge }),
+    } as unknown as AgentAccess;
+    const { server } = createAgentServer(access, "0.0.0", false, (tool, size) => {
+      logged.push({ tool, size });
+    });
+    const toServer = new PassThrough();
+    const toClient = new PassThrough();
+    await server.connect(new StdioServerTransport(toServer, toClient));
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(pairTransport(toServer, toClient));
+    const res = await client.callTool({ name: "read_request", arguments: {} });
+    expect((res as { isError?: boolean }).isError ?? false).toBe(false);
+    expect(logged).toHaveLength(1);
+    expect(logged[0]?.tool).toBe("read_request");
+    expect(logged[0]?.size.bytes).toBeGreaterThan(RESULT_BYTES);
+    expect(JSON.stringify(logged)).not.toContain(secret);
+    await client.close();
+  });
+
+  for (const language of ["en", "zh-CN"] as const) {
+    it(`keeps every reading, writing, listing, canvas, check, analysis, deck and request Tool within the bound (${language})`, {
+      timeout: 600_000,
+    }, async () => {
+      const tempRoot = await createTempDataFolder();
+      const canvasFiles = createCanvasFiles(join(tempRoot, "Canvases"));
+      const bigReport =
+        language === "en"
+          ? `${"Row summary: northern depot shipped 4,812 cartons across all lanes. ".repeat(300)}`
+          : `${"行汇总：北区仓库各线路共发出四千八百一十二箱货物。".repeat(400)}`;
+      const bigRows = Array.from({ length: 20 }, (_, i) => [
+        `Depot-${i + 1}`,
+        4812 + i,
+        3960 + i,
+        language === "en" ? "Third quarter cold-store shipment" : "第三季度冷库发运记录",
+        language === "en" ? "Northern and southern route summary" : "南北线路汇总说明",
+        language === "en" ? "Approved capital budget schedule" : "已批准资本预算明细",
+      ]);
+      const analysisRuntime = createFakeAnalysisRuntime({
+        answer: () => ({
+          output: {
+            printed: bigReport,
+            results: [
+              { kind: "figure", name: "cartons", label: "Cartons", unit: null, value: 4812 },
+              ...Array.from({ length: 12 }, (_, t) => ({
+                kind: "table" as const,
+                name: `summary_${t + 1}`,
+                label: `Summary ${t + 1}`,
+                unit: null,
+                table: {
+                  columns: ["Depot", "Q3", "Prior", "Notes", "Routes", "Schedule"],
+                  rows: bigRows,
+                  totalRows: bigRows.length,
+                },
+              })),
+            ],
+          },
+        }),
+      });
+      const started = await startAgentsCore(replyingModel(), {
+        canvasFiles,
+        analysisRuntime,
+        deckFiles: createNodeDeckFiles(),
+      });
+      const { core, log } = started;
+      if (language !== "en") await core.updateSettings({ user: { language } });
+
+      const sources = await createSourceFolder();
+      const files: string[] = [];
+      for (let n = 1; n <= 6; n++) {
+        const chars = (n <= 3 ? 50_000 : 10_000) / (language === "en" ? 1 : 2.5);
+        files.push(await writeSourceFile(sources, `Doc ${n}.md`, minutes(language, n, chars)));
+      }
+      const unbrokenPath = await writeSourceFile(
+        sources,
+        "Unbroken.md",
+        minutes(language, 99, 60_000 / (language === "en" ? 1 : 2.5), false),
+      );
+      files.push(unbrokenPath);
+      const csvPath = await writeSourceFile(
+        sources,
+        "Shipments.csv",
+        "Depot,Cartons\nNorth,4812\nSouth,3960\n",
+      );
+      files.push(csvPath);
+      const widePath = join(sources, "Wide200.xlsx");
+      await writeFile(widePath, wideWorkbook(200, 200));
+      files.push(widePath);
+      const deck120Path = join(sources, `Deck120-${language}.pptx`);
+      await writeFile(deck120Path, numberedDeck(120, language));
+      files.push(deck120Path);
+      const deckDense15Path = join(sources, `Dense15-${language}.pptx`);
+      await writeFile(deckDense15Path, numberedDeck(15, language, 80));
+      files.push(deckDense15Path);
+      const deckManyShapesPath = join(sources, `Shapes60-${language}.pptx`);
+      await writeFile(deckManyShapesPath, singleSlideWithManyShapes(60, 700));
+      files.push(deckManyShapesPath);
+      const deckOneMonsterPath = join(sources, `Monster1-${language}.pptx`);
+      await writeFile(deckOneMonsterPath, singleSlideWithManyShapes(1, 45_000));
+      files.push(deckOneMonsterPath);
+      const deckOverflowPath = join(sources, `Overflow40-${language}.pptx`);
+      await writeFile(deckOverflowPath, overflowDeck(40));
+      files.push(deckOverflowPath);
+
+      const added = await addAndProcess(core, files);
+      const byName = (prefix: string) => {
+        const found = added.find((doc) => doc.name.startsWith(prefix));
+        if (!found) throw new Error(`Missing Document ${prefix}`);
+        return found;
+      };
+      const mdIds = added.filter((doc) => doc.name.startsWith("Doc ")).map((doc) => doc.id);
+      const unbroken = byName("Unbroken");
+      const csv = byName("Shipments");
+      const wideBook = byName("Wide200");
+      const deck120 = byName(`Deck120-${language}`);
+      const deckDense15 = byName(`Dense15-${language}`);
+      const deckManyShapes = byName(`Shapes60-${language}`);
+      const deckOneMonster = byName(`Monster1-${language}`);
+      const deckOverflow = byName(`Overflow40-${language}`);
+
+      const folder = await core.createLibraryGroup({ name: "Ops", description: "Operations." });
+      for (const each of added) await core.assignDocumentGroup(each.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { launch, pairing } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      const call = async (name: string, args: Record<string, unknown>, label = name) => {
+        const result = await agent.callTool({ name, arguments: args }, undefined, {
+          timeout: 300_000,
+        });
+        expectWithinBound(result, `${language}:${label}`);
+        return result;
+      };
+      const query = language === "en" ? "depot cartons quarter" : "仓库 货物 季度";
+
+      // 1. search & read_passages (long doc, no-paragraph-break doc, around-read, 200-col workbook)
+      const searched = structured<{ passages: { passageId: string; location: string | null }[] }>(
+        await call("search", { query, cited: true }),
+      );
+      expect(searched.passages.length).toBeGreaterThan(0);
+      for (const p of searched.passages) {
+        if (p.location) expect(p.location.length).toBeLessThanOrEqual(200);
+      }
+      const unbrokenSearch = structured<{
+        passages: { passageId: string; location: string | null }[];
+        left?: string;
+      }>(
+        await call(
+          "search",
+          { query: language === "en" ? "item 99-0" : "第99-0项", cited: true },
+          "search(unbroken)",
+        ),
+      );
+      expect(unbrokenSearch.passages.length).toBeGreaterThan(0);
+      for (const p of unbrokenSearch.passages) {
+        if (p.location) expect(p.location.length).toBeLessThanOrEqual(200);
+      }
+
+      for (const [docId, tag] of [
+        [mdIds[0] ?? "", "read_passages(50k)"],
+        [unbroken.id, "read_passages(unbroken)"],
+        [wideBook.id, "read_passages(wide200)"],
+      ] as const) {
+        let from: string | null | undefined;
+        let parts = 0;
+        do {
+          const part = structured<{ next: string | null; left?: string }>(
+            await call(
+              "read_passages",
+              { documentId: docId, cited: true, ...(from && { from }) },
+              tag,
+            ),
+          );
+          if (part.next) expect(part.left).toBeTruthy();
+          from = part.next;
+          parts++;
+        } while (from && parts < 60);
+        expect(from, tag).toBeFalsy();
+      }
+      // Around-read on a long Document
+      const firstDocPart = structured<{ passages: { passageId: string; text: string }[] }>(
+        await call("read_passages", { documentId: mdIds[0] ?? "" }),
+      );
+      const firstPassageId = firstDocPart.passages[0]?.passageId ?? "";
+      const firstPassageText = firstDocPart.passages[0]?.text ?? "";
+      await call(
+        "read_passages",
+        { passageId: firstPassageId, before: 3, after: 3, cited: true },
+        "read_passages(around)",
+      );
+
+      // 2. cite (200 quotes at once) & show_citation (on Unbroken.md)
+      const quoteSample =
+        firstPassageText
+          .split("\n")
+          .find((line) => line.length > 20 && !line.startsWith("#"))
+          ?.slice(0, 60) ?? "";
+      expect(quoteSample.length).toBeGreaterThan(10);
+      const citedMany = structured<{ citations: { cite: string | null }[]; left?: string }>(
+        await call(
+          "cite",
+          {
+            citations: Array.from({ length: 200 }, (_, i) => ({
+              passageId: firstPassageId,
+              quote: i % 2 === 0 ? quoteSample : `${quoteSample} missing-${i}`,
+            })),
+          },
+          "cite(200)",
+        ),
+      );
+      expect(citedMany.citations.length).toBeGreaterThan(0);
+      const mintedToken = citedMany.citations.find((each) => each.cite)?.cite ?? "";
+      expect(mintedToken).toMatch(/^\[cite:/);
+
+      const unbrokenFirst = structured<{ passages: { passageId: string; text: string }[] }>(
+        await call("read_passages", { documentId: unbroken.id, cited: true }),
+      );
+      const unbrokenCite = tokensIn(unbrokenFirst.passages[0]?.text ?? "")[0] ?? mintedToken;
+      const shown = structured<{ shown: true; location: string | null }>(
+        await call("show_citation", { cite: unbrokenCite }),
+      );
+      expect(shown.shown).toBe(true);
+      if (shown.location) expect(shown.location.length).toBeLessThanOrEqual(200);
+
+      // 3. list_sorting & propose_sorting
+      const sortingBatch = structured<{
+        documents: { id: string; version: string }[];
+        next: string | null;
+      }>(await call("list_sorting", {}));
+      expect(sortingBatch.documents.length).toBeGreaterThan(0);
+      await call("propose_sorting", {
+        proposals: sortingBatch.documents.slice(0, 2).map((doc) => ({
+          documentId: doc.id,
+          version: doc.version,
+          folderId: folder.id,
+        })),
+      });
+
+      // 4. check_citations (chat draft 300 cites, wrong citation fixability, unknown written id)
+      const tokens = await citeTokens(agent, mdIds, 300);
+      expect(tokens.length).toBe(300);
+      const draft = noteText(language, tokens);
+      let checked = 0;
+      let from = 0;
+      for (;;) {
+        const page = structured<{ citations: unknown[]; left?: string }>(
+          await call("check_citations", { text: draft, from }, "check_citations(draft)"),
+        );
+        checked += page.citations.length;
+        if (!page.left) break;
+        from = parseFrom(page.left);
+      }
+      expect(checked).toBe(300);
+
+      const unknownWritten = refusalText(
+        await agent.callTool({
+          name: "check_citations",
+          arguments: { written: "no-such-write", from: 0 },
+        }),
+      );
+      expect(unknownWritten).toContain("20");
+
+      // Wrong citation still gives enough quote + passage excerpt to fix it
+      const wrongInline = `[cite:${firstPassageId}: wrong quote that is not in the passage]`;
+      const wrongMade = structured<Told & { mindId: string }>(
+        await call("create_mind", {
+          title: "Wrong cite",
+          markdown: `${language === "en" ? "Claim" : "陈述"} ${wrongInline}.`,
+          folderId: folder.id,
+        }),
+      );
+      expect(wrongMade.found).toBe(0);
+      expect(wrongMade.citations).toHaveLength(1);
+      expect(wrongMade.citations[0]?.check).toBe("not-found");
+      expect((wrongMade.citations[0]?.text ?? "").length).toBeGreaterThan(30);
+
+      // 5. create_mind, propose_changes (0/1-in-3/all bad + waiting + size refusals), save_as_word
+      for (const badEvery of [0, 3, 1]) {
+        const markdown = noteText(language, tokens, badEvery);
+        const made = structured<Told & { mindId: string }>(
+          await call(
+            "create_mind",
+            { title: `Summary ${badEvery}`, markdown, folderId: folder.id },
+            `create_mind(bad=${badEvery})`,
+          ),
+        );
+        const needing = await restOf(agent, made, `${language}:check_citations(written)`);
+        const bad = badEvery === 0 ? 0 : Math.ceil(300 / badEvery);
+        expect(needing).toHaveLength(bad);
+        expect(made.found).toBe(300 - bad);
+        for (const each of needing) {
+          expect(each.check).not.toBe("found");
+          expect(each.cite).toMatch(/^\[cite:/);
+        }
+
+        const mind = await core.createMind({ title: `Changed ${badEvery}`, folderId: folder.id });
+        const { version } = structured<{ version: string }>(
+          await call("read_mind", { mindId: mind.id, named: true }),
+        );
+        const half = Math.floor(markdown.length / 2);
+        const proposed = await call(
+          "propose_changes",
+          {
+            mindId: mind.id,
+            version,
+            changes: [
+              { paragraph: "¶0+", text: markdown.slice(0, half) },
+              { paragraph: "¶+", text: markdown.slice(half) },
+            ],
+          },
+          `propose_changes(bad=${badEvery})`,
+        );
+        const told = structured<
+          Told & { markdown?: string; nextOffset?: unknown; version: string }
+        >(proposed);
+        expect(told.markdown).toBeUndefined();
+        expect(told.nextOffset).toBeUndefined();
+        expect(told.version).toBeTruthy();
+        expect(
+          (await restOf(agent, told, `${language}:check_citations(written)`)).length + told.found,
+        ).toBeGreaterThanOrEqual(299);
+
+        if (badEvery !== 3) {
+          const saved = structured<Told & { fileId: string }>(
+            await call(
+              "save_as_word",
+              { title: `Word ${badEvery}`, markdown, folderId: folder.id },
+              `save_as_word(bad=${badEvery})`,
+            ),
+          );
+          const savedRest = await restOf(agent, saved, `${language}:check_citations(written)`);
+          expect(savedRest.length + saved.found).toBe(300);
+        }
+      }
+
+      // Size refusals tell the AI what to do next
+      const refCreate = refusalText(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: { title: "Too big", markdown: "a".repeat(100_001), folderId: folder.id },
+        }),
+      );
+      expect(refCreate).toContain("propose_changes");
+      expect(refCreate).toContain("¶+");
+
+      const refMind = await core.createMind({ title: "Refusal target", folderId: folder.id });
+      const refVer = structured<{ version: string }>(
+        await call("read_mind", { mindId: refMind.id, named: true }),
+      ).version;
+      const refTooLong = refusalText(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: refMind.id,
+            version: refVer,
+            changes: [{ paragraph: "¶0+", text: "a".repeat(20_001) }],
+          },
+        }),
+      );
+      expect(refTooLong).toContain("¶+");
+      expect(refTooLong).toContain("50");
+      const refTooMany = refusalText(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: refMind.id,
+            version: refVer,
+            changes: Array.from({ length: 51 }, (_, i) => ({
+              paragraph: i === 0 ? "¶0+" : "¶+",
+              text: `Line ${i}`,
+            })),
+          },
+        }),
+      );
+      expect(refTooMany).toContain("version");
+
+      // 6. read_mind (60,000-char Note plain & named; also record ZH page count & elapsed ms)
+      const sentence =
+        language === "en"
+          ? "The depot figures moved as recorded in the minutes of the weekly meeting. "
+          : "仓库数据按照每周会议纪要所记录的情况发生了变化，这一点需要进一步核实。";
+      const paragraph = sentence.repeat(4).trim();
+      const longText = Array.from(
+        { length: Math.ceil(60_000 / (paragraph.length + 2)) },
+        () => paragraph,
+      ).join("\n\n");
+      const { mindId: longMindId } = structured<{ mindId: string }>(
+        await call("create_mind", { title: "Long", markdown: longText, folderId: folder.id }),
+      );
+      for (const named of [false, true]) {
+        let offset: number | null = 0;
+        let read = "";
+        let pages = 0;
+        const startedAt = Date.now();
+        while (offset !== null) {
+          const part: { markdown: string; nextOffset: number | null; left?: string } = structured(
+            await call(
+              "read_mind",
+              { mindId: longMindId, offset, ...(named && { named: true }) },
+              named ? "read_mind(60k,named)" : "read_mind(60k)",
+            ),
+          );
+          if (part.nextOffset !== null) expect(part.left).toContain(String(part.nextOffset));
+          read += part.markdown;
+          offset = part.nextOffset;
+          pages++;
+        }
+        if (MEASURE) {
+          console.log(
+            `[read_mind 60k ${language} named=${named}] pages=${pages} ms=${Date.now() - startedAt} chars=${read.length}`,
+          );
+        }
+        expect(read.replace(/¶\d+/g, "").replace(/\s+/g, "")).toContain(
+          longText.trim().replace(/\s+/g, "").slice(0, 2000),
+        );
+      }
+
+      // 7. check_mind_yourself & report_check (200-sentence Note)
+      const twoHundred = Array.from({ length: 200 }, (_, i) =>
+        language === "en"
+          ? `Claim ${i + 1}: northern depot shipped ${4_800 + i} cartons in quarter three.`
+          : `第${i + 1}条陈述：北区仓库第三季度发出了${4_800 + i}箱货物。`,
+      ).join("\n\n");
+      const { mindId: checkId } = structured<{ mindId: string }>(
+        await call("create_mind", {
+          title: "To Check 200",
+          markdown: twoHundred,
+          folderId: folder.id,
+        }),
+      );
+      let checkFrom = 1;
+      let seenSentences = 0;
+      let taskToken = "";
+      for (;;) {
+        const page = structured<{
+          task: string;
+          sentences: { n: number; text: string }[];
+          more?: string;
+        }>(
+          await call(
+            "check_mind_yourself",
+            { mindId: checkId, ...(checkFrom > 1 && { from: checkFrom }) },
+            "check_mind_yourself(200)",
+          ),
+        );
+        taskToken = page.task;
+        seenSentences += page.sentences.length;
+        if (!page.more) break;
+        checkFrom = parseFrom(page.more);
+      }
+      expect(seenSentences).toBeGreaterThanOrEqual(200);
+      const reported = structured<{ marked: number; unconfirmed: number[]; unreported: number[] }>(
+        await call(
+          "report_check",
+          {
+            mindId: checkId,
+            task: taskToken,
+            results: Array.from({ length: 200 }, (_, i) => ({
+              n: i + 1,
+              verdict: "supported",
+              cites: ["[cite:bad00000]"],
+            })),
+          },
+          "report_check(200)",
+        ),
+      );
+      expect(reported.unconfirmed.length).toBeGreaterThan(0);
+
+      // 8. run_analysis (50k-char report paged by runId + offset, plus reach re-check)
+      const firstRun = structured<{
+        id: string | null;
+        report: string;
+        nextOffset?: number | null;
+        left?: string;
+      }>(
+        await call(
+          "run_analysis",
+          {
+            title: "Big print",
+            inputs: [{ name: "shipments", documentId: csv.id }],
+            code: 'result("cartons", 4812)',
+          },
+          "run_analysis(50k)",
+        ),
+      );
+      expect(firstRun.id).toBeTruthy();
+      expect(firstRun.nextOffset).toBeTruthy();
+      expect(firstRun.left).toBeTruthy();
+      let fullReport = firstRun.report;
+      let nextRunOffset = firstRun.nextOffset ?? null;
+      let runLeft = firstRun.left;
+      while (nextRunOffset !== null && runLeft) {
+        const { runId, offset } = parseRunAndOffset(runLeft);
+        const page = structured<{
+          report: string;
+          nextOffset?: number | null;
+          left?: string;
+        }>(await call("run_analysis", { runId, offset }, "run_analysis(page)"));
+        fullReport += page.report;
+        nextRunOffset = page.nextOffset ?? null;
+        runLeft = page.left;
+      }
+      expect(fullReport).toContain("Summary 12");
+      expect(fullReport.length).toBeGreaterThan(25_000);
+
+      // 9. publish_canvas, update_canvas, read_canvas (minted tokens + 1,200 unknown + 60 refused)
+      const mintedForCanvas = Array.from({ length: 300 }, () => mintedToken);
+      const canvasHtml = `<!doctype html><title>Page</title><body>${mintedForCanvas
+        .map((token, i) => `<p>${language === "en" ? "Point" : "要点"} ${i} ${token}</p>`)
+        .join("")}${`<p>${sentence}</p>`.repeat(800)}</body>`;
+      const published = structured<{
+        canvasId: string;
+        version: number;
+        found: number;
+        citations: unknown[];
+      }>(
+        await call(
+          "publish_canvas",
+          { title: "Page", html: canvasHtml, folderId: folder.id },
+          "publish_canvas(300)",
+        ),
+      );
+      expect(published.found).toBe(1);
+      expect(published.citations).toEqual([]);
+
+      let canvasAt: number | null = 0;
+      let canvasParts = 0;
+      while (canvasAt !== null && canvasParts < 40) {
+        const part: { nextOffset: number | null; left?: string } = structured(
+          await call(
+            "read_canvas",
+            { canvasId: published.canvasId, offset: canvasAt },
+            "read_canvas(long)",
+          ),
+        );
+        if (part.nextOffset !== null) expect(part.left).toContain(String(part.nextOffset));
+        canvasAt = part.nextOffset;
+        canvasParts++;
+      }
+      expect(canvasAt).toBeNull();
+
+      const badCanvasHtml = `<!doctype html><title>Bad</title><body>${Array.from(
+        { length: 1_200 },
+        (_, i) => `<p>Bad [cite:zz${String(i).padStart(6, "0")}]</p>`,
+      ).join("")}${Array.from(
+        { length: 60 },
+        (_, i) => `<img src="https://example.invalid/pic-${i}.png">`,
+      ).join("")}</body>`;
+      const updatedCanvas = structured<{
+        canvasId: string;
+        found: number;
+        citations: { cite: string; found: boolean }[];
+        refused: { item: string; reason: string }[];
+        left?: string;
+      }>(
+        await call(
+          "update_canvas",
+          { canvasId: published.canvasId, version: published.version, html: badCanvasHtml },
+          "update_canvas(1200bad+60ref)",
+        ),
+      );
+      expect(updatedCanvas.found).toBe(0);
+      expect(updatedCanvas.left).toBeTruthy();
+      const canvasRest = await restOf(
+        agent,
+        {
+          citations: updatedCanvas.citations.map((c) => ({
+            cite: c.cite,
+            check: "unknown",
+            quote: null,
+          })),
+          found: updatedCanvas.found,
+          left: updatedCanvas.left,
+        },
+        `${language}:check_citations(canvas)`,
+      );
+      expect(canvasRest).toHaveLength(1_200);
+
+      // 10. hand_over_file (normal deck + >1,000 typed-in numbers workbook)
+      const handOverDir = await createTempDataFolder();
+      const smallDeckPath = join(handOverDir, "Small.pptx");
+      await writeFile(smallDeckPath, numberedDeck(3, language, 2));
+      await call(
+        "hand_over_file",
+        { path: smallDeckPath, folderId: folder.id },
+        "hand_over_file(deck)",
+      );
+
+      const bigBookPath = join(handOverDir, "Over1000.xlsx");
+      await writeFile(bigBookPath, wideWorkbook(25, 50)); // 1,250 typed-in numbers
+      const bigBookHand = structured<{
+        status: string;
+        mindId: string | null;
+        formulas: unknown;
+        why: string | null;
+      }>(
+        await call(
+          "hand_over_file",
+          { path: bigBookPath, folderId: folder.id },
+          "hand_over_file(>1000nums)",
+        ),
+      );
+      expect(bigBookHand.status).toBe("not-checked");
+      expect(bigBookHand.mindId).toBeNull();
+      expect(bigBookHand.formulas).toBeNull();
+      expect(bigBookHand.why).toBeTruthy();
+
+      // 11. read_deck (120 slides, dense 15 slides, 60-shape single slide, monster 1-shape slide) & propose_deck_changes
+      let remainingSlides: number[] | undefined;
+      let totalSlidesRead = 0;
+      let deckPages = 0;
+      do {
+        const deckRes = structured<{
+          slides: { slide: number }[];
+          truncated?: boolean;
+          nextSlides?: number[];
+          left?: string;
+        }>(
+          await call(
+            "read_deck",
+            { documentId: deck120.id, ...(remainingSlides && { slides: remainingSlides }) },
+            "read_deck(120)",
+          ),
+        );
+        totalSlidesRead += deckRes.slides.length;
+        if (deckRes.truncated) {
+          expect(deckRes.left).toBeTruthy();
+          expect(deckRes.nextSlides?.length).toBeGreaterThan(0);
+        }
+        remainingSlides = deckRes.nextSlides;
+        deckPages++;
+      } while (remainingSlides && remainingSlides.length > 0 && deckPages < 30);
+      expect(totalSlidesRead).toBe(120);
+
+      const denseRes = structured<{ truncated?: boolean; nextSlides?: number[]; left?: string }>(
+        await call("read_deck", { documentId: deckDense15.id }, "read_deck(dense15)"),
+      );
+      expect(denseRes.truncated).toBe(true);
+      expect(denseRes.left).toBeTruthy();
+
+      let fromShape = 0;
+      let shapesSeen = 0;
+      for (let page = 0; page < 15; page++) {
+        const shapesRes = structured<{
+          slides: { shapes: unknown[] }[];
+          nextShape?: number;
+          left?: string;
+        }>(
+          await call(
+            "read_deck",
+            { documentId: deckManyShapes.id, slides: [1], ...(fromShape > 0 && { fromShape }) },
+            "read_deck(60shapes)",
+          ),
+        );
+        shapesSeen += shapesRes.slides[0]?.shapes.length ?? 0;
+        if (!shapesRes.nextShape) break;
+        expect(shapesRes.left).toBeTruthy();
+        fromShape = shapesRes.nextShape;
+      }
+      expect(shapesSeen).toBe(60);
+
+      const monsterRes = structured<{ truncated?: boolean; left?: string }>(
+        await call("read_deck", { documentId: deckOneMonster.id }, "read_deck(monster1)"),
+      );
+      expect(monsterRes.truncated).toBe(true);
+      expect(monsterRes.left).toBeTruthy();
+
+      const ovRead = structured<{
+        version: string;
+        slides: { shapes: { shapeId: string }[] }[];
+      }>(await call("read_deck", { documentId: deckOverflow.id }));
+      const ovShapes = ovRead.slides[0]?.shapes ?? [];
+      const ovProposed = structured<{
+        status: string;
+        overflow: unknown[];
+        unfoundCitations?: string[];
+        left?: string;
+      }>(
+        await call(
+          "propose_deck_changes",
+          {
+            documentId: deckOverflow.id,
+            version: ovRead.version,
+            changes: ovShapes.map((shape, i) => ({
+              kind: "text",
+              slide: 1,
+              shape: shape.shapeId,
+              paragraphs: [
+                `${"Long overflowing paragraph that will not fit inside a tiny box. ".repeat(6)} ${Array.from({ length: 60 }, (__, j) => `[cite:b${String(i * 60 + j).padStart(7, "0")}]`).join(" ")}`,
+              ],
+            })),
+          },
+          "propose_deck_changes(40ov+2400bad)",
+        ),
+      );
+      expect(ovProposed.status).toBe("waiting");
+      expect(ovProposed.left).toBeTruthy();
+
+      // 12. read_request (20,000-char selection: whole in EN, clipped with explicit pointer in ZH)
+      const hugeSelection = sentence.repeat(Math.ceil(20_000 / sentence.length)).slice(0, 20_000);
+      await core.askAgent({
+        pairingId: pairing.id,
+        mindId: longMindId,
+        ask: { kind: "selection", action: "explain", text: hugeSelection },
+      });
+      const reqNote = structured<{ request: string }>(
+        await call("read_request", { note: "Long" }, "read_request(note20k)"),
+      );
+      expect(reqNote.request).toContain(longMindId);
+      if (language === "zh-CN") expect(reqNote.request).toContain("read_mind");
+      else expect(reqNote.request).toContain(hugeSelection);
+
+      await core.askAgent({
+        pairingId: pairing.id,
+        mindId: null,
+        ask: {
+          kind: "selection",
+          action: "ask",
+          text: hugeSelection,
+          documentId: mdIds[0],
+        },
+      });
+      const reqDoc = structured<{ request: string }>(
+        await call("read_request", {}, "read_request(doc20k)"),
+      );
+      if (language === "zh-CN") {
+        expect(reqDoc.request).toContain(mdIds[0] ?? "");
+        expect(reqDoc.request).toContain("read_passages");
+      } else {
+        expect(reqDoc.request).toContain(hugeSelection);
+      }
+
+      // 13. list_minds (300 Notes + Documents -> newest first, paged with after)
+      const title =
+        language === "en"
+          ? "Weekly operations review for the northern depot and the southern yard"
+          : "北区仓库与南区堆场的每周运营复盘会议纪要";
+      for (let n = 0; n < 300; n++) {
+        await core.createMind({ title: `${title} ${n}`, folderId: folder.id });
+      }
+      const seen = new Set<string>();
+      let after: string | undefined;
+      for (;;) {
+        const list = structured<{ folders: { minds: { id: string }[] }[]; left?: string }>(
+          await call("list_minds", after ? { after } : {}, "list_minds(300)"),
+        );
+        for (const each of list.folders.flatMap((eachFolder) => eachFolder.minds)) {
+          seen.add(each.id);
+        }
+        if (!list.left) break;
+        after = parseAfter(list.left);
+      }
+      expect(seen.size).toBeGreaterThanOrEqual(300);
+
+      // Zero runtime oversize warnings logged anywhere during the full 24-Tool run
+      expect(log.lines.filter((line) => line.includes("agents.resultOverBound"))).toEqual([]);
+      await agent.close();
+    });
+  }
+
+  // protects=ask, check_mind, and a 480-slide read_deck stay within the bound and tell what didn't fit; fails_when=a huge Answer, 60-claim check_mind, or 480-slide deck crosses 32 kB / 8k tokens or omits left
+  it("bounds ask (50k Answer), check_mind (60 claims), and read_deck (480 slides)", {
+    timeout: 300_000,
+  }, async () => {
+    const sources = await createSourceFolder();
+    const docPath = await writeSourceFile(sources, "Depot.md", minutes("en", 1, 8_000));
+    const deck480Path = join(sources, "Deck480.pptx");
+    await writeFile(deck480Path, numberedDeck(480, "en", 3));
+
+    // ask: 50,000-char Answer with 60 Citations
+    const hugeAnswer = Array.from(
+      { length: 60 },
+      (_, i) =>
+        `Section ${i + 1}: ${"The northern depot shipped 4,812 cartons in the third quarter, up from 3,960 a year earlier. ".repeat(9)} [^${i + 1}].`,
+    ).join("\n\n");
+    const askModel = citingModel({
+      query: "depot cartons",
+      records: (passages) =>
+        Array.from({ length: 60 }, (_, i) => ({
+          marker: i + 1,
+          passage: passages[0]?.id,
+          quote: "The northern depot shipped 4,812 cartons in the third quarter",
+        })),
+      answer: hugeAnswer,
+    });
+    const askStarted = await startAgentsCore(askModel, { deckFiles: createNodeDeckFiles() });
+    const askDocs = await addAndProcess(askStarted.core, [docPath, deck480Path]);
+    const askFolder = await askStarted.core.createLibraryGroup({ name: "Ops", description: "Ops" });
+    for (const d of askDocs) await askStarted.core.assignDocumentGroup(d.id, askFolder.id);
+    await askStarted.core.setAgentsEnabled(true);
+    const { launch: askLaunch } = await askStarted.core.connectAgent({
+      name: "Claude Code",
+      folderIds: [askFolder.id],
+      propose: true,
+    });
+    const askAgent = await connectLegacyAgent(askLaunch);
+    const answered = await askAgent.callTool({
+      name: "ask",
+      arguments: { question: "Summarize all 60 sections of depot cartons." },
+    });
+    expectWithinBound(answered, "en:ask(50k+60cites)");
+    const askOut = structured<{ answer: string; citations: { cite: string }[]; left?: string }>(
+      answered,
+    );
+    expect(askOut.left).toBeTruthy();
+    for (const c of askOut.citations) expect(askOut.answer).toContain(c.cite);
+
+    // read_deck on 480 slides: bounded with nextSlides & left naming 480
+    const deck480 = askDocs.find((d) => d.name.startsWith("Deck480"));
+    if (!deck480) throw new Error("Deck480 missing");
+    const d480 = await askAgent.callTool({
+      name: "read_deck",
+      arguments: { documentId: deck480.id },
+    });
+    expectWithinBound(d480, "en:read_deck(480)");
+    const d480Out = structured<{ truncated?: boolean; nextSlides?: number[]; left?: string }>(d480);
+    expect(d480Out.truncated).toBe(true);
+    expect(d480Out.nextSlides?.length).toBeGreaterThan(400);
+    expect(d480Out.left).toContain("480");
+    expect(askStarted.log.lines.filter((line) => line.includes("agents.resultOverBound"))).toEqual(
+      [],
+    );
+    await askAgent.close();
+
+    // check_mind: 60 contradicted claims with long explanations
+    const checkDocPath = await writeSourceFile(
+      sources,
+      "Batches.md",
+      Array.from(
+        { length: 60 },
+        (_, i) => `Depot batch ${i + 1} shipped 4,812 cartons in the third quarter, below plan.`,
+      ).join("\n\n"),
+    );
+    const claims = Array.from(
+      { length: 60 },
+      (_, i) => `Depot batch ${i + 1} shipped 4,812 cartons in the third quarter.`,
+    );
+    const plans = Object.fromEntries(
+      claims.map((sentence, i) => [
+        sentence,
+        {
+          verdict: "contradicted" as const,
+          quote: `Depot batch ${i + 1} shipped 4,812 cartons in the third quarter, below plan.`,
+          says: `The minutes explicitly note that batch ${i + 1} was below plan: ${"4,812 cartons were shipped below target rather than on plan. ".repeat(12)}`,
+        },
+      ]),
+    );
+    const checkStarted = await startAgentsCore(checkingModel(plans));
+    const [checkDoc] = await addAndProcess(checkStarted.core, [checkDocPath]);
+    const checkFolder = await checkStarted.core.createLibraryGroup({
+      name: "Ops",
+      description: "Ops",
+    });
+    if (checkDoc) await checkStarted.core.assignDocumentGroup(checkDoc.id, checkFolder.id);
+    await checkStarted.core.setAgentsEnabled(true);
+    const { launch: checkLaunch } = await checkStarted.core.connectAgent({
+      name: "Claude Code",
+      folderIds: [checkFolder.id],
+      propose: true,
+    });
+    const checkAgent = await connectLegacyAgent(checkLaunch);
+    const made = structured<{ mindId: string }>(
+      await checkAgent.callTool({
+        name: "create_mind",
+        arguments: { title: "60 Claims", markdown: claims.join("\n\n"), folderId: checkFolder.id },
+      }),
+    );
+    let checkRes: unknown;
+    let checkOut: { status: string; needLook: number; claims: unknown[]; left?: string } | null =
+      null;
+    for (let tries = 0; tries < 40; tries++) {
+      checkRes = await checkAgent.callTool({
+        name: "check_mind",
+        arguments: { mindId: made.mindId },
+      });
+      expectWithinBound(checkRes, "en:check_mind(60claims)");
+      checkOut = structured(checkRes);
+      if (checkOut && checkOut.status === "checked") break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(checkOut?.status).toBe("checked");
+    expect(checkOut?.needLook, JSON.stringify(checkOut)).toBe(60);
+    expect(checkOut?.left).toBeTruthy();
+    expect(
+      checkStarted.log.lines.filter((line) => line.includes("agents.resultOverBound")),
+    ).toEqual([]);
+    await checkAgent.close();
+
+    if (MEASURE) {
+      console.log("\n=== AFTER MAX TOOL SIZES ===");
+      for (const [k, v] of [...maxByTool.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+        console.log(`${k.padEnd(42)} chars=${v.chars} bytes=${v.bytes} tokens=${v.tokens}`);
+      }
+    }
+  });
+});

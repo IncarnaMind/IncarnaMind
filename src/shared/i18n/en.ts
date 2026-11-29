@@ -8726,6 +8726,90 @@ export const en = {
     "{folder} keeps its work inside it, so it can’t share an agent with other Folders.",
   "agents.problem.not-found":
     "No such passage, Document, note or Citation in the Folders shared with this agent.",
+  "agents.written.left.one":
+    "One more Citation that needs a look isn’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}.",
+  "agents.written.left.other":
+    "{count} more Citations that need a look aren’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}.",
+  "agents.written.nothingLeft":
+    "Nothing is left to list for that: every Citation that needs a look was in the write’s result. A write’s id is listed only until 20 more writes on this connection.",
+  "agents.check.left.one":
+    "One more Citation isn’t listed, to keep this answer short: call check_citations again with the same text and from {from}.",
+  "agents.check.left.other":
+    "{count} more Citations aren’t listed, to keep this answer short: call check_citations again with the same text and from {from}.",
+  "agents.mind.left":
+    "Not the whole Note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.canvas.left":
+    "Not the whole Canvas: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.request.clipped":
+    "The request’s last {count} characters aren’t here, to keep this answer short: {rest}",
+  "agents.request.restInNote":
+    "they are words of the Note it is about: read_mind with mindId “{mindId}” reads them.",
+  "agents.request.restInDocument":
+    "they are words of the Document in front: read_passages with documentId “{documentId}” reads them.",
+  "agents.request.restNowhere": "ask the User for the rest of what they asked.",
+  "agents.mind.listLeft.one":
+    "One older Note isn’t listed, to keep this answer short: list_minds with after “{after}” lists it.",
+  "agents.mind.listLeft.other":
+    "{count} older Notes aren’t listed, to keep this answer short: list_minds with after “{after}” lists them.",
+  "agents.mind.afterUnknown":
+    "No Note in this list has that id: call list_minds without after, then pass the id its left line names.",
+  "agents.create.tooLong":
+    "The markdown is longer than {max} characters. Write the first {max} with create_mind, then add the rest with propose_changes (¶+), {change} characters a change.",
+  "agents.handOver.left.one":
+    "One more item from the check isn’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check Note.",
+  "agents.handOver.left.other":
+    "{count} more items from the check aren’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check Note.",
+  "agents.handOver.leftNoNote.one":
+    "One more item from the check isn’t listed, to keep this answer short.",
+  "agents.handOver.leftNoNote.other":
+    "{count} more items from the check aren’t listed, to keep this answer short.",
+  "agents.deck.left.one":
+    "Not the whole deck: 1 of {total} slides remains (slide {first}). Call read_deck with slides [{first}].",
+  "agents.deck.left.other":
+    "Not the whole deck: {count} of {total} slides remain (slides {first}–{last}). Call read_deck with slides set to the next ones from nextSlides.",
+  "agents.deck.shapesLeft.one":
+    "1 more shape on slide {slide} didn’t fit: call read_deck with slides [{slide}] and fromShape {fromShape}.",
+  "agents.deck.shapesLeft.other":
+    "{count} more shapes on slide {slide} didn’t fit: call read_deck with slides [{slide}] and fromShape {fromShape}.",
+  "agents.deck.shapeClipped":
+    "A shape or speaker note on slide {slide} was clipped to fit: read_passages reads the deck’s full text.",
+  "agents.deck.proposeLeft.one":
+    "1 more warning wasn’t listed, to keep this answer short ({overflow} overflow, {unfound} unfound Citations).",
+  "agents.deck.proposeLeft.other":
+    "{count} more warnings weren’t listed, to keep this answer short ({overflow} overflow, {unfound} unfound Citations).",
+  "agents.search.left.one":
+    "1 more passage on this page didn’t fit: narrow the query or read the Document with read_passages.",
+  "agents.search.left.other":
+    "{count} more passages on this page didn’t fit: narrow the query or read the Document with read_passages.",
+  "agents.search.clipped":
+    "This passage was clipped to fit: call read_passages with passageId “{passageId}” to read it in parts.",
+  "agents.ask.left":
+    "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
+  "agents.write.refusedLeft.one": "1 more refused item wasn’t listed, to keep this answer short.",
+  "agents.write.refusedLeft.other":
+    "{count} more refused items weren’t listed, to keep this answer short.",
+  "agents.mind.listDocsTrimmed":
+    "Some Folders hold more Documents than are listed here: search finds them.",
+  "agents.mind.listFoldersLeft.one": "1 more Folder didn’t fit in this list.",
+  "agents.mind.listFoldersLeft.other": "{count} more Folders didn’t fit in this list.",
+  "agents.check.claimsLeft.one":
+    "1 more checked claim didn’t fit here: read_mind reads the Note’s marks.",
+  "agents.check.claimsLeft.other":
+    "{count} more checked claims didn’t fit here: read_mind reads the Note’s marks.",
+  "agents.check.sentencesLeft.one":
+    "1 of {total} sentences remains: call check_mind_yourself with from {from}.",
+  "agents.check.sentencesLeft.other":
+    "{count} of {total} sentences remain: call check_mind_yourself with from {from}.",
+  "agents.check.sheetsClipped":
+    "Some workbook sheet context didn’t fit: read_passages reads the workbook.",
+  "agents.check.reportLeft":
+    "This report was shortened ({count} more items not listed): call check_mind_yourself for any remaining sentences.",
+  "agents.analysis.left":
+    "Not the whole report: {count} of {total} characters remain. Call run_analysis with runId “{runId}” and offset {offset} to read on, or narrow what your code prints.",
+  "agents.analysis.clipped":
+    "The last {count} characters of this message didn’t fit: narrow what your code prints.",
+  "agents.analysis.runNotFound":
+    "No recent analysis run has that id in the Folders shared with you. Run the analysis again.",
   "agents.cite.left.one":
     "The last of your {total} quotes wasn’t checked, to keep this answer short: send it again in another call.",
   "agents.cite.left.other":
@@ -8917,13 +9001,15 @@ export const en = {
   "agents.mind.usersWrote": "(the User wrote this)",
   "agents.mind.usersChanged": "(the User changed this)",
   // Why an outside agent's proposed changes couldn't be read (#352), for it to put right.
-  "agents.propose.list": "List 1 to {max} changes.",
+  "agents.propose.list":
+    "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
   "agents.propose.name":
     "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, or ¶+ to add after the change before.",
   "agents.propose.removeChoice": "remove must be true or false.",
   "agents.propose.removeOnly": "To take {name} out, give remove and no text.",
   "agents.propose.text": "Give the text for {name}.",
-  "agents.propose.textTooLong": "The text for {name} is longer than {max} characters.",
+  "agents.propose.textTooLong":
+    "The text for {name} is longer than {max} characters. Send at most {max} characters a change and the rest as more changes, each ¶+ after the one before, up to {changes} changes a call.",
   "agents.propose.version": "Give the version read_mind returned with named.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",

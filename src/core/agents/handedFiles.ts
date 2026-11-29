@@ -16,6 +16,7 @@ import { NOT_IN_A_FOLDER_ID } from "../api";
 import { isInside } from "../documents/files";
 import type { AdmittedPairing } from "./access";
 import { AgentRefusedError, MAX_PATH_CHARS, text } from "./refusals";
+import { fitWhile, resultFits, safeSlice } from "./resultBound";
 
 /** The largest file one hand-over reads. */
 export const MAX_HANDED_BYTES = 50 * 1024 * 1024;
@@ -26,8 +27,13 @@ const HAND_OVER_TOOLS: readonly AgentToolName[] = ["hand_over_file", "save_as_wo
 /** The most claims that need a look one answer lists. */
 const MAX_LISTED = 30;
 const MAX_TITLE_CHARS = 200;
+const CLAIM_TEXT_CHARS = 300;
+const CLAIM_SAYS_CHARS = 1_000;
 const HOUR_MS = 3_600_000;
 const MB = 1024 * 1024;
+
+const clip = (value: string, max: number) =>
+  value.length <= max ? value : `${safeSlice(value, max - 1).trimEnd()}…`;
 
 /** A file's name without its folder or extension, at most a title's length. */
 const titleOf = (path: string): string => {
@@ -98,6 +104,8 @@ export interface AgentHandedFile extends Omit<HandedCheck, "claims"> {
   folder: string;
   version: number;
   mindId: string | null;
+  /** When not every claim or differing formula fits (#3941): how many remain, and where to read them. */
+  left?: string;
 }
 
 /** A file's bytes, kept as a version of the item the pairing knows by its path. */
@@ -328,26 +336,75 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         }
         planned.stillAllowed?.(granted);
         const inScope = context.documentsIn(granted);
-        const claims = check.claims
+        const allClaims = check.claims
           .slice(0, MAX_LISTED)
-          .map(
-            ({ documents, ...claim }): HandedClaim =>
-              documents.every((id) => inScope.has(id)) ? claim : { ...claim, says: null },
-          );
+          .map(({ documents, ...claim }): HandedClaim => {
+            const allowed = documents.every((id) => inScope.has(id));
+            return {
+              ...claim,
+              text: clip(claim.text, CLAIM_TEXT_CHARS),
+              says: allowed && claim.says !== null ? clip(claim.says, CLAIM_SAYS_CHARS) : null,
+            };
+          });
+        const allDiffer = check.formulas?.differ ?? [];
+        const base: Omit<AgentHandedFile, "claims" | "formulas" | "left"> = {
+          fileId: done.file.id,
+          title: done.file.title,
+          // The item's own: a hand-over of a file it saved is answered with that item (#3751).
+          folder: folderName(done.file.folderId),
+          version: done.version,
+          mindId: done.mindId,
+          status: check.status,
+          why: check.why,
+          supported: check.supported,
+          needLook: check.needLook,
+        };
+        const handedLeft = (omittedClaims: number, omittedDiffer: number) => {
+          const omitted = omittedClaims + omittedDiffer;
+          if (omitted === 0) return undefined;
+          return done.mindId !== null
+            ? t(omitted === 1 ? "agents.handOver.left.one" : "agents.handOver.left.other", {
+                count: omitted,
+                mindId: done.mindId,
+              })
+            : t(
+                omitted === 1
+                  ? "agents.handOver.leftNoNote.one"
+                  : "agents.handOver.leftNoNote.other",
+                { count: omitted },
+              );
+        };
+        const buildHanded = (claimCount: number, differCount: number): AgentHandedFile => {
+          const claims = allClaims.slice(0, claimCount);
+          const formulas =
+            check.formulas === null
+              ? null
+              : { ...check.formulas, differ: allDiffer.slice(0, differCount) };
+          const left = handedLeft(check.claims.length - claimCount, allDiffer.length - differCount);
+          return { ...base, claims, formulas, ...(left !== undefined && { left }) };
+        };
+        let handed = buildHanded(allClaims.length, allDiffer.length);
+        if (!resultFits(handed)) {
+          // Fit claims first, leaving room for differing formulas if both are large (#3941).
+          const keptDiffer = fitWhile(allDiffer.length, (differCount) =>
+            buildHanded(Math.min(allClaims.length, 5), differCount),
+          ).count;
+          handed = fitWhile(allClaims.length, (claimCount) =>
+            buildHanded(claimCount, keptDiffer),
+          ).result;
+          if (!resultFits(handed)) {
+            handed = fitWhile(allDiffer.length, (differCount) =>
+              buildHanded(0, differCount),
+            ).result;
+          }
+        }
         const { also, saved } = await planned.kept();
         done.settle();
         return {
           ...(saved && { saved }),
           result: {
             ...also,
-            fileId: done.file.id,
-            title: done.file.title,
-            // The item's own: a hand-over of a file it saved is answered with that item (#3751).
-            folder: folderName(done.file.folderId),
-            version: done.version,
-            mindId: done.mindId,
-            ...check,
-            claims,
+            ...handed,
           },
           count: 1,
           documentIds: [

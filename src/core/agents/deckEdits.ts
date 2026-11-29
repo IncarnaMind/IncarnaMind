@@ -21,12 +21,13 @@ import type { AdmittedPairing } from "./access";
 import type { AgentCitation } from "./citations";
 import { CITATION_OR_HANDLE_EXACT, CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 import { AgentRefusedError } from "./refusals";
+import { fitWhile, RESULT_BYTES, resultFits, safeSlice } from "./resultBound";
 
 const READS_DOCUMENTS: Effect = { action: "read", scope: { kind: "documents" } };
 const WRITES_LIBRARY: Effect = { action: "write", scope: { kind: "library" } };
 
-/** Maximum serialized size of `read_deck`'s `slides` payload (#149 S4). */
-export const MAX_READ_DECK_CHARS = 200_000;
+/** Maximum serialized size of `read_deck`'s result, shared with every Tool (#3941). */
+export const MAX_READ_DECK_CHARS = RESULT_BYTES;
 
 /** Hard upper bound on pixel coordinates so EMU conversion stays well inside OOXML limits (#149 S12). */
 const MAX_BOX_PX = 20_000;
@@ -34,6 +35,7 @@ const MAX_BOX_PX = 20_000;
 export interface ReadDeckToolInput {
   documentId?: unknown;
   slides?: unknown;
+  fromShape?: unknown;
 }
 
 export interface ProposeDeckChangesInput {
@@ -231,22 +233,128 @@ function maskSlideCitations(
   }));
 }
 
-/** Bounds `read_deck`'s returned slides to `MAX_READ_DECK_CHARS` (#149 S4). */
-function boundReadSlides(slides: readonly DeckSlideSummary[]): {
-  slides: DeckSlideSummary[];
-  truncated: boolean;
-} {
-  const kept: DeckSlideSummary[] = [];
-  let chars = 2;
-  for (const slide of slides) {
-    const size = JSON.stringify(slide).length + 1;
-    if (kept.length > 0 && chars + size > MAX_READ_DECK_CHARS) {
-      return { slides: kept, truncated: true };
+/**
+ * Bounds a `read_deck` result to the shared Tool bound (#3941), keeping complete slides where they
+ * fit and paging shapes on a single oversized slide when even one slide won't fit whole.
+ */
+function boundDeckResult(
+  base: Record<string, unknown>,
+  slides: readonly DeckSlideSummary[],
+  totalSlides: number,
+  fromShape: number,
+  t: DeckEditToolContext["t"],
+): Record<string, unknown> {
+  const [headSlide, ...tailSlides] = slides;
+  const effectiveSlides =
+    fromShape > 0 && headSlide
+      ? [{ ...headSlide, shapes: headSlide.shapes.slice(fromShape) }, ...tailSlides]
+      : slides;
+  const restOf = (keptCount: number) => effectiveSlides.slice(keptCount).map((each) => each.slide);
+  const deckLeft = (rest: readonly number[]) =>
+    t(rest.length === 1 ? "agents.deck.left.one" : "agents.deck.left.other", {
+      count: rest.length,
+      total: totalSlides,
+      first: rest[0] ?? 1,
+      last: rest[rest.length - 1] ?? 1,
+    });
+  const buildWhole = (keptCount: number) => {
+    const rest = restOf(keptCount);
+    const nextSlides = rest.length > 500 ? rest.slice(0, 500) : rest;
+    return {
+      ...base,
+      ...(rest.length > 0 && {
+        truncated: true,
+        nextSlides,
+        left: deckLeft(rest),
+      }),
+      slides: effectiveSlides.slice(0, keptCount),
+    };
+  };
+  const fitted = fitWhile(effectiveSlides.length, buildWhole);
+  const [first, ...afterFirst] = effectiveSlides;
+  if (fitted.count > 0 || !first) return fitted.result;
+
+  // Even the first slide alone exceeds the bound: return as many of its shapes as fit (#3941).
+  const restSlides = afterFirst.map((each) => each.slide);
+  const nextSlides = restSlides.length > 500 ? restSlides.slice(0, 500) : restSlides;
+  const shapeLeft = (omittedShapes: number, nextShape: number | null, clippedShape: boolean) => {
+    const parts: string[] = [];
+    if (clippedShape) {
+      parts.push(t("agents.deck.shapeClipped", { slide: first.slide }));
     }
-    kept.push(slide);
-    chars += size;
-  }
-  return { slides: kept, truncated: false };
+    if (omittedShapes > 0 && nextShape !== null) {
+      parts.push(
+        t(omittedShapes === 1 ? "agents.deck.shapesLeft.one" : "agents.deck.shapesLeft.other", {
+          count: omittedShapes,
+          slide: first.slide,
+          fromShape: nextShape,
+        }),
+      );
+    }
+    if (restSlides.length > 0) parts.push(deckLeft(restSlides));
+    return parts.join(" ");
+  };
+  const buildSlide = (shapeCount: number, notes = first.notes) => {
+    const omitted = first.shapes.length - shapeCount;
+    const nextShape = omitted > 0 ? fromShape + shapeCount : null;
+    return {
+      ...base,
+      truncated: true,
+      ...(nextShape !== null && { nextShape }),
+      ...(nextSlides.length > 0 && { nextSlides }),
+      left: shapeLeft(omitted, nextShape, notes !== first.notes),
+      slides: [{ ...first, notes, shapes: first.shapes.slice(0, shapeCount) }],
+    };
+  };
+  const byShapes = fitWhile(first.shapes.length, (shapeCount) => buildSlide(shapeCount));
+  if (byShapes.count > 0) return byShapes.result;
+
+  // A single shape (or speaker notes) alone exceeds the bound: clip its text/rows/notes so it fits.
+  const firstShape = first.shapes[0];
+  const buildClipped = (chars: number) => {
+    const clippedNotes =
+      first.notes && first.notes.length > 0
+        ? [safeSlice(first.notes.join("\n"), chars)]
+        : first.notes;
+    const clippedShape = firstShape
+      ? {
+          ...firstShape,
+          ...(firstShape.paragraphs && {
+            paragraphs: [safeSlice(firstShape.paragraphs.join("\n"), chars)],
+          }),
+          ...(firstShape.rows && {
+            rows: firstShape.rows
+              .slice(0, Math.max(1, Math.floor(chars / 80)))
+              .map((row) => row.slice(0, 20).map((cell) => safeSlice(cell, 80))),
+          }),
+          ...(firstShape.series && {
+            series: firstShape.series.slice(0, Math.max(1, Math.floor(chars / 200))).map((s) => ({
+              ...s,
+              categories: s.categories.slice(0, Math.max(1, Math.floor(chars / 100))),
+              values: s.values.slice(0, Math.max(1, Math.floor(chars / 100))),
+            })),
+          }),
+          ...(firstShape.citations && { citations: firstShape.citations.slice(0, 5) }),
+        }
+      : undefined;
+    const omitted = Math.max(0, first.shapes.length - (clippedShape ? 1 : 0));
+    const nextShape = omitted > 0 ? fromShape + 1 : null;
+    return {
+      ...base,
+      truncated: true,
+      ...(nextShape !== null && { nextShape }),
+      ...(nextSlides.length > 0 && { nextSlides }),
+      left: shapeLeft(omitted, nextShape, true),
+      slides: [
+        {
+          ...first,
+          notes: clippedNotes,
+          shapes: clippedShape ? [clippedShape] : [],
+        },
+      ],
+    };
+  };
+  return fitWhile(RESULT_BYTES, buildClipped).result;
 }
 
 /**
@@ -361,6 +469,17 @@ export function createDeckEditTools(context: DeckEditToolContext) {
         }
         slidesFilter = input.slides as number[];
       }
+      let fromShape = 0;
+      if (input.fromShape !== undefined) {
+        if (
+          typeof input.fromShape !== "number" ||
+          !Number.isInteger(input.fromShape) ||
+          input.fromShape < 0
+        ) {
+          throw new AgentRefusedError("invalid", "fromShape must be a non-negative integer.");
+        }
+        fromShape = input.fromShape;
+      }
       return context.call("read_deck", documentId, [READS_DOCUMENTS], async (pairing) => {
         const doc = context.documentInScope(pairing, documentId);
         if (doc.kind !== "pptx") {
@@ -376,12 +495,8 @@ export function createDeckEditTools(context: DeckEditToolContext) {
         const afterParse = context.recheck(pairing.id, false);
         context.documentInScope(afterParse, doc.id);
         const masked = maskSlideCitations(structure.slides, context, afterParse);
-        const { slides, truncated } = boundReadSlides(masked);
-        return {
-          summary: doc.name,
-          count: slides.length,
-          documentIds: [doc.id],
-          result: {
+        const result = boundDeckResult(
+          {
             documentId: doc.id,
             name: doc.name,
             version: structure.version,
@@ -390,9 +505,18 @@ export function createDeckEditTools(context: DeckEditToolContext) {
             editable: structure.editable,
             refusal: structure.refusal,
             fitChecked: structure.fitChecked,
-            ...(truncated ? { truncated: true } : {}),
-            slides,
           },
+          masked,
+          structure.slideCount,
+          fromShape,
+          context.t,
+        );
+        const keptSlides = Array.isArray(result.slides) ? result.slides.length : 0;
+        return {
+          summary: doc.name,
+          count: keptSlides,
+          documentIds: [doc.id],
+          result,
         };
       });
     },
@@ -567,11 +691,21 @@ export function createDeckEditTools(context: DeckEditToolContext) {
             }),
           );
 
-          return {
-            summary: doc.name,
-            count: proposal.items.length,
-            documentIds: [doc.id],
-            result: {
+          const allOverflow = proposal.items
+            .filter((item) => item.overflow !== null)
+            .map((item) => ({
+              slide: item.change.slide,
+              shape: "shape" in item.change ? item.change.shape : null,
+              shapeName: item.shapeLabel || item.placeKind,
+              autofitKind: item.overflow?.autofitKind,
+              note: "Proposed text may not fit its box; the User can shrink, grow, keep as is, or ask you to shorten it.",
+            }));
+          const buildProposed = (overflowCount: number, unfoundCount: number) => {
+            const omittedOverflow = allOverflow.length - overflowCount;
+            const omittedUnfound = unfoundCitations.length - unfoundCount;
+            const omitted = omittedOverflow + omittedUnfound;
+            const keptUnfound = unfoundCitations.slice(0, unfoundCount);
+            return {
               proposalId: proposal.id,
               documentId: doc.id,
               status: "waiting",
@@ -581,17 +715,31 @@ export function createDeckEditTools(context: DeckEditToolContext) {
               hasOverflow: proposal.hasOverflow,
               ...(proposal.fitUnchecked ? { fitUnchecked: true } : {}),
               note: "Waiting for the User to confirm in IncarnaMind. Confirming writes the deck and keeps the file as it was so the User can put it back in one step. Proposals are held in memory and do not survive a restart.",
-              overflow: proposal.items
-                .filter((item) => item.overflow !== null)
-                .map((item) => ({
-                  slide: item.change.slide,
-                  shape: "shape" in item.change ? item.change.shape : null,
-                  shapeName: item.shapeLabel || item.placeKind,
-                  autofitKind: item.overflow?.autofitKind,
-                  note: "Proposed text may not fit its box; the User can shrink, grow, keep as is, or ask you to shorten it.",
-                })),
-              ...(unfoundCitations.length > 0 && { unfoundCitations }),
-            },
+              overflow: allOverflow.slice(0, overflowCount),
+              ...(keptUnfound.length > 0 && { unfoundCitations: keptUnfound }),
+              ...(omitted > 0 && {
+                left: context.t(
+                  omitted === 1 ? "agents.deck.proposeLeft.one" : "agents.deck.proposeLeft.other",
+                  { count: omitted, overflow: omittedOverflow, unfound: omittedUnfound },
+                ),
+              }),
+            };
+          };
+          let result = buildProposed(allOverflow.length, unfoundCitations.length);
+          if (!resultFits(result)) {
+            const keptUnfound = fitWhile(unfoundCitations.length, (u) =>
+              buildProposed(Math.min(allOverflow.length, 5), u),
+            ).count;
+            result = fitWhile(allOverflow.length, (o) => buildProposed(o, keptUnfound)).result;
+            if (!resultFits(result)) {
+              result = fitWhile(unfoundCitations.length, (u) => buildProposed(0, u)).result;
+            }
+          }
+          return {
+            summary: doc.name,
+            count: proposal.items.length,
+            documentIds: [doc.id],
+            result,
           };
         },
       );
