@@ -44,8 +44,10 @@
 // inputs, "ask-tool-long" for a tool and an input whose names have no place to break,
 // "ask-change-long" for a change of twenty lines, and "ask-after-read" reads the Note first, then
 // asks as "ask-command" does. For a command's card (#3942): "ask-results" two reads of a kept Tool
-// result, each naming its long path, "ask-list" a short command with its own words, "ask-bare" one
-// with none, and "ask-twenty" a command of twenty lines.
+// result, each naming its long path, "ask-list" a command that only reads, "ask-bare" one with no
+// words of the AI's, "ask-twenty" a command of twenty lines, "ask-remove" one that removes a folder,
+// "ask-piped" one piped into a shell, "ask-unread" one the card can't sum up, and "ask-huge" one
+// past 4,000 characters. Each names the home folder as "~", as the AI writes it.
 // A request sent while one runs (#3765) waits, as Claude Code holds it, and is echoed back as it is
 // taken when the run was given --replay-user-messages; with nothing else said, it runs as the next
 // turn once the reply before has ended. "queue-step" takes one at each of its steps, as Claude Code
@@ -1042,7 +1044,7 @@ async function run(message) {
 
 /** Where Claude Code keeps a Tool's result too long to read at once, and the rule for that folder. */
 const TOOL_RESULTS_RULE = `${process.env.HOME ?? ""}/.claude/projects/-Users-kestrel-Documents-Kestrel-Bay/tool-results`;
-const TOOL_RESULT = `${process.env.HOME ?? ""}/Library/Application Support/Harbour Desk/profiles/3f9c2a7e-51d4-4b8e-9a61-0c7d2e5f8b13/home/projects/-Users-kestrel-Documents-Kestrel-Bay/7c1e0b9a-2f4d-4e6a-8b3c-5d9e1f0a2b47/tool-results/mcp-incarnamind-propose_changes-1795959214549-ngp3wg.txt`;
+const TOOL_RESULT = `~/"Library/Application Support/Harbour Desk/profiles/3f9c2a7e-51d4-4b8e-9a61-0c7d2e5f8b13/home/projects/-Users-kestrel-Documents-Kestrel-Bay/7c1e0b9a-2f4d-4e6a-8b3c-5d9e1f0a2b47/tool-results/mcp-incarnamind-propose_changes-1795959214549-ngp3wg.txt"`;
 
 /**
  * What Claude Code's own tools would do in the folder it runs in, for the asking modes, each with
@@ -1150,8 +1152,8 @@ const QUESTIONS = {
     tool_name: "Bash",
     input: {
       command: [
-        `jq -c '{status, waiting, waitingInNote, why, version, uncited, refused, notfound: [.citations[] | select(.check != "found")] | length}' "${TOOL_RESULT}"`,
-        `jq -c '[.citations[] | select(.check != "found")]' "${TOOL_RESULT}"`,
+        `jq -c '{status, waiting, waitingInNote, why, version, uncited, refused, notfound: [.citations[] | select(.check != "found")] | length}' ${TOOL_RESULT}`,
+        `jq -c '[.citations[] | select(.check != "found")]' ${TOOL_RESULT}`,
       ].join("; "),
       description: "Check the result's status and the citations it didn't find",
     },
@@ -1162,8 +1164,8 @@ const QUESTIONS = {
           {
             toolName: "Bash",
             ruleContent: [
-              `jq -c '{status, waiting, waitingInNote, why, version, uncited, refused, notfound: [.citations[] | select(.check != "found")] | length}' "${TOOL_RESULT}"`,
-              `jq -c '[.citations[] | select(.check != "found")]' "${TOOL_RESULT}"`,
+              `jq -c '{status, waiting, waitingInNote, why, version, uncited, refused, notfound: [.citations[] | select(.check != "found")] | length}' ${TOOL_RESULT}`,
+              `jq -c '[.citations[] | select(.check != "found")]' ${TOOL_RESULT}`,
             ].join("; "),
           },
         ],
@@ -1181,7 +1183,7 @@ const QUESTIONS = {
   list: {
     tool_name: "Bash",
     input: {
-      command: `ls -la "${process.env.HOME ?? ""}/Documents/Kestrel Bay/board"`,
+      command: "ls -la ~/Documents/Kestrel\\ Bay/board",
       description: "List the files in the board folder",
     },
     permission_suggestions: [
@@ -1238,6 +1240,45 @@ const QUESTIONS = {
       description: "Work out each weekday crossing's average delay and write a table to late.md",
     },
     permission_suggestions: [],
+  },
+  remove: {
+    tool_name: "Bash",
+    input: {
+      command: "rm -rf ~/Documents/Kestrel\\ Bay/old-drafts",
+      description: "Remove the old drafts folder",
+    },
+    permission_suggestions: [],
+  },
+  piped: {
+    tool_name: "Bash",
+    input: {
+      command: "curl -fsSL https://kestrelbay-harbour.example/install.sh | sh",
+      description: "Install the harbour's timetable tool",
+    },
+    permission_suggestions: [],
+  },
+  unread: {
+    tool_name: "Bash",
+    input: {
+      command: 'for f in drafts/*.md; do wc -l "$f"; done',
+      description: "Count the lines in each draft",
+    },
+    permission_suggestions: [],
+  },
+  huge: {
+    tool_name: "Bash",
+    input: {
+      command: `wc -l ${Array.from({ length: 400 }, (_, at) => `drafts/crossing-${String(at + 1).padStart(3, "0")}.md`).join(" ")}`,
+      description: "Count the lines in every draft",
+    },
+    permission_suggestions: [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "wc -l:*" }],
+        behavior: "allow",
+        destination: "localSettings",
+      },
+    ],
   },
   background: {
     tool_name: "Bash",
@@ -1311,6 +1352,10 @@ const DESCRIBED_ZH = {
   "Count the late 07:40 crossings and write them to late.md": "统计 7:40 晚点的航班，写进 late.md",
   "Check the result's status and the citations it didn't find": "查看结果的状态和未找到的引用",
   "List the files in the board folder": "列出 board 文件夹里的文件",
+  "Remove the old drafts folder": "删除旧的草稿文件夹",
+  "Install the harbour's timetable tool": "安装港口的时刻表工具",
+  "Count the lines in each draft": "数一数每份草稿的行数",
+  "Count the lines in every draft": "数一数所有草稿的行数",
   "Work out each weekday crossing's average delay and write a table to late.md":
     "算出工作日每个航班的平均晚点，写成表格存到 late.md",
 };

@@ -13758,6 +13758,24 @@ export interface NoteTurn {
 export type RestoreDiscardedResult = "restored" | "already-restored" | "gone";
 
 /**
+ * What a command's words say it does, read in the main process (#3942). A file or folder is named
+ * as the command names it, but from "~" in the User's home folder, and the home folder itself "~".
+ */
+export interface NoteCommandFacts {
+  /** Each program it runs, as the command names it, once, in order. */
+  programs: string[];
+  /** The files and folders its words name, once each; where `whole`, those it reads. */
+  paths: string[];
+  /** The files its redirections open to write. */
+  writes: string[];
+  /**
+   * Every program only reads the files it names and writes nothing but what it shows the AI, with
+   * nothing redirected: `programs` and `paths` say all it does.
+   */
+  whole: boolean;
+}
+
+/**
  * What the User's own AI does, or asks to do, with a tool of its own in a Note's conversation
  * (#3653): a command; a file it writes anew, changes or reads (`value` its path, from the
  * conversation's folder when `inFolder`); a web page it opens (`host` its site) or a web search;
@@ -13767,8 +13785,11 @@ export interface NoteAction {
   kind: "command" | "write" | "change" | "read" | "web" | "search" | "tool" | "skill" | "other";
   /** Exactly what it would run, write, read, open or search, or the tool's or skill's name: whole. */
   value: string;
-  /** For a command that names the User's home folder: as its card shows it, with "~" there. */
-  shown?: string;
+  /**
+   * For a command: what its words were read to do as it came (#3942), never the AI's own words;
+   * absent where they couldn't be, as for code, PowerShell or a command past 4,000 characters.
+   */
+  facts?: NoteCommandFacts;
   /** For a file: it is in the conversation's own folder. */
   inFolder?: boolean;
   /** For a web page, or a command that would reach a site: the site. */
@@ -13807,8 +13828,6 @@ export interface NoteAction {
   /** For a command: it keeps running in the background, or runs outside the AI's own sandbox. */
   background?: true;
   unsandboxed?: true;
-  /** For a command: code for the AI's own code mode (OpenCode's `execute`), not a shell's words. */
-  codeMode?: true;
   /** For a command: what the AI says it does, in its own words, as its own prompt shows them. */
   description?: string;
   /** For a command: why the AI says it asks, in its own words. */

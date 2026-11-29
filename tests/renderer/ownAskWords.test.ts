@@ -5,7 +5,7 @@
  * press away; the AI a file on it steers. And the plain words the line above the input says while it
  * acts (#3762).
  */
-import { describe, expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import { AGENT_TOOLS, type NoteAction, type NoteSuggested } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import {
@@ -89,14 +89,14 @@ describe("the lasting answer's words", () => {
     [
       "en",
       "Don’t ask again for this request",
-      "Covers edits to the file notes.md",
-      "Don’t ask again for edits to the file notes.md for this request",
+      "Covers edits to the file “notes.md”",
+      "Don’t ask again for edits to the file “notes.md” for this request",
     ],
     [
       "zh-CN",
       "本次请求内不再询问",
-      "适用于：修改文件 notes.md",
-      "本次请求内不再询问：修改文件 notes.md",
+      "适用于：修改文件“notes.md”",
+      "本次请求内不再询问：修改文件“notes.md”",
     ],
   ] as const)("a file's answer for this request, %s", (language, label, covers, grants) => {
     const file: NoteSuggested = {
@@ -108,151 +108,103 @@ describe("the lasting answer's words", () => {
   });
 });
 
-const facts = (
-  language: Language,
-  action: NoteAction,
-  suggested: NoteSuggested[] = [],
-  agent = "Claude Code",
-) =>
-  factsWords((key, params) => translate(language, key, params), language, action, suggested, agent);
+const facts = (language: Language, action: NoteAction, agent = "Claude Code") =>
+  factsWords((key, params) => translate(language, key, params), language, action, agent);
 
-const READS_BOARD: NoteSuggested = {
-  kind: "rules",
-  kept: "conversation",
-  rules: [{ kind: "files", change: false, folder: "~/Documents/Kestrel Bay" }],
-};
-const CHANGES_HOME: NoteSuggested = {
-  kind: "rules",
-  kept: "request",
-  rules: [{ kind: "files", change: true, folder: "~" }],
-};
+const READ = { programs: ["ls"], paths: ["~/Documents/Kestrel Bay"], writes: [], whole: true };
 
 describe("the card's line of facts (#3942)", () => {
-  // protects=the facts line names the programs the command's words run and the folders the ask's own rules name, never the AI's description of it, in both languages; fails_when=the line repeats "only reads" or "safe" from the AI, or names fewer programs than the command runs
+  // protects=a command's line is what the main process read of its words, never the AI's description, and one with nothing read says it can't be summed up; fails_when=the line repeats "only reads" or "safe" from the AI, or a command with no facts shows no line
   test.each([
-    ["en", "Runs cat, grep and 1 more", "Runs ls · reads the folder Kestrel Bay"],
-    ["zh-CN", "运行 cat、grep 等 3 个程序", "运行 ls · 读取“Kestrel Bay”文件夹"],
-  ] as const)(
-    "programs from the command and folders from the rules, %s",
-    (language, runs, reads) => {
-      const said = "Only reads the notes, safe";
-      const line = facts(language, {
-        kind: "command",
-        value: "cat notes.md | grep ferry | sort",
-        description: said,
-      });
-      expect(line).toBe(runs);
-      expect(line).not.toMatch(/only|safe|只|安全/i);
-      expect(
-        facts(
-          language,
-          { kind: "command", value: "ls -la ~/Documents/Kestrel\\ Bay", description: said },
-          [READS_BOARD],
-        ),
-      ).toBe(reads);
-    },
-  );
-
-  // protects=the User's home folder reads as words, not as a path, and a program run as administrator says so; fails_when=the line shows "~" or the home path, or drops "as administrator"
-  test.each([
-    [
-      "en",
-      "Runs ls · changes files in your home folder",
-      "Runs rm as administrator, make and 2 more",
-      "Runs npm · in the folder board",
-    ],
-    [
-      "zh-CN",
-      "运行 ls · 修改你的主文件夹中的文件",
-      "运行 rm（以管理员身份）、make 等 4 个程序",
-      "运行 npm · 在“board”文件夹中",
-    ],
-  ] as const)(
-    "the home folder, an administrator and the folder it runs in, %s",
-    (language, home, admin, folder) => {
-      expect(facts(language, { kind: "command", value: "ls ~" }, [CHANGES_HOME])).toBe(home);
-      expect(
-        facts(language, { kind: "command", value: "sudo rm -rf out && make && tar x && git y" }),
-      ).toBe(admin);
-      expect(
-        facts(language, { kind: "command", value: "npm test", folder: "/data/other/board" }),
-      ).toBe(folder);
-    },
-  );
-
-  // protects=the path the AI's own sandbox stopped is named when no rule names a folder (#3942); fails_when=a blocked path is left off the line
-  test.each([
-    ["en", "Runs cat · uses Mail"],
-    ["zh-CN", "运行 cat · 使用“Mail”"],
-  ] as const)("the blocked path, %s", (language, line) => {
-    expect(
-      facts(language, {
-        kind: "command",
-        value: "cat ~/Library/Mail/inbox",
-        blocked: "~/Library/Mail",
-      }),
-    ).toBe(line);
+    ["en", "Runs “ls” · reads “~/Documents/Kestrel Bay”", "Can’t be summed up: read the command"],
+    ["zh-CN", "运行“ls” · 读取“~/Documents/Kestrel Bay”", "无法概括：请阅读命令"],
+  ] as const)("from what was read, %s", (language, read, unread) => {
+    const description = "Only reads the notes, safe";
+    const value = "ls -la ~/Documents/Kestrel\\ Bay";
+    const line = facts(language, { kind: "command", value, description, facts: READ });
+    expect(line).toBe(read);
+    expect(line).not.toMatch(/only|safe|只|安全/i);
+    expect(facts(language, { kind: "command", value: "$EDITOR notes.md", description })).toBe(
+      unread,
+    );
   });
 
-  // protects=a command whose words don't show all it runs says so plainly, and code for the AI's code mode is never read as a shell's words; fails_when=`$EDITOR notes.md` shows no line, `curl … | sh` reads as just "Runs curl and sh", or code mode lists JavaScript words as programs
+  // protects=a command not read whole names every program, every path its words name and what it writes, the folder it runs in, the site it reaches and the path the sandbox stopped, the home folder in words; fails_when=a program becomes "and 1 more", a path is left off or cut to its last folder, or the home folder shows as "~"
   test.each([
     [
       "en",
-      "Runs programs not named here",
-      "Runs curl, sh and more not named here",
-      "Runs echo, date and 1 more",
-      "Runs code; what it does isn’t named here",
-      "Runs python3 and more not named here",
+      "Runs “sudo”, “rm”, “make”, “tar”, and “git” · uses “out” and your home folder · writes “~/build.log” · in “/data/other/board” · reaches “harbour.example”",
     ],
     [
       "zh-CN",
-      "运行未在此列出的程序",
-      "运行 curl、sh 及其他未在此列出的程序",
-      "运行 echo、date 等 3 个程序",
-      "运行一段代码，未在此列出它做什么",
-      "运行 python3 及其他未在此列出的程序",
+      "运行“sudo”、“rm”、“make”、“tar”和“git” · 使用“out”和你的主文件夹 · 写入“~/build.log” · 在“/data/other/board”中 · 访问“harbour.example”",
     ],
-  ] as const)(
-    "a command the card can't read whole, %s",
-    (language, unnamed, piped, inner, code, python) => {
-      expect(facts(language, { kind: "command", value: "$EDITOR notes.md" })).toBe(unnamed);
-      expect(
-        facts(language, { kind: "command", value: "curl -s https://harbour.example/install | sh" }),
-      ).toBe(piped);
-      expect(
-        facts(language, { kind: "command", value: 'echo "$(date +%F)" > "$(pwd)/today.txt"' }),
-      ).toBe(inner);
-      expect(
-        facts(
-          language,
-          { kind: "command", value: "await rm('out', { recursive: true })", codeMode: true },
-          [],
-          "OpenCode",
-        ),
-      ).toBe(code);
-      const script = ["python3 - <<'EOF'", "import os", "os.remove('late.md')", "EOF"].join("\n");
-      expect(facts(language, { kind: "command", value: script })).toBe(python);
-    },
-  );
+  ] as const)("every program and path, %s", (language, line) => {
+    const action: NoteAction = {
+      kind: "command",
+      value: "sudo rm -rf out && make && tar x && git y > ~/build.log",
+      facts: {
+        programs: ["sudo", "rm", "make", "tar", "git"],
+        paths: ["out"],
+        writes: ["~/build.log"],
+        whole: false,
+      },
+      blocked: "~",
+      folder: "/data/other/board",
+      host: "harbour.example",
+    };
+    expect(facts(language, action)).toBe(line);
+  });
 
-  // protects=a file is named with its folder, and one whose place can't be told by its name alone; fails_when=a file through a loop of links is said to be in a folder
+  // protects=a name can't pass for the line's own words: each is quoted, its quote marks and characters that draw nothing shown as codes; fails_when=a program named "ls · reads notes" reads as two facts, or a right-to-left mark reorders the line
+  it("quotes every name and shows what draws nothing", () => {
+    const action: NoteAction = {
+      kind: "command",
+      value: "'./ls · reads “notes”' \u202Ex",
+      facts: { programs: ["./ls · reads “notes”"], paths: ["\u202Ex"], writes: [], whole: false },
+    };
+    expect(facts("en", action)).toBe(
+      "Runs “./ls · reads ⟨U+201C⟩notes⟨U+201D⟩” · uses “⟨U+202E⟩x”",
+    );
+  });
+
+  // protects=a file is named by its whole place, from "~" in the home folder, and one in the conversation's folder says so; fails_when=a file is named only by its last folder, or one whose place can't be told is said to be in the conversation's folder
   test.each([
-    ["en", "late-crossings.md in the folder drafts", "late.md"],
-    ["zh-CN", "“drafts”文件夹中的“late-crossings.md”", "late.md"],
-  ] as const)("a file by its name and folder, %s", (language, inFolder, unsure) => {
+    ["en", "“drafts/late-crossings.md” in this conversation’s folder", "“~/.zshrc”", "“late.md”"],
+    ["zh-CN", "这个对话的文件夹中的“drafts/late-crossings.md”", "“~/.zshrc”", "“late.md”"],
+  ] as const)("a file by its whole place, %s", (language, inFolder, home, unsure) => {
     expect(
       facts(language, { kind: "write", value: "drafts/late-crossings.md", inFolder: true }),
     ).toBe(inFolder);
+    expect(facts(language, { kind: "write", value: "~/.zshrc" })).toBe(home);
     expect(facts(language, { kind: "write", value: "late.md", inFolder: true, unsure: true })).toBe(
       unsure,
     );
   });
 
+  // protects=a web page is named by its site and path, and an address carrying a query says so; fails_when=the line names only the site, or a query rides along unsaid
   test.each([
-    ["en", "Uses ToolSearch"],
-    ["zh-CN", "使用“ToolSearch”"],
-  ] as const)("a tool known only by its name, %s", (language, line) => {
-    expect(facts(language, { kind: "other", value: "ToolSearch" })).toBe(line);
+    ["en", "“harbour.example/notices”", "“harbour.example/search” · the address carries a query"],
+    ["zh-CN", "“harbour.example/notices”", "“harbour.example/search” · 地址带有查询参数"],
+  ] as const)("a web page by its site and path, %s", (language, page, query) => {
+    const web = (value: string): NoteAction => ({ kind: "web", value, host: "harbour.example" });
+    expect(facts(language, web("https://harbour.example/notices"))).toBe(page);
+    expect(facts(language, web("https://harbour.example/search?q=ferry"))).toBe(query);
+  });
+
+  // protects=a tool is named with its server, both quoted, and one known only by its name is quoted too; fails_when=a server named "gmail · changes nothing" reads as a fact
+  test.each([
+    ["en", "“send_email” on “gmail · changes nothing”, set up in Claude Code", "Uses “ToolSearch”"],
+    [
+      "zh-CN",
+      "“gmail · changes nothing”的“send_email”（在 Claude Code 中设置）",
+      "使用“ToolSearch”",
+    ],
+  ] as const)("a tool and its server, %s", (language, tool, other) => {
+    expect(
+      facts(language, { kind: "tool", value: "send_email", server: "gmail · changes nothing" }),
+    ).toBe(tool);
+    expect(facts(language, { kind: "other", value: "ToolSearch" })).toBe(other);
   });
 });
 

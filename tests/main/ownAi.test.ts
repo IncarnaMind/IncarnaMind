@@ -1413,6 +1413,12 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
       }
     });
   `;
+  const COMMAND_FACTS = {
+    programs: ["python3"],
+    paths: ["late_crossings.py", "delays-2026.csv"],
+    writes: [],
+    whole: false,
+  };
   const COMMAND = {
     tool_name: "Bash",
     tool_use_id: "toolu_1",
@@ -1474,7 +1480,12 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
     expect(asked).toEqual([
       {
         step: "toolu_1",
-        action: { kind: "command", value: COMMAND.input.command, description: "Count" },
+        action: {
+          kind: "command",
+          value: COMMAND.input.command,
+          facts: COMMAND_FACTS,
+          description: "Count",
+        },
         suggested: [
           {
             kind: "rules",
@@ -1585,7 +1596,13 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
         size: { kind: "new", count: 2 },
         content: "a\nb\n",
       },
-      { kind: "command", value: "cd ~ && npm run watch", background: true, unsandboxed: true },
+      {
+        kind: "command",
+        value: "cd ~ && npm run watch",
+        facts: { programs: ["cd", "npm"], paths: ["~"], writes: [], whole: false },
+        background: true,
+        unsandboxed: true,
+      },
       {
         kind: "write",
         value: join(".claude", "settings.json"),
@@ -2576,13 +2593,23 @@ describe("what Claude Code asks in a Note's conversation, and does with its own 
       {
         kind: "own",
         id: "toolu_1",
-        action: { kind: "command", value: COMMAND.input.command, description: "Count" },
+        action: {
+          kind: "command",
+          value: COMMAND.input.command,
+          facts: COMMAND_FACTS,
+          description: "Count",
+        },
         state: "going",
       },
       {
         kind: "own",
         id: "toolu_1",
-        action: { kind: "command", value: COMMAND.input.command, description: "Count" },
+        action: {
+          kind: "command",
+          value: COMMAND.input.command,
+          facts: COMMAND_FACTS,
+          description: "Count",
+        },
         state: "done",
       },
     ]);

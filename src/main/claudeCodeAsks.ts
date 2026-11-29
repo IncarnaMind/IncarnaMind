@@ -9,14 +9,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { NoteAction, NoteAnswer, NoteKept, NoteRule, NoteSuggested } from "../core/api";
 import { object } from "./agentCommand";
-import {
-  agentSteering,
-  elsewhereOnWindows,
-  leadsTo,
-  type Places,
-  placeOf,
-  shownFromHome,
-} from "./ownPlaces";
+import { commandFacts } from "./askedCommand";
+import { agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
 
 export type { Places } from "./ownPlaces";
 
@@ -68,7 +62,8 @@ export function actionOf(
     return {
       kind: "command",
       value: command,
-      ...shownFromHome(command, places),
+      // PowerShell's words aren't a POSIX shell's: its card shows its command whole (#3942).
+      ...(name === "Bash" && commandFacts(command, places.home)),
       ...agentSteering(places).commandMark(command),
       ...(input.run_in_background === true && { background: true }),
       ...(input.dangerouslyDisableSandbox === true && { unsandboxed: true }),

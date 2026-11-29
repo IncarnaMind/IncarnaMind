@@ -146,6 +146,8 @@ export function placeOf(
   // The AI names files by their whole path; one it didn't is from where it works.
   const whole = resolve(folders[0] ?? "", path);
   const outside = (where: string) => {
+    // The home folder itself is "~": its whole path names the User's account (#3942).
+    if (home !== "" && resolve(where) === resolve(home)) return { value: "~", inFolder: false };
     const fromHome = home === "" ? null : within(home, where);
     return { value: fromHome === null ? where : `~${sep}${fromHome}`, inFolder: false };
   };
@@ -158,22 +160,6 @@ export function placeOf(
     return really ? { value: from, inFolder: true } : outside(real);
   }
   return outside(whole);
-}
-
-/**
- * A command as its card shows it (#3942): the User's home folder, wherever it names it whole, written
- * as "~", as a file's place is. `{}` for one that names none.
- */
-export function shownFromHome(command: string, { home }: Places): { shown?: string } {
-  const root = home.replace(/[\\/]+$/, "");
-  if (root === "") return {};
-  const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const named = new RegExp(
-    `(^|[\\s"'=:(])${escaped}(?=[\\\\/"'\\s;|&)<>]|$)`,
-    process.platform === "linux" ? "g" : "gi",
-  );
-  const shown = command.replace(named, "$1~");
-  return shown === command ? {} : { shown };
 }
 
 /**

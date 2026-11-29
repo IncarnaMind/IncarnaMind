@@ -14,6 +14,7 @@ import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
 import { visible } from "../../visibleText";
 import {
   ASKS_NOTHING,
+  commandHidden,
   factsWords,
   type LastingWords,
   lastingWords,
@@ -75,8 +76,8 @@ function useMeasured(element: RefObject<HTMLElement | null>, measure: () => void
 }
 
 /**
- * The thing itself, as its box shows it once the User asks (#3942): what runs, with the User's home
- * as "~"; the path or address; a tool's inputs, a line each. Null for what the card's lines say.
+ * The thing itself, as its box shows it (#3942): what runs, exactly as it will; the path or address;
+ * a tool's inputs, a line each. Null for what the card's lines say.
  */
 function shownOf(action: NoteAction): string | null {
   if (action.kind === "tool") {
@@ -84,8 +85,7 @@ function shownOf(action: NoteAction): string | null {
     return action.input.map(({ name, value }) => `${visible(name)}: ${visible(value)}`).join("\n");
   }
   if (action.kind === "search" || action.kind === "skill" || action.kind === "other") return null;
-  const shown = action.kind === "command" ? (action.shown ?? action.value) : action.value;
-  return visible(shown).replace(/\n+$/, "");
+  return visible(action.value).replace(/\n+$/, "");
 }
 
 const SIZE_WORDS = {
@@ -233,7 +233,8 @@ function useOutOfView(
 /**
  * How tall the box of the thing itself may be once shown (#3942): what the card leaves of the box
  * it scrolls in, so the card fits there whole, from three lines to twelve. Where it can't, the card
- * scrolls up to the control that shows the box, and the box takes the room down to the answers.
+ * scrolls up to the control that shows the box, or the line of facts over a command always shown,
+ * and the box takes the room down to the answers.
  */
 function useRoom(
   open: boolean,
@@ -265,7 +266,8 @@ function useRoom(
       const at = element.getBoundingClientRect();
       const rest = at.height - shown.getBoundingClientRect().height;
       let left = height - head - foot - rest;
-      const control = element.querySelector(".own-ask-show");
+      const control =
+        element.querySelector(".own-ask-show") ?? element.querySelector(".own-ask-facts");
       if (left < least && control) {
         left += head + control.getBoundingClientRect().top - at.top;
       }
@@ -347,12 +349,14 @@ export function QuestionCard({
   const steersId = useId();
   const { action } = question;
   const [change, setChange] = useState(action.steers !== undefined);
-  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each question starts short again.
   useLayoutEffect(() => {
     setChange(question.action.steers !== undefined);
-    setOpen(false);
+    setOpened(false);
   }, [question.id]);
+  const always = action.kind === "command" && !commandHidden(action);
+  const open = always || opened;
   const shownId = useId();
   const lasting = lastingWords(t, language, question.suggested, action.value);
   const untilEnd = lastingWords(t, language, question.forRequest, action.value);
@@ -420,13 +424,7 @@ export function QuestionCard({
     ...(action.unsandboxed ? [t("ownAsk.runs.unsandboxed", { agent })] : []),
   ];
   const line = firstLine(t, action, agent);
-  const facts = factsWords(
-    t,
-    language,
-    action,
-    [...question.suggested, ...question.forRequest],
-    agent,
-  );
+  const facts = factsWords(t, language, action, agent);
   const shown = shownOf(action);
   const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
   const command = action.kind === "command";
@@ -475,13 +473,13 @@ export function QuestionCard({
             {t("ownAsk.unsure")}
           </p>
         )}
-        {showable && (
+        {showable && !always && (
           <button
             type="button"
             data-testid="own-ask-show"
             aria-expanded={open}
             aria-controls={open ? shownId : undefined}
-            onClick={() => setOpen((was) => !was)}
+            onClick={() => setOpened((was) => !was)}
             className="own-ask-link own-ask-show"
           >
             {t(

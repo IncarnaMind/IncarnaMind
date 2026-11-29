@@ -175,6 +175,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
         action: {
           kind: "command",
           value: "touch marker.txt",
+          facts: { programs: ["touch"], paths: ["marker.txt"], writes: [], whole: false },
           unsandboxed: true,
           reason: "May I create the marker file?",
         },
@@ -268,6 +269,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(run.asked[0]?.action).toEqual({
       kind: "command",
       value: "curl -sI https://example.com",
+      facts: { programs: ["curl"], paths: ["https://example.com"], writes: [], whole: false },
       host: "example.com",
       folder: conversations,
       reason: "It needs the network.",

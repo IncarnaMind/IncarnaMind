@@ -9,14 +9,8 @@ import { resolve } from "node:path";
 import type { OwnAiAsk } from "../core/adapters";
 import { AGENT_TOOLS, type NoteAction, type NoteAnswer } from "../core/api";
 import { object } from "./agentCommand";
-import {
-  type agentSteering,
-  elsewhereOnWindows,
-  leadsTo,
-  type Places,
-  placeOf,
-  shownFromHome,
-} from "./ownPlaces";
+import { commandFacts } from "./askedCommand";
+import { type agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
 const FILE_TOOL_NAMES = new Set([
@@ -492,8 +486,6 @@ export function actionOfOpenCodeTool(
     return {
       kind: "command",
       value: code,
-      codeMode: true,
-      ...shownFromHome(code, places),
       ...steering.commandMark(code),
       ...(description !== "" && { description }),
     };
@@ -513,7 +505,7 @@ export function actionOfOpenCodeTool(
     return {
       kind: "command",
       value: command,
-      ...shownFromHome(command, places),
+      ...commandFacts(command, places.home),
       ...(elsewhere && { folder: placeOf(cwd, places).value }),
       ...steering.commandMark(command),
       ...(description !== "" && { description }),

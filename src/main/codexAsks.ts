@@ -7,7 +7,8 @@ import { resolve } from "node:path";
 import type { OwnAiAsk } from "../core/adapters";
 import type { NoteAction, NoteAnswer, NoteRule, NoteSuggested } from "../core/api";
 import { object } from "./agentCommand";
-import { type agentSteering, type Places, placeOf, shownFromHome } from "./ownPlaces";
+import { commandFacts } from "./askedCommand";
+import { type agentSteering, type Places, placeOf } from "./ownPlaces";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -325,7 +326,7 @@ function commandQuestion(
       : {
           kind: "command",
           value: command,
-          ...shownFromHome(command, places),
+          ...commandFacts(command, places.home),
           ...(host !== "" && { host }),
           ...(elsewhere && { folder: placeOf(cwd, places).value }),
           ...steering.commandMark(command),

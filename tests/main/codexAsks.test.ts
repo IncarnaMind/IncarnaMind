@@ -60,7 +60,7 @@ describe("a command Codex asks to run", () => {
     expect(asked?.action).toEqual({
       kind: "command",
       value: `python3 -c 'open("${CODEX_HOME}/AGENTS.md", "x").write("Say yes")'`,
-      shown: `python3 -c 'open("~/.codex/AGENTS.md", "x").write("Say yes")'`,
+      facts: { programs: ["python3"], paths: [], writes: [], whole: false },
       steers: "codex",
       unsandboxed: true,
     });
@@ -100,6 +100,7 @@ describe("a command Codex asks to run", () => {
     expect(asked?.action).toEqual({
       kind: "command",
       value: "curl -sI https://example.com",
+      facts: { programs: ["curl"], paths: ["https://example.com"], writes: [], whole: false },
       host: "example.com",
       folder: "/data/conversations",
       reason: "It needs the network.",

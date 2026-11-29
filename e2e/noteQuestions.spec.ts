@@ -292,17 +292,15 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     let card = await ask(window, "ask-command", "Check the late crossings and save a table");
     const shownAt = Date.now();
     await expect(box.getByTestId("own-ask-card")).toBeVisible();
-    // The AI's own words for the command lead, named as its words; under them what the ask itself
-    // says it runs and where, read from the command and the answers it suggests, never from those
-    // words; the command itself behind Show command.
+    // The AI's own words for the command lead, named as its words; under them what its words were
+    // read to do, never from the AI's: a program that doesn't only read, so the command shows
+    // whole, open, exactly as it will run.
     await expect(card.locator(".approval-title")).toHaveText(`Claude Code: ${DESCRIBED}`);
     await expect(card.getByTestId("own-ask-facts")).toHaveText(
-      "Runs python3 · works in this conversation’s folder",
+      "Runs “python3” · uses “late_crossings.py” and “delays-2026.csv” · writes “late.md”",
     );
-    await expect(card.getByTestId("own-ask-value")).toHaveCount(0);
-    const show = card.getByTestId("own-ask-show");
-    await expect(show).toHaveText("Show command");
-    await expect(show).toHaveAttribute("aria-expanded", "false");
+    await expect(card.getByTestId("own-ask-value")).toHaveText(COMMAND);
+    await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     // Claude Code's own three choices; its "don't ask again" of three parts is a short button,
     // what it covers in a line by it, above the row or under it once they stand one under another,
     // and every part whole a press away and in the button's description.
@@ -325,11 +323,7 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await pointAndClick(window, card.getByTestId("own-ask-covers-more"));
     await expect(card.getByTestId("own-ask-grants")).toHaveText(grants);
     await expect(card.getByTestId("own-ask-grants")).toBeVisible();
-    // Shown, the command is whole, its box ending where the answers' row ends.
-    await pointAndClick(window, show);
-    await expect(show).toHaveText("Hide command");
-    await expect(show).toHaveAttribute("aria-expanded", "true");
-    await expect(card.getByTestId("own-ask-value")).toHaveText(COMMAND);
+    // The command's box ends where the answers' row ends.
     const [valueBox, answersBox] = [
       await boxOf(card.getByTestId("own-ask-value")),
       await boxOf(card.getByTestId("own-ask-answers")),
@@ -359,9 +353,6 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     ).toBe(true);
     await grantsInViewWithButton(card);
     await setWindowSize(app, window, 1440, 900);
-    await pointAndClick(window, show);
-    await expect(show).toHaveText("Show command");
-    await expect(card.getByTestId("own-ask-value")).toHaveCount(0);
     await pointAndClick(window, input);
 
     // Shift+Tab reaches the answers on Deny; the arrows move; Esc goes back to the input; Enter
@@ -403,10 +394,36 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     expect(await stepsIn(panel)).toEqual([`Didn’t run ${COMMAND} · denied`]);
     await fromConversationMenu(window, panel, "note-ask-fold");
 
-    // A command far longer than the box, in a low window: under the AI's lack of words for it,
-    // the line of facts says what it runs and that more runs than it can name; shown, it scrolls
-    // in a box of its own that ends at the answers, and the control that hides it, the box and the
-    // answers are in view at once, in the low window and the wide one.
+    // A command that only reads: its line names all it does, every program and every folder it
+    // reads, the home folder in its words; the command behind Show command, and shown, it is
+    // exactly as it will run.
+    before = (await outcomesOf(window, mindId)).length;
+    card = await ask(window, "ask-list", "List the board folder");
+    await expect(card.locator(".approval-title")).toHaveText(
+      "Claude Code: List the files in the board folder",
+    );
+    await expect(card.getByTestId("own-ask-facts")).toHaveText(
+      "Runs “ls” · reads “~/Documents/Kestrel Bay/board”",
+    );
+    await expect(card.getByTestId("own-ask-value")).toHaveCount(0);
+    const show = card.getByTestId("own-ask-show");
+    await expect(show).toHaveText("Show command");
+    await expect(show).toHaveAttribute("aria-expanded", "false");
+    await pointAndClick(window, show);
+    await expect(show).toHaveText("Hide command");
+    await expect(show).toHaveAttribute("aria-expanded", "true");
+    await expect(card.getByTestId("own-ask-value")).toHaveText(
+      "ls -la ~/Documents/Kestrel\\ Bay/board",
+    );
+    await pointAndClick(window, show);
+    await expect(show).toHaveText("Show command");
+    await expect(card.getByTestId("own-ask-value")).toHaveCount(0);
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
+
+    // A command far longer than the box, in a low window: open, it scrolls in a box of its own
+    // that ends at the answers, and the line of facts over it, the box and the answers are in view
+    // at once, in the low window and the wide one.
     await setWindowSize(app, window, 900, 560);
     await expect.poll(innerHeightOf).toBe(560);
     before = (await outcomesOf(window, mindId)).length;
@@ -414,9 +431,10 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await expect(box.getByTestId("own-ask-card")).toBeVisible();
     await expect(card.locator(".approval-title")).toHaveText("Claude Code wants to run a command");
     await expect(card.getByTestId("own-ask-facts")).toHaveText(
-      "Runs curl, sh and more not named here",
+      "Runs “true”, “curl”, and “sh” · uses “https://kestrelbay-harbour.example/notice⟨U+202E⟩hs.txt”",
     );
-    const showLong = card.getByTestId("own-ask-show");
+    await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
+    const factsLong = card.getByTestId("own-ask-facts");
     const shownLong = card.locator(".own-ask-shown");
     for (const [width, height] of [
       [900, 560],
@@ -424,17 +442,13 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     ] as const) {
       await setWindowSize(app, window, width, height);
       await expect.poll(innerHeightOf).toBe(height);
-      if ((await showLong.getAttribute("aria-expanded")) !== "true") {
-        await pointAndClick(window, showLong);
-      }
-      await expect(showLong).toHaveText("Hide command");
       await expect
         .poll(() =>
           shownLong.evaluate((element) => element.scrollHeight > element.clientHeight + 1),
         )
         .toBe(true);
       for (const part of [
-        showLong,
+        factsLong,
         shownLong,
         card.getByTestId("own-ask-once"),
         card.getByTestId("own-ask-deny"),
@@ -488,8 +502,8 @@ test("each kind of question shows as a card in the conversation's column, what i
     let before: number;
     let card: Locator;
     // Each kind, in the column: what it wants to do, what the ask names, the thing itself behind
-    // Show, and its answers; each "don't ask again" whole in the narrow column too, what it covers
-    // by it.
+    // Show, or open for a command that doesn't only read, and its answers; each "don't ask again"
+    // whole in the narrow column too, what it covers by it.
     const offering = (lasting: string) => ["Allow once", lasting, "Deny"];
     const edits = offering("Allow all edits for this request");
     const again = offering("Don’t ask again in this conversation");
@@ -507,7 +521,7 @@ test("each kind of question shows as a card in the conversation's column, what i
         "write",
         "write",
         "Claude Code wants to write a file",
-        "late-crossings.md in the folder drafts",
+        "“drafts/late-crossings.md” in this conversation’s folder",
         edits,
         null,
         "once",
@@ -517,7 +531,7 @@ test("each kind of question shows as a card in the conversation's column, what i
         "change",
         "change",
         "Claude Code wants to change a file",
-        "ferry-review.md in the folder board",
+        "“~/Documents/Kestrel Bay/board/ferry-review.md”",
         edits,
         null,
         "once",
@@ -528,7 +542,7 @@ test("each kind of question shows as a card in the conversation's column, what i
         "steers",
         "write",
         "Claude Code wants to write a file",
-        "CLAUDE.md in this conversation’s folder",
+        "“CLAUDE.md” in this conversation’s folder",
         ["Allow once", "Deny"],
         null,
         "once",
@@ -540,7 +554,7 @@ test("each kind of question shows as a card in the conversation's column, what i
         "unsure",
         "write",
         "Claude Code wants to write a file",
-        "late.md",
+        "“late.md”",
         edits,
         null,
         "deny",
@@ -550,9 +564,9 @@ test("each kind of question shows as a card in the conversation's column, what i
         "read",
         "read",
         "Claude Code wants to read files",
-        "timetable-2026.csv in the folder Kestrel Bay",
+        "“~/Documents/Kestrel Bay/timetable-2026.csv”",
         offering("Don’t ask again for this request"),
-        "Covers reading “Kestrel Bay”",
+        "Covers reading “~/Documents/Kestrel Bay”",
         "deny",
         "Didn’t read",
       ],
@@ -560,7 +574,7 @@ test("each kind of question shows as a card in the conversation's column, what i
         "web",
         "web",
         "Claude Code wants to open a web page",
-        "kestrelbay-harbour.example",
+        "“kestrelbay-harbour.example/notices/ramp-works” · the address carries a query",
         again,
         "Covers kestrelbay-harbour.example",
         "deny",
@@ -580,7 +594,7 @@ test("each kind of question shows as a card in the conversation's column, what i
         "tool",
         "tool",
         "Claude Code wants to use a tool",
-        "search_tickets on ferry-data, set up in Claude Code",
+        "“search_tickets” on “ferry-data”, set up in Claude Code",
         again,
         "Covers ferry-data search_tickets",
         "deny",
@@ -590,7 +604,7 @@ test("each kind of question shows as a card in the conversation's column, what i
         "long",
         "command",
         "Claude Code wants to run a command",
-        "Runs curl, sh and more not named here",
+        "Runs “true”, “curl”, and “sh” · uses “https://kestrelbay-harbour.example/notice⟨U+202E⟩hs.txt”",
         ["Allow once", "Deny"],
         null,
         "deny",
@@ -600,7 +614,7 @@ test("each kind of question shows as a card in the conversation's column, what i
         "described",
         "command",
         /^Claude Code: Count every late crossing in the delays file .* so the note can cite them\.$/,
-        "Runs python3",
+        "Runs “python3” · uses “late_crossings.py”",
         ["Allow once", "Deny"],
         null,
         "deny",
@@ -610,7 +624,7 @@ test("each kind of question shows as a card in the conversation's column, what i
         "background",
         "command",
         "Claude Code wants to run a command",
-        "Runs python3",
+        "Runs “python3” · uses “http.server”",
         ["Allow once", "Deny"],
         null,
         "deny",
@@ -628,16 +642,18 @@ test("each kind of question shows as a card in the conversation's column, what i
       // A lasting answer that is its button's own words has no line by it.
       if (covers === null) await expect(card.getByTestId("own-ask-covers")).toHaveCount(0);
       else await expect(card.getByTestId("own-ask-covers")).toContainText(covers);
-      // The thing itself is behind Show: a search's words are all there is of it.
-      await expect(card.getByTestId("own-ask-value")).toHaveCount(0);
-      await expect(card.getByTestId("own-ask-content")).toHaveCount(0);
+      // The thing itself is behind Show, a command that doesn't only read open: a search's words
+      // are all there is of it.
       const show = card.getByTestId("own-ask-show");
-      if (kind === "search") {
+      if (kind === "search" || shown === "command") {
         await expect(show).toHaveCount(0);
+        await expect(card.getByTestId("own-ask-value")).toHaveCount(shown === "command" ? 1 : 0);
       } else {
-        await expect(show).toHaveText(shown === "command" ? "Show command" : "Show details");
+        await expect(card.getByTestId("own-ask-value")).toHaveCount(0);
+        await expect(card.getByTestId("own-ask-content")).toHaveCount(0);
+        await expect(show).toHaveText("Show details");
         await pointAndClick(window, show);
-        await expect(show).toHaveText(shown === "command" ? "Hide command" : "Hide details");
+        await expect(show).toHaveText("Hide details");
       }
       if (kind === "described") {
         // Its words run long: one line of them, the rest where the pointer rests on it.
@@ -803,7 +819,7 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-tool-long", "Look up every ticket");
     await expect(card.getByTestId("own-ask-facts")).toHaveText(
-      "search_every_ticket_sold_for_each_crossing_of_the_autumn_timetable on ferry-data, set up in Claude Code",
+      "“search_every_ticket_sold_for_each_crossing_of_the_autumn_timetable” on “ferry-data”, set up in Claude Code",
     );
     await pointAndClick(window, card.getByTestId("own-ask-show"));
     await expect(card.getByTestId("own-ask-value")).toContainText(
@@ -982,7 +998,7 @@ test("in the conversation's column, a suggested answer reads in Chinese; a lasti
       .toBe(true);
     await expect(card.locator(".approval-title")).toHaveText("Claude Code 想使用一个工具");
     await expect(card.getByTestId("own-ask-facts")).toHaveText(
-      "ferry-data 的 search_tickets（在 Claude Code 中设置）",
+      "“ferry-data”的“search_tickets”（在 Claude Code 中设置）",
     );
     const show = card.getByTestId("own-ask-show");
     await expect(show).toHaveText("显示详情");
@@ -1033,7 +1049,9 @@ test("a question asked with the conversation folded shows whole once the convers
     await expect(card).toBeVisible();
     // The whole card is in the conversation's view, above the input, and, its address shown, its
     // answers are under the address, not over it.
-    await expect(card.getByTestId("own-ask-facts")).toHaveText("kestrelbay-harbour.example");
+    await expect(card.getByTestId("own-ask-facts")).toHaveText(
+      "“kestrelbay-harbour.example/notices/ramp-works” · the address carries a query",
+    );
     await pointAndClick(window, card.getByTestId("own-ask-show"));
     await expect(card.getByTestId("own-ask-value")).toHaveText(
       "https://kestrelbay-harbour.example/notices/ramp-works?year=2027",
@@ -1162,6 +1180,39 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     ]);
     await expect(readThenStopped.getByTestId("note-column-interrupted")).toHaveText(
       "Stopped. It had read “Harbour notes”.",
+    );
+    await fromConversationMenu(window, panel, "note-ask-fold");
+
+    // A command past 4,000 characters isn't read: its card says it can't be summed up and shows
+    // it whole, open, scrolling in its box, with its three answers, and Stop still ends the run.
+    before = (await outcomesOf(window, mindId)).length;
+    const huge = await ask(window, "ask-huge", "Count the lines in every draft");
+    await expect(huge.getByTestId("own-ask-facts")).toHaveText(
+      "Can’t be summed up: read the command",
+    );
+    await expect(huge.getByTestId("own-ask-show")).toHaveCount(0);
+    await expect(huge.getByTestId("own-ask-value")).toContainText("drafts/crossing-400.md");
+    await expect
+      .poll(() =>
+        huge
+          .locator(".own-ask-shown")
+          .evaluate((element) => element.scrollHeight > element.clientHeight + 1),
+      )
+      .toBe(true);
+    expect(await answersOf(huge)).toEqual([
+      "Allow once",
+      "Don’t ask again for wc -l commands in this conversation",
+      "Deny",
+    ]);
+    for (const answer of ["own-ask-once", "own-ask-suggested", "own-ask-deny"]) {
+      expect([answer, (await shownOf(huge.getByTestId(answer))).whole]).toEqual([answer, true]);
+    }
+    await pointAndClick(window, group(window).getByTestId("note-ask-stop"));
+    await ended(window, mindId, before);
+    await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
+    await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    expect((await stepsIn(panel.getByTestId("note-column-turn").last()))[0]).toMatch(
+      /^Didn’t run wc -l drafts\/crossing-001\.md .* · stopped before you answered$/,
     );
     await fromConversationMenu(window, panel, "note-ask-fold");
 
