@@ -13762,12 +13762,19 @@ export interface NoteAction {
   kind: "command" | "write" | "change" | "read" | "web" | "search" | "tool" | "skill" | "other";
   /** Exactly what it would run, write, read, open or search, or the tool's or skill's name: whole. */
   value: string;
+  /** For a command that names the User's home folder: as its card shows it, with "~" there. */
+  shown?: string;
   /** For a file: it is in the conversation's own folder. */
   inFolder?: boolean;
   /** For a web page, or a command that would reach a site: the site. */
   host?: string;
   /** For a command: the folder it runs in, where that isn't the conversation's own. */
   folder?: string;
+  /**
+   * For a command: the file or folder outside the AI's own folders that made it ask, as the AI
+   * named it, written as a file's place is.
+   */
+  blocked?: string;
   /** For a tool: the server it is on, and the input it would send, one row per field. */
   server?: string;
   input?: { name: string; value: string }[];

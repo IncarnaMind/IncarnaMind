@@ -4102,28 +4102,21 @@
     padding: 0;
     box-shadow: none;
   }
-  /* A name with nowhere to break (a tool's, a site's) wraps inside the card, never past its edge. */
   .own-ask-card .approval-title {
     align-items: flex-start;
-    overflow-wrap: anywhere;
+  }
+  /* What the AI wants to do, in one line (#3942): the rest of it in its tooltip. */
+  .own-ask-headline {
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .own-ask-card .approval-dot {
     margin-top: 7px;
   }
-  .own-clamp {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .own-clamp--2 {
-    -webkit-line-clamp: 2;
-  }
   .own-ask-card .own-ask-details {
     gap: 8px;
-  }
-  .own-ask-details[data-all] .own-clamp {
-    display: block;
-    overflow: visible;
   }
   .own-ask-value {
     width: 100%;
@@ -4139,31 +4132,36 @@
     overflow-wrap: anywhere;
     user-select: text;
   }
-  /* Twelve lines at most until Show all, which the card says how many lines more it shows. */
-  .own-ask-whole {
-    max-height: calc(12 * 18px + 12px);
+  /* What the ask itself names, in one line under the first (#3942): the rest of it in its tooltip. */
+  .own-ask-facts {
     overflow: hidden;
-    &[data-all] {
-      max-height: none;
-    }
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The thing itself, once shown: past twelve lines, or what the conversation's box leaves it, it scrolls in itself. */
+  .own-ask-shown {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    max-height: min(calc(12 * var(--text-small--line-height) + 12px), 33vh);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+  }
+  .own-ask-show {
+    margin-left: 16px;
   }
   .own-ask-content {
     color: var(--color-ink-secondary);
   }
-  /* The AI's own words for its command, the card's main line; the command under them, grey. */
-  .own-ask-description {
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    overflow-wrap: anywhere;
+  /* What a lasting answer covers, in a few words, by its button; every part whole one press away. */
+  .own-ask-covers {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
-  .own-ask-value.own-ask-value--under {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-  }
-  /* Everything a lasting answer of several parts grants, under its button. */
   .own-ask-grants {
     margin: 0;
     font-size: var(--text-small);
@@ -4176,9 +4174,6 @@
   .own-ask-text * {
     unicode-bidi: bidi-override;
     direction: ltr;
-  }
-  .own-ask-value-tail {
-    display: block;
   }
   .own-ask-link {
     align-self: flex-start;
@@ -4205,10 +4200,6 @@
       white-space: normal;
       overflow-wrap: anywhere;
     }
-  }
-  .own-ask-input {
-    font-family: var(--font-mono);
-    font-size: var(--text-small);
   }
   .own-ask-change {
     margin: 0;
@@ -4361,7 +4352,7 @@
     margin-left: 4px;
   }
   /* A command is read exactly as it runs: no ligature turns "!=" into "≠". */
-  .own-ask-card :is(code, pre, .own-ask-value, .own-ask-input, .own-ask-args dt) {
+  .own-ask-card :is(code, pre, .own-ask-value, .own-ask-args dt) {
     font-variant-ligatures: none;
   }
   /* "Show conversation", at the Note's top right beside its menu. */

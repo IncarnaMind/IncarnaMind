@@ -153,6 +153,22 @@ export function placeOf(
 }
 
 /**
+ * A command as its card shows it (#3942): the User's home folder, wherever it names it whole, written
+ * as "~", as a file's place is. `{}` for one that names none.
+ */
+export function shownFromHome(command: string, { home }: Places): { shown?: string } {
+  const root = home.replace(/[\\/]+$/, "");
+  if (root === "") return {};
+  const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const named = new RegExp(
+    `(^|[\\s"'=:(])${escaped}(?=[\\\\/"'\\s;|&)<>]|$)`,
+    process.platform === "linux" ? "g" : "gi",
+  );
+  const shown = command.replace(named, "$1~");
+  return shown === command ? {} : { shown };
+}
+
+/**
  * Characters that draw nothing, which an older Mac disk (HFS+), and folders some Linux kernels fold
  * the case of, leave out when they compare names, so that CLAUDE.md with one inside is CLAUDE.md.
  */

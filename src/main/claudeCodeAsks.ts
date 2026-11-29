@@ -9,7 +9,14 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { NoteAction, NoteAnswer, NoteKept, NoteRule, NoteSuggested } from "../core/api";
 import { object } from "./agentCommand";
-import { agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
+import {
+  agentSteering,
+  elsewhereOnWindows,
+  leadsTo,
+  type Places,
+  placeOf,
+  shownFromHome,
+} from "./ownPlaces";
 
 export type { Places } from "./ownPlaces";
 
@@ -61,6 +68,7 @@ export function actionOf(
     return {
       kind: "command",
       value: command,
+      ...shownFromHome(command, places),
       ...agentSteering(places).commandMark(command),
       ...(input.run_in_background === true && { background: true }),
       ...(input.dangerouslyDisableSandbox === true && { unsandboxed: true }),
@@ -369,8 +377,12 @@ export function questionOf(request: Record<string, unknown>, places: Places): Re
   if (!("input" in request)) return null;
   const input = object(request.input);
   const suggestions = suggestionsOf(request, places);
+  const blocked = text(request.blocked_path);
   return {
-    action,
+    action:
+      action.kind === "command" && blocked !== ""
+        ? { ...action, blocked: placeOf(blocked, places).value }
+        : action,
     step: text(request.tool_use_id) || null,
     suggested: suggestions.map(({ said }) => said),
     answer(answer) {

@@ -12,7 +12,7 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { useLanguage, useT } from "../../i18n";
 import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
 import { visible } from "../../visibleText";
-import { lastingWords, steersWords } from "./ownAskWords";
+import { factsWords, type LastingWords, lastingWords, steersWords } from "./ownAskWords";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -43,23 +43,21 @@ function titleText(t: Translate, action: NoteAction): string {
   return t(`ownAsk.title.${action.kind === "other" ? "command" : action.kind}` as MessageKey);
 }
 
-function Title({ action }: { action: NoteAction }) {
-  const t = useT();
-  if (action.kind !== "tool") return <>{titleText(t, action)}</>;
-  const [before = "", after = ""] = t("ownAsk.title.tool", {
-    tool: SLOT,
-    server: visible(action.server ?? ""),
-  }).split(SLOT);
-  return (
-    <>
-      {before}
-      <code className="own-ask-text">{visible(action.value)}</code>
-      {after}
-    </>
-  );
+/**
+ * The card's first line (#3942): what the AI wants to do, in its own words for a command when it
+ * gave some, named as its words, since the app can't tell they are true; else the kind of thing.
+ */
+function firstLine(t: Translate, action: NoteAction, agent: string): string {
+  if (action.kind === "command" && action.description) {
+    return t("ownAsk.said", { agent, words: visible(action.description) });
+  }
+  if (action.kind === "skill")
+    return t("ownAsk.wants.skill", { agent, skill: visible(action.value) });
+  return t(`ownAsk.wants.${action.kind === "other" ? "command" : action.kind}` as MessageKey, {
+    agent,
+  });
 }
 
-/** The lines of a box past its twelve, as a line of it is tall. */
 /**
  * Calls `measure` now, and again whenever `element` changes size or a font finishes loading: a
  * narrower window or a late font wraps text into more lines.
@@ -83,96 +81,18 @@ function useMeasured(element: RefObject<HTMLElement | null>, measure: () => void
   }, [key]);
 }
 
-function useMore(box: RefObject<HTMLElement | null>, key: string, all: boolean) {
-  const [more, setMore] = useState(0);
-  useMeasured(
-    box,
-    () => {
-      const element = box.current;
-      if (!element || all) return;
-      const line = Number.parseFloat(getComputedStyle(element).lineHeight) || 18;
-      const hidden = element.scrollHeight - element.clientHeight;
-      setMore(hidden > 1 ? Math.ceil(hidden / line) : 0);
-    },
-    `${key}\u0000${all}`,
-  );
-  return more;
-}
-
 /**
- * What a file it writes holds, at most twelve lines until Show all; past twelve lines the card says
- * how many more there are.
+ * The thing itself, as its box shows it once the User asks (#3942): what runs, with the User's home
+ * as "~"; the path or address; a tool's inputs, a line each. Null for what the card's lines say.
  */
-function Whole({ value, testId, className }: { value: string; testId: string; className: string }) {
-  const t = useT();
-  const box = useRef<HTMLPreElement>(null);
-  const [all, setAll] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each value starts short again.
-  useLayoutEffect(() => setAll(false), [value]);
-  const more = useMore(box, value, all);
-  return (
-    <>
-      <pre
-        ref={box}
-        data-testid={testId}
-        data-all={all || undefined}
-        className={`own-ask-value own-ask-whole own-ask-text ${className}`}
-      >
-        {visible(value)}
-      </pre>
-      {(more > 0 || all) && (
-        <button
-          type="button"
-          data-testid={`${testId}-more`}
-          aria-expanded={all}
-          onClick={() => setAll((was) => !was)}
-          className="own-ask-link"
-        >
-          {all
-            ? t("ownAsk.showLess")
-            : t(`ownAsk.moreLines.${more === 1 ? "one" : "other"}`, { count: more })}
-        </button>
-      )}
-    </>
-  );
-}
-
-/**
- * A value as the User must read it: a command or a search whole, every line of it, never folded,
- * since the AI's own words for it, which lead when it gave some (two lines of them until Show all),
- * may not say what it does, and lines out of sight could hide a second command; a path or an
- * address with its last part whole and its start cut to two lines until Show all.
- */
-function Value({ action }: { action: NoteAction }) {
-  if (action.kind === "command" || action.kind === "search") {
-    return (
-      <>
-        {action.description && (
-          <p data-testid="own-ask-description" className="own-ask-description own-ask-text">
-            <span className="own-clamp own-clamp--2">{visible(action.description)}</span>
-          </p>
-        )}
-        <pre
-          data-testid="own-ask-value"
-          className={`own-ask-value own-ask-text own-ask-value--command ${
-            action.description ? "own-ask-value--under" : ""
-          }`}
-        >
-          {visible(action.value)}
-        </pre>
-      </>
-    );
+function shownOf(action: NoteAction): string | null {
+  if (action.kind === "tool") {
+    if (!action.input?.length) return null;
+    return action.input.map(({ name, value }) => `${visible(name)}: ${visible(value)}`).join("\n");
   }
-  const shown = visible(action.value);
-  const at = shown.replace(/[?#].*$/, "").search(/[/\\][^/\\]*$/);
-  const head = at > 0 ? shown.slice(0, at + 1) : "";
-  const tail = at > 0 ? shown.slice(at + 1) : shown;
-  return (
-    <p data-testid="own-ask-value" title={shown} className="own-ask-value own-ask-text">
-      {head && <span className="own-clamp own-clamp--2">{head}</span>}
-      <span className="own-ask-value-tail">{tail}</span>
-    </p>
-  );
+  if (action.kind === "search" || action.kind === "skill") return null;
+  const shown = action.kind === "command" ? (action.shown ?? action.value) : action.value;
+  return visible(shown).replace(/\n+$/, "");
 }
 
 const SIZE_WORDS = {
@@ -223,12 +143,11 @@ function useStacked(toolbar: RefObject<HTMLDivElement | null>, key: string) {
 }
 
 /**
- * The thing itself on a card: what runs, the path or address, what a file will hold or change,
- * a tool's inputs. None of it scrolls in a box of its own (what a fold holds back says so itself),
- * so what is out of sight is out of the box the card scrolls in.
+ * The thing itself on a card, once shown: what runs, the path or address, what a file will hold or
+ * change, a tool's inputs. Its box scrolls in itself past its height, so what of the box is out of
+ * sight is out of the box the card scrolls in.
  */
-const THING =
-  '[data-testid="own-ask-value"], [data-testid="own-ask-content"], [data-testid="own-ask-change"], .own-ask-input';
+const THING = '.own-ask-shown, [data-testid="own-ask-change"]';
 
 /** The box a card scrolls in: the conversation, or the folded box. */
 function scrollerOf(element: HTMLElement): HTMLElement | null {
@@ -318,6 +237,73 @@ function useOutOfView(
   return { ...out, bring };
 }
 
+/**
+ * How tall the box of the thing itself may be once shown (#3942): what the card leaves of the box
+ * it scrolls in, so the card fits there whole, from three lines to twelve. Where it can't, the card
+ * scrolls up to the control that shows the box, and the box takes the room down to the answers.
+ */
+function useRoom(
+  open: boolean,
+  card: RefObject<HTMLElement | null>,
+  box: RefObject<HTMLElement | null>,
+): number | null {
+  const [room, setRoom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const element = card.current;
+    const scroller = element ? scrollerOf(element) : null;
+    if (!open || !element || !scroller) {
+      setRoom(null);
+      return;
+    }
+    const size = () => {
+      const shown = box.current;
+      if (!shown) return;
+      const line = Number.parseFloat(getComputedStyle(shown).lineHeight) || 18;
+      const [least, most] = [3 * line + 12, 12 * line + 12];
+      const edges = getComputedStyle(scroller);
+      const [head, foot] = [
+        Number.parseFloat(edges.paddingTop),
+        Number.parseFloat(edges.paddingBottom),
+      ];
+      // A box that grows with what it holds is measured at its most, not at what it holds now nor
+      // at the height it is held at while the pointer moves over it (#3795).
+      const cap = Number.parseFloat(edges.maxHeight);
+      const height = Number.isFinite(cap) ? cap : scroller.clientHeight;
+      const at = element.getBoundingClientRect();
+      const rest = at.height - shown.getBoundingClientRect().height;
+      let left = height - head - foot - rest;
+      const control = element.querySelector(".own-ask-show");
+      if (left < least && control) {
+        left += head + control.getBoundingClientRect().top - at.top;
+      }
+      const next = Math.round(Math.max(least, Math.min(most, left)));
+      setRoom((was) => (was === next ? was : next));
+    };
+    size();
+    const observer = new ResizeObserver(size);
+    observer.observe(scroller);
+    observer.observe(element);
+    window.addEventListener("resize", size);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", size);
+    };
+  }, [open, card, box]);
+  useLayoutEffect(() => {
+    const element = card.current;
+    const scroller = element ? scrollerOf(element) : null;
+    if (room === null || !element || !scroller) return;
+    const end =
+      scroller.getBoundingClientRect().top +
+      scroller.clientTop +
+      scroller.clientHeight -
+      Number.parseFloat(getComputedStyle(scroller).paddingBottom);
+    const under = element.getBoundingClientRect().bottom - end;
+    if (under > 1) scroller.scrollBy({ top: Math.ceil(under) });
+  }, [room, card]);
+  return room;
+}
+
 /** Says, at the edge where the thing itself is cut, how many of its lines are past it. */
 function MoreLines({
   side,
@@ -368,47 +354,35 @@ export function QuestionCard({
   const steersId = useId();
   const { action } = question;
   const [change, setChange] = useState(action.steers !== undefined);
-  const details = useRef<HTMLDivElement>(null);
-  const [all, setAll] = useState(false);
-  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each question starts short again.
   useLayoutEffect(() => {
-    setAll(false);
     setChange(question.action.steers !== undefined);
+    setOpen(false);
   }, [question.id]);
-  useMeasured(
-    details,
-    () => {
-      const element = details.current;
-      if (!element || all) return;
-      setLong(
-        [...element.querySelectorAll<HTMLElement>(".own-clamp")].some(
-          (part) => part.scrollHeight > part.clientHeight + 1,
-        ),
-      );
-    },
-    `${question.id}\u0000${all}`,
-  );
-  const lasting = lastingWords(t, language, question.suggested);
-  const untilEnd = lastingWords(t, language, question.forRequest);
+  const shownId = useId();
+  const lasting = lastingWords(t, language, question.suggested, action.value);
+  const untilEnd = lastingWords(t, language, question.forRequest, action.value);
   const grantsId = useId();
   const requestGrantsId = useId();
-  const grantsOf = (kind: NoteAnswer) =>
+  const grantsOf = (kind: NoteAnswer): { id: string; words: LastingWords | null } =>
     kind === "suggested"
-      ? { id: grantsId, grants: lasting.grants }
+      ? { id: grantsId, words: lasting.covers ? lasting : null }
       : kind === "request"
-        ? { id: requestGrantsId, grants: untilEnd.grants }
-        : { id: grantsId, grants: null };
+        ? { id: requestGrantsId, words: untilEnd.covers ? untilEnd : null }
+        : { id: grantsId, words: null };
   const card = useRef<HTMLFieldSetElement>(null);
   const actions = useRef<HTMLDivElement>(null);
   const aboveLine = useRef<HTMLButtonElement>(null);
   const belowLine = useRef<HTMLButtonElement>(null);
+  const shownBox = useRef<HTMLDivElement>(null);
+  const room = useRoom(open, card, shownBox);
   const out = useOutOfView(
     card,
     actions,
     aboveLine,
     belowLine,
-    `${question.id}\u0000${all}\u0000${change}`,
+    `${question.id}\u0000${change}\u0000${open}`,
   );
   const bring = (side: "above" | "below") => {
     // The line goes once what it names is in view: the keyboard goes back to the input.
@@ -452,7 +426,20 @@ export function QuestionCard({
     ...(action.background ? [t("ownAsk.runs.background")] : []),
     ...(action.unsandboxed ? [t("ownAsk.runs.unsandboxed", { agent })] : []),
   ];
-  const file = action.kind === "write" || action.kind === "change" || action.kind === "read";
+  const line = firstLine(t, action, agent);
+  const facts = factsWords(
+    t,
+    language,
+    action,
+    [...question.suggested, ...question.forRequest],
+    agent,
+  );
+  const shown = shownOf(action);
+  const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
+  const command = action.kind === "command" || action.kind === "other";
+  const showable = shown !== null || content !== "";
+  const details =
+    runs.length > 0 || action.reason !== undefined || action.size !== undefined || open;
   return (
     <fieldset
       ref={card}
@@ -476,10 +463,19 @@ export function QuestionCard({
       <div className="approval-head">
         <p id={titleId} className="approval-title">
           <span aria-hidden="true" className="approval-dot" />
-          <span className="approval-title-text">
-            <Title action={action} />
+          <span title={line} className="approval-title-text own-ask-headline">
+            {line}
           </span>
         </p>
+        {facts && (
+          <p
+            data-testid="own-ask-facts"
+            title={facts}
+            className="approval-explanation own-ask-facts"
+          >
+            {facts}
+          </p>
+        )}
         {action.steers && (
           <p id={steersId} data-testid="own-ask-steers" className="approval-explanation">
             {steersWords(t, action.steers)}
@@ -490,99 +486,96 @@ export function QuestionCard({
             {t("ownAsk.unsure")}
           </p>
         )}
-      </div>
-      <div ref={details} data-all={all || undefined} className="approval-details own-ask-details">
-        {action.kind !== "tool" && <Value action={action} />}
-        <dl className="approval-args own-ask-args">
-          {runs.length > 0 && (
-            <>
-              <dt>{t("ownAsk.key.runs")}</dt>
-              <dd data-testid="own-ask-runs">{runs.join(" · ")}</dd>
-            </>
-          )}
-          {file && action.inFolder && !action.unsure && (
-            <>
-              <dt>{t("ownAsk.key.in")}</dt>
-              <dd data-testid="own-ask-where">{t("ownAsk.here")}</dd>
-            </>
-          )}
-          {action.kind === "command" && action.folder !== undefined && (
-            <>
-              <dt>{t("ownAsk.key.in")}</dt>
-              <dd data-testid="own-ask-where" className="own-ask-text">
-                {visible(action.folder)}
-              </dd>
-            </>
-          )}
-          {action.kind === "command" && action.host !== undefined && (
-            <>
-              <dt>{t("ownAsk.key.site")}</dt>
-              <dd data-testid="own-ask-site" className="own-ask-text">
-                {visible(action.host)}
-              </dd>
-            </>
-          )}
-          {action.reason !== undefined && (
-            <>
-              <dt>{t("ownAsk.key.says", { agent })}</dt>
-              <dd data-testid="own-ask-reason">“{visible(action.reason)}”</dd>
-            </>
-          )}
-          {action.size && (
-            <>
-              <dt>{t("ownAsk.key.what")}</dt>
-              <dd>
-                {sizeWords(t, action.size)}
-                {action.change && (
-                  <>
-                    {" · "}
-                    <button
-                      type="button"
-                      data-testid="own-ask-show-change"
-                      aria-expanded={change}
-                      onClick={() => setChange((was) => !was)}
-                      className="own-ask-link"
-                    >
-                      {t(change ? "ownAsk.hideChange" : "ownAsk.showChange")}
-                    </button>
-                  </>
-                )}
-              </dd>
-            </>
-          )}
-          {(action.kind === "tool" || action.kind === "skill") && (
-            <>
-              {action.kind === "tool" && (
-                <>
-                  <dt>{t("ownAsk.key.server")}</dt>
-                  <dd>{t("ownAsk.serverOf", { server: visible(action.server ?? ""), agent })}</dd>
-                </>
-              )}
-              {action.input?.map(({ name, value }) => (
-                <InputRow key={name} name={name} value={value} />
-              ))}
-            </>
-          )}
-        </dl>
-        {action.content !== undefined && action.content !== "" && (
-          <Whole value={action.content} testId="own-ask-content" className="own-ask-content" />
-        )}
-        {change && action.change && (
-          <pre data-testid="own-ask-change" className="own-ask-change own-ask-text">
-            {visible(action.change)}
-          </pre>
-        )}
-        {(long || all) && (
+        {showable && (
           <button
             type="button"
-            data-testid="own-ask-show-all"
-            onClick={() => setAll((was) => !was)}
-            className="own-ask-link"
+            data-testid="own-ask-show"
+            aria-expanded={open}
+            aria-controls={open ? shownId : undefined}
+            onClick={() => setOpen((was) => !was)}
+            className="own-ask-link own-ask-show"
           >
-            {t(all ? "ownAsk.showLess" : "ownAsk.showAll")}
+            {t(
+              command
+                ? open
+                  ? "ownAsk.hideCommand"
+                  : "ownAsk.showCommand"
+                : open
+                  ? "ownAsk.hideDetails"
+                  : "ownAsk.showDetails",
+            )}
           </button>
         )}
       </div>
+      {details && (
+        <div className="approval-details own-ask-details">
+          {(runs.length > 0 || action.reason !== undefined || action.size) && (
+            <dl className="approval-args own-ask-args">
+              {runs.length > 0 && (
+                <>
+                  <dt>{t("ownAsk.key.runs")}</dt>
+                  <dd data-testid="own-ask-runs">{runs.join(" · ")}</dd>
+                </>
+              )}
+              {action.reason !== undefined && (
+                <>
+                  <dt>{t("ownAsk.key.says", { agent })}</dt>
+                  <dd data-testid="own-ask-reason">“{visible(action.reason)}”</dd>
+                </>
+              )}
+              {action.size && (
+                <>
+                  <dt>{t("ownAsk.key.what")}</dt>
+                  <dd>
+                    {sizeWords(t, action.size)}
+                    {action.change && (
+                      <>
+                        {" · "}
+                        <button
+                          type="button"
+                          data-testid="own-ask-show-change"
+                          aria-expanded={change}
+                          onClick={() => setChange((was) => !was)}
+                          className="own-ask-link"
+                        >
+                          {t(change ? "ownAsk.hideChange" : "ownAsk.showChange")}
+                        </button>
+                      </>
+                    )}
+                  </dd>
+                </>
+              )}
+            </dl>
+          )}
+          {change && action.change && (
+            <pre data-testid="own-ask-change" className="own-ask-change own-ask-text">
+              {visible(action.change)}
+            </pre>
+          )}
+          {open && (
+            <div
+              ref={shownBox}
+              id={shownId}
+              style={room === null ? undefined : { maxHeight: room }}
+              className="own-ask-shown"
+            >
+              {shown !== null && (
+                <pre data-testid="own-ask-value" className="own-ask-value own-ask-text">
+                  {shown}
+                </pre>
+              )}
+              {content !== "" && (
+                <pre
+                  data-testid="own-ask-content"
+                  className="own-ask-value own-ask-text own-ask-content"
+                >
+                  {content}
+                </pre>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <div ref={actions} className="approval-actions own-ask-actions">
         {out.below > 0 && (
           <MoreLines
@@ -595,9 +588,9 @@ export function QuestionCard({
         {/* Above the row, so it is in view whenever the button is: a box that scrolls can hide what is under the row. */}
         {!stacked &&
           (["suggested", "request"] as const).map((kind) => {
-            const { id, grants } = grantsOf(kind);
-            return grants && question.answers.includes(kind) ? (
-              <Grants key={kind} id={id} grants={grants} />
+            const { id, words } = grantsOf(kind);
+            return words && question.answers.includes(kind) ? (
+              <Covers key={`${question.id}${kind}`} id={id} words={words} />
             ) : null;
           })}
         <div
@@ -625,7 +618,7 @@ export function QuestionCard({
                 type="button"
                 tabIndex={kind === at ? 0 : -1}
                 data-testid={`own-ask-${kind}`}
-                aria-describedby={grantsOf(kind).grants ? grantsOf(kind).id : undefined}
+                aria-describedby={grantsOf(kind).words ? grantsOf(kind).id : undefined}
                 onFocus={() => setAt(kind)}
                 onClick={() => answer(kind)}
                 className={`approval-button ${
@@ -642,9 +635,11 @@ export function QuestionCard({
                     ? untilEnd.label
                     : t(`ownAsk.answer.${kind}`)}
               </button>
-              {stacked && grantsOf(kind).grants && (
-                <Grants id={grantsOf(kind).id} grants={grantsOf(kind).grants ?? ""} />
-              )}
+              {stacked &&
+                (() => {
+                  const { id, words } = grantsOf(kind);
+                  return words ? <Covers key={question.id} id={id} words={words} /> : null;
+                })()}
             </Fragment>
           ))}
         </div>
@@ -653,23 +648,36 @@ export function QuestionCard({
   );
 }
 
-/** Everything a lasting answer of several parts grants, whole, under its button. */
-function Grants({ id, grants }: { id: string; grants: string }) {
+/**
+ * What a lasting answer covers, in a few words, under its button; every part of it whole, each with
+ * where it is kept, one press away, and always to a screen reader, as the button's description.
+ */
+function Covers({ id, words }: { id: string; words: LastingWords }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
   return (
-    <p id={id} data-testid="own-ask-grants" className="own-ask-grants">
-      {grants}
-    </p>
-  );
-}
-
-function InputRow({ name, value }: { name: string; value: string }) {
-  return (
-    <>
-      <dt>{visible(name)}</dt>
-      <dd title={visible(value)} className="own-ask-input own-ask-text">
-        <span className="own-clamp own-clamp--2">{visible(value)}</span>
-      </dd>
-    </>
+    <div data-testid="own-ask-covers" className="own-ask-covers">
+      <p className="own-ask-grants">
+        {words.covers}
+        {words.more && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              data-testid="own-ask-covers-more"
+              aria-expanded={open}
+              onClick={() => setOpen((was) => !was)}
+              className="own-ask-link"
+            >
+              {t(open ? "ownAsk.covers.hide" : "ownAsk.covers.details")}
+            </button>
+          </>
+        )}
+      </p>
+      <p id={id} data-testid="own-ask-grants" className={open ? "own-ask-grants" : "sr-only"}>
+        {words.grants}
+      </p>
+    </div>
   );
 }
 

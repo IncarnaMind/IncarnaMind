@@ -14,6 +14,7 @@ import type {
 import type { MessageKey } from "../../../../shared/i18n";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
+import { type Program, programsOf } from "./commandPrograms";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -162,30 +163,74 @@ const STEERED: Record<NonNullable<NoteAction["steers"]>, string> = {
 export const steersWords = (t: Translate, agent: NonNullable<NoteAction["steers"]>): string =>
   t("ownAsk.steers", { agent: STEERED[agent] });
 
-/** What a rule covers, as Claude Code's own prompt names it after "don't ask again for". */
-function ruleWords(t: Translate, rule: NoteRule): string {
-  if (rule.kind === "commands") return t("ownAsk.what.commands", { start: visible(rule.start) });
-  if (rule.kind === "command") return t("ownAsk.what.command", { value: visible(rule.value) });
+/** The last part of a folder's or file's path, as a card names it in a few words. */
+const nameOf = (path: string) =>
+  path
+    .replace(/[\\/]+$/, "")
+    .split(/[\\/]/)
+    .pop() || path;
+
+/** Text cut to about `most` characters, its start kept. */
+const cut = (text: string, most: number) =>
+  text.length <= most ? text : `${text.slice(0, most).trimEnd()} …`;
+
+/** A command by its program's name, and "…" for the rest. */
+const programOf = (command: string) =>
+  `${(programsOf(command)[0]?.name ?? command.trim().split(/\s/)[0] ?? "").slice(0, 32)} …`;
+
+/**
+ * What a rule covers, as Claude Code's own prompt names it after "don't ask again for": whole, or
+ * in a few words (`short`), a folder or file by its name and a long command by its program's. A rule
+ * for exactly the command asked about is "this command" either way: the card shows it once.
+ */
+function ruleWords(t: Translate, rule: NoteRule, asked: string, short: boolean): string {
+  if (rule.kind === "commands") {
+    const start = visible(rule.start);
+    return t("ownAsk.what.commands", {
+      start: short && start.length > 40 ? programOf(start) : start,
+    });
+  }
+  if (rule.kind === "command") {
+    if (asked !== "" && rule.value.trim() === asked.trim()) return t("ownAsk.what.thisCommand");
+    const value = visible(rule.value);
+    return t("ownAsk.what.command", {
+      value: short ? programOf(value) : value,
+    });
+  }
   if (rule.kind === "site") return visible(rule.host);
   if (rule.kind === "tool") {
     return t("ownAsk.what.tool", { tool: visible(rule.tool), server: visible(rule.server) });
   }
   if (rule.kind === "searches") return t("ownAsk.what.searches");
   if (rule.kind === "files") {
-    const folder = rule.folder === "" ? t("ownAsk.here.folder") : visible(rule.folder);
+    const folder =
+      rule.folder === ""
+        ? t("ownAsk.here.folder")
+        : t("ownAsk.what.named", { name: visible(short ? nameOf(rule.folder) : rule.folder) });
     return t(rule.change ? "ownAsk.what.changes" : "ownAsk.what.reads", { folder });
   }
-  if (rule.kind === "file") return t("ownAsk.what.file", { file: visible(rule.path) });
-  return visible(rule.rule);
+  if (rule.kind === "file") {
+    return t("ownAsk.what.file", { file: visible(short ? nameOf(rule.path) : rule.path) });
+  }
+  return short ? cut(visible(rule.rule), 32) : visible(rule.rule);
 }
 
+const list = (language: string, parts: string[]) =>
+  new Intl.ListFormat(language, { type: "conjunction" }).format(parts);
+
 /** One suggested answer in a few words, ending with where it is kept. */
-function suggestedWords(t: Translate, language: string, suggested: NoteSuggested): string {
-  const list = (parts: string[]) =>
-    new Intl.ListFormat(language, { type: "conjunction" }).format(parts);
+function suggestedWords(
+  t: Translate,
+  language: string,
+  suggested: NoteSuggested,
+  asked: string,
+): string {
   if (suggested.kind === "rules") {
     return t(`ownAsk.lasting.rules.${suggested.kept}`, {
-      what: list(suggested.rules.map((rule) => ruleWords(t, rule))),
+      what: list(
+        language,
+        suggested.rules.map((rule) => ruleWords(t, rule, asked, false)),
+      ),
     });
   }
   if (suggested.kind === "mode" && suggested.mode === "acceptEdits") {
@@ -197,6 +242,7 @@ function suggestedWords(t: Translate, language: string, suggested: NoteSuggested
   if (suggested.kind === "folders") {
     return t(`ownAsk.lasting.folders.${suggested.kept}`, {
       what: list(
+        language,
         suggested.folders.map((folder) =>
           folder === "" ? t("ownAsk.here.folder") : visible(folder),
         ),
@@ -206,38 +252,198 @@ function suggestedWords(t: Translate, language: string, suggested: NoteSuggested
   return t(`ownAsk.lasting.other.${suggested.kept}`, { text: visible(suggested.text) });
 }
 
+/** What one suggested answer covers, in a few words (`short`) or whole, without where it is kept. */
+function coveredWords(
+  t: Translate,
+  suggested: NoteSuggested,
+  asked: string,
+  short = true,
+): string[] {
+  if (suggested.kind === "rules") {
+    return suggested.rules.map((rule) => ruleWords(t, rule, asked, short));
+  }
+  if (suggested.kind === "mode" && suggested.mode === "acceptEdits")
+    return [t("ownAsk.what.edits")];
+  if (suggested.kind === "mode") return [t("ownAsk.what.mode", { mode: visible(suggested.mode) })];
+  if (suggested.kind === "folders") {
+    return suggested.folders.map((folder) =>
+      t("ownAsk.what.folders", {
+        what:
+          folder === ""
+            ? t("ownAsk.here.folder")
+            : t("ownAsk.what.named", { name: visible(short ? nameOf(folder) : folder) }),
+      }),
+    );
+  }
+  return [short ? cut(visible(suggested.text), 32) : visible(suggested.text)];
+}
+
+/** A folder as the card's second line names it: by its last name, or as the conversation's own. */
+function folderWords(t: Translate, folder: string): string {
+  if (folder === "") return t("ownAsk.here.folder");
+  const name = nameOf(folder);
+  return name === "~" ? t("ownAsk.facts.home") : t("ownAsk.facts.folder", { name: visible(name) });
+}
+
+/** What a rule the AI suggests says the ask touches, as a verb; nothing for a rule of what runs. */
+function touchedWords(t: Translate, rule: NoteRule): string | null {
+  if (rule.kind === "files") {
+    return t(rule.change ? "ownAsk.facts.changes" : "ownAsk.facts.reads", {
+      folder: folderWords(t, rule.folder),
+    });
+  }
+  if (rule.kind === "file") return t("ownAsk.facts.file", { name: visible(nameOf(rule.path)) });
+  if (rule.kind === "site") return t("ownAsk.facts.site", { host: visible(rule.host) });
+  return null;
+}
+
+const programWords = (t: Translate, { name, admin }: Program) =>
+  admin ? t("ownAsk.facts.admin", { name: visible(name) }) : visible(name);
+
+/** The programs a command runs: the first two by name, and how many more. */
+function runsWords(t: Translate, programs: readonly Program[]): string | null {
+  const [first, second] = programs.slice(0, 2).map((each) => programWords(t, each));
+  if (first === undefined) return null;
+  return t("ownAsk.facts.runs", {
+    programs:
+      second === undefined
+        ? first
+        : programs.length === 2
+          ? t("ownAsk.facts.two", { first, second })
+          : t("ownAsk.facts.many", {
+              first,
+              second,
+              count: programs.length - 2,
+              total: programs.length,
+            }),
+  });
+}
+
+/** A file by its name and the folder it is in. */
+function fileWords(t: Translate, action: NoteAction): string {
+  const file = visible(nameOf(action.value));
+  const parent = action.value.replace(/[\\/]+$/, "").replace(/[\\/]?[^\\/]*$/, "");
+  if (parent === "" && !action.inFolder) return file;
+  return t("ownAsk.facts.fileIn", { file, folder: folderWords(t, parent) });
+}
+
+/**
+ * The card's second line (#3942): only what the ask itself says, never what the card would guess of
+ * it. For a command, the programs it names first in each of its parts, and the folders, files and
+ * sites the AI's own suggested answers, the path it asks about and the folder it runs in name; for
+ * a file its name and folder; a page's site; a tool's name and server. Null when there is none.
+ */
+export function factsWords(
+  t: Translate,
+  language: string,
+  action: NoteAction,
+  suggested: readonly NoteSuggested[],
+  agent: string,
+): string | null {
+  const verbs: string[] = [];
+  const add = (part: string | null) => {
+    if (part !== null && !verbs.includes(part)) verbs.push(part);
+  };
+  if (action.kind === "command" || action.kind === "other") {
+    add(runsWords(t, programsOf(action.value)));
+    const touched = suggested.flatMap((each) =>
+      each.kind === "rules"
+        ? each.rules.map((rule) => touchedWords(t, rule))
+        : each.kind === "folders"
+          ? each.folders.map((folder) =>
+              t("ownAsk.facts.worksIn", { folder: folderWords(t, folder) }),
+            )
+          : [],
+    );
+    for (const part of touched) add(part);
+    if (!touched.some((part) => part !== null) && action.blocked !== undefined) {
+      add(t("ownAsk.facts.uses", { name: visible(nameOf(action.blocked)) }));
+    }
+    if (action.folder !== undefined) {
+      add(t("ownAsk.facts.in", { folder: folderWords(t, action.folder) }));
+    }
+    if (action.host !== undefined) add(t("ownAsk.facts.site", { host: visible(action.host) }));
+    const [first, ...rest] = verbs;
+    if (first === undefined) return null;
+    return [`${first.charAt(0).toLocaleUpperCase(language)}${first.slice(1)}`, ...rest].join(" · ");
+  }
+  if (action.kind === "write" || action.kind === "change" || action.kind === "read") {
+    return fileWords(t, action);
+  }
+  if (action.kind === "web") return action.host ? visible(action.host) : null;
+  if (action.kind === "search") return t("ownAsk.what.named", { name: visible(action.value) });
+  if (action.kind === "tool") {
+    return t("ownAsk.facts.tool", {
+      tool: visible(action.value),
+      server: visible(action.server ?? ""),
+      agent,
+    });
+  }
+  return null;
+}
+
 /** The order Claude Code's own "don't ask again" names what it applies: its rules first. */
 const FIRST: Record<NoteSuggested["kind"], number> = { rules: 0, mode: 1, folders: 2, other: 3 };
 
 const WIDTH: Record<NoteKept, number> = { request: 0, conversation: 1, everywhere: 2 };
 
+/** The words of a lasting answer on its card. */
+export interface LastingWords {
+  /** The button's words. */
+  label: string;
+  /** What it covers, in a few words, under the button's short words; null when they say it. */
+  covers: string | null;
+  /** Everything it grants, each part whole with where it is kept; null when the button says it. */
+  grants: string | null;
+  /** Whether `grants` says more than the button and `covers` do. */
+  more: boolean;
+}
+
 /**
- * Claude Code's own "don't ask again", as the card says it: one thing it grants is the button's
- * words; several are a short button that says the widest place it keeps them, and every one of
- * them, each with where it is kept, in a line under it, never cut, since the User agrees to what
- * they read.
+ * Claude Code's own "don't ask again", as the card says it (#3942): a change of its mode alone is
+ * the button's words; anything else is a short button that says the widest place it keeps what it
+ * allows, a line under it saying in a few words what it covers, and every part whole, each with
+ * where it is kept, one press away, since the User agrees to what they can read. `asked` is the
+ * command the question is about, which a rule for exactly it names as "this command".
  */
 export function lastingWords(
   t: Translate,
   language: string,
   suggested: readonly NoteSuggested[],
-): { label: string; grants: string | null } {
+  asked = "",
+): LastingWords {
   const ordered = [...suggested].sort((a, b) => FIRST[a.kind] - FIRST[b.kind]);
   const [only] = ordered;
-  if (!only) return { label: "", grants: null };
-  if (ordered.length === 1) return { label: suggestedWords(t, language, only), grants: null };
+  if (!only) return { label: "", covers: null, grants: null, more: false };
+  if (ordered.length === 1 && only.kind === "mode") {
+    return {
+      label: suggestedWords(t, language, only, asked),
+      covers: null,
+      grants: null,
+      more: false,
+    };
+  }
   const widest = ordered.reduce(
     (kept, each) => (WIDTH[each.kept] > WIDTH[kept] ? each.kept : kept),
     only.kept,
   );
   return {
     label: t(`ownAsk.lasting.short.${widest}`),
+    covers: t("ownAsk.covers", {
+      what: list(
+        language,
+        ordered.flatMap((each) => coveredWords(t, each, asked)),
+      ),
+    }),
     grants: ordered
       .map((each, index) => {
-        const said = suggestedWords(t, language, each);
+        const said = suggestedWords(t, language, each, asked);
         return index === 0 ? said : `${said.charAt(0).toLocaleLowerCase(language)}${said.slice(1)}`;
       })
       .join(t("ownAsk.lasting.then")),
+    more:
+      ordered.length > 1 ||
+      coveredWords(t, only, asked).join() !== coveredWords(t, only, asked, false).join(),
   };
 }
 

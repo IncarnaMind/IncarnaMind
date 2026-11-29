@@ -43,7 +43,9 @@
 // "too-old" is a version older than IncarnaMind needs. "ask-tool-many" asks for a tool with twenty
 // inputs, "ask-tool-long" for a tool and an input whose names have no place to break,
 // "ask-change-long" for a change of twenty lines, and "ask-after-read" reads the Note first, then
-// asks as "ask-command" does.
+// asks as "ask-command" does. For a command's card (#3942): "ask-results" two reads of a kept Tool
+// result, each naming its long path, "ask-list" a short command with its own words, "ask-bare" one
+// with none, and "ask-twenty" a command of twenty lines.
 // A request sent while one runs (#3765) waits, as Claude Code holds it, and is echoed back as it is
 // taken when the run was given --replay-user-messages; with nothing else said, it runs as the next
 // turn once the reply before has ended. "queue-step" takes one at each of its steps, as Claude Code
@@ -1038,6 +1040,10 @@ async function run(message) {
   say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
 }
 
+/** Where Claude Code keeps a Tool's result too long to read at once, and the rule for that folder. */
+const TOOL_RESULTS_RULE = `${process.env.HOME ?? ""}/.claude/projects/-Users-kestrel-Documents-Kestrel-Bay/tool-results`;
+const TOOL_RESULT = `${process.env.HOME ?? ""}/Library/Application Support/Harbour Desk/profiles/3f9c2a7e-51d4-4b8e-9a61-0c7d2e5f8b13/home/projects/-Users-kestrel-Documents-Kestrel-Bay/7c1e0b9a-2f4d-4e6a-8b3c-5d9e1f0a2b47/tool-results/mcp-incarnamind-propose_changes-1795959214549-ngp3wg.txt`;
+
 /**
  * What Claude Code's own tools would do in the folder it runs in, for the asking modes, each with
  * the answers Claude Code 2.1.331 suggested for that kind in real runs.
@@ -1138,6 +1144,101 @@ const QUESTIONS = {
     },
     permission_suggestions: [],
   },
+  // Two reads of a Tool's result Claude Code kept in its own folder, each naming its long path,
+  // with the two lasting answers it suggested for that ask in a real run (#3942).
+  results: {
+    tool_name: "Bash",
+    input: {
+      command: [
+        `jq -c '{status, waiting, waitingInNote, why, version, uncited, refused, notfound: [.citations[] | select(.check != "found")] | length}' "${TOOL_RESULT}"`,
+        `jq -c '[.citations[] | select(.check != "found")]' "${TOOL_RESULT}"`,
+      ].join("; "),
+      description: "Check the result's status and the citations it didn't find",
+    },
+    permission_suggestions: [
+      {
+        type: "addRules",
+        rules: [
+          {
+            toolName: "Bash",
+            ruleContent: [
+              `jq -c '{status, waiting, waitingInNote, why, version, uncited, refused, notfound: [.citations[] | select(.check != "found")] | length}' "${TOOL_RESULT}"`,
+              `jq -c '[.citations[] | select(.check != "found")]' "${TOOL_RESULT}"`,
+            ].join("; "),
+          },
+        ],
+        behavior: "allow",
+        destination: "localSettings",
+      },
+      {
+        type: "addRules",
+        rules: [{ toolName: "Read", ruleContent: `/${TOOL_RESULTS_RULE}/**` }],
+        behavior: "allow",
+        destination: "session",
+      },
+    ],
+  },
+  list: {
+    tool_name: "Bash",
+    input: {
+      command: `ls -la "${process.env.HOME ?? ""}/Documents/Kestrel Bay/board"`,
+      description: "List the files in the board folder",
+    },
+    permission_suggestions: [
+      {
+        type: "addRules",
+        rules: [
+          {
+            toolName: "Read",
+            ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/board/**`,
+          },
+        ],
+        behavior: "allow",
+        destination: "session",
+      },
+    ],
+  },
+  bare: {
+    tool_name: "Bash",
+    input: { command: "python3 late_crossings.py --crossing 07:40 --weekdays" },
+    permission_suggestions: [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "python3 late_crossings.py:*" }],
+        behavior: "allow",
+        destination: "localSettings",
+      },
+    ],
+  },
+  twenty: {
+    tool_name: "Bash",
+    input: {
+      command: [
+        "python3 - <<'EOF'",
+        "import csv",
+        "from collections import defaultdict",
+        "from statistics import mean",
+        "",
+        "delays = defaultdict(list)",
+        'with open("delays-2026.csv", newline="") as rows:',
+        "    for row in csv.DictReader(rows):",
+        '        if row["day"] in {"Sat", "Sun"}:',
+        "            continue",
+        '        delays[row["crossing"]].append(int(row["minutes_late"]))',
+        "",
+        'with open("late.md", "w") as out:',
+        '    out.write("| Crossing | Average delay | Late runs |\\n")',
+        '    out.write("|---|---|---|\\n")',
+        "    for crossing in sorted(delays):",
+        "        late = [m for m in delays[crossing] if m > 5]",
+        '        out.write(f"| {crossing} | {mean(delays[crossing]):.1f} min | {len(late)} |\\n")',
+        'print("Wrote late.md")',
+        "EOF",
+      ].join("\n"),
+      description: "Work out each weekday crossing's average delay and write a table to late.md",
+    },
+    permission_suggestions: [],
+  },
   background: {
     tool_name: "Bash",
     input: {
@@ -1208,6 +1309,10 @@ const QUESTIONS = {
 /** The AI's own words for a command, as it says them to a request asked in Chinese. */
 const DESCRIBED_ZH = {
   "Count the late 07:40 crossings and write them to late.md": "统计 7:40 晚点的航班，写进 late.md",
+  "Check the result's status and the citations it didn't find": "查看结果的状态和未找到的引用",
+  "List the files in the board folder": "列出 board 文件夹里的文件",
+  "Work out each weekday crossing's average delay and write a table to late.md":
+    "算出工作日每个航班的平均晚点，写成表格存到 late.md",
 };
 
 let calls = 0;
