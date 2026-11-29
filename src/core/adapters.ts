@@ -1838,7 +1838,12 @@ export type OwnAiProgress =
    * A request of the run ended before the last did (#3765), and the agent goes on to one it hasn't
    * taken yet; `run` resolves with the last.
    */
-  | { kind: "answered"; end: OwnAiEnd };
+  | { kind: "answered"; end: OwnAiEnd }
+  /**
+   * The AI answered, and the run reads on while work it put in the background still runs (#3903):
+   * `reply`, the request's words so far.
+   */
+  | { kind: "background"; reply: string };
 
 /** How a run of the User's own AI ended, or one of its requests before the last (#3765). */
 export type OwnAiEnd =
