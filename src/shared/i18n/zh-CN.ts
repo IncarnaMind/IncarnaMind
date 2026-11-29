@@ -8947,6 +8947,8 @@ export const zhCN = {
   "ownAsk.facts.tool": "{server}的{tool}（在 {agent} 中设置）",
   "ownAsk.showDetails": "显示详情",
   "ownAsk.hideDetails": "收起详情",
+  "ownAsk.lines.one": "共 1 行",
+  "ownAsk.lines.other": "共 {count} 行",
   "ownAsk.title.command": "运行命令",
   "ownAsk.title.write": "写入文件",
   "ownAsk.title.change": "修改文件",

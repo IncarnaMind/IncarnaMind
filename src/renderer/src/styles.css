@@ -4149,6 +4149,41 @@
     font-size: var(--text-small);
     line-height: var(--text-small--line-height);
   }
+  /*
+   * A box cut short fades out on the edge where more of it is, a scroll away (#3942): drawn over the
+   * box, not masked, so its focus ring stays whole.
+   */
+  .own-ask-frame {
+    position: relative;
+    &::before,
+    &::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      height: 24px;
+      pointer-events: none;
+      opacity: 0;
+    }
+    &::before {
+      top: 0;
+      background: linear-gradient(var(--color-chip), transparent);
+    }
+    &::after {
+      bottom: 0;
+      background: linear-gradient(transparent, var(--color-chip));
+    }
+    &[data-more-above]::before,
+    &[data-more-below]::after {
+      opacity: 1;
+    }
+  }
+  .own-ask-lines {
+    align-self: flex-end;
+    margin: -2px 0 0;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+  }
   .own-ask-show {
     margin-left: 16px;
   }

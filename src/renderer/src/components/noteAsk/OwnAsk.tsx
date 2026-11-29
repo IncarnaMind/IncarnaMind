@@ -292,6 +292,23 @@ function useRoom(
   return room;
 }
 
+/**
+ * Which edges of the box of the thing itself have more of it past them, a scroll away (#3942):
+ * `measure` again as it scrolls.
+ */
+function useCut(box: RefObject<HTMLElement | null>, key: string) {
+  const [cut, setCut] = useState({ above: false, below: false });
+  const measure = () => {
+    const element = box.current;
+    if (!element) return;
+    const above = element.scrollTop > 1;
+    const below = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
+    setCut((was) => (was.above === above && was.below === below ? was : { above, below }));
+  };
+  useMeasured(box, measure, key);
+  return { ...cut, measure };
+}
+
 /** Says, at the edge where the thing itself is cut, how many of its lines are past it. */
 function MoreLines({
   side,
@@ -370,6 +387,9 @@ export function QuestionCard({
   const belowLine = useRef<HTMLButtonElement>(null);
   const shownBox = useRef<HTMLDivElement>(null);
   const room = useRoom(open, card, shownBox);
+  const cut = useCut(shownBox, `${question.id}\u0000${open}`);
+  const isCut = open && (cut.above || cut.below);
+  const linesId = useId();
   const out = useOutOfView(
     card,
     actions,
@@ -424,6 +444,7 @@ export function QuestionCard({
   const shown = shownOf(action);
   const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
   const showable = shown !== null || content !== "";
+  const lineCount = command && shown !== null ? shown.split("\n").length : 0;
   const folder = command ? action.folder : undefined;
   const site = command ? action.host : undefined;
   const says = action.reason !== purpose ? action.reason : undefined;
@@ -557,25 +578,39 @@ export function QuestionCard({
           )}
           {open && (
             <div
-              ref={shownBox}
-              id={shownId}
-              style={room === null ? undefined : { maxHeight: room }}
-              className="own-ask-shown"
+              data-more-above={cut.above || undefined}
+              data-more-below={cut.below || undefined}
+              className="own-ask-frame"
             >
-              {shown !== null && (
-                <pre data-testid="own-ask-value" className="own-ask-value own-ask-text">
-                  {shown}
-                </pre>
-              )}
-              {content !== "" && (
-                <pre
-                  data-testid="own-ask-content"
-                  className="own-ask-value own-ask-text own-ask-content"
-                >
-                  {content}
-                </pre>
-              )}
+              <div
+                ref={shownBox}
+                id={shownId}
+                tabIndex={isCut ? 0 : undefined}
+                aria-describedby={isCut && lineCount > 0 ? linesId : undefined}
+                onScroll={cut.measure}
+                style={room === null ? undefined : { maxHeight: room }}
+                className="own-ask-shown"
+              >
+                {shown !== null && (
+                  <pre data-testid="own-ask-value" className="own-ask-value own-ask-text">
+                    {shown}
+                  </pre>
+                )}
+                {content !== "" && (
+                  <pre
+                    data-testid="own-ask-content"
+                    className="own-ask-value own-ask-text own-ask-content"
+                  >
+                    {content}
+                  </pre>
+                )}
+              </div>
             </div>
+          )}
+          {isCut && lineCount > 0 && (
+            <p id={linesId} data-testid="own-ask-lines" className="own-ask-lines">
+              {t(`ownAsk.lines.${lineCount === 1 ? "one" : "other"}`, { count: lineCount })}
+            </p>
           )}
         </div>
       )}

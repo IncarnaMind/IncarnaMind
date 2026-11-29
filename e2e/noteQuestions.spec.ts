@@ -403,6 +403,10 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await expect(card.getByTestId("own-ask-value")).toHaveText(
       "ls -la ~/Documents/Kestrel\\ Bay/board",
     );
+    // Whole in its box: no count of its lines, no fade, nothing to scroll.
+    await expect(card.getByTestId("own-ask-lines")).toHaveCount(0);
+    await expect(card.locator(".own-ask-frame")).not.toHaveAttribute("data-more-below");
+    await expect(card.locator(".own-ask-shown")).not.toHaveAttribute("tabindex");
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
 
@@ -418,11 +422,27 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
 
-    // A command of twenty lines keeps each of them, first to last, as it will run.
+    // A command of twenty lines keeps each of them, first to last, as it will run. Its box cuts it:
+    // under the box, how many lines it has, heard with the command too; a fade on the edge where
+    // more of it is; and the box scrolls by keyboard.
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-twenty", "Work out the weekday delays");
     const lines = (await card.getByTestId("own-ask-value").textContent())?.split("\n") ?? [];
     expect([lines.length, lines[0], lines[19]]).toEqual([20, "python3 - <<'EOF'", "EOF"]);
+    const twenty = card.locator(".own-ask-shown");
+    const frame = card.locator(".own-ask-frame");
+    await expect(card.getByTestId("own-ask-lines")).toHaveText("20 lines");
+    await expect(twenty).toHaveAccessibleDescription("20 lines");
+    await expect(frame).toHaveAttribute("data-more-below", "true");
+    await expect(frame).not.toHaveAttribute("data-more-above");
+    await expect(twenty).toHaveAttribute("tabindex", "0");
+    await twenty.focus();
+    await window.keyboard.press("ArrowDown");
+    await expect.poll(() => twenty.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await expect(frame).toHaveAttribute("data-more-above", "true");
+    await window.keyboard.press("End");
+    await expect(frame).not.toHaveAttribute("data-more-below");
+    expect((await shownOf(card.getByTestId("own-ask-deny"))).whole).toBe(true);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
 

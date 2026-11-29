@@ -9594,6 +9594,8 @@ export const en = {
   "ownAsk.facts.tool": "{tool} on {server}, set up in {agent}",
   "ownAsk.showDetails": "Show details",
   "ownAsk.hideDetails": "Hide details",
+  "ownAsk.lines.one": "1 line",
+  "ownAsk.lines.other": "{count} lines",
   "ownAsk.title.command": "Run a command",
   "ownAsk.title.write": "Write a file",
   "ownAsk.title.change": "Change a file",
