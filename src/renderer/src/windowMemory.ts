@@ -1,13 +1,15 @@
 import { useComposer, withReloaded } from "./composer";
 import { followShownConversation, showKeptConversation } from "./conversations";
+import { useNoteColumns, withReloadedNoteDrafts } from "./noteConversations";
 import { useAppStore } from "./store";
 
 /**
  * What the window keeps through a reload of its page (#1500), when a failure in it was too
- * wide to draw again in place: what is typed in its composer, and the conversation the
- * assistant shows, which the window's layout keeps (#258).
+ * wide to draw again in place: what is typed in its composer and per-Note inputs, and the
+ * conversation the assistant shows, which the window's layout keeps (#258).
  */
 const DRAFTS_KEY = "incarnamind.window.drafts";
+const NOTE_DRAFTS_KEY = "incarnamind.window.noteDrafts";
 
 /** Whether the window follows the assistant's moves, once per page however often it is installed. */
 let following = false;
@@ -40,6 +42,12 @@ export function installWindowMemory(): void {
   useComposer.setState((state) => ({ drafts: withReloaded(state.drafts, read(DRAFTS_KEY)) }));
   useComposer.subscribe((state, previous) => {
     if (state.drafts !== previous.drafts) write(DRAFTS_KEY, state.drafts);
+  });
+  useNoteColumns.setState((state) => ({
+    draftByMind: withReloadedNoteDrafts(state.draftByMind, read(NOTE_DRAFTS_KEY)),
+  }));
+  useNoteColumns.subscribe((state, previous) => {
+    if (state.draftByMind !== previous.draftByMind) write(NOTE_DRAFTS_KEY, state.draftByMind);
   });
 
   // The window's layout is read after the page draws: the conversation it keeps shows once it is.

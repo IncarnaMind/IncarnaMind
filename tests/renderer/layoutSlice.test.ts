@@ -305,3 +305,36 @@ describe("switching to an already-open tab (#3828)", () => {
     expect(store.getState().layout?.groups[0]?.activeTabId).toBe("lib");
   });
 });
+
+describe("an older answer while a newer change shows nothing at once (#1741)", () => {
+  const showing = (tabId: string): WindowLayout => {
+    const layout = layoutOf(320, ["a", "b"]);
+    return { ...layout, groups: layout.groups.map((group) => ({ ...group, activeTabId: tabId })) };
+  };
+
+  test("is shown, then the newer answer, so what follows the shown tab sees each tab the core showed", async () => {
+    store.setState({ layout: showing("a") });
+    const shown: (string | null | undefined)[] = [];
+    const stop = store.subscribe((state) => {
+      const tab = state.layout?.groups[0]?.activeTabId;
+      if (tab !== shown.at(-1)) shown.push(tab);
+    });
+    const { changeLayout } = store.getState();
+    // A row's Note opened, then ⌃Tab to the tab shown already, before the open is answered.
+    const opening = changeLayout({
+      type: "open",
+      item: { kind: "mind", mindId: "m" },
+      where: { in: "place" },
+    });
+    const showingAgain = changeLayout({ type: "show", tabId: "a" });
+    expect(asked.map((each) => each.change.type)).toEqual(["open", "show"]);
+
+    answer(0, showing("b"));
+    await opening;
+    expect(store.getState().layout?.groups[0]?.activeTabId).toBe("b");
+    answer(1, showing("a"));
+    await showingAgain;
+    stop();
+    expect(shown).toEqual(["b", "a"]);
+  });
+});

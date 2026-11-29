@@ -119,6 +119,7 @@ const {
   selectConversation,
   selectedForRequest,
   sendUnsent,
+  setNoteDraft,
   startNewConversation,
   turnApplied,
   useEditedRequests,
@@ -193,7 +194,7 @@ beforeEach(() => {
     activeByPairing: {},
     seeded: {},
     model: {},
-    draft: "",
+    draftByMind: {},
     at: null,
     changed: 0,
     turnsCache: null,
@@ -815,5 +816,27 @@ describe("a change made while the request runs (#3885)", () => {
     bridge.start = { kind: "started", pairing: claude, conversationId: "c9", turnId: "t9" };
     await askInNote("m1", { words: "add a summary", quote: "", selection: null });
     expect(bridge.asked.at(-1)?.clientId).toBe(clientId);
+  });
+
+  // protects=each Note keeps its own unsent draft without leaking into another Note, and clearing removes the entry (#3919); fails_when=drafts are shared across Notes or empty keys linger
+  test("keeps unsent drafts per Note and merges saved drafts on reload", async () => {
+    const { withReloadedNoteDrafts } = await import("../../src/renderer/src/noteConversations");
+    setNoteDraft("m1", "Question for Note 1");
+    setNoteDraft("m2", "Question for Note 2");
+    expect(useNoteColumns.getState().draftByMind).toEqual({
+      m1: "Question for Note 1",
+      m2: "Question for Note 2",
+    });
+    setNoteDraft("m1", "");
+    expect(useNoteColumns.getState().draftByMind).toEqual({ m2: "Question for Note 2" });
+    expect(
+      withReloadedNoteDrafts(
+        { m2: "Typed after reload" },
+        { m1: "Saved for Note 1", m2: "Stale", bad: 42, empty: "" },
+      ),
+    ).toEqual({
+      m1: "Saved for Note 1",
+      m2: "Typed after reload",
+    });
   });
 });

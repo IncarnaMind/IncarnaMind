@@ -8765,6 +8765,7 @@ export const zhCN = {
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "提问，或描述要做的修改…",
+  "noteAsk.tooLong": "已输入 {count} 个字符，最多 {max} 个，缩短后再发送。",
   "noteAsk.send": "发送",
   "noteAsk.stop": "停止",
   "noteAsk.working": "{agent} 正在处理…",

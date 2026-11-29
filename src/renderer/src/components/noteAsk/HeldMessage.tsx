@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { NoteTurn } from "../../../../core/api";
+import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { keysHere } from "../../commands/keymap";
-import { useT } from "../../i18n";
+import { useLanguage, useT } from "../../i18n";
 import { discardInNote, editHeldInNote, keepInInput, sendNowInNote } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { PencilLineIcon, TrashLineIcon } from "../icons";
+import { ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { CopyRequest } from "./CopyRequest";
 
@@ -26,6 +28,8 @@ export function HeldMessage({
   oldest: boolean;
 }) {
   const t = useT();
+  const language = useLanguage();
+  const limitId = useId();
   const report = useAppStore.getState().reportError;
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -97,11 +101,19 @@ export function HeldMessage({
     field?.setSelectionRange(field.value.length, field.value.length);
   };
   if (draft !== null) {
+    const trimmedLength = draft.trim().length;
+    const tooLong = trimmedLength > MAX_NOTE_ASK_CHARS;
     return (
-      <div data-testid="note-column-editor" className="note-column-editor">
+      <div
+        data-testid="note-column-editor"
+        data-too-long={tooLong ? "" : undefined}
+        className="note-column-editor"
+      >
         <TypingTextarea
           ref={area}
           aria-label={t("noteColumn.edit.message")}
+          aria-invalid={tooLong || undefined}
+          aria-describedby={tooLong ? limitId : undefined}
           value={draft}
           readOnly={saving}
           onChange={(event) => setDraft(event.target.value)}
@@ -113,6 +125,15 @@ export function HeldMessage({
           rows={1}
           className="note-column-editor-text"
         />
+        {tooLong && (
+          <p id={limitId} role="alert" className="note-ask-limit note-ask-limit--held">
+            <ProblemMark />
+            {t("noteAsk.tooLong", {
+              count: new Intl.NumberFormat(language).format(trimmedLength),
+              max: new Intl.NumberFormat(language).format(MAX_NOTE_ASK_CHARS),
+            })}
+          </p>
+        )}
         <div className="note-column-editor-foot">
           <button
             type="button"
@@ -126,7 +147,7 @@ export function HeldMessage({
           <button
             type="button"
             data-testid="note-column-edit-save"
-            disabled={saving || draft.trim() === "" || draft === turn.request}
+            disabled={saving || trimmedLength === 0 || tooLong || draft === turn.request}
             onClick={() => void close({ kind: "save", words: draft })}
             className="approval-button approval-button--primary note-column-editor-button"
           >

@@ -14,6 +14,7 @@
  */
 
 import { clockTime } from "../../shared/clock";
+import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import type {
   Logger,
   OwnAiAsk,
@@ -86,7 +87,7 @@ const INSTRUCTIONS = [
   "When you are done, reply to the User: after writing to or changing a Note, one sentence of what you wrote or changed and where (saying it is waiting for them when propose_changes returned waiting); for a plain question or explanation, the answer.",
 ].join("\n");
 
-const MAX_WORDS = 4000;
+const MAX_WORDS = MAX_NOTE_ASK_CHARS;
 /** How often the windows hear what a run is doing at most, as its words come a few at a time. */
 const TELL_EVERY_MS = 200;
 /** The AI's words show once they say something: a first word alone doesn't. */
