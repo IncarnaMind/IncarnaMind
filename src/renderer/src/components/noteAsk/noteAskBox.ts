@@ -6,31 +6,6 @@
 export const drawnNoteAskBox = (page: ParentNode): HTMLElement | null =>
   page.querySelector<HTMLElement>(".note-ask > .note-ask-box");
 
-export interface UpwardSteady {
-  steady: boolean;
-  conversationId: string | null;
-}
-
-/**
- * Whether the upward conversation panel holds its 40vh body height (#3795): true once a request
- * runs while open upward, and kept until it folds, moves to the left column, or switches to
- * another idle conversation, so arriving steps, saved-file cards, or the run ending never shift
- * its top row under a press.
- */
-export function nextUpwardSteady(
-  previous: UpwardSteady,
-  current: { upwardOpen: boolean; going: boolean; conversationId: string | null },
-): UpwardSteady {
-  if (!current.upwardOpen) return { steady: false, conversationId: current.conversationId };
-  if (current.going) return { steady: true, conversationId: current.conversationId };
-  const switched =
-    previous.conversationId !== null && current.conversationId !== previous.conversationId;
-  return {
-    steady: switched ? false : previous.steady,
-    conversationId: current.conversationId,
-  };
-}
-
 /**
  * Calls `changed` whenever the box `drawnNoteAskBox` finds on `page` changes size, when one comes
  * onto the page, leaves it or is replaced, as the conversation moves to the window's column and
