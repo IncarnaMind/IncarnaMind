@@ -8901,6 +8901,19 @@ export const en = {
     "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
   "agents.check.reportAgain":
     "Some sentences still have no result. Call check_mind_yourself again for those left. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
+  // A check IncarnaMind started hands out the note's sentences a few at a time (#3946).
+  "agents.check.reportAgain.shared":
+    "Some sentences of task {task} still have no result: hand them to report_check again with task {task}. A supported or contradicted result needs a Citation from cite or from its passage, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
+  "agents.check.more":
+    "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
+  "agents.check.notInTask":
+    "Nothing of this report was kept: task {task} didn’t give sentence {sentences}. A sentence’s number is its own in the whole check: report each sentence with the task that gave it ({tasks}).",
+  "agents.check.notYourTask":
+    "Nothing of this report was kept: task {task} isn’t one this check gave you. Report each sentence with the task that gave it ({tasks}).",
+  "agents.check.taskHolds": "task {task} gave sentences {sentences}",
+  "agents.check.taskHolds.one": "task {task} gave sentence {sentences}",
+  "agents.check.allGiven":
+    "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line.",
   // Why a change given with a sentence wasn't kept (#3715). One that its verdict takes none of asks
   // for nothing more, so that the line never reads as a reason to report a sentence otherwise.
   "agents.check.changeTakesNone":

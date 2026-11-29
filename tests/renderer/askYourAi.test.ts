@@ -15,6 +15,7 @@ import {
   type ChatReadiness,
   DEFAULT_ASSISTANT,
   type OwnAiCheckEnd,
+  type OwnAiCheckProgress,
   type OwnAiCheckStart,
   type SearchScope,
   type WindowLayout,
@@ -36,11 +37,16 @@ const bridge = {
   calls: [] as ((activity: AgentActivity) => void)[],
   /** What the core tells the windows when a check run in the background ends (#3606). */
   ends: [] as ((end: OwnAiCheckEnd) => void)[],
+  /** What the core tells the windows as that check's marks land (#3946). */
+  counts: [] as ((progress: OwnAiCheckProgress) => void)[],
   on: (event: string, listener: (activity: AgentActivity) => void) => {
     if (event === "agents.activity") bridge.calls.push(listener);
     // Each event's listeners are kept by the type the core hands them.
     if (event === "agents.ownCheck") {
       bridge.ends.push(listener as unknown as (end: OwnAiCheckEnd) => void);
+    }
+    if (event === "agents.ownCheckProgress") {
+      bridge.counts.push(listener as unknown as (progress: OwnAiCheckProgress) => void);
     }
     return () => undefined;
   },
@@ -151,6 +157,8 @@ const { setCheckProblem, useChecks } = await import("../../src/renderer/src/chec
 const { AskedCheckLine }: { AskedCheckLine: ComponentType<{ mindId: string }> } = await import(
   checkNotReadyPath
 );
+const { checkButtonOf } = await import("../../src/renderer/src/editor/checkButtonState");
+const { translate } = await import("../../src/shared/i18n");
 const { QUIET_AFTER_MS, stopBackgroundCheck, useAgentAsked } = await import(
   "../../src/renderer/src/askedAgent"
 );
@@ -849,6 +857,44 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       });
       expect(part("checks-asked")).toBeNull();
       expect(container.textContent).toBe("");
+    },
+  );
+
+  // protects=a check run in the background counts its sentences on the Note's Check button as its marks land, in English and Chinese (#3946); fails_when=the button says only "Checking…" while marks land, or counts another agent's run
+  test.each([
+    ["en", "Checking… 37 of 112"],
+    ["zh-CN", "正在核对 37/112…"],
+  ] as const)(
+    "a check run in the background counts what it judged (%s)",
+    async (language, words) => {
+      user(NO_MODEL, [claude, codex], language);
+      bridge.background = { kind: "started", pairing: claude };
+      expect(await askToCheck(MIND)).toBe(true);
+      const running = () => {
+        const asked = useAgentAsked.getState().byKey[`mind:${MIND}`];
+        return checkButtonOf(
+          {
+            state: null,
+            running: { words: "", done: 0, total: 0, ...asked?.progress },
+            asked: null,
+            waiting: false,
+            justChecked: false,
+            wholeCheck: false,
+          },
+          (key, values) => translate(language, key, values),
+          language,
+        )?.words;
+      };
+      await act(async () => {
+        for (const listener of bridge.counts)
+          listener({ mindId: MIND, pairingId: codex.id, done: 5, total: 112 });
+      });
+      expect(running()).toBe(translate(language, "checkButton.checking.uncounted"));
+      await act(async () => {
+        for (const listener of bridge.counts)
+          listener({ mindId: MIND, pairingId: claude.id, done: 37, total: 112 });
+      });
+      expect(running()).toBe(words);
     },
   );
 
