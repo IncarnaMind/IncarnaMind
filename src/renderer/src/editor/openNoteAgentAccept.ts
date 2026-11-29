@@ -34,6 +34,7 @@ import { type AppliedRollback, applyArrived } from "../appliedEdits";
 import type { ChangeCounts } from "../changeFacts";
 import { files } from "../core";
 import { EDIT_FROM_CORE, FROM_CORE, flushMindUpdates, setComposingGate } from "../mindCopies";
+import { flushDomObserver } from "./domObserver";
 import { mindEditors, onMindEditorOpen } from "./openEditors";
 import { editorDoc } from "./proposalReview";
 
@@ -507,22 +508,6 @@ function waitForVector(
     editor.view.dom.addEventListener("compositionend", onComposeEnd);
     armComposeTimer();
   });
-}
-
-function flushDomObserver(view: Editor["view"]): void {
-  if (!("domObserver" in view)) return;
-  const observer = (view as { domObserver?: unknown }).domObserver;
-  if (typeof observer !== "object" || observer === null) return;
-  // ProseMirror's flush() is a no-op during its 20ms flushingSoon window; forceFlush() drains it.
-  if (
-    "forceFlush" in observer &&
-    typeof (observer as { forceFlush?: unknown }).forceFlush === "function"
-  ) {
-    (observer as { forceFlush(): void }).forceFlush();
-  }
-  if ("flush" in observer && typeof (observer as { flush?: unknown }).flush === "function") {
-    (observer as { flush(): void }).flush();
-  }
 }
 
 export async function prepareOpenNoteWrite(
