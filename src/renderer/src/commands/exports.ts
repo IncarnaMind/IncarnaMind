@@ -11,6 +11,7 @@ import {
   FORMAT_LABELS,
   useExports,
 } from "../exports";
+import { focusedGroupOf, groupOfTab } from "../layoutSlice";
 import { useShareDialog } from "../shareDialog";
 import { useAppStore } from "../store";
 import type { Command } from "./registry";
@@ -36,8 +37,22 @@ export const exportCommands: readonly Command[] = [
     run: (ctx) => {
       const mindId = mindOf(ctx);
       if (!mindId) return;
-      useAppStore.getState().openMind(mindId);
-      requestExportMenu(mindId);
+      const store = useAppStore.getState();
+      if (ctx.focus?.kind === "tab") {
+        const owner = groupOfTab(store.layout, ctx.focus.id);
+        if (owner) {
+          void store.changeLayout({ type: "show", tabId: ctx.focus.id });
+          requestExportMenu(mindId, owner.group.id);
+          return;
+        }
+      }
+      store.openMind(mindId);
+      const layout = useAppStore.getState().layout;
+      const focused = layout ? focusedGroupOf(layout) : undefined;
+      const shown = focused?.tabs.find((each) => each.id === focused.activeTabId);
+      const groupId =
+        shown?.item.kind === "mind" && shown.item.mindId === mindId ? focused?.id : undefined;
+      requestExportMenu(mindId, groupId);
     },
   },
   {

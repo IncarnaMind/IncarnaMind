@@ -55,8 +55,8 @@ import { quotingNow, sayingNow, writingNow } from "./streamedInput";
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
 export const LOWEST_CLAUDE_CODE = "2.1.248";
 /**
- * As long as a run may work before it is stopped (ADR-0032); the time a question of the AI's waits
- * on the User doesn't count (#3677).
+ * As long as each request may work before it is stopped (ADR-0032, ADR-0034 2026-11-29); the time
+ * a question of the AI's waits on the User doesn't count (#3677, #3815).
  */
 const RUN_MS = 15 * 60_000;
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
@@ -115,8 +115,9 @@ function waitOf(name: string, given: unknown): number {
 }
 
 /**
- * Aborts once a run has worked for `ms`, left out the time `waiting` says it waits on the User,
- * on a clock that stands still while the computer sleeps.
+ * Aborts once a request has worked for `ms`, left out the time `waiting` says it waits on the User,
+ * on a clock that stands still while the computer sleeps; `reset` starts a fresh budget for the
+ * next request (#3815).
  */
 function workingTime(ms: number, waiting: () => boolean) {
   const over = new AbortController();
@@ -134,7 +135,14 @@ function workingTime(ms: number, waiting: () => boolean) {
     Math.min(1_000, ms / 4),
   );
   watch.unref?.();
-  return { signal: over.signal, end: () => clearInterval(watch) };
+  return {
+    signal: over.signal,
+    reset: () => {
+      left = ms;
+      at = performance.now();
+    },
+    end: () => clearInterval(watch),
+  };
 }
 
 /**
@@ -257,6 +265,7 @@ export function createOwnAi({
   opencodeCommand = "opencode",
   conversations,
   runMs = RUN_MS,
+  maxRunBytes = MAX_RUN_BYTES,
   stallMs = STALL_MS,
   codexStallMs = CODEX_STALL_MS,
   compactMs = COMPACT_MS,
@@ -267,8 +276,10 @@ export function createOwnAi({
   codexCommand?: string | null;
   opencodeCommand?: string | null;
   conversations?: string;
-  /** How long a run may take before it is stopped. */
+  /** How long each request may take before it is stopped. */
   runMs?: number;
+  /** The most each request may print before it is stopped. */
+  maxRunBytes?: number;
   /** How long a run may send nothing before it is stopped as stalled. */
   stallMs?: number;
   /** The same for a check on Codex. */
@@ -407,6 +418,13 @@ export function createOwnAi({
     // The time a question waits on the User isn't the run's, as on Claude Code.
     let waiting = 0;
     const worked = workingTime(runMs, () => waiting > 0);
+    // At most one working-time reset per user-sent message id (#3815).
+    const timeReset = new Set<string>();
+    const resetTimeFor = (id: string) => {
+      if (timeReset.has(id)) return;
+      timeReset.add(id);
+      worked.reset();
+    };
     const signal = AbortSignal.any([request.signal, worked.signal]);
     const asking: typeof own = {
       ...own,
@@ -432,9 +450,10 @@ export function createOwnAi({
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
         ...(request.progress && { progress: request.progress }),
+        resetTime: resetTimeFor,
         ...(request.started && { started: request.started }),
         signal,
-        maxBytes: MAX_RUN_BYTES,
+        maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(noted && { processes: noted }),
@@ -474,7 +493,7 @@ export function createOwnAi({
         instructions: request.instructions,
         prompt: request.prompt,
         signal,
-        maxBytes: MAX_RUN_BYTES,
+        maxBytes: maxRunBytes,
         stallMs: codexStallMs,
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
@@ -1016,7 +1035,7 @@ export function createOwnAi({
           else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
         } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
           const call = writing.get(index);
-          if (!call || call.json.length > MAX_RUN_BYTES) return;
+          if (!call || call.json.length > maxRunBytes) return;
           call.json += delta.partial_json;
           if (performance.now() - call.at < SAY_EVERY_MS) return;
           const text = writingNow(call.name, call.json);
@@ -1070,6 +1089,13 @@ export function createOwnAi({
           { mode: 0o600 },
         );
         const executable = (await resolveCommand(command)) ?? command;
+        // At most one working-time reset per user-sent message id (#3815).
+        const timeReset = new Set<string>();
+        const resetTimeFor = (id: string | undefined) => {
+          if (id === undefined || timeReset.has(id)) return;
+          timeReset.add(id);
+          worked.reset();
+        };
         const result = await runClaudeCodeTurn({
           command: executable,
           cwd,
@@ -1077,7 +1103,7 @@ export function createOwnAi({
           systemPrompt: request.instructions,
           prompt: request.prompt,
           signal,
-          maxResponseBytes: MAX_RUN_BYTES,
+          maxResponseBytes: maxRunBytes,
           server: { configFile, name: SERVER, tools: request.tools },
           ...(conversation && {
             session: { id: conversation.sessionId, resume: conversation.resume },
@@ -1102,8 +1128,12 @@ export function createOwnAi({
                 },
               }),
               ...(own.meanwhile && { meanwhile: own.meanwhile }),
-              taken: (id: string) => request.progress?.({ kind: "taken", id }),
-              answered: (result: Record<string, unknown>) => {
+              taken: (id: string) => {
+                resetTimeFor(id);
+                request.progress?.({ kind: "taken", id });
+              },
+              answered: (result: Record<string, unknown>, nextId?: string) => {
+                resetTimeFor(nextId);
                 const end = endOf(result);
                 failure = null;
                 written = "";

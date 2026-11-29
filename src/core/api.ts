@@ -13791,6 +13791,9 @@ export interface NoteTurn {
   endedAtAsk?: true;
 }
 
+/** Outcome of bringing back a discarded "Not sent" message for Undo (#3815). */
+export type RestoreDiscardedResult = "restored" | "already-restored" | "gone";
+
 /**
  * What the User's own AI does, or asks to do, with a tool of its own in a Note's conversation
  * (#3653): a command; a file it writes anew, changes or reads (`value` its path, from the
@@ -16779,6 +16782,16 @@ export interface CoreApi {
    */
   discardInNote(conversationId: string, turnId: string): Promise<void>;
   /**
+   * Brings back a discarded "Not sent" message in its original place, for Undo (#3815).
+   * Says whether it was restored, was already back, or can't be brought back because the
+   * conversation or turn is gone.
+   */
+  restoreDiscardedInNote(
+    conversationId: string,
+    turnId: string,
+    request: string,
+  ): Promise<RestoreDiscardedResult>;
+  /**
    * Sends a message held for the conversation at once (#3765): into the request running, whose AI
    * takes it at its next step, or as a request of its own when none runs. Any other does nothing.
    * Refused while its editor is open in a window.
@@ -17756,6 +17769,7 @@ const methods: Record<CoreApiMethod, true> = {
   askInNote: true,
   stopInNote: true,
   discardInNote: true,
+  restoreDiscardedInNote: true,
   sendNowInNote: true,
   editHeldInNote: true,
   answerInNote: true,

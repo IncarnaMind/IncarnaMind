@@ -6,6 +6,8 @@ export interface NoteControlsPlace {
   controls?: HTMLElement;
   /** At the strip's end, where the strip's own ⋯ stands for any other tab: the Note's ⋯. */
   more?: HTMLElement;
+  /** Whether the Note's own ⋯ is mounted in `more`; false until the Note has loaded (#3815). */
+  moreFilled?: boolean;
 }
 
 /**
@@ -19,14 +21,29 @@ export const useNoteControls = create<{ byTab: Readonly<Record<string, NoteContr
 /** Sets or takes away one of the places for `tabId`'s controls. */
 export function placeNoteControls(
   tabId: string,
-  which: keyof NoteControlsPlace,
+  which: "controls" | "more",
   element: HTMLElement | null,
 ): void {
   useNoteControls.setState((state) => {
     const was = state.byTab[tabId] ?? {};
     if ((was[which] ?? null) === element) return state;
     const { [which]: _gone, ...kept } = was;
+    if (which === "more" && !element) delete kept.moreFilled;
     const next = element ? { ...kept, [which]: element } : kept;
+    const { [tabId]: _tab, ...others } = state.byTab;
+    return {
+      byTab: Object.keys(next).length > 0 ? { ...others, [tabId]: next } : others,
+    };
+  });
+}
+
+/** Marks whether `tabId`'s Note has mounted its own ⋯ in the strip's `more` slot. */
+export function setNoteMoreFilled(tabId: string, filled: boolean): void {
+  useNoteControls.setState((state) => {
+    const was = state.byTab[tabId] ?? {};
+    if (Boolean(was.moreFilled) === filled) return state;
+    const { moreFilled: _gone, ...kept } = was;
+    const next = filled ? { ...kept, moreFilled: true } : kept;
     const { [tabId]: _tab, ...others } = state.byTab;
     return {
       byTab: Object.keys(next).length > 0 ? { ...others, [tabId]: next } : others,

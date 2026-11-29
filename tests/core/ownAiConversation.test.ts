@@ -8369,6 +8369,96 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     },
   );
 
+  // protects=a discarded "Not sent" message can be restored in its original chronological place for Undo, notifying other windows via agents.noteConversationsChanged, and refuses cleanly if the conversation was deleted or the turn wasn't a discarded unsent message (#3815); fails_when=the restored message is lost, moves out of order, doesn't notify other windows, or revives a deleted conversation
+  it("restores a discarded unsent message in place for Undo, and refuses once the conversation is gone", async () => {
+    const failing = gate();
+    const run = runner(async (_agent, request) => {
+      if (askedIn(request) === "first request") {
+        failing.reached();
+        await failing.shut;
+        return { kind: "failed", reason: "other" };
+      }
+      return { kind: "finished", reply: "Done later." };
+    });
+    const { core, mindId, ended } = await written(run.adapter);
+    const changed: (string | undefined)[] = [];
+    core.on("agents.noteConversationsChanged", (payload) => changed.push(payload.conversationId));
+
+    const firstStart = await core.askInNote({ mindId, words: "first request" });
+    const firstId = idOf(firstStart);
+    const convId = convOf(firstStart);
+    await failing.at;
+    const unsentId = idOf(await core.askInNote({ mindId, words: "keep this unsent" }));
+    failing.open();
+    await expect
+      .poll(async () => (await core.noteConversation(convId)).map(recordOf))
+      .toEqual([
+        ["first request", "", "failed", ""],
+        ["keep this unsent", "", "unsent", ""],
+      ]);
+
+    // A later turn lands after it so we prove restore puts the unsent turn back in its original place.
+    await core.askInNote({ mindId, words: "third request", conversationId: convId });
+    await ended(2);
+    expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
+      ["first request", "", "failed", ""],
+      ["keep this unsent", "", "unsent", ""],
+      ["third request", "", "landed", "Done later."],
+    ]);
+
+    // Start a second newer conversation so History order is observable across discard and restore.
+    const newerStart = await core.askInNote({
+      mindId,
+      words: "separate conversation",
+      conversationId: null,
+    });
+    const newerConvId = convOf(newerStart);
+    await ended(3);
+    const beforeHistory = (await core.noteConversations()).map((each) => [each.id, each.updatedAt]);
+    expect(beforeHistory.map(([id]) => id)).toEqual([newerConvId, convId]);
+
+    changed.length = 0;
+    await core.discardInNote(convId, unsentId);
+    expect(changed).toContain(convId);
+    expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
+      ["first request", "", "failed", ""],
+      ["third request", "", "landed", "Done later."],
+    ]);
+    expect((await core.noteConversations()).map((each) => [each.id, each.updatedAt])).toEqual(
+      beforeHistory,
+    );
+
+    // A live or failed turn isn't restored; it's already present in the conversation.
+    expect(await core.restoreDiscardedInNote(convId, firstId, "first request")).toBe(
+      "already-restored",
+    );
+
+    changed.length = 0;
+    expect(await core.restoreDiscardedInNote(convId, unsentId, "keep this unsent")).toBe(
+      "restored",
+    );
+    expect(changed).toContain(convId);
+    expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
+      ["first request", "", "failed", ""],
+      ["keep this unsent", "", "unsent", ""],
+      ["third request", "", "landed", "Done later."],
+    ]);
+    // Neither discard nor restore moves the conversation up the History list (#3815).
+    expect((await core.noteConversations()).map((each) => [each.id, each.updatedAt])).toEqual(
+      beforeHistory,
+    );
+
+    // Once already restored (e.g. Undo pressed in a second window), restoring again says so.
+    expect(await core.restoreDiscardedInNote(convId, unsentId, "keep this unsent")).toBe(
+      "already-restored",
+    );
+
+    // Once the conversation itself is deleted, restoring a discarded message says it is gone.
+    await core.discardInNote(convId, unsentId);
+    await core.deleteNoteConversation(convId);
+    expect(await core.restoreDiscardedInNote(convId, unsentId, "keep this unsent")).toBe("gone");
+  });
+
   // protects=a follow-up built on an earlier told version changes one cell of a Markdown table and lands accurately on that cell, while a User edit to that cell causes a stale follow-up to be refused (#3918); fails_when=table cells aren't returned as pipe rows with ¶ names, the follow-up misses the cell, or a stale follow-up overwrites a User cell edit
   it("applies a follow-up built on an earlier told version to one table cell, and refuses after a User edit (#3918)", async () => {
     let toldVersion = "";
