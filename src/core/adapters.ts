@@ -1736,8 +1736,8 @@ export interface CoreAdapters {
   log?: Logger;
 }
 
-/** The command-line AIs IncarnaMind can start for a check, by the client their pairing was set up for. */
-export type OwnAiClient = "claude-code" | "codex";
+/** The command-line AIs IncarnaMind can start, by the client their pairing was set up for. */
+export type OwnAiClient = "claude-code" | "codex" | "opencode";
 
 /**
  * Whether the agent's command is on this computer, as its login shell finds it: missing, older than

@@ -3907,6 +3907,10 @@ export const en = {
     "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Codex keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
   "consent.data.own-ai-context.codex":
     "In a note’s conversation, what Codex adds by its own settings: your AGENTS.md in its own folder, your skills, and what your own servers, apps, commands, files and web pages give it, as its settings allow. Its memories are off here",
+  "consent.data.note-requests.opencode":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. OpenCode keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
+  "consent.data.own-ai-context.opencode":
+    "In a note’s conversation, what OpenCode adds by its own settings: your global OpenCode configuration, instructions and skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. Project config in the conversation’s folder is off here",
   "consent.data.own-ai-context":
     "In a note’s conversation, what Claude Code adds by its own settings: your CLAUDE.md files, its memory, your skills, and what your own servers, connectors, commands, files and web pages give it, as its settings allow",
   "consent.data.source-quotes":
@@ -9640,6 +9644,8 @@ export const en = {
     "{agent} is set to let its reviewer decide, so here it acts without asking you.",
   "ownAsk.mode.guardian_subagent":
     "{agent} is set to let its reviewer decide, so here it acts without asking you.",
+  "ownAsk.mode.opencode_unasked":
+    "{agent} is set never to ask, so here it acts without asking you.",
   "noteAsk.did.read_mind": "Read “{summary}”",
   "noteAsk.did.list_minds": "Looked through your notes",
   "noteAsk.did.search": "Searched your Documents for “{summary}”",

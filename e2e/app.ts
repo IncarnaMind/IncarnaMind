@@ -335,6 +335,8 @@ export interface LaunchOptions {
   ownAi?: string;
   /** The command that stands in for the User's Codex the same way (#3639). */
   ownCodex?: string;
+  /** The command that stands in for the User's OpenCode in a Note's conversation (#3653). */
+  ownOpenCode?: string;
   /**
    * Origin of a local HTTP server standing in for the one-press Claude Code installer (#3638).
    */
@@ -447,6 +449,7 @@ export async function launchApp(
     ownAi,
     claudeInstaller,
     ownCodex,
+    ownOpenCode,
     extraEnv,
     extraArgs = [],
     trace = false,
@@ -511,6 +514,7 @@ export async function launchApp(
     INCARNAMIND_TEST_OWN_AI: ownAi,
     INCARNAMIND_TEST_CLAUDE_INSTALLER: claudeInstaller,
     INCARNAMIND_TEST_OWN_CODEX: ownCodex,
+    INCARNAMIND_TEST_OWN_OPENCODE: ownOpenCode,
     ...extraEnv,
   });
 

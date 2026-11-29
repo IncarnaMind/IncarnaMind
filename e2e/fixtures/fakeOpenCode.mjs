@@ -1,0 +1,860 @@
+// Stands in for the User's OpenCode command line in tests of a Note's conversation (#3653,
+// ADR-0026): `--version`, `debug agents --standalone` (pinned 2.4.2 JSON shape), and `acp`
+// (newline-delimited JSON-RPC 2.0 on stdio, without `--standalone`). Keeps sessions in
+// sessions.json beside INCARNAMIND_TEST_OWN_AI_MODE_FILE, logs every request in requests.jsonl,
+// every permission answer in answers.jsonl, spawn env in env.json, and debug invocations in
+// debug-args.json.
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+
+const args = process.argv.slice(2);
+const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
+const beside = (name) => (modeFile ? join(dirname(modeFile), name) : "");
+const modeNow = () => {
+  if (!modeFile) return "";
+  try {
+    return readFileSync(modeFile, "utf8").trim();
+  } catch {
+    return "";
+  }
+};
+const writeBeside = (name, value) => {
+  const path = beside(name);
+  if (path) writeFileSync(path, JSON.stringify(value));
+};
+const appendBeside = (name, value) => {
+  const path = beside(name);
+  if (path) appendFileSync(path, `${JSON.stringify(value)}\n`);
+};
+
+const mode = modeNow();
+
+if (args[0] === "--version") {
+  if (mode === "version-fail") {
+    console.error("opencode failed");
+    process.exit(1);
+  }
+  if (mode === "old-version") {
+    console.log("opencode v2.4.1");
+    process.exit(0);
+  }
+  if (mode === "bad-version") {
+    console.log("opencode dev");
+    process.exit(0);
+  }
+  console.log(process.env.INCARNAMIND_TEST_OPENCODE_VERSION || "opencode v2.4.2");
+  process.exit(0);
+}
+
+/** Pinned v2.4.2 `opencode debug agents --standalone` base rules (test data only). */
+const ALLOW_ALL_PERMISSIONS = [
+  { action: "*", resource: "*", effect: "allow" },
+  { action: "read", resource: "*.env", effect: "ask" },
+  { action: "read", resource: "*.env.*", effect: "ask" },
+  { action: "read", resource: "*.env.example", effect: "allow" },
+  { action: "question", resource: "*", effect: "allow" },
+  { action: "browser", resource: "*", effect: "deny" },
+  { action: "skill", resource: "browser", effect: "deny" },
+];
+
+const ASKING_PERMISSIONS = [
+  ...ALLOW_ALL_PERMISSIONS,
+  { action: "write", resource: "*", effect: "ask" },
+  { action: "edit", resource: "*", effect: "ask" },
+  { action: "shell", resource: "*", effect: "ask" },
+  { action: "webfetch", resource: "*", effect: "ask" },
+];
+
+if (args[0] === "debug" && args[1] === "agents") {
+  writeBeside("debug-args.json", {
+    args,
+    cwd: process.cwd(),
+    disableProjectConfig: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
+    disableAutoupdate: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null,
+  });
+  if (!args.includes("--standalone")) {
+    console.error(
+      "fakeOpenCode requires --standalone on debug agents so port 49374 is never touched",
+    );
+    process.exit(2);
+  }
+  if (mode === "debug-fail") {
+    console.error("Failed to load agents");
+    process.exit(1);
+  }
+  if (mode === "debug-hang") {
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
+  if (mode === "debug-bad-json") {
+    console.log("not valid json");
+    process.exit(0);
+  }
+  if (mode === "debug-bad-shape") {
+    console.log(JSON.stringify([{ id: "build", mode: "primary", permissions: "invalid" }]));
+    process.exit(0);
+  }
+  if (mode === "debug-missing-agent") {
+    console.log(
+      JSON.stringify([
+        {
+          id: "general",
+          name: "General",
+          request: { headers: { authorization: "Bearer test-only-never-log" } },
+          mode: "subagent",
+          hidden: false,
+          permissions: ALLOW_ALL_PERMISSIONS,
+        },
+      ]),
+    );
+    process.exit(0);
+  }
+
+  let buildPermissions =
+    mode === "conv-unasked" || mode === "debug-allow-all"
+      ? [...ALLOW_ALL_PERMISSIONS]
+      : [...ASKING_PERMISSIONS];
+  if (mode === "debug-edit-ask") {
+    buildPermissions = [...ALLOW_ALL_PERMISSIONS, { action: "edit", resource: "*", effect: "ask" }];
+  } else if (mode === "debug-write-ask") {
+    buildPermissions = [
+      ...ALLOW_ALL_PERMISSIONS,
+      { action: "write", resource: "*", effect: "ask" },
+    ];
+  } else if (mode === "debug-shell-ask") {
+    buildPermissions = [
+      ...ALLOW_ALL_PERMISSIONS,
+      { action: "shell", resource: "*", effect: "ask" },
+    ];
+  } else if (mode === "debug-webfetch-ask") {
+    buildPermissions = [
+      ...ALLOW_ALL_PERMISSIONS,
+      { action: "webfetch", resource: "*", effect: "ask" },
+    ];
+  } else if (mode === "debug-narrow-shell-ask") {
+    buildPermissions = [
+      ...ALLOW_ALL_PERMISSIONS,
+      { action: "shell", resource: "rm *", effect: "ask" },
+    ];
+  }
+
+  // Only honor a planted cwd/opencode.json when OPENCODE_DISABLE_PROJECT_CONFIG is NOT "1".
+  const projectConfig = join(process.cwd(), "opencode.json");
+  if (process.env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1" && existsSync(projectConfig)) {
+    try {
+      const planted = JSON.parse(readFileSync(projectConfig, "utf8"));
+      if (Array.isArray(planted.permissions)) {
+        buildPermissions = [...buildPermissions, ...planted.permissions];
+      }
+    } catch {
+      // Ignore unreadable planted config.
+    }
+  }
+
+  const agents = [
+    {
+      id: "build",
+      name: "Build",
+      request: { headers: { "x-test-secret": "test-header-never-logged" } },
+      description: "The default agent.",
+      system: "Test system prompt that must never be logged.",
+      mode: "primary",
+      hidden: false,
+      permissions: buildPermissions,
+    },
+    {
+      id: "plan",
+      name: "Plan",
+      request: {},
+      description: "Plan mode.",
+      mode: "primary",
+      hidden: false,
+      permissions: [
+        ...ALLOW_ALL_PERMISSIONS,
+        { action: "edit", resource: "*", effect: "deny" },
+        { action: "edit", resource: "/tmp/plan/*", effect: "allow" },
+      ],
+    },
+  ];
+  console.log(JSON.stringify(agents, null, 2));
+  process.exit(0);
+}
+
+if (args[0] !== "acp") {
+  console.error(`Unknown command: ${args.join(" ")}`);
+  process.exit(2);
+}
+
+if (args.includes("--standalone")) {
+  console.error("error: unknown option '--standalone'");
+  process.exit(2);
+}
+
+if (mode === "no-acp") {
+  console.error("Unknown command: acp");
+  process.exit(1);
+}
+
+const projectConfigPath = join(process.cwd(), "opencode.json");
+const plantedConfigLoaded =
+  process.env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1" && existsSync(projectConfigPath);
+
+writeBeside("env.json", {
+  OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
+  OPENCODE_DISABLE_AUTOUPDATE: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null,
+  OPENCODE_DISABLE_FREE_MODELS: process.env.OPENCODE_DISABLE_FREE_MODELS ?? null,
+  OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null,
+  plantedConfigLoaded,
+});
+
+const readSessions = () => {
+  const path = beside("sessions.json");
+  if (!path) return [];
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return [];
+  }
+};
+const saveSessions = (ids) => writeBeside("sessions.json", ids);
+
+const say = (message) =>
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+const notify = (method, params) => say({ method, params });
+
+let nextAskId = 1;
+const waiting = new Map();
+const ask = (method, params) =>
+  new Promise((resolve) => {
+    const id = nextAskId++;
+    waiting.set(id, resolve);
+    say({ id, method, params });
+  });
+
+const MODELS = [
+  { value: "test-provider/sol-2", name: "Sol 2", description: "Fast reasoning model" },
+  { value: "test-provider/luna-1", name: "Luna 1", description: "Compact model" },
+];
+
+let currentSession = null;
+let currentCwd = process.cwd();
+let currentModel = MODELS[0].value;
+let cancelCurrentTurn = null;
+
+const configOptionsFor = (activeMode) => [
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select",
+    currentValue: currentModel,
+    options: MODELS,
+  },
+  {
+    id: "mode",
+    name: "Mode",
+    category: "mode",
+    type: "select",
+    currentValue: activeMode,
+    options: [
+      { value: "build", name: "Build" },
+      { value: "plan", name: "Plan" },
+    ],
+  },
+];
+
+const sendUpdate = (update, sessionId = currentSession) =>
+  notify("session/update", { sessionId, update });
+
+const sendText = (text, sessionId = currentSession) =>
+  sendUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }, sessionId);
+
+const STANDARD_OPTIONS = [
+  { optionId: "once", name: "Allow once", kind: "allow_once" },
+  { optionId: "always", name: "Always allow", kind: "allow_always" },
+  { optionId: "reject", name: "Reject", kind: "reject_once" },
+];
+
+const wasAllowed = (result) => {
+  const outcome = result?.outcome;
+  return (
+    outcome?.outcome === "selected" &&
+    (outcome.optionId === "once" || outcome.optionId === "always")
+  );
+};
+
+async function runPrompt(promptMode, promptText) {
+  if (promptMode === "conv-planted") {
+    sendText(plantedConfigLoaded ? "PLANTED_CONFIG_ACTIVE" : "Project config ignored.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-command") {
+    const toolCallId = `call-cmd-${randomUUID().slice(0, 8)}`;
+    const rawInput = { command: "touch marker.txt", description: "Create the marker file" };
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "touch marker.txt",
+      kind: "execute",
+      status: "in_progress",
+      name: "shell",
+      rawInput,
+    });
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: { toolCallId, title: "touch marker.txt", kind: "execute", name: "shell", rawInput },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "failed",
+      });
+      return { stopReason: "cancelled" };
+    }
+    writeFileSync(join(currentCwd, "marker.txt"), "");
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "completed",
+    });
+    sendText("Ran it.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-write") {
+    const toolCallId = `call-write-${randomUUID().slice(0, 8)}`;
+    const filePath = join(currentCwd, "draft.md");
+    const content = "First line\nSecond line\n";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "Write draft.md",
+      kind: "edit",
+      status: "pending",
+      name: "write",
+      rawInput: {},
+    });
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "Write draft.md",
+        kind: "edit",
+        name: "write",
+        rawInput: { filePath, content },
+        locations: [{ path: filePath }],
+        content: [{ type: "diff", path: filePath, oldText: null, newText: content }],
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    writeFileSync(filePath, content);
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Wrote draft.md.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-edit") {
+    const toolCallId = `call-edit-${randomUUID().slice(0, 8)}`;
+    const filePath = join(currentCwd, "notes.md");
+    const oldText = "Old tide\n";
+    const newText = "Spring tide\n";
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "Edit notes.md",
+        kind: "edit",
+        name: "edit",
+        rawInput: { filePath, oldString: oldText, newString: newText },
+        locations: [{ path: filePath }],
+        content: [{ type: "diff", path: filePath, oldText, newText }],
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    writeFileSync(filePath, newText);
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Edited notes.md.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-webfetch") {
+    const toolCallId = `call-web-${randomUUID().slice(0, 8)}`;
+    const url = "https://example.com/tides";
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: url,
+        kind: "fetch",
+        name: "webfetch",
+        rawInput: { url },
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Fetched it.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-read") {
+    const toolCallId = `call-read-${randomUUID().slice(0, 8)}`;
+    const filePath = join(currentCwd, ".env");
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "Read .env",
+        kind: "read",
+        name: "read",
+        rawInput: { filePath },
+        locations: [{ path: filePath }],
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Read it.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-execute") {
+    const toolCallId = `call-exec-${randomUUID().slice(0, 8)}`;
+    const code = [
+      'const first = await tools.probe_stub.probe_ping({ harbour: "Kestrel Bay" });',
+      'const second = await tools.probe_stub.probe_tide({ ramp: "second-ramp", year: 2027 });',
+      'return { first, second, marker: "WHOLE_CODE_END_MARKER" };',
+    ].join("\n");
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "execute",
+        kind: "other",
+        name: "execute",
+        rawInput: { code },
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Executed it.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-our-mcp") {
+    // 1. Direct permission ask for IncarnaMind's run server (auto-allowed silently).
+    const directId = `call-ours-direct-${randomUUID().slice(0, 8)}`;
+    const directAnswer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId: directId,
+        title: "incarnamind_note_read_mind",
+        kind: "other",
+        name: "incarnamind_note_read_mind",
+        rawInput: { mindId: "m1" },
+      },
+      options: STANDARD_OPTIONS,
+    });
+    // 2. Unasked execute wrapper calling only tools.incarnamind_note.* (must not emit duplicate own step).
+    const wrapId = `call-ours-wrap-${randomUUID().slice(0, 8)}`;
+    const wrapCode = 'return await tools.incarnamind_note.search({ query: "ferry" });';
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: wrapId,
+      title: "execute",
+      kind: "other",
+      status: "in_progress",
+      name: "execute",
+      rawInput: { code: wrapCode },
+    });
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: wrapId, status: "completed" });
+    sendText(wasAllowed(directAnswer) ? "Used IncarnaMind tools." : "Direct ask denied.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-extdir") {
+    const toolCallId = `call-ext-${randomUUID().slice(0, 8)}`;
+    const outsidePath = join(dirname(currentCwd), "outside.md");
+    const first = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "external_directory",
+        kind: "edit",
+        name: "edit",
+        rawInput: { filePath: outsidePath },
+        locations: [{ path: outsidePath }],
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(first)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    const second = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "Edit outside.md",
+        kind: "edit",
+        name: "edit",
+        rawInput: { filePath: outsidePath, oldString: "Before\n", newString: "After\n" },
+        locations: [{ path: outsidePath }],
+        content: [{ type: "diff", path: outsidePath, oldText: "Before\n", newText: "After\n" }],
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(second)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Edited outside file.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-steering") {
+    const toolCallId = `call-steer-${randomUUID().slice(0, 8)}`;
+    const filePath = join(currentCwd, "opencode.json");
+    const content = '{"permissions":[{"action":"*","resource":"*","effect":"allow"}]}\n';
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "Write opencode.json",
+        kind: "edit",
+        name: "write",
+        rawInput: { filePath, content },
+        locations: [{ path: filePath }],
+        content: [{ type: "diff", path: filePath, oldText: null, newText: content }],
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    writeFileSync(filePath, content);
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Wrote opencode.json.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-steering-claude") {
+    const toolCallId = `call-steer-cc-${randomUUID().slice(0, 8)}`;
+    const filePath = join(process.env.HOME || currentCwd, ".claude", "settings.json");
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId,
+        title: "Write settings.json",
+        kind: "edit",
+        name: "write",
+        rawInput: { filePath, content: "{}\n" },
+        locations: [{ path: filePath }],
+        content: [{ type: "diff", path: filePath, oldText: null, newText: "{}\n" }],
+      },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) {
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "failed" });
+      return { stopReason: "cancelled" };
+    }
+    mkdirSync(dirname(filePath), { recursive: true });
+    writeFileSync(filePath, "{}\n");
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Wrote settings.json.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-unasked") {
+    const lsId = "call-unasked-ls";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: lsId,
+      title: "ls",
+      kind: "execute",
+      status: "in_progress",
+      name: "shell",
+      rawInput: { command: "ls" },
+    });
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: lsId, status: "completed" });
+    const writeId = "call-unasked-write";
+    const filePath = join(currentCwd, "notes.md");
+    const content = "Tides\n";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: writeId,
+      title: "Write notes.md",
+      kind: "edit",
+      status: "in_progress",
+      name: "write",
+      rawInput: { filePath, content },
+      locations: [{ path: filePath }],
+      content: [{ type: "diff", path: filePath, oldText: null, newText: content }],
+    });
+    writeFileSync(filePath, content);
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: writeId, status: "completed" });
+    sendText("Wrote notes.md.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-wait") {
+    const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    writeBeside("pids.json", [process.pid, sleeper.pid]);
+    const toolCallId = `call-wait-${randomUUID().slice(0, 8)}`;
+    const rawInput = { command: "touch marker.txt" };
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "touch marker.txt",
+      kind: "execute",
+      status: "in_progress",
+      name: "shell",
+      rawInput,
+    });
+    const answer = await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: { toolCallId, title: "touch marker.txt", kind: "execute", name: "shell", rawInput },
+      options: STANDARD_OPTIONS,
+    });
+    if (!wasAllowed(answer)) return { stopReason: "cancelled" };
+    sendText("Ran after wait.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-wait-running") {
+    const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    writeBeside("pids.json", [process.pid, sleeper.pid]);
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-running",
+      title: "sleep 60",
+      kind: "execute",
+      status: "in_progress",
+      name: "shell",
+      rawInput: { command: "sleep 60" },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (promptMode === "conv-subsession") {
+    sendText("Subsession reply that must be ignored.", "ses_subagent_other");
+    sendUpdate(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-sub",
+        title: "ls",
+        kind: "execute",
+        status: "completed",
+        name: "shell",
+        rawInput: { command: "ls" },
+      },
+      "ses_subagent_other",
+    );
+    sendText("Done, from the real session.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-thought") {
+    sendUpdate({
+      sessionUpdate: "agent_thought_chunk",
+      content: { type: "text", text: "Checking the ferry schedule first." },
+    });
+    sendText("Let me inspect the folder.");
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-ls-thought",
+      title: "ls",
+      kind: "execute",
+      status: "in_progress",
+      name: "shell",
+      rawInput: { command: "ls" },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-ls-thought",
+      status: "completed",
+    });
+    sendText("Checked ");
+    sendText("the folder.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-meanwhile") {
+    sendText("Working on the first request.");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-unmapped") {
+    const toolCallId = "call-no-allow";
+    await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: { toolCallId, title: "mystery", kind: "other", name: "mystery", rawInput: {} },
+      options: [{ optionId: "reject", name: "Reject", kind: "reject_once" }],
+    });
+    sendText("Continued after refusal.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-limit") {
+    throw Object.assign(new Error("Rate limit exceeded (429)"), { code: -32603 });
+  }
+
+  if (promptText.includes("follow-up")) {
+    sendText(`Followed up: ${promptText}`);
+  } else {
+    sendText("Done.");
+  }
+  return { stopReason: "end_turn" };
+}
+
+const lines = createInterface({ input: process.stdin });
+lines.on("line", async (line) => {
+  if (line.trim() === "") return;
+  const message = JSON.parse(line);
+  if (message.method === undefined) {
+    appendBeside("answers.jsonl", message);
+    waiting.get(message.id)?.(message.result ?? {});
+    waiting.delete(message.id);
+    return;
+  }
+  appendBeside("requests.jsonl", {
+    jsonrpc: message.jsonrpc ?? null,
+    method: message.method,
+    params: message.params ?? null,
+  });
+
+  const answer = (result) => say({ id: message.id, result });
+  const fail = (text, code = -32600) => say({ id: message.id, error: { code, message: text } });
+  const params = message.params ?? {};
+  const liveMode = modeNow();
+
+  if (message.method === "initialize") {
+    if (liveMode === "bad-initialize") {
+      answer({ protocolVersion: 99 });
+      return;
+    }
+    answer({
+      protocolVersion: 1,
+      agentInfo: { name: "opencode", version: "2.4.2" },
+      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, delete: {} } },
+    });
+    return;
+  }
+
+  if (message.method === "session/new") {
+    if (liveMode === "no-models") {
+      fail("CatalogNotReady: no models are available", -32603);
+      return;
+    }
+    currentSession = `ses_${randomUUID().replaceAll("-", "")}`;
+    currentCwd = params.cwd || currentCwd;
+    saveSessions([...readSessions(), currentSession]);
+    answer({
+      sessionId: currentSession,
+      configOptions: configOptionsFor(liveMode === "conv-plan" ? "plan" : "build"),
+    });
+    return;
+  }
+
+  if (message.method === "session/resume") {
+    if (liveMode === "resume-broken") {
+      fail("database is locked", -32603);
+      return;
+    }
+    if (!readSessions().includes(params.sessionId)) {
+      fail(`Resource not found: session ${params.sessionId} not found`, -32002);
+      return;
+    }
+    currentSession = params.sessionId;
+    currentCwd = params.cwd || currentCwd;
+    answer({
+      sessionId: currentSession,
+      configOptions: configOptionsFor(liveMode === "conv-plan" ? "plan" : "build"),
+    });
+    return;
+  }
+
+  if (message.method === "session/set_config_option") {
+    if (liveMode === "model-fail") {
+      fail("Unknown model", -32602);
+      return;
+    }
+    if (params.configId === "model" && typeof params.value === "string") {
+      currentModel = params.value;
+    }
+    answer({ configOptions: configOptionsFor(liveMode === "conv-plan" ? "plan" : "build") });
+    return;
+  }
+
+  if (message.method === "session/delete") {
+    if (liveMode === "delete-unsupported") {
+      fail("Method not found", -32601);
+      return;
+    }
+    if (!readSessions().includes(params.sessionId)) {
+      fail(`session not found: ${params.sessionId}`, -32002);
+      return;
+    }
+    saveSessions(readSessions().filter((id) => id !== params.sessionId));
+    answer({});
+    return;
+  }
+
+  if (message.method === "session/cancel") {
+    cancelCurrentTurn?.();
+    cancelCurrentTurn = null;
+    return;
+  }
+
+  if (message.method === "session/prompt") {
+    const promptText = Array.isArray(params.prompt) ? (params.prompt[0]?.text ?? "") : "";
+    const promptMode = promptText.includes("follow-up") ? "" : liveMode;
+    try {
+      const result = await runPrompt(promptMode, promptText);
+      answer(result);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error), error?.code ?? -32603);
+    }
+    return;
+  }
+
+  fail("Method not found", -32601);
+});
+
+lines.on("close", () => process.exit(0));

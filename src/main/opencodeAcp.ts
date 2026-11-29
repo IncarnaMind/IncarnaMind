@@ -1,0 +1,701 @@
+/**
+ * A request of a Note's conversation on the User's own OpenCode, over ACP (#3653, ADR-0026,
+ * ADR-0034): `opencode acp` in the conversation's own folder, signed in and configured as the User
+ * set it up, with project config disabled (`OPENCODE_DISABLE_PROJECT_CONFIG=1`), the User's
+ * standing `incarnamind` server turned off, IncarnaMind's grant server attached as
+ * `incarnamind_note` via `session/new` `mcpServers`, and IncarnaMind's instructions appended.
+ */
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Writable } from "node:stream";
+import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
+import { SERVER_KEY } from "../core/agents/clients";
+import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { inspectOpenCodePermissions, opencodeVersion } from "./opencode";
+import {
+  actionOfOpenCodeTool,
+  allowOnceOfOpenCode,
+  isDirectOurOpenCodeServer,
+  isOnlyOurOpenCodeServer,
+  mergeOpenCodeToolCall,
+  questionOfOpenCode,
+  refusalOfOpenCode,
+} from "./opencodeAsks";
+import {
+  agentSteering,
+  codexHomeOf,
+  opencodeConfigOf,
+  opencodeDataOf,
+  type Places,
+} from "./ownPlaces";
+import { sayingNow } from "./streamedInput";
+
+const SERVER = "incarnamind_note";
+const STEP_MS = 10 * 60_000;
+const HEARD_EVERY_MS = 1_000;
+const SAY_EVERY_MS = 1_000;
+const MAX_THOUGHT_CHARS = 4000;
+const RAW_TIMES = 8;
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** Strict JSON-RPC 2.0 writer for ACP over newline-delimited stdio. */
+function acpWriter<T>(stdin: Writable) {
+  let last = 0;
+  const waiting = new Map<number, (message: Record<string, unknown>) => T | undefined>();
+  const write = (message: Record<string, unknown>) => {
+    if (stdin.writable) stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  };
+  return {
+    request(
+      method: string,
+      params: Record<string, unknown>,
+      then: (message: Record<string, unknown>) => T | undefined,
+    ): void {
+      const id = ++last;
+      waiting.set(id, then);
+      write({ id, method, params });
+    },
+    notify(method: string, params?: Record<string, unknown>): void {
+      write({ method, ...(params && { params }) });
+    },
+    respond(id: unknown, result: Record<string, unknown>): void {
+      write({ id, result });
+    },
+    unsupported(id: unknown, method: string): void {
+      write({ id, error: { code: -32601, message: `IncarnaMind doesn't take ${method}.` } });
+    },
+    answered(message: Record<string, unknown>): { value: T | undefined } | null {
+      if ("method" in message || typeof message.id !== "number") return null;
+      const then = waiting.get(message.id);
+      if (!then) return null;
+      waiting.delete(message.id);
+      return { value: then(message) };
+    },
+  };
+}
+
+/** Classifies an OpenCode ACP JSON-RPC error into IncarnaMind's failure categories. */
+function failureOf(error: unknown): OwnAiFailure {
+  const message = text(object(error).message);
+  if (
+    /catalognotready|no models are available|unauthorized|authentication|not signed in|invalid.*key/i.test(
+      message,
+    )
+  ) {
+    return "signed-out";
+  }
+  if (/rate.?limit|quota|usage.?limit|too many requests|429/i.test(message)) return "plan-limit";
+  if (/billing|insufficient.*credit|payment/i.test(message)) return "billing";
+  return "service";
+}
+
+/** Whether an ACP JSON-RPC error means the session no longer exists (never `-32601` Method not found). */
+export function missingOpenCodeSession(error: unknown): boolean {
+  const { code, message } = object(error);
+  if (code === -32601) return false;
+  if (code === -32002) return true;
+  return (
+    typeof message === "string" &&
+    /(?:session.*not found|not found.*session|no session|unknown session)/i.test(message)
+  );
+}
+
+interface ParsedConfig {
+  models: OwnAiModel[];
+  currentModel: string;
+  activeAgent: string;
+}
+
+function configOf(result: Record<string, unknown>): ParsedConfig {
+  const options = Array.isArray(result.configOptions) ? result.configOptions.map(object) : [];
+  let currentModel = "";
+  const models: OwnAiModel[] = [];
+  let activeAgent = "build";
+  for (const option of options) {
+    const id = text(option.id);
+    const category = text(option.category);
+    if (id === "model" || category === "model") {
+      currentModel = text(option.currentValue);
+      const list = Array.isArray(option.options) ? option.options : [];
+      for (const raw of list) {
+        if (typeof raw === "string") {
+          if (raw !== "") {
+            models.push({ value: raw, resolvedModel: raw, displayName: raw, description: "" });
+          }
+          continue;
+        }
+        const item = object(raw);
+        const value = text(item.value);
+        if (value === "") continue;
+        models.push({
+          value,
+          resolvedModel: value,
+          displayName: text(item.name) || value,
+          description: text(item.description),
+        });
+      }
+    } else if (id === "mode" || category === "mode") {
+      const value = text(option.currentValue);
+      if (value !== "") activeAgent = value;
+    }
+  }
+  return { models, currentModel, activeAgent };
+}
+
+function mcpServersFor(server: AgentLaunch) {
+  return [
+    {
+      name: SERVER,
+      command: server.command,
+      args: [...server.args],
+      env: Object.entries(server.env).map(([name, value]) => ({ name, value })),
+    },
+  ];
+}
+
+function configContentFor(instructionsFile: string): string {
+  return JSON.stringify({
+    mcp: {
+      servers: {
+        [SERVER_KEY]: {
+          type: "local",
+          command: ["true"],
+          disabled: true,
+        },
+      },
+    },
+    instructions: [instructionsFile],
+    permissions: [{ action: `${SERVER}*`, resource: "*", effect: "allow" }],
+    share: "disabled",
+    update: "disable",
+  });
+}
+
+export interface OpenCodeConversation {
+  /** Resolved `opencode` executable path (`>= 2.4.2`). */
+  path: string;
+  /** OpenCode version string (for fail-soft permission warning logs). */
+  version?: string;
+  /** The conversation's own folder, created already. */
+  cwd: string;
+  server: AgentLaunch;
+  instructions: string;
+  prompt: string;
+  /** Existing OpenCode session id to resume, or null to start a new session. */
+  session: string | null;
+  /** Persists the session id once opened, before `session/prompt` is sent. */
+  kept(sessionId: string): Promise<void>;
+  own: {
+    ask(asked: OwnAiAsk, signal: AbortSignal): Promise<NoteAnswer>;
+    meanwhile?(send: (id: string, prompt: string) => void): void;
+  };
+  model?: string;
+  listModels?: boolean;
+  progress?(step: OwnAiProgress): void;
+  started?(): void;
+  signal: AbortSignal;
+  maxBytes: number;
+  maxReplyChars: number;
+  stallMs: number;
+  /** Where started processes are noted while running, for crash cleanup. */
+  processes?: string;
+}
+
+/**
+ * Runs a Note conversation turn (and any requests sent meanwhile) on the User's own OpenCode via
+ * `opencode acp`. Never sets `OPENCODE_DISABLE_FREE_MODELS`; always sets
+ * `OPENCODE_DISABLE_PROJECT_CONFIG=1` and `OPENCODE_DISABLE_AUTOUPDATE=1`.
+ */
+export async function runOpenCodeConversation(run: OpenCodeConversation): Promise<OwnAiEnd> {
+  const { progress, own } = run;
+  const environment = await processes.environment();
+  const places: Places = {
+    folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
+    home: environment.HOME || "",
+    codexHome: codexHomeOf(environment),
+    opencodeConfig: opencodeConfigOf(environment),
+    opencodeData: opencodeDataOf(environment),
+  };
+  const steering = agentSteering(places);
+
+  const scratch = await mkdtemp(join(tmpdir(), "incarnamind-opencode-"));
+  const instructionsFile = join(scratch, "instructions.md");
+  await writeFile(instructionsFile, run.instructions, { mode: 0o600 });
+
+  const child = await processes.spawn(run.path, ["acp"], {
+    cwd: run.cwd,
+    env: {
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_AUTOUPDATE: "1",
+      OPENCODE_CONFIG_CONTENT: configContentFor(instructionsFile),
+    },
+    processGroup: true,
+  });
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  const tree = wholeTree(child, closed, run.processes);
+
+  let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
+  let sessionId: string | null = null;
+  let version = run.version ?? "";
+  let turning = false;
+  let first = true;
+  let denied = false;
+  let reply = "";
+  let partText = "";
+  let resetPart = false;
+  const queued: { id: string; prompt: string }[] = [];
+  const toolCalls = new Map<string, Record<string, unknown>>();
+  const ownSteps = new Map<string, NoteAction>();
+  const going = new Map<string, number>();
+  const questions = new Map<unknown, AbortController>();
+  let toldHeard = Number.NEGATIVE_INFINITY;
+  let thought = "";
+  let thoughtTold = "";
+  let thoughtAt = Number.NEGATIVE_INFINITY;
+  let thoughtLater: ReturnType<typeof setTimeout> | null = null;
+  let failedAsync: OwnAiEnd | null = null;
+  const failAsync = (end: OwnAiEnd) => {
+    if (failedAsync !== null) return;
+    failedAsync = end;
+    cancelAndEnd();
+  };
+
+  const tellThought = (saying: string | null) => {
+    if (thoughtLater !== null) clearTimeout(thoughtLater);
+    thoughtLater = null;
+    if (saying === null || saying === "" || saying === thoughtTold) return;
+    thoughtAt = performance.now();
+    thoughtTold = saying;
+    progress?.({ kind: "thinking", text: saying });
+  };
+
+  let cancelledSent = false;
+  const cancelSession = () => {
+    if (cancelledSent) return;
+    cancelledSent = true;
+    for (const [id, waiting] of questions) {
+      waiting.abort();
+      rpc?.respond(id, { outcome: { outcome: "cancelled" } });
+    }
+    questions.clear();
+    if (sessionId !== null && turning) {
+      rpc?.notify("session/cancel", { sessionId });
+    }
+  };
+  const cancelAndEnd = () => {
+    cancelSession();
+    tree.end();
+  };
+
+  const sendPrompt = (prompt: string, takenId: string | null) => {
+    if (!rpc || sessionId === null || run.signal.aborted) return;
+    if (first) run.started?.();
+    first = false;
+    turning = true;
+    denied = false;
+    reply = "";
+    partText = "";
+    resetPart = false;
+    toolCalls.clear();
+    ownSteps.clear();
+    going.clear();
+    tellThought(null);
+    thought = "";
+    thoughtTold = "";
+    if (takenId !== null) progress?.({ kind: "taken", id: takenId });
+    rpc.request(
+      "session/prompt",
+      {
+        sessionId,
+        prompt: [{ type: "text", text: prompt }],
+      },
+      (message) => {
+        turning = false;
+        tellThought(thought.trim() || null);
+        const end: OwnAiEnd =
+          message.error !== undefined
+            ? { kind: "failed", reason: failureOf(message.error) }
+            : (() => {
+                const stopReason = text(object(message.result).stopReason);
+                const words = reply.slice(0, run.maxReplyChars);
+                if (stopReason === "cancelled") {
+                  return denied
+                    ? { kind: "finished", reply: words, endedAtAsk: true }
+                    : { kind: "failed", reason: "other" };
+                }
+                return { kind: "finished", reply: words };
+              })();
+        denied = false;
+        const next = queued.shift();
+        if (!next) return end;
+        progress?.({ kind: "answered", end });
+        sendPrompt(next.prompt, next.id);
+        return undefined;
+      },
+    );
+  };
+
+  const send = (id: string, prompt: string) => {
+    queued.push({ id, prompt });
+  };
+
+  const finishSetupAndPrompt = (
+    openedId: string,
+    activeAgent: string,
+    currentModel: string,
+    hasModelSwitch: boolean,
+  ) => {
+    const startAfterSetup = (modelName: string) => {
+      if (modelName !== "") progress?.({ kind: "model", model: modelName });
+      void (async () => {
+        try {
+          await run.kept(openedId);
+        } catch (error) {
+          console.warn("Could not keep the id of OpenCode's session:", error);
+          failAsync({ kind: "failed", reason: "other" });
+          return;
+        }
+        const unaskedMode = await inspectOpenCodePermissions(
+          run.path,
+          run.cwd,
+          activeAgent,
+          version,
+          run.signal,
+        );
+        if (run.signal.aborted) return;
+        if (unaskedMode) progress?.({ kind: "mode", mode: unaskedMode });
+        sendPrompt(run.prompt, null);
+      })();
+    };
+    if (!hasModelSwitch || !run.model || !rpc) {
+      startAfterSetup(currentModel);
+      return;
+    }
+    const wanted = run.model;
+    rpc.request(
+      "session/set_config_option",
+      { sessionId: openedId, configId: "model", value: wanted },
+      (changed) => {
+        if (changed.error !== undefined) {
+          console.warn("OpenCode refused model selection:", text(object(changed.error).message));
+          return { kind: "failed", reason: failureOf(changed.error) };
+        }
+        const updated = configOf(object(changed.result));
+        startAfterSetup(updated.currentModel || wanted);
+        return undefined;
+      },
+    );
+  };
+
+  const onSessionOpened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
+    if (message.error !== undefined) {
+      if (run.session !== null && missingOpenCodeSession(message.error)) {
+        return { kind: "failed", reason: "lost-conversation" };
+      }
+      console.warn("OpenCode couldn't open a session:", text(object(message.error).message));
+      return { kind: "failed", reason: failureOf(message.error) };
+    }
+    const result = object(message.result);
+    const id = text(result.sessionId) || run.session || "";
+    if (id === "") return { kind: "failed", reason: "other" };
+    sessionId = id;
+    const parsed = configOf(result);
+    if (run.listModels && parsed.models.length > 0) {
+      progress?.({ kind: "models", models: parsed.models });
+    }
+    const needsSwitch = Boolean(run.model && run.model !== parsed.currentModel);
+    finishSetupAndPrompt(id, parsed.activeAgent, parsed.currentModel, needsSwitch);
+    return undefined;
+  };
+
+  const handlePermission = (id: unknown, params: Record<string, unknown>) => {
+    if (!rpc) return;
+    const writer = rpc;
+    const rawTool = object(params.toolCall);
+    const callId = text(rawTool.toolCallId);
+    const merged = callId !== "" ? mergeOpenCodeToolCall(toolCalls.get(callId), rawTool) : rawTool;
+    if (callId !== "") toolCalls.set(callId, merged);
+
+    if (isDirectOurOpenCodeServer(merged, SERVER)) {
+      const allow = allowOnceOfOpenCode(params);
+      if (allow) {
+        writer.respond(id, allow);
+        return;
+      }
+    }
+
+    const question = questionOfOpenCode(params, merged, places, steering, SERVER);
+    if (!question) {
+      denied = true;
+      writer.respond(id, refusalOfOpenCode(params));
+      const step = callId || String(id);
+      progress?.({
+        kind: "own",
+        id: step,
+        action: ownSteps.get(step) ?? {
+          kind: "other",
+          value: text(merged.name) || text(merged.title) || "tool",
+        },
+        state: "refused",
+      });
+      return;
+    }
+
+    if (callId !== "") {
+      const seen = ownSteps.has(callId);
+      ownSteps.set(callId, question.action);
+      if (!seen) progress?.({ kind: "own", id: callId, action: question.action, state: "going" });
+    }
+    const waiting = new AbortController();
+    questions.set(id, waiting);
+    const { answer, ...asked } = question;
+    own
+      .ask(asked, waiting.signal)
+      .then(
+        (given) => {
+          if (questions.get(id) !== waiting || waiting.signal.aborted) return;
+          if (given === "deny") denied = true;
+          writer.respond(id, answer(given));
+        },
+        (error: unknown) => {
+          if (questions.get(id) !== waiting || waiting.signal.aborted) return;
+          console.warn(
+            "A question of OpenCode's couldn't wait on the User, so it was refused:",
+            error instanceof Error ? error.message : String(error),
+          );
+          denied = true;
+          writer.respond(id, answer("deny"));
+        },
+      )
+      .finally(() => {
+        if (questions.get(id) === waiting) questions.delete(id);
+      });
+  };
+
+  const handleSessionUpdate = (params: Record<string, unknown>) => {
+    const from = text(params.sessionId);
+    if (from !== "" && sessionId !== null && from !== sessionId) return;
+    const update = object(params.update);
+    const kind = text(update.sessionUpdate);
+    if (kind === "agent_message_chunk") {
+      const content = object(update.content);
+      if (content.type !== "text" || typeof content.text !== "string") return;
+      if (resetPart) {
+        partText = "";
+        resetPart = false;
+      }
+      partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
+      reply = partText;
+      progress?.({ kind: "said", text: partText });
+      return;
+    }
+    if (kind === "agent_thought_chunk") {
+      const content = object(update.content);
+      if (content.type !== "text" || typeof content.text !== "string" || content.text === "")
+        return;
+      thought = `${thought}${content.text}`.slice(-MAX_THOUGHT_CHARS);
+      const wait = thoughtAt + SAY_EVERY_MS - performance.now();
+      if (wait <= 0) tellThought(sayingNow(thought));
+      else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
+      return;
+    }
+    if (kind !== "tool_call" && kind !== "tool_call_update") return;
+    if (partText !== "") resetPart = true;
+    const callId = text(update.toolCallId);
+    if (callId === "") return;
+    const merged = mergeOpenCodeToolCall(toolCalls.get(callId), update);
+    toolCalls.set(callId, merged);
+    const status = text(merged.status);
+
+    if (status === "completed" || status === "failed") {
+      going.delete(callId);
+      const existing = ownSteps.get(callId);
+      if (existing) {
+        ownSteps.delete(callId);
+        progress?.({
+          kind: "own",
+          id: callId,
+          action: existing,
+          state: status === "failed" ? "failed" : "done",
+        });
+        return;
+      }
+      if (isOnlyOurOpenCodeServer(merged, SERVER)) return;
+      const action = actionOfOpenCodeTool(merged, places, steering, SERVER);
+      if (action) {
+        progress?.({
+          kind: "own",
+          id: callId,
+          action,
+          state: status === "failed" ? "failed" : "done",
+        });
+      }
+      return;
+    }
+
+    going.set(callId, performance.now());
+    const hasDetails =
+      Object.keys(object(merged.rawInput)).length > 0 ||
+      (Array.isArray(merged.locations) && merged.locations.length > 0) ||
+      (Array.isArray(merged.content) && merged.content.length > 0);
+    if (!hasDetails) return;
+    if (isOnlyOurOpenCodeServer(merged, SERVER)) return;
+    if (ownSteps.has(callId)) return;
+    const action = actionOfOpenCodeTool(merged, places, steering, SERVER);
+    if (!action) return;
+    ownSteps.set(callId, action);
+    progress?.({ kind: "own", id: callId, action, state: "going" });
+  };
+
+  try {
+    return await readJsonLines<OwnAiEnd>(child, {
+      agent: "OpenCode",
+      signal: run.signal,
+      end: cancelAndEnd,
+      maxBytes: run.maxBytes,
+      rawMaxBytes: run.maxBytes * RAW_TIMES,
+      counted: (message) => {
+        if (text(message.method) !== "session/update") return true;
+        const kind = text(object(object(message.params).update).sessionUpdate);
+        return kind !== "agent_message_chunk" && kind !== "agent_thought_chunk";
+      },
+      stallMs: run.stallMs,
+      busy: () => {
+        if (questions.size > 0) return true;
+        const since = performance.now() - STEP_MS;
+        return [...going.values()].some((at) => at > since);
+      },
+      begin(stdin: Writable) {
+        rpc = acpWriter<OwnAiEnd>(stdin);
+        const writer = rpc;
+        writer.request(
+          "initialize",
+          {
+            protocolVersion: 1,
+            clientCapabilities: {},
+            clientInfo: { name: "incarnamind", version: "1" },
+          },
+          (message) => {
+            if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
+              throw new Error("OpenCode didn't take the ACP handshake.");
+            }
+            const reported = text(object(object(message.result).agentInfo).version);
+            if (reported !== "") version = reported;
+            const mcpServers = mcpServersFor(run.server);
+            if (run.session === null) {
+              writer.request("session/new", { cwd: run.cwd, mcpServers }, onSessionOpened);
+            } else {
+              writer.request(
+                "session/resume",
+                { sessionId: run.session, cwd: run.cwd, mcpServers },
+                onSessionOpened,
+              );
+            }
+            return undefined;
+          },
+        );
+        own.meanwhile?.(send);
+      },
+      onMessage(message) {
+        if (performance.now() - toldHeard >= HEARD_EVERY_MS) {
+          toldHeard = performance.now();
+          progress?.({ kind: "heard" });
+        }
+        const method = text(message.method);
+        if (method !== "" && "id" in message) {
+          if (method === "session/request_permission") {
+            handlePermission(message.id, object(message.params));
+          } else {
+            rpc?.unsupported(message.id, method);
+          }
+          return undefined;
+        }
+        if (method === "") return rpc?.answered(message)?.value;
+        if (method === "session/update") handleSessionUpdate(object(message.params));
+        return undefined;
+      },
+    }).catch((error: unknown) => {
+      if (failedAsync !== null) return failedAsync;
+      throw error;
+    });
+  } finally {
+    for (const waiting of questions.values()) waiting.abort();
+    questions.clear();
+    if (thoughtLater !== null) clearTimeout(thoughtLater);
+    await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() =>
+      console.warn("Could not remove the temporary folder of an OpenCode run."),
+    );
+  }
+}
+
+/**
+ * Deletes OpenCode sessions by their ids through `opencode acp` (`session/delete`). Verifies
+ * `opencode --version >= 2.4.2` before ever invoking `opencode acp`. Returns `true` only when
+ * every session was deleted or reported missing (never `-32601` Method not found).
+ */
+export async function deleteOpenCodeSessions(
+  path: string,
+  sessions: readonly string[],
+  cwd: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (sessions.length === 0) return true;
+  const version = await opencodeVersion(path, signal);
+  if (version.kind !== "ok") return false;
+  const child = await processes.spawn(path, ["acp"], {
+    cwd,
+    env: {
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_AUTOUPDATE: "1",
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({ share: "disabled", update: "disable" }),
+    },
+    processGroup: true,
+  });
+  let rpc: ReturnType<typeof acpWriter<boolean>> | null = null;
+  let left = sessions.length;
+  let all = true;
+  const settled = (deleted: boolean) => {
+    if (!deleted) all = false;
+    left--;
+    return left === 0 ? all : undefined;
+  };
+  return readJsonLines<boolean>(child, {
+    agent: "OpenCode",
+    signal,
+    maxBytes: 1024 * 1024,
+    rawMaxBytes: 8 * 1024 * 1024,
+    begin(stdin) {
+      rpc = acpWriter<boolean>(stdin);
+      const writer = rpc;
+      writer.request(
+        "initialize",
+        {
+          protocolVersion: 1,
+          clientCapabilities: {},
+          clientInfo: { name: "incarnamind", version: "1" },
+        },
+        (message) => {
+          if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
+            throw new Error("OpenCode didn't take the ACP handshake.");
+          }
+          for (const sessionId of sessions) {
+            writer.request("session/delete", { sessionId }, (deleted) =>
+              settled(deleted.error === undefined || missingOpenCodeSession(deleted.error)),
+            );
+          }
+          return undefined;
+        },
+      );
+    },
+    onMessage(message) {
+      if ("method" in message && "id" in message) {
+        rpc?.unsupported(message.id, text(message.method));
+        return undefined;
+      }
+      return rpc?.answered(message)?.value;
+    },
+  });
+}

@@ -14,7 +14,13 @@ import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import { type Asking, itemActionOf, questionOf, refusalOf } from "./codexAsks";
-import { agentSteering, codexHomeOf, type Places } from "./ownPlaces";
+import {
+  agentSteering,
+  codexHomeOf,
+  opencodeConfigOf,
+  opencodeDataOf,
+  type Places,
+} from "./ownPlaces";
 import { sayingNow } from "./streamedInput";
 
 /**
@@ -139,6 +145,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
     home: environment.HOME || "",
     codexHome: codexHomeOf(environment),
+    opencodeConfig: opencodeConfigOf(environment),
+    opencodeData: opencodeDataOf(environment),
   };
   const asking: Asking = {
     places,

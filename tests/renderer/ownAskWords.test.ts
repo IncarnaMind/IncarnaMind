@@ -8,11 +8,13 @@ import { describe, expect, test } from "vitest";
 import type { NoteAction, NoteSuggested } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import {
+  ASKS_NOTHING,
   lastingWords,
   ownDoingWords,
   saidInReply,
   steersWords,
 } from "../../src/renderer/src/components/noteAsk/ownAskWords";
+import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { translate } from "../../src/shared/i18n";
 
 const said = (language: Language, suggested: NoteSuggested[]) =>
@@ -147,10 +149,31 @@ describe("the AI a file on the card steers", () => {
   test.each([
     ["en", "codex", "This file changes how Codex behaves from now on."],
     ["en", "claude-code", "This file changes how Claude Code behaves from now on."],
+    ["en", "opencode", "This file changes how OpenCode behaves from now on."],
     ["zh-CN", "codex", "这个文件会改变 Codex 以后的行为。"],
     ["zh-CN", "claude-code", "这个文件会改变 Claude Code 以后的行为。"],
+    ["zh-CN", "opencode", "这个文件会改变 OpenCode 以后的行为。"],
   ] as const)("%s, %s's file", (language, agent, words) => {
     expect(steersWords((key, params) => translate(language, key, params), agent)).toBe(words);
+  });
+
+  // protects=OpenCode's asks-nothing mode uses the same OwnAsk ASKS_NOTHING line, and OpenCode consent kinds resolve to OpenCode's own words (never Claude Code's or Codex's); fails_when=opencode_unasked is omitted or consent falls back to Claude Code's wording
+  test("OpenCode asks-nothing mode and consent data kind keys", () => {
+    expect(ASKS_NOTHING.has("opencode_unasked")).toBe(true);
+    expect(translate("en", "ownAsk.mode.opencode_unasked", { agent: "OpenCode" })).toBe(
+      "OpenCode is set never to ask, so here it acts without asking you.",
+    );
+    expect(translate("zh-CN", "ownAsk.mode.opencode_unasked", { agent: "OpenCode" })).toBe(
+      "OpenCode 设为从不询问，所以在这里它不问你就会操作。",
+    );
+    expect(dataKindKey("hosted-agents", "note-requests", "opencode")).toBe(
+      "consent.data.note-requests.opencode",
+    );
+    expect(dataKindKey("hosted-agents", "own-ai-context", "opencode")).toBe(
+      "consent.data.own-ai-context.opencode",
+    );
+    expect(translate("en", "consent.data.own-ai-context.opencode")).not.toContain("Claude Code");
+    expect(translate("en", "consent.data.own-ai-context.opencode")).not.toContain("Codex");
   });
 });
 
