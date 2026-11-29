@@ -21,6 +21,7 @@ import { targetHash } from "../../../shared/proposals";
 import { isClaim } from "../../../shared/sentences";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import {
+  hashWorkbookTables,
   parseWorkbookSkipKey,
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
@@ -271,6 +272,12 @@ const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">
 
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
 const TASKS_KEPT = 200;
+/** Distinct hand-out table snapshots kept across tasks: bounds snapshot memory while sharing unchanged sheets (#3920). */
+export const WORKBOOK_SNAPSHOTS_KEPT = 16;
+
+const hashSkippedItems = (items: ReadonlySet<string>): string =>
+  items.size === 0 ? "0:" : `${items.size}:${targetHash([...items].sort().join("\u0001"))}`;
+
 /** The language a card explains a Note's results in, when an explanation's grammar can tell it. */
 function explainedLanguageOf(blocks: Y.XmlFragment): Language | null {
   const language = mindTextLanguage(blocks);
@@ -283,9 +290,84 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
   return written !== null && written !== language;
 }
 
-interface HandoutWorkbook {
-  tables: WorkbookTableInput[];
+export interface HandoutWorkbook {
+  tableKey: string;
+  skipsKey: string;
+  tables: readonly WorkbookTableInput[];
   activeSkippedItems: ReadonlySet<string>;
+}
+
+/**
+ * Ref-counted, LRU-bounded pool of hand-out workbook snapshots (#3920): tasks drawn from an
+ * unchanged workbook share one `WorkbookTableInput[]` (and one `activeSkippedItems` set when
+ * skips match), and distinct table snapshots never exceed `maxSnapshots`.
+ */
+export function createWorkbookSnapshotPool(maxSnapshots = WORKBOOK_SNAPSHOTS_KEPT) {
+  const sharedTables = new Map<string, { tables: readonly WorkbookTableInput[]; refs: number }>();
+  const sharedSkips = new Map<string, { items: ReadonlySet<string>; refs: number }>();
+
+  const acquire = (
+    tables: readonly WorkbookTableInput[],
+    activeSkippedItems: ReadonlySet<string>,
+  ): HandoutWorkbook => {
+    const tableKey = hashWorkbookTables(tables);
+    const existingTable = sharedTables.get(tableKey);
+    let keptTables: readonly WorkbookTableInput[];
+    if (existingTable) {
+      sharedTables.delete(tableKey);
+      existingTable.refs++;
+      sharedTables.set(tableKey, existingTable);
+      keptTables = existingTable.tables;
+    } else {
+      sharedTables.set(tableKey, { tables, refs: 1 });
+      keptTables = tables;
+    }
+
+    const skipsKey = hashSkippedItems(activeSkippedItems);
+    const existingSkips = sharedSkips.get(skipsKey);
+    let keptSkips: ReadonlySet<string>;
+    if (existingSkips) {
+      existingSkips.refs++;
+      keptSkips = existingSkips.items;
+    } else {
+      sharedSkips.set(skipsKey, { items: activeSkippedItems, refs: 1 });
+      keptSkips = activeSkippedItems;
+    }
+
+    return { tableKey, skipsKey, tables: keptTables, activeSkippedItems: keptSkips };
+  };
+
+  const release = (workbook: HandoutWorkbook | undefined): void => {
+    if (!workbook) return;
+    const tableEntry = sharedTables.get(workbook.tableKey);
+    if (tableEntry) {
+      tableEntry.refs--;
+      if (tableEntry.refs <= 0) sharedTables.delete(workbook.tableKey);
+    }
+    const skipsEntry = sharedSkips.get(workbook.skipsKey);
+    if (skipsEntry) {
+      skipsEntry.refs--;
+      if (skipsEntry.refs <= 0) sharedSkips.delete(workbook.skipsKey);
+    }
+  };
+
+  const evictOverflow = (): string[] => {
+    const evicted: string[] = [];
+    for (const oldestTableKey of sharedTables.keys()) {
+      if (sharedTables.size <= maxSnapshots) break;
+      sharedTables.delete(oldestTableKey);
+      evicted.push(oldestTableKey);
+    }
+    return evicted;
+  };
+
+  return {
+    acquire,
+    release,
+    evictOverflow,
+    tableSnapshotCount: () => sharedTables.size,
+    skipSnapshotCount: () => sharedSkips.size,
+  };
 }
 
 interface GivenTask {
@@ -436,12 +518,21 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   // A report lands on the sentences its task gave, not on those still without a result: the
   // agent's own earlier report on the task changes which those are, never the task (#3432).
   const given = new Map<string, GivenTask>();
+  const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
     task: string,
     mindId: string,
     sentences: readonly Line[],
-    workbook?: HandoutWorkbook,
+    rawWorkbook?: {
+      tables: readonly WorkbookTableInput[];
+      activeSkippedItems: ReadonlySet<string>;
+    },
   ) => {
+    const previous = given.get(task);
+    const workbook = rawWorkbook
+      ? workbookSnapshots.acquire(rawWorkbook.tables, rawWorkbook.activeSkippedItems)
+      : undefined;
+    workbookSnapshots.release(previous?.workbook);
     given.delete(task);
     given.set(task, {
       mindId,
@@ -454,9 +545,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       explainAsked: new Set(),
       ...(workbook && { workbook }),
     });
-    for (const oldest of given.keys()) {
+    for (const [oldestKey, oldestTask] of given) {
       if (given.size <= TASKS_KEPT) break;
-      given.delete(oldest);
+      workbookSnapshots.release(oldestTask.workbook);
+      given.delete(oldestKey);
+    }
+    const evictedTables = workbookSnapshots.evictOverflow();
+    if (evictedTables.length > 0) {
+      const evictedSet = new Set(evictedTables);
+      for (const [keptKey, keptTask] of given) {
+        if (keptTask.workbook && evictedSet.has(keptTask.workbook.tableKey)) {
+          workbookSnapshots.release(keptTask.workbook);
+          given.delete(keptKey);
+        }
+      }
     }
   };
 

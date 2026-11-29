@@ -31,12 +31,14 @@ import { versionsWithLibrary } from "../../../shared/libraryFacts";
 import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import { mindModelOf } from "../../../shared/mindModel";
 import { mindScopeIn } from "../../../shared/mindScope";
+import { fingerprintOfBlocks } from "../../../shared/mindState";
 import { readOpinionSentences, resolveOpinions } from "../../../shared/opinions";
 import { readRecordCiteChoices } from "../../../shared/recordCiteChoices";
 import { oneFolderOf } from "../../../shared/searchScope";
 import { isClaim } from "../../../shared/sentences";
 import { judgesUnreliably } from "../../../shared/smallModel";
-import { verificationOf } from "../../../shared/verification";
+import { type Verification, verificationOf } from "../../../shared/verification";
+import type { ResolvedWorkbookBasis } from "../../../shared/workbookTable";
 import type {
   ChatModelChoice,
   CheckMindMode,
@@ -86,6 +88,7 @@ import {
   checkText,
   everySentence,
   keptAsView,
+  type MarkedSentence,
   markedSentences,
   markSentence,
   marksASourceName,
@@ -96,9 +99,17 @@ import {
   topLevelBlockId,
   unmarkSourceNames,
 } from "./sentences";
-import { deckSaidOf, judgedWithOf, readingOf, sheetSaidOf } from "./standing";
+import {
+  deckSaidOf,
+  isPerCellWorkbook,
+  judgedWithOf,
+  liveSheetText,
+  readingOf,
+  resolveWorkbookBasisFromBlocks,
+  sheetSaidOf,
+} from "./standing";
 import type { MindCheckScope, VerifyOptions } from "./verify";
-import { tableClaim } from "./verifyTables";
+import { createTableCache, type TableCache, tableClaim } from "./verifyTables";
 import { widerRun } from "./widerRun";
 
 export type NotAskedReason =
@@ -802,17 +813,65 @@ export function createMindCheck(options: MindCheckOptions) {
         : sentencesForFigures(current, markedSentences(blocks), input.figureIds);
     };
 
+    interface PlacementSnapshot {
+      fingerprint: string;
+      nowByKey: Map<string, SelectedSentence>;
+      marksByElement: Map<Y.XmlElement, MarkedSentence[]>;
+      verification: Verification | null;
+      tableCache: TableCache;
+      liveSheets: Record<string, string> | undefined;
+      resolvedBasis: ResolvedWorkbookBasis | undefined;
+      layouts: Map<Y.XmlElement, TableLayout>;
+    }
+
+    const sentenceLookupKey = (
+      sentence: Pick<SelectedSentence, "blockId" | "text" | "occurrence">,
+    ): string => `${sentence.blockId}\u0000${sentence.occurrence}\u0000${sentence.text}`;
+
+    let cachedPlacement: PlacementSnapshot | null = null;
+    const snapshotOf = (blocks: Y.XmlFragment): PlacementSnapshot => {
+      const fingerprint = fingerprintOfBlocks(blocks);
+      if (cachedPlacement?.fingerprint === fingerprint) return cachedPlacement;
+      const nowByKey = new Map<string, SelectedSentence>();
+      for (const sentence of nowOf(blocks)) {
+        const key = sentenceLookupKey(sentence);
+        if (!nowByKey.has(key)) nowByKey.set(key, sentence);
+      }
+      const marksByElement = new Map<Y.XmlElement, MarkedSentence[]>();
+      for (const mark of markedSentences(blocks)) {
+        const list = marksByElement.get(mark.element);
+        if (list) list.push(mark);
+        else marksByElement.set(mark.element, [mark]);
+      }
+      const verification = blocks.doc ? verificationOf(blocks.doc) : null;
+      const tableCache = createTableCache();
+      const liveSheets = verification ? liveSheetText(blocks, verification) : undefined;
+      const resolvedBasis =
+        verification && isPerCellWorkbook(verification)
+          ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
+          : undefined;
+      cachedPlacement = {
+        fingerprint,
+        nowByKey,
+        marksByElement,
+        verification,
+        tableCache,
+        liveSheets,
+        resolvedBasis,
+        layouts: new Map<Y.XmlElement, TableLayout>(),
+      };
+      return cachedPlacement;
+    };
+
     /**
      * The mark a claim gets and what its check sends, from the sentence as the Note has it now,
      * found again by its words (the User may have written on while the model named the claims);
      * null once it is gone.
      */
     const placed = (
-      blocks: Y.XmlFragment,
-      now: readonly SelectedSentence[],
+      placement: PlacementSnapshot,
       claim: SelectedSentence,
       checkedAt: string,
-      layouts?: Map<Y.XmlElement, TableLayout>,
     ): {
       sentence: SelectedSentence;
       mark: ClaimCheckAttributes;
@@ -820,16 +879,10 @@ export function createMindCheck(options: MindCheckOptions) {
       /** The sentence carries no check's mark yet. */
       unmarked: boolean;
     } | null => {
-      const sentence = now.find(
-        (each) =>
-          each.blockId === claim.blockId &&
-          each.text === claim.text &&
-          each.occurrence === claim.occurrence,
-      );
+      const sentence = placement.nowByKey.get(sentenceLookupKey(claim));
       if (!sentence) return null;
-      const owners = markedSentences(blocks).filter(
-        (each) =>
-          each.element === sentence.element && each.from < sentence.to && each.to > sentence.from,
+      const owners = (placement.marksByElement.get(sentence.element) ?? []).filter(
+        (each) => each.from < sentence.to && each.to > sentence.from,
       );
       const previousParts = owners.find((each) => each.check.text === sentence.text)?.check.parts;
       const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
@@ -856,17 +909,21 @@ export function createMindCheck(options: MindCheckOptions) {
         checkedAt,
         ...(reach && { outside: true as const }),
       };
+      const { verification, tableCache, liveSheets, resolvedBasis, layouts } = placement;
       const rowClaim = sentence.figures?.some(
         (figure) =>
           figure.locator.kind === "text" && figure.locator.from.blockId !== sentence.blockId,
       )
-        ? tableClaim(sentence)
+        ? tableClaim(sentence, undefined, tableCache)
         : null;
       const row = rowClaim !== null && rowClaim !== "not-a-claim" ? rowClaim : null;
       // A line of a deck or workbook is judged with its slide or sheet, as the file's check judges it (#3455, #3506).
-      const verification = blocks.doc ? verificationOf(blocks.doc) : null;
-      const framed = deckSaidOf(sentence, verification) ?? sheetSaidOf(sentence, verification);
-      if (framed) mark.judgedWith = judgedWithOf(sentence, verification);
+      const framed =
+        deckSaidOf(sentence, verification, tableCache) ??
+        sheetSaidOf(sentence, verification, liveSheets, tableCache);
+      if (framed) {
+        mark.judgedWith = judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache);
+      }
       const own = checkText(sentence, layouts);
       const said = framed ?? row ?? own;
       // A row is asked whole, in words that aren't the sentence's.
@@ -934,7 +991,7 @@ export function createMindCheck(options: MindCheckOptions) {
     const startEarly = (claim: SelectedSentence, named?: readonly ClaimPartPlan[]) => {
       try {
         const found = content.read(mindId, (blocks) =>
-          placed(blocks, nowOf(blocks), claim, options.now().toISOString()),
+          placed(snapshotOf(blocks), claim, options.now().toISOString()),
         );
         if (!found || !early.start(found.queued, readsNow(claim))) return;
         if (!named || !found.unmarked) return;
@@ -976,10 +1033,9 @@ export function createMindCheck(options: MindCheckOptions) {
       const startedAt = options.now().toISOString();
       const unread = options.unread(scope.wanted);
       const queued = content.edit(mindId, (blocks) => {
-        const now = nowOf(blocks);
-        const layouts = new Map<Y.XmlElement, TableLayout>();
+        const placement = snapshotOf(blocks);
         const marked = claims.flatMap((claim): QueuedClaim[] => {
-          const found = placed(blocks, now, claim, startedAt, layouts);
+          const found = placed(placement, claim, startedAt);
           if (!found) return [];
           markSentence(found.sentence.element, found.sentence.from, found.sentence.to, found.mark);
           return [found.queued];

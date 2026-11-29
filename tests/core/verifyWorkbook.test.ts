@@ -29,7 +29,10 @@ import {
   workbookCellsOf,
 } from "../../src/core/answers/checks/standing";
 import { tableClaim, workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
-import { MOST_TYPED_NUMBERS } from "../../src/core/answers/checks/verifyWorkbook";
+import {
+  MOST_TYPED_NUMBERS,
+  MOST_WORKBOOK_ITEMS,
+} from "../../src/core/answers/checks/verifyWorkbook";
 import { readRecord } from "../../src/core/checkRecord/read";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
@@ -246,7 +249,7 @@ describe("Verify a workbook", () => {
     });
   });
 
-  test("a range with more typed-in numbers than one check takes is refused with how many", async () => {
+  test("a range with more typed-in numbers or checkable items than one check takes is refused with accurate counts and copy", async () => {
     const { core, sources } = await setUp();
     const book = new WorkbookBuilder();
     const sheet = book.sheet("Log");
@@ -257,13 +260,41 @@ describe("Verify a workbook", () => {
     expect(await core.verifyDocument({ path, sheet: "Log" })).toEqual({
       ok: false,
       reason: "too-many",
-      typed: 2002,
-      most: 1000,
+      typed: 1001,
+      most: MOST_TYPED_NUMBERS,
     });
     const smaller = await core.verifyDocument({ path, sheet: "Log", range: "A1:B50" });
     expect(smaller.ok).toBe(true);
 
-    // 1,000 rows × (1 typed number + 6 text cells) = 7,000 emitted items -> rejected as too-many (#3920).
+    // Preserves main's admission bar: 400 rows × (1 label + 2 typed numbers) = 800 typed numbers + 400 labels (1,200 items) IS admitted (#3920).
+    const admitted = new WorkbookBuilder();
+    const admittedSheet = admitted.sheet("Model");
+    for (let row = 1; row <= 400; row++) {
+      admittedSheet
+        .text(`A${row}`, `Metric ${row}`)
+        .number(`B${row}`, row)
+        .number(`C${row}`, row * 2);
+    }
+    const admittedPath = await writeSourceFile(sources, "Model800.xlsx", admitted.xlsx());
+    expect((await core.verifyDocument({ path: admittedPath, sheet: "Model" })).ok).toBe(true);
+
+    // 1,001 text rows (0 typed numbers, plus 1 header row) hits the 1,000 cap with kind: "items" — never called "typed-in numbers".
+    const textOnly = new WorkbookBuilder();
+    const textSheet = textOnly.sheet("Findings");
+    textSheet.text("A1", "Item").text("B1", "Finding");
+    for (let row = 2; row <= 1002; row++) {
+      textSheet.text(`A${row}`, `Item ${row}`).text(`B${row}`, `Finding ${row}`);
+    }
+    const textPath = await writeSourceFile(sources, "Findings1001.xlsx", textOnly.xlsx());
+    expect(await core.verifyDocument({ path: textPath, sheet: "Findings" })).toEqual({
+      ok: false,
+      reason: "too-many",
+      typed: 1001,
+      most: MOST_TYPED_NUMBERS,
+      kind: "items",
+    });
+
+    // 1,000 rows × (1 typed number + 6 text cells) = 7,000 emitted items -> rejected at MOST_WORKBOOK_ITEMS (4,000) with kind: "items" (#3920).
     const wide = new WorkbookBuilder();
     const wideSheet = wide.sheet("Wide");
     for (let row = 1; row <= 1000; row++) {
@@ -281,11 +312,27 @@ describe("Verify a workbook", () => {
       ok: false,
       reason: "too-many",
       typed: 7000,
-      most: 1000,
+      most: MOST_WORKBOOK_ITEMS,
+      kind: "items",
     });
     expect(
       (await core.verifyDocument({ path: widePath, sheet: "Wide", range: "A1:G100" })).ok,
     ).toBe(true);
+
+    // EN and ZH copy for kind: "items" never calls labels/items "typed-in numbers" / "手动输入的数字".
+    for (const key of [
+      "verify.refused.tooManyItems",
+      "agents.handOver.unread.too-many-items",
+    ] as const) {
+      const en = translate("en", key, { typed: "7,000", most: "4,000" });
+      const zh = translate("zh-CN", key, { typed: "7,000", most: "4,000" });
+      expect(en).toContain("7,000");
+      expect(en).toContain("4,000");
+      expect(en).not.toContain("typed-in numbers");
+      expect(zh).toContain("7,000");
+      expect(zh).toContain("4,000");
+      expect(zh).not.toContain("手动输入的数字");
+    }
   });
 
   test("a sheet with nothing to check says so", async () => {
@@ -483,7 +530,7 @@ describe("Verify a workbook", () => {
     const large = new WorkbookBuilder();
     for (const name of ["First", "Second"]) {
       const sheet = large.sheet(name);
-      for (let row = 1; row <= 300; row++)
+      for (let row = 1; row <= 600; row++)
         sheet.text(`A${row}`, `Entry ${row}`).number(`B${row}`, row);
     }
     const both = await writeSourceFile(sources, "Two logs.xlsx", large.xlsx());
@@ -491,7 +538,7 @@ describe("Verify a workbook", () => {
       ok: false,
       reason: "too-many",
       typed: 1200,
-      most: 1000,
+      most: MOST_TYPED_NUMBERS,
     });
     expect((await core.verifyDocument({ path: both, sheet: "First" })).ok).toBe(true);
   });
@@ -732,7 +779,7 @@ describe("Verify a workbook", () => {
   // protects=per-cell workbook standing uses sheet framing without static data rows so handing over v2 with one data row changed carries unchanged rows on that sheet while changing a sheet banner/unit row re-checks every row on that sheet and carries unchanged sibling sheets (#3506, #3920); fails_when=changing one data row invalidates every other data row on the sheet, or changing a sheet unit banner fails to re-check its rows
   test("next version carries unchanged data rows when one data row changes, and re-checks all rows on a sheet when its unit banner changes (#3506, #3920)", async () => {
     const checkCalls: string[] = [];
-    const fiveRowBook = (row5Value: number, banner = "(£k)") => {
+    const fiveRowBook = (row5Value: number, banner = "Operating costs:") => {
       const book = new WorkbookBuilder();
       book
         .sheet("Plan")
@@ -827,9 +874,9 @@ describe("Verify a workbook", () => {
       expect(v2Sent.has("Keep1 — Amount: 10")).toBe(false);
       expect(v2Sent.has("Keep2 — Amount: 20")).toBe(false);
 
-      // Hand over v3 with sheet banner "(£k)" -> "(£m)" changed on "Plan": all 5 rows on "Plan"
+      // Hand over v3 with non-unit section banner changed on "Plan": all 5 rows on "Plan"
       // re-check while unchanged "Sibling" still carries!
-      await writeSourceFile(workDir, "Carry.xlsx", fiveRowBook(555, "(£m)").xlsx());
+      await writeSourceFile(workDir, "Carry.xlsx", fiveRowBook(555, "Admin costs:").xlsx());
       const v3 = structured<Handed>(await handOver(agent, { path, folderId: env.coast.id }));
       expect(v3.status).toBe("checked");
       const v3Sent = new Set(
@@ -842,6 +889,18 @@ describe("Verify a workbook", () => {
       expect(v3Sent.has("Row5 — Amount: 555")).toBe(true);
       expect(v3Sent.has("Keep1 — Amount: 10")).toBe(false);
       expect(v3Sent.has("Keep2 — Amount: 20")).toBe(false);
+
+      // Hand over v4 with a unit-labelled symbol banner "(£m)" on "Plan": per file-alone cross-sheet
+      // unit framing (#3920), BOTH "Plan" AND "Sibling" re-check!
+      await writeSourceFile(workDir, "Carry.xlsx", fiveRowBook(555, "(£m)").xlsx());
+      const v4 = structured<Handed>(await handOver(agent, { path, folderId: env.coast.id }));
+      expect(v4.status).toBe("checked");
+      const v4Sent = new Set(
+        checkCalls.splice(0).map((p) => p.match(/<sentence>\n([^\n]+)\n<\/sentence>/)?.[1] ?? ""),
+      );
+      expect(v4Sent.has("Row1 — Amount: 100")).toBe(true);
+      expect(v4Sent.has("Keep1 — Amount: 10")).toBe(true);
+      expect(v4Sent.has("Keep2 — Amount: 20")).toBe(true);
     } finally {
       await agent.close();
     }
@@ -1453,21 +1512,22 @@ describe("Verify a workbook", () => {
     if (!revMark) throw new Error("Revenue mark missing.");
     expect(judgedNow(blocks).get(revMark.check.id)).toBe(revMark.check.judgedWith);
 
-    // CodeRabbit Major #5: sentence-level item cap (200 cells × 6 sentences = 1,200 > MOST_TYPED_NUMBERS).
+    // Sentence-level item cap (700 rows × (1 label + 6 sentences) = 4,900 > MOST_WORKBOOK_ITEMS).
     const multiSent = new WorkbookBuilder();
     const msSheet = multiSent.sheet("Dense");
     msSheet.text("A1", "Topic").text("B1", "Summary");
     const sixSentences =
       "First fact stands. Second fact stands. Third fact stands. Fourth fact stands. Fifth fact stands. Sixth fact stands.";
-    for (let r = 2; r <= 201; r++) {
+    for (let r = 2; r <= 701; r++) {
       msSheet.text(`A${r}`, `Row ${r}`).text(`B${r}`, sixSentences);
     }
     const densePath = await writeSourceFile(sources, "DenseSentences.xlsx", multiSent.xlsx());
     expect(await core.verifyDocument({ path: densePath, sheet: "Dense" })).toEqual({
       ok: false,
       reason: "too-many",
-      typed: 1_400,
-      most: MOST_TYPED_NUMBERS,
+      typed: 4_900,
+      most: MOST_WORKBOOK_ITEMS,
+      kind: "items",
     });
   });
 
@@ -1605,18 +1665,15 @@ describe("Verify a workbook", () => {
       expect(unitV2.status).toBe("checked");
       expect(sentSentences(checkCalls).has("Revenue — Amount: 100")).toBe(true);
 
-      // P1-2 & P1-3 (r5 unified mindCheck.skipped): in-app verifyClaims records excluded cells
-      // (e.g. non-static Row 2 "Note | 99") into mindCheck.skipped, so:
-      //  - v1 -> v2 with "Note | 99" unchanged carries Revenue (100) without re-checking;
-      //  - v1 -> v2 with "Note | 99" -> "Note | 88" drops Revenue (100) and re-checks it;
-      //  - editing "99" -> "88" in-Note invalidates Revenue (100)'s standing mark immediately!
-      const makeExcludedNoteBook = (noteVal: number, costVal: number) => {
+      // File-alone scale row "Scale | 1000" (even when excluded by find-claims!) blocks carryChecks
+      // and invalidates Revenue (100) on edit, while changing Cost (1200 -> 1300) carries Revenue.
+      const makeExcludedScaleBook = (scaleVal: number, costVal: number) => {
         const b = new WorkbookBuilder();
         b.sheet("PL")
           .text("A1", "Item")
           .text("B1", "Amount")
-          .text("A2", "Note")
-          .number("B2", noteVal)
+          .text("A2", "Scale")
+          .number("B2", scaleVal)
           .text("A3", "Revenue")
           .number("B3", 100)
           .text("A4", "Cost")
@@ -1627,7 +1684,7 @@ describe("Verify a workbook", () => {
       const exPath = await writeSourceFile(
         exDir,
         "ExcludedNoteCarry.xlsx",
-        makeExcludedNoteBook(99, 1200),
+        makeExcludedScaleBook(1000, 1200),
       );
       const exV1 = structured<Handed>(
         await handOver(agent, { path: exPath, folderId: env.coast.id }),
@@ -1641,31 +1698,33 @@ describe("Verify a workbook", () => {
       if (!exV1RevMark) throw new Error("exV1 Revenue mark missing.");
       expect(judgedNow(exV1Blocks).get(exV1RevMark.check.id)).toBe(exV1RevMark.check.judgedWith);
 
-      // v2a: "Note | 99" unchanged, only Cost changed (1200 -> 1300) -> Revenue (100) CARRIES!
+      // v2a: "Scale | 1000" unchanged, only Cost changed (1200 -> 1300) -> Revenue (100) CARRIES!
       checkCalls.splice(0);
-      await writeSourceFile(exDir, "ExcludedNoteCarry.xlsx", makeExcludedNoteBook(99, 1300));
+      await writeSourceFile(exDir, "ExcludedNoteCarry.xlsx", makeExcludedScaleBook(1000, 1300));
       const exV2a = structured<Handed>(
         await handOver(agent, { path: exPath, folderId: env.coast.id }),
       );
       expect(exV2a.status).toBe("checked");
       expect(sentSentences(checkCalls).has("Revenue — Amount: 100")).toBe(false);
 
-      // v2b: "Note | 99" -> "Note | 88" changed -> Revenue (100) RE-CHECKS!
+      // v2b: "Scale | 1000" -> "Scale | 1000000" changed -> Revenue (100) RE-CHECKS!
       checkCalls.splice(0);
-      await writeSourceFile(exDir, "ExcludedNoteCarry.xlsx", makeExcludedNoteBook(88, 1300));
+      await writeSourceFile(exDir, "ExcludedNoteCarry.xlsx", makeExcludedScaleBook(1000000, 1300));
       const exV2b = structured<Handed>(
         await handOver(agent, { path: exPath, folderId: env.coast.id }),
       );
       expect(exV2b.status).toBe("checked");
       expect(sentSentences(checkCalls).has("Revenue — Amount: 100")).toBe(true);
 
-      // Editing "99" -> "88" in-Note on v1 immediately invalidates v1's Revenue (100) mark!
+      // Editing "1000" -> "1000000" in-Note on v1 immediately invalidates v1's Revenue (100) mark!
       exV1Client.doc.transact(() => {
-        const b2 = everySentence(exV1Blocks, { headings: true }).find((each) => each.text === "99");
+        const b2 = everySentence(exV1Blocks, { headings: true }).find(
+          (each) => each.text === "1000",
+        );
         const textNode = b2?.element.toArray()[0];
         if (!(textNode instanceof Y.XmlText)) throw new Error("B2 text missing.");
         textNode.delete(0, textNode.length);
-        textNode.insert(0, "88");
+        textNode.insert(0, "1000000");
       });
       await exV1Client.settled();
       expect(judgedNow(exV1Blocks).get(exV1RevMark.check.id)).not.toBe(
@@ -1714,14 +1773,16 @@ describe("Verify a workbook", () => {
     if (!source) throw new Error("Source not added.");
     await env.core.assignDocumentGroup(source.id, env.coast.id);
 
-    // Workbook with 1-data-row Findings sheet + numeric P&L sheet (with an empty cell C3 and excluded row "Prepared by | Finance team").
+    // Workbook with 1-data-row 3-col Findings sheet + numeric P&L sheet (with an empty cell C3 and excluded row "Prepared by | Finance team").
     const book = new WorkbookBuilder();
     book
       .sheet("Findings")
       .text("A1", "Area")
       .text("B1", "Status")
+      .text("C1", "Owner")
       .text("A2", "Security")
-      .text("B2", "SOC2 passed");
+      .text("B2", "SOC2 passed")
+      .text("C2", "Infosec");
     book
       .sheet("PL")
       .text("A1", "Metric")
@@ -1874,5 +1935,241 @@ describe("Verify a workbook", () => {
     const afterNewCell = readHealthAndRecord();
     expect(afterNewCell.health.toCheck.length).toBeGreaterThan(0);
     expect(afterNewCell.record.notChecked).toBeGreaterThan(0);
+  });
+
+  test("CodeRabbit 4733371876 & 4733371883: liveSheetText and verifyClaims include TipTap-inserted rows and drop deleted imported unit rows (#3920)", async () => {
+    const plans: Record<string, Plan> = {
+      "Revenue — Amount: 120": { verdict: "supported", quote: "Revenue is 120." },
+    };
+    const { core, sources, checkPrompts } = await setUp(plans, {
+      sort: (prompt) =>
+        JSON.stringify(
+          Object.fromEntries(
+            listedSentences(prompt).map(({ number, text }) => [
+              number,
+              text.includes("120") ? "claim" : "no",
+            ]),
+          ),
+        ),
+    });
+    await addAndProcess(core, [
+      await writeSourceFile(sources, "LiveRef.md", "# Ref\n\nRevenue is 120 in £ thousands.\n"),
+    ]);
+    const book = new WorkbookBuilder();
+    book
+      .sheet("PL")
+      .text("A1", "Item")
+      .text("B1", "Amount")
+      .text("A2", "Units")
+      .text("B2", "£ thousands")
+      .text("A3", "Revenue")
+      .number("B3", 120);
+    const path = await writeSourceFile(sources, "LiveRows.xlsx", book.xlsx());
+    const ver = await core.verifyDocument({ path, sheet: "PL" });
+    if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+    await core.findClaims({ requestId: "find-live", mindId: ver.mind.id });
+    await core.verifyClaims({ requestId: "check-live", mindId: ver.mind.id });
+
+    const client = await connectToMind(core, ver.mind.id);
+    await client.settled();
+    const blocks = client.doc.getXmlFragment("blocks");
+    const verification = verificationOf(client.doc);
+    if (!verification) throw new Error("Verification missing.");
+    const revMark = markedSentences(blocks).find((m) => m.check.text === "120");
+    if (!revMark) throw new Error("Revenue mark missing.");
+    expect(judgedNow(blocks).get(revMark.check.id)).toBe(revMark.check.judgedWith);
+
+    // 4733371883: Delete imported Row 2 ("Units | £ thousands") from the Yjs table ->
+    // liveSheetText drops Row 2, judgedNow invalidates Revenue ("120"), and verifyClaims no longer sends it.
+    client.doc.transact(() => {
+      const table = blocks
+        .toArray()
+        .find(
+          (node): node is Y.XmlElement => node instanceof Y.XmlElement && node.nodeName === "table",
+        );
+      if (!table) throw new Error("Table missing.");
+      table.delete(1, 1);
+    });
+    await client.settled();
+
+    const afterDeleteSheets = liveSheetText(blocks, verification);
+    expect(afterDeleteSheets?.["1"]).not.toContain("£ thousands");
+    expect(judgedNow(blocks).get(revMark.check.id)).not.toBe(revMark.check.judgedWith);
+
+    // 4733371876: Insert a brand-new TipTap row ("Units | £ millions", excelRow: null) into the table ->
+    // liveSheetText includes "Units | £ millions", and verifyClaims sends it to the model!
+    client.doc.transact(() => {
+      const table = blocks
+        .toArray()
+        .find(
+          (node): node is Y.XmlElement => node instanceof Y.XmlElement && node.nodeName === "table",
+        );
+      if (!table) throw new Error("Table missing.");
+      const makeCell = (id: string, text: string) => {
+        const cell = new Y.XmlElement("tableCell");
+        const para = new Y.XmlElement("paragraph");
+        para.setAttribute(BLOCK_ID_ATTRIBUTE, id);
+        para.insert(0, [new Y.XmlText(text)]);
+        cell.insert(0, [para]);
+        return cell;
+      };
+      const insertedRow = new Y.XmlElement("tableRow");
+      insertedRow.insert(0, [makeCell("ins-u-a", "Units"), makeCell("ins-u-b", "£ millions")]);
+      table.insert(1, [insertedRow]);
+    });
+    await client.settled();
+
+    const afterInsertSheets = liveSheetText(blocks, verification);
+    expect(afterInsertSheets?.["1"]).toContain("Units | £ millions");
+    checkPrompts.length = 0;
+    await core.verifyClaims({ requestId: "check-live-inserted", mindId: ver.mind.id });
+    expect(checkPrompts.some((p) => p.includes("Units | £ millions"))).toBe(true);
+    expect(checkPrompts.some((p) => p.includes("£ thousands"))).toBe(false);
+  });
+
+  test("Blocker 1 carryChecks: unit row below figures, 2-col Cover with typed year, and numbered Notes block carryChecks on edit (#3920)", async () => {
+    const checkCalls: string[] = [];
+    const plans: Record<string, Plan> = {
+      "Revenue — Amount: 120": { verdict: "supported", quote: "Revenue is 120." },
+      "Costs — Amount: 80": { verdict: "supported", quote: "Costs are 80." },
+    };
+    const answer = checkGenerate(plans);
+    const model = scriptedModel(
+      (call: ModelCall) => {
+        checkCalls.push(call.prompt);
+        return checkReply(call, plans);
+      },
+      {
+        generate: (call) => {
+          if (call.question === "find-claims") {
+            return {
+              text: JSON.stringify(
+                Object.fromEntries(
+                  listedSentences(call.prompt).map(({ number, text }) => [
+                    number,
+                    /\b(?:120|80)\b/.test(text) ? "claim" : "no",
+                  ]),
+                ),
+              ),
+            };
+          }
+          checkCalls.push(call.prompt);
+          return answer(call);
+        },
+      },
+    );
+    const env = await started([], { model });
+    const srcDir = await createTempDataFolder();
+    const [source] = await addAndProcess(env.core, [
+      await writeSourceFile(srcDir, "CarryB1Ref.txt", "Revenue is 120. Costs are 80."),
+    ]);
+    if (!source) throw new Error("Source not added.");
+    await env.core.assignDocumentGroup(source.id, env.coast.id);
+    const agent = await connectLegacyAgent(env.writer.launch);
+
+    const makeBook = (opts: {
+      belowUnit: string;
+      coverCurrency: string;
+      noteUnit: string;
+      otherVal?: number;
+    }) => {
+      const book = new WorkbookBuilder();
+      book
+        .sheet("Cover")
+        .text("A1", "Company")
+        .text("B1", "Acme Ltd")
+        .text("A2", "Year end")
+        .number("B2", 2025)
+        .text("A3", "Currency")
+        .text("B3", opts.coverCurrency);
+      book.sheet("Notes").number("A1", 1).text("B1", opts.noteUnit);
+      book
+        .sheet("PL")
+        .text("A1", "Item")
+        .text("B1", "Amount")
+        .text("A2", "Revenue")
+        .number("B2", 120)
+        .text("A3", "Costs")
+        .number("B3", 80)
+        .text("A4", "Other")
+        .number("B4", opts.otherVal ?? 50)
+        .text("A5", "Units")
+        .text("B5", opts.belowUnit);
+      return book.xlsx();
+    };
+
+    const bookDir = await createTempDataFolder();
+    const bookPath = await writeSourceFile(
+      bookDir,
+      "CarryB1.xlsx",
+      makeBook({
+        belowUnit: "£ thousands",
+        coverCurrency: "GBP thousands",
+        noteUnit: "Figures in £ thousands",
+      }),
+    );
+
+    const runCarry = async (opts: {
+      belowUnit: string;
+      coverCurrency: string;
+      noteUnit: string;
+      otherVal?: number;
+    }) => {
+      await writeSourceFile(bookDir, "CarryB1.xlsx", makeBook(opts));
+      const handed = structured<Handed>(
+        await handOver(agent, { path: bookPath, folderId: env.coast.id }),
+      );
+      expect(handed.status).toBe("checked");
+      if (!handed.mindId) throw new Error("Handed mindId missing.");
+      const client = await connectToMind(env.core, handed.mindId);
+      await client.settled();
+      return verificationOf(client.doc)?.kept ?? 0;
+    };
+
+    try {
+      // v1 baseline
+      await runCarry({
+        belowUnit: "£ thousands",
+        coverCurrency: "GBP thousands",
+        noteUnit: "Figures in £ thousands",
+        otherVal: 50,
+      });
+      // v2 changes unrelated data row Other (50 -> 55) -> carries both Revenue (120) and Costs (80)!
+      expect(
+        await runCarry({
+          belowUnit: "£ thousands",
+          coverCurrency: "GBP thousands",
+          noteUnit: "Figures in £ thousands",
+          otherVal: 55,
+        }),
+      ).toBe(2);
+      // v3 edits unit row BELOW figures -> carries 0!
+      expect(
+        await runCarry({
+          belowUnit: "£ millions",
+          coverCurrency: "GBP thousands",
+          noteUnit: "Figures in £ thousands",
+        }),
+      ).toBe(0);
+      // v4 edits 2-col Cover currency (with typed Year end 2025) -> carries 0!
+      expect(
+        await runCarry({
+          belowUnit: "£ millions",
+          coverCurrency: "GBP millions",
+          noteUnit: "Figures in £ thousands",
+        }),
+      ).toBe(0);
+      // v5 edits numbered Notes row (typed 1 in col 0) -> carries 0!
+      expect(
+        await runCarry({
+          belowUnit: "£ millions",
+          coverCurrency: "GBP millions",
+          noteUnit: "Figures in £ millions",
+        }),
+      ).toBe(0);
+    } finally {
+      await agent.close();
+      await env.core.close();
+    }
   });
 });

@@ -1811,6 +1811,8 @@ export const zhCN = {
   "verify.refused.range": "工作簿里没有这个工作表或区域。区域写成 B2:M40 这样。",
   "verify.refused.tooMany":
     "这里有 {typed} 个手动输入的数字，一次最多核对 {most} 个。请选小一点的区域。",
+  "verify.refused.tooManyItems":
+    "这里有 {typed} 项可核对的内容，一次最多核对 {most} 项。请选小一点的区域。",
   "verify.workbook.title": "核对工作簿",
   "verify.workbook.note": "手动输入的数字会到文档里查找，公式会重新计算。",
   "verify.workbook.sheet": "工作表",
@@ -8577,6 +8579,8 @@ export const zhCN = {
   "agents.handOver.unread.no-text": "IncarnaMind 已保留文件，但其中没有可核对的内容。",
   "agents.handOver.unread.too-many":
     "这个工作簿有 {typed} 个手动输入的数字，超过一次核对读取的 {most} 个：请提交一个更小的工作簿。",
+  "agents.handOver.unread.too-many-items":
+    "这个工作簿有 {typed} 项可核对的内容，超过一次核对读取的 {most} 项：请提交一个更小的工作簿。",
   "agents.handOver.unread.range": "这个工作簿没有这个名字的工作表。",
   "agents.handOver.unread.word": "IncarnaMind 已保留文件，但无法作为 Word 文件读取。",
   "agents.handOver.notChecked.not-ready":

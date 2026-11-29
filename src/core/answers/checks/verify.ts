@@ -105,6 +105,7 @@ import {
   checkFormulas,
   type FormulaCheck,
   MOST_TYPED_NUMBERS,
+  MOST_WORKBOOK_ITEMS,
   parseRange,
   rangeName,
   type SheetTable,
@@ -815,13 +816,36 @@ export function createVerify(options: VerifyOptions) {
     const rangeWanted =
       !chosen.allSheets && typeof chosen.range === "string" && chosen.range.trim() !== "";
     if (sheets.length === 0 || (rangeWanted && !range)) return { ok: false, reason: "range" };
-    // The limit is on the checkable items the whole check sends, every sheet's together (#3920).
+    // Keep the typed-in numbers + text rows cap and also bound total per-cell items (#3920).
     const shapes = sheets
       .map((sheet) => ({ sheet, counts: sheetCounts(sheet, range) }))
       .filter(({ counts }) => counts.typed + counts.formulas + counts.textRows + counts.items > 0);
+    const typedNumbers = shapes.reduce((total, { counts }) => total + counts.typed, 0);
+    if (typedNumbers > MOST_TYPED_NUMBERS) {
+      return { ok: false, reason: "too-many", typed: typedNumbers, most: MOST_TYPED_NUMBERS };
+    }
+    const typedAndRows = shapes.reduce(
+      (total, { counts }) => total + counts.typed + counts.textRows,
+      0,
+    );
+    if (typedAndRows > MOST_TYPED_NUMBERS) {
+      return {
+        ok: false,
+        reason: "too-many",
+        typed: typedAndRows,
+        most: MOST_TYPED_NUMBERS,
+        kind: "items",
+      };
+    }
     const items = shapes.reduce((total, { counts }) => total + counts.items, 0);
-    if (items > MOST_TYPED_NUMBERS) {
-      return { ok: false, reason: "too-many", typed: items, most: MOST_TYPED_NUMBERS };
+    if (items > MOST_WORKBOOK_ITEMS) {
+      return {
+        ok: false,
+        reason: "too-many",
+        typed: items,
+        most: MOST_WORKBOOK_ITEMS,
+        kind: "items",
+      };
     }
     if (shapes.length === 0) return { ok: false, reason: "no-text" };
 

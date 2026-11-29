@@ -4,6 +4,7 @@
  * Carrying a result to a file's next version, the counts an outside agent is told, a record of the
  * Note's checks and Check this Note's choice of what to check again all read results through it.
  */
+import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import {
   type ClaimCheckShown,
@@ -20,7 +21,6 @@ import {
   type WorkbookTableInput,
   workbookCellRowNumber,
   workbookCellSpans,
-  workbookFingerprint,
   workbookItemKey,
 } from "../../../shared/workbookTable";
 import {
@@ -182,7 +182,8 @@ export function resolveWorkbookBasisFromBlocks(
 
 /**
  * Each sheet's text patched with the live table rows currently in `blocks`, preserving cover or
- * notes sheets, sheet headers, pre-table unit lines and omitted-row footers (#3920).
+ * notes sheets, sheet headers and omitted-row footers, including inserted TipTap rows and
+ * dropping deleted imported rows (#3920).
  */
 export function liveSheetText(
   blocks: Y.XmlFragment,
@@ -192,19 +193,25 @@ export function liveSheetText(
   if (!stored) return undefined;
   const cellsMap = verification.workbook?.cells;
   if (!cellsMap) return { ...stored };
-  const byPage = new Map<string, Map<number, string | null>>();
+  interface LivePageRows {
+    byExcelRow: Map<number, string | null>;
+    leadingInserted: string[];
+    insertedAfter: Map<number, string[]>;
+  }
+  const byPage = new Map<string, LivePageRows>();
   for (const child of blocks.toArray()) {
     if (!(child instanceof Y.XmlElement) || child.nodeName !== "table") continue;
+    let tablePage: number | undefined;
+    const tableRows: { excelRow: number | null; liveLine: string | null }[] = [];
     for (const row of child.toArray()) {
       if (!(row instanceof Y.XmlElement) || row.nodeName !== "tableRow") continue;
-      let page: number | undefined;
       let excelRow: number | null = null;
       const texts: string[] = [];
       for (const cell of row.toArray()) {
         const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
         const id = para instanceof Y.XmlElement ? para.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
         if (typeof id === "string") {
-          if (page === undefined) page = verification.pages[id];
+          if (tablePage === undefined) tablePage = verification.pages[id];
           if (excelRow === null) {
             const ref = cellsMap[id];
             if (ref) excelRow = workbookCellRowNumber(ref);
@@ -212,44 +219,108 @@ export function liveSheetText(
         }
         texts.push(para instanceof Y.XmlElement ? wordsOf(para).trim() : "");
       }
-      if (page === undefined || excelRow === null) continue;
-      const key = String(page);
-      const updates = byPage.get(key) ?? new Map<number, string | null>();
       while (texts.length > 0 && texts.at(-1) === "") texts.pop();
-      updates.set(excelRow, texts.length > 0 ? `Row ${excelRow}: ${texts.join(" | ")}` : null);
-      byPage.set(key, updates);
+      const liveLine =
+        texts.length === 0
+          ? null
+          : excelRow !== null
+            ? `Row ${excelRow}: ${texts.join(" | ")}`
+            : texts.join(" | ");
+      tableRows.push({ excelRow, liveLine });
+    }
+    if (tablePage === undefined) {
+      const before = child.prevSibling;
+      const beforeId =
+        before instanceof Y.XmlElement ? before.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
+      if (typeof beforeId === "string") tablePage = verification.pages[beforeId];
+    }
+    if (tablePage === undefined) continue;
+    const key = String(tablePage);
+    let pageRows = byPage.get(key);
+    if (!pageRows) {
+      pageRows = {
+        byExcelRow: new Map(),
+        leadingInserted: [],
+        insertedAfter: new Map(),
+      };
+      byPage.set(key, pageRows);
+    }
+    let lastExcelRow: number | null = null;
+    for (const row of tableRows) {
+      if (row.excelRow !== null) {
+        pageRows.byExcelRow.set(row.excelRow, row.liveLine);
+        lastExcelRow = row.excelRow;
+      } else if (row.liveLine !== null) {
+        if (lastExcelRow === null) {
+          pageRows.leadingInserted.push(row.liveLine);
+        } else {
+          const list = pageRows.insertedAfter.get(lastExcelRow);
+          if (list) list.push(row.liveLine);
+          else pageRows.insertedAfter.set(lastExcelRow, [row.liveLine]);
+        }
+      }
     }
   }
   const result: Record<string, string> = {};
   for (const [page, text] of Object.entries(stored)) {
-    const updates = byPage.get(page);
-    if (!updates || updates.size === 0) {
+    const pageRows = byPage.get(page);
+    if (!pageRows) {
       result[page] = text;
       continue;
     }
     const lines: string[] = [];
+    const emittedAfter = new Set<number>();
+    let emittedLeading = false;
     let skipContinuation = false;
+    const flushRemainingInserted = () => {
+      if (!emittedLeading) {
+        emittedLeading = true;
+        lines.push(...pageRows.leadingInserted);
+      }
+      for (const [anchor, inserted] of pageRows.insertedAfter) {
+        if (!emittedAfter.has(anchor)) {
+          emittedAfter.add(anchor);
+          lines.push(...inserted);
+        }
+      }
+    };
     for (const line of text.split("\n")) {
       const match = ROW_LINE.exec(line);
       if (match?.[1]) {
-        const rowNum = Number(match[1]);
-        if (updates.has(rowNum)) {
-          const replacement = updates.get(rowNum);
-          if (replacement !== null && replacement !== undefined) lines.push(replacement);
-          skipContinuation = true;
-        } else {
-          lines.push(line);
-          skipContinuation = false;
+        if (!emittedLeading) {
+          emittedLeading = true;
+          lines.push(...pageRows.leadingInserted);
         }
+        const rowNum = Number(match[1]);
+        if (pageRows.byExcelRow.has(rowNum)) {
+          const replacement = pageRows.byExcelRow.get(rowNum);
+          if (replacement !== null && replacement !== undefined) lines.push(replacement);
+          const inserted = pageRows.insertedAfter.get(rowNum);
+          if (inserted) {
+            lines.push(...inserted);
+            emittedAfter.add(rowNum);
+          }
+        }
+        skipContinuation = true;
       } else if (skipContinuation) {
-        if (OMITTED_ROWS_FOOTER.test(line) || line.startsWith('Sheet "')) {
+        if (OMITTED_ROWS_FOOTER.test(line)) {
+          flushRemainingInserted();
+          skipContinuation = false;
+          lines.push(line);
+        } else if (line.startsWith('Sheet "')) {
           skipContinuation = false;
           lines.push(line);
         }
       } else {
+        if (OMITTED_ROWS_FOOTER.test(line)) flushRemainingInserted();
         lines.push(line);
+        if (line.startsWith('Sheet "') && !emittedLeading) {
+          emittedLeading = true;
+          lines.push(...pageRows.leadingInserted);
+        }
       }
     }
+    flushRemainingInserted();
     result[page] = lines.join("\n");
   }
   return result;
@@ -402,7 +473,7 @@ export function standsOn(
 
 /** The fingerprint of what a result stands on (`standsOn`, `ClaimCheckBasis.judgedWith`). */
 export const fingerprintOf = ({ claim, context }: { claim: string; context: string }): string =>
-  workbookFingerprint(claim, context);
+  createHash("sha256").update(`${claim}\n\n${context}`).digest("base64url").slice(0, 22);
 
 /** A letter or digit: a line with none states nothing to sort. */
 const WORDS = /[\p{L}\p{N}]/u;

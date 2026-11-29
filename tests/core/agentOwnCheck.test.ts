@@ -13,6 +13,10 @@ import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes, MIND_SETTINGS_FIELD } from "../../src/core";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
+  createWorkbookSnapshotPool,
+  WORKBOOK_SNAPSHOTS_KEPT,
+} from "../../src/core/answers/checks/judgedOutside";
+import {
   everySentence,
   markedSentences,
   markSentence,
@@ -2795,14 +2799,14 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         const blockId = mark?.element.getAttribute(BLOCK_ID_ATTRIBUTE);
         return typeof blockId === "string" ? verNow?.workbook?.cells?.[blockId] : undefined;
       };
-      // Editing skipped Budget!B2 (100 -> 250) invalidates sibling Budget!C2 (since B2 was a skipped
-      // neighbour) while leaving Actual!B2 ("100" on another sheet) completely standing.
+      // Under file-alone framing (#3920), editing Budget!B2 (100 -> 250) withdraws Budget!B2's own
+      // skip while leaving headed numeric sibling Budget!C2 and other-sheet Actual!B2 standing.
       expect(afterEdits.map((each) => [cellOfClaim(each), each.shown.state])).toEqual([
         ["Units!B2", "needs-recheck"],
         ["Units!C2", "needs-recheck"],
         ["Units!B3", "needs-recheck"],
         ["Units!C4", "needs-recheck"],
-        ["Budget!C2", "needs-recheck"],
+        ["Budget!C2", "supported"],
         ["Actual!B2", "supported"],
       ]);
 
@@ -2858,7 +2862,6 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Units!C4",
         "Budget!A2",
         "Budget!B2",
-        "Budget!C2",
       ]);
       expect(afterEditTask.sheets?.[0]).toContain("Row 3: 2026 | 110");
       expect(afterEditTask.sheets?.[0]).toContain("Row 4:  | Other income | 110");
@@ -4032,10 +4035,13 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         .sheet("Findings")
         .text("A1", "Finding")
         .text("B1", "Status")
+        .text("C1", "Owner")
         .text("A2", "Supplier holds ISO 27001 certification")
         .text("B2", "Verified")
+        .text("C2", "Security")
         .text("A3", "Audit confirmed SOC 2 compliance")
-        .text("B3", "Verified");
+        .text("B3", "Verified")
+        .text("C3", "Security");
       const path = await writeSourceFile(sources, "SupportedUnitAndFindings.xlsx", book.xlsx());
       const ver = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
       if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
@@ -4391,6 +4397,456 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         if (!y3After) throw new Error("Year 3 claim missing.");
         expect(placeChange(EditorState.create({ doc: readMind(client) }), y3After).ok).toBe(true);
       }
+    });
+
+    it("Blocker 1 (own-AI end-to-end): below-figure unit row, 2-col Cover with typed year, Notes & numbered Notes, wide 4-col banner vs row isolation, headerless row, Chinese/symbol unit rows, and documented gap (#3920)", async () => {
+      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+        await workbookEnv(
+          "# Audit\n\nRevenue is 125 and costs are 80. Figures are in £ thousands. Supplier lease is open.\n",
+        );
+      const cite = await citeQuote(
+        "Revenue 125 costs 80",
+        "Revenue is 125 and costs are 80. Figures are in £ thousands.",
+      );
+      const CHANGED_MSG =
+        "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.";
+
+      // 1) Unit row BELOW figures + 2-col Cover with typed 2025 + numbered Notes + wide 4-col Findings banner & 4-cell row & 3-cell unknown-word gap.
+      const book = new WorkbookBuilder();
+      book
+        .sheet("Cover")
+        .text("A1", "Company")
+        .text("B1", "Acme Ltd")
+        .text("A2", "Year end")
+        .number("B2", 2025)
+        .text("A3", "Currency")
+        .text("B3", "GBP thousands");
+      book
+        .sheet("Notes")
+        .number("A1", 1)
+        .text("B1", "Figures are in £ thousands")
+        .text("A2", "Convention")
+        .text("B2", "Figures reported in thousands of pounds");
+      book
+        .sheet("Findings")
+        .text("A1", "Item")
+        .text("B1", "Status")
+        .text("C1", "Owner")
+        .text("D1", "Notes")
+        .text("A2", "All figures in £ thousands")
+        .text("A3", "Lease")
+        .text("B3", "Open")
+        .text("C3", "Legal")
+        .text("D3", "Audit p.4")
+        .text("A4", "Notes")
+        .text("B4", "Convention")
+        .text("C4", "Figures reported in thousands of pounds");
+      book
+        .sheet("PL")
+        .text("A1", "Item")
+        .text("B1", "Amount")
+        .text("A2", "Revenue")
+        .number("B2", 120)
+        .text("A3", "Costs")
+        .number("B3", 80)
+        .text("A4", "Units")
+        .text("B4", "£ thousands");
+      const path = await writeSourceFile(sources, "Blocker1Multi.xlsx", book.xlsx());
+      const ver = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+      if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+      const mindId = ver.mind.id;
+      await askCheck(mindId);
+
+      const given = await task(agent, mindId);
+      const rev = given.sentences.find((each) => each.cell === "PL!B2");
+      const costs = given.sentences.find((each) => each.cell === "PL!B3");
+      const noteCell = given.sentences.find((each) => each.cell === "Notes!B1");
+      if (!rev || !costs || !noteCell) throw new Error("Expected cells missing.");
+      // Mark Notes!B1 as supported (not skipped!) to prove Notes framing is 100% file-alone.
+      await report(agent, mindId, given.task, [
+        {
+          n: rev.n,
+          verdict: "contradicted",
+          cites: [cite],
+          explanation: "Revenue is 125.",
+          change: { replace: "120", with: "125" },
+        },
+        { n: costs.n, verdict: "supported", cites: [cite] },
+        { n: noteCell.n, verdict: "supported", cites: [cite] },
+      ]);
+
+      const client = await connectToMind(core, mindId);
+      const blocks = client.doc.getXmlFragment("blocks");
+      const replaceCell = (cellRef: string, nextText: string) => {
+        const map = verificationOf(client.doc)?.workbook?.cells ?? {};
+        const blockId = Object.entries(map).find(([, ref]) => ref === cellRef)?.[0];
+        if (!blockId) throw new Error(`Missing blockId for ${cellRef}`);
+        client.doc.transact(() => {
+          for (const node of blocks.createTreeWalker(() => true)) {
+            if (node instanceof Y.XmlElement && node.getAttribute(BLOCK_ID_ATTRIBUTE) === blockId) {
+              const textNode = node.toArray()[0];
+              if (textNode instanceof Y.XmlText) {
+                const delta = textNode.toDelta() as { attributes?: Record<string, unknown> }[];
+                textNode.delete(0, textNode.length);
+                textNode.insert(0, nextText, delta[0]?.attributes);
+              }
+              break;
+            }
+          }
+        });
+      };
+      const plStates = async () => {
+        const claims = await shownClaimsOf(mindId, client);
+        const revClaim = claims.find((c) => c.sentence.text === "120");
+        const costsClaim = claims.find((c) => c.sentence.text === "80");
+        return {
+          rev: revClaim?.shown.state,
+          costs: costsClaim?.shown.state,
+          revAccept: revClaim
+            ? placeChange(EditorState.create({ doc: readMind(client) }), revClaim).ok
+            : false,
+        };
+      };
+
+      expect(await plStates()).toEqual({
+        rev: "contradicted",
+        costs: "supported",
+        revAccept: true,
+      });
+
+      // Editing 4-cell Findings row (Findings!B3) leaves PL completely standing!
+      replaceCell("Findings!B3", "Closed");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "contradicted",
+        costs: "supported",
+        revAccept: true,
+      });
+
+      // Documented gap: editing 3-cell unknown-word row on Findings (Findings!C4) leaves PL standing!
+      replaceCell("Findings!C4", "Figures reported in millions of pounds");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "contradicted",
+        costs: "supported",
+        revAccept: true,
+      });
+
+      // Editing 1-cell banner on 4-col Findings (Findings!A2) invalidates PL!
+      replaceCell("Findings!A2", "All figures in £ millions");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "needs-recheck",
+        costs: "needs-recheck",
+        revAccept: false,
+      });
+      replaceCell("Findings!A2", "All figures in £ thousands");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "contradicted",
+        costs: "supported",
+        revAccept: true,
+      });
+
+      // Case (a): Unit row BELOW figures (PL!B4) invalidates PL and refuses in-flight report!
+      await askCheck(mindId);
+      const inFlightBelow = structured<Task>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId, again: true },
+        }),
+      );
+      const inFlightRev = inFlightBelow.sentences.find((each) => each.cell === "PL!B2");
+      if (!inFlightRev) throw new Error("inFlightRev missing.");
+      replaceCell("PL!B4", "£ millions");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "needs-recheck",
+        costs: "needs-recheck",
+        revAccept: false,
+      });
+      expect(
+        refusal(
+          await report(agent, mindId, inFlightBelow.task, [
+            { n: inFlightRev.n, verdict: "supported", cites: [cite] },
+          ]),
+        ),
+      ).toBe(CHANGED_MSG);
+      replaceCell("PL!B4", "£ thousands");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "contradicted",
+        costs: "supported",
+        revAccept: true,
+      });
+
+      // Case (b): 2-col Cover with typed 2025 (Cover!B3) invalidates PL and refuses in-flight report!
+      await askCheck(mindId);
+      const inFlightCover = structured<Task>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId, again: true },
+        }),
+      );
+      const inFlightCoverRev = inFlightCover.sentences.find((each) => each.cell === "PL!B2");
+      if (!inFlightCoverRev) throw new Error("inFlightCoverRev missing.");
+      replaceCell("Cover!B3", "GBP millions");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "needs-recheck",
+        costs: "needs-recheck",
+        revAccept: false,
+      });
+      expect(
+        refusal(
+          await report(agent, mindId, inFlightCover.task, [
+            { n: inFlightCoverRev.n, verdict: "supported", cites: [cite] },
+          ]),
+        ),
+      ).toBe(CHANGED_MSG);
+      replaceCell("Cover!B3", "GBP thousands");
+      await client.settled();
+
+      // Case (c2): Numbered Notes (typed 1 in col 0, Notes!B1 marked supported) invalidates PL!
+      replaceCell("Notes!B1", "Figures are in £ millions");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "needs-recheck",
+        costs: "needs-recheck",
+        revAccept: false,
+      });
+      replaceCell("Notes!B1", "Figures are in £ thousands");
+      await client.settled();
+
+      // Unknown-word 2-cell row on Notes (Notes!B2: "Convention | Figures reported in thousands of pounds") caught by shape!
+      replaceCell("Notes!B2", "Figures reported in millions of pounds");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "needs-recheck",
+        costs: "needs-recheck",
+        revAccept: false,
+      });
+
+      // 2) Headerless row (Revenue | 120 | 1000 / 500 / 百万): editing col 2 sends col 1 to needs-recheck and drops Accept!
+      const nhBook = new WorkbookBuilder();
+      nhBook.sheet("NoHeader").text("A1", "Revenue").number("B1", 120).number("C1", 1000);
+      const nhPath = await writeSourceFile(sources, "HeaderlessB1.xlsx", nhBook.xlsx());
+      const nhVer = await core.verifyDocument({
+        path: nhPath,
+        folderId: folder.id,
+        sheet: "NoHeader",
+      });
+      if (!nhVer.ok) throw new Error(`Not verified: ${nhVer.reason}`);
+      await askCheck(nhVer.mind.id);
+      const nhTask = await task(agent, nhVer.mind.id);
+      const nhB1 = nhTask.sentences.find((each) => each.cell === "NoHeader!B1");
+      if (!nhB1) throw new Error("NoHeader!B1 missing.");
+      await report(agent, nhVer.mind.id, nhTask.task, [
+        {
+          n: nhB1.n,
+          verdict: "contradicted",
+          cites: [cite],
+          explanation: "Revenue is 125.",
+          change: { replace: "120", with: "125" },
+        },
+      ]);
+      const nhClient = await connectToMind(core, nhVer.mind.id);
+      const nhBlocks = nhClient.doc.getXmlFragment("blocks");
+      const editNhCol2 = (fromText: string, toText: string) => {
+        nhClient.doc.transact(() => {
+          const target = everySentence(nhBlocks, { headings: true }).find(
+            (e) => e.text === fromText,
+          );
+          const textNode = target?.element.toArray()[0];
+          if (!(textNode instanceof Y.XmlText)) throw new Error(`Missing "${fromText}"`);
+          textNode.delete(0, textNode.length);
+          textNode.insert(0, toText);
+        });
+      };
+      for (const [prev, next] of [
+        ["1000", "500"],
+        ["500", "百万"],
+      ] as const) {
+        editNhCol2(prev, next);
+        await nhClient.settled();
+        const nhClaims = await shownClaimsOf(nhVer.mind.id, nhClient);
+        const b1Claim = nhClaims.find((c) => c.sentence.text === "120");
+        expect(b1Claim?.shown.state).toBe("needs-recheck");
+        expect(
+          b1Claim ? placeChange(EditorState.create({ doc: readMind(nhClient) }), b1Claim).ok : true,
+        ).toBe(false);
+      }
+
+      // 3) Chinese & symbol unit-labelled rows (单位：万元, 金额单位：人民币千元, 币种 | 人民币, £k, ¥m, %) invalidate figures!
+      const zhBook = new WorkbookBuilder();
+      zhBook
+        .sheet("CN")
+        .text("A1", "项目")
+        .text("B1", "金额")
+        .text("A2", "单位：万元")
+        .text("A3", "营收")
+        .number("B3", 120);
+      zhBook
+        .sheet("Sym")
+        .text("A1", "Item")
+        .text("B1", "Amount")
+        .text("A2", "币种")
+        .text("B2", "人民币")
+        .text("A3", "Scale")
+        .text("B3", "¥m")
+        .text("A4", "Costs")
+        .number("B4", 80);
+      const zhPath = await writeSourceFile(sources, "ChineseUnits.xlsx", zhBook.xlsx());
+      const zhVer = await core.verifyDocument({
+        path: zhPath,
+        folderId: folder.id,
+        allSheets: true,
+      });
+      if (!zhVer.ok) throw new Error(`Not verified: ${zhVer.reason}`);
+      await askCheck(zhVer.mind.id);
+      const zhTask = await task(agent, zhVer.mind.id);
+      const cnRev = zhTask.sentences.find((each) => each.cell === "CN!B3");
+      const symCosts = zhTask.sentences.find((each) => each.cell === "Sym!B4");
+      if (!cnRev || !symCosts) throw new Error("CN/Sym cells missing.");
+      await report(agent, zhVer.mind.id, zhTask.task, [
+        { n: cnRev.n, verdict: "supported", cites: [cite] },
+        { n: symCosts.n, verdict: "supported", cites: [cite] },
+      ]);
+      const zhClient = await connectToMind(core, zhVer.mind.id);
+      const zhBlocks = zhClient.doc.getXmlFragment("blocks");
+      zhClient.doc.transact(() => {
+        const target = everySentence(zhBlocks, { headings: true }).find(
+          (e) => e.text === "单位：万元",
+        );
+        const textNode = target?.element.toArray()[0];
+        if (!(textNode instanceof Y.XmlText)) throw new Error("单位：万元 missing.");
+        textNode.delete(0, textNode.length);
+        textNode.insert(0, "单位：亿元");
+      });
+      await zhClient.settled();
+      const zhClaims = await shownClaimsOf(zhVer.mind.id, zhClient);
+      // Editing 单位：万元 -> 单位：亿元 invalidates BOTH CN!B3 (own sheet) AND Sym!B4 (cross-sheet unit-labelled row)!
+      expect(zhClaims.map((c) => [c.sentence.text, c.shown.state])).toEqual([
+        ["120", "needs-recheck"],
+        ["80", "needs-recheck"],
+      ]);
+    });
+
+    it("Item #5: handout workbook snapshot pool shares one table snapshot across 200 draws and caps distinct snapshots at WORKBOOK_SNAPSHOTS_KEPT (#3920)", async () => {
+      // 1) Pool unit invariant: 200 distinct draws of an unchanged 1,000-item table share ONE object reference.
+      const buildSnapshot = (variant: number) => [
+        {
+          caption: "Model",
+          headings: ["Item", "Q1", "Q2", "Q3"],
+          rows: Array.from({ length: 250 }, (_, r) => ({
+            excelRow: r + 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              {
+                blockId: `a-${r}`,
+                cellRef: `Model!A${r + 2}`,
+                text: `Row ${r}-${variant}`,
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: `a-${r}`, occurrence: 0, text: `Row ${r}-${variant}` }],
+              },
+              {
+                blockId: `b-${r}`,
+                cellRef: `Model!B${r + 2}`,
+                text: String(r + 1),
+                isFormula: false,
+                isTyped: true,
+                sentences: [{ blockId: `b-${r}`, occurrence: 0, text: String(r + 1) }],
+              },
+              {
+                blockId: `c-${r}`,
+                cellRef: `Model!C${r + 2}`,
+                text: String(r + 2),
+                isFormula: false,
+                isTyped: true,
+                sentences: [{ blockId: `c-${r}`, occurrence: 0, text: String(r + 2) }],
+              },
+              {
+                blockId: `d-${r}`,
+                cellRef: `Model!D${r + 2}`,
+                text: String(r + 3),
+                isFormula: false,
+                isTyped: true,
+                sentences: [{ blockId: `d-${r}`, occurrence: 0, text: String(r + 3) }],
+              },
+            ],
+          })),
+        },
+      ];
+
+      const pool = createWorkbookSnapshotPool();
+      const first = pool.acquire(buildSnapshot(0), new Set());
+      for (let draw = 1; draw < 200; draw++) {
+        // Fresh WorkbookTableInput[] copy per draw, plus growing skips: table reference MUST stay identical!
+        const next = pool.acquire(buildSnapshot(0), new Set([`item-${draw}`]));
+        expect(next.tables).toBe(first.tables);
+      }
+      expect(pool.tableSnapshotCount()).toBe(1);
+
+      // 20 distinct table edits -> evicts oldest snapshots so tableSnapshotCount stays <= WORKBOOK_SNAPSHOTS_KEPT (16).
+      const evictedAll: string[] = [];
+      for (let edit = 1; edit <= WORKBOOK_SNAPSHOTS_KEPT + 4; edit++) {
+        pool.acquire(buildSnapshot(edit), new Set());
+        evictedAll.push(...pool.evictOverflow());
+      }
+      expect(pool.tableSnapshotCount()).toBe(WORKBOOK_SNAPSHOTS_KEPT);
+      expect(evictedAll.length).toBe(5);
+      expect(evictedAll[0]).toBe(first.tableKey);
+
+      // 2) End-to-end Core check: 18 distinct edits evict the oldest task so reporting it returns "changed".
+      const { core, folder, sources, agent, askCheck, citeQuote } = await workbookEnv(
+        "# Plan\n\nRevenue is 120.\n",
+      );
+      const cite = await citeQuote("Revenue 120", "Revenue is 120.");
+      const CHANGED_MSG =
+        "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.";
+      const book = new WorkbookBuilder();
+      book
+        .sheet("S")
+        .text("A1", "Item")
+        .text("B1", "Amount")
+        .text("A2", "Revenue")
+        .number("B2", 120);
+      const path = await writeSourceFile(sources, "PoolEvict.xlsx", book.xlsx());
+      const ver = await core.verifyDocument({ path, folderId: folder.id, sheet: "S" });
+      if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+      const mindId = ver.mind.id;
+      await askCheck(mindId);
+
+      const firstTask = await task(agent, mindId);
+      const b2 = firstTask.sentences.find((each) => each.cell === "S!B2");
+      if (!b2) throw new Error("S!B2 missing.");
+
+      const client = await connectToMind(core, mindId);
+      const blocks = client.doc.getXmlFragment("blocks");
+      for (let i = 1; i <= WORKBOOK_SNAPSHOTS_KEPT + 2; i++) {
+        client.doc.transact(() => {
+          const rev = everySentence(blocks, { headings: true }).find((e) =>
+            e.text.startsWith("Revenue"),
+          );
+          const textNode = rev?.element.toArray()[0];
+          if (!(textNode instanceof Y.XmlText)) throw new Error("Revenue missing.");
+          textNode.delete(0, textNode.length);
+          textNode.insert(0, `Revenue v${i}`);
+        });
+        await client.settled();
+        await askCheck(mindId);
+        await task(agent, mindId);
+      }
+      // Reporting the evicted stale first task MUST be refused as changed!
+      expect(
+        refusal(
+          await report(agent, mindId, firstTask.task, [
+            { n: b2.n, verdict: "supported", cites: [cite] },
+          ]),
+        ),
+      ).toBe(CHANGED_MSG);
     });
   });
 });

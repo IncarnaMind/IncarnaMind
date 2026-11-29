@@ -30,8 +30,11 @@ import { cellsIn, placeKey, recalculate, WorkbookEngine } from "../../workbooks/
 import { type Scalar, toText } from "../../workbooks/values";
 import type { NodeJSON } from "../blocks";
 
-/** The most checkable items one workbook check takes: a bigger range is chosen smaller. */
+/** The most typed-in numbers (plus text rows) one workbook check takes: a bigger range is chosen smaller. */
 export const MOST_TYPED_NUMBERS = 1_000;
+
+/** The most checkable cell items one workbook check takes across all chosen sheets (#3920). */
+export const MOST_WORKBOOK_ITEMS = 4_000;
 
 const NUMBER_SHOWN = /^[\s(-]*[£$€¥]?\s*-?[\d,]*\.?\d+\s*[%)]?\s*[kKmMbB]?$/;
 

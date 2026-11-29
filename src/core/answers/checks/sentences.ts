@@ -393,24 +393,29 @@ const citedIn = (element: Y.XmlElement, from: number, to: number): CitedQuote[] 
 const citationsIn = (element: Y.XmlElement, from: number, to: number) =>
   citationNodesIn(element, from, to).map(citationAttributesOf);
 
-const isPerCellWorkbookCell = (element: Y.XmlElement): boolean => {
-  if (
-    !(element.parent instanceof Y.XmlElement) ||
-    element.parent.nodeName !== "tableCell" ||
-    element.doc === null
-  ) {
-    return false;
-  }
-  const workbook = verificationOf(element.doc)?.workbook;
-  return workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
-};
+const isTableCellParagraph = (element: Y.XmlElement): boolean =>
+  element.parent instanceof Y.XmlElement && element.parent.nodeName === "tableCell";
 
-function claimFrame(element: Y.XmlElement) {
+function perCellWorkbookReader(doc: Y.Doc | null): () => boolean {
+  let cached: boolean | undefined;
+  return () => {
+    if (cached === undefined) {
+      const workbook = doc ? verificationOf(doc)?.workbook : undefined;
+      cached = workbook?.typedBlocks !== undefined && workbook.cells !== undefined;
+    }
+    return cached;
+  };
+}
+
+function claimFrame(element: Y.XmlElement, isPerCellWorkbook?: () => boolean) {
   const pieces = inlinePieces(element);
   const projection = projectInlineText(pieces);
   const { text } = projection;
   const citations = pieces.filter((piece) => piece.kind === "citation");
-  const rawSpans = isPerCellWorkbookCell(element) ? workbookCellSpans(text) : sentenceSpans(text);
+  const inWorkbookCell =
+    isTableCellParagraph(element) &&
+    (isPerCellWorkbook ? isPerCellWorkbook() : perCellWorkbookReader(element.doc)());
+  const rawSpans = inWorkbookCell ? workbookCellSpans(text) : sentenceSpans(text);
   const spans = rawSpans.flatMap((span, index, all) => {
     const range = inlineRange(projection, span.from, span.to);
     const sliced = sliceInlineText(projection, span.from, span.to);
@@ -480,6 +485,7 @@ export function selectedSentences(
 ): SelectedSentences {
   const all = textBlocks(blocks, { charts: true });
   const figures = figuresByBlock(blocks);
+  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   const idOf = (element: Y.XmlElement) => element.getAttribute(BLOCK_ID_ATTRIBUTE);
   const sentences: SelectedSentence[] = [];
   const waiting: WaitingSentences = { sentences: [], changeIds: [] };
@@ -505,7 +511,7 @@ export function selectedSentences(
         } else sentences.push(sentence);
         continue;
       }
-      const { text, spans } = claimFrame(element);
+      const { text, spans } = claimFrame(element, isPerCellWorkbook);
       const start = index === 0 ? from.offset : 0;
       const end = index === last - first ? to.offset : Infinity;
       const occurrences = new Map<string, number>();
@@ -598,6 +604,7 @@ export function everySentence(
   { headings = false }: { headings?: boolean } = {},
 ): SelectedSentence[] {
   const figures = figuresByBlock(blocks);
+  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   return textBlocks(blocks, { charts: true }).flatMap(({ element, busy }) => {
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (busy || typeof blockId !== "string") return [];
@@ -607,7 +614,7 @@ export function everySentence(
     }
     const read = element.nodeName === "paragraph" || (headings && element.nodeName === "heading");
     if (!read || notSentences(element)) return [];
-    const { text, spans } = claimFrame(element);
+    const { text, spans } = claimFrame(element, isPerCellWorkbook);
     const occurrences = new Map<string, number>();
     return spans.flatMap((span) => {
       const words = span.text;
@@ -636,9 +643,10 @@ export function everySentence(
 
 /** Every sentence of the Note that only names the Document it cites (#3093), but those holding a change still waiting. */
 export function sourceNamesIn(blocks: Y.XmlFragment): SourceNameSpan[] {
+  const isPerCellWorkbook = perCellWorkbookReader(blocks.doc);
   return textBlocks(blocks).flatMap(({ element, busy }) => {
     if (busy || element.nodeName !== "paragraph" || notSentences(element)) return [];
-    return claimFrame(element).spans.flatMap((span) =>
+    return claimFrame(element, isPerCellWorkbook).spans.flatMap((span) =>
       namesItsSourceOnly(span) && changesIn(element, span.from, span.extent).length === 0
         ? [{ element, from: span.from, to: span.extent }]
         : [],
@@ -1002,8 +1010,9 @@ type CheckedSentence = MarkedSentence & {
   sentences: { from: number; to: number };
 };
 
-const checkedOfBlock = perBlock((block): readonly CheckedSentence[] =>
-  marksOfBlock(block).map((marked) => {
+const checkedOfBlock = perBlock((block): readonly CheckedSentence[] => {
+  const isPerCellWorkbook = perCellWorkbookReader(block.doc);
+  return marksOfBlock(block).map((marked) => {
     const { element, from, to } = marked;
     if (element.nodeName === CHART_NODE)
       return {
@@ -1013,7 +1022,7 @@ const checkedOfBlock = perBlock((block): readonly CheckedSentence[] =>
         citations: [],
         sentences: { from: 0, to: 1 },
       };
-    const { text, spans } = claimFrame(element);
+    const { text, spans } = claimFrame(element, isPerCellWorkbook);
     const touched = spans.filter((span) => span.from < to && span.to > from);
     const blockId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     const start = touched[0]?.from ?? 0;
@@ -1029,8 +1038,8 @@ const checkedOfBlock = perBlock((block): readonly CheckedSentence[] =>
         to: Math.max(touched.at(-1)?.to ?? to, to),
       },
     };
-  }),
-);
+  });
+});
 
 /**
  * Each Citation's sentence as checks read it, by the Citation's id: what a person's own check of
