@@ -117,6 +117,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   unreadable: "unreadable",
   service: "service",
   update: "update",
+  "bad-config": "bad-config",
   other: "failed",
 };
 
@@ -366,9 +367,11 @@ export function addOwnAiReplyCitedUnits(
 const toCheckDoc = (raw: Uint8Array | null | undefined): Uint8Array | null =>
   raw && raw.byteLength > 0 ? new Uint8Array(raw) : null;
 
-/** The command-line AI a pairing runs in the background, a Note's conversation with it: Claude Code or Codex. */
+/** The command-line AI a pairing runs in the background, a Note's conversation with it. */
 const clientOf = (pairing: AgentPairing): OwnAiClient | null =>
-  pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
+  pairing.client === "claude-code" || pairing.client === "codex" || pairing.client === "opencode"
+    ? pairing.client
+    : null;
 
 const canRun = (pairing: AgentPairing) => clientOf(pairing) !== null;
 

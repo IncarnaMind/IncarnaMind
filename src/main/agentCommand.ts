@@ -57,7 +57,17 @@ const MAX_SHORT_OUTPUT = 16 * 1024 * 1024;
 export async function short(
   command: string,
   args: string[],
-  { env, cwd, signal }: { env?: Record<string, string>; cwd?: string; signal?: AbortSignal } = {},
+  {
+    env,
+    cwd,
+    signal,
+    timeoutMs = SHORT_MS,
+  }: {
+    env?: Record<string, string>;
+    cwd?: string;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  } = {},
 ): Promise<Short> {
   if (signal?.aborted) return { kind: "no-answer" };
   let child: Awaited<ReturnType<typeof processes.spawn>>;
@@ -88,7 +98,7 @@ export async function short(
   let timer: NodeJS.Timeout | undefined;
   let onAbort: (() => void) | undefined;
   const deadline = new Promise<"late">((resolve) => {
-    timer = setTimeout(() => resolve("late"), SHORT_MS);
+    timer = setTimeout(() => resolve("late"), timeoutMs);
     onAbort = () => resolve("late");
     signal?.addEventListener("abort", onAbort, { once: true });
     // Stopped while it was starting, before the listener was there.

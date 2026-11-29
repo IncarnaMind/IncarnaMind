@@ -33,8 +33,23 @@ import {
 import { actionOf, allowed, oursIn, type Places, questionOf, REFUSED } from "./claudeCodeAsks";
 import { codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { deleteCodexThreads, runCodexConversation } from "./codexConversation";
+import {
+  findOpenCode,
+  inspectOpenCodePermissions,
+  type OPENCODE_UNASKED_MODE,
+  opencodeStatus,
+  opencodeVersion,
+} from "./opencode";
+import { deleteOpenCodeSessions, runOpenCodeConversation } from "./opencodeAcp";
 import { modelsIn } from "./ownAiModels";
-import { codexHomeOf } from "./ownPlaces";
+import {
+  codexHomeOf,
+  expandHome,
+  opencodeConfigFileOf,
+  opencodeConfigOf,
+  opencodeDataOf,
+  opencodeDbOf,
+} from "./ownPlaces";
 import { quotingNow, sayingNow, writingNow } from "./streamedInput";
 
 /** Restricted mode, which the run rests on, came in Claude Code 2.1.248. */
@@ -238,14 +253,16 @@ function resolveCommand(command: string): Promise<string | null> {
   });
 }
 /**
- * `command`, `codexCommand`: Claude Code's and Codex's, or null where this copy runs none (a test
- * build with a stand-in for only one). `conversations`: the folder of IncarnaMind's own that holds
- * each kept conversation's working folder, one per conversation, so Claude Code files its
- * transcript under that folder's name and `claude purge` deletes it alone (ADR-0034).
+ * `command`, `codexCommand`, `opencodeCommand`: Claude Code's, Codex's and OpenCode's commands, or
+ * null where this copy runs none (a test build with a stand-in for only one). `conversations`: the
+ * folder of IncarnaMind's own that holds each kept conversation's working folder, one per
+ * conversation, so Claude Code files its transcript under that folder's name and `claude purge`
+ * deletes it alone (ADR-0034).
  */
 export function createOwnAi({
   command = "claude",
   codexCommand = "codex",
+  opencodeCommand = "opencode",
   conversations,
   runMs = RUN_MS,
   maxRunBytes = MAX_RUN_BYTES,
@@ -257,6 +274,7 @@ export function createOwnAi({
 }: {
   command?: string | null;
   codexCommand?: string | null;
+  opencodeCommand?: string | null;
   conversations?: string;
   /** How long each request may take before it is stopped. */
   runMs?: number;
@@ -497,6 +515,232 @@ export function createOwnAi({
     }
   }
 
+  const opencodeSessionsFolder = () => join(conversations ?? "", ".opencode-sessions");
+  const opencodeSessionsFile = (key: string) =>
+    join(opencodeSessionsFolder(), `${basename(folderOf(key))}.json`);
+  const opencodeSessionsOf = async (key: string): Promise<string[]> => {
+    let kept: unknown;
+    try {
+      kept = JSON.parse(await readFile(opencodeSessionsFile(key), "utf8"));
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return [];
+      throw new Error(
+        `The ids of a conversation's sessions in OpenCode couldn't be read (${errorCode(error)}).`,
+      );
+    }
+    if (!Array.isArray(kept) || !kept.every((id) => typeof id === "string")) {
+      throw new Error("The ids of a conversation's sessions in OpenCode weren't a list of ids.");
+    }
+    return kept;
+  };
+  const keepOpenCodeSession = async (key: string, id: string) => {
+    const sessions = await opencodeSessionsOf(key);
+    if (sessions.includes(id)) return;
+    await mkdir(opencodeSessionsFolder(), { recursive: true, mode: 0o700 });
+    const aside = join(opencodeSessionsFolder(), `.${randomUUID()}.tmp`);
+    try {
+      await writeFile(aside, JSON.stringify([...sessions, id]), { mode: 0o600 });
+      await rename(aside, opencodeSessionsFile(key));
+    } finally {
+      await rm(aside, { force: true });
+    }
+  };
+  const deleteOpenCodeSessionIds = async (
+    key: string,
+    sessions: readonly string[],
+  ): Promise<boolean> => {
+    const path = await opencode();
+    const deleted =
+      path !== null &&
+      (await deleteOpenCodeSessions(
+        path,
+        sessions,
+        conversations ?? tmpdir(),
+        AbortSignal.timeout(PURGE_MS),
+        noted,
+      ).catch((error: unknown) => {
+        console.warn(
+          "OpenCode couldn't delete a conversation's sessions:",
+          error instanceof Error ? error.message : "unknown",
+        );
+        return false;
+      }));
+    if (deleted) await rm(opencodeSessionsFile(key), { force: true });
+    return deleted;
+  };
+  let sweepingOpenCode: Promise<void> | null = null;
+  const sweepOpenCodeSessions = () => {
+    sweepingOpenCode ??= (async () => {
+      const names = await readdir(opencodeSessionsFolder()).catch((error: unknown) => {
+        if (errorCode(error) !== "ENOENT") {
+          console.warn("Could not look for OpenCode sessions left behind:", errorCode(error));
+        }
+        return [];
+      });
+      for (const name of names) {
+        const key = name.replace(/\.json$/, "");
+        if (key === name || !/^[A-Za-z0-9-]{1,64}$/.test(key)) continue;
+        const folderGone = await gone(folderOf(key));
+        if (folderGone === null) {
+          console.warn(
+            "Could not tell whether a conversation's folder is gone; its OpenCode sessions stay.",
+          );
+        }
+        if (folderGone !== true) continue;
+        const sessions = await opencodeSessionsOf(key).catch((error: unknown) => {
+          console.warn("Could not read a gone conversation's OpenCode sessions:", error);
+          return null;
+        });
+        if (sessions === null) continue;
+        if (sessions.length === 0) await rm(opencodeSessionsFile(key), { force: true });
+        else if (!(await deleteOpenCodeSessionIds(key, sessions))) {
+          console.warn(
+            "OpenCode didn't delete a gone conversation's sessions; they're tried again later.",
+          );
+        }
+      }
+    })()
+      .catch((error: unknown) =>
+        console.warn("Could not delete OpenCode sessions left behind:", error),
+      )
+      .finally(() => {
+        sweepingOpenCode = null;
+      });
+    return sweepingOpenCode;
+  };
+
+  /** A request of a Note's conversation on OpenCode over ACP, with its own abilities (#3653). */
+  async function runOpenCodeOwn(
+    request: Parameters<OwnAiRunner["run"]>[0],
+    path: string,
+    conversation: NonNullable<Parameters<OwnAiRunner["run"]>[0]["conversation"]>,
+    own: NonNullable<Parameters<OwnAiRunner["run"]>[0]["own"]>,
+  ): ReturnType<OwnAiRunner["run"]> {
+    // Always verify `>= 2.4.2` before ever invoking `opencode acp`, so an older binary can never
+    // contact port 49374 even when `run` is called directly without `status`.
+    const identity = await identityOf(path);
+    let version =
+      identity !== null && opencodePassed?.identity === identity ? opencodePassed.version : "";
+    if (version === "") {
+      const checked = await opencodeVersion(path, request.signal);
+      if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
+      version = checked.version;
+    }
+    const cwd = folderOf(conversation.key);
+    let session: string | null = null;
+    try {
+      session = conversation.resume
+        ? ((await opencodeSessionsOf(conversation.key)).at(-1) ?? null)
+        : null;
+    } catch (error) {
+      console.warn("A request of a Note's conversation on OpenCode couldn't continue:", error);
+      return { kind: "failed", reason: "other" };
+    }
+    if (conversation.resume && session === null) {
+      return { kind: "failed", reason: "lost-conversation" };
+    }
+    let waiting = 0;
+    const worked = workingTime(runMs, () => waiting > 0);
+    const signal = AbortSignal.any([request.signal, worked.signal]);
+    const asking: typeof own = {
+      ...own,
+      ask: (question, until) => {
+        waiting++;
+        return own.ask(question, until).finally(() => {
+          waiting--;
+        });
+      },
+    };
+    try {
+      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      return await runOpenCodeConversation({
+        path,
+        version,
+        cwd,
+        server: request.server,
+        instructions: request.instructions,
+        prompt: request.prompt,
+        session,
+        kept: (id) => keepOpenCodeSession(conversation.key, id),
+        own: asking,
+        inspectPermissions: async (
+          activeAgent,
+          mergedConfigContent,
+          inheritedConfigContent,
+          reportedVersion,
+          inspectSignal,
+        ) => {
+          const env = await processes.environment();
+          const home = env.HOME || env.USERPROFILE || homedir();
+          const dir = expandHome(opencodeConfigOf(env), home);
+          const custom = opencodeConfigFileOf(env);
+          const watched = [
+            ...(custom ? [expandHome(custom, home)] : []),
+            ...(dir ? [join(dir, "opencode.json"), join(dir, "opencode.jsonc")] : []),
+          ];
+          const stamps = await Promise.all(
+            watched.map((file) =>
+              stat(file)
+                .then((info) => `${file}:${info.mtimeMs}:${info.size}`)
+                .catch(() => `${file}:-`),
+            ),
+          );
+          const cacheKey = [
+            conversation.key,
+            inheritedConfigContent,
+            activeAgent,
+            identity ?? path,
+            stamps.join("|"),
+          ].join("\u0000");
+          const cached = opencodeModeCache.get(conversation.key);
+          if (cached && cached.cacheKey === cacheKey) return cached.mode;
+          const mode = await inspectOpenCodePermissions(
+            path,
+            cwd,
+            activeAgent,
+            reportedVersion,
+            inspectSignal,
+            undefined,
+            mergedConfigContent,
+          );
+          if (!inspectSignal.aborted) opencodeModeCache.set(conversation.key, { cacheKey, mode });
+          return mode;
+        },
+        ...(request.model && { model: request.model }),
+        ...(request.listModels && { listModels: true }),
+        ...(request.progress && { progress: request.progress }),
+        ...(request.started && { started: request.started }),
+        signal,
+        maxBytes: MAX_RUN_BYTES,
+        maxReplyChars: MAX_REPLY_CHARS,
+        stallMs,
+        ...(noted && { processes: noted }),
+      });
+    } catch (error) {
+      if (request.signal.aborted) throw error;
+      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (signal.aborted) return { kind: "failed", reason: "timeout" };
+      console.warn(
+        "A request of a Note's conversation on OpenCode failed:",
+        error instanceof Error ? error.message : "unknown",
+      );
+      return { kind: "failed", reason: "other" };
+    } finally {
+      worked.end();
+      void sweepOpenCodeSessions();
+    }
+  }
+
+  /** A request of a Note's conversation on OpenCode; background Checks stay sealed and excluded. */
+  async function runOnOpenCode(
+    request: Parameters<OwnAiRunner["run"]>[0],
+  ): ReturnType<OwnAiRunner["run"]> {
+    if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
+    const path = await opencode();
+    if (path === null) return { kind: "failed", reason: "unsupported" };
+    return runOpenCodeOwn(request, path, request.conversation, request.own);
+  }
+
   // A run's folder that outlived its app holds what Codex logged of a Note.
   sweepCodexRuns().catch((error: unknown) =>
     console.warn("Could not look for Codex runs' folders left behind:", error),
@@ -509,17 +753,26 @@ export function createOwnAi({
     );
   }
   const codex = () => (codexCommand === null ? Promise.resolve(null) : findCodex(codexCommand));
+  const opencode = () =>
+    opencodeCommand === null ? Promise.resolve(null) : findOpenCode(opencodeCommand);
   if (conversations && codexCommand !== null) void sweepThreads();
+  if (conversations && opencodeCommand !== null) void sweepOpenCodeSessions();
   // The executable whose version last passed: it is asked again only once Claude Code is replaced,
   // as an update does, so a request starts it only for its sign-in first (#3677).
   let versionPassed: string | null = null;
+  let opencodePassed: { identity: string; version: string } | null = null;
+  const opencodeModeCache = new Map<
+    string,
+    { cacheKey: string; mode: typeof OPENCODE_UNASKED_MODE | null }
+  >();
 
   return {
-    // Codex's approval policy is the User's own: the input chooses Claude Code's modes alone.
+    // Codex's and OpenCode's permissions are the User's own: the input chooses Claude Code's modes alone.
     choosesModes: (client) => client === "claude-code",
 
     async installed(client) {
       if (client === "codex") return (await codex()) !== null;
+      if (client === "opencode") return (await opencode()) !== null;
       return command !== null && (await resolveCommand(command)) !== null;
     },
 
@@ -532,36 +785,64 @@ export function createOwnAi({
 
     async purge(key) {
       const folder = folderOf(key);
+      opencodeModeCache.delete(key);
+      let ok = true;
+      let handled = false;
+      const opencodeSessions = await opencodeSessionsOf(key).catch((error: unknown) => {
+        console.warn("Could not read a conversation's OpenCode sessions to delete them:", error);
+        return null;
+      });
+      if (opencodeSessions === null) {
+        ok = false;
+        handled = true;
+      } else if (opencodeSessions.length > 0) {
+        if (!(await deleteOpenCodeSessionIds(key, opencodeSessions))) ok = false;
+        handled = true;
+      }
       const threads = await threadsOf(key).catch((error: unknown) => {
         console.warn("Could not read a conversation's Codex threads to delete them:", error);
         return null;
       });
       // With its folder gone, the sweep tries its threads again.
       if (threads === null) {
-        await rm(folder, { recursive: true, force: true, maxRetries: 3 });
-        return false;
+        ok = false;
+        handled = true;
+      } else if (threads.length > 0) {
+        if (!(await deleteThreads(key, threads))) ok = false;
+        handled = true;
       }
-      if (threads.length > 0) {
-        const deleted = await deleteThreads(key, threads);
-        await rm(folder, { recursive: true, force: true, maxRetries: 3 });
-        return deleted;
+      if (command !== null) {
+        const resolved = await resolveCommand(command);
+        if (resolved !== null || !handled) {
+          const executable = resolved ?? command;
+          const purged = await short(executable, ["purge", folder, "--yes"]);
+          // No transcript for the folder is an error to `claude purge`, and nothing to delete.
+          const claudeOk =
+            purged.kind === "exited" &&
+            (purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out)));
+          if (!claudeOk) ok = false;
+          handled = true;
+        }
       }
-      if (command === null) {
-        await rm(folder, { recursive: true, force: true, maxRetries: 3 });
-        return false;
-      }
-      const executable = (await resolveCommand(command)) ?? command;
-      const purged = await short(executable, ["purge", folder, "--yes"]);
       await rm(folder, { recursive: true, force: true, maxRetries: 3 });
-      if (purged.kind !== "exited") return false;
-      // No transcript for the folder is an error to `claude purge`, and nothing to delete.
-      return purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out));
+      return handled && ok;
     },
 
     async status(client): Promise<OwnAiStatus> {
       if (client === "codex") {
         const path = await codex();
         return path === null ? { kind: "missing" } : codexStatus(path);
+      }
+      if (client === "opencode") {
+        const path = await opencode();
+        if (path === null) return { kind: "missing" };
+        const identity = await identityOf(path);
+        if (identity !== null && opencodePassed?.identity === identity) return { kind: "ready" };
+        const checked = await opencodeStatus(path, undefined, noted);
+        if (checked.status.kind === "ready" && identity !== null && checked.version) {
+          opencodePassed = { identity, version: checked.version };
+        }
+        return checked.status;
       }
       if (command === null) return { kind: "missing" };
       const executable = (await resolveCommand(command)) ?? command;
@@ -585,6 +866,7 @@ export function createOwnAi({
 
     async run(request) {
       if (request.client === "codex") return runOnCodex(request);
+      if (request.client === "opencode") return runOnOpenCode(request);
       if (command === null) return { kind: "failed", reason: "other" };
       request.started?.();
       const compactionOver = new AbortController();
@@ -775,10 +1057,15 @@ export function createOwnAi({
       try {
         if (conversation) await mkdir(cwd, { recursive: true, mode: 0o700 });
         if (own) {
+          const environment = await processes.environment();
           places = {
             ...places,
             folders: [cwd, await realpath(cwd).catch(() => cwd)],
-            codexHome: codexHomeOf(await processes.environment()),
+            codexHome: codexHomeOf(environment),
+            opencodeConfig: opencodeConfigOf(environment),
+            opencodeData: opencodeDataOf(environment),
+            opencodeConfigFile: opencodeConfigFileOf(environment),
+            opencodeDb: opencodeDbOf(environment),
           };
         }
         const configFile = join(scratch, "mcp.json");

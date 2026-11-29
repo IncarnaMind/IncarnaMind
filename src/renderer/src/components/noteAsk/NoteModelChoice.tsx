@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { NoteModel } from "../../../../core/api";
 import { core } from "../../core";
 import { useT } from "../../i18n";
+import { modelDescriptionOf } from "../../opencodeHosted";
 import { useNoteAsks, useNoteColumns, useNoteTrails } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { CheckLineIcon, ChevronRightLineIcon } from "../icons";
@@ -120,7 +121,7 @@ export function NoteModelChoice({
               </span>
               <span className="flex min-w-0 flex-col items-start">
                 <span className="text-ink">{each.displayName}</span>
-                <span className="text-ink-meta">{each.description}</span>
+                <span className="text-ink-meta">{modelDescriptionOf(each, t)}</span>
               </span>
             </button>
           ))}
