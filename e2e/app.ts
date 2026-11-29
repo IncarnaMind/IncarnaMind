@@ -20,6 +20,7 @@ import * as Y from "yjs";
 import type { EmbeddingModelSource, SystemCalendarEvent } from "../src/core/adapters";
 import { AGENT_CLIENT_DEFINITIONS } from "../src/core/agents/clients";
 import {
+  type AgentLaunch,
   type AssistantPlace,
   CHOSEN_PROVIDER_FLOWS,
   type CoreBridge,
@@ -1567,7 +1568,7 @@ export async function claudeCodeInHome(home: string): Promise<void> {
 export async function connectClaudeCode(
   window: Page,
   sources: string,
-): Promise<{ folderId: string; pairingId: string }> {
+): Promise<{ folderId: string; pairingId: string; launch: AgentLaunch }> {
   const report = join(sources, "Annual report 2025.md");
   await writeFile(
     report,
@@ -1584,7 +1585,7 @@ export async function connectClaudeCode(
       folderIds: [folder.id],
       propose: true,
     });
-    return { folderId: folder.id, pairingId: claude.pairing.id };
+    return { folderId: folder.id, pairingId: claude.pairing.id, launch: claude.launch };
   }, report);
   await expectReadyDocuments(window, 1);
   return made;
@@ -1603,13 +1604,21 @@ export async function openKestrelNote(window: Page, mindId: string): Promise<voi
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
-/** Types a request into the input at the front Note's foot and sends it; the input's box. */
-export async function askInNote(window: Page, words: string): Promise<Locator> {
-  const box = window.locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask"]');
-  await pointAndClick(window, box.getByTestId("note-ask-input"));
+/** The input at the foot of the Note in front. */
+export const noteAskBox = (window: Page): Locator =>
+  window.locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask"]');
+
+/** Types a request into the input at the front Note's foot and sends it. */
+export async function askInNote(
+  window: Page,
+  words: string,
+): Promise<{ box: Locator; input: Locator }> {
+  const box = noteAskBox(window);
+  const input = box.getByTestId("note-ask-input");
+  await pointAndClick(window, input);
   await window.keyboard.type(words);
   await window.keyboard.press("Enter");
-  return box;
+  return { box, input };
 }
 
 /**

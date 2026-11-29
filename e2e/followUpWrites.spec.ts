@@ -112,7 +112,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await openKestrelNote(window, mindId);
 
       await nextRun("summary-long");
-      const box = await askInNote(window, copy.summary);
+      const { box } = await askInNote(window, copy.summary);
       await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
         timeout: 30_000,
       });
