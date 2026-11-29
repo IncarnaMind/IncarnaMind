@@ -61,7 +61,8 @@ export function actionOf(
     return {
       kind: "command",
       value: command,
-      ...agentSteering(places).commandMark(command),
+      // Its Bash tool runs in a POSIX shell, Git Bash on Windows; PowerShell's quoting isn't read.
+      ...agentSteering(places).commandMark(command, name === "Bash"),
       ...(input.run_in_background === true && { background: true }),
       ...(input.dangerouslyDisableSandbox === true && { unsandboxed: true }),
       ...(text(input.description).trim() !== "" && { description: text(input.description).trim() }),
@@ -219,7 +220,7 @@ export function steeringAnswer(
   const steering = agentSteering(places);
   const asks =
     name === "Bash" || name === "PowerShell"
-      ? steering.names(text(given.command))
+      ? steering.names(text(given.command), name === "Bash")
       : path !== "" && steering.steering(path, text(input.cwd)) !== null;
   if (!asks) return {};
   return {

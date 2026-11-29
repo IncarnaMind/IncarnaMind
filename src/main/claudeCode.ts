@@ -138,6 +138,10 @@ function argsOf(turn: ClaudeCodeTurn): string[] {
       server.configFile,
       "--allowedTools",
       `mcp__${server.name}`,
+      // Its card is choices to pick, which the question card here can't show (#3947): without
+      // it the AI asks in its reply.
+      "--disallowedTools",
+      "AskUserQuestion",
       "--permission-prompt-tool",
       "stdio",
       ...(mode ? ["--permission-mode", mode] : []),
