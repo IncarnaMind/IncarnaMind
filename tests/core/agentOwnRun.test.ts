@@ -1013,4 +1013,24 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
       again.close();
     }
   });
+
+  // protects=background Checks exclude OpenCode (sealed to Claude Code and Codex only), so connecting OpenCode keeps the link handoff and never runs OpenCode in the background (#3653); fails_when=checkWithOwnAi starts OpenCode or asks hosted-agents consent for an OpenCode background Check
+  it("excludes OpenCode from background Checks and keeps the link", async () => {
+    const run = runner();
+    const started = await written(run.adapter);
+    const oc = await started.core.connectAgent({
+      name: "OpenCode",
+      client: "opencode",
+      folderIds: [started.coast.id],
+      propose: false,
+    });
+    const asked: string[] = [];
+    started.core.on("consent.requested", (request) => asked.push(request.flow.id));
+    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toEqual({
+      kind: "link",
+    });
+    expect(run.runs).toEqual([]);
+    expect(run.statuses).toEqual([]);
+    expect(asked).toEqual([]);
+  });
 });
