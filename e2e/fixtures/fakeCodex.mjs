@@ -29,6 +29,12 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
+/** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
+const writtenInChinese = (sentences) => {
+  const text = sentences.map((each) => each.text).join("\n");
+  const han = text.match(/\p{Script=Han}/gu)?.length ?? 0;
+  return han > 0 && han >= (text.match(/\p{Script=Latin}+/gu)?.length ?? 0);
+};
 /** Writes a file beside the mode file whole before a test can see it. */
 const publish = (name, text) => {
   const file = join(dirname(modeFile), name);
@@ -382,13 +388,15 @@ if (mode === "wait") {
     }
   }
   const given = await use("check_mind_yourself", { mindId });
+  // In the note's language, as report_check takes an explanation (#3886).
+  const noteInChinese = writtenInChinese(given.sentences);
   await use("report_check", {
     mindId,
     task: given.task,
     results: given.sentences.map((sentence) => ({
       n: sentence.n,
       verdict: "not found",
-      explanation: "No Document says so.",
+      explanation: noteInChinese ? "没有文档这样写。" : "No Document says so.",
     })),
   });
   message("Checked.");

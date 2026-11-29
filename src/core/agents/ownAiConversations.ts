@@ -537,6 +537,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const running = new Map<string, Running>();
   /** By conversation, oldest first: the messages sent while one of its requests ran (#3765). */
   const held = new Map<string, Held[]>();
+  /** By turn, until it ends: the window that asked, while it is open (#3901). */
+  const askers = new Map<string, string>();
+  /**
+   * The requests still being checked, by the window each came from: one whose window goes
+   * meanwhile is asked by none (#3901).
+   */
+  const askingFrom = new Set<{ clientId: string; gone: boolean }>();
   const heldIds = (conversationId: string) =>
     (held.get(conversationId) ?? []).map((each) => each.turnId);
   const unhold = (conversationId: string, turnId: string): Held | null => {
@@ -577,6 +584,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return false;
     }
     held.delete(conversationId);
+    for (const id of ids) askers.delete(id);
     return true;
   };
   /** By conversation, the end of its last request every window was told, while none runs. */
@@ -592,9 +600,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return;
     }
     const last = lastEnded.get(conversationId);
-    if (!last || options.lifetime.aborted) return;
-    const again = { ...last, queued: [], held: heldIds(conversationId) };
-    lastEnded.set(conversationId, again);
+    if (last) tellEndAgain({ ...last, queued: [], held: heldIds(conversationId) });
+  };
+  /** Every window hears again of the conversation's last end, as it is now. */
+  const tellEndAgain = (again: NoteTurnEvent) => {
+    if (options.lifetime.aborted) return;
+    lastEnded.set(again.conversationId, again);
     try {
       options.turned(again);
     } catch (error) {
@@ -788,12 +799,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         modeNew: false,
         queued: [],
         held: heldIds(turn.conversationId),
+        askedIn: askers.get(turn.turnId) ?? null,
         ...rest,
         ...outcome,
         reply,
         citations,
         checkDoc: null,
       };
+      askers.delete(turn.turnId);
       lastEnded.set(turn.conversationId, told);
       options.turned(told);
       options.changed?.(turn.conversationId);
@@ -916,16 +929,26 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   async function ask(input: NoteRequestInput): Promise<NoteRequestStart> {
     if (!isRecord(input)) throw new InvalidInputError({ key: "error.agent.askRequest" });
     const mindId = words(input.mindId, 200);
-    const asked = (asking.get(mindId) ?? Promise.resolve()).then(() => askNow(input, mindId));
+    const clientId = input.clientId === undefined ? "" : words(input.clientId, 200);
+    const from = clientId === "" ? null : { clientId, gone: false };
+    if (from) askingFrom.add(from);
+    const asked = (asking.get(mindId) ?? Promise.resolve()).then(() =>
+      askNow(input, mindId, () => (from && !from.gone ? from.clientId : null)),
+    );
     const settled = asked.catch(() => undefined);
     asking.set(mindId, settled);
     void settled.then(() => {
+      if (from) askingFrom.delete(from);
       if (asking.get(mindId) === settled) asking.delete(mindId);
     });
     return asked;
   }
 
-  async function askNow(input: NoteRequestInput, mindId: string): Promise<NoteRequestStart> {
+  async function askNow(
+    input: NoteRequestInput,
+    mindId: string,
+    askedIn: () => string | null,
+  ): Promise<NoteRequestStart> {
     // Asked after the one before, IncarnaMind may be quitting by now, its database closed.
     if (options.lifetime.aborted) return { kind: "link" };
     const request = words(input.words, MAX_WORDS);
@@ -994,6 +1017,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           editors: new Set(),
         },
       ]);
+      const asker = askedIn();
+      if (asker !== null) askers.set(turnId, asker);
       toldHeld(conversationId);
       options.changed?.(conversationId);
       return { kind: "sent", pairing, conversationId, turnId };
@@ -1173,6 +1198,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       touchNote(conversation.id, mindId, noteTitle, at);
     });
+    const asker = askedIn();
+    if (asker !== null) askers.set(turnId, asker);
     const run = begin({
       mindId,
       pairing,
@@ -1416,6 +1443,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       modeNew,
       queued: sent.map((each) => each.turnId),
       held: heldIds(conversation.id),
+      askedIn: askers.get(of.turnId) ?? null,
       ...rest,
     });
     const tell = (each: NoteTurnEvent) => {
@@ -2332,7 +2360,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       options.changed?.(conversationId);
       if (!wasHeld) return;
-      unhold(conversationId, turnId);
+      if (unhold(conversationId, turnId)) askers.delete(turnId);
       toldHeld(conversationId);
       // The oldest gone, the next may go now, if no request runs.
       nextHeld(conversationId);
@@ -2399,8 +2427,27 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return true;
     },
 
-    /** A window closed, crashed or began again: each editor it had open is closed, as by Cancel. */
+    /**
+     * A window closed, crashed or began again: each editor it had open is closed, as by Cancel, and
+     * no request it asked has a window to apply its changes any more (#3901).
+     */
     windowGone(clientId: string): void {
+      for (const each of askingFrom) {
+        if (each.clientId === clientId) each.gone = true;
+      }
+      // Ended, but not yet applied there: every window hears that no window will.
+      for (const last of [...lastEnded.values()]) {
+        if (last.askedIn === clientId) tellEndAgain({ ...last, askedIn: null });
+      }
+      const left = new Set<string>();
+      for (const [turnId, asker] of askers) {
+        if (asker !== clientId) continue;
+        askers.delete(turnId);
+        left.add(turnId);
+      }
+      for (const run of running.values()) {
+        if (left.has(run.live.turnId())) run.live.told();
+      }
       for (const [conversationId, list] of [...held]) {
         if (list.filter((each) => each.editors.delete(clientId)).length === 0) continue;
         toldHeld(conversationId);
@@ -2522,17 +2569,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       running.get(row.conversation_id)?.live.checkDocSaved(turnId, bytes);
       const last = lastEnded.get(row.conversation_id);
-      if (last && last.turnId === turnId && !options.lifetime.aborted) {
-        const updated: NoteTurnEvent = { ...last, checkDoc: new Uint8Array(bytes) };
-        lastEnded.set(row.conversation_id, updated);
-        try {
-          options.turned(updated);
-        } catch (error) {
-          options.log.warn("agents.ownAiConversation.eventFailed", {
-            error: error instanceof Error ? error.name : "unknown",
-          });
-        }
-      }
+      if (last && last.turnId === turnId)
+        tellEndAgain({ ...last, checkDoc: new Uint8Array(bytes) });
       options.changed?.(row.conversation_id);
     },
 

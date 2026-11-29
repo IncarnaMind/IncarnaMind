@@ -83,6 +83,7 @@ const CASES = {
       `These 2 sentences in my note need a look. Correct each from my Documents, taking out whatever they don’t say, and change nothing else:\n\n1. This sentence is contradicted by my Documents: “${fuel}”\n\nMy Documents say: “${quote}”\n2. This sentence isn’t found in my Documents: “${booking}”`,
     undo: "Undo",
     reply: "Fixed it from your Documents.",
+    why: { fuel: "£310,000 against £284,000 is not double.", booking: "No Document says so." },
   },
   "zh-CN": {
     summary:
@@ -103,6 +104,7 @@ const CASES = {
       `我笔记里有 2 句需要留意。请根据我的文档逐句改正，删去文档里没有的内容，其他内容不要改动：\n\n1. 这句话与我的文档矛盾：“${fuel}”\n\n我的文档写的是：“${quote}”\n2. 这句话在我的文档中找不到：“${booking}”`,
     undo: "撤销",
     reply: "已改正。",
+    why: { fuel: "31 万英镑对 28.4 万英镑，不是翻了一番。", booking: "没有文档这样写。" },
   },
 } as const;
 
@@ -190,9 +192,9 @@ async function writtenAndChecked(
             verdict: "contradicted",
             cites: [fuelCite],
             otherwise: [fuelCite],
-            explanation: "£310,000 against £284,000 is not double.",
+            explanation: words.why.fuel,
           },
-          { n: n(words.booking), verdict: "not found", explanation: "No Document says so." },
+          { n: n(words.booking), verdict: "not found", explanation: words.why.booking },
         ],
       },
     });
