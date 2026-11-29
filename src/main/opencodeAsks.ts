@@ -95,8 +95,37 @@ export function isDirectOurOpenCodeServer(
   return false;
 }
 
-const FORBIDDEN_CODE_TOKEN =
-  /\b(?:globalThis|window|self|eval|Function|Reflect|Proxy|Object|process|require|import|export|fetch|Bun|Deno|child_process|new|constructor|__proto__|prototype|this|arguments|function|class|with|delete|yield|throw)\b/;
+const FORBIDDEN_CODE_WORDS = [
+  "globalThis",
+  "window",
+  "self",
+  "eval",
+  "Function",
+  "Reflect",
+  "Proxy",
+  "Object",
+  "process",
+  "require",
+  "import",
+  "export",
+  "fetch",
+  "Bun",
+  "Deno",
+  "child_process",
+  "new",
+  "constructor",
+  "__proto__",
+  "prototype",
+  "this",
+  "arguments",
+  "function",
+  "class",
+  "with",
+  "delete",
+  "yield",
+  "throw",
+] as const;
+const FORBIDDEN_CODE_TOKEN = new RegExp(`\\b(?:${FORBIDDEN_CODE_WORDS.join("|")})\\b`);
 const FORBIDDEN_SYNTAX = /(?:=>|\?\.|(?:[A-Za-z0-9_$)\]]|\?\.)\s*\[)/;
 
 /**
@@ -169,7 +198,7 @@ export function isOnlyOurOpenCodeServer(
     const at = hit.index;
     if (at === undefined) return false;
     if (skeleton.slice(0, at).trimEnd().endsWith(".")) return false;
-    const call = /^tools\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)\(/.exec(skeleton.slice(at));
+    const call = /^tools\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_]+)\s*\(/.exec(skeleton.slice(at));
     if (!call) return false;
     const [, targetServer, targetTool] = call;
     if (targetServer !== server || !targetTool || !KNOWN_AGENT_TOOLS.has(targetTool)) return false;

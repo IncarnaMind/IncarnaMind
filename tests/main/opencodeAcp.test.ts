@@ -72,19 +72,22 @@ beforeEach(async () => {
       options: { cwd?: string; env?: Record<string, string> },
     ) => {
       starts.push({ args, env: options.env ?? {}, cwd: options.cwd });
-      const childEnv: NodeJS.ProcessEnv = {
+      const inherited: NodeJS.ProcessEnv = {
         ...process.env,
         HOME: shell.HOME,
         XDG_CONFIG_HOME: shell.XDG_CONFIG_HOME,
         XDG_DATA_HOME: shell.XDG_DATA_HOME,
+      };
+      if (shell.OPENCODE_DISABLE_FREE_MODELS !== undefined) {
+        inherited.OPENCODE_DISABLE_FREE_MODELS = shell.OPENCODE_DISABLE_FREE_MODELS;
+      } else {
+        delete inherited.OPENCODE_DISABLE_FREE_MODELS;
+      }
+      const childEnv: NodeJS.ProcessEnv = {
+        ...inherited,
         ...options.env,
         INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
       };
-      if (shell.OPENCODE_DISABLE_FREE_MODELS !== undefined) {
-        childEnv.OPENCODE_DISABLE_FREE_MODELS = shell.OPENCODE_DISABLE_FREE_MODELS;
-      } else {
-        delete childEnv.OPENCODE_DISABLE_FREE_MODELS;
-      }
       const child = spawnNode(process.execPath, [FAKE_OPENCODE, ...args], {
         cwd: options.cwd,
         env: childEnv,
@@ -290,17 +293,21 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(envRecorded.OPENCODE_DISABLE_FREE_MODELS).toBeNull();
     expect(envRecorded.plantedConfigLoaded).toBe(false);
 
-    // If the test runner sets OPENCODE_DISABLE_FREE_MODELS=1 in the inherited env, OpenCode receives it.
+    // If the test runner sets OPENCODE_DISABLE_FREE_MODELS=1 in the inherited env, OpenCode receives it
+    // while product code's options.env still omits OPENCODE_DISABLE_FREE_MODELS.
+    starts = [];
     shell.OPENCODE_DISABLE_FREE_MODELS = "1";
     await converse().ended;
+    const inheritedAcp = starts.find((each) => each.args[0] === "acp");
+    expect("OPENCODE_DISABLE_FREE_MODELS" in (inheritedAcp?.env ?? {})).toBe(false);
     const inheritedEnv = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
       OPENCODE_DISABLE_FREE_MODELS: string | null;
     };
     expect(inheritedEnv.OPENCODE_DISABLE_FREE_MODELS).toBe("1");
   });
 
-  // protects=selecting a model applies it through session/set_config_option and reports the chosen model; fails_when=the requested model is ignored or never reported
-  it("switches model via session/set_config_option", async () => {
+  // protects=selecting a model applies it through session/set_config_option and reports the chosen model; a rejected model switch still persists the opened session so purge deletes it; fails_when=the requested model is ignored or a failed model switch leaks an untracked session
+  it("switches model via session/set_config_option and keeps the session tracked if model switch fails", async () => {
     await mode("");
     const run = converse({ model: "test-provider/luna-1" });
     expect(await run.ended).toEqual({ kind: "finished", reply: "Done." });
@@ -308,6 +315,23 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       { sessionId: expect.any(String), configId: "model", value: "test-provider/luna-1" },
     ]);
     expect(run.steps).toContainEqual({ kind: "model", model: "test-provider/luna-1" });
+
+    // Refused model switch still records the opened session so purge() cleans it up.
+    await mode("model-fail");
+    const failed = converse({ model: "test-provider/unknown" });
+    expect(await failed.ended).toEqual({ kind: "failed", reason: "service" });
+    const keptFile = join(conversations, ".opencode-sessions", `${KEY}.json`);
+    const keptIds = JSON.parse(await readFile(keptFile, "utf8")) as string[];
+    expect(keptIds).toHaveLength(2);
+    await mode("");
+    const own = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    });
+    expect(await own.purge(KEY)).toBe(true);
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
   });
 
   // protects=execute asks show the whole multi-line code untruncated, write/edit/webfetch/read map cleanly, sequential external_directory + edit asks on the same toolCallId both reach the card, and incarnamind_note calls stay clean; fails_when=execute code is truncated, sequential ask is dropped, or incarnamind_note leaks raw own steps
@@ -517,10 +541,36 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
   // protects=subsession updates are ignored, thoughts stream and text stretches split cleanly across tool calls, queued meanwhile prompts run in order, and error codes classify cleanly; fails_when=subsession leaks into reply or CatalogNotReady misclassifies
   it("ignores other sessionIds, streams thoughts, queues meanwhile requests, and classifies errors", async () => {
     await mode("conv-subsession");
-    expect(await converse().ended).toEqual({
+    const sub = converse();
+    expect(await sub.ended).toEqual({
       kind: "finished",
       reply: "Done, from the real session.",
     });
+    // Foreign-session permission request was refused directly without prompting the User.
+    expect(sub.asked).toEqual([]);
+    expect(await answers()).toContainEqual({
+      outcome: { outcome: "selected", optionId: "reject" },
+    });
+
+    // Stale approval left open when a queued follow-up prompt takes over is aborted and cancelled.
+    await writeFile(join(bin, "answers.jsonl"), "");
+    await mode("conv-stale-ask");
+    let staleSignal: AbortSignal | undefined;
+    const stale = converse({
+      answer: (_asked, signal) => {
+        staleSignal = signal;
+        return new Promise<NoteAnswer>(() => {});
+      },
+      meanwhile: (send) => {
+        send("turn-after-stale", "follow-up after stale ask");
+      },
+    });
+    expect(await stale.ended).toEqual({
+      kind: "finished",
+      reply: "Followed up: follow-up after stale ask",
+    });
+    expect(staleSignal?.aborted).toBe(true);
+    expect(await answers()).toContainEqual({ outcome: { outcome: "cancelled" } });
 
     await mode("conv-thought");
     const thought = converse();

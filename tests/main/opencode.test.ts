@@ -164,6 +164,26 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
         { action: "*", resource: "*", effect: "allow" },
       ]),
     ).toBe(true);
+
+    // Single-character `?` wildcard matches OpenCode v2.4.2's wildcard.ts rules.
+    expect(
+      effectiveActionEffect(
+        [
+          { action: "*", resource: "*", effect: "allow" },
+          { action: "sh?ll", resource: "*", effect: "ask" },
+        ],
+        "shell",
+      ),
+    ).toBe("ask");
+    expect(
+      effectiveActionEffect(
+        [
+          { action: "*", resource: "*", effect: "allow" },
+          { action: "sh?ll", resource: "*", effect: "ask" },
+        ],
+        "shll",
+      ),
+    ).toBe("allow");
   });
 
   // protects=malformed or unrecognized debug output returns null rather than guessing; fails_when=a broken payload returns an empty list or throws

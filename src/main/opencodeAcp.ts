@@ -300,6 +300,11 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
 
     const sendPrompt = (prompt: string, takenId: string | null) => {
       if (!rpc || sessionId === null || run.signal.aborted) return;
+      for (const [qId, waiting] of questions) {
+        waiting.abort();
+        rpc.respond(qId, { outcome: { outcome: "cancelled" } });
+      }
+      questions.clear();
       if (first) run.started?.();
       first = false;
       turning = true;
@@ -356,15 +361,8 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       currentModel: string,
       hasModelSwitch: boolean,
     ) => {
-      const startAfterSetup = (modelName: string) => {
+      const inspectAndPrompt = (modelName: string) => {
         void (async () => {
-          try {
-            await run.kept(openedId);
-          } catch (error) {
-            console.warn("Could not keep the id of OpenCode's session:", error);
-            failAsync({ kind: "failed", reason: "other" });
-            return;
-          }
           if (lifecycle.signal.aborted || run.signal.aborted) return;
           if (modelName !== "") progress?.({ kind: "model", model: modelName });
           const inspectSignal = AbortSignal.any([run.signal, lifecycle.signal]);
@@ -380,24 +378,39 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           sendPrompt(run.prompt, null);
         })();
       };
-      if (!hasModelSwitch || !run.model || !rpc) {
-        startAfterSetup(currentModel);
-        return;
-      }
-      const wanted = run.model;
-      rpc.request(
-        "session/set_config_option",
-        { sessionId: openedId, configId: "model", value: wanted },
-        (changed) => {
-          if (changed.error !== undefined) {
-            console.warn("OpenCode refused model selection:", text(object(changed.error).message));
-            return { kind: "failed", reason: failureOf(changed.error) };
-          }
-          const updated = configOf(object(changed.result));
-          startAfterSetup(updated.currentModel || wanted);
-          return undefined;
-        },
-      );
+      // Persist the opened session ID before model switching so even a refused model selection
+      // leaves the session tracked for cleanup on conversation delete.
+      void (async () => {
+        try {
+          await run.kept(openedId);
+        } catch (error) {
+          console.warn("Could not keep the id of OpenCode's session:", error);
+          failAsync({ kind: "failed", reason: "other" });
+          return;
+        }
+        if (lifecycle.signal.aborted || run.signal.aborted) return;
+        if (!hasModelSwitch || !run.model || !rpc) {
+          inspectAndPrompt(currentModel);
+          return;
+        }
+        const wanted = run.model;
+        rpc.request(
+          "session/set_config_option",
+          { sessionId: openedId, configId: "model", value: wanted },
+          (changed) => {
+            if (changed.error !== undefined) {
+              console.warn(
+                "OpenCode refused model selection:",
+                text(object(changed.error).message),
+              );
+              return { kind: "failed", reason: failureOf(changed.error) };
+            }
+            const updated = configOf(object(changed.result));
+            inspectAndPrompt(updated.currentModel || wanted);
+            return undefined;
+          },
+        );
+      })();
     };
 
     const onSessionOpened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
@@ -424,6 +437,11 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     const handlePermission = (id: unknown, params: Record<string, unknown>) => {
       if (!rpc) return;
       const writer = rpc;
+      const from = text(params.sessionId);
+      if (!turning || (from !== "" && sessionId !== null && from !== sessionId)) {
+        writer.respond(id, refusalOfOpenCode(params));
+        return;
+      }
       const rawTool = object(params.toolCall);
       const callId = text(rawTool.toolCallId);
       const merged =

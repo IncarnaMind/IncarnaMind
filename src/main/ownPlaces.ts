@@ -418,6 +418,8 @@ const steeringLists = (
           String.raw`opencode\.jsonc?|opencode\.db|\.opencode(?:$|[^\w.-])`,
           String.raw`\.config[\\/]opencode(?:$|[^\w.-])`,
           String.raw`\.local[\\/]share[\\/]opencode[\\/]opencode\.db`,
+          String.raw`\bXDG_CONFIG_HOME\b[^\s;|&]*[\\/]opencode(?:$|[^\w.-])`,
+          String.raw`\bXDG_DATA_HOME\b[^\s;|&]*[\\/]opencode(?:$|[^\w.-])`,
           "OPENCODE_CONFIG_DIR",
           String.raw`\bopencode\s+(?:mcp|plugins?|auth|service)\b`,
           asPattern(opencodeConfig),

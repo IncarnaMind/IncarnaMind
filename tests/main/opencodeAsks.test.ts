@@ -4,10 +4,10 @@
  * handling of IncarnaMind's own run server (`incarnamind_note`), and steering-file/command
  * protection across Claude Code, Codex AND OpenCode.
  */
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { actionOf as claudeActionOf, steeringAnswer } from "../../src/main/claudeCodeAsks";
 import { questionOf as codexQuestionOf } from "../../src/main/codexAsks";
 import {
@@ -21,12 +21,18 @@ import {
 } from "../../src/main/opencodeAsks";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
 
-const HOME = "/Users/someone";
+const SANDBOX = realpathSync(mkdtempSync(join(tmpdir(), "opencode-asks-")));
+const HOME = join(SANDBOX, "home");
 const CODEX_HOME = join(HOME, ".codex");
 const OPENCODE_CONFIG = join(HOME, ".config", "opencode");
 const OPENCODE_DATA = join(HOME, ".local", "share", "opencode");
-const FOLDER = "/data/conversations/c1";
+const FOLDER = join(SANDBOX, "conversations", "c1");
+mkdirSync(FOLDER, { recursive: true });
 const SERVER = "incarnamind_note";
+
+afterAll(() => {
+  rmSync(SANDBOX, { recursive: true, force: true });
+});
 
 const places: Places = {
   folders: [FOLDER],
@@ -283,7 +289,7 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
         {
           name: "execute",
           rawInput: {
-            code: 'const a = await tools.incarnamind_note.search({ query: "x" }); const b = await tools.incarnamind_note.read_mind({ mindId: "m1" }); return { a, b };',
+            code: 'const a = await tools.incarnamind_note.search ({ query: "x" }); const b = await tools.incarnamind_note.read_mind({ mindId: "m1" }); return { a, b };',
           },
         },
         SERVER,

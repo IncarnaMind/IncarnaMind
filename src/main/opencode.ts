@@ -201,8 +201,11 @@ export function parseOpenCodeAgents(stdout: string): OpenCodeAgentSummary[] | nu
 
 function wildcardMatch(pattern: string, value: string): boolean {
   if (pattern === "*") return true;
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
-  return new RegExp(`^${escaped}$`).test(value);
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replaceAll("*", ".*")
+    .replaceAll("?", ".");
+  return new RegExp(`^${escaped}$`, "s").test(value);
 }
 
 /**

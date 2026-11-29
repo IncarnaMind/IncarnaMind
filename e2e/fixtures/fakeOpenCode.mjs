@@ -698,7 +698,42 @@ async function runPrompt(promptMode, promptText) {
       },
       "ses_subagent_other",
     );
+    await ask("session/request_permission", {
+      sessionId: "ses_subagent_other",
+      toolCall: {
+        toolCallId: "call-sub-ask",
+        title: "touch sub.txt",
+        kind: "execute",
+        name: "shell",
+        rawInput: { command: "touch sub.txt" },
+      },
+      options: STANDARD_OPTIONS,
+    });
     sendText("Done, from the real session.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-stale-ask") {
+    // Emit a permission prompt without awaiting it before returning so the queued follow-up
+    // prompt takes over while that approval is still open.
+    const id = nextAskId++;
+    say({
+      id,
+      method: "session/request_permission",
+      params: {
+        sessionId: currentSession,
+        toolCall: {
+          toolCallId: "call-stale-1",
+          title: "touch stale.txt",
+          kind: "execute",
+          name: "shell",
+          rawInput: { command: "touch stale.txt" },
+        },
+        options: STANDARD_OPTIONS,
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    sendText("First finished with stale ask.");
     return { stopReason: "end_turn" };
   }
 
