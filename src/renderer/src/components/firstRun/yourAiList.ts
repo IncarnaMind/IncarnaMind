@@ -33,11 +33,17 @@ export const shownApps = (
  * its one-press install has put it here, before the list of apps is read again.
  */
 export function foundApps(clients: readonly AgentClient[], claudeCodeHere: boolean): AgentClient[] {
-  const found = clients.filter(
-    (client) =>
-      client.id !== "other" &&
-      (client.installed || (claudeCodeHere && client.id === "claude-code")),
-  );
+  const found = clients
+    .filter(
+      (client) =>
+        client.id !== "other" &&
+        (client.installed || (claudeCodeHere && client.id === "claude-code")),
+    )
+    .map((client) =>
+      claudeCodeHere && client.id === "claude-code"
+        ? { ...client, installed: true, noteConversationReady: true }
+        : client,
+    );
   const rank = (client: AgentClient) => {
     const at = FIRST.indexOf(client.id);
     return at === -1 ? FIRST.length : at;
@@ -93,4 +99,37 @@ export function stillNeedsUser(
     return awaitingInstall.includes(pairing.id);
   }
   return pairing.lastUsedAt === null;
+}
+
+/**
+ * Whether a connected command-line AI is already ready for a Note's conversation while its own
+ * window still waits for a pasted line or settings (#3968).
+ */
+export function hasOptionalWindowSetup(
+  client: Pick<AgentClient, "noteConversationReady">,
+  result: AgentSetupResult,
+  pairing: Pick<AgentPairing, "id" | "lastUsedAt"> | undefined,
+  awaitingInstall: readonly string[],
+): boolean {
+  return (
+    client.noteConversationReady === true &&
+    result.kind === "copy" &&
+    stillNeedsUser(result, pairing, awaitingInstall)
+  );
+}
+
+/**
+ * Whether a connected app still blocks Continue in the Your AI step (#3791, #3968): its setup
+ * still needs the User, and it cannot yet run a Note's conversation on this computer.
+ */
+export function blocksContinue(
+  client: Pick<AgentClient, "noteConversationReady">,
+  result: AgentSetupResult,
+  pairing: Pick<AgentPairing, "id" | "lastUsedAt"> | undefined,
+  awaitingInstall: readonly string[],
+): boolean {
+  return (
+    stillNeedsUser(result, pairing, awaitingInstall) &&
+    !hasOptionalWindowSetup(client, result, pairing, awaitingInstall)
+  );
 }
