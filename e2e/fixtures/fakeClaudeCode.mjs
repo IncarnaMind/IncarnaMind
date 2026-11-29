@@ -13,7 +13,10 @@
 // ("plan", "timetable", "explain" and "summary" answer in Chinese to a request in Chinese); "fix"
 // rewrites the sentences a request quotes as its ".fix" file says, once its ".step" reaches 2;
 // "summary-two" writes the summary's heading and first paragraph, waits until the mode file's
-// ".step" reaches 1, then adds a second paragraph after them;
+// ".step" reaches 1, then adds a second paragraph after them; "summary-long" writes a summary of
+// six interviews, four list items each, keeping what its change was told in the mode file's
+// ".told", and "shorten" then takes out every item but the first two; "shorten-stale" does so on
+// what the summary was told, with no read first (#3917);
 // "long" reads the ferry interviews step by step, each step waiting until the number in the mode
 // file's ".step" file reaches it, then answers with Citations; "page" streams its thinking, a read,
 // a quote and a change as partial messages do, held the same way, and writes the change; "lost" finds no conversation to resume, then changes as "change" does; "make" writes
@@ -764,6 +767,52 @@ async function run(message) {
           origin: { kind: "task-notification", producer: "session-task", runId: "r1" },
         }),
       });
+      return;
+    }
+    if (mode === "summary-long") {
+      const people = chinese
+        ? ["周晓雯", "林国栋", "陈思琪", "何俊", "郑可欣", "王磊"]
+        : ["Mara", "Ilya", "Sofia", "Tomas", "Wren", "Odile"];
+      const said = (who, n) =>
+        chinese
+          ? `${who}谈到自助点单机试点的第${n}点：高峰时段排队变短，但老年顾客需要有人在旁边引导，店员的分工也随之改变。`
+          : `${who} made point ${n} about the kiosk pilot: queues at the peak got shorter, but older customers need someone beside the machine, and the staff's work changed with it.`;
+      const markdown = [
+        chinese ? "## 访谈总结" : "## Interview summary",
+        people
+          .map((who) =>
+            [`### ${who}`, [1, 2, 3, 4].map((n) => `- ${said(who, n)}`).join("\n")].join("\n\n"),
+          )
+          .join("\n\n"),
+      ].join("\n\n");
+      const read = await use("read_mind", { mindId, named: true });
+      const told = await use("propose_changes", {
+        mindId,
+        version: read?.version,
+        changes: [{ paragraph: "¶0+", text: markdown }],
+      });
+      writeFileSync(`${modeFile}.told`, JSON.stringify(told ?? {}));
+      await agent.close();
+      end(chinese ? "我已把访谈总结写进笔记。" : "I wrote the interview summary in your note.");
+      return;
+    }
+    if (mode === "shorten" || mode === "shorten-stale") {
+      // Takes out every list item but the first two, the end the User was reading among them.
+      const read =
+        mode === "shorten"
+          ? await use("read_mind", { mindId, named: true })
+          : JSON.parse(readOr(`${modeFile}.told`, "{}"));
+      const items = (read?.markdown ?? "")
+        .split("\n")
+        .filter((line) => /^¶\d+\S* .*(made point|谈到)/.test(line))
+        .map((line) => line.match(/^¶\d+/)?.[0]);
+      await use("propose_changes", {
+        mindId,
+        version: read?.version,
+        changes: items.slice(2).map((paragraph) => ({ paragraph, remove: true })),
+      });
+      await agent.close();
+      end(chinese ? "我已把笔记缩短。" : "I made the note shorter.");
       return;
     }
     if (mode === "summary-two") {

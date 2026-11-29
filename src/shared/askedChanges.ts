@@ -250,6 +250,15 @@ export function waitsForUser(doc: Y.Doc, requests: ReadonlySet<string>, mindId?:
 }
 
 /**
+ * Whether the window that asked holds a request's changes in a Note for the User once it ends
+ * (`applyTurn`), rather than applying them: `requests` are those it made there so far. The core
+ * tells the agent the same as the window does (#3917).
+ */
+export function turnWaits(doc: Y.Doc, requests: ReadonlySet<string>, mindId: string): boolean {
+  return waitsForUser(doc, requestedRequests(doc, requests), mindId);
+}
+
+/**
  * The requests in one Mind that `calls` asked for and the window applies at once, with Undo: the
  * changes it holds back because they take out most of the User's own text are left out (#2321).
  */

@@ -58,6 +58,7 @@ import {
   createCheckRuns,
   deckReachedByPairing,
   documentsReadBy,
+  forgetTold,
   type Lent,
   lentExamples,
   type PersistedReplyCitations,
@@ -1189,6 +1190,7 @@ export function createAgents(options: AgentsOptions) {
         requests.forget(pairing.id, at);
       });
       tokens.delete(pairing.id);
+      forgetTold(accessDeps.versions, (pairingId) => pairingId === pairing.id);
       const removedLegacy = legacyShims.delete(pairing.id);
       options.consent.revoke("agents", serviceOf(pairing).id);
       options.consent.revoke("hosted-agents", serviceOf(pairing).id);

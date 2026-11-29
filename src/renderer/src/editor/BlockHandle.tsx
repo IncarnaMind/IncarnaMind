@@ -214,6 +214,7 @@ export function BlockHandle({
   // Paste come first, as in Word.
   const [inText, setInText] = useState(false);
   const menuOpen = useRef(false);
+  const inside = useRef<HTMLDivElement>(null);
 
   // A Question and the Answer right after it are dragged as one. This runs
   // after the handle's own dragstart (it listens on the document), so it
@@ -299,6 +300,10 @@ export function BlockHandle({
           getReferencedVirtualElement={() => handleAnchor(editor, hovered.current, pointer.current)}
           onNodeChange={({ node, pos }) => {
             hovered.current = node ? { node, pos } : null;
+            // Tiptap hides the handle where it stood. Below a Note that has since shortened, it
+            // would keep the page long, and the Note scrolled out of view above it (#3917).
+            const handle = inside.current?.parentElement;
+            if (!node && handle) handle.style.top = "0px";
             const id: unknown = node?.attrs[BLOCK_ID_ATTRIBUTE];
             if (typeof id === "string" && !menuOpen.current) setTarget(id);
             for (const shown of editor.view.dom.querySelectorAll("[data-handle-on]"))
@@ -309,6 +314,7 @@ export function BlockHandle({
           }}
         >
           <div
+            ref={inside}
             className="contents"
             onClickCapture={(event) => {
               // The handle's click is for the Block it stands by, whichever one was asked about
