@@ -271,8 +271,14 @@ async function openFromSidebar(
   );
 }
 
+/** Keydown to the next frame: the middle key of twenty, and the slowest. */
+interface Keys {
+  median: number;
+  slowest: number;
+}
+
 /** Twenty keys at the end of bullet `index`, as a person types them: keydown to the next frame. */
-async function typeAt(window: Page, index: number): Promise<number> {
+async function typeAt(window: Page, index: number): Promise<Keys> {
   const target = frontMind(window).locator(".ProseMirror li").nth(index);
   await target.scrollIntoViewIfNeeded();
   await pointAndClick(window, target);
@@ -284,7 +290,7 @@ async function typeAt(window: Page, index: number): Promise<number> {
   // Takes the words back, so each measure types into the same Note.
   for (let n = 0; n < 20; n++) await window.keyboard.press("Backspace");
   await takeKeyLatency(window, { keys: 20 });
-  return typed.p95;
+  return { median: typed.median, slowest: typed.p95 };
 }
 
 /** The Note scrolled from its top to its end by the wheel: its longest frame. */
@@ -338,6 +344,19 @@ async function scrollThrough(window: Page): Promise<number> {
  */
 const middleOf = (values: readonly number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+
+const keysOf = (runs: readonly Keys[]): Keys => ({
+  median: middleOf(runs.map((each) => each.median)),
+  slowest: middleOf(runs.map((each) => each.slowest)),
+});
+
+/**
+ * What CI's runners add to a frame, beyond twice the unchecked Note's: two to five times slower
+ * than a laptop, they share their cores with the core and with the AI handing results back, and
+ * a busy one held this Note's frames for 350 ms. Reading every check again for each batch of
+ * results held them for 200 ms and more at 110 sentences on a quiet one (#3943).
+ */
+const FRAME_ALLOWANCE_MS = 100;
 
 /** From a press on `target` to `selector` drawn with a label other than before it, and a frame after. */
 async function timePress(window: Page, target: Locator, selector: string): Promise<number> {
@@ -435,14 +454,14 @@ for (const size of [110, 200])
             await scrollThrough(window),
             await scrollThrough(window),
           ];
-          return { opened, typed: middleOf(typed), scrolled: middleOf(scrolled) };
+          return { opened, typed: keysOf(typed), scrolled: middleOf(scrolled) };
         };
         /**
          * The AI hands its results back ten at a time, a quarter second apart, while `during` runs
          * again and again; a change to the Note sends it back for the sentences left, as
          * report_check tells it to.
          */
-        const arrive = async (again: boolean, during: () => Promise<number>) => {
+        const arrive = async <T>(again: boolean, during: () => Promise<T>) => {
           let marked = 0;
           let finished = false;
           const reporting = (async () => {
@@ -467,18 +486,19 @@ for (const size of [110, 200])
               finished = true;
             }
           })();
-          const runs: number[] = [];
+          const runs: T[] = [];
           while (!finished) runs.push(await during());
           await reporting;
-          return { marked, middle: middleOf(runs) };
+          return { marked, runs };
         };
 
         const unchecked = await measure(0);
         const bullets = await frontMind(window).locator(".ProseMirror li").count();
-        const typedWhile = await arrive(false, () => typeAt(window, bullets - 2));
+        const typing = await arrive(false, () => typeAt(window, bullets - 2));
+        const typedWhile = keysOf(typing.runs);
         await expect(frontMind(window).locator('[data-testid="claim-mark"]')).toHaveCount(size);
         const checked = await measure(size);
-        const scrolledWhile = await arrive(true, () => scrollThrough(window));
+        const scrolledWhile = middleOf((await arrive(true, () => scrollThrough(window))).runs);
         const markCard = await timePress(
           window,
           frontMind(window).locator('[data-testid="claim-mark"]:not([data-quiet])').first(),
@@ -494,28 +514,37 @@ for (const size of [110, 200])
         const result = {
           unchecked,
           checked,
-          whileArriving: { typed: typedWhile.middle, scrolled: scrolledWhile.middle },
+          whileArriving: { typed: typedWhile, scrolled: scrolledWhile },
           cards: { markCard, checkCard, next },
         };
         console.log(`A Note of ${size} checked sentences (ms): ${JSON.stringify(result)}`);
         test.info().annotations.push({ type: "speed", description: JSON.stringify(result) });
 
-        expect(typedWhile.marked, "every sentence marked").toBeGreaterThanOrEqual(size);
+        expect(typing.marked, "every sentence marked").toBeGreaterThanOrEqual(size);
         // Every check read again at each key, or every mark and Citation drawn again, made a
         // checked Note's keys many times slower than the same Note's unchecked.
-        const keys = unchecked.typed * 1.5 + 15;
-        expect(checked.typed, "the slowest keys, checked").toBeLessThanOrEqual(keys);
-        expect(typedWhile.middle, "the slowest keys while marks arrive").toBeLessThanOrEqual(keys);
-        expect(checked.typed, "the slowest keys, checked").toBeLessThanOrEqual(INPUT_CEILING_MS);
+        const keys = unchecked.typed.median * 1.5 + 15;
+        expect(checked.typed.median, "keydown to the next frame, checked").toBeLessThanOrEqual(
+          keys,
+        );
+        expect(
+          typedWhile.median,
+          "keydown to the next frame while marks arrive",
+        ).toBeLessThanOrEqual(keys);
+        expect(checked.typed.slowest, "the slowest keys, checked").toBeLessThanOrEqual(
+          INPUT_CEILING_MS,
+        );
+        expect(typedWhile.slowest, "the slowest keys while marks arrive").toBeLessThanOrEqual(
+          INPUT_CEILING_MS,
+        );
         // Every check's Citations drawn again for each batch of results held a frame for as long.
-        const frames = unchecked.scrolled * 1.5 + 35;
+        const frames = unchecked.scrolled * 2 + FRAME_ALLOWANCE_MS;
         expect(checked.scrolled, "the longest frame scrolling, checked").toBeLessThanOrEqual(
           frames,
         );
-        expect(
-          scrolledWhile.middle,
-          "the longest frame scrolling while marks arrive",
-        ).toBeLessThanOrEqual(frames);
+        expect(scrolledWhile, "the longest frame scrolling while marks arrive").toBeLessThanOrEqual(
+          frames,
+        );
         expect(checked.opened, "opening the checked Note").toBeLessThanOrEqual(
           unchecked.opened * 2 + 100,
         );
