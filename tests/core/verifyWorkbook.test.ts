@@ -15,18 +15,20 @@ import {
   markSentence,
 } from "../../src/core/answers/checks/sentences";
 import {
+  fileCheckLines,
   fingerprintOf,
-  framingSheetText,
   judgedNow,
-  legacyCoveredRows,
-  legacyWorkbookStandsOn,
   liveSheetText,
+  resolveWorkbookBasisFromBlocks,
   standsOn,
   workbookCellsOf,
 } from "../../src/core/answers/checks/standing";
 import { tableClaim, workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
+import { MOST_TYPED_NUMBERS } from "../../src/core/answers/checks/verifyWorkbook";
 import { claimCheckShown } from "../../src/shared/claimChecks";
+import { readMindCheck, writeMindCheck } from "../../src/shared/mindCheck";
 import { verificationOf, writeVerification } from "../../src/shared/verification";
+import { workbookItemKey } from "../../src/shared/workbookTable";
 import { connectLegacyAgent } from "../helpers/agents";
 import { checkGenerate, checkReply, listedSentences, type Plan } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -171,7 +173,7 @@ describe("Verify a workbook", () => {
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id })).kind,
     ).toBe("found");
 
-    // Every non-empty cell on rows with typed numbers is sent (including col A); the formula-only total row is not.
+    // Formula cells on the formula-only Total row (B4, C4) are excluded; non-formula text cells emit (#3920).
     expect(sorted.flat()).toEqual([
       "Plan",
       "Item: Rent",
@@ -180,6 +182,7 @@ describe("Verify a workbook", () => {
       "Item: Salaries",
       SALARIES_2026,
       SALARIES_2027,
+      "Item: Total",
     ]);
   });
 
@@ -426,14 +429,16 @@ describe("Verify a workbook", () => {
       (await core.findClaims({ requestId: crypto.randomUUID(), mindId: result.mind.id })).kind,
     ).toBe("found");
 
-    // Row 2 has typed numbers and a formula total: every cell (including the formula cell) is emitted;
-    // row 3 has only a formula and no typed numbers (onlyWorkedOut), so it is excluded (#3412, #3920).
+    // Row 2 (mixed row) emits every cell including formula D2; row 3 (formula-only) skips ONLY formula C3
+    // while keeping non-formula text cells A3 and E3 ("Taken from the lease") (#3412, #3920).
     expect(sorted.flat()).toEqual([
       "Plan",
       "Item: Rent",
       RENT_2026,
       RENT_2027,
       "Rent — Total: 28000",
+      "Item: Rent next year",
+      "Rent next year — Note: Taken from the lease",
     ]);
 
     expect(
@@ -567,9 +572,9 @@ describe("Verify a workbook", () => {
       ok: false,
       reason: "no-text",
     });
-    expect(await core.verifyDocument({ path, sheet: "SingleColumnNotes" })).toEqual({
-      ok: false,
-      reason: "no-text",
+    // Single-column col-A text sheets hold checkable col-A items under #3920 and are not rejected as no-text.
+    expect(await core.verifyDocument({ path, sheet: "SingleColumnNotes" })).toMatchObject({
+      ok: true,
     });
 
     const verified = await core.verifyDocument({ path, sheet: "Schedule" });
@@ -887,10 +892,28 @@ describe("Verify a workbook", () => {
     expect(workbookCellHeadings(heading.element, wbCells)).toEqual({});
   });
 
-  // protects=pre-#3920 row-anchored marks on column 0 keep standing while their row and sheet are unchanged, and go stale as soon as a figure in the row is edited (#3920); fails_when=existing workbook marks flash needs-recheck on open or stay standing after an edit
-  test("a pre-#3920 col-0 workbook mark stays standing until a value in its row changes (#3920)", async () => {
-    const { core, path } = await setUp();
-    const verified = await core.verifyDocument({ path, sheet: "Plan" });
+  // protects=pre-#3920 workbook Notes (without workbook.cells) keep main's row-anchored items unchanged even with identical-layout sheets, with zero migration (#3920 Blocker 5); fails_when=a legacy workbook switches to per-cell mode or drops standing row marks
+  test("a pre-#3920 workbook without cells map keeps main row-anchored items unchanged (#3920)", async () => {
+    const { core, sources } = await setUp();
+    const book = new WorkbookBuilder();
+    book
+      .sheet("Budget")
+      .text("A1", "Item")
+      .text("B1", "2026")
+      .text("C1", "2027")
+      .text("A2", "Rent")
+      .number("B2", 14000)
+      .number("C2", 14000);
+    book
+      .sheet("Actual")
+      .text("A1", "Item")
+      .text("B1", "2026")
+      .text("C1", "2027")
+      .text("A2", "Rent")
+      .number("B2", 14000)
+      .number("C2", 14000);
+    const multiPath = await writeSourceFile(sources, "LegacyIdentical.xlsx", book.xlsx());
+    const verified = await core.verifyDocument({ path: multiPath, allSheets: true });
     if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
     const client = await connectToMind(core, verified.mind.id);
     await client.settled();
@@ -909,13 +932,20 @@ describe("Verify a workbook", () => {
     if (!verification) throw new Error("Verification missing.");
 
     const blocks = client.doc.getXmlFragment("blocks");
+    // Row-anchored claims only (headings + col-0 anchor per sheet), never per-cell items.
+    expect(fileCheckLines(blocks, verification).map((each) => each.said)).toEqual([
+      "Budget",
+      "Rent — 2026: 14000; 2027: 14000",
+      "Actual",
+      "Rent — 2026: 14000; 2027: 14000",
+    ]);
+
     const rentLabel = everySentence(blocks, { headings: true }).find(
       (each) => each.text === "Rent",
     );
     if (!rentLabel) throw new Error("Rent label cell missing.");
-    const legacy = legacyWorkbookStandsOn(rentLabel, verification);
-    if (!legacy) throw new Error("Legacy row claim missing.");
-    expect(legacy.claim).toBe("Rent — 2026: 14000; 2027: 14000");
+    const basis = standsOn(rentLabel, verification);
+    expect(basis.claim).toBe("Rent — 2026: 14000; 2027: 14000");
 
     const legacyCheck: ClaimCheckAttributes = {
       id: "legacy-rent",
@@ -938,7 +968,7 @@ describe("Verify a workbook", () => {
       excluded: [],
       checkedAt: "2026-11-28T12:00:00.000Z",
       outside: true,
-      judgedWith: fingerprintOf(legacy),
+      judgedWith: fingerprintOf(basis),
     };
     client.doc.transact(() => {
       markSentence(rentLabel.element, rentLabel.from, rentLabel.to, legacyCheck);
@@ -948,9 +978,7 @@ describe("Verify a workbook", () => {
     const versions = new Map(
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
-    const reader = { versions, folderId: null, scope: null, reach: null };
     expect(judgedNow(blocks).get("legacy-rent")).toBe(legacyCheck.judgedWith);
-    expect(legacyCoveredRows(blocks, verification, reader).size).toBe(1);
     expect(
       claimCheckShown(legacyCheck, {
         footing: "not-yet-known",
@@ -962,7 +990,7 @@ describe("Verify a workbook", () => {
       }).state,
     ).toBe("supported");
 
-    // Editing B2 ("14000" -> "15000") invalidates the legacy col-0 mark and uncovers the row.
+    // Editing B2 ("14000" -> "15000") invalidates the legacy col-0 mark.
     client.doc.transact(() => {
       const b2 = everySentence(blocks, { headings: true }).find((each) => each.text === "14000");
       const textNode = b2?.element.toArray()[0];
@@ -973,7 +1001,6 @@ describe("Verify a workbook", () => {
     await client.settled();
 
     expect(judgedNow(blocks).get("legacy-rent")).not.toBe(legacyCheck.judgedWith);
-    expect(legacyCoveredRows(blocks, verification, reader).size).toBe(0);
     expect(
       claimCheckShown(legacyCheck, {
         footing: "not-yet-known",
@@ -1159,21 +1186,275 @@ describe("Verify a workbook", () => {
     const blocks = client.doc.getXmlFragment("blocks");
 
     const live = liveSheetText(blocks, ver);
-    const framing = framingSheetText(blocks, ver);
     const liveSheet = live?.["1"] ?? "";
-    const framingSheet = framing?.["1"] ?? "";
-    // Cover sheet (page 2, no table in blocks) is preserved verbatim in both.
+    const resolved = resolveWorkbookBasisFromBlocks(blocks, ver, new Set());
+    const b3Sentence = everySentence(blocks, { headings: true }).find(
+      (each) => each.text === "110",
+    );
+    if (!b3Sentence) throw new Error("B3 sentence missing.");
+    const b3Context =
+      resolved.items.get(
+        workbookItemKey(b3Sentence.blockId, b3Sentence.occurrence, b3Sentence.text),
+      )?.context ?? "";
+    // Cover sheet (page 2, no table in blocks) is preserved in liveSheetText AND in per-cell basis context.
     expect(live?.["2"]).toContain("All figures in GBP millions unless noted.");
-    expect(framing?.["2"]).toContain("All figures in GBP millions unless noted.");
+    expect(b3Context).toContain("All figures in GBP millions unless noted.");
     // Zero duplicated continuation lines for multi-line header, banner, or data cells.
     expect(liveSheet.match(/\(£m\)/g)).toHaveLength(1);
     expect(liveSheet.match(/Unaudited/g)).toHaveLength(1);
     expect(liveSheet.match(/Line 2/g)).toHaveLength(1);
-    expect(framingSheet.match(/\(£m\)/g)).toHaveLength(1);
-    expect(framingSheet.match(/Unaudited/g)).toHaveLength(1);
-    // Framing mode omits static data row 3 (both its first line and its continuation line!).
-    expect(framingSheet).not.toContain("Row 3:");
-    expect(framingSheet).not.toContain("110");
-    expect(framingSheet).not.toContain("Line 2");
+    expect(b3Context.match(/\(£m\)/g)).toHaveLength(1);
+    expect(b3Context.match(/Unaudited/g)).toHaveLength(1);
+    // Framing omits static data row 3 (only its live non-numeric row neighbours appear, never "Row 3:").
+    expect(b3Context).not.toContain("Row 3:");
+  });
+
+  test("carryChecks carries unchanged two-cell unit row skips v1->v2 and invalidates all figure marks when the two-cell unit row changes (#3920 Blocker 4)", async () => {
+    const checkCalls: string[] = [];
+    const plans: Record<string, Plan> = {
+      "Revenue — Amount: 100": { verdict: "supported", quote: "Revenue is 100." },
+      "Cost — Amount: 50": { verdict: "supported", quote: "Cost is 50 or 60." },
+      "Cost — Amount: 60": { verdict: "supported", quote: "Cost is 50 or 60." },
+    };
+    const answer = checkGenerate(plans);
+    const model = scriptedModel(
+      (call: ModelCall) => {
+        checkCalls.push(call.prompt);
+        return checkReply(call, plans);
+      },
+      {
+        generate: (call) => {
+          if (call.question === "find-claims") {
+            return {
+              text: JSON.stringify(
+                Object.fromEntries(
+                  listedSentences(call.prompt).map(({ number }) => [number, "claim"]),
+                ),
+              ),
+            };
+          }
+          checkCalls.push(call.prompt);
+          return answer(call);
+        },
+      },
+    );
+    const env = await started([], { model });
+    const srcDir = await createTempDataFolder();
+    const [source] = await addAndProcess(env.core, [
+      await writeSourceFile(srcDir, "Accounts.txt", "Revenue is 100. Cost is 50 or 60."),
+    ]);
+    if (!source) throw new Error("Source not added.");
+    await env.core.assignDocumentGroup(source.id, env.coast.id);
+    const agent = await connectLegacyAgent(env.writer.launch);
+    const makeVersion = (unit: string, cost: number) => {
+      const book = new WorkbookBuilder();
+      book
+        .sheet("Plan")
+        .text("A1", "Item")
+        .text("B1", "Amount")
+        .text("A2", "Units")
+        .text("B2", unit)
+        .text("A3", "Revenue")
+        .number("B3", 100)
+        .text("A4", "Cost")
+        .number("B4", cost);
+      return book.xlsx();
+    };
+    const stampV1 = async (mindId: string) => {
+      const client = await connectToMind(env.core, mindId);
+      await client.settled();
+      const ver = verificationOf(client.doc);
+      if (!ver) throw new Error("v1 verification missing.");
+      const blocks = client.doc.getXmlFragment("blocks");
+      const initial = resolveWorkbookBasisFromBlocks(blocks, ver, new Set());
+      const all = everySentence(blocks, { headings: true });
+      const sOf = (text: string) => {
+        const found = all.find((each) => each.text === text);
+        if (!found) throw new Error(`Missing sentence: ${text}`);
+        return found;
+      };
+      const a2Skip =
+        initial.items.get(workbookItemKey(sOf("Units").blockId, 0, "Units"))?.skipKey ?? "";
+      const b2Skip =
+        initial.items.get(workbookItemKey(sOf("£ thousands").blockId, 0, "£ thousands"))?.skipKey ??
+        "";
+      const withUnitSkipped = resolveWorkbookBasisFromBlocks(
+        blocks,
+        ver,
+        new Set([a2Skip, b2Skip]),
+      );
+      const makeMark = (id: string, text: string, judgedWith: string): ClaimCheckAttributes => ({
+        id,
+        request: "req-v1",
+        action: "check-against-documents",
+        state: "supported",
+        reason: null,
+        detail: null,
+        providerId: null,
+        modelId: "outside-ai",
+        text,
+        evidence: null,
+        says: `${text} verified.`,
+        unsupported: null,
+        calculation: null,
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        scope: { folderId: env.coast.id, widened: false },
+        versions: [{ documentId: source.id, contentHash: source.contentHash }],
+        excluded: [],
+        checkedAt: "2026-11-29T12:00:00.000Z",
+        outside: true,
+        judgedWith,
+      });
+      const rev = sOf("100");
+      const cost = sOf("50");
+      const revHash =
+        withUnitSkipped.items.get(workbookItemKey(rev.blockId, 0, "100"))?.basisHash ?? "";
+      const costHash =
+        withUnitSkipped.items.get(workbookItemKey(cost.blockId, 0, "50"))?.basisHash ?? "";
+      client.doc.transact(() => {
+        writeMindCheck(client.doc.getMap(MIND_SETTINGS_FIELD), {
+          at: "2026-11-29T12:00:00.000Z",
+          sentences: 2,
+          stop: null,
+          skipped: [a2Skip, b2Skip],
+          unexamined: [],
+        });
+        markSentence(rev.element, rev.from, rev.to, makeMark("m-rev", "100", revHash));
+        markSentence(cost.element, cost.from, cost.to, makeMark("m-cost", "50", costHash));
+      });
+      await client.settled();
+    };
+    const sentSentences = (prompts: readonly string[]) =>
+      new Set(prompts.map((p) => p.match(/<sentence>\n([^\n]+)\n<\/sentence>/)?.[1] ?? ""));
+    try {
+      // Scenario A: two-cell unit row changed ("£ thousands" -> "£ millions") -> skips drop & ALL figure marks re-check!
+      const dirA = await createTempDataFolder();
+      const pathA = await writeSourceFile(dirA, "UnitChange.xlsx", makeVersion("£ thousands", 50));
+      const v1a = structured<Handed>(
+        await handOver(agent, { path: pathA, folderId: env.coast.id }),
+      );
+      expect(v1a.status).toBe("checked");
+      if (!v1a.mindId) throw new Error("v1a mindId missing.");
+      await stampV1(v1a.mindId);
+
+      checkCalls.splice(0);
+      await writeSourceFile(dirA, "UnitChange.xlsx", makeVersion("£ millions", 50));
+      const v2a = structured<Handed>(
+        await handOver(agent, { path: pathA, folderId: env.coast.id }),
+      );
+      expect(v2a.status).toBe("checked");
+      if (!v2a.mindId) throw new Error("v2a mindId missing.");
+      const v2aClient = await connectToMind(env.core, v2a.mindId);
+      await v2aClient.settled();
+      expect(readMindCheck(v2aClient.doc.getMap(MIND_SETTINGS_FIELD))?.skipped ?? []).toHaveLength(
+        0,
+      );
+      const v2aSent = sentSentences(checkCalls);
+      expect(v2aSent.has("Revenue — Amount: 100")).toBe(true);
+      expect(v2aSent.has("Cost — Amount: 50")).toBe(true);
+
+      // Scenario B: two-cell unit row unchanged, only Cost edited (50 -> 60) -> Row 2 skips carry,
+      // Revenue (100) carries and stands immediately (NOT re-sent!), while Cost (60) checks fresh!
+      const dirB = await createTempDataFolder();
+      const pathB = await writeSourceFile(dirB, "UnitKept.xlsx", makeVersion("£ thousands", 50));
+      const v1b = structured<Handed>(
+        await handOver(agent, { path: pathB, folderId: env.coast.id }),
+      );
+      expect(v1b.status).toBe("checked");
+      if (!v1b.mindId) throw new Error("v1b mindId missing.");
+      await stampV1(v1b.mindId);
+
+      checkCalls.splice(0);
+      await writeSourceFile(dirB, "UnitKept.xlsx", makeVersion("£ thousands", 60));
+      const v2b = structured<Handed>(
+        await handOver(agent, { path: pathB, folderId: env.coast.id }),
+      );
+      expect(v2b.status).toBe("checked");
+      if (!v2b.mindId) throw new Error("v2b mindId missing.");
+      const v2bClient = await connectToMind(env.core, v2b.mindId);
+      await v2bClient.settled();
+      const v2bBlocks = v2bClient.doc.getXmlFragment("blocks");
+      expect(readMindCheck(v2bClient.doc.getMap(MIND_SETTINGS_FIELD))?.skipped ?? []).toHaveLength(
+        2,
+      );
+      const v2bSent = sentSentences(checkCalls);
+      expect(v2bSent.has("Revenue — Amount: 100")).toBe(false);
+      expect(v2bSent.has("Cost — Amount: 60")).toBe(true);
+      const carriedMark = markedSentences(v2bBlocks).find((each) => each.check.text === "100");
+      if (!carriedMark) throw new Error("Carried mark missing.");
+      expect(carriedMark.check.modelId).toBe("outside-ai");
+      expect(judgedNow(v2bBlocks).get(carriedMark.check.id)).toBe(carriedMark.check.judgedWith);
+    } finally {
+      await agent.close();
+    }
+  });
+
+  test("editing a standalone unit banner invalidates cached claim sorting, in-app verifyClaims sends live sheet text, and sheetCounts caps sentence-level items (#3920)", async () => {
+    const { core, sources, sorted, checkPrompts } = await setUp({
+      "Revenue — Amount: 100": { verdict: "supported", quote: "Rent is 14,000 a year." },
+    });
+    // CodeRabbit Major #4: editing standalone unit banner ("All figures in £k" -> "All figures in $k")
+    // invalidates findClaims sortedText so verifyClaims re-sorts instead of using stale cached claims.
+    const bannerBook = new WorkbookBuilder();
+    bannerBook
+      .sheet("Plan")
+      .text("A1", "Item")
+      .text("B1", "Amount")
+      .text("A2", "All figures in £k")
+      .text("A3", "Revenue")
+      .number("B3", 100);
+    const bannerPath = await writeSourceFile(sources, "BannerSort.xlsx", bannerBook.xlsx());
+    const verified = await core.verifyDocument({ path: bannerPath, sheet: "Plan" });
+    if (!verified.ok) throw new Error(`Not verified: ${verified.reason}`);
+    expect(
+      (await core.findClaims({ requestId: crypto.randomUUID(), mindId: verified.mind.id })).kind,
+    ).toBe("found");
+    const client = await connectToMind(core, verified.mind.id);
+    await client.settled();
+    const blocks = client.doc.getXmlFragment("blocks");
+    client.doc.transact(() => {
+      const banner = everySentence(blocks, { headings: true }).find(
+        (each) => each.text === "All figures in £k",
+      );
+      const textNode = banner?.element.toArray()[0];
+      if (!(textNode instanceof Y.XmlText)) throw new Error("Banner text node missing.");
+      textNode.delete(0, textNode.length);
+      textNode.insert(0, "All figures in $k");
+    });
+    await client.settled();
+
+    // Should-fix 3 / CodeRabbit Major #2 & #4: verifyClaims detects the edited banner via sortingInput,
+    // re-runs findClaims, and sends live edited sheet text ("$k") instead of stale import snapshot ("£k").
+    const sortsBefore = sorted.length;
+    checkPrompts.splice(0);
+    expect(
+      (await core.verifyClaims({ requestId: crypto.randomUUID(), mindId: verified.mind.id })).kind,
+    ).toBe("checked");
+    expect(sorted.length).toBeGreaterThan(sortsBefore);
+    const revPrompt = checkPrompts.find((prompt) => prompt.includes("Revenue — Amount: 100"));
+    expect(revPrompt).toContain("All figures in $k");
+    expect(revPrompt).not.toContain("All figures in £k");
+    await client.settled();
+    const revMark = markedSentences(blocks).find((each) => each.check.text === "100");
+    if (!revMark) throw new Error("Revenue mark missing.");
+    expect(judgedNow(blocks).get(revMark.check.id)).toBe(revMark.check.judgedWith);
+
+    // CodeRabbit Major #5: sentence-level item cap (200 cells × 6 sentences = 1,200 > MOST_TYPED_NUMBERS).
+    const multiSent = new WorkbookBuilder();
+    const msSheet = multiSent.sheet("Dense");
+    msSheet.text("A1", "Topic").text("B1", "Summary");
+    const sixSentences =
+      "First fact stands. Second fact stands. Third fact stands. Fourth fact stands. Fifth fact stands. Sixth fact stands.";
+    for (let r = 2; r <= 201; r++) {
+      msSheet.text(`A${r}`, `Row ${r}`).text(`B${r}`, sixSentences);
+    }
+    const densePath = await writeSourceFile(sources, "DenseSentences.xlsx", multiSent.xlsx());
+    expect(await core.verifyDocument({ path: densePath, sheet: "Dense" })).toEqual({
+      ok: false,
+      reason: "too-many",
+      typed: 1_400,
+      most: MOST_TYPED_NUMBERS,
+    });
   });
 });

@@ -24,8 +24,8 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => {
 
 /** Whether a Note read again holds what was decoded already, so it needn't be decoded again. */
 const sameSnapshot = (a: MindContentSnapshot, b: MindContentSnapshot) =>
-  JSON.stringify([a.cellFigures, a.footing, a.legacyRows ?? null]) ===
-    JSON.stringify([b.cellFigures, b.footing, b.legacyRows ?? null]) && sameBytes(a.state, b.state);
+  JSON.stringify([a.cellFigures, a.footing]) === JSON.stringify([b.cellFigures, b.footing]) &&
+  sameBytes(a.state, b.state);
 
 export interface HomeNoteStateReaderOptions {
   readMindContents: (mindIds: readonly string[]) => Promise<MindContentSnapshot[]>;

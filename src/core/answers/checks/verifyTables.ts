@@ -4,17 +4,14 @@
  * over the page carrying its headings on, and each row one claim, said with its columns' headings.
  */
 import * as Y from "yjs";
-import { sentenceSpans } from "../../../shared/sentences";
 import {
   formatWorkbookColumnHeading,
   isOnlyWorkedOutRow,
   isWorkbookClaimCell,
   isWorkbookSectionRow,
-  isWorkbookTextFigure,
   type WorkbookRowCell,
   workbookCellClaim,
   workbookRowLabel,
-  workbookSkipKey,
 } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE, type ScannedText } from "../../api";
 import type { PagePart } from "../../documents/extract";
@@ -371,18 +368,6 @@ function rowClaim(
 }
 
 /**
- * The row-anchored claim a workbook check used before per-cell claims (#3920): kept for standing
- * checks of marks already stored on column 0.
- */
-export function legacyWorkbookRowClaim(
-  sentence: SelectedSentence,
-  workbook: WorkbookCells,
-  tableCache?: TableCache,
-): { claim: string; context: string } | "not-a-claim" | null {
-  return rowClaim(sentence, workbook, tableCache);
-}
-
-/**
  * The workbook cell address, row label (first non-empty text cell to the left) and column heading
  * of a workbook table cell, read directly from its table regardless of whether the cell holds a
  * numeric figure (#3920).
@@ -404,63 +389,6 @@ export function workbookCellHeadings(
   return { ...(cell && { cell }), ...(row && { row }), ...(column && { column }) };
 }
 
-const isNumericCell = (cell: WorkbookRowCell): boolean =>
-  cell.isTyped || cell.isFormula || isWorkbookTextFigure(cell.text);
-
-function isCellSkipped(paragraph: Y.XmlElement | null, skipped: ReadonlySet<string>): boolean {
-  if (!paragraph || skipped.size === 0) return false;
-  const blockId = paragraph.getAttribute(BLOCK_ID_ATTRIBUTE);
-  if (typeof blockId !== "string") return false;
-  const text = wordsOf(paragraph);
-  const spans = sentenceSpans(text);
-  const occurrences = new Map<string, number>();
-  let any = false;
-  for (const span of spans) {
-    const sentence = text.slice(span.from, span.to);
-    const occurrence = occurrences.get(sentence) ?? 0;
-    occurrences.set(sentence, occurrence + 1);
-    if (!skipped.has(workbookSkipKey(blockId, occurrence, sentence))) return false;
-    any = true;
-  }
-  return any;
-}
-
-/**
- * Live row neighbours that a per-cell workbook verdict stands on (#3920):
- * - For a numeric cell, every non-empty non-numeric qualifier/label sibling (e.g. unit `£k`,
- *   status `Forecast`, row label `Cost of sales`) plus any numeric sibling skipped as `nothing to
- *   check` (e.g. a year `2025`), excluding marked/pending numeric siblings so accepting one figure
- *   leaves sibling figure verdicts standing.
- * - For a non-numeric cell (e.g. unit `£k` or text claim), every non-empty sibling in the row, so
- *   accepting a figure also invalidates a paired unit change and vice versa.
- */
-export function workbookRowNeighbours(
-  sentence: SelectedSentence,
-  workbook: WorkbookCells,
-  skipped: ReadonlySet<string>,
-  tableCache?: TableCache,
-): string {
-  const found = tableOf(sentence.element, workbook, tableCache);
-  if (!found) return "";
-  const { cells, column, headings, cached } = found;
-  const rowCells = cached
-    ? cachedRowOf(cached, found.row, workbook).rowCells
-    : rowCellsOf(found.row, workbook);
-  const self = rowCells[column];
-  if (!self) return "";
-  const selfNumeric = isNumericCell(self);
-  return rowCells
-    .flatMap((each, col) => {
-      if (col === column || each.text === "") return [];
-      if (selfNumeric && isNumericCell(each) && !isCellSkipped(paragraphOf(cells[col]), skipped)) {
-        return [];
-      }
-      const heading = headings[col] ?? "";
-      return [`${col}:${heading}=${each.text}`];
-    })
-    .join(" | ");
-}
-
 /** A table cell or row's claim, its prompt context, and optional per-cell standing frame and address. */
 export interface TableClaim {
   claim: string;
@@ -472,18 +400,19 @@ export interface TableClaim {
 }
 
 /**
- * A table's claim and context: for PDFs, decks and pre-upgrade workbooks, one row-anchored claim
- * on the row's first non-empty cell; for verified workbooks with typed-cell tracking (#3920),
- * one claim per non-empty cell on eligible rows (excluding headers, section rows and formula-only
- * rows) with the whole row in its context. "not-a-claim" for headers, section rows, formula-only
- * rows and empty cells; null outside a table.
+ * A table's claim and context: for PDFs, decks and pre-#3920 workbooks (`cells === undefined`),
+ * one row-anchored claim on the row's first non-empty cell; for per-cell workbooks (#3920),
+ * one claim per eligible cell (excluding headers, section rows and formula cells on formula-only
+ * rows) with the whole row in its context. "not-a-claim" for ineligible cells; null outside a table.
  */
 export function tableClaim(
   sentence: SelectedSentence,
   workbook?: WorkbookCells,
   tableCache?: TableCache,
 ): TableClaim | "not-a-claim" | null {
-  if (!workbook || workbook.typed === null) return rowClaim(sentence, workbook, tableCache);
+  if (!workbook || workbook.typed === null || workbook.cells === undefined) {
+    return rowClaim(sentence, workbook, tableCache);
+  }
   const found = tableOf(sentence.element, workbook, tableCache);
   if (!found) return null;
   const { cell, row, table, column, rows, headings, cached } = found;
@@ -491,11 +420,11 @@ export function tableClaim(
   const cachedRow = cached ? cachedRowOf(cached, row, workbook) : null;
   const rowCells = cachedRow ? cachedRow.rowCells : rowCellsOf(row, workbook);
   const text = sentence.text.trim();
-  if (!isWorkbookClaimCell(rowCells, column, text)) return "not-a-claim";
-  const rowLabel = workbookRowLabel(rowCells, column);
   const colHeading = headings[column] ?? "";
+  if (!isWorkbookClaimCell(rowCells, column, text, colHeading)) return "not-a-claim";
+  const rowLabel = workbookRowLabel(rowCells, column);
   const claim = workbookCellClaim(text, rowLabel, colHeading);
-  const cellRef = workbook.cells?.[sentence.blockId];
+  const cellRef = workbook.cells[sentence.blockId];
   let fullRow: string;
   if (cachedRow) {
     fullRow = cachedRow.fullRow;

@@ -33,6 +33,8 @@ import { readProposalAttribute, readProposalRef } from "../../../shared/proposal
 import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/sentences";
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
+import { verificationOf } from "../../../shared/verification";
+import { workbookCellSpans } from "../../../shared/workbookTable";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
@@ -391,12 +393,19 @@ const citedIn = (element: Y.XmlElement, from: number, to: number): CitedQuote[] 
 const citationsIn = (element: Y.XmlElement, from: number, to: number) =>
   citationNodesIn(element, from, to).map(citationAttributesOf);
 
+const isPerCellWorkbookCell = (element: Y.XmlElement): boolean =>
+  element.parent instanceof Y.XmlElement &&
+  element.parent.nodeName === "tableCell" &&
+  element.doc !== null &&
+  verificationOf(element.doc)?.workbook?.cells !== undefined;
+
 function claimFrame(element: Y.XmlElement) {
   const pieces = inlinePieces(element);
   const projection = projectInlineText(pieces);
   const { text } = projection;
   const citations = pieces.filter((piece) => piece.kind === "citation");
-  const spans = sentenceSpans(text).flatMap((span, index, all) => {
+  const rawSpans = isPerCellWorkbookCell(element) ? workbookCellSpans(text) : sentenceSpans(text);
+  const spans = rawSpans.flatMap((span, index, all) => {
     const range = inlineRange(projection, span.from, span.to);
     const sliced = sliceInlineText(projection, span.from, span.to);
     if (!range || !sliced) return [];

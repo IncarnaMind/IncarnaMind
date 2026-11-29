@@ -1,7 +1,6 @@
 import * as Y from "yjs";
 import { mindScopeIn } from "../shared/mindScope";
 import { containsTable } from "./answers/checks/figureOccurrences";
-import { legacyWorkbookMarkIds } from "./answers/checks/standing";
 import type { CellFigurePlace, FigureFootingNow, MindContentSnapshot } from "./api";
 import { readTableSnapshot } from "./figureSchedule";
 import type { MindContent } from "./mindContent";
@@ -16,7 +15,6 @@ interface Kept {
   storedKey: string;
   cellFigures: CellFigurePlace[];
   footing: FigureFootingNow[];
-  legacyRows?: string[];
   /** Null for a Note read without decoding it: one with no table. */
   input: TableReadInput | null;
 }
@@ -54,14 +52,7 @@ export function createMindSnapshots(content: MindContent) {
           { ...now, scope: mindScopeIn(settings) },
           yieldTurn,
         );
-        const legacyRows = [...legacyWorkbookMarkIds(blocks)];
-        return {
-          mindId,
-          state,
-          cellFigures,
-          footing,
-          ...(legacyRows.length > 0 && { legacyRows }),
-        };
+        return { mindId, state, cellFigures, footing };
       },
       (blocks) =>
         blocks.toArray().some((child) => child instanceof Y.XmlElement && containsTable(child)),
@@ -73,13 +64,7 @@ export function createMindSnapshots(content: MindContent) {
       const last = keptFor(mindId, storedKey, input);
       const state = last ? content.storedStateUndecoded(mindId) : null;
       if (last && state) {
-        return {
-          mindId,
-          state,
-          cellFigures: last.cellFigures,
-          footing: last.footing,
-          ...(last.legacyRows && { legacyRows: last.legacyRows }),
-        };
+        return { mindId, state, cellFigures: last.cellFigures, footing: last.footing };
       }
       const plain = content.storedWithoutTables(mindId);
       let now: TableReadInput | null = null;
@@ -96,7 +81,6 @@ export function createMindSnapshots(content: MindContent) {
           storedKey,
           cellFigures: snapshot.cellFigures,
           footing: snapshot.footing,
-          ...(snapshot.legacyRows && { legacyRows: snapshot.legacyRows }),
           input: now,
         });
       }

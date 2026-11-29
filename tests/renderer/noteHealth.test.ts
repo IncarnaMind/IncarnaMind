@@ -24,7 +24,12 @@ import type { KeptMark } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { sentenceKey } from "../../src/shared/mindCheck";
 import { countSentence, emptyHealth } from "../../src/shared/noteHealth";
-import { workbookSkipKey } from "../../src/shared/workbookTable";
+import type { Verification } from "../../src/shared/verification";
+import {
+  resolveWorkbookBasis,
+  type WorkbookTableInput,
+  workbookItemKey,
+} from "../../src/shared/workbookTable";
 
 /** The words each row of the check card goes by (src/renderer/src/editor/NoteHealth.tsx). */
 const ROW_KEY = {
@@ -806,7 +811,7 @@ describe("The check card's rows (#2831)", () => {
     ]);
   });
 
-  test("workbook health distinguishes per-cell vs legacy empty-col-0 anchor marks and isolates skipped raw heading text from table cells (#3920)", () => {
+  test("workbook health enforces strict cells-map gating, basis-keyed skips, symbol cells, and formula-only text claims (#3920)", () => {
     const row = (
       cells: { type: "tableHeader" | "tableCell"; id?: string; content: JSONContent }[],
     ) => ({
@@ -822,16 +827,26 @@ describe("The check card's rows (#2831)", () => {
         ],
       })),
     });
-    const wb = {
+    const legacyWb = {
       sheet: "Vert",
       range: null,
-      typed: 2,
       checked: 0,
       unsaved: 0,
       unchecked: 0,
       differs: [],
       formulaBlocks: [],
       typedBlocks: ["b3", "c3"],
+    };
+    const perCellWb = {
+      ...legacyWb,
+      cells: {
+        a3: "Vert!A3",
+        b3: "Vert!B3",
+        c3: "Vert!C3",
+        a4: "Vert!A4",
+        b4: "Vert!B4",
+        c4: "Vert!C4",
+      },
     };
     const doc = docOf(heading("Annual revenue summary"), {
       type: "table",
@@ -866,89 +881,225 @@ describe("The check card's rows (#2831)", () => {
       scope: null,
     }).claims;
 
-    // P2-1 + P2-3: Per-cell mark on empty-col-0 B3 does NOT hide C3, and skipping heading
-    // "Annual revenue summary" does NOT hide table cell B4 (keyed by blockId+occurrence+text).
+    // Per-cell (#3920, cells present): mark on B3 does NOT hide C3, and skipping heading
+    // "Annual revenue summary" does NOT hide table cell B4.
     const perCell = noteHealth(doc, {
       claims,
       citationCheck: (attributes) => attributes.check,
       skipped: new Set([sentenceKey("Annual revenue summary")]),
-      workbook: wb,
-      legacyMarks: new Set(),
+      workbook: perCellWb,
     });
     expect(perCell.toCheck).toHaveLength(2);
 
-    // When B3's id IS in legacyMarks (pre-#3920 row mark) AND B4 is skipped by blockId+occurrence+text, toCheck is 0.
+    // Pre-#3920 legacy workbook (cells absent): keeps row-anchored behavior (mark-b3 covers c3;
+    // row-claim skip covers b4).
     const legacy = noteHealth(doc, {
       claims,
       citationCheck: (attributes) => attributes.check,
       skipped: new Set([
         sentenceKey("Annual revenue summary"),
-        workbookSkipKey("b4", 0, "Annual revenue summary"),
+        sentenceKey("Overview — 2026: Annual revenue summary"),
       ]),
-      workbook: wb,
-      legacyMarks: new Set(["mark-b3"]),
+      workbook: legacyWb,
     });
     expect(legacy.toCheck).toHaveLength(0);
 
-    // Col-A claims, formula cells on mixed rows, and duplicate-cell skip isolation (#3920).
-    const richWb = {
-      sheet: "Findings",
-      range: null,
-      checked: 1,
-      unchecked: 0,
-      differs: [],
-      formulaBlocks: ["c2", "c3"],
-      typedBlocks: ["b2"],
-      cells: {
-        a2: "Findings!A2",
-        b2: "Findings!B2",
-        c2: "Findings!C2",
-        a3: "Findings!A3",
-        c3: "Findings!C3",
-        a4: "Findings!A4",
-        b4: "Findings!B4",
+    // Per-cell workbook: formula-only row excludes formula C3 but keeps text claim "Approved by the board",
+    // checklist symbol "✓" counts in toCheck, and Blocker 3 skip on "Prepared by | Finance team"
+    // withdraws when "Prepared by" is edited to "Approved by".
+    const richVerification: Verification = {
+      documentId: "doc-1",
+      documentName: "Audit.xlsx",
+      pages: {
+        h1: 1,
+        h2: 1,
+        h3: 1,
+        a2: 1,
+        b2: 1,
+        c2: 1,
+        a3: 1,
+        b3: 1,
+        c3: 1,
+        a4: 1,
+        b4: 1,
+      },
+      claims: null,
+      comments: false,
+      workbook: {
+        sheet: "Audit",
+        range: null,
+        checked: 1,
+        unsaved: 0,
+        unchecked: 0,
+        differs: [],
+        formulaBlocks: ["b3"],
+        typedBlocks: [],
+        cells: {
+          h1: "Audit!A1",
+          h2: "Audit!B1",
+          h3: "Audit!C1",
+          a2: "Audit!A2",
+          b2: "Audit!B2",
+          c2: "Audit!C2",
+          a3: "Audit!A3",
+          b3: "Audit!B3",
+          c3: "Audit!C3",
+          a4: "Audit!A4",
+          b4: "Audit!B4",
+        },
       },
     };
-    const richDoc = docOf({
-      type: "table",
-      content: [
-        row([
-          { type: "tableHeader", content: paragraph(text("Finding")) },
-          { type: "tableHeader", content: paragraph(text("Base")) },
-          { type: "tableHeader", content: paragraph(text("Total")) },
-        ]),
-        // Mixed row: col-A claim + typed B2 + formula C2 -> all 3 count in toCheck.
-        row([
+    const buildRichDoc = (row4Label: string) =>
+      docOf({
+        type: "table",
+        content: [
+          row([
+            { type: "tableHeader", id: "h1", content: paragraph(text("Item")) },
+            { type: "tableHeader", id: "h2", content: paragraph(text("Held")) },
+            { type: "tableHeader", id: "h3", content: paragraph(text("Notes")) },
+          ]),
+          row([
+            { type: "tableCell", id: "a2", content: paragraph(text("ISO 27001")) },
+            { type: "tableCell", id: "b2", content: paragraph(text("✓")) },
+            { type: "tableCell", id: "c2", content: paragraph() },
+          ]),
+          row([
+            { type: "tableCell", id: "a3", content: paragraph(text("Total")) },
+            { type: "tableCell", id: "b3", content: paragraph(text("500")) },
+            { type: "tableCell", id: "c3", content: paragraph(text("Approved by the board")) },
+          ]),
+          row([
+            { type: "tableCell", id: "a4", content: paragraph(text(row4Label)) },
+            { type: "tableCell", id: "b4", content: paragraph(text("Finance team")) },
+            { type: "tableCell", content: paragraph() },
+          ]),
+        ],
+      });
+    const tableInput: WorkbookTableInput[] = [
+      {
+        caption: "",
+        headings: ["Item", "Held", "Notes"],
+        rows: [
           {
-            type: "tableCell",
-            id: "a2",
-            content: paragraph(text("Supplier holds ISO 27001 certification")),
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [
+              { blockId: "h1", text: "Item", isFormula: false, isTyped: false, sentences: [] },
+              { blockId: "h2", text: "Held", isFormula: false, isTyped: false, sentences: [] },
+              { blockId: "h3", text: "Notes", isFormula: false, isTyped: false, sentences: [] },
+            ],
           },
-          { type: "tableCell", id: "b2", content: paragraph(text("100")) },
-          { type: "tableCell", id: "c2", content: paragraph(text("110")) },
-        ]),
-        // Formula-only row (onlyWorkedOut): excluded even with multi-word col-A text.
-        row([
-          { type: "tableCell", id: "a3", content: paragraph(text("Combined formula grand total")) },
-          { type: "tableCell", content: paragraph() },
-          { type: "tableCell", id: "c3", content: paragraph(text("110")) },
-        ]),
-        // Duplicate text in two separate cells: skipping a4 does NOT skip b4.
-        row([
-          { type: "tableCell", id: "a4", content: paragraph(text("Repeated audit finding text")) },
-          { type: "tableCell", id: "b4", content: paragraph(text("Repeated audit finding text")) },
-          { type: "tableCell", content: paragraph() },
-        ]),
-      ],
-    });
-    const richHealth = noteHealth(richDoc, {
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              {
+                blockId: "a2",
+                cellRef: "Audit!A2",
+                text: "ISO 27001",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "a2", occurrence: 0, text: "ISO 27001" }],
+              },
+              {
+                blockId: "b2",
+                cellRef: "Audit!B2",
+                text: "✓",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "b2", occurrence: 0, text: "✓" }],
+              },
+              {
+                blockId: "c2",
+                cellRef: "Audit!C2",
+                text: "",
+                isFormula: false,
+                isTyped: false,
+                sentences: [],
+              },
+            ],
+          },
+          {
+            excelRow: 3,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              {
+                blockId: "a3",
+                cellRef: "Audit!A3",
+                text: "Total",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "a3", occurrence: 0, text: "Total" }],
+              },
+              {
+                blockId: "b3",
+                cellRef: "Audit!B3",
+                text: "500",
+                isFormula: true,
+                isTyped: false,
+                sentences: [{ blockId: "b3", occurrence: 0, text: "500" }],
+              },
+              {
+                blockId: "c3",
+                cellRef: "Audit!C3",
+                text: "Approved by the board",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "c3", occurrence: 0, text: "Approved by the board" }],
+              },
+            ],
+          },
+          {
+            excelRow: 4,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              {
+                blockId: "a4",
+                cellRef: "Audit!A4",
+                text: "Prepared by",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "a4", occurrence: 0, text: "Prepared by" }],
+              },
+              {
+                blockId: "b4",
+                cellRef: "Audit!B4",
+                text: "Finance team",
+                isFormula: false,
+                isTyped: false,
+                sentences: [{ blockId: "b4", occurrence: 0, text: "Finance team" }],
+              },
+              { blockId: "", text: "", isFormula: false, isTyped: false, sentences: [] },
+            ],
+          },
+        ],
+      },
+    ];
+    const resolved = resolveWorkbookBasis(tableInput, undefined, new Set());
+    const b4Skip = resolved.items.get(workbookItemKey("b4", 0, "Finance team"))?.skipKey ?? "";
+    const a4Skip = resolved.items.get(workbookItemKey("a4", 0, "Prepared by"))?.skipKey ?? "";
+
+    // With row 4 ("Prepared by | Finance team") skipped: toCheck holds a2 ("Item: ISO 27001" -> 3 words),
+    // b2 ("ISO 27001 — Held: ✓"), c3 ("Total — Notes: Approved by the board") = 3; formula b3 excluded.
+    const beforeEdit = noteHealth(buildRichDoc("Prepared by"), {
       claims: [],
       citationCheck: (attributes) => attributes.check,
-      skipped: new Set([workbookSkipKey("a4", 0, "Repeated audit finding text")]),
-      workbook: richWb,
-      legacyMarks: new Set(),
+      skipped: new Set([a4Skip, b4Skip]),
+      verification: richVerification,
     });
-    // Mixed row (a2, b2, c2) + unskipped duplicate b4 = 4 toCheck; formula-only row (a3, c3) & skipped a4 excluded.
-    expect(richHealth.toCheck).toHaveLength(4);
+    expect(beforeEdit.toCheck).toHaveLength(3);
+
+    // Editing "Prepared by" -> "Approved by" withdraws row 4's skips, adding a4 and b4 to toCheck (+2 = 5).
+    const afterEdit = noteHealth(buildRichDoc("Approved by"), {
+      claims: [],
+      citationCheck: (attributes) => attributes.check,
+      skipped: new Set([a4Skip, b4Skip]),
+      verification: richVerification,
+    });
+    expect(afterEdit.toCheck).toHaveLength(5);
   });
 });

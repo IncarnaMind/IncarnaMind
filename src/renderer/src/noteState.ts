@@ -32,7 +32,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { mindCheckOf } from "../../shared/mindCheck";
 import { mindScopeOf } from "../../shared/mindScope";
 import { checkUnreadOf } from "../../shared/unreadFiles";
-import { verificationOf, type WorkbookCheck } from "../../shared/verification";
+import { type Verification, verificationOf } from "../../shared/verification";
 import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
 import { BLOCK_ID_ATTRIBUTE, noteExtensions } from "./editor/noteSchema";
@@ -405,8 +405,7 @@ interface ParsedNote {
   filedAnswers: ReadonlySet<string>;
   footing: ReadonlyMap<string, Omit<FigureFootingNow, "id">>;
   figurePlaces: ReturnType<typeof figurePlacesOf>;
-  workbook: WorkbookCheck | null;
-  legacyMarks?: ReadonlySet<string>;
+  verification: Verification | null;
 }
 
 function parseNote(
@@ -414,7 +413,6 @@ function parseNote(
   root: ReturnType<typeof yXmlFragmentToProseMirrorRootNode>,
   cellFigures: readonly CellFigurePlace[],
   footing: readonly FigureFootingNow[],
-  legacyRows?: readonly string[],
 ): ParsedNote {
   const origins = allOrigins(doc);
   const filedAnswers = new Set<string>();
@@ -437,8 +435,7 @@ function parseNote(
     filedAnswers,
     footing: new Map(footing.map(({ id, ...live }) => [id, live])),
     figurePlaces: figurePlacesOf(cellFigures),
-    workbook: verificationOf(doc)?.workbook ?? null,
-    ...(legacyRows !== undefined && { legacyMarks: new Set(legacyRows) }),
+    verification: verificationOf(doc),
   };
 }
 
@@ -478,8 +475,7 @@ function evaluateParsedNote(
     tableShown: (table) =>
       tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
     tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-    workbook: parsed.workbook,
-    ...(parsed.legacyMarks !== undefined && { legacyMarks: parsed.legacyMarks }),
+    verification: parsed.verification,
   });
   const requests = new Set(
     claims.map((claim) => claim.check.request).filter((request) => request !== ""),
@@ -503,7 +499,6 @@ export function readNoteState({
   doc,
   cellFigures,
   footing,
-  legacyRows,
   documents,
   keptCitationTexts,
   folderId,
@@ -514,8 +509,6 @@ export function readNoteState({
   cellFigures: readonly CellFigurePlace[];
   /** Each total's footing as the core reads it (`MindContentSnapshot`). */
   footing: readonly FigureFootingNow[];
-  /** Stored check ids matching a pre-#3920 row-anchored workbook claim (`MindContentSnapshot`). */
-  legacyRows?: readonly string[];
   documents: readonly LiveDocument[] | null;
   keptCitationTexts: readonly KeptCitationText[];
   folderId: string | null;
@@ -524,7 +517,7 @@ export function readNoteState({
 }): { health: NoteHealth; state: NoteState | null; filedAnswers: ReadonlySet<string> } {
   schema ??= getSchema(noteExtensions());
   const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
-  return evaluateParsedNote(parseNote(doc, root, cellFigures, footing, legacyRows), {
+  return evaluateParsedNote(parseNote(doc, root, cellFigures, footing), {
     documents,
     keptCitationTexts,
     folderId,
@@ -565,7 +558,7 @@ export interface DecodedHomeSnapshot {
  * responsive (#3822). Call `dispose()` when the snapshot is replaced or no longer needed.
  */
 export async function decodeHomeSnapshot(
-  snapshot: Pick<MindContentSnapshot, "state" | "cellFigures" | "footing" | "legacyRows">,
+  snapshot: Pick<MindContentSnapshot, "state" | "cellFigures" | "footing">,
   yieldTurn: () => Promise<void> = yieldRendererTurn,
 ): Promise<DecodedHomeSnapshot> {
   const heavy = snapshot.state.byteLength >= YIELD_BYTES;
@@ -577,13 +570,7 @@ export async function decodeHomeSnapshot(
     schema ??= getSchema(noteExtensions());
     const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
     if (heavy) await yieldTurn();
-    const parsed = parseNote(
-      doc,
-      root,
-      snapshot.cellFigures,
-      snapshot.footing,
-      snapshot.legacyRows ?? [],
-    );
+    const parsed = parseNote(doc, root, snapshot.cellFigures, snapshot.footing);
     if (heavy) await yieldTurn();
     const hasTables = snapshot.cellFigures.length > 0 || snapshot.footing.length > 0;
     const readSync = ({
@@ -628,8 +615,7 @@ export async function decodeHomeSnapshot(
           tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
         tableKept: (table) =>
           keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-        workbook: parsed.workbook,
-        ...(parsed.legacyMarks !== undefined && { legacyMarks: parsed.legacyMarks }),
+        verification: parsed.verification,
       });
       const requests = new Set(
         claims.map((claim) => claim.check.request).filter((request) => request !== ""),
@@ -667,7 +653,7 @@ export async function decodeHomeSnapshot(
  * Note is outside, what a Document inside it backs counts for nothing (#2378).
  */
 export function homeReading(
-  snapshot: Pick<MindContentSnapshot, "state" | "cellFigures" | "footing" | "legacyRows">,
+  snapshot: Pick<MindContentSnapshot, "state" | "cellFigures" | "footing">,
   { documents, keptCitationTexts, library, folderId }: HomeReadingContext,
 ): NoteReading {
   const doc = new Y.Doc();
@@ -677,7 +663,6 @@ export function homeReading(
       doc,
       cellFigures: snapshot.cellFigures,
       footing: snapshot.footing,
-      legacyRows: snapshot.legacyRows ?? [],
       documents,
       keptCitationTexts,
       folderId,

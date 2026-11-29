@@ -9,9 +9,12 @@ import * as Y from "yjs";
 import { columnName, parseCellRef, type UnitText } from "../../../shared/units";
 import {
   isOnlyWorkedOutRow,
+  isWorkbookClaimCell,
   isWorkbookSectionRow,
   isWorkbookTextFigure,
   WORKBOOK_WORDS,
+  type WorkbookRowCell,
+  workbookCellSpans,
 } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE, type WorkbookSheetChoice } from "../../api";
 import { formatNumber } from "../../documents/formats/numbers";
@@ -64,36 +67,53 @@ export function sheetCounts(sheet: WorkbookSheet, range: CellRange | null): Shee
     if (list) list.push(cell);
     else rows.set(cell.row, [cell]);
   }
-  const headed = isHeaderRow(rows.get(firstRow) ?? []);
+  const firstCells = rows.get(firstRow) ?? [];
+  const headed = isHeaderRow(firstCells);
+  const headerByCol = new Map<number, string>();
+  if (headed) {
+    for (const cell of firstCells) headerByCol.set(cell.column, cell.shown.trim());
+  }
   let typed = 0;
   let formulas = 0;
   let textRows = 0;
   let items = 0;
-  for (const [row, cells] of rows) {
+  for (const [row, unsorted] of rows) {
     if (headed && row === firstRow) continue;
+    const cells = [...unsorted].sort((a, b) => a.column - b.column);
     let rowTyped = 0;
     let rowFormulas = 0;
     let valueWords = false;
-    let firstText = "";
-    let laterNonEmpty = false;
-    let rowItems = 0;
-    const rowCells = cells.map((cell) => {
+    const hasLeadingEmpty = (cells[0]?.column ?? firstColumn) > firstColumn;
+    const rowCells: WorkbookRowCell[] = hasLeadingEmpty
+      ? [{ text: "", isFormula: false, isTyped: false }]
+      : [];
+    const offset = hasLeadingEmpty ? 1 : 0;
+    for (const cell of cells) {
       const trimmed = cell.shown.trim();
       const cellFormula = cell.formula !== null;
       const cellTyped = isTyped(cell);
-      if (cell.column === firstColumn) firstText = trimmed;
-      else if (trimmed !== "") laterNonEmpty = true;
       if (cellFormula) rowFormulas++;
       else if (cellTyped) rowTyped++;
       else if (cell.column > firstColumn && WORKBOOK_WORDS.test(cell.shown)) valueWords = true;
-      if (WORKBOOK_WORDS.test(trimmed) || (cellFormula && cell.unsaved)) rowItems++;
-      return { text: trimmed, isFormula: cellFormula, isTyped: cellTyped };
-    });
+      rowCells.push({ text: trimmed, isFormula: cellFormula, isTyped: cellTyped });
+    }
     typed += rowTyped;
     formulas += rowFormulas;
     if (rowTyped === 0 && rowFormulas === 0 && valueWords) textRows++;
-    const section = isWorkbookSectionRow(laterNonEmpty ? [firstText, "x"] : [firstText]);
-    if (!section && !isOnlyWorkedOutRow(rowCells)) items += rowItems;
+    if (isWorkbookSectionRow(rowCells.map((each) => each.text))) continue;
+    const formulaOnly = isOnlyWorkedOutRow(rowCells);
+    cells.forEach((cell, idx) => {
+      const colIdx = idx + offset;
+      const colHeading = headerByCol.get(cell.column) ?? "";
+      if (cell.formula !== null && cell.unsaved) {
+        if (!formulaOnly) items++;
+        return;
+      }
+      for (const span of workbookCellSpans(cell.shown)) {
+        const sentence = cell.shown.slice(span.from, span.to);
+        if (isWorkbookClaimCell(rowCells, colIdx, sentence, colHeading)) items++;
+      }
+    });
   }
   return { typed, formulas, textRows, items };
 }
