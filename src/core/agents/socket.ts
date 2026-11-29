@@ -525,7 +525,6 @@ export async function listenForAgents(
       pending.delete(socket);
     });
     if (!ready) {
-      socket.pause();
       pending.add(socket);
       return;
     }
@@ -636,10 +635,7 @@ export async function listenForAgents(
   ready = true;
   for (const socket of pending) {
     pending.delete(socket);
-    if (!socket.destroyed) {
-      socket.resume();
-      onConnection(socket);
-    }
+    if (!socket.destroyed) onConnection(socket);
   }
   return {
     path,

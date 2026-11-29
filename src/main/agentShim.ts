@@ -12,12 +12,13 @@
  * connecting, and checks migrated per-user paths ($XDG_RUNTIME_DIR and
  * `im-<uid>`) ahead of a legacy flat fallback path. It briefly retries transient
  * startup/restart unavailability (missing or closing socket, same-account socket
- * still being restricted to 0600, and Windows pipe-busy errors) with short
- * bounded backoff, re-verifying the endpoint on every attempt and refusing
- * untrusted endpoints immediately. When the app still isn't open, or the
- * endpoint cannot be verified, the shim answers every request with a plain-word
- * error rather than leaving the agent waiting, and logs a safe diagnostic
- * (never the pairing key) to stderr.
+ * still being restricted to 0600, a verified socket closed before sending any
+ * handshake byte, and Windows pipe-busy errors) with short bounded backoff,
+ * re-verifying the endpoint on every attempt and refusing untrusted endpoints
+ * immediately. When the app still isn't open, or the endpoint cannot be
+ * verified, the shim answers every request with a plain-word error rather than
+ * leaving the agent waiting, and logs a safe diagnostic (never the pairing key)
+ * to stderr.
  *
  * It imports nothing at all but Node built-ins (no child_process, no helpers),
  * so its build is one self-contained file starting in tens of milliseconds:
@@ -351,6 +352,7 @@ function connectAndAuthenticate(
   let connected = false;
   let verified = false;
   let failed = false;
+  let receivedAnyByte = false;
   let pending: Buffer = Buffer.alloc(0);
   let timer: ReturnType<typeof setTimeout> | null = null;
   const shimNonce = randomBytes(32).toString("base64url");
@@ -365,8 +367,20 @@ function connectAndAuthenticate(
     refuseEverything(message);
   };
 
+  // A socket destroyed before chmod (for example under umask 077) closes with zero bytes;
+  // line 1 carried no key or proof bytes, so re-verify and retry within the shared budget.
+  const retryBeforeHandshake = (): boolean => {
+    if (failed || verified || receivedAnyByte || attempt >= CONNECT_RETRY_MS.length) return false;
+    failed = true;
+    if (timer) clearTimeout(timer);
+    socket.destroy();
+    setTimeout(() => connectWithRetry(socketPath, token, attempt + 1), CONNECT_RETRY_MS[attempt]);
+    return true;
+  };
+
   const onHandshakeData = (chunk: Buffer) => {
     if (failed || verified) return;
+    if (chunk.length > 0) receivedAnyByte = true;
     pending = Buffer.concat([pending, chunk]);
     const end = pending.indexOf(0x0a);
     if (end === -1) {
@@ -431,11 +445,16 @@ function connectAndAuthenticate(
       refuseEverything(NOT_OPEN);
       return;
     }
+    if ((error.code === "ECONNRESET" || error.code === "EPIPE") && retryBeforeHandshake()) {
+      return;
+    }
     failHandshake(`connection error during handshake (${error.code ?? "unknown"})`);
   });
 
   socket.on("end", () => {
-    if (connected && !verified) failHandshake("endpoint closed before proving identity");
+    if (connected && !verified && !retryBeforeHandshake()) {
+      failHandshake("endpoint closed before proving identity");
+    }
   });
 
   // The app closed the connection: it quit, or the agent was disconnected.
@@ -443,7 +462,7 @@ function connectAndAuthenticate(
     if (timer) clearTimeout(timer);
     if (verified) {
       process.exit(0);
-    } else if (connected && !failed) {
+    } else if (connected && !failed && !retryBeforeHandshake()) {
       failHandshake("endpoint closed during handshake");
     }
   });
