@@ -200,7 +200,7 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     await ended(window, mindId, before);
     const folder = await conversationFolder();
     await expect.poll(() => readFile(join(folder, "marker.txt"), "utf8")).toBe("");
-    expect(await lastSteps(window)).toEqual(["Ran touch marker.txt · allowed once"]);
+    expect(await lastSteps(window)).toEqual(["Ran a command · allowed once"]);
 
     // Denied, it runs nothing: Codex offers only "cancel" for no, which ends its turn.
     await writeFile(join(bin, "answers.jsonl"), "");
@@ -211,7 +211,7 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     await ended(window, mindId, before);
     const stopped = "Codex stopped and didn’t run what it asked to.";
     await expect(group(window).getByTestId("note-ask-pill-open")).toHaveText(stopped);
-    expect(await lastSteps(window)).toEqual(["Didn’t run touch marker.txt · denied"]);
+    expect(await lastSteps(window)).toEqual(["Didn’t run a command: you denied it"]);
     expect(await endedAtAskLine(window)).toBe(stopped);
     expect(await readFile(join(bin, "answers.jsonl"), "utf8")).toContain('"cancel"');
 
@@ -226,7 +226,7 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     ]);
     await pointAndClick(window, card.getByTestId("own-ask-request"));
     await ended(window, mindId, before);
-    expect(await lastSteps(window)).toEqual(["Ran touch marker.txt · allowed for this request"]);
+    expect(await lastSteps(window)).toEqual(["Ran a command · allowed for this request"]);
     expect(await endedAtAskLine(window)).toBe("");
 
     // A command in another folder that reaches a site shows both, and its answer for this request
@@ -265,9 +265,7 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     await ended(window, mindId, before);
     await expect(group(window).getByTestId("own-ask-card")).toHaveCount(0);
     await expect.poll(() => pids.filter(processRunning), { timeout: 10_000 }).toEqual([]);
-    expect(await lastSteps(window)).toEqual([
-      "Didn’t run touch marker.txt · stopped before you answered",
-    ]);
+    expect(await lastSteps(window)).toEqual(["Didn’t run a command: stopped before you answered"]);
 
     // Set never to ask: the conversation says so once.
     before = (await outcomesOf(window, mindId)).length;

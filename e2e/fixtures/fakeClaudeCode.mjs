@@ -304,7 +304,7 @@ async function run(message) {
     mcp_servers: [{ name: "incarnamind", status: "connected" }],
   };
   say(begun);
-  if (own && (mode.startsWith("ask-") || mode === "auto")) {
+  if (own && (mode.startsWith("ask-") || mode === "auto" || mode === "auto-read")) {
     if (mode === "ask-after-read") {
       const note = String(message.message.content).match(/mindId: ([^)]+)\)/)?.[1];
       const input = { mindId: note, named: true };
@@ -465,6 +465,69 @@ async function run(message) {
             "",
             `A second ramp at Kestrel Bay is scheduled for 2029. ${h2}`,
           ].join("\n"),
+    );
+    return;
+  }
+  if (inNote && mode === "many-reads") {
+    const plan = JSON.parse(readFileSync(`${modeFile}.docs`, "utf8"));
+    await gate(1);
+    const readNote = await use("read_mind", { mindId, named: true });
+    await gate(2);
+    let pageRead = await use("read_passages", { documentId: plan.longDocId });
+    if (pageRead?.next) pageRead = await use("read_passages", { from: pageRead.next });
+    if (pageRead?.next) await use("read_passages", { from: pageRead.next });
+    await gate(3);
+    for (const documentId of plan.docIds) {
+      await use("read_passages", { documentId });
+    }
+    await gate(4);
+    await use("read_passages", { documentId: plan.badDocId });
+    const names = [...(readNote?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
+      Number(each[1]),
+    );
+    const paragraph = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
+    await use("propose_changes", {
+      mindId,
+      version: readNote?.version,
+      changes: [
+        {
+          paragraph,
+          text: chinese
+            ? "十份海港记录均指向工作日 07:40 班次的货车装船瓶颈。"
+            : "All ten harbour reports point to the freight-van bottleneck on the 07:40 crossing.",
+        },
+      ],
+    });
+    await gate(5);
+    await ownCall(
+      {
+        tool_name: "Bash",
+        input: {
+          command: "python3 harbour_summary.py --year 2026 --crossing 07:40",
+          description: chinese
+            ? "汇总 2026 年 07:40 班次的延误记录"
+            : "Summarise 07:40 crossing delays for 2026",
+        },
+      },
+      false,
+    );
+    await ownCall(
+      chinese
+        ? {
+            ...QUESTIONS.command,
+            input: {
+              ...QUESTIONS.command.input,
+              description: "统计 07:40 晚点班次并写入 late.md",
+            },
+          }
+        : QUESTIONS.command,
+      true,
+    );
+    await agent.close();
+    end(
+      chinese
+        ? "我已读完十份海港文档并更新了笔记；其中一份损坏的扫描件无法读取。"
+        : "I reviewed the ten harbour reports and updated your note; one damaged scan could not be read.",
     );
     return;
   }
@@ -1275,6 +1338,15 @@ async function askingModes() {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     end("I counted the late crossings with a script.");
+    return;
+  }
+  if (mode === "auto-read") {
+    await ownCall(QUESTIONS.read, false);
+    end(
+      chinese
+        ? "我已查看 2026 年时刻表文件，07:40 班次在工作日普遍晚点。"
+        : "I read the 2026 timetable file; the 07:40 crossing runs late on weekdays.",
+    );
     return;
   }
   if (mode === "ask-close") {

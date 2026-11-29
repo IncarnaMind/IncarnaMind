@@ -1782,6 +1782,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (step.state === "refused") taken.by = "refused";
         if (step.state === "done" || step.state === "failed") {
           delete taken.going;
+          if (
+            step.state === "failed" &&
+            taken.by !== "deny" &&
+            taken.by !== "refused" &&
+            taken.by !== "stopped" &&
+            taken.by !== "closed"
+          ) {
+            taken.failed = true;
+          }
           if (now.calls === 0 && !ownGoing(now)) now.doing = { kind: "thinking" };
         } else if (step.state === "going") {
           now.calledSince = true;
@@ -2012,7 +2021,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
-      doingCall(of, call.tool, call.summary);
+      if (call.outcome === "done" || call.tool !== "read_passages") {
+        doingCall(of, call.tool, call.summary);
+      }
       const ids = call.documentIds ?? [];
       if (call.outcome === "done" && call.tool === "search") for (const id of ids) of.found.add(id);
       const [read] = call.tool === "read_passages" && call.outcome === "done" ? ids : [];
