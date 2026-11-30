@@ -4276,7 +4276,7 @@ export function createAgentAccess(
   const reportRunScopeFor = (pairingId: string, targetId: string): string => {
     const runId = checkRunIdFor(targetId);
     return grant?.kind === "check"
-      ? runId
+      ? `${grant.runPrefix ?? ""}${runId}`
       : `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${runId}`;
   };
   /**
