@@ -134,9 +134,8 @@ describe("a Note an outside agent writes (#3306)", () => {
         ].join("\n"),
       }),
     );
-    expect(made).toMatchObject({ title: "Tide report", folder: "Coast" });
+    expect(made).toMatchObject({ title: "Tide report", folder: "Coast", found: 1 });
     expect(made.citations).toEqual([
-      expect.objectContaining({ cite: spring, check: "found", document: "Tides" }),
       expect.objectContaining({ cite: "[cite:notmine1]", check: "unknown", document: null }),
     ]);
     expect(made.uncited).toEqual(["The harbour floods every winter.", "King tides are rare."]);
@@ -244,7 +243,7 @@ describe("a Note an outside agent writes (#3306)", () => {
     );
     expect(refusal(await create(agent, { ...fine, title: " " }))).toBe("title must be text.");
     expect(refusal(await create(agent, { ...fine, markdown: "x".repeat(100_001) }))).toBe(
-      "markdown is longer than 100000 characters.",
+      "The markdown is longer than 100000 characters. Write the first 100000 with create_mind, then add the rest with propose_changes (¶+), 20000 characters a change.",
     );
     const spring = await springToken(agent);
     expect(refusal(await create(agent, { ...fine, markdown: `Costs rose $x ${spring} y$.` }))).toBe(

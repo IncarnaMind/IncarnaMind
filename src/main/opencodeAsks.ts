@@ -538,6 +538,7 @@ export function actionOfOpenCodeTool(
       ...(elsewhere && { folder: placeOf(cwd, places).value }),
       ...steering.commandMark(command),
       ...(description !== "" && { description }),
+      ...(input.background === true && { background: true }),
     };
   }
 

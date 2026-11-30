@@ -762,10 +762,16 @@ export interface MarkedSentence {
   to: number;
   check: ClaimCheckAttributes;
   partsComplete: boolean;
+  /** Raw `parts` attribute kept only when `partsComplete` is false so retention can log skipped entries (#3961). */
+  rawParts?: unknown;
+}
+
+function rawPartsOf(raw: unknown): unknown {
+  return typeof raw === "object" && raw !== null && "parts" in raw ? raw.parts : undefined;
 }
 
 function completeParts(raw: unknown, check: ClaimCheckAttributes): boolean {
-  const parts = typeof raw === "object" && raw !== null && "parts" in raw ? raw.parts : null;
+  const parts = rawPartsOf(raw);
   return parts == null || readClaimParts(parts, check.text, check.state) !== null;
 }
 
@@ -776,28 +782,34 @@ const marksOfBlock = perBlock((block): readonly MarkedSentence[] => {
     if (element.nodeName === CHART_NODE) {
       const raw = element.getAttribute(CLAIM_CHECK_MARK);
       const check = readClaimCheck(raw);
-      if (check && !found.has(check.id))
+      if (check && !found.has(check.id)) {
+        const partsComplete = completeParts(raw, check);
         found.set(check.id, {
           element,
           from: 0,
           to: 1,
           check,
-          partsComplete: completeParts(raw, check),
+          partsComplete,
+          ...(!partsComplete && { rawParts: rawPartsOf(raw) }),
         });
+      }
       continue;
     }
     for (const { node, start } of layout(element)) {
       if (node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE) {
         const raw = node.getAttribute(CLAIM_CHECK_MARK);
         const check = readClaimCheck(raw);
-        if (check && !found.has(check.id))
+        if (check && !found.has(check.id)) {
+          const partsComplete = completeParts(raw, check);
           found.set(check.id, {
             element,
             from: start,
             to: start + 1,
             check,
-            partsComplete: completeParts(raw, check),
+            partsComplete,
+            ...(!partsComplete && { rawParts: rawPartsOf(raw) }),
           });
+        }
       }
       if (!(node instanceof Y.XmlText)) continue;
       let offset = start;
@@ -813,6 +825,7 @@ const marksOfBlock = perBlock((block): readonly MarkedSentence[] => {
           if (known && known.element === element) {
             known.to = offset + length;
             known.partsComplete &&= partsComplete;
+            if (!partsComplete && known.rawParts === undefined) known.rawParts = rawPartsOf(raw);
           } else if (!known)
             found.set(check.id, {
               element,
@@ -820,6 +833,7 @@ const marksOfBlock = perBlock((block): readonly MarkedSentence[] => {
               to: offset + length,
               check,
               partsComplete,
+              ...(!partsComplete && { rawParts: rawPartsOf(raw) }),
             });
         }
         offset += length;

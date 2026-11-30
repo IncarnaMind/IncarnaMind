@@ -115,7 +115,7 @@ const mode = (value: string) => writeFile(modeFile, value);
 const run = (
   signal = new AbortController().signal,
   started?: () => void,
-  limits: { runMs?: number; codexStallMs?: number } = {},
+  limits: { runMs?: number; codexStallMs?: number; maxRunBytes?: number } = {},
 ) =>
   createOwnAi({ command: null, codexCommand: "codex", ...limits }).run({
     client: "codex",
@@ -275,6 +275,20 @@ describe("a check run on the User's own Codex (#3639)", () => {
     ).resolves.toEqual({
       kind: "failed",
       reason: "timeout",
+    });
+  }, 30_000);
+
+  // protects=a Codex check's thinking and its words as they come, however much of them, never count towards what a run may keep, while words it keeps past the cap stop it with its own reason, as on Claude Code (#3955); fails_when=a long honest check is cut off as "stopped before it finished", or a runaway goes on
+  it("counts only what it keeps of a check towards the cap", async () => {
+    await mode("flood");
+    await expect(run(undefined, undefined, { maxRunBytes: 16_000 })).resolves.toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+    await mode("kept-flood");
+    await expect(run(undefined, undefined, { maxRunBytes: 16_000 })).resolves.toEqual({
+      kind: "failed",
+      reason: "too-much",
     });
   }, 30_000);
 

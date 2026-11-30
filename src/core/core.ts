@@ -7395,12 +7395,30 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw),
-      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share) =>
-        checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion, share),
+      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey),
+      checkSheets: (mindId, documentIds, libVersion) =>
+        checks.checkSheetsOutside(mindId, documentIds, libVersion),
+      sheetDelivery: checks.sheetDeliveryOutside,
+      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share, runKey) =>
+        checks.landJudgedOutside(
+          mindId,
+          documentIds,
+          agent,
+          task,
+          judged,
+          libVersion,
+          share,
+          runKey,
+        ),
+      finalizeUnkept: (mindId, share, runKey) =>
+        checks.finalizeUnkeptOutside(mindId, share, runKey),
+      clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
       giveBack: (task, share) => checks.giveBackOutside(task, share),
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
+      keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
+      markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
+        checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       show: (place) => events.emit("agents.citationShown", place),
@@ -7452,6 +7470,7 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: (value) => events.emit("agents.changed", value),
     called: (activity) => events.emit("agents.activity", activity),
     requested: (request) => events.emit("agents.request", request),
+    askedCheckEnded: (end) => events.emit("agents.askedCheckEnded", end),
     reportError: (error) => console.error(error),
   });
   agentsLocalModeChanged = () => agents.localModeChanged();
@@ -7811,19 +7830,28 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share) =>
-      agents.checkGrant(pairingId, mindId, stopped, share),
-    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped) =>
-      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped),
+    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix) =>
+      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated, runPrefix),
+    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated, runPrefix) =>
+      agents.replyCheckGrant(
+        pairingId,
+        turnId,
+        scopeMindId,
+        stopped,
+        called,
+        onRepeated,
+        runPrefix,
+      ),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     stillReading: (mindId) => checks.stillReading(mindId),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     progress: (mindId, share) => checks.progressOutside(mindId, share),
+    finalizeUnkept: (mindId, share, runPrefix) =>
+      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
-    onActivity: (listener) => events.on("agents.activity", listener),
     started: (event) => {
       activeOwnChecks.add(event.mindId);
       events.emit("agents.ownCheckStarted", event);

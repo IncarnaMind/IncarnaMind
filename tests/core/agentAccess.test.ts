@@ -24,10 +24,19 @@ import type { AgentCitation } from "../../src/core/agents/citations";
 import { createHandOverTurns } from "../../src/core/agents/handedFiles";
 import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
 import type { KeptRequest } from "../../src/core/agents/requests";
+import {
+  jsonResultSize,
+  SHEET_RESULT_MAX_BYTES,
+  SHEET_RESULT_MAX_TOKENS,
+} from "../../src/core/agents/sheetParts";
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import type { OutsideAnswer } from "../../src/core/answers";
 import { createElement } from "../../src/core/answers/blocks";
-import { newCheckShare } from "../../src/core/answers/checks/judgedOutside";
+import {
+  createSheetDeliveryStore,
+  newCheckShare,
+  type SheetDeliveryRecord,
+} from "../../src/core/answers/checks/judgedOutside";
 import type { OutsideCheck } from "../../src/core/answers/checks/mindCheck";
 import { recheckCitation } from "../../src/core/answers/citations";
 import {
@@ -133,6 +142,8 @@ function accessAnswering(
     trim: () => {
       throw new Error("Not called.");
     },
+    keepTaskOnly: () => undefined,
+    markTooLong: () => ({ ok: true, value: 0 }),
     checkRuns: createCheckRuns(),
     workings: createAgentWorkings(),
     handOverTurns: createHandOverTurns(),
@@ -145,7 +156,12 @@ function accessAnswering(
       documentsOf: () => new Set(),
     },
     requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
-    askedChecks: { holds: () => false, end: () => undefined },
+    askedChecks: {
+      holds: () => false,
+      end: () => undefined,
+      recordReportRefusal: () => 1,
+      clearReportRefusals: () => undefined,
+    },
     record: () => undefined,
     say: (key, params) => translate("en", key, params),
     language: () => "en",
@@ -1814,5 +1830,400 @@ describe("an example the User asks their AI in (#3791)", () => {
     );
     expect([...lentForReplyCheck.mindIds]).toEqual([EXAMPLE]);
     expect(lentForReplyCheck.documentIds).toEqual(["credit-results"]);
+  });
+
+  // protects=#3961 item 2: a search failure while drawing the next shared batch after landJudged wrote marks returns the committed report with the search failure named, and never counts toward report_check refusals; fails_when=drawShared rethrows after marks landed or increments report refusal count
+  it("returns the committed report and names the search failure when drawShared fails after marks land", async () => {
+    const note: Mind = {
+      id: "note-draw-fail",
+      title: "Draw fail note",
+      autoTitle: "",
+      kind: "note",
+      createdAt: AT,
+      updatedAt: AT,
+      folderId: "coast",
+    };
+    const share = {
+      all: new Set(["s1", "s2"]),
+      held: new Map<string, string>(),
+      landed: new Set<string>(),
+      unkept: new Set<string>(),
+      refused: new Set<string>(),
+      rechecked: new Set<string>(),
+      tasks: new Map<string, { numbers: number[]; lines: string[]; givenBack: boolean }>(),
+      left: 2,
+      next: 1,
+      every: false,
+    };
+    let searchCalls = 0;
+    let drawCalls = 0;
+    let refusalCalls = 0;
+    const reportedErrors: unknown[] = [];
+    const onRepeated = vi.fn();
+    const checkGrant: RunGrant = {
+      kind: "check",
+      mindId: note.id,
+      tools: CHECK_RUN_TOOLS,
+      share,
+      onRepeated,
+    };
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        minds: () => [note],
+        documentsIn: () => ["doc-1"],
+        libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
+          libraryLists({
+            source,
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
+            folderOf: new Map(),
+            tagNames: new Map(),
+            notes: mindIds.map((id) => ({ name: id, folderId: null })),
+          }),
+        search: async () => {
+          searchCalls += 1;
+          if (searchCalls >= 2) throw new Error("Search index failed.");
+          return [];
+        },
+        checkTask: (_mindId, _reach, _every, _lib, draw) => {
+          drawCalls += 1;
+          if (drawCalls === 1) {
+            draw?.share.tasks.set("t1", { numbers: [1], lines: ["s1"], givenBack: false });
+            draw?.share.held.set("s1", "t1");
+            if (draw) draw.share.left = 1;
+            return {
+              ok: true,
+              value: {
+                task: "t1",
+                sentences: [{ n: 1, text: "First sentence." }],
+                drawn: { cited: [[]], documentIds: ["doc-1"] },
+              },
+            };
+          }
+          draw?.share.tasks.set("t2", { numbers: [2], lines: ["s2"], givenBack: false });
+          draw?.share.held.set("s2", "t2");
+          if (draw) draw.share.left = 0;
+          return {
+            ok: true,
+            value: {
+              task: "t2",
+              sentences: [{ n: 2, text: "Second sentence." }],
+              drawn: { cited: [[]], documentIds: ["doc-1"] },
+            },
+          };
+        },
+        giveBack: (task, currentShare) => {
+          const entry = currentShare.tasks.get(task);
+          if (entry) entry.givenBack = true;
+          for (const [line, holder] of currentShare.held) {
+            if (holder === task) {
+              currentShare.held.delete(line);
+              currentShare.left += 1;
+            }
+          }
+        },
+        landJudged: () => ({
+          ok: true,
+          value: {
+            marked: 1,
+            unconfirmed: [],
+            unreported: [],
+            unknown: [],
+            changed: [],
+            changesNotKept: [],
+            explainIn: null,
+            evidenceUnkept: [],
+          },
+        }),
+        askedChecks: {
+          holds: () => false,
+          end: () => undefined,
+          recordReportRefusal: () => ++refusalCalls,
+          clearReportRefusals: () => undefined,
+        },
+        reportError: (error) => {
+          reportedErrors.push(error);
+        },
+      },
+      checkGrant,
+    );
+
+    const drawn = await access.checkMindYourself({ mindId: note.id });
+    expect(drawn.task).toBe("t1");
+
+    // Batch 1 lands cleanly, then drawing batch 2 fails in search: the report must succeed with
+    // marked: 1, name the search failure in `next`, give back t2, and never count as a refusal.
+    const reported = await access.reportCheck({
+      mindId: note.id,
+      task: "t1",
+      results: [{ n: 1, verdict: "not found", explanation: "Not in source." }],
+    });
+    expect(reported.marked).toBe(1);
+    expect(reported.unconfirmed).toEqual([]);
+    expect(reported.unreported).toEqual([]);
+    expect(reported.next).toContain(translate("en", "agents.check.nextDrawFailed"));
+    expect(refusalCalls).toBe(0);
+    expect(onRepeated).not.toHaveBeenCalled();
+    expect(reportedErrors).toHaveLength(1);
+    expect(share.tasks.get("t2")?.givenBack).toBe(true);
+  });
+
+  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and bounds sheets even when sentences is empty (already-checked workbook) (#3974); fails_when=invalid sheetsFrom is coerced to undefined or an already-checked workbook returns unbounded sheets past #3941
+  it("rejects invalid sheetsFrom and bounds sheets on already-checked workbooks (#3974)", async () => {
+    const hugeSheets = Array.from({ length: 15 }, (_, i) =>
+      [
+        `Sheet "Notes ${i + 1}":`,
+        ...Array.from(
+          { length: 50 },
+          (_, r) => `Row ${r + 1}: Note ${i + 1}.${r + 1} ${"x".repeat(60)}`,
+        ),
+      ].join("\n"),
+    );
+    const access = accessChecking(vi.fn(), undefined, {
+      checkTask: () => ({
+        ok: true,
+        value: {
+          task: "wb-done",
+          sentences: [],
+          sheets: hugeSheets,
+          framingSheets: hugeSheets,
+        },
+      }),
+      checkRecord: async () => ({
+        models: [],
+        sentences: [],
+      }),
+    });
+
+    for (const bad of [-1, 1.5, Number.NaN]) {
+      await expect(
+        access.checkMindYourself({ mindId: "note", sheetsFrom: bad }),
+      ).rejects.toMatchObject({ problem: "invalid" });
+    }
+
+    const done = await access.checkMindYourself({ mindId: "note" });
+    const size = jsonResultSize(done);
+    expect(size.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
+    expect(size.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
+    expect(done.sheetsNext).toBeDefined();
+    expect(done.how).toContain("before judging");
+
+    // Holding no active task for the Note (already checked, sentences = []) refuses sheetsFrom in plain words.
+    await expect(access.checkMindYourself({ mindId: "note", sheetsFrom: 0 })).rejects.toMatchObject(
+      {
+        problem: "invalid",
+      },
+    );
+  });
+
+  // protects=reportCheck fails closed when pendingSheets.mindId !== mind.id AND when !deps.sheetDelivery sees an unknown/undelivered task (#3974); fails_when=a mismatched mindId skips the framing gate or an absent sheetDelivery store lands a workbook verdict ungated
+  it("fails closed on sheetDelivery mindId mismatch and absent sheetDelivery store (#3974)", async () => {
+    const landJudged = vi.fn(() => ({
+      ok: true as const,
+      value: {
+        marked: 1,
+        unconfirmed: [],
+        unreported: [],
+        unknown: [],
+        changed: [],
+        changesNotKept: [],
+        explainIn: null,
+        evidenceUnkept: [],
+      },
+    }));
+    const noteA: Mind = {
+      id: "note-a",
+      title: "Note A",
+      autoTitle: "",
+      kind: "note",
+      createdAt: AT,
+      updatedAt: AT,
+      folderId: "coast",
+    };
+    const noteB: Mind = { ...noteA, id: "note-b", title: "Note B" };
+    const deliveries = new Map<string, SheetDeliveryRecord>([
+      [
+        "task-a",
+        {
+          mindId: "note-a",
+          task: "task-a",
+          connection: "connection",
+          pairingId: "pairing",
+          framingSheets: ['Sheet "PL":\nRow 1: Item | Amount'],
+          sheetsKey: "k",
+          requiredEnd: 10,
+          totalEntries: 10,
+          covered: [[0, 1]],
+          stale: false,
+        },
+      ],
+    ]);
+    const accessMismatch = accessChecking(vi.fn(), undefined, {
+      minds: () => [noteA, noteB],
+      landJudged,
+      sheetDelivery: {
+        isWorkbookTask: (task) => deliveries.has(task),
+        record: (entry) => {
+          deliveries.set(entry.task, entry);
+        },
+        forTask: (_connection, task) => deliveries.get(task),
+      },
+    });
+    await expect(
+      accessMismatch.reportCheck({
+        mindId: "note-b",
+        task: "task-a",
+        results: [{ n: 1, verdict: "not found" }],
+      }),
+    ).rejects.toMatchObject({ problem: "invalid" });
+    expect(landJudged).not.toHaveBeenCalled();
+
+    // Without deps.sheetDelivery, an unknown/undelivered task MUST fail closed (never land ungated).
+    const accessNoStore = accessChecking(vi.fn(), undefined, {
+      landJudged,
+      checkTask: () => ({
+        ok: true,
+        value: {
+          task: "plain-task",
+          sentences: [{ n: 1, text: "Revenue was 100." }],
+        },
+      }),
+    });
+    const blocked = await accessNoStore.reportCheck({
+      mindId: "note",
+      task: "undelivered-wb-task",
+      results: [{ n: 1, verdict: "not found" }],
+    });
+    expect(blocked.marked).toBe(0);
+    expect(blocked.next).toContain("sheetsFrom: 0");
+    expect(landJudged).not.toHaveBeenCalled();
+
+    // A non-workbook task drawn on that same connection still lands normally.
+    const drawnPlain = await accessNoStore.checkMindYourself({ mindId: "note" });
+    const landedPlain = await accessNoStore.reportCheck({
+      mindId: "note",
+      task: drawnPlain.task,
+      results: [{ n: 1, verdict: "not found" }],
+    });
+    expect(landedPlain.marked).toBe(1);
+    expect(landJudged).toHaveBeenCalledTimes(1);
+
+    // After a core restart (empty sheetDelivery + isWorkbookTask = false), a workbook Note refuses
+    // a reconstructed task as "changed" while a plain prose Note still reconstructs and lands.
+    const emptyStore = {
+      isWorkbookTask: () => false,
+      record: () => undefined,
+      forTask: () => undefined,
+    };
+    const restartWorkbook = accessChecking(vi.fn(), undefined, {
+      landJudged,
+      sheetDelivery: emptyStore,
+      checkSheets: () => ({
+        ok: true,
+        value: {
+          sheets: ['Sheet "PL":\nRow 1: Item | Amount'],
+          framingSheets: ['Sheet "PL":\nRow 1: Item | Amount'],
+          sheetFraming: [],
+        },
+      }),
+    });
+    await expect(
+      restartWorkbook.reportCheck({
+        mindId: "note",
+        task: "reconstructed-wb-task",
+        results: [{ n: 1, verdict: "not found" }],
+      }),
+    ).rejects.toMatchObject({ problem: "changed" });
+    expect(landJudged).toHaveBeenCalledTimes(1);
+
+    const restartPlain = accessChecking(vi.fn(), undefined, {
+      landJudged,
+      checkTask: () => ({ ok: true, value: { task: "nothing-left", sentences: [] } }),
+      sheetDelivery: emptyStore,
+      checkSheets: () => ({
+        ok: true,
+        value: { sheets: [], framingSheets: [], sheetFraming: [] },
+      }),
+    });
+    const plainAfterRestart = await restartPlain.reportCheck({
+      mindId: "note",
+      task: "reconstructed-plain-task",
+      results: [{ n: 1, verdict: "not found" }],
+    });
+    expect(plainAfterRestart.marked).toBe(1);
+    expect(landJudged).toHaveBeenCalledTimes(2);
+  });
+
+  // protects=the task a connection holds keeps its sheet delivery record while other connections fill the store past its size (#3974); fails_when=the held record is evicted and sheetsFrom is refused, leaving its report no way to read the sheets
+  it("keeps a held workbook task's sheet parts readable while other connections draw past the store's size (#3974)", async () => {
+    const sheets = Array.from({ length: 12 }, (_, i) =>
+      [
+        `Sheet "Notes ${i + 1}":`,
+        ...Array.from(
+          { length: 50 },
+          (_, r) => `Row ${r + 1}: Note ${i + 1}.${r + 1} ${"x".repeat(60)}`,
+        ),
+      ].join("\n"),
+    );
+    const store = createSheetDeliveryStore(new Set(["held-task"]));
+    const landJudged = vi.fn(() => ({
+      ok: true as const,
+      value: {
+        marked: 1,
+        unconfirmed: [],
+        unreported: [],
+        unknown: [],
+        changed: [],
+        changesNotKept: [],
+        explainIn: null,
+        evidenceUnkept: [],
+      },
+    }));
+    const access = accessChecking(vi.fn(), undefined, {
+      sheetDelivery: store,
+      landJudged,
+      checkTask: () => ({
+        ok: true,
+        value: {
+          task: "held-task",
+          sentences: [{ n: 1, text: "Revenue was 100.", cell: "Notes 1!B2" }],
+          sheets,
+          framingSheets: sheets,
+        },
+      }),
+      checkSheets: () => ({ ok: true, value: { sheets, framingSheets: sheets, sheetFraming: [] } }),
+    });
+    const held = await access.checkMindYourself({ mindId: "note" });
+    expect(held.task).toBe("held-task");
+    expect(held.sheetsNext).toBeDefined();
+
+    for (let i = 0; i < 250; i++) {
+      store.record({
+        mindId: "note",
+        task: `other-${i}`,
+        connection: "other",
+        pairingId: "other",
+        framingSheets: [],
+        sheetsKey: "",
+        requiredEnd: 0,
+        totalEntries: 0,
+        covered: [],
+        stale: false,
+      });
+    }
+    expect(store.forTask("other", "other-0")).toBeUndefined();
+
+    let cursor = held.sheetsNext;
+    while (cursor !== undefined) {
+      cursor = (await access.checkMindYourself({ mindId: "note", sheetsFrom: cursor })).sheetsNext;
+    }
+    const landed = await access.reportCheck({
+      mindId: "note",
+      task: "held-task",
+      results: [{ n: 1, verdict: "not found" }],
+    });
+    expect(landed.marked).toBe(1);
+    expect(landJudged).toHaveBeenCalledTimes(1);
   });
 });

@@ -104,6 +104,7 @@ import {
   framingReader,
   isPerCellWorkbook,
   judgedWithOf,
+  liveSheetFramingText,
   liveSheetText,
   readingOf,
   resolveWorkbookBasisFromBlocks,
@@ -667,6 +668,7 @@ export function createMindCheck(options: MindCheckOptions) {
           (ANALYSIS_REASONS.has(shown.reason) ||
             shown.reason === "assistant-conclusion" ||
             shown.reason === "library-unsettled" ||
+            shown.reason === "too-long" ||
             (shown.reason === "found-elsewhere" && mark?.check.state !== "not-checked"));
         if (mark && settled) {
           held.push(mark.check.checkedAt);
@@ -831,6 +833,7 @@ export function createMindCheck(options: MindCheckOptions) {
       verification: Verification | null;
       tableCache: TableCache;
       liveSheets: Record<string, string> | undefined;
+      framingSheets: Record<string, string> | undefined;
       resolvedBasis: ResolvedWorkbookBasis | undefined;
       layouts: Map<Y.XmlElement, TableLayout>;
       framing(element: Y.XmlElement): string;
@@ -858,6 +861,7 @@ export function createMindCheck(options: MindCheckOptions) {
       const verification = blocks.doc ? verificationOf(blocks.doc) : null;
       const tableCache = createTableCache();
       const liveSheets = verification ? liveSheetText(blocks, verification) : undefined;
+      const framingSheets = verification ? liveSheetFramingText(blocks, verification) : undefined;
       const resolvedBasis =
         verification && isPerCellWorkbook(verification)
           ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
@@ -869,6 +873,7 @@ export function createMindCheck(options: MindCheckOptions) {
         verification,
         tableCache,
         liveSheets,
+        framingSheets,
         resolvedBasis,
         layouts: new Map<Y.XmlElement, TableLayout>(),
         framing: framingReader(options.mindTitle?.(mindId) ?? ""),
@@ -922,7 +927,15 @@ export function createMindCheck(options: MindCheckOptions) {
         checkedAt,
         ...(reach && { outside: true as const }),
       };
-      const { verification, tableCache, liveSheets, resolvedBasis, layouts, framing } = placement;
+      const {
+        verification,
+        tableCache,
+        liveSheets,
+        framingSheets,
+        resolvedBasis,
+        layouts,
+        framing,
+      } = placement;
       const rowClaim = sentence.figures?.some(
         (figure) =>
           figure.locator.kind === "text" && figure.locator.from.blockId !== sentence.blockId,
@@ -933,7 +946,7 @@ export function createMindCheck(options: MindCheckOptions) {
       // A line of a deck or workbook is judged with its slide or sheet, as the file's check judges it (#3455, #3506).
       const framed =
         deckSaidOf(sentence, verification, tableCache) ??
-        sheetSaidOf(sentence, verification, liveSheets, tableCache);
+        sheetSaidOf(sentence, verification, liveSheets, tableCache, framingSheets);
       mark.judgedWith = framed
         ? { file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache) }
         : { framing: framing(sentence.element) };

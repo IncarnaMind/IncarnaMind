@@ -95,6 +95,8 @@ const FAILURES: Record<ClaimCheckFailure, true> = {
   "analysis-unnamed": true,
   "working-not-sent": true,
   "assistant-conclusion": true,
+  "evidence-unkept": true,
+  "too-long": true,
 };
 export const CLAIM_CHECK_FAILURES: readonly ClaimCheckFailure[] = Object.keys(FAILURES).filter(
   (key): key is ClaimCheckFailure => Object.hasOwn(FAILURES, key),
@@ -312,7 +314,8 @@ function citationOf(value: unknown): CitationAttributes | null {
   if (nullable.some((key) => value[key] !== null && typeof value[key] !== "string")) return null;
   if (
     [value.pageFrom, value.pageTo].some(
-      (page) => page !== null && (typeof page !== "number" || !Number.isInteger(page) || page < 1),
+      (page) =>
+        page !== null && (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1),
     )
   )
     return null;

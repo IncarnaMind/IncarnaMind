@@ -52,7 +52,12 @@ import { versionsWithLibrary } from "../../src/shared/libraryFacts";
 import { mindCheckOf, sentenceKey, writeMindCheck } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
 import { writeOpinionSentences } from "../../src/shared/opinions";
-import { decideProposals, NODE_CHARACTER, recordProposalRequest } from "../../src/shared/proposals";
+import {
+  decideProposals,
+  NODE_CHARACTER,
+  pendingProposals,
+  recordProposalRequest,
+} from "../../src/shared/proposals";
 import { agentSocketAnswers } from "../helpers/agentClients";
 import {
   agentsAdapter,
@@ -1049,8 +1054,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await looked.ended()).toMatchObject({ state: "failed", problem: "no-reply" });
   });
 
-  // protects=a request that ended at the run's limit with work still in the background lands with what its AI had said, and the line says that work was stopped, kept with the conversation (#3897); fails_when=its words are lost, or it reads as a plain landed reply as though everything finished
-  it("lands with what was said when work in the background was stopped", async () => {
+  // protects=a request whose background work was stopped with nothing changed fails with problem "background-stopped" (keeping its interim reply and offering Try again), while one that did change something lands with the background-stopped notice (#3897, #3976); fails_when=a no-write background stop looks cleanly finished, or its words are lost
+  it("fails with background-stopped when background work was stopped with nothing changed, and lands when something changed", async () => {
     const run = runner(async () => ({
       kind: "finished",
       reply: "Reading the interviews in parallel now.",
@@ -1059,12 +1064,235 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, ended } = await written(run.adapter);
     const convId = convOf(await core.askInNote({ mindId, words: "summarise the interviews" }));
     expect(await ended()).toMatchObject({
-      state: "landed",
+      state: "failed",
       problem: "background-stopped",
       reply: "Reading the interviews in parallel now.",
     });
     expect(await core.noteConversation(convId)).toMatchObject([
+      { outcome: "failed", problem: "background-stopped" },
+    ]);
+
+    // When the run DID change the Note (e.g. applied a proposal before background stopped), it lands with the notice.
+    const changed = runner(async (agent) => {
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: changedEnv.mindId, named: true },
+        }),
+      );
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: changedEnv.mindId,
+          version: read.version,
+          changes: [{ paragraph: "¶2", text: "Partial summary written." }],
+        },
+      });
+      return {
+        kind: "finished",
+        reply: "Wrote partial summary; one helper was still running.",
+        backgroundStopped: true,
+      };
+    });
+    const changedEnv = await written(changed.adapter);
+    const changedConv = convOf(
+      await changedEnv.core.askInNote({ mindId: changedEnv.mindId, words: "summarise" }),
+    );
+    expect(await changedEnv.ended()).toMatchObject({
+      state: "landed",
+      problem: "background-stopped",
+    });
+    expect(await changedEnv.core.noteConversation(changedConv)).toMatchObject([
       { outcome: "landed", problem: "background-stopped" },
+    ]);
+  });
+
+  // protects=a request whose AI changed the Note, or wrote a page, before a limit stopped it lands with that work and why it stopped, kept with the conversation; one that changed nothing before the same limit still fails (#3955); fails_when=the User reads "stopped before it finished" with Try again, which makes it again, over work that is there
+  it("lands what a request did before a limit stopped it, with why it stopped", async () => {
+    const changing = runner(async (agent, request) => {
+      await rewrite(agent, mindIdOf(request), [[FARES, FARES.toUpperCase()]]);
+      return { kind: "failed", reason: "too-much" };
+    });
+    const changed = await written(changing.adapter);
+    const convId = convOf(
+      await changed.core.askInNote({ mindId: changed.mindId, words: "in capitals" }),
+    );
+    const end = await changed.ended();
+    expect(end).toMatchObject({ state: "landed", problem: "too-much" });
+    expect(end?.applied.map((each) => each.mindId)).toEqual([changed.mindId]);
+    expect(await changed.core.noteConversation(convId)).toMatchObject([
+      { outcome: "landed", problem: "too-much" },
+    ]);
+
+    const publishing = runner(async (agent) => {
+      await agent.callTool({ name: "publish_canvas", arguments: PAGE });
+      return { kind: "failed", reason: "timeout" };
+    });
+    const published = await written(publishing.adapter);
+    await published.core.askInNote({ mindId: published.mindId, words: "make a page of it" });
+    expect(await published.ended()).toMatchObject({ state: "landed", problem: "timeout" });
+
+    const idle = runner(async () => ({ kind: "failed", reason: "too-much" }));
+    const nothing = await written(idle.adapter);
+    await nothing.core.askInNote({ mindId: nothing.mindId, words: "in capitals" });
+    expect(await nothing.ended()).toMatchObject({ state: "failed", problem: "too-much" });
+  });
+
+  // protects=a request whose AI said it waits on work in the background, then failed in the turn it took up once that work ended, is never a finished answer: with nothing changed it fails with its own problem, its words still shown, and Try again; with a change made it lands with why it ended early, with no Try again to make the change twice; a limit that ended it while the work still ran, with nothing changed, fails with that limit's own problem, its words still shown (#3955); fails_when=the User reads "I'll report its output when it finishes" as the answer, a second press writes twice, or the line says the work was stopped where the run kept too much
+  it("ends a request whose turn failed after its words early, never as their answer", async () => {
+    const WAITING = "Started in the background; I'll report its output when it finishes.";
+    const idle = runner(async () => ({ kind: "finished", reply: WAITING, endedBy: "other" }));
+    const nothing = await written(idle.adapter);
+    const convId = convOf(
+      await nothing.core.askInNote({ mindId: nothing.mindId, words: "count the late crossings" }),
+    );
+    expect(await nothing.ended()).toMatchObject({
+      state: "failed",
+      problem: "failed",
+      reply: WAITING,
+    });
+    expect(await nothing.core.noteConversation(convId)).toMatchObject([
+      { outcome: "failed", problem: "failed", reply: WAITING },
+    ]);
+
+    const changing = runner(async (agent, request) => {
+      await rewrite(agent, mindIdOf(request), [[FARES, FARES.toUpperCase()]]);
+      return { kind: "finished", reply: WAITING, endedBy: "service" };
+    });
+    const changed = await written(changing.adapter);
+    await changed.core.askInNote({ mindId: changed.mindId, words: "in capitals" });
+    const end = await changed.ended();
+    expect(end).toMatchObject({ state: "landed", problem: "service", reply: WAITING });
+    expect(end?.applied.map((each) => each.mindId)).toEqual([changed.mindId]);
+
+    const running = runner(async () => ({
+      kind: "finished",
+      reply: WAITING,
+      backgroundStopped: true,
+      endedBy: "too-much",
+    }));
+    const kept = await written(running.adapter);
+    await kept.core.askInNote({ mindId: kept.mindId, words: "count the late crossings" });
+    expect(await kept.ended()).toMatchObject({
+      state: "failed",
+      problem: "too-much",
+      reply: WAITING,
+    });
+  });
+
+  // protects=backgroundNoReply fails a run ONLY when it said nothing at all and changed nothing; an honest read-only answer given before helpers closed lands normally, and a queued follow-up message sent while helpers run is never lost when a turn fails (#3976); fails_when=an honest read-only answer is marked failed or a follow-up message is dropped on failure
+  it("fails on backgroundNoReply only when the run said nothing at all, and preserves queued messages on failure", async () => {
+    const interim = "Here is the read-only summary from the documents.";
+    // Honest read-only answer before helpers closed + empty post-helper wake -> LANDS cleanly.
+    const honest = runner(async () => ({
+      kind: "finished",
+      reply: interim,
+      backgroundNoReply: true,
+    }));
+    const honestEnv = await written(honest.adapter);
+    const honestConv = convOf(
+      await honestEnv.core.askInNote({ mindId: honestEnv.mindId, words: "summarise" }),
+    );
+    expect(await honestEnv.ended()).toMatchObject({
+      state: "landed",
+      problem: null,
+      reply: interim,
+    });
+    expect(await honestEnv.core.noteConversation(honestConv)).toMatchObject([
+      { outcome: "landed", problem: null, reply: interim },
+    ]);
+
+    // Zero reply anywhere in the run + backgroundNoReply + changedNothing -> FAILED + background-stopped.
+    const silent = runner(async () => ({
+      kind: "finished",
+      reply: "",
+      backgroundNoReply: true,
+    }));
+    const silentEnv = await written(silent.adapter);
+    const silentConv = convOf(
+      await silentEnv.core.askInNote({ mindId: silentEnv.mindId, words: "summarise" }),
+    );
+    expect(await silentEnv.ended()).toMatchObject({
+      state: "failed",
+      problem: "background-stopped",
+      reply: "",
+    });
+    expect(await silentEnv.core.noteConversation(silentConv)).toMatchObject([
+      { outcome: "failed", problem: "background-stopped" },
+    ]);
+
+    // A User message sent while helpers are running is NEVER dropped when the turn fails with timeout.
+    const firstTurn = Promise.withResolvers<{ kind: "failed"; reason: "timeout" }>();
+    const queuedRun = runner(async () => await firstTurn.promise);
+    const queuedEnv = await written(queuedRun.adapter);
+    const convId = convOf(
+      await queuedEnv.core.askInNote({ mindId: queuedEnv.mindId, words: "first request" }),
+    );
+    await queuedEnv.core.askInNote({ mindId: queuedEnv.mindId, words: "second while waiting" });
+    firstTurn.resolve({ kind: "failed", reason: "timeout" });
+    expect(await queuedEnv.ended()).toMatchObject({ state: "failed", problem: "timeout" });
+    const turns = await queuedEnv.core.noteConversation(convId);
+    expect(turns).toMatchObject([
+      { request: "first request", outcome: "failed", problem: "timeout" },
+      { request: "second while waiting", outcome: "unsent" },
+    ]);
+  });
+
+  // protects=quiet-waiting stall (stoppedAnswering:true) lands with problem "stalled" when something was said (P3) or changed (P4) with no Try again, and fails with problem "stalled" when nothing was said and nothing changed (P2) (#3976); fails_when=P3 loses its reply, P4 shows failed+Try again next to a landed write, or P2 looks landed
+  it("lands with stalled notice on stoppedAnswering when something was said or changed, and fails when nothing was", async () => {
+    // P3: reply kept, nothing changed -> lands with stalled notice.
+    const p3 = runner(async () => ({
+      kind: "finished",
+      reply: "Here is the read-only answer.",
+      stoppedAnswering: true,
+    }));
+    const p3Env = await written(p3.adapter);
+    const p3Conv = convOf(await p3Env.core.askInNote({ mindId: p3Env.mindId, words: "summarise" }));
+    expect(await p3Env.ended()).toMatchObject({
+      state: "landed",
+      problem: "stalled",
+      reply: "Here is the read-only answer.",
+    });
+    expect(await p3Env.core.noteConversation(p3Conv)).toMatchObject([
+      { outcome: "landed", problem: "stalled", reply: "Here is the read-only answer." },
+    ]);
+
+    // P4: no reply, Note changed -> lands with stalled notice.
+    const p4 = runner(async (agent) => {
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: p4Env.mindId, named: true },
+        }),
+      );
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: p4Env.mindId,
+          version: read.version,
+          changes: [{ paragraph: "¶2", text: "Written silently." }],
+        },
+      });
+      return { kind: "finished", reply: "", stoppedAnswering: true };
+    });
+    const p4Env = await written(p4.adapter);
+    const p4Conv = convOf(await p4Env.core.askInNote({ mindId: p4Env.mindId, words: "write it" }));
+    expect(await p4Env.ended()).toMatchObject({ state: "landed", problem: "stalled" });
+    expect(await p4Env.core.noteConversation(p4Conv)).toMatchObject([
+      { outcome: "landed", problem: "stalled" },
+    ]);
+
+    // P2: no reply, nothing changed -> fails with stalled (Try again).
+    const p2 = runner(async () => ({
+      kind: "finished",
+      reply: "",
+      stoppedAnswering: true,
+    }));
+    const p2Env = await written(p2.adapter);
+    const p2Conv = convOf(await p2Env.core.askInNote({ mindId: p2Env.mindId, words: "summarise" }));
+    expect(await p2Env.ended()).toMatchObject({ state: "failed", problem: "stalled", reply: "" });
+    expect(await p2Env.core.noteConversation(p2Conv)).toMatchObject([
+      { outcome: "failed", problem: "stalled" },
     ]);
   });
 
@@ -1425,14 +1653,15 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       const one = await change(first.version, [
         { paragraph: nameOf(first.markdown, FERRY), text: "The ferry carried 214,500 passengers." },
       ]);
-      seen.push(one.markdown);
-      const ferry = nameOf(one.markdown, "214,500");
-      const two = await change(one.version, [
+      const afterOne = await read();
+      seen.push(afterOne.markdown);
+      const ferry = nameOf(afterOne.markdown, "214,500");
+      await change(one.version, [
         { paragraph: ferry, text: "The ferry carried 214,500 passengers, a record." },
         { paragraph: `${ferry}+`, text: "Most of them travel before nine." },
-        { paragraph: nameOf(one.markdown, FARES), remove: true },
+        { paragraph: nameOf(afterOne.markdown, FARES), remove: true },
       ]);
-      seen.push(two.markdown);
+      seen.push((await read()).markdown);
       userTypes();
       seen.push((await read()).markdown);
       return { kind: "finished", reply: "Done." };
@@ -1511,12 +1740,12 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         }),
       );
       expect(done.status).toBe("applied");
-      seen.result = done.markdown;
       const again = structured<{ markdown: string; version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
       );
+      seen.result = again.markdown;
       seen.again = again.markdown;
-      seen.twice = structured(
+      const twice = structured<{ status: string }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -1526,18 +1755,23 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
+      const afterTwice = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      seen.twice = { status: twice.status, markdown: afterTwice.markdown };
       const other = structured<{ version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
       );
-      seen.elsewhere = structured<{ status: string; markdown: string }>(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId: otherId,
-            version: other.version,
-            changes: [{ paragraph: "¶1", remove: true }],
-          },
-        }),
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: otherId,
+          version: other.version,
+          changes: [{ paragraph: "¶1", remove: true }],
+        },
+      });
+      seen.elsewhere = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
       ).markdown;
       return { kind: "finished", reply: "Done." };
     });
@@ -1619,7 +1853,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       const other = structured<{ version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
       );
-      seen.elsewhere = structured<{ status: string; markdown: string }>(
+      seen.elsewhere = structured<{ status: string }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -1628,6 +1862,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             changes: [{ paragraph: "¶1", text: "Fares rose by a tenth." }],
           },
         }),
+      );
+      seen.elsewhereRead = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
       );
       seen.again = structured<{ markdown: string; version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
@@ -1641,6 +1878,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             changes: [{ paragraph: "¶2", text: "Fares rose by a tenth this year." }],
           },
         }),
+      );
+      seen.twiceRead = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
       );
       return { kind: "finished", reply: "Shortened the fares." };
     });
@@ -1661,9 +1901,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const again = seen.again as { markdown: string; version: string };
     expect(result.status).toBe("applied");
     expect(result.waitingInNote).toBe(0);
-    // The result and a later read show the change in, marked as this request's own: not waiting,
+    // A read back shows the change in, marked as this request's own: not waiting,
     // its Citation read back as a token, as an ordinary read gives it.
-    for (const markdown of [result.markdown, again.markdown]) {
+    for (const markdown of [again.markdown]) {
       expect(markdown).toContain(`¶2${yours} Fares rose by a tenth.`);
       expect(markdown).toContain(`${yours} The council meets the ferry company in January.`);
       expect(markdown).toMatch(
@@ -1676,17 +1916,19 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     }
     // An outside agent reads the Note as it is meanwhile; another Note's change waits there.
     expect((seen.outside as { markdown: string }).markdown).toContain(`¶2 ${waiting} ${FARES}`);
-    const elsewhere = seen.elsewhere as { status: string; markdown: string };
+    const elsewhere = seen.elsewhere as { status: string };
+    const elsewhereRead = seen.elsewhereRead as { markdown: string };
     expect(elsewhere.status).toBe("waiting");
-    expect(elsewhere.markdown).toContain(`¶1 ${waiting}`);
-    expect(elsewhere.markdown).not.toContain(yours);
+    expect(elsewhereRead.markdown).toContain(`¶1 ${waiting}`);
+    expect(elsewhereRead.markdown).not.toContain(yours);
     // Its names and version are the Note's, so a next change is placed as it reads, and replaces
     // the first there: in the Note once the request ends, never for the User to accept.
     expect(again.version).toBe(result.version);
-    const twice = seen.twice as { status: string; markdown: string; waitingInNote: number };
+    const twice = seen.twice as { status: string; waitingInNote: number };
+    const twiceRead = seen.twiceRead as { markdown: string };
     expect(twice.status).toBe("applied");
     expect(twice.waitingInNote).toBe(0);
-    expect(twice.markdown).toContain(`¶2${yours} Fares rose by a tenth this year.`);
+    expect(twiceRead.markdown).toContain(`¶2${yours} Fares rose by a tenth this year.`);
     // The window that asked puts it in once the request ends: once, the paragraph added once.
     await core.applyAskedChanges({
       answerId: end?.turnId ?? "",
@@ -1749,7 +1991,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             },
           }),
         );
-        seen.first = first;
+        const afterFirst = structured<{ markdown: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        seen.first = { ...first, markdown: afterFirst.markdown };
         const found = structured<{ passages: { passageId: string }[] }>(
           await agent.callTool({ name: "search", arguments: { query: "ferry passengers 2025" } }),
         ).passages;
@@ -1760,7 +2005,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
               arguments: { citations: found.map(({ passageId }) => ({ passageId, quote: FERRY })) },
             }),
           ).citations.find((each) => each.cite !== null)?.cite ?? "";
-        seen.second = structured<Proposed>(
+        const second = structured<Proposed>(
           await agent.callTool({
             name: "propose_changes",
             arguments: {
@@ -1776,6 +2021,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             },
           }),
         );
+        const afterSecond = structured<{ markdown: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        seen.second = { ...second, markdown: afterSecond.markdown };
         return { kind: "finished", reply: "Done." };
       });
       const { core, mindId, client, ended } = await written(run.adapter);
@@ -1857,7 +2106,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
-      shown = first.markdown;
+      shown = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      ).markdown;
       again = structured(
         await agent.callTool({
           name: "propose_changes",
@@ -1927,7 +2178,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
-      again = structured(
+      const second = structured<{ status: string }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -1937,6 +2188,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
+      const afterSecond = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      again = { status: second.status, markdown: afterSecond.markdown };
       return { kind: "finished", reply: "Done." };
     });
     const { core, mindId, client, ended } = await written(run.adapter);
@@ -2030,7 +2285,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           changes: [{ paragraph: "¶2", text: "Fares fell." }],
         },
       });
-      again = structured(
+      const back = structured<{ status: string }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -2040,6 +2295,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
+      const afterBack = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      again = { status: back.status, markdown: afterBack.markdown };
       return { kind: "finished", reply: "Done." };
     });
     const { core, mindId, client, ended } = await written(run.adapter);
@@ -2191,18 +2450,20 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       const read = structured<{ version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
       );
-      results.push(
-        structured(
-          await agent.callTool({
-            name: "propose_changes",
-            arguments: {
-              mindId,
-              version: read.version,
-              changes: [{ paragraph: targetOther ? "¶1" : "¶2", text: "Fares rose by a tenth." }],
-            },
-          }),
-        ),
+      const proposed = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: targetOther ? "¶1" : "¶2", text: "Fares rose by a tenth." }],
+          },
+        }),
       );
+      const after = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      results.push({ status: proposed.status, markdown: after.markdown });
       return { kind: "finished", reply: "" };
     });
     const { core, mindId, claude, ended, selectionOf, otherId } = await written(run.adapter);
@@ -2228,7 +2489,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const read = structured<{ version: string }>(
       await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
     );
-    const outside = structured<{ status: string; markdown: string }>(
+    const outside = structured<{ status: string }>(
       await agent.callTool({
         name: "propose_changes",
         arguments: {
@@ -2239,7 +2500,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       }),
     );
     expect(outside.status).toBe("applied");
-    expect(outside.markdown).toContain("Fares rose by a tenth.");
+    const outsideRead = structured<{ markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
+    );
+    expect(outsideRead.markdown).toContain("Fares rose by a tenth.");
   });
 
   // protects=one conversation per Note: the first request starts it under an id IncarnaMind makes, every later one continues it in the same working folder; a conversation the agent no longer has starts anew once, and says so; fails_when=a follow-up starts a new conversation, or a cleared one fails the request
@@ -5525,6 +5789,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   it("marks AI-inserted charts and analysis tables unchecked in an already-checked Note and keeps uncovered blocks across report_check", async () => {
     let createdId = "";
     let paragraphTask = "";
+    let paragraphN = 1;
     let citedFerry = "";
     const run = runner(async (agent, request) => {
       if (request.prompt.includes("create checked note")) {
@@ -5573,10 +5838,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             changes: [{ paragraph: "¶1+", text: FARES }],
           },
         });
-        const task = structured<{ task: string }>(
+        const task = structured<{ task: string; sentences: { n: number }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
         );
         paragraphTask = task.task;
+        paragraphN = task.sentences[0]?.n ?? 1;
         return { kind: "finished", reply: "Added paragraph." };
       }
       if (request.prompt.includes("insert table and chart")) {
@@ -5612,7 +5878,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           arguments: {
             mindId: createdId,
             task: paragraphTask,
-            results: [{ n: 1, verdict: "not found", explanation: "Not in the report." }],
+            results: [{ n: paragraphN, verdict: "not found", explanation: "Not in the report." }],
           },
         });
         return { kind: "finished", reply: "Reported paragraph." };
@@ -6031,6 +6297,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     }) => {
       let noteId = "";
       let savedTask = "";
+      let savedN = 1;
       let citedA = "";
       const run = runner(async (agent, request) => {
         if (!citedA) {
@@ -6090,6 +6357,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           expect(task.sentences).toHaveLength(1);
           savedTask = task.task;
+          savedN = task.sentences[0]?.n ?? 1;
           // Wrong calculation figure -> worked is null -> lands no mark, must stay unchecked!
           const reported = structured<{
             marked: number;
@@ -6103,7 +6371,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
                 task: savedTask,
                 results: [
                   {
-                    n: 1,
+                    n: savedN,
                     verdict: "supported",
                     cites: [citedA],
                     working: {
@@ -6117,7 +6385,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           expect(reported.marked).toBe(0);
-          expect(reported.unconfirmed).toEqual([1]);
+          expect(reported.unconfirmed).toEqual([savedN]);
           expect(reported.unreported).toEqual([]);
           return { kind: "finished", reply: "Stopped after unconfirmed calculation." };
         }
@@ -6134,7 +6402,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               task: savedTask,
               results: [
                 {
-                  n: 1,
+                  n: savedN,
                   verdict: "supported",
                   cites: [citedA],
                   working: {
@@ -6307,6 +6575,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           expect(tA.sentences).toHaveLength(1);
           taskA = tA.task;
+          const nA = tA.sentences[0]?.n ?? 1;
           // Now an accepted outside write appends AI sentence B to that SAME paragraph (¶2) without changing A.
           const read2 = structured<{ version: string }>(
             await agent.callTool({
@@ -6331,7 +6600,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               arguments: {
                 mindId: aiAppendNoteId,
                 task: taskA,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                results: [{ n: nA, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
@@ -6352,7 +6621,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               arguments: {
                 mindId: aiAppendNoteId,
                 task: tB.task,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                results: [{ n: tB.sentences[0]?.n ?? 1, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
@@ -6415,7 +6684,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             arguments: {
               mindId: userTypeNoteId,
               task: taskUser,
-              results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+              results: [{ n: tU.sentences[0]?.n ?? 1, verdict: "supported", cites: [citedA] }],
             },
           }),
         );
@@ -8530,20 +8799,26 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
           "| West Lake | Zhou |",
           "| East Pier | Lin |",
         ].join("\n");
-        const done = structured<Proposed & { markdown: string }>(
+        const done = structured<Proposed>(
           await change(agent, mindId, version, [{ paragraph: "¶2+", text: table }]),
         );
         expect(done.status).toBe("applied");
-        expect(done.markdown).toMatch(/\| ¶\d+✓ Store \| ¶\d+✓ Manager \|/);
-        expect(done.markdown).toMatch(/\| --- \| --- \|/);
-        expect(done.markdown).toMatch(/\| ¶\d+✓ West Lake \| ¶\d+✓ Zhou \|/);
-        const match = done.markdown.match(/(¶\d+)✓ Zhou/);
+        const afterTable = await readNamed(agent, mindId);
+        expect(afterTable.markdown).toMatch(/\| ¶\d+✓ Store \| ¶\d+✓ Manager \|/);
+        expect(afterTable.markdown).toMatch(/\| --- \| --- \|/);
+        expect(afterTable.markdown).toMatch(/\| ¶\d+✓ West Lake \| ¶\d+✓ Zhou \|/);
+        const match = afterTable.markdown.match(/(¶\d+)✓ Zhou/);
         cellName = match?.[1] ?? "";
         toldVersion = done.version;
       } else if (run.runs.length === 2) {
-        results.push(
-          await change(agent, mindId, toldVersion, [{ paragraph: cellName, text: "Zhou Xiaowen" }]),
-        );
+        const res = await change(agent, mindId, toldVersion, [
+          { paragraph: cellName, text: "Zhou Xiaowen" },
+        ]);
+        const afterCell = await readNamed(agent, mindId);
+        const s = res as { structuredContent?: Record<string, unknown> };
+        if (s.structuredContent)
+          s.structuredContent = { ...s.structuredContent, markdown: afterCell.markdown };
+        results.push(res);
       } else {
         results.push(
           await change(agent, mindId, toldVersion, [{ paragraph: cellName, text: "Stale edit" }]),
@@ -8666,13 +8941,15 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
         // Every line of the table on both pages is a complete pipe row and no ¶N name is cut at page edge.
         expect(page1Text.trimEnd().endsWith("|")).toBe(true);
         expect(page1Text).not.toMatch(/¶\d*$/);
+        // Page 2 repeats the table's own name and its heading rows before its next rows (#3958).
         const p2Lines = page2Text.split("\n");
-        expect(p2Lines[0]).toMatch(/^\| ¶\d+ Store \| ¶\d+ Region \| ¶\d+ Notes \|$/);
-        expect(p2Lines[1]).toBe("| --- | --- | --- |");
-        expect(p2Lines[2]).toMatch(/^\| ¶\d+ Store-\d{3} \|/);
+        expect(p2Lines[0]).toBe(page1Text.split("\n").find((line) => /^¶\d+$/.test(line)));
+        expect(p2Lines[1]).toMatch(/^\| ¶\d+ Store \| ¶\d+ Region \| ¶\d+ Notes \|$/);
+        expect(p2Lines[2]).toBe("| --- | --- | --- |");
+        expect(p2Lines[3]).toMatch(/^\| ¶\d+ Store-\d{3} \|/);
 
         // Pick the first data row on page 2 and rewrite its Notes cell.
-        const rowMatch = p2Lines[2]?.match(
+        const rowMatch = p2Lines[3]?.match(
           /^\| ¶\d+ (Store-\d{3}) \| ¶\d+ Region-\d{3} \| (¶\d+) /,
         );
         targetStore = rowMatch?.[1] ?? "";
@@ -8715,5 +8992,638 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       .flatMap((p) => (p.content ?? []).map((t) => t.text ?? ""))
       .join("");
     expect(notesCellText).toBe(`Updated page-2 notes for ${targetStore}`);
+  });
+
+  // protects=in a Note's conversation, rows added after a table's last cell join the table, a later call in the same request replaces the table by its name over those rows, and a table of 210 rows goes by its name in one change (#3958); fails_when=the rows land beside the table, the later call leaves a second table or an empty one, or taking the big table out needs a change per cell
+  it("adds a table's rows, replaces it by its name over them, and takes a 210-row table out by its name (#3958)", async () => {
+    const pipeRows = (rows: string[][]) => rows.map((cells) => `| ${cells.join(" | ")} |`);
+    const small = [
+      ...pipeRows([["Route", "Drops"]]),
+      "| --- | --- |",
+      ...pipeRows([
+        ["Eastbrook", "23"],
+        ["Mill Cross", "17"],
+      ]),
+    ].join("\n");
+    const big = [
+      ...pipeRows([["Store", "Waste"]]),
+      "| --- | --- |",
+      ...pipeRows(Array.from({ length: 210 }, (_, at) => [`Store ${at + 1}`, `${at + 10}`])),
+    ].join("\n");
+    const tableName = (markdown: string) => markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "";
+    const lastCell = (markdown: string) =>
+      [...markdown.matchAll(/\| (¶\d+)✓? [^|]*\|$/gm)].at(-1)?.[1] ?? "";
+    const statuses: string[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      const propose = async (changes: Record<string, unknown>[]) => {
+        const { version } = await readNamed(agent, mindId);
+        const done = structured<Proposed>(await change(agent, mindId, version, changes));
+        statuses.push(done.status);
+      };
+      if (run.runs.length === 1) {
+        await propose([{ paragraph: "¶2+", text: `${small}\n\n${big}` }]);
+      } else if (run.runs.length === 2) {
+        const read = await readNamed(agent, mindId);
+        const rows = read.markdown.split("\n\n").find((part) => part.includes("Eastbrook"));
+        const smallName = tableName(rows ?? "");
+        await propose([
+          { paragraph: `${lastCell(rows ?? "")}+`, text: "| Saltgate | 9 |\n| Harrowgate | 12 |" },
+        ]);
+        await propose([
+          {
+            paragraph: smallName,
+            text: [
+              ...pipeRows([["Route", "Drops"]]),
+              "| --- | --- |",
+              ...pipeRows([
+                ["Eastbrook", "23"],
+                ["Saltgate", "11"],
+                ["Harrowgate", "12"],
+              ]),
+            ].join("\n"),
+          },
+        ]);
+      } else {
+        const read = await readNamed(agent, mindId);
+        const parts = read.markdown.split("\n\n");
+        const bigName = tableName(parts.find((part) => part.includes("Store 210")) ?? "");
+        await propose([{ paragraph: bigName, remove: true }]);
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core, mindId, client, ended } = await written(run.adapter);
+    const tables = () =>
+      ((readMind(client).toJSON().content ?? []) as { type?: string; content?: unknown[] }[])
+        .filter((node) => node.type === "table")
+        .map((table) =>
+          (
+            table.content as { content?: { content?: { content?: { text?: string }[] }[] }[] }[]
+          ).map((row) =>
+            (row.content ?? [])
+              .map((cell) =>
+                (cell.content ?? [])
+                  .flatMap((p) => (p.content ?? []).map((t) => t.text ?? ""))
+                  .join(""),
+              )
+              .join(" | "),
+          ),
+        );
+    await core.askInNote({ mindId, words: "add the route and store tables" });
+    await applyEnd(core, client, mindId, await ended());
+    expect(tables().map((rows) => rows.length)).toEqual([3, 211]);
+
+    await core.askInNote({ mindId, words: "add Saltgate and Harrowgate, drop Mill Cross" });
+    await applyEnd(core, client, mindId, await ended(2));
+    expect(statuses).toEqual(["applied", "applied", "applied"]);
+    expect(tables()[0]).toEqual([
+      "Route | Drops",
+      "Eastbrook | 23",
+      "Saltgate | 11",
+      "Harrowgate | 12",
+    ]);
+    expect(tables()).toHaveLength(2);
+
+    await core.askInNote({ mindId, words: "take the store table out" });
+    await applyEnd(core, client, mindId, await ended(3));
+    expect(statuses).toEqual(["applied", "applied", "applied", "applied"]);
+    expect(tables()).toHaveLength(1);
+    expect(pendingProposals(client.blocks)).toEqual([]);
+  });
+
+  // protects=in a Note's conversation, a row, a column or a table the AI took out reads as gone, as the User sees it (#3958); fails_when=the reading keeps an empty row or an empty table of names the AI took out, which real runs took for one left behind and took out again and again
+  it("reads a row, a column and a table the AI took out as gone (#3958)", async () => {
+    const readings: string[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        await change(agent, mindId, version, [
+          {
+            paragraph: "¶2+",
+            text: "| Route | Drops | Vans |\n| --- | --- | --- |\n| Eastbrook | 23 | 2 |\n| Mill Cross | 17 | 1 |\n| Saltgate | 9 | 1 |",
+          },
+        ]);
+        return { kind: "finished", reply: "" };
+      }
+      let read = await readNamed(agent, mindId);
+      const nameOf = (words: string) =>
+        read.markdown.match(new RegExp(`(¶\\d+) ${words} \\|`))?.[1] ?? "";
+      const table = read.markdown.match(/^¶\d+$/m)?.[0] ?? "";
+      await change(agent, mindId, read.version, [
+        { paragraph: nameOf("Mill Cross"), remove: true },
+        { paragraph: nameOf("17"), remove: true },
+        { paragraph: nameOf("1"), remove: true },
+      ]);
+      read = await readNamed(agent, mindId);
+      const vans = [nameOf("Vans"), nameOf("2"), read.markdown.match(/(¶\d+) 1 \|/)?.[1] ?? ""];
+      await change(
+        agent,
+        mindId,
+        read.version,
+        vans.map((paragraph) => ({ paragraph, remove: true })),
+      );
+      read = await readNamed(agent, mindId);
+      readings.push(read.markdown);
+      await change(agent, mindId, read.version, [{ paragraph: table, remove: true }]);
+      readings.push((await readNamed(agent, mindId)).markdown);
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the route table" });
+    await applyEnd(core, client, mindId, await ended());
+    await core.askInNote({ mindId, words: "drop Mill Cross and the vans, then the table" });
+    await applyEnd(core, client, mindId, await ended(2));
+
+    const [rowAndColumn = "", whole = ""] = readings;
+    expect(rowAndColumn).toMatch(
+      /^¶3\n\| ¶4 Route \| ¶5 Drops \|\n\| --- \| --- \|\n\| ¶7 Eastbrook \| ¶8 23 \|\n\| ¶13 Saltgate \| ¶14 9 \|$/m,
+    );
+    expect(rowAndColumn).not.toContain("✗");
+    expect(whole).toMatch(/^¶3✗$/m);
+    expect(whole).not.toContain("|");
+  });
+
+  // protects=in a Note's conversation, a change that names a cell of a table the AI took out, from a reading before it did, is refused in words and the table stays out, as a real run met it (#3958); fails_when=the change answers applied, brings the table back with a row of emptied cells, or the table is left in the Note
+  it("refuses a change to a cell of a table the AI took out, and the table stays out (#3958)", async () => {
+    const answers: string[] = [];
+    const readings: string[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        await change(agent, mindId, version, [
+          {
+            paragraph: "¶2+",
+            text: "## Key figures\n\n| Route | Drops |\n| --- | --- |\n| Eastbrook | 23 |\n| Saltgate | 9 |",
+          },
+        ]);
+        return { kind: "finished", reply: "" };
+      }
+      const first = await readNamed(agent, mindId);
+      const heading = first.markdown.match(/^(¶\d+) ## Key figures$/m)?.[1] ?? "";
+      const table = first.markdown.match(/^¶\d+$/m)?.[0] ?? "";
+      const cells = [...first.markdown.matchAll(/(¶\d+) [^|\n]+ \|/g)].map((each) => each[1]);
+      const saltgate = ["Saltgate", "9"].map(
+        (words) => first.markdown.match(new RegExp(`(¶\\d+) ${words} \\|`))?.[1] ?? "",
+      );
+      structured<Proposed>(
+        await change(
+          agent,
+          mindId,
+          first.version,
+          [heading, table, ...cells].map((paragraph) => ({ paragraph, remove: true })),
+        ),
+      );
+      const read = await readNamed(agent, mindId);
+      answers.push(
+        refusal(
+          await change(
+            agent,
+            mindId,
+            read.version,
+            saltgate.map((paragraph) => ({ paragraph, remove: true })),
+          ),
+        ),
+      );
+      answers.push(saltgate[0] ?? "");
+      readings.push((await readNamed(agent, mindId)).markdown);
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the key figures" });
+    await applyEnd(core, client, mindId, await ended());
+    await core.askInNote({ mindId, words: "take the key figures out" });
+    await applyEnd(core, client, mindId, await ended(2));
+
+    const [words = "", name = ""] = answers;
+    expect(name).toMatch(/^¶\d+$/);
+    expect(words).toBe(
+      `${name} is in a table, row or column you took out, so it is gone: read the note again with named before you change that table.`,
+    );
+    expect(readings[0]).toMatch(/^¶\d+✗$/m);
+    expect(readings[0]).not.toContain("|");
+    const blocks = (readMind(client).toJSON().content ?? []) as { type?: string }[];
+    expect(blocks.filter((block) => block.type === "table")).toEqual([]);
+    expect(JSON.stringify(blocks)).not.toContain("Key figures");
+    expect(pendingProposals(client.blocks)).toEqual([]);
+  });
+
+  interface Node {
+    type?: string;
+    text?: string;
+    content?: Node[];
+  }
+  /** The Note's first table: each row's cells' words, and how many cells each row has. */
+  const tableOf = (client: { blocks: Y.XmlFragment }) => {
+    const found = ((readMind(client).toJSON().content ?? []) as Node[]).find(
+      (node) => node.type === "table",
+    );
+    const words = (node: Node): string =>
+      node.type === "text" ? (node.text ?? "") : (node.content ?? []).map(words).join("");
+    const rows = found?.content ?? [];
+    return {
+      rows: rows.map((row) => (row.content ?? []).map(words).join(" | ")),
+      widths: rows.map((row) => (row.content ?? []).length),
+    };
+  };
+  /** The names `read_mind` gives the cells of one column, the heading row's first. */
+  const columnNames = (markdown: string, column: number) =>
+    markdown
+      .split("\n")
+      .filter((line) => line.startsWith("| ¶"))
+      .map((line) => line.split(" | ")[column]?.match(/¶\d+/)?.[0] ?? "");
+  /** The names `read_mind` gives the cells of the row whose first cell reads `words`. */
+  const rowNames = (markdown: string, words: string) =>
+    [
+      ...(
+        markdown.split("\n").find((line) => new RegExp(`^\\| ¶\\d+✓? ${words} \\|`).test(line)) ??
+        ""
+      ).matchAll(/¶\d+/g),
+    ].map((found) => found[0]);
+  /** Each order of every change waiting in the Note, each accepted or rejected. */
+  const decisionsOf = (ids: readonly string[]): { id: string; accept: boolean }[][] => {
+    const orders = (left: readonly string[]): string[][] =>
+      left.length === 0
+        ? [[]]
+        : left.flatMap((id) =>
+            orders(left.filter((each) => each !== id)).map((rest) => [id, ...rest]),
+          );
+    return orders(ids).flatMap((order) =>
+      Array.from({ length: 2 ** order.length }, (_, mask) =>
+        order.map((id, at) => ({ id, accept: (mask & (2 ** at)) !== 0 })),
+      ),
+    );
+  };
+  /**
+   * What goes wrong when the User decides the changes waiting in the Note one by one, in every
+   * order, each accepted or rejected, on a copy of it: a decision that does nothing, a row not as
+   * wide as the heading row, or a value that isn't its row's under that heading (`values`).
+   */
+  const decidedWrong = (
+    client: Awaited<ReturnType<typeof connectToMind>>,
+    values: Record<string, Record<string, string>>,
+  ) => {
+    const state = Y.encodeStateAsUpdate(client.doc);
+    const ids = [...new Set(pendingProposals(client.blocks).map((ref) => ref.id))];
+    const wrong: string[] = [];
+    for (const decisions of decisionsOf(ids)) {
+      const copy = new Y.Doc();
+      Y.applyUpdate(copy, state);
+      const blocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
+      const said = decisions
+        .map(({ id, accept }) => `${accept ? "accept" : "reject"} ${ids.indexOf(id)}`)
+        .join(", ");
+      for (const { id, accept } of decisions) {
+        copy.transact(() =>
+          decideProposals(blocks, (ref) => ref.id === id, accept ? "accept" : "reject"),
+        );
+      }
+      const { rows, widths } = tableOf({ blocks });
+      const headings = rows[0]?.split(" | ") ?? [];
+      const routeAt = Math.max(0, headings.indexOf("Route"));
+      const problems = [
+        ...(pendingProposals(blocks).length > 0 ? ["a change still waits"] : []),
+        ...(widths.some((width) => width !== headings.length) ? [`widths ${widths}`] : []),
+        ...rows.slice(1).flatMap((row) => {
+          const cells = row.split(" | ");
+          const route = cells[routeAt] ?? "";
+          return cells.some(
+            (cell, at) => at !== routeAt && cell !== (values[route]?.[headings[at] ?? ""] ?? ""),
+          )
+            ? [`row ${row} under ${headings.join(" | ")}`]
+            : [];
+        }),
+      ];
+      if (problems.length > 0) wrong.push(`${said}: ${problems.join("; ")}`);
+    }
+    return wrong;
+  };
+  const ROUTES: Record<string, Record<string, string>> = {
+    Eastbrook: { Drops: "23", Vans: "2", Hours: "6" },
+    "Mill Cross": { Drops: "17", Vans: "1", Hours: "4" },
+    Saltgate: { Drops: "9", Vans: "1", Hours: "3" },
+    Westmoor: { Drops: "4" },
+  };
+
+  // protects=in a Note's conversation, a column the request took out stays taken out, with each row's cell in it, when a later call of the same request sends the table whole sorted with a row added: every row is as wide while it waits, once applied and in every order the User decides its changes, and Undo gives the table back (#3958); fails_when=the column's removal is dropped, a moved or added row is a cell short, or Saltgate's value in it is lost
+  it("keeps every row as wide when a request sorts the table after taking out a column (#3958)", async () => {
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let read = await readNamed(agent, mindId);
+      if (run.runs.length === 1) {
+        await change(agent, mindId, read.version, [
+          {
+            paragraph: "¶2+",
+            text: "| Route | Drops | Vans |\n| --- | --- | --- |\n| Eastbrook | 23 | 2 |\n| Mill Cross | 17 | 1 |\n| Saltgate | 9 | 1 |",
+          },
+        ]);
+        return { kind: "finished", reply: "" };
+      }
+      structured<Proposed>(
+        await change(
+          agent,
+          mindId,
+          read.version,
+          columnNames(read.markdown, 2).map((paragraph) => ({ paragraph, remove: true })),
+        ),
+      );
+      read = await readNamed(agent, mindId);
+      structured<Proposed>(
+        await change(agent, mindId, read.version, [
+          {
+            paragraph: read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "",
+            text: "| Route | Drops |\n| --- | --- |\n| Saltgate | 9 |\n| Eastbrook | 23 |\n| Mill Cross | 17 |\n| Westmoor | 4 |",
+          },
+        ]),
+      );
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the route table" });
+    await applyEnd(core, client, mindId, await ended());
+    const before = tableOf(client);
+    await core.askInNote({ mindId, words: "drop the vans, then sort by drops and add Westmoor" });
+    const end = await ended(2);
+    await client.settled();
+    expect(tableOf(client).widths).toEqual([3, 3, 3, 3, 3, 3]);
+    expect(decidedWrong(client, ROUTES)).toEqual([]);
+    const applied = await applyEnd(core, client, mindId, end);
+    expect(tableOf(client).rows).toEqual([
+      "Route | Drops",
+      "Saltgate | 9",
+      "Eastbrook | 23",
+      "Mill Cross | 17",
+      "Westmoor | 4",
+    ]);
+    await core.undoAskedChanges(applied?.undoId ?? "");
+    await client.settled();
+    expect(tableOf(client)).toEqual(before);
+  });
+
+  // protects=in a Note's conversation, what one call of a request took out of or added to a table stays so when a later call sends the table whole with a row or column moved or a row taken out, or takes out a column after a row, and a later call that reshapes the table again takes those changes over as one change from the table as the User has it, so the table is the request's last word (a column taken out then a column added with the rows sorted, a row taken out then a column moved first), every row as wide while it waits, once applied and in every order the User decides its changes, and Undo gives the table back (#3958); fails_when=the earlier change is dropped or no longer decidable, as a column's removal once the User rejected the row's, a row is a cell short or long, or a value moves under another heading
+  it("keeps what a request took out or added through its later changes to the table (#3958)", async () => {
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let read = await readNamed(agent, mindId);
+      const sent = async (text: string) => {
+        read = await readNamed(agent, mindId);
+        const paragraph = read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "";
+        structured<Proposed>(await change(agent, mindId, read.version, [{ paragraph, text }]));
+      };
+      const removed = async (names: string[]) =>
+        structured<Proposed>(
+          await change(
+            agent,
+            mindId,
+            read.version,
+            names.map((paragraph) => ({ paragraph, remove: true })),
+          ),
+        );
+      const step = run.runs.length;
+      if (step === 1) {
+        await change(agent, mindId, read.version, [
+          {
+            paragraph: "¶2+",
+            text: "| Route | Drops | Vans |\n| --- | --- | --- |\n| Eastbrook | 23 | 2 |\n| Mill Cross | 17 | 1 |\n| Saltgate | 9 | 1 |",
+          },
+        ]);
+      } else if (step === 2) {
+        await removed(rowNames(read.markdown, "Mill Cross"));
+        await sent(
+          "| Route | Vans | Drops |\n| --- | --- | --- |\n| Eastbrook | 2 | 23 |\n| Saltgate | 1 | 9 |",
+        );
+      } else if (step === 3) {
+        await removed(columnNames(read.markdown, 2));
+        await sent(
+          "| Route | Drops |\n| --- | --- |\n| Mill Cross | 17 |\n| Eastbrook | 23 |\n| Saltgate | 9 |",
+        );
+      } else if (step === 4) {
+        await sent(
+          "| Route | Drops | Vans | Hours |\n| --- | --- | --- | --- |\n| Eastbrook | 23 | 2 | 6 |\n| Mill Cross | 17 | 1 | 4 |\n| Saltgate | 9 | 1 | 3 |",
+        );
+        await sent(
+          "| Route | Drops | Vans | Hours |\n| --- | --- | --- | --- |\n| Saltgate | 9 | 1 | 3 |\n| Eastbrook | 23 | 2 | 6 |\n| Mill Cross | 17 | 1 | 4 |",
+        );
+      } else if (step === 5) {
+        await removed(columnNames(read.markdown, 2));
+        await sent("| Route | Drops |\n| --- | --- |\n| Eastbrook | 23 |\n| Saltgate | 9 |");
+      } else if (step === 6) {
+        await removed(rowNames(read.markdown, "Mill Cross"));
+        read = await readNamed(agent, mindId);
+        await removed(columnNames(read.markdown, 2));
+      } else if (step === 7) {
+        await removed(columnNames(read.markdown, 2));
+        await sent(
+          "| Route | Drops | Hours |\n| --- | --- | --- |\n| Saltgate | 9 | 3 |\n| Eastbrook | 23 | 6 |\n| Mill Cross | 17 | 4 |",
+        );
+      } else {
+        await removed(rowNames(read.markdown, "Mill Cross"));
+        await sent(
+          "| Vans | Route | Drops |\n| --- | --- | --- |\n| 2 | Eastbrook | 23 |\n| 1 | Saltgate | 9 |",
+        );
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the route table" });
+    await applyEnd(core, client, mindId, await ended());
+    const before = tableOf(client);
+    const asked: [string, number, string[]][] = [
+      [
+        "drop Mill Cross, then put the vans before the drops",
+        4,
+        ["Route | Vans | Drops", "Eastbrook | 2 | 23", "Saltgate | 1 | 9"],
+      ],
+      [
+        "drop the vans, then put Mill Cross first",
+        3,
+        ["Route | Drops", "Mill Cross | 17", "Eastbrook | 23", "Saltgate | 9"],
+      ],
+      [
+        "add the hours, then put Saltgate first",
+        4,
+        [
+          "Route | Drops | Vans | Hours",
+          "Saltgate | 9 | 1 | 3",
+          "Eastbrook | 23 | 2 | 6",
+          "Mill Cross | 17 | 1 | 4",
+        ],
+      ],
+      [
+        "drop the vans, then send the table without Mill Cross",
+        3,
+        ["Route | Drops", "Eastbrook | 23", "Saltgate | 9"],
+      ],
+      [
+        "drop Mill Cross, then drop the vans",
+        3,
+        ["Route | Drops", "Eastbrook | 23", "Saltgate | 9"],
+      ],
+      [
+        "drop the vans, then add the hours and put Saltgate first",
+        4,
+        ["Route | Drops | Hours", "Saltgate | 9 | 3", "Eastbrook | 23 | 6", "Mill Cross | 17 | 4"],
+      ],
+      [
+        "drop Mill Cross, then put the vans first",
+        4,
+        ["Vans | Route | Drops", "2 | Eastbrook | 23", "1 | Saltgate | 9"],
+      ],
+    ];
+    for (const [at, [words, width, rows]] of asked.entries()) {
+      await core.askInNote({ mindId, words });
+      const end = await ended(at + 2);
+      await client.settled();
+      const waiting = tableOf(client).widths;
+      expect({ words, widths: [...new Set(waiting)] }).toEqual({ words, widths: [width] });
+      expect({ words, wrong: decidedWrong(client, ROUTES) }).toEqual({ words, wrong: [] });
+      const applied = await applyEnd(core, client, mindId, end);
+      expect({ words, rows: tableOf(client).rows }).toEqual({ words, rows });
+      await core.undoAskedChanges(applied?.undoId ?? "");
+      await client.settled();
+      expect({ words, table: tableOf(client) }).toEqual({ words, table: before });
+    }
+  });
+
+  // protects=in a Note's conversation, a row the request added in one call and took out in a later one goes as it was never in the Note, and the window's apply and its Undo leave no trace of it (#3958); fails_when=the row stays in the Note, as the User's or taken out, once the request is applied or undone
+  it("drops a row the request added and then took out, and Undo gives the table back (#3958)", async () => {
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let read = await readNamed(agent, mindId);
+      if (run.runs.length === 1) {
+        await change(agent, mindId, read.version, [
+          {
+            paragraph: "¶2+",
+            text: "| Route | Drops |\n| --- | --- |\n| Eastbrook | 23 |\n| Mill Cross | 17 |",
+          },
+        ]);
+        return { kind: "finished", reply: "" };
+      }
+      const nameOf = (words: string) =>
+        read.markdown.match(new RegExp(`(¶\\d+)✓? ${words} \\|`))?.[1] ?? "";
+      structured<Proposed>(
+        await change(agent, mindId, read.version, [
+          { paragraph: `${nameOf("17")}+`, text: "| Saltgate | 9 |\n| Harrowgate | 12 |" },
+          { paragraph: nameOf("23"), text: "24" },
+        ]),
+      );
+      read = await readNamed(agent, mindId);
+      structured<Proposed>(
+        await change(
+          agent,
+          mindId,
+          read.version,
+          rowNames(read.markdown, "Saltgate").map((paragraph) => ({ paragraph, remove: true })),
+        ),
+      );
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the route table" });
+    await applyEnd(core, client, mindId, await ended());
+    const before = tableOf(client);
+    expect(before.rows).toEqual(["Route | Drops", "Eastbrook | 23", "Mill Cross | 17"]);
+
+    await core.askInNote({ mindId, words: "add Saltgate and Harrowgate, then drop Saltgate" });
+    const end = await ended(2);
+    await client.settled();
+    expect(JSON.stringify(readMind(client).toJSON())).not.toContain("Saltgate");
+    const application = await applyEnd(core, client, mindId, end);
+    expect(tableOf(client).rows).toEqual([
+      "Route | Drops",
+      "Eastbrook | 24",
+      "Mill Cross | 17",
+      "Harrowgate | 12",
+    ]);
+    expect(pendingProposals(client.blocks)).toEqual([]);
+    await core.undoAskedChanges(application?.undoId ?? "");
+    await client.settled();
+    expect(tableOf(client)).toEqual(before);
+  });
+
+  // protects=in a Note's conversation, a column added after the request took out a row, or rows added after it took out a column, give that row or column a cell too, so every row is as wide as the others while the request waits, once applied and once undone (#3958); fails_when=a row is a cell short of the others, which the open editor fills with a cell of its own that stays once the request is undone
+  it("keeps every row as wide when a request adds a column after taking out a row, or rows after a column (#3958)", async () => {
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let read = await readNamed(agent, mindId);
+      const nameOf = (words: string) =>
+        read.markdown.match(new RegExp(`(¶\\d+)✓? ${words} \\|`))?.[1] ?? "";
+      const removing = (names: string[]) => names.map((paragraph) => ({ paragraph, remove: true }));
+      if (run.runs.length === 1) {
+        await change(agent, mindId, read.version, [
+          {
+            paragraph: "¶2+",
+            text: "| Route | Drops | Vans |\n| --- | --- | --- |\n| Eastbrook | 23 | 2 |\n| Mill Cross | 17 | 1 |\n| Saltgate | 9 | 1 |",
+          },
+        ]);
+      } else if (run.runs.length === 2) {
+        structured<Proposed>(
+          await change(
+            agent,
+            mindId,
+            read.version,
+            removing(rowNames(read.markdown, "Mill Cross")),
+          ),
+        );
+        read = await readNamed(agent, mindId);
+        structured<Proposed>(
+          await change(agent, mindId, read.version, [
+            {
+              paragraph: read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "",
+              text: "| Route | Drops | Vans | Hours |\n| --- | --- | --- | --- |\n| Eastbrook | 23 | 2 | 6 |\n| Saltgate | 9 | 1 | 3 |",
+            },
+          ]),
+        );
+      } else {
+        structured<Proposed>(
+          await change(agent, mindId, read.version, removing(columnNames(read.markdown, 2))),
+        );
+        read = await readNamed(agent, mindId);
+        structured<Proposed>(
+          await change(agent, mindId, read.version, [
+            { paragraph: `${nameOf("9")}+`, text: "| Harrowgate | 12 |\n| Westmoor | 4 |" },
+          ]),
+        );
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the route table" });
+    await applyEnd(core, client, mindId, await ended());
+    const before = tableOf(client);
+    expect(before.widths).toEqual([3, 3, 3, 3]);
+
+    await core.askInNote({ mindId, words: "drop Mill Cross, then add the hours" });
+    const added = await ended(2);
+    await client.settled();
+    expect(tableOf(client).widths).toEqual([4, 4, 4, 4]);
+    const column = await applyEnd(core, client, mindId, added);
+    expect(tableOf(client).rows).toEqual([
+      "Route | Drops | Vans | Hours",
+      "Eastbrook | 23 | 2 | 6",
+      "Saltgate | 9 | 1 | 3",
+    ]);
+    await core.undoAskedChanges(column?.undoId ?? "");
+    await client.settled();
+    expect(tableOf(client)).toEqual(before);
+
+    await core.askInNote({ mindId, words: "drop the vans, then add Harrowgate and Westmoor" });
+    const rows = await ended(3);
+    await client.settled();
+    expect(tableOf(client).widths).toEqual([3, 3, 3, 3, 3, 3]);
+    const row = await applyEnd(core, client, mindId, rows);
+    expect(tableOf(client).rows).toEqual([
+      "Route | Drops",
+      "Eastbrook | 23",
+      "Mill Cross | 17",
+      "Saltgate | 9",
+      "Harrowgate | 12",
+      "Westmoor | 4",
+    ]);
+    await core.undoAskedChanges(row?.undoId ?? "");
+    await client.settled();
+    expect(tableOf(client)).toEqual(before);
   });
 });

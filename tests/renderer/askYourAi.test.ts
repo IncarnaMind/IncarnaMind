@@ -11,6 +11,7 @@ import {
   type AgentActivity,
   type AgentPairing,
   type AskAgentInput,
+  type AskedCheckEnd,
   type AssistantPlace,
   type ChatReadiness,
   DEFAULT_ASSISTANT,
@@ -37,6 +38,8 @@ const bridge = {
   calls: [] as ((activity: AgentActivity) => void)[],
   /** What the core tells the windows when a check run in the background ends (#3606). */
   ends: [] as ((end: OwnAiCheckEnd) => void)[],
+  /** What the core tells the windows when a check asked in the agent's own chat ends (#3961). */
+  askedEnds: [] as ((end: AskedCheckEnd) => void)[],
   /** What the core tells the windows as that check's marks land (#3946). */
   counts: [] as ((progress: OwnAiCheckProgress) => void)[],
   on: (event: string, listener: (activity: AgentActivity) => void) => {
@@ -44,6 +47,9 @@ const bridge = {
     // Each event's listeners are kept by the type the core hands them.
     if (event === "agents.ownCheck") {
       bridge.ends.push(listener as unknown as (end: OwnAiCheckEnd) => void);
+    }
+    if (event === "agents.askedCheckEnded") {
+      bridge.askedEnds.push(listener as unknown as (end: AskedCheckEnd) => void);
     }
     if (event === "agents.ownCheckProgress") {
       bridge.counts.push(listener as unknown as (progress: OwnAiCheckProgress) => void);
@@ -730,7 +736,12 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     await called(codex, "search", { documentIds: ["harbour-report"] });
     expect(part("checks-asked")?.dataset.state).toBe("working");
 
+    // A partial report batch keeps the line working until the core ends the ask (#3961).
     await called(codex, "report_check", { mindId: MIND });
+    expect(part("checks-asked")?.dataset.state).toBe("working");
+    await act(async () => {
+      for (const listener of bridge.askedEnds) listener({ pairingId: codex.id, mindId: MIND });
+    });
     expect(part("checks-asked")).toBeNull();
     expect(container.textContent).toBe("");
   });
@@ -745,6 +756,9 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     await called(claude, "report_check", { mindId: MIND, outcome: "refused" });
     expect(part("checks-asked")?.textContent).toBe("Checking this note in Claude Code.");
     await called(claude, "report_check", { mindId: MIND });
+    await act(async () => {
+      for (const listener of bridge.askedEnds) listener({ pairingId: claude.id, mindId: MIND });
+    });
     expect(part("checks-asked")).toBeNull();
   });
 
@@ -949,6 +963,41 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       });
       expect(part("checks-asked")?.textContent).toBe(limit);
       expect(part("checks-asked-sign-in")).toBeNull();
+    },
+  );
+
+  // protects=a check run in the background that stopped after some of its marks landed says why it stopped and that those marks stay, in English and Chinese, with Check again (#3955); fails_when=the User reads only that it stopped and thinks the marks they see are lost or wrong
+  test.each([
+    [
+      "en",
+      "Claude Code wrote more than IncarnaMind keeps for one check, so the check stopped. Try again. The sentences it checked keep their marks.",
+      "Check again",
+    ],
+    [
+      "zh-CN",
+      "Claude Code 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。已核对的句子保留标记。",
+      "再次核对",
+    ],
+  ] as const)(
+    "a check that stopped part way says its marks stay (%s)",
+    async (language, words, again) => {
+      user(NO_MODEL, [claude], language);
+      bridge.background = { kind: "started", pairing: claude };
+      expect(await askToCheck(MIND)).toBe(true);
+      const { part } = await askedLine();
+      await act(async () => {
+        for (const listener of bridge.ends)
+          listener({
+            mindId: MIND,
+            pairingId: claude.id,
+            outcome: "failed",
+            problem: "too-much",
+            marked: true,
+          });
+      });
+      expect(part("checks-asked")?.textContent).toBe(words);
+      expect(part("checks-asked")?.dataset.state).toBe("failed");
+      expect(part("checks-asked-line-ask")?.textContent).toBe(again);
     },
   );
 

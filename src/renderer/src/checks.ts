@@ -42,6 +42,7 @@ import {
 } from "./editor/claimChecks";
 import { asOneStep } from "./editor/editorUndo";
 import { selectionForEdit } from "./editor/editSelection";
+import { addMarkAllowed } from "./editor/figurePlaces";
 import { keptPlace } from "./editor/keptPlace";
 import { type BlockPlace, pendingIn, placeOnAccept, positionOf } from "./editor/proposalReview";
 import { resolveProposalsIn, useEdits } from "./editWithAi";
@@ -501,7 +502,8 @@ export function restoreCheckAt(
       tr.removeMark(Math.max(from, pos), Math.min(to, pos + node.nodeSize), type);
     return true;
   });
-  tr.addMark(from, to, type.create(storedCheck(earlier))).setMeta("addToHistory", false);
+  addMarkAllowed(tr, from, to, type.create(storedCheck(earlier)));
+  tr.setMeta("addToHistory", false);
   editor.view.dispatch(tr);
 }
 

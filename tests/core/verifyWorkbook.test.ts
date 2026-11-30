@@ -2169,4 +2169,245 @@ describe("Verify a workbook", () => {
       await env.core.close();
     }
   });
+
+  // protects=a unit line past the 8,000-char preview cut reaches liveSheetText and verifyClaims, stays in lockstep with resolveWorkbookBasisFromBlocks, and disappears if deleted from the imported table (#3974); fails_when=past-cut unit line is missing from liveSheetText or checkPrompts, or deleted imported unit row still leaks
+  test("unit line past the 8,000-char sheet preview cut is sent to verifyClaims and dropped when deleted (#3974)", async () => {
+    const plans: Record<string, Plan> = {
+      "Revenue line 001 — Amount: 120": { verdict: "supported", quote: "Revenue line 001 is 120." },
+    };
+    const { core, sources, checkPrompts } = await setUp(plans, {
+      sort: (prompt) =>
+        JSON.stringify(
+          Object.fromEntries(
+            listedSentences(prompt).map(({ number, text }) => [
+              number,
+              text.includes("Revenue line 001") && text.includes("120") ? "claim" : "no",
+            ]),
+          ),
+        ),
+    });
+    await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "LongSheetRef.md",
+        "# Ref\n\nRevenue line 001 is 120 in £ thousands.\n",
+      ),
+    ]);
+
+    const book = new WorkbookBuilder();
+    const sheet = book.sheet("PL").text("A1", "Item").text("B1", "Amount");
+    sheet.text("A2", "Revenue line 001").number("B2", 120);
+    // Pad enough data rows so stored preview hits the 8,000-char cut well before the bottom unit line.
+    for (let r = 3; r <= 160; r++) {
+      sheet
+        .text(`A${r}`, `Expense line ${String(r).padStart(3, "0")} ${"x".repeat(45)}`)
+        .number(`B${r}`, r);
+    }
+    sheet.text("A161", "Units").text("B161", "£ thousands");
+
+    const path = await writeSourceFile(sources, "LongUnitBottom.xlsx", book.xlsx());
+    const ver = await core.verifyDocument({ path, sheet: "PL" });
+    if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+
+    const client = await connectToMind(core, ver.mind.id);
+    await client.settled();
+    const blocks = client.doc.getXmlFragment("blocks");
+    const verification = verificationOf(client.doc);
+    if (!verification) throw new Error("Verification missing.");
+
+    // Stored preview itself is capped at 8,000 chars and omits Row 161.
+    expect(verification.sheets?.["1"]).toContain("more rows omitted");
+    expect(verification.sheets?.["1"]).not.toContain("Row 161:");
+
+    // liveSheetText includes Row 161 under "Rows the figures are read by:" while keeping preview bounded.
+    const live = liveSheetText(blocks, verification);
+    expect(live?.["1"]).toContain("more rows omitted");
+    expect(live?.["1"]).toContain("Rows the figures are read by:");
+    expect(live?.["1"]).toContain("Row 161: Units | £ thousands");
+    expect(live?.["1"]).not.toContain("Row 160:");
+
+    // Mark standing basis includes Row 161 too.
+    const basis = resolveWorkbookBasisFromBlocks(blocks, verification, new Set());
+    const b2Sentence = everySentence(blocks, { headings: true }).find(
+      (each) => each.text === "120",
+    );
+    if (!b2Sentence) throw new Error("B2 sentence missing.");
+    const b2Context =
+      basis.items.get(workbookItemKey(b2Sentence.blockId, b2Sentence.occurrence, b2Sentence.text))
+        ?.context ?? "";
+    expect(b2Context).toContain("Row 161: Units | £ thousands");
+
+    // In-app verifyClaims actually sends the past-cut unit line to the model!
+    await core.findClaims({ requestId: "find-long", mindId: ver.mind.id });
+    checkPrompts.length = 0;
+    await core.verifyClaims({ requestId: "check-long", mindId: ver.mind.id });
+    expect(checkPrompts.some((prompt) => prompt.includes("Row 161: Units | £ thousands"))).toBe(
+      true,
+    );
+
+    // Deleting the imported unit row (Row 161) removes it from both liveSheetText and mark standing.
+    client.doc.transact(() => {
+      const table = blocks
+        .toArray()
+        .find(
+          (node): node is Y.XmlElement => node instanceof Y.XmlElement && node.nodeName === "table",
+        );
+      if (!table) throw new Error("Table missing.");
+      table.delete(table.length - 1, 1);
+    });
+    await client.settled();
+
+    const afterDelete = liveSheetText(blocks, verification);
+    expect(afterDelete?.["1"]).not.toContain("£ thousands");
+    const afterBasis = resolveWorkbookBasisFromBlocks(blocks, verification, new Set());
+    const afterContext =
+      afterBasis.items.get(
+        workbookItemKey(b2Sentence.blockId, b2Sentence.occurrence, b2Sentence.text),
+      )?.context ?? "";
+    expect(afterContext).not.toContain("£ thousands");
+  });
+
+  // protects=cross-sheet framing row past the 8,000-char preview cut on Notes reaches both resolveWorkbookBasisFromBlocks AND in-app findClaims/verifyClaims for Summary!B2 (#3974); fails_when=in-app sheetSaidOf or findClaimsPrompt drops cross-sheet framing rows that mark standing includes
+  test("cross-sheet framing row past the preview cut on Notes reaches in-app findClaims and verifyClaims for Summary (#3974)", async () => {
+    const sortPrompts: string[] = [];
+    const plans: Record<string, Plan> = {
+      "Revenue — Amount: 120": { verdict: "supported", quote: "Revenue is 120." },
+    };
+    const { core, sources, checkPrompts } = await setUp(plans, {
+      sort: (prompt) => {
+        sortPrompts.push(prompt);
+        return JSON.stringify(
+          Object.fromEntries(
+            listedSentences(prompt).map(({ number, text }) => [
+              number,
+              text.includes("Revenue") && text.includes("120") ? "claim" : "no",
+            ]),
+          ),
+        );
+      },
+    });
+    await addAndProcess(core, [
+      await writeSourceFile(sources, "CrossRef.md", "# Ref\n\nRevenue is 120 in £ thousands.\n"),
+    ]);
+
+    const book = new WorkbookBuilder();
+    const notes = book.sheet("Notes").text("A1", "Note").text("B1", "Detail");
+    for (let r = 2; r <= 155; r++) {
+      notes.text(`A${r}`, `Item ${r}`).text(`B${r}`, `General note ${r} ${"n".repeat(45)}`);
+    }
+    notes.text("A156", "Units").text("B156", "£ thousands");
+    book
+      .sheet("Summary")
+      .text("A1", "Metric")
+      .text("B1", "Amount")
+      .text("A2", "Revenue")
+      .number("B2", 120);
+
+    const path = await writeSourceFile(sources, "CrossSheetPastCut.xlsx", book.xlsx());
+    const ver = await core.verifyDocument({ path, allSheets: true });
+    if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+
+    const client = await connectToMind(core, ver.mind.id);
+    await client.settled();
+    const blocks = client.doc.getXmlFragment("blocks");
+    const verification = verificationOf(client.doc);
+    if (!verification) throw new Error("Verification missing.");
+
+    // Mark standing for Summary!B2 includes Notes Row 156.
+    const basis = resolveWorkbookBasisFromBlocks(blocks, verification, new Set());
+    const revSentence = everySentence(blocks, { headings: true }).find(
+      (each) => each.text === "120",
+    );
+    if (!revSentence) throw new Error("Summary!B2 sentence missing.");
+    const revContext =
+      basis.items.get(
+        workbookItemKey(revSentence.blockId, revSentence.occurrence, revSentence.text),
+      )?.context ?? "";
+    expect(revContext).toContain("Row 156: Units | £ thousands");
+
+    // In-app findClaims includes Notes Row 156 in the batch containing Summary!B2.
+    await core.findClaims({ requestId: "find-cross", mindId: ver.mind.id });
+    expect(
+      sortPrompts.some(
+        (prompt) => prompt.includes("120") && prompt.includes("Row 156: Units | £ thousands"),
+      ),
+    ).toBe(true);
+
+    // In-app verifyClaims sends Notes Row 156 alongside Summary!B2.
+    checkPrompts.length = 0;
+    await core.verifyClaims({ requestId: "check-cross", mindId: ver.mind.id });
+    expect(checkPrompts.some((prompt) => prompt.includes("Row 156: Units | £ thousands"))).toBe(
+      true,
+    );
+  });
+
+  test("real .xlsx preamble rows above a multi-column header become Class 1 framing in both mark standing and liveSheetText (#3974)", async () => {
+    const { core, sources } = await setUp();
+    const book = new WorkbookBuilder();
+    book
+      .sheet("PL")
+      .text("A1", "Figures ×")
+      .number("B1", 1000)
+      .text("A2", "Rounded to")
+      .number("B2", 1000)
+      .text("A3", "Line item")
+      .text("B3", "FY24")
+      .text("A4", "Revenue")
+      .number("B4", 120);
+
+    const path = await writeSourceFile(sources, "PreambleUnits.xlsx", book.xlsx());
+    const ver = await core.verifyDocument({ path, sheet: "PL" });
+    if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+
+    const client = await connectToMind(core, ver.mind.id);
+    await client.settled();
+    const blocks = client.doc.getXmlFragment("blocks");
+    const verification = verificationOf(client.doc);
+    if (!verification) throw new Error("Verification missing.");
+
+    const basis = resolveWorkbookBasisFromBlocks(blocks, verification, new Set());
+    const live = liveSheetText(blocks, verification);
+    const revSentence = everySentence(blocks, { headings: true }).find(
+      (each) => each.text === "120",
+    );
+    if (!revSentence) throw new Error("PL!B4 sentence missing.");
+    const revContext =
+      basis.items.get(
+        workbookItemKey(revSentence.blockId, revSentence.occurrence, revSentence.text),
+      )?.context ?? "";
+
+    expect(revContext).toContain("Row 1: Figures × | 1000");
+    expect(revContext).toContain("Row 2: Rounded to | 1000");
+    expect(revContext).toContain("Row 3: Line item | FY24");
+    expect(live?.["1"]).toContain("Row 1: Figures × | 1000");
+    expect(live?.["1"]).toContain("Row 2: Rounded to | 1000");
+    expect(live?.["1"]).toContain("Row 3: Line item | FY24");
+
+    // Headerless sheet with a mid-sheet text row ("Status | Preliminary") must NOT promote that
+    // row to column header above "Revenue | 120" / "Costs | 80" (CodeRabbit #4736158775).
+    const headerless = new WorkbookBuilder();
+    headerless
+      .sheet("Raw")
+      .text("A1", "Revenue")
+      .number("B1", 120)
+      .text("A2", "Status")
+      .text("B2", "Preliminary")
+      .text("A3", "Costs")
+      .number("B3", 80);
+    const rawPath = await writeSourceFile(sources, "HeaderlessMidText.xlsx", headerless.xlsx());
+    const rawVer = await core.verifyDocument({ path: rawPath, sheet: "Raw" });
+    if (!rawVer.ok) throw new Error(`Not verified: ${rawVer.reason}`);
+    const rawClient = await connectToMind(core, rawVer.mind.id);
+    await rawClient.settled();
+    const rawBlocks = rawClient.doc.getXmlFragment("blocks");
+    const rawVerification = verificationOf(rawClient.doc);
+    if (!rawVerification) throw new Error("Raw verification missing.");
+    const rawBasis = resolveWorkbookBasisFromBlocks(rawBlocks, rawVerification, new Set());
+    const rawRev = everySentence(rawBlocks, { headings: true }).find((each) => each.text === "120");
+    if (!rawRev) throw new Error("Raw!B1 sentence missing.");
+    const rawItem = rawBasis.items.get(
+      workbookItemKey(rawRev.blockId, rawRev.occurrence, rawRev.text),
+    );
+    expect(rawItem?.claim).not.toContain("Preliminary");
+  });
 });

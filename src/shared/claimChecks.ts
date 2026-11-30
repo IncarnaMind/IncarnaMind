@@ -481,6 +481,7 @@ export const UNCHECKABLE_FAILURES: ReadonlySet<ClaimCheckFailure> = new Set([
   "kept-inside",
   "outside-scope",
   "library-unsettled",
+  "too-long",
 ]);
 
 /** Whether a check's result is one a check cannot settle for this sentence, rather than one still to make. */

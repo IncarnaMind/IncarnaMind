@@ -12,7 +12,6 @@ import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   CALCULATED_FIGURE_NODE,
-  CLAIM_CHECK_MARK,
   COMMENT_MARK,
   COMPARISON_TABLE_NODE,
   FOOTNOTE_NODE,
@@ -91,15 +90,13 @@ const BLOCK_TYPES: readonly string[] = [
 ];
 
 /**
- * Inline code takes no other look, sentence check, or comment, as before, but does take AI text
- * (`GENERATED_MARK`, #3839) and a Proposal's marks, which say whose words they are and what a
- * change does to them: Tiptap's excludes every mark, so a rewrite that took out or added code
- * left a Note the editor can't read (#2362).
+ * Inline code takes no other look or comment, as before, but does take AI text (`GENERATED_MARK`,
+ * #3839), a Proposal's marks (#2362) and a sentence's check (`CLAIM_CHECK_MARK`, #3961), which say
+ * whose words they are, what a change does to them, and what a check found.
  */
 const InlineCode = Code.extend({
   excludes: [
     INLINE_CODE_MARK,
-    CLAIM_CHECK_MARK,
     COMMENT_MARK,
     "link",
     "bold",

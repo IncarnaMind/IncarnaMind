@@ -412,7 +412,11 @@ async function timePress(window: Page, target: Locator, selector: string): Promi
 async function checkTask(agent: Client, mindId: string, again: boolean) {
   const reply = await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again } });
   expect(reply.isError ?? false, JSON.stringify(reply.content)).toBe(false);
-  return reply.structuredContent as { task: string; sentences: { n: number; text: string }[] };
+  return reply.structuredContent as {
+    task: string;
+    sentences: { n: number; text: string }[];
+    more?: string;
+  };
 }
 
 for (const size of [110, 200])
@@ -483,15 +487,20 @@ for (const size of [110, 200])
           let finished = false;
           const reporting = (async () => {
             try {
-              let { task, sentences } = await checkTask(agent, mindId, again);
+              let { task, sentences, more } = await checkTask(agent, mindId, again);
               let results = resultsFor(sentences, size, cite);
-              for (let sent = 0; results.length > 0 && sent < 100; sent++) {
+              for (let sent = 0; (results.length > 0 || more !== undefined) && sent < 100; sent++) {
+                if (results.length === 0) {
+                  ({ task, sentences, more } = await checkTask(agent, mindId, again));
+                  results = resultsFor(sentences, size, cite);
+                  if (results.length === 0) break;
+                }
                 const reply = await agent.callTool({
                   name: "report_check",
                   arguments: { mindId, task, results: results.slice(0, 10) },
                 });
                 if (reply.isError === true) {
-                  ({ task, sentences } = await checkTask(agent, mindId, false));
+                  ({ task, sentences, more } = await checkTask(agent, mindId, false));
                   results = resultsFor(sentences, size, cite);
                   continue;
                 }
