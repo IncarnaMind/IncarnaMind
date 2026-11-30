@@ -21,6 +21,7 @@ import type { VerifyPhase } from "./editor/verifyPhase";
 import { translateNow } from "./i18n";
 import { currentMindIdOf } from "./layoutSlice";
 import { modelInUseOf } from "./modelInUse";
+import { noModelSetUp } from "./noModelSetUp";
 import { useAppStore } from "./store";
 import { refusalKey } from "./wordImport";
 
@@ -34,7 +35,7 @@ export type VerifyOutcome =
 /** Why a workbook's chosen sheet or range was not taken, said in the chooser. */
 export type WorkbookProblem =
   | { kind: "range" }
-  | { kind: "too-many"; typed: number; most: number }
+  | { kind: "too-many"; typed: number; most: number; items?: true }
   | { kind: "no-numbers" };
 
 /** A workbook picked, whose sheet is still to be chosen. */
@@ -103,7 +104,15 @@ async function runStep<R extends FindClaimsResult | VerifyClaimsResult>(
   if (result.kind === "busy") {
     useVerify.setState({ running: null });
     showMind(result.mindId);
-  } else if (result.kind === "found" || result.kind === "cancelled") settle(mindId, null);
+  } else if (
+    result.kind === "found" ||
+    result.kind === "cancelled" ||
+    // A find with no model set up leaves nothing to say: the User's own AI checks every sentence
+    // instead (#3536), and the card says what that needs from the AIs connected now. Kept, its
+    // "not ready" stayed on after that AI's check (#3956).
+    (phase === "finding" && result.kind === "not-ready" && noModelSetUp(result.readiness))
+  )
+    settle(mindId, null);
   else settle(mindId, result);
 }
 
@@ -193,7 +202,15 @@ export async function checkWorkbook(
     }
     if (made.reason === "range") taken({ kind: "range" }, false);
     else if (made.reason === "too-many") {
-      taken({ kind: "too-many", typed: made.typed, most: made.most }, false);
+      taken(
+        {
+          kind: "too-many",
+          typed: made.typed,
+          most: made.most,
+          ...(made.kind === "items" && { items: true as const }),
+        },
+        false,
+      );
     } else if (made.reason === "no-text") taken({ kind: "no-numbers" }, false);
     else {
       closeWorkbookChoice();

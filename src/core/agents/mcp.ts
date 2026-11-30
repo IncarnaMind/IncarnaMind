@@ -100,6 +100,7 @@ const passageOut = z.object({
 const checkSentence = z.object({
   n: z.number(),
   text: z.string(),
+  cell: z.string().optional().describe("A workbook table cell's address, e.g. Actual!B2."),
   row: z.string().optional().describe("A table cell's row label."),
   column: z.string().optional().describe("A table cell's column heading."),
   passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
@@ -744,6 +745,12 @@ export function createAgentServer(
           .describe("The note's next sentences to judge."),
         passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
         left: z.number().optional().describe(LEFT_TO_GIVE),
+        sheets: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "Updated workbook sheet text (titles, units, notes and headings) when the workbook changed since the last draw.",
+          ),
       }),
       // It marks the Note's sentences and changes none of its words; nothing goes to a model.
       annotations: {

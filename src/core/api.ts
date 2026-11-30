@@ -9013,8 +9013,8 @@ export type VerifyDocumentResult =
   | { ok: true; mind: Mind; documentId: string }
   /** A workbook: its sheets, to choose one (and a range) to check (#3278); nothing was made. */
   | { ok: false; reason: "choose-sheet"; documentId: string; sheets: WorkbookSheetChoice[] }
-  /** A workbook's sheet or range holds more typed-in numbers than one check takes (#3278). */
-  | { ok: false; reason: "too-many"; typed: number; most: number }
+  /** A workbook's sheet or range holds more typed-in numbers or checkable items than one check takes (#3278, #3920). */
+  | { ok: false; reason: "too-many"; typed: number; most: number; kind?: "items" }
   /** The range isn't one ("B2:M40"), or the sheet isn't in the workbook (#3278). */
   | { ok: false; reason: "range" }
   /**
