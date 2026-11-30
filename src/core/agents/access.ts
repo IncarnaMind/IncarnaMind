@@ -6247,6 +6247,13 @@ export function createAgentAccess(
             });
             if (activeDelivery && packed.deliveredEnd > sheetsFrom) {
               addCoveredRange(activeDelivery.covered, sheetsFrom, packed.deliveredEnd);
+              if (
+                activeDelivery.sheetsKey === lastSheetsKey &&
+                firstUncoveredOffset(activeDelivery.covered, [[0, activeDelivery.requiredEnd]]) ===
+                  null
+              ) {
+                lastSheetsAllCovered = true;
+              }
             }
             return {
               result: buildPart(packed.sheets, packed.sheetsNext),
@@ -6855,17 +6862,32 @@ export function createAgentAccess(
                 return buildReported(packed.sheets, packed.sheetsNext);
               })()
             : (() => {
-                if (next && share && !next.sheets && lastSheetsAllCovered) {
-                  sheetDelivery.record({
-                    mindId: mind.id,
-                    task: next.task,
-                    framingSheets: [],
-                    sheetsKey: lastSheetsKey ?? "",
-                    requiredEnd: 0,
-                    totalEntries: 0,
-                    covered: [],
-                    stale: false,
-                  });
+                if (next && share && !next.sheets) {
+                  const prior = sheetDelivery.forTask(task);
+                  if (prior && prior.sheetsKey === lastSheetsKey) {
+                    sheetDelivery.record({
+                      mindId: mind.id,
+                      task: next.task,
+                      framingSheets: prior.framingSheets,
+                      plan: prior.plan,
+                      sheetsKey: prior.sheetsKey,
+                      requiredEnd: prior.requiredEnd,
+                      totalEntries: prior.totalEntries,
+                      covered: prior.covered.map(([s, e]) => [s, e]),
+                      stale: false,
+                    });
+                  } else if (lastSheetsAllCovered) {
+                    sheetDelivery.record({
+                      mindId: mind.id,
+                      task: next.task,
+                      framingSheets: [],
+                      sheetsKey: lastSheetsKey ?? "",
+                      requiredEnd: 0,
+                      totalEntries: 0,
+                      covered: [],
+                      stale: false,
+                    });
+                  }
                 }
                 return buildReported(next?.sheets, undefined);
               })();

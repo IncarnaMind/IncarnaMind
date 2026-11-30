@@ -2953,5 +2953,20 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(combinedTask.notRead).toContain('"HugeLedger"');
     expect(combinedTask.notRead).toContain("Rows from 20,001 not read");
     expect((combinedTask.sheets ?? []).join("\n")).toContain('Sheet "PL"');
+
+    // A whole-workbook claim over HugeLedger (past 20,000-row index limit) cannot land Supported
+    // from a cut search part: report_check with unconfirmed/no-run citation marks it unconfirmed
+    // (never Supported), and core.checkClaim returns not-checked (rows-cut)!
+    const wholeClaimReport = structured<{ marked: number; unconfirmed: number[] }>(
+      await connA.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: h1Handed.mindId,
+          task: combinedTask.task,
+          results: [{ n: 1, verdict: "supported", cites: [] }],
+        },
+      }),
+    );
+    expect(wholeClaimReport.marked).toBe(0);
   });
 });

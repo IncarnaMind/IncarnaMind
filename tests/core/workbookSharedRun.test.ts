@@ -852,4 +852,81 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       await core.close();
     }
   });
+
+  it("multi-part shared check Task 1 (with omitted cross-sheet rows) -> Task 2 (unchanged sheets omitted) lands cleanly without deadlocking (#3974)", async () => {
+    const book = new WorkbookBuilder();
+    book
+      .sheet("PL")
+      .text("A1", "Line item")
+      .text("B1", "FY24")
+      .text("A2", "Revenue")
+      .number("B2", 45000)
+      .text("A3", "Gross Margin")
+      .number("B3", 12000)
+      .text("A4", "Operating Profit")
+      .number("B4", 8000)
+      .text("A5", "Net Profit")
+      .number("B5", 5000);
+    const notes = book.sheet("Notes").text("A1", "Notes to the Financial Statements");
+    for (let r = 2; r <= 1_201; r++) {
+      notes.text(`A${r}`, `Note ${r - 1}: Disclosure ${r - 1} ${"n".repeat(80)}`);
+    }
+    notes.text("A1202", "Units: £ thousands");
+
+    let task2Landed = 0;
+    let task2SawOmittedSheets = false;
+    const ownAi = runner(async (agent, request): Promise<RunEnd> => {
+      const mindId = mindIdOf(request);
+      const t1 = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
+      const t1Data = t1.given as WorkbookGiven & { sheetsNext?: number };
+      let cur = t1Data.sheetsNext;
+      while (cur !== undefined) {
+        const p = await callWorkbookTool(agent, "check_mind_yourself", { mindId, sheetsFrom: cur });
+        cur = (p.given as WorkbookGiven & { sheetsNext?: number }).sheetsNext;
+      }
+      const r1 = await callWorkbookTool(agent, "report_check", {
+        mindId,
+        task: t1Data.task,
+        results: (t1Data.sentences ?? []).map((s) => ({
+          n: s.n,
+          verdict: "not found",
+          explanation: "Task 1.",
+        })),
+      });
+      const r1Data = r1.given as {
+        marked: number;
+        task?: string;
+        sentences?: { n: number }[];
+        sheets?: string[];
+      };
+      if (r1Data.task && r1Data.sentences && r1Data.sentences.length > 0) {
+        if (r1Data.sheets === undefined) task2SawOmittedSheets = true;
+        const r2 = await callWorkbookTool(agent, "report_check", {
+          mindId,
+          task: r1Data.task,
+          results: r1Data.sentences.map((s) => ({
+            n: s.n,
+            verdict: "not found",
+            explanation: "Task 2.",
+          })),
+        });
+        task2Landed += (r2.given as { marked: number }).marked;
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const env = await setUpSharedWorkbook({
+      ownAi: ownAi.adapter,
+      book,
+      docs: [{ name: "Ref.md", body: "# Ref\n\nRevenue is 45000.\n" }],
+      sheet: "PL",
+    });
+    try {
+      await env.core.checkWithOwnAi(env.mindId);
+      expect((await env.ended())[0]).toMatchObject({ outcome: "landed", problem: null });
+      expect(task2SawOmittedSheets).toBe(true);
+      expect(task2Landed).toBeGreaterThan(0);
+    } finally {
+      await env.core.close();
+    }
+  });
 });
