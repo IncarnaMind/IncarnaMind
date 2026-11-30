@@ -1,8 +1,10 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { sameName } from "../../shared/names";
 import { targetHash } from "../../shared/proposals";
+import { parseUnreadParts } from "../../shared/unreadFiles";
 import { estimateTokens, head } from "../answers/context";
 import type { DocumentKind } from "../api";
+import { notReadLineOfParts } from "../documents/notRead";
 import { InvalidInputError } from "../errors";
 import type { Language } from "../language";
 import { ORGANIZE_PASSAGES } from "../library/excerpt";
@@ -66,12 +68,14 @@ type Waiting = {
   kind: DocumentKind;
   folderId: string | null;
   version: string;
+  notRead?: string;
 };
 type WaitingRow = Waiting & {
   content_hash: string | null;
   status: string;
   embedding_model: string | null;
   assignmentSource: string | null;
+  unread_parts: string | null;
 };
 type CopiedWaitingRow = WaitingRow & {
   suggestedFolderId: string | null;
@@ -248,7 +252,7 @@ export function createAgentSorting(
   function waiting(ids: string[], after: string, most: number): WaitingRow[] {
     return hydrate(
       db.all<WaitingRow>(
-        `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.embedding_model,
+        `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.embedding_model, d.unread_parts,
                 g.group_id AS folderId, g.source AS assignmentSource,
                 coalesce(g.request_id, '') AS version
          ${WAITING} AND d.id > ? ORDER BY d.id LIMIT ?`,
@@ -260,7 +264,7 @@ export function createAgentSorting(
   function allWaiting(ids: string[]): WaitingRow[] {
     return hydrate(
       db.all<WaitingRow>(
-        `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.embedding_model,
+        `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.embedding_model, d.unread_parts,
                 g.group_id AS folderId, g.source AS assignmentSource,
                 coalesce(g.request_id, '') AS version
          ${WAITING} ORDER BY d.id`,
@@ -276,7 +280,7 @@ export function createAgentSorting(
   function copiedWaiting(ids: readonly string[]): CopiedWaitingRow[] {
     if (ids.length === 0) return [];
     const raw = db.all<CopiedWaitingRow>(
-      `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.embedding_model,
+      `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.embedding_model, d.unread_parts,
               g.group_id AS folderId,
               CASE WHEN i.placement = 'folder' THEN i.group_id ELSE i.folder_id END AS suggestedFolderId,
               g.source AS assignmentSource,
@@ -498,12 +502,18 @@ export function createAgentSorting(
         : null;
     const documents: SortingBatch["documents"] = [];
     for (const row of pageRows) {
+      const parsedParts = parseUnreadParts(row.unread_parts);
+      const notRead = notReadLineOfParts(
+        parsedParts,
+        row.unread_parts !== null && parsedParts === null,
+      );
       const publicRow: Waiting = {
         id: row.id,
         name: row.name,
         kind: row.kind,
         folderId: row.folderId,
         version: row.version,
+        ...(notRead && { notRead }),
       };
       const passages = db.all<{ text: string }>(
         "SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position LIMIT ?",

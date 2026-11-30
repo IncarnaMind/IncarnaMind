@@ -22,6 +22,7 @@ import { joinUnits, locationOf, quoteInUnits } from "../../../shared/locations";
 import { workingAddsUp } from "../../../shared/plainFigures";
 import { isClaim } from "../../../shared/sentences";
 import type { AnalysisRuntime } from "../../adapters";
+import type { AnalysisToolOptions } from "../../analysis/tool";
 import type {
   AnswerAnalysis,
   CheckFigure,
@@ -37,6 +38,7 @@ import type {
   ThirdPartyReason,
 } from "../../api";
 import type { Evidence, EvidenceScope } from "../../documents/evidence";
+import { notReadSummary } from "../../documents/notRead";
 import type { Language } from "../../language";
 import type { LibraryLists } from "../../library/lists";
 import {
@@ -89,9 +91,14 @@ export interface ClaimCheckDependencies {
     searchableBySize(documentIds: readonly string[] | null): { id: string; name: string }[];
     savedBySearch(documentId: string): boolean;
     getMany?(documentIds: readonly string[]): Document[];
+    unreadPartial?(
+      documentIds?: readonly string[],
+    ): { id: string; name: string; notRead: string }[];
     names?(): readonly import("../../../shared/citations").LiveDocument[];
     /** Whether a sheet or a CSV file is among the Documents to search. */
     searchableHasSheets?(documentIds: readonly string[] | null): boolean;
+    wholeFile?: AnalysisToolOptions["wholeFile"];
+    unreadParts?: AnalysisToolOptions["unreadParts"];
   };
   /** Where a check's model works a figure out over a data file's rows (ADR-0023); absent: it can't. */
   analysisRuntime?: AnalysisRuntime;
@@ -291,6 +298,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
     session,
     decisions,
     citedShown,
+    citedDocumentIds,
     citedByTool,
     looked,
     searches,
@@ -392,6 +400,16 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       },
     },
   ];
+  // Only Documents this check cites get notRead in the opening prompt; searched Documents carry
+  // theirs on their own search result so an unrelated cut file adds 0 bytes to other checks (#3962).
+  const notRead =
+    deps.documents.unreadPartial && citedDocumentIds.length > 0
+      ? notReadSummary(
+          deps.documents
+            .unreadPartial(citedDocumentIds)
+            .map(({ name, notRead: line }) => ({ name, notRead: line })),
+        )
+      : null;
   let reply = "";
   let setAside: readonly string[] = [];
   let failed: ProviderError | null = null;
@@ -408,7 +426,10 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
         countsLibrary,
       ),
     messages: [
-      { role: "user", content: claimPrompt({ ...request, figures, citedShown, language }) },
+      {
+        role: "user",
+        content: claimPrompt({ ...request, figures, citedShown, language, notRead }),
+      },
     ],
     question: request.claim,
     model: model.thinking ?? model.model,
@@ -480,6 +501,15 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   ) {
     recordLibraryVersion();
     return notChecked("library-unsettled");
+  }
+  const cutRun = !quoted
+    ? runs.findLast((run) => run.end.kind === "done" && rowsOf(run).some((rows) => rows.cut))
+    : worked && rowsOf(worked).some((rows) => rows.cut)
+      ? worked
+      : undefined;
+  if (read.verdict === "supported" && cutRun) {
+    const cutFile = rowsOf(cutRun).find((rows) => rows.cut)?.citation.documentName ?? cutRun.title;
+    return notChecked("rows-cut", cutFile);
   }
   if (!quoted && runs.length > 0) {
     const last = worked ?? runs.at(-1);
