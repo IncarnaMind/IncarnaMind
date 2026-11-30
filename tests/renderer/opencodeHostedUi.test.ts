@@ -33,6 +33,7 @@ describe("OpenCode connect/consent disclosure and NoteModelChoice copy", () => {
   // protects=a tools/list timeout offers Try again while a path OpenCode can't take does not, since sending again can't mend it (#3966); fails_when=unusable-path shows a dead Try again or tools-unavailable loses it
   test("offers Try again for a tools timeout but not for an unusable path", () => {
     expect(sendsAgain("tools-unavailable")).toBe(true);
+    expect(sendsAgain("background-stopped")).toBe(true);
     expect(sendsAgain("unusable-path")).toBe(false);
     expect(sendsAgain("bad-config")).toBe(false);
     expect(sendsAgain(null)).toBe(true);

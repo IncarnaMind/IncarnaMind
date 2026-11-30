@@ -1545,8 +1545,25 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      */
     const answeredOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> => {
       const outcome = outcomeOf(of, end);
-      if (outcome.state === "landed" && end.kind === "finished" && end.backgroundStopped)
-        return { state: "landed", problem: "background-stopped" };
+      if (outcome.state === "landed" && end.kind === "finished" && end.stoppedAnswering) {
+        return end.reply.trim() === "" && changedNothing(of)
+          ? { state: "failed", problem: "stalled" }
+          : { state: "landed", problem: "stalled" };
+      }
+      if (outcome.state === "landed" && end.kind === "finished" && end.backgroundStopped) {
+        return changedNothing(of) && end.endedAtAsk !== true
+          ? { state: "failed", problem: "background-stopped" }
+          : { state: "landed", problem: "background-stopped" };
+      }
+      if (
+        outcome.state === "landed" &&
+        end.kind === "finished" &&
+        end.reply.trim() === "" &&
+        end.endedAtAsk !== true &&
+        changedNothing(of) &&
+        end.backgroundNoReply === true
+      )
+        return { state: "failed", problem: "background-stopped" };
       return outcome.state === "landed" &&
         end.kind === "finished" &&
         end.reply.trim() === "" &&
@@ -2607,16 +2624,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           | "reply_citations"
           | "check_doc"
           | "outcome"
+          | "problem"
         > & { pairing_id: string }
       >(
         `SELECT t.id, t.conversation_id, t.mind_id, t.reply, t.reply_citations, t.check_doc,
-                t.outcome, c.pairing_id
+                t.outcome, t.problem, c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          WHERE t.id = ? AND t.deleted_at IS NULL`,
         [turnId],
       );
-      if (row?.outcome !== "landed" || row.reply.trim() === "") return null;
+      const checkable =
+        row !== undefined &&
+        (row.outcome === "landed" ||
+          (row.outcome === "failed" && row.problem === "background-stopped")) &&
+        row.reply.trim() !== "";
+      if (!checkable) return null;
       const stored = new Map(
         parseReplyCitations(row.reply_citations, options.log).map((each) => [each.token, each]),
       );

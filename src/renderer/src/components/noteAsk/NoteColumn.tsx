@@ -469,6 +469,27 @@ function Turn({
       count={changedInTurn}
     />
   ) : null;
+  const replyNode = (
+    <Reply
+      text={turn.reply}
+      citations={turn.citations}
+      mindId={replyMindId}
+      turnId={turn.id}
+      checkDoc={turn.checkDoc}
+    />
+  );
+  const canCheckReply = turn.citations.length > 0 && changedInTurn === 0 && made.length === 0;
+  const replyCheckButton = canCheckReply ? (
+    <ReplyCheckButton
+      turnId={turn.id}
+      mindId={replyMindId}
+      pairingId={pairingId || undefined}
+      reply={turn.reply}
+      citations={turn.citations}
+      checkDoc={turn.checkDoc}
+      place="reply"
+    />
+  ) : null;
   return (
     <div
       data-testid="note-column-turn"
@@ -591,6 +612,16 @@ function Turn({
             {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
           </p>
         ))}
+      {state === "failed" && turn.problem === "background-stopped" && turn.reply !== "" && (
+        <div data-testid="note-column-reply" className="note-column-reply">
+          {replyNode}
+          {replyCheckButton && (
+            <div className="note-column-reply-foot">
+              <div className="note-column-reply-actions">{replyCheckButton}</div>
+            </div>
+          )}
+        </div>
+      )}
       {state === "failed" &&
         turn.problem &&
         (failed ? (
@@ -644,27 +675,13 @@ function Turn({
       )}
       {state === "landed" && turn.reply !== "" && (
         <div data-testid="note-column-reply" className="note-column-reply">
-          <Reply
-            text={turn.reply}
-            citations={turn.citations}
-            mindId={replyMindId}
-            turnId={turn.id}
-            checkDoc={turn.checkDoc}
-          />
+          {replyNode}
           {elsewhereCard}
           <MadeCards steps={made} />
           <div className="note-column-reply-foot">
-            {turn.citations.length > 0 && changedInTurn === 0 && made.length === 0 && (
+            {replyCheckButton && (
               <div className="note-column-reply-actions">
-                <ReplyCheckButton
-                  turnId={turn.id}
-                  mindId={replyMindId}
-                  pairingId={pairingId || undefined}
-                  reply={turn.reply}
-                  citations={turn.citations}
-                  checkDoc={turn.checkDoc}
-                  place="reply"
-                />
+                {replyCheckButton}
                 <button
                   type="button"
                   data-testid="note-column-put-in-note"
@@ -710,11 +727,17 @@ function Turn({
           </div>
         </div>
       )}
-      {state === "landed" && turn.problem === "background-stopped" && (
-        <p data-testid="note-column-background-stopped" className="note-column-notice">
-          {t("noteAsk.problem.background-stopped", { agent, found: "", lowest: "" })}
-        </p>
-      )}
+      {state === "landed" &&
+        (turn.problem === "background-stopped" || turn.problem === "stalled") && (
+          <p
+            data-testid={
+              turn.problem === "stalled" ? "note-column-stalled" : "note-column-background-stopped"
+            }
+            className="note-column-notice"
+          >
+            {t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" })}
+          </p>
+        )}
       {state === "landed" && turn.endedAtAsk && (
         <p data-testid="note-column-ended-at-ask" className="note-column-notice">
           {t("ownAsk.endedAtAsk", { agent })}

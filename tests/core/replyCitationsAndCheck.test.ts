@@ -485,7 +485,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
 
     await ctx.core.askInNote({ mindId: ctx.mindId, words: "start the preview, then summarise" });
     const kept = await ctx.waitForEndedTurn(1);
-    expect(kept).toMatchObject({ state: "landed", problem: "background-stopped" });
+    expect(kept).toMatchObject({ state: "failed", problem: "background-stopped" });
     expect(kept?.citations.map((each) => each.citation.check)).toEqual(["found", "found"]);
     await expect(ctx.core.checkReplyWithOwnAi(kept?.turnId ?? "")).resolves.toMatchObject({
       kind: "started",
@@ -495,7 +495,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     await ctx.core.askInNote({ mindId: ctx.mindId, words: "start the preview again" });
     const none = await ctx.waitForEndedTurn(2);
     expect(none).toMatchObject({
-      state: "landed",
+      state: "failed",
       problem: "background-stopped",
       reply: "",
       citations: [],

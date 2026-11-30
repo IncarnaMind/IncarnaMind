@@ -420,6 +420,8 @@ function readOwnTurn(
   let last: Record<string, unknown> | null = null;
   // That last result kept through a turn of Claude Code's own, until a request is answered with it.
   let kept: Record<string, unknown> | null = null;
+  let waitedBackground = false;
+  let repliedAfterBackground = false;
   const settled = new AbortController();
   let settling: ReturnType<typeof setTimeout> | undefined;
   // Read on past a result with nothing running in the background, the turn ends with that result
@@ -544,6 +546,8 @@ function readOwnTurn(
             kept = null;
             replied = [];
             last = null;
+            waitedBackground = false;
+            repliedAfterBackground = false;
             clearTimeout(settling);
             settling = undefined;
           }
@@ -611,6 +615,9 @@ function readOwnTurn(
         // with the words read so far.
         const failed = msg.subtype !== "success" || msg.is_error === true;
         const words = !failed && typeof msg.result === "string" ? msg.result.trim() : "";
+        if (waitedBackground && !background.running() && words !== "") {
+          repliedAfterBackground = true;
+        }
         const replies = [...replied, words].filter(Boolean);
         const whole =
           failed && kept !== null ? kept : { ...msg, result: replies.join("\n\n"), replies };
@@ -624,6 +631,8 @@ function readOwnTurn(
               answeredAhead.add(nextId);
               replied = [];
               kept = null;
+              waitedBackground = false;
+              repliedAfterBackground = false;
               own.answered?.(whole, nextId);
               if (claimBytesReset(nextId)) resetBytes();
             }
@@ -636,7 +645,12 @@ function readOwnTurn(
           }
           return undefined;
         }
-        if (!background.goesOn()) return whole;
+        if (!background.goesOn()) {
+          return waitedBackground && !repliedAfterBackground
+            ? { ...whole, backgroundNoReply: true }
+            : whole;
+        }
+        waitedBackground = true;
         if (words !== "") replied.push(words);
         last = whole;
         kept = whole;
@@ -653,10 +667,18 @@ function readOwnTurn(
     .catch((error: unknown) => {
       // The settle's own end, not one that fired while the turn wound down after another error.
       if (settled.signal.aborted && error === settled.signal.reason && last && !turn.signal.aborted)
-        return last;
+        return waitedBackground && !repliedAfterBackground
+          ? { ...last, backgroundNoReply: true }
+          : last;
       if (unanswered.signal.aborted && !turn.signal.aborted) throw new ClaudeCodeHookError();
       if (kept !== null)
-        throw new ClaudeCodeReadOnError(kept, background.running(), { cause: error });
+        throw new ClaudeCodeReadOnError(
+          !background.running() && waitedBackground && !repliedAfterBackground
+            ? { ...kept, backgroundNoReply: true }
+            : kept,
+          background.running(),
+          { cause: error },
+        );
       throw error;
     })
     .finally(() => {
