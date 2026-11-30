@@ -405,6 +405,46 @@ describe("an outside agent's table changes, as the User then sees the table (#39
     expect(rows(client)).toEqual(waiting);
   });
 
+  // protects=a change another request made to a table and the User hasn't decided is the User's to decide first: a later request's table sent to its name is refused in words, and the table and the waiting change stay as they were (#3958); fails_when=the later request takes the waiting change over as its own, or writes beside it
+  it("refuses a table sent while another request's change to it waits", async () => {
+    const long = (site: string) =>
+      `Quarterly stock count and reorder notes for site ${site}, checked against the ledger`;
+    const { agent, mindId, client } = await paired([
+      table("t1", [
+        ["Item", "Notes"],
+        ["A", long("A")],
+        ["B", long("B")],
+      ]),
+    ]);
+    let read = await readNamed(agent, mindId);
+    const done = structured<Proposed>(
+      await propose(
+        agent,
+        mindId,
+        read.version,
+        ["Notes", long("A"), long("B")].map((words) => ({
+          paragraph: nameOf(read.markdown, words),
+          remove: true,
+        })),
+      ),
+    );
+    expect(done.status).toBe("waiting");
+    await client.settled();
+    const waiting = rows(client);
+    read = await readNamed(agent, mindId);
+    const name = read.markdown.match(/^(¶\d+) \(changes waiting\)$/m)?.[1] ?? "";
+    const said = refusal(
+      await propose(agent, mindId, read.version, [
+        { paragraph: name, text: "| Item | Count |\n| --- | --- |\n| B | 4 |\n| A | 7 |" },
+      ]),
+    );
+    expect(said).toBe(
+      `${name} already has changes waiting in IncarnaMind. Accept or reject them there first.`,
+    );
+    await client.settled();
+    expect(rows(client)).toEqual(waiting);
+  });
+
   describe("a chart drawn again from the table a change corrects", () => {
     const harvest = table("t9", [
       ["Year", "Tonnes"],

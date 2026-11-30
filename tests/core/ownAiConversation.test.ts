@@ -9282,12 +9282,16 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       }
       const { rows, widths } = tableOf({ blocks });
       const headings = rows[0]?.split(" | ") ?? [];
+      const routeAt = Math.max(0, headings.indexOf("Route"));
       const problems = [
         ...(pendingProposals(blocks).length > 0 ? ["a change still waits"] : []),
         ...(widths.some((width) => width !== headings.length) ? [`widths ${widths}`] : []),
         ...rows.slice(1).flatMap((row) => {
-          const [route = "", ...cells] = row.split(" | ");
-          return cells.some((cell, at) => cell !== (values[route]?.[headings[at + 1] ?? ""] ?? ""))
+          const cells = row.split(" | ");
+          const route = cells[routeAt] ?? "";
+          return cells.some(
+            (cell, at) => at !== routeAt && cell !== (values[route]?.[headings[at] ?? ""] ?? ""),
+          )
             ? [`row ${row} under ${headings.join(" | ")}`]
             : [];
         }),
@@ -9358,7 +9362,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     expect(tableOf(client)).toEqual(before);
   });
 
-  // protects=in a Note's conversation, what one call of a request took out of or added to a table stays so when a later call sends the table whole with a row or column moved or a row taken out, or takes out a column after a row, every row as wide while it waits, once applied and in every order the User decides its changes, and Undo gives the table back (#3958); fails_when=the earlier change is dropped or no longer decidable, as a column's removal once the User rejected the row's, a row is a cell short or long, or a value moves under another heading
+  // protects=in a Note's conversation, what one call of a request took out of or added to a table stays so when a later call sends the table whole with a row or column moved or a row taken out, or takes out a column after a row, and a later call that reshapes the table again takes those changes over as one change from the table as the User has it, so the table is the request's last word (a column taken out then a column added with the rows sorted, a row taken out then a column moved first), every row as wide while it waits, once applied and in every order the User decides its changes, and Undo gives the table back (#3958); fails_when=the earlier change is dropped or no longer decidable, as a column's removal once the User rejected the row's, a row is a cell short or long, or a value moves under another heading
   it("keeps what a request took out or added through its later changes to the table (#3958)", async () => {
     const run = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
@@ -9405,10 +9409,20 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       } else if (step === 5) {
         await removed(columnNames(read.markdown, 2));
         await sent("| Route | Drops |\n| --- | --- |\n| Eastbrook | 23 |\n| Saltgate | 9 |");
-      } else {
+      } else if (step === 6) {
         await removed(rowNames(read.markdown, "Mill Cross"));
         read = await readNamed(agent, mindId);
         await removed(columnNames(read.markdown, 2));
+      } else if (step === 7) {
+        await removed(columnNames(read.markdown, 2));
+        await sent(
+          "| Route | Drops | Hours |\n| --- | --- | --- |\n| Saltgate | 9 | 3 |\n| Eastbrook | 23 | 6 |\n| Mill Cross | 17 | 4 |",
+        );
+      } else {
+        await removed(rowNames(read.markdown, "Mill Cross"));
+        await sent(
+          "| Vans | Route | Drops |\n| --- | --- | --- |\n| 2 | Eastbrook | 23 |\n| 1 | Saltgate | 9 |",
+        );
       }
       return { kind: "finished", reply: "" };
     });
@@ -9446,6 +9460,16 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
         "drop Mill Cross, then drop the vans",
         3,
         ["Route | Drops", "Eastbrook | 23", "Saltgate | 9"],
+      ],
+      [
+        "drop the vans, then add the hours and put Saltgate first",
+        4,
+        ["Route | Drops | Hours", "Saltgate | 9 | 3", "Eastbrook | 23 | 6", "Mill Cross | 17 | 4"],
+      ],
+      [
+        "drop Mill Cross, then put the vans first",
+        4,
+        ["Vans | Route | Drops", "2 | Eastbrook | 23", "1 | Saltgate | 9"],
       ],
     ];
     for (const [at, [words, width, rows]] of asked.entries()) {

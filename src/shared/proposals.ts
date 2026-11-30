@@ -83,28 +83,59 @@ export const INLINE_NODES: ReadonlySet<string> = new Set([
 /** What of a table one Proposal may add or take out apart: a row, or a column's cell in each row. */
 export const TABLE_PARTS: ReadonlySet<string> = new Set(["tableRow", "tableHeader", "tableCell"]);
 
+/** How `targetTextIn` reads a node of one kind of document: the Note's or the editor's. */
+export interface TargetReading<N> {
+  /** A text's characters, anything else in it as `NODE_CHARACTER`; null for any other node. */
+  text(node: N): string | null;
+  name(node: N): string;
+  children(node: N): readonly N[];
+}
+
 /**
  * A node's text as a Proposal's target reads it: its characters, an inline
  * node as `NODE_CHARACTER`, a Block as the text of everything in it, run
  * together. A calculated figure reads as an inline node too, or, with
  * `figures` false, as nothing, as targets recorded before figures counted
- * read it (`holdsTarget`). The editor reads its own nodes the same way (`proposalsIn`).
+ * read it (`holdsTarget`). The core reads the Note's nodes with it
+ * (`targetText`) and the editor its own (`proposalsIn`), so the two never
+ * read a change's text apart (#3958).
  */
-export function targetText(node: Y.XmlElement | Y.XmlText, figures = true): string {
-  if (node instanceof Y.XmlText) {
-    return (node.toDelta() as Run[])
-      .map((run) => (typeof run.insert === "string" ? run.insert : NODE_CHARACTER))
-      .join("");
-  }
-  if (INLINE_NODES.has(node.nodeName)) return NODE_CHARACTER;
-  if (node.nodeName === CALCULATED_FIGURE_NODE) return figures ? NODE_CHARACTER : "";
-  return node
-    .toArray()
-    .map((child) =>
-      child instanceof Y.XmlText || child instanceof Y.XmlElement ? targetText(child, figures) : "",
-    )
+export function targetTextIn<N>(node: N, reading: TargetReading<N>, figures = true): string {
+  const text = reading.text(node);
+  if (text !== null) return text;
+  const name = reading.name(node);
+  if (INLINE_NODES.has(name)) return NODE_CHARACTER;
+  if (name === CALCULATED_FIGURE_NODE) return figures ? NODE_CHARACTER : "";
+  return reading
+    .children(node)
+    .map((child) => targetTextIn(child, reading, figures))
     .join("");
 }
+
+type NoteNode = Y.XmlElement | Y.XmlText;
+
+const NOTE_READING: TargetReading<NoteNode> = {
+  text: (node) =>
+    node instanceof Y.XmlText
+      ? (node.toDelta() as Run[])
+          .map((run) => (typeof run.insert === "string" ? run.insert : NODE_CHARACTER))
+          .join("")
+      : null,
+  name: (node) => (node instanceof Y.XmlElement ? node.nodeName : ""),
+  children: (node) =>
+    node instanceof Y.XmlElement
+      ? node
+          .toArray()
+          .filter(
+            (child): child is NoteNode =>
+              child instanceof Y.XmlText || child instanceof Y.XmlElement,
+          )
+      : [],
+};
+
+/** `targetTextIn` of a node of the Note. */
+export const targetText = (node: NoteNode, figures = true): string =>
+  targetTextIn(node, NOTE_READING, figures);
 
 /** Begins what a target hashes since calculated figures count in it, to tell it from one recorded before. */
 const FIGURES_COUNT = "\u0002";
@@ -351,7 +382,8 @@ export function cellsInColumnsOf(grid: TableGrid): {
   const places: ColumnPlace[] = [];
   const outOfDate = new Set<string>();
   for (const [rowAt, row] of grid.entries()) {
-    if (row.ref) continue;
+    // A row another change takes out is still the User's till that change is decided.
+    if (row.ref?.kind === "insert") continue;
     const marked = new Set(row.cells.flatMap((cell) => cell.ref?.id ?? []));
     const starts: number[] = [];
     let column = 0;
@@ -360,7 +392,7 @@ export function cellsInColumnsOf(grid: TableGrid): {
       column += cell.span;
     }
     for (const [id, { ref, width, at }] of columns) {
-      if (marked.has(id) || width !== column) continue;
+      if (marked.has(id) || width !== column || row.ref?.id === id) continue;
       for (const [place, on] of at) {
         const cellAt = starts.findLastIndex((start) => start <= place);
         const cell = row.cells[cellAt];
@@ -381,7 +413,8 @@ const elementsOf = (parent: Y.XmlElement) =>
 export const spanOf = (colspan: unknown): number =>
   typeof colspan === "number" && Number.isInteger(colspan) && colspan > 1 ? colspan : 1;
 
-function gridOf(table: Y.XmlElement): TableGrid {
+/** A table's rows and cells as its changes' decisions meet them (`TableGrid`). */
+export function gridOf(table: Y.XmlElement): TableGrid {
   const refOf = (element: Y.XmlElement) =>
     readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
   return elementsOf(table).map((row) => ({
@@ -551,6 +584,8 @@ function resolveExactly(
       entry.blockIds.push(blockId);
   };
 
+  /** Where a decision took text or an inline node out: texts it leaves side by side are joined. */
+  const narrowed = new Set<Y.XmlElement>();
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) => {
     const edits: { at: number; length: number; cleared: Record<string, null>; gone: boolean }[] =
       [];
@@ -571,6 +606,9 @@ function resolveExactly(
       }
       if (edit.gone || Object.keys(edit.cleared).length > 0) edits.push(edit);
       at += length;
+    }
+    if (edits.some((edit) => edit.gone) && text.parent instanceof Y.XmlElement) {
+      narrowed.add(text.parent);
     }
     // From the end, so each edit's place is still where it was read.
     for (const edit of edits.reverse()) {
@@ -609,6 +647,7 @@ function resolveExactly(
             removedFrom.set(attribute.request, answerOf(child));
           }
           parent.delete(index, 1);
+          if (parent instanceof Y.XmlElement) narrowed.add(parent);
           continue;
         }
         child.removeAttribute(PROPOSAL_ATTRIBUTE);
@@ -619,6 +658,7 @@ function resolveExactly(
   };
 
   visit(blocks, null, null);
+  for (const element of narrowed) joinTexts(element);
   const restored = settleRevisions(
     blocks,
     new Set([...resolved.values()].map((each) => each.request)),
@@ -646,6 +686,26 @@ function resolveExactly(
   }
   // Walked from the end: the first one met is the last in the Mind.
   return order.reverse().map((id) => resolved.get(id) as ResolvedProposal);
+}
+
+/**
+ * Joins the texts side by side in `element` into one, as the editor keeps a paragraph's text. Its
+ * Yjs binding joins two as it draws them but drops the words of a third (the fix for
+ * y-prosemirror issue 160), so a paragraph an Undo brought back with three would come back
+ * without them (#3958).
+ */
+function joinTexts(element: Y.XmlElement): void {
+  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
+    if (at._item?.deleted) return;
+  }
+  const children = element.toArray();
+  for (let index = children.length - 1; index > 0; index--) {
+    const before = children[index - 1];
+    const text = children[index];
+    if (!(before instanceof Y.XmlText) || !(text instanceof Y.XmlText)) continue;
+    before.applyDelta([{ retain: before.length }, ...text.toDelta()]);
+    element.delete(index, 1);
+  }
 }
 
 /**

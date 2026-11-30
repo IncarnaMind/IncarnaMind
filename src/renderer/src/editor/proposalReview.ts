@@ -12,7 +12,6 @@ import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
-  CALCULATED_FIGURE_NODE,
   CHART_NODE,
   CITATION_NODE,
   type CitationAttributes,
@@ -35,7 +34,6 @@ import {
   decideProposals,
   followsOf,
   holdsTarget,
-  INLINE_NODES,
   NODE_CHARACTER,
   proposalRequestOf,
   type ResolvedProposal,
@@ -44,6 +42,8 @@ import {
   spanOf,
   TABLE_PARTS,
   type TableGrid,
+  type TargetReading,
+  targetTextIn,
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
 
@@ -131,17 +131,15 @@ export function keepShownChange(view: EditorView): void {
 const citationKey = (node: ProseMirrorNode) =>
   `${String(node.attrs.documentId)}\u0000${String(node.attrs.quote)}`;
 
-/** A node's text as a Proposal's target reads it (`targetText` in src/shared/proposals.ts). */
-function targetTextOf(node: ProseMirrorNode, figures = true): string {
-  if (node.isText) return node.text ?? "";
-  if (INLINE_NODES.has(node.type.name)) return NODE_CHARACTER;
-  if (node.type.name === CALCULATED_FIGURE_NODE) return figures ? NODE_CHARACTER : "";
-  let text = "";
-  node.forEach((child) => {
-    text += targetTextOf(child, figures);
-  });
-  return text;
-}
+const EDITOR_READING: TargetReading<ProseMirrorNode> = {
+  text: (node) => (node.isText ? (node.text ?? "") : null),
+  name: (node) => node.type.name,
+  children: (node) => node.children,
+};
+
+/** A node's text as a Proposal's target reads it, read as the core reads the Note's (`targetTextIn`). */
+const targetTextOf = (node: ProseMirrorNode, figures = true): string =>
+  targetTextIn(node, EDITOR_READING, figures);
 
 /** Whether a Block holds words or an inline node (`holdsContent` in src/shared/proposals.ts). */
 function holdsContentOf(node: ProseMirrorNode): boolean {
