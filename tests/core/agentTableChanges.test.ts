@@ -1009,6 +1009,43 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
     ]);
   });
 
+  // protects=words sent to the name of a table this run took out stand in its place, and its name taken out again keeps it out; fails_when=the table comes back, or a change is left that Accept can't take
+  it.each([
+    ["words", { kind: "rewrite", text: "No figures yet." }, ["+paragraph: No figures yet."]],
+    ["its removal", { kind: "remove" }, []],
+  ] as const)("keeps a table the run took out out, with %s sent to its name", (_, sent, added) => {
+    const { doc, blocks } = noteOf(FIGURES);
+    const words = { ...WORDS, yours: "✓", yoursRemoved: "✗" };
+    const write = (read: NamedNote, request: string, changes: NamedChange[], own: Set<string>) =>
+      doc.transact(() =>
+        proposeNamed(blocks, read, changes, {
+          ...optionsWith(() => `id-${++ids}`),
+          request,
+          own,
+        }),
+      );
+    const first = namedNote(blocks, words);
+    write(first, "r1", [{ kind: "remove", at: nameAt(first, "¶2") }], new Set());
+    const read = namedNote(blocks, words, { ownPending: new Set(["r1"]) });
+    const at = nameAt(read, "¶2");
+    write(
+      read,
+      "r2",
+      [sent.kind === "remove" ? { kind: "remove", at } : { kind: "rewrite", at, text: sent.text }],
+      new Set(["r1"]),
+    );
+    const table = shape(blocks).slice(1, 6);
+    expect(table[0]).toBe("-table");
+    expect(shape(blocks).slice(6)).toEqual([...added, "paragraph: The rollout starts in January."]);
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+    expect(pendingProposals(blocks)).toEqual([]);
+    expect(shape(blocks)).toEqual([
+      "heading: Key figures",
+      ...added.map((line) => line.slice(1)),
+      "paragraph: The rollout starts in January.",
+    ]);
+  });
+
   // protects=Reject puts the table back exactly as it was, and Undo of an Accept puts back exactly what was waiting, for a row, a column and a cell added, taken out or moved; fails_when=a footnote, Citation or check is not back where it was
   it.each([
     ["a row added", table(pipe(H, L, P, B, ["Staff", "11 people"]))],
