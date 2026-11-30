@@ -15,8 +15,10 @@ import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   cellsInColumnsOf,
   gridOf,
+  pendingProposals,
   readProposalAttribute,
   readProposalRef,
+  resolveProposals,
 } from "../../src/shared/proposals";
 import type { random } from "./random";
 
@@ -141,22 +143,42 @@ const pipe = (rows: readonly (readonly string[])[]) =>
 
 const FIGURE = /\[figure:\d+[^\]]*\]/;
 
-/** One call an agent makes to the table as it read it, with its kind; null when the table can't take it. */
+/** A cell as a reading shows it, each figure's handle as its value alone: each reading numbers them anew. */
+const unnumbered = (shown: string) =>
+  shown
+    .replace(/\[figure:\d+ ([^\]]*)\]/g, " [figure $1] ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** The table as a reading shows it: each cell's words, a figure by its value. */
+export function readingGrid(read: NamedNote): string[][] | null {
+  const table = readTable(read);
+  return table ? table.rows.map((row) => row.map((cell) => unnumbered(cell.shown))) : null;
+}
+
+/**
+ * One call an agent makes to the table as it read it, with its kind and the table it asks for, as
+ * `readingGrid` reads it; null when the table can't take it.
+ */
 export function randomCall(
   rng: Rng,
   read: NamedNote,
   made: Fresh,
-): { kind: string; changes: NamedChange[] } | null {
+): { kind: string; changes: NamedChange[]; wanted: string[][] } | null {
   const table = readTable(read);
   if (!table) return null;
   const grid = table.rows.map((row) => row.map((cell) => cell.shown));
   const width = grid[0]?.length ?? 0;
   const body = () => 1 + Math.floor(rng.next() * (grid.length - 1));
   const column = () => Math.floor(rng.next() * width);
-  const whole = (kind: string, rows: string[][]) => ({
+  const copy = () => grid.map((row) => [...row]);
+  const asked = (kind: string, changes: NamedChange[], rows: string[][]) => ({
     kind,
-    changes: [{ kind: "rewrite" as const, at: table.at, text: pipe(rows) }],
+    changes,
+    wanted: rows.map((row) => row.map(unnumbered)),
   });
+  const whole = (kind: string, rows: string[][]) =>
+    asked(kind, [{ kind: "rewrite" as const, at: table.at, text: pipe(rows) }], rows);
   const newColumn = (rows: string[][], place: number) => {
     const heading = made.next("N");
     return rows.map((row, at) => [
@@ -173,57 +195,63 @@ export function randomCall(
     rows.splice(Math.min(to, rows.length), 0, row ?? []);
     return rows;
   };
+  const figured = () =>
+    grid
+      .flatMap((row, r) => row.map((shown, c) => ({ r, c, shown })))
+      .filter(({ r, shown }) => r > 0 && FIGURE.test(shown));
   if (width === 0 || grid.length < 2 || grid.some((row) => row.length !== width)) return null;
-  switch (Math.floor(rng.next() * 9)) {
+  switch (Math.floor(rng.next() * 12)) {
     case 0: {
-      const row = table.rows[body()];
-      const cell = row?.[column()];
+      const r = body();
+      const c = column();
+      const cell = table.rows[r]?.[c];
       if (cell?.at.length !== 1) return null;
       const figure = FIGURE.exec(cell.shown)?.[0];
       const text = figure && rng.next() < 0.5 ? `${made.next("n")} ${figure}` : made.next("n");
-      return {
-        kind: figure && !text.includes("figure") ? "figure out" : "cell",
-        changes: [{ kind: "rewrite", at: cell.at[0] ?? -1, text }],
-      };
+      const rows = copy();
+      const row = rows[r];
+      if (row) row[c] = text;
+      return asked(
+        figure && !text.includes("figure") ? "figure out" : "cell",
+        [{ kind: "rewrite", at: cell.at[0] ?? -1, text }],
+        rows,
+      );
     }
     case 1: {
       if (grid.length < 3) return null;
-      const row = table.rows[body()] ?? [];
-      return {
-        kind: "row out",
-        changes: row.flatMap((cell) => cell.at.map((at) => ({ kind: "remove" as const, at }))),
-      };
+      const r = body();
+      const row = table.rows[r] ?? [];
+      return asked(
+        "row out",
+        row.flatMap((cell) => cell.at.map((at) => ({ kind: "remove" as const, at }))),
+        copy().filter((_, at) => at !== r),
+      );
     }
     case 2: {
-      const row = table.rows[body()] ?? [];
+      const r = body();
+      const row = table.rows[r] ?? [];
       const after = Math.max(-1, ...row.flatMap((cell) => cell.at));
       if (after < 0) return null;
       const cells = Array.from({ length: width }, () => made.next("n"));
-      return {
-        kind: "row in",
-        changes: [{ kind: "add", after, text: `| ${cells.join(" | ")} |` }],
-      };
+      const rows = copy();
+      rows.splice(r + 1, 0, cells);
+      return asked("row in", [{ kind: "add", after, text: `| ${cells.join(" | ")} |` }], rows);
     }
     case 3:
-      return grid.length < 3 ? null : whole("row moved", moveRow(grid.map((row) => [...row])));
+      return grid.length < 3 ? null : whole("row moved", moveRow(copy()));
     case 4: {
       if (width < 3) return null;
       const at = column();
-      return {
-        kind: "column out",
-        changes: table.rows.flatMap((row) =>
+      return asked(
+        "column out",
+        table.rows.flatMap((row) =>
           (row[at]?.at ?? []).map((each) => ({ kind: "remove" as const, at: each })),
         ),
-      };
+        copy().map((row) => row.filter((_, place) => place !== at)),
+      );
     }
     case 5:
-      return whole(
-        "column in",
-        newColumn(
-          grid.map((row) => [...row]),
-          Math.floor(rng.next() * (width + 1)),
-        ),
-      );
+      return whole("column in", newColumn(copy(), Math.floor(rng.next() * (width + 1))));
     case 6: {
       const from = column();
       const to = column();
@@ -239,13 +267,13 @@ export function randomCall(
       );
     }
     case 7: {
-      let rows = moveRow(grid.map((row) => [...row]));
+      let rows = moveRow(copy());
       if (rng.next() < 0.6) rows = newColumn(rows, Math.floor(rng.next() * (width + 1)));
       if (rows.length > 3 && rng.next() < 0.3)
         rows.splice(1 + Math.floor(rng.next() * (rows.length - 1)), 1);
       return whole("table sent", rows);
     }
-    default: {
+    case 8: {
       const cells = grid
         .flatMap((row, r) => row.map((shown, c) => ({ r, c, shown })))
         .filter(({ r }) => r > 0);
@@ -254,13 +282,41 @@ export function randomCall(
       const to = plain[Math.floor(rng.next() * plain.length)];
       if (!from || !to) return null;
       const figure = FIGURE.exec(from.shown)?.[0] ?? "";
-      const rows = grid.map((row) => [...row]);
+      const rows = copy();
       const source = rows[from.r];
       const target = rows[to.r];
       if (!source || !target) return null;
       source[from.c] = from.shown.replace(figure, "").trim();
       target[to.c] = `${to.shown} ${figure}`;
       return whole("figure in", rows);
+    }
+    case 9: {
+      if (width < 3) return null;
+      const at = column();
+      return whole(
+        "column dropped",
+        copy().map((row) => row.filter((_, place) => place !== at)),
+      );
+    }
+    case 10: {
+      const r = body();
+      const c = column();
+      const rows = copy();
+      const row = rows[r];
+      if (!row) return null;
+      const figure = FIGURE.exec(row[c] ?? "")?.[0];
+      row[c] = figure ? `${made.next("n")} ${figure}` : made.next("n");
+      return whole("value changed", rows);
+    }
+    default: {
+      const cells = figured();
+      const picked = cells[Math.floor(rng.next() * cells.length)];
+      if (!picked) return null;
+      const rows = copy();
+      const row = rows[picked.r];
+      if (!row) return null;
+      row[picked.c] = picked.shown.replace(FIGURE, "").replace(/\s+/g, " ").trim();
+      return whole("figure dropped", rows);
     }
   }
 }
@@ -296,16 +352,61 @@ const plainWords = (cell: Y.XmlElement) =>
         ),
   );
 
+/** The table as the User has it, no change waiting: each row's cells' words and figures. */
+export type UserTable = { words: string[]; figures: string[] }[][];
+
+export const userTableOf = (doc: Y.Doc): UserTable => cellsIn(doc);
+
+/** One edit of the User's, and what it did to their table. */
+export interface UserEdit {
+  kind: string;
+  /** The values it put in, by the row and column each belongs to. */
+  values: { value: string; row: string; column: string }[];
+  /** The values it took out. */
+  removed: string[];
+  /** The changes with a part in its cell, its row or its column: the only ones it may put out of date. */
+  touched: Set<string>;
+  /** The cell or row it changed, for a change that arrives later to show. */
+  part: Y.XmlElement;
+  /** Where in the table the run reads it did: its cell's row and column, and the word or figure. */
+  at: { row: string; column: string; added?: string; removed?: string } | null;
+  /** The row it put in, by its own. */
+  row?: string;
+}
+
+/** A cell's place in the User's table: its row among those no change puts in, it among its row's cells. */
+function userPlaceOf(
+  table: Y.XmlElement,
+  row: Y.XmlElement,
+  cell: Y.XmlElement,
+  drawn: ReadonlySet<Y.XmlElement>,
+): { row: number; column: number } | null {
+  const rows = elementsOf(table).filter((each) => proposalOf(each)?.kind !== "insert");
+  const cells = elementsOf(row).filter(
+    (each) => proposalOf(each)?.kind !== "insert" && !drawn.has(each),
+  );
+  const at = { row: rows.indexOf(row), column: cells.indexOf(cell) };
+  return at.row < 0 || at.column < 0 ? null : at;
+}
+
+/** The changes with a part in a cell, in its row or in its column. */
+function touchedBy(table: Y.XmlElement, row: Y.XmlElement, cell: Y.XmlElement): Set<string> {
+  const ids = new Set(pendingProposals(cell).map((ref) => ref.id));
+  const place = elementsOf(row).indexOf(cell);
+  for (const each of [row, ...elementsOf(table).map((other) => elementsOf(other)[place])]) {
+    const proposal = each && proposalOf(each);
+    if (proposal) ids.add(proposal.id);
+  }
+  return ids;
+}
+
 /**
  * One edit of the User's between two calls, as the editor makes it: words typed at the end of a
- * cell of theirs (one a change takes out too), or a row of their own values put in, as wide as
- * the heading row. Returns what it typed or put in, by the row and column it belongs to.
+ * cell of theirs (one a change takes out too, or one a change rewrote), a word of theirs deleted,
+ * a figure of theirs put at a cell's end, or a row of their own values put in, as wide as the
+ * heading row. `users` becomes the table as the User then has it.
  */
-export function userEdit(
-  rng: Rng,
-  doc: Y.Doc,
-  made: Fresh,
-): { kind: string; values: { value: string; row: string; column: string }[] } | null {
+export function userEdit(rng: Rng, doc: Y.Doc, made: Fresh, users: UserTable): UserEdit | null {
   const table = tableIn(doc);
   if (!table) return null;
   const rows = elementsOf(table);
@@ -315,45 +416,126 @@ export function userEdit(
     const words = tokensOf(elementsOf(heading)[elementsOf(row).indexOf(cell)] ?? cell).words;
     return words.find((word) => /^([A-E]|N\d+)$/.test(word)) ?? "?";
   };
-  if (rng.next() < 0.5) {
-    // A cell of the User's in the place of a column a change puts in is drawn as that change's.
-    const drawnAdded = new Set(
-      cellsInColumnsOf(gridOf(table))
-        .places.filter((place) => place.on === "reject")
-        .flatMap((place) => {
-          const row = rows[place.row];
-          const cell = row && elementsOf(row)[place.cell];
-          return cell ? [cell] : [];
-        }),
+  // A cell of the User's in the place of a column a change puts in is drawn as that change's.
+  const drawn = new Set(
+    cellsInColumnsOf(gridOf(table))
+      .places.filter((place) => place.on === "reject")
+      .flatMap((place) => {
+        const row = rows[place.row];
+        const cell = row && elementsOf(row)[place.cell];
+        return cell ? [cell] : [];
+      }),
+  );
+  const theirs = rows.slice(1).flatMap((row) =>
+    elementsOf(row)
+      .filter((cell) => !added(cell) && !drawn.has(cell))
+      .map((cell) => ({ row, cell })),
+  );
+  const kind = Math.floor(rng.next() * 5);
+  if (kind < 4) {
+    const candidates = theirs.filter(({ cell }) =>
+      kind === 1 ? !plainWords(cell) : kind === 2 ? plainWords(cell) : true,
     );
-    const cells = rows.slice(1).flatMap((row) =>
-      elementsOf(row)
-        .filter((cell) => !added(cell) && !drawnAdded.has(cell) && plainWords(cell))
-        .map((cell) => ({ row, cell })),
-    );
-    const picked = cells[Math.floor(rng.next() * cells.length)];
-    const text =
-      picked &&
-      elementsOf(picked.cell)[0]
-        ?.toArray()
-        .filter((child) => child instanceof Y.XmlText)
-        .at(-1);
-    if (!picked || !(text instanceof Y.XmlText)) return null;
-    const typed = made.next("t");
+    const picked = candidates[Math.floor(rng.next() * candidates.length)];
+    if (!picked) return null;
+    const place = userPlaceOf(table, picked.row, picked.cell, drawn);
+    const model = place && users[place.row]?.[place.column];
+    if (!model) return null;
     const own = tokensOf(picked.cell).words.find((word) => /^([a-e]\d|r\d+[a-e])$/.test(word));
+    const at = { row: rowOf(own ?? ""), column: columnOf(picked.cell, picked.row) };
+    const touched = touchedBy(table, picked.row, picked.cell);
+    // The cell's last paragraph of the User's: one a change puts in goes with it.
+    const paragraph = elementsOf(picked.cell)
+      .filter((each) => proposalOf(each)?.kind !== "insert")
+      .at(-1);
+    const text = paragraph
+      ?.toArray()
+      .filter((child) => child instanceof Y.XmlText)
+      .at(-1);
+    if (kind === 2) {
+      // A word of theirs out of a cell that keeps another, as Backspace takes it.
+      const found = (paragraph?.toArray() ?? []).flatMap((child) => {
+        if (!(child instanceof Y.XmlText)) return [];
+        let offset = 0;
+        return (child.toDelta() as { insert: unknown; attributes?: object }[]).flatMap((run) => {
+          const start = offset;
+          offset += typeof run.insert === "string" ? run.insert.length : 1;
+          if (typeof run.insert !== "string" || Object.keys(run.attributes ?? {}).length > 0)
+            return [];
+          return [...run.insert.matchAll(/\S+/g)].map((match) => ({
+            child,
+            word: match[0],
+            at: start + (match.index ?? 0),
+          }));
+        });
+      });
+      const word = found[Math.floor(rng.next() * found.length)];
+      if (!word || model.words.length + model.figures.length < 2) return null;
+      if (!model.words.includes(word.word)) return null;
+      doc.transact(() => word.child.delete(word.at, word.word.length));
+      model.words.splice(model.words.indexOf(word.word), 1);
+      return {
+        kind: "word deleted",
+        values: [],
+        removed: [word.word],
+        touched,
+        part: picked.cell,
+        at: { ...at, removed: word.word },
+      };
+    }
+    if (kind === 3) {
+      if (!paragraph) return null;
+      const n = made.next("");
+      const figure = new Y.XmlElement(CALCULATED_FIGURE_NODE) as unknown as Y.XmlElement<
+        Record<string, string | object>
+      >;
+      figure.setAttribute("id", `f${n}`);
+      figure.setAttribute("figure", { id: `fig-${n}`, value: Number(n), shown: `${n}%` });
+      doc.transact(() => paragraph.insert(paragraph.length, [figure as unknown as Y.XmlElement]));
+      model.figures.push(`#f${n}`);
+      return {
+        kind: "figure put in",
+        values: [{ value: `#f${n}`, ...at }],
+        removed: [],
+        touched,
+        part: picked.cell,
+        at: { ...at, added: `[figure ${n}%]` },
+      };
+    }
+    if (!(text instanceof Y.XmlText)) return null;
+    const typed = made.next("t");
     doc.transact(() => text.insert(text.length, ` ${typed}`, {}));
+    model.words.push(typed);
     return {
-      kind: "typed",
-      values: [{ value: typed, row: rowOf(own ?? ""), column: columnOf(picked.cell, picked.row) }],
+      kind: kind === 1 ? "typed into a change" : "typed",
+      values: [{ value: typed, ...at }],
+      removed: [],
+      touched,
+      part: picked.cell,
+      at: { ...at, added: typed },
     };
   }
   const row = made.next("r");
   const values: { value: string; row: string; column: string }[] = [];
+  const modelRow: UserTable[number] = [];
   const element = new Y.XmlElement("tableRow");
+  const touched = new Set<string>();
   for (const [place, cell] of elementsOf(heading).entries()) {
     const column = columnOf(cell, heading);
-    const value = /^[A-E]$/.test(column) ? `${row}${column.toLowerCase()}` : "";
+    // A cell under a heading a change puts in is drawn as that change's: the User leaves it be.
+    const value =
+      /^[A-E]$/.test(column) && proposalOf(cell)?.kind !== "insert"
+        ? `${row}${column.toLowerCase()}`
+        : "";
     if (value !== "") values.push({ value, row, column });
+    for (const each of rows) {
+      const other = elementsOf(each)[place];
+      const proposal = other && proposalOf(other);
+      if (proposal) touched.add(proposal.id);
+    }
+    if (proposalOf(cell)?.kind !== "insert") {
+      modelRow.push({ words: value === "" ? [] : [value], figures: [] });
+    }
     const cellElement = new Y.XmlElement("tableCell") as unknown as Y.XmlElement<
       Record<string, number>
     >;
@@ -367,8 +549,12 @@ export function userEdit(
     element.insert(place, [cellElement as unknown as Y.XmlElement]);
   }
   const at = 1 + Math.floor(rng.next() * rows.length);
+  const before = rows
+    .slice(0, Math.min(at, rows.length))
+    .filter((each) => proposalOf(each)?.kind !== "insert").length;
   doc.transact(() => table.insert(Math.min(at, table.length), [element]));
-  return { kind: "row", values };
+  users.splice(before, 0, modelRow);
+  return { kind: "row", values, removed: [], touched, part: element, at: null, row };
 }
 
 /** A value's row: "3" for "c3", "r7" for "r7c". */
@@ -627,4 +813,156 @@ export function textsSideBySide(blocks: Y.XmlFragment): string[] {
   };
   visit(blocks);
   return found;
+}
+
+/**
+ * A copy of the Note with every waiting change decided, as the User can end: each accepted, then
+ * each left out of date rejected, or each rejected.
+ */
+export function decidedCopy(doc: Y.Doc, outcome: "accept" | "reject"): Y.Doc {
+  const copy = new Y.Doc();
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+  const blocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
+  copy.transact(() => resolveProposals(blocks, () => true, outcome));
+  copy.transact(() => resolveProposals(blocks, () => true, "reject"));
+  return copy;
+}
+
+/** The elements of the table that show a change: those it marks, and paragraphs with its words. */
+export function partsOf(doc: Y.Doc, id: string): Y.XmlElement[] {
+  const table = tableIn(doc);
+  const found: Y.XmlElement[] = [];
+  const visit = (parent: Y.XmlElement) => {
+    for (const child of elementsOf(parent)) {
+      const marked = proposalOf(child)?.id === id;
+      const worded =
+        child.nodeName === "paragraph" && pendingProposals(child).some((ref) => ref.id === id);
+      if (marked || worded) found.push(child);
+      visit(child);
+    }
+  };
+  if (table) visit(table);
+  return found;
+}
+
+/** Whether one element is in the other, or is it. */
+export const overlaps = (a: Y.XmlElement, b: Y.XmlElement): boolean => {
+  const within = (part: Y.XmlElement, whole: Y.XmlElement) => {
+    for (let at: unknown = part; at instanceof Y.AbstractType; at = at.parent) {
+      if (at === whole) return true;
+    }
+    return false;
+  };
+  return within(a, b) || within(b, a);
+};
+
+const VALUE = /^([a-e]\d|r\d+[a-e]|n\d+|t\d+|[A-E]|N\d+)$/;
+
+/** The values a table holds more than once. */
+export function valuesTwice(rows: UserTable): string[] {
+  const seen = new Set<string>();
+  const twice = new Set<string>();
+  for (const cells of rows) {
+    for (const cell of cells) {
+      for (const value of [...cell.words.filter((word) => VALUE.test(word)), ...cell.figures]) {
+        if (seen.has(value)) twice.add(value);
+        seen.add(value);
+      }
+    }
+  }
+  return [...twice];
+}
+
+/** A row's own: "3" for a row of c3, "r7" for the User's seventh. */
+export const rowIdOf = (words: readonly string[]) =>
+  words.map(rowOf).find((each) => each !== "") ?? null;
+
+/** Each row's and each column's own, in order, of a table read as words. */
+export function orderOf(rows: readonly (readonly (readonly string[])[])[]): {
+  rows: string[];
+  columns: string[];
+} {
+  return {
+    rows: rows.slice(1).flatMap((cells) => {
+      const id = rowIdOf(cells.flat());
+      return id === null ? [] : [id];
+    }),
+    columns: (rows[0] ?? []).map((cell) => cell.join(" ")),
+  };
+}
+
+/** The words of a grid as a reading shows it, cell by cell. */
+export const wordsOfGrid = (grid: readonly (readonly string[])[]) =>
+  grid.map((row) => row.map((cell) => cell.split(/\s+/).filter(Boolean)));
+
+/**
+ * The pairs of `seen` in an order no table of `allowed` gives them: none that has both has them
+ * so, and no chain of those between them in `seen` does, each next pair in a table's order. A
+ * row the User keeps where the agent took it out stays where they had it, and one the agent
+ * moved past it is after it.
+ */
+export function outOfOrder(
+  seen: readonly string[],
+  allowed: readonly (readonly string[])[],
+): string[] {
+  const before = (first: string, second: string) =>
+    allowed.some((order) => {
+      const a = order.indexOf(first);
+      const b = order.indexOf(second);
+      return a >= 0 && b >= 0 && a < b;
+    });
+  const either = (first: string, second: string) =>
+    allowed.some((order) => order.includes(first) && order.includes(second));
+  const wrong: string[] = [];
+  for (const [at, first] of seen.entries()) {
+    const reached = new Set([at]);
+    for (let next = at + 1; next < seen.length; next++) {
+      const second = seen[next] ?? "";
+      const chained = [...reached].some((from) => before(seen[from] ?? "", second));
+      if (chained) reached.add(next);
+      else if (either(first, second)) wrong.push(`${first} before ${second}`);
+    }
+  }
+  return wrong;
+}
+
+/**
+ * Cells holding other than one paragraph, and cells left empty that `mayBeEmpty` doesn't allow,
+ * by their row's own and their heading.
+ */
+export function cellsLeftWrong(
+  doc: Y.Doc,
+  mayBeEmpty: (row: string | null, heading: string) => boolean = () => false,
+): string[] {
+  const table = tableIn(doc);
+  if (!table) return [];
+  const wrong: string[] = [];
+  const rows = elementsOf(table);
+  const heading = (rows[0] ? elementsOf(rows[0]) : []).map((cell) =>
+    tokensOf(cell).words.join(" "),
+  );
+  for (const [r, row] of rows.entries()) {
+    const id = rowIdOf(elementsOf(row).flatMap((cell) => tokensOf(cell).words));
+    for (const [c, cell] of elementsOf(row).entries()) {
+      const paragraphs = elementsOf(cell).length;
+      if (paragraphs !== 1) wrong.push(`P row ${r} column ${c} holds ${paragraphs} paragraphs`);
+      const { words, figures } = tokensOf(cell);
+      if (words.length + figures.length === 0 && !mayBeEmpty(id, heading[c] ?? ""))
+        wrong.push(`Z row ${r} column ${c} left empty`);
+    }
+  }
+  return wrong;
+}
+
+/** Where a table differs from another, cell by cell, both as words and figures. */
+export function tableDiffers(seen: UserTable, wanted: UserTable): string | null {
+  const line = (rows: UserTable) =>
+    rows
+      .map(
+        (cells) => `[${cells.map((cell) => [...cell.words, ...cell.figures].join(" ")).join("|")}]`,
+      )
+      .join(" ");
+  const a = line(seen);
+  const b = line(wanted);
+  return a === b ? null : `${a}, not ${b}`;
 }

@@ -466,7 +466,12 @@ describe("an outside agent's table changes, as the User then sees the table (#39
       expect(done.status).toBe("waiting");
       await made.client.settled();
       const chart = changeOf(made.client, (element) => element.nodeName === CHART_NODE);
-      const added = changeOf(made.client, (element) => element.toString().includes("2026"));
+      const added = changeOf(made.client, (element) =>
+        element
+          .toString()
+          .replace(/<[^>]*>/g, "")
+          .includes("2026"),
+      );
       const all = pending(made.client);
       expect(rows(made.client)).toEqual([
         "| Year | Tonnes |",

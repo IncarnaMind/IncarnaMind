@@ -44,16 +44,30 @@ import {
 import { boundEditorTo } from "../helpers/editor";
 import { random } from "../helpers/random";
 import {
+  cellsIn,
+  cellsLeftWrong,
   changesShown,
+  decidedCopy,
   fresh,
+  orderOf,
+  outOfOrder,
+  overlaps,
+  partsOf,
   RUN_WORDS,
   randomCall,
   randomTable,
+  readingGrid,
+  rowIdOf,
+  tableDiffers,
   tableLine,
   textsSideBySide,
+  type UserEdit,
   userEdit,
+  userTableOf,
   valuesIn,
+  valuesTwice,
   widthsIn,
+  wordsOfGrid,
   wrongIn,
 } from "../helpers/tableRuns";
 
@@ -265,12 +279,51 @@ const TABLE_RUNS = Number(process.env.TABLE_RUNS ?? 500);
 const TABLE_SEED = Number(process.env.TABLE_SEED ?? 3958);
 
 /**
+ * The table asked for with the User's edits made since in its cells, and the rows they put in,
+ * whose place the table asked for doesn't say; null when an edit's cell isn't in it.
+ */
+function withEdits(
+  asked: readonly (readonly string[])[],
+  edits: readonly UserEdit[],
+): { grid: string[][][]; rows: Set<string> } | null {
+  const grid = wordsOfGrid(asked);
+  const heading = (grid[0] ?? []).map((cell) => cell.join(" "));
+  const rows = new Set<string>();
+  for (const edit of edits) {
+    if (edit.row) rows.add(edit.row);
+    if (!edit.at) continue;
+    const { row, column, added, removed } = edit.at;
+    const cells = grid.find((each, at) => at > 0 && rowIdOf(each.flat()) === row);
+    const cell = cells?.[heading.indexOf(column)];
+    if (!cell) return null;
+    if (added) cell.push(...added.split(" "));
+    if (removed) {
+      if (!cell.includes(removed)) return null;
+      cell.splice(cell.indexOf(removed), 1);
+    }
+  }
+  return { grid, rows };
+}
+
+/** Where two tables differ, each cell's words in any order: a figure is put at a cell's end. */
+function sameCells(seen: string[][][], wanted: string[][][]): string | null {
+  const line = (grid: string[][][]) =>
+    grid.map((cells) => `[${cells.map((cell) => [...cell].sort().join(" ")).join("|")}]`).join(" ");
+  return line(seen) === line(wanted) ? null : `${line(seen)}, not ${line(wanted)}`;
+}
+
+/**
  * One run, by its seed: a random table, one to three calls of an outside agent to it (most as the
  * calls of one conversation's run, the rest as requests of their own), now and then an edit of the
  * User's between two, then each change decided at random on the change bar, one at a time, then
- * Undo. Returns what went wrong, each problem with its class: L a value lost or moved, R a row of
- * another width, W a change out of date as it arrives, E an internal error, F a change the editor
- * shows other than the core, U an Undo that doesn't give back what was there.
+ * Undo, then Accept all and Reject all. Returns what went wrong, each problem with its class:
+ * L a value lost or moved, R a row of another width, W a change out of date as it arrives or put
+ * out of date by a later call, T one put out of date by an edit of the User's that didn't touch
+ * it, E an internal error, F a change the editor shows other than the core, U an Undo that
+ * doesn't give back what was there, A the run's reading or Accept all other than the table it
+ * last asked for, J Reject all other than the User's table, D a value twice, O rows or columns in
+ * an order neither the User nor the agent had them in, P a cell of other than one paragraph, Z a
+ * cell left empty.
  */
 function tableRun(seed: number): { said: string; problems: string[] } {
   const rng = random(seed);
@@ -278,25 +331,46 @@ function tableRun(seed: number): { said: string; problems: string[] } {
   const doc = randomTable(rng, made);
   const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
   const expected = valuesIn(doc);
+  const users = userTableOf(doc);
   const run = rng.next() < 0.75;
   const own = new Set<string>();
   const steps: string[] = [];
   const problems: string[] = [];
-  let edited = false;
+  /** The tables asked for, in turn, the User's edits since the last, and the parts they edited. */
+  const asks: string[][][] = [];
+  let since: UserEdit[] = [];
+  const edited: Y.XmlElement[] = [];
+  /** The tables the User saw a row of theirs put in, with what waited accepted or rejected. */
+  const seenByUser: string[][][][] = [];
+  const wordsIn = (each: Y.Doc) => cellsIn(each).map((cells) => cells.map((cell) => cell.words));
+  const idsWaiting = () => new Set(pendingProposals(blocks).map((ref) => ref.id));
   const calls = 1 + Math.floor(rng.next() * 3);
   for (let call = 1; call <= calls; call++) {
     if (call > 1 && rng.next() < 0.3) {
-      const edit = userEdit(rng, doc, made);
+      const staleBefore = outOfDateProposals(blocks);
+      const edit = userEdit(rng, doc, made, users);
       if (edit) {
-        edited = true;
+        since.push(edit);
+        edited.push(edit.part);
+        if (edit.row)
+          seenByUser.push(
+            ...(["accept", "reject"] as const).map((each) => wordsIn(decidedCopy(doc, each))),
+          );
         steps.push(`User ${edit.kind}`);
         for (const { value, row, column } of edit.values) expected.set(value, { row, column });
+        for (const value of edit.removed) expected.delete(value);
+        for (const id of outOfDateProposals(blocks)) {
+          if (!staleBefore.has(id) && !edit.touched.has(id))
+            problems.push(`T ${id} out of date by a User ${edit.kind} that didn't touch it`);
+        }
       }
     }
     const read = namedNote(blocks, RUN_WORDS, run ? { ownPending: own } : {});
     const asked = randomCall(rng, read, made);
     if (!asked) continue;
     const request = `r${call}`;
+    const waitingBefore = idsWaiting();
+    const staleBefore = outOfDateProposals(blocks);
     try {
       doc.transact(() =>
         proposeNamed(blocks, read, asked.changes, {
@@ -307,6 +381,23 @@ function tableRun(seed: number): { said: string; problems: string[] } {
       );
       steps.push(asked.kind);
       if (run) own.add(request);
+      asks.push(asked.wanted);
+      since = [];
+      const stale = outOfDateProposals(blocks);
+      // Out of date only as it shows what the User edited while it waited (#3958).
+      const theirs = (id: string) =>
+        partsOf(doc, id).some((part) => edited.some((each) => overlaps(part, each)));
+      for (const id of idsWaiting()) {
+        if (!stale.has(id) || theirs(id)) continue;
+        if (!waitingBefore.has(id)) problems.push(`W ${id} out of date as it arrives`);
+        else if (!staleBefore.has(id)) problems.push(`W ${id} put out of date by ${asked.kind}`);
+      }
+      // The run reads its table as it asked for it, while none of its changes is out of date.
+      if (run && stale.size === 0) {
+        const now = readingGrid(namedNote(blocks, RUN_WORDS, { ownPending: own }));
+        if (JSON.stringify(now) !== JSON.stringify(asked.wanted))
+          problems.push(`A reading after ${asked.kind}: ${JSON.stringify(now)}`);
+      }
       const joined = textsSideBySide(blocks);
       if (joined.length > 0)
         problems.push(`U texts side by side after ${asked.kind} in ${joined.join(", ")}`);
@@ -322,12 +413,52 @@ function tableRun(seed: number): { said: string; problems: string[] } {
     const widths = widthsIn(doc);
     if (new Set(widths).size > 1) problems.push(`R ${when}: ${widths.join(",")}`);
   };
+  // Every order the table had: the User's, as they saw it when they put a row in, and each the
+  // agent asked for.
+  const orders = [
+    users.map((cells) => cells.map((cell) => cell.words)),
+    ...seenByUser,
+    ...asks.map(wordsOfGrid),
+  ].map(orderOf);
+  // A cell no table gave a value: a User's row's in a column the agent put in, or one in a row or
+  // column the agent took out and the User kept, beside what the agent put in; or one asked empty.
+  const mayBeEmpty = (row: string | null, heading: string) => {
+    if (row?.startsWith("r") === true && /^N\d+$/.test(heading)) return true;
+    return asks.map(wordsOfGrid).some((grid) => {
+      const at = (grid[0] ?? []).findIndex((cell) => cell.join(" ") === heading);
+      if (at < 0) return true;
+      if (row === null) return false;
+      const cells = grid.find((each, place) => place > 0 && rowIdOf(each.flat()) === row);
+      return !cells || cells[at]?.length === 0;
+    });
+  };
+  // Each table the User can end with from here: what waits accepted, or rejected.
+  const inOrder = (when: string) => {
+    for (const outcome of ["accept", "reject"] as const) {
+      const decided = decidedCopy(doc, outcome);
+      const rows = cellsIn(decided);
+      const twice = valuesTwice(rows);
+      if (twice.length > 0) problems.push(`D ${when}, ${outcome}ed: ${twice.join(", ")} twice`);
+      const left = cellsLeftWrong(decided, mayBeEmpty);
+      if (left.length > 0) problems.push(...left.map((each) => `${each} ${when}, ${outcome}ed`));
+      const seen = orderOf(rows.map((cells) => cells.map((cell) => cell.words)));
+      const wrong = [
+        ...outOfOrder(
+          seen.rows,
+          orders.map((order) => order.rows),
+        ),
+        ...outOfOrder(
+          seen.columns,
+          orders.map((order) => order.columns),
+        ),
+      ];
+      if (wrong.length > 0) problems.push(`O ${when}, ${outcome}ed: ${wrong.join(", ")}`);
+    }
+  };
   wide("waiting");
+  inOrder("waiting");
   const stale = outOfDateProposals(blocks);
-  const pending = [...new Set(pendingProposals(blocks).map((ref) => ref.id))];
-  if (!edited) {
-    for (const id of pending) if (stale.has(id)) problems.push(`W ${id} out of date as it arrives`);
-  }
+  const pending = [...idsWaiting()];
   const editor = boundEditorTo(doc, [ProposalReview]);
   for (const proposal of proposalsIn(editor.state.doc)) {
     if (proposal.outOfDate && !stale.has(proposal.id)) {
@@ -376,17 +507,41 @@ function tableRun(seed: number): { said: string; problems: string[] } {
     decisions++;
     if (outcome === "accept") for (const each of resolved) accepted.add(each.id);
     wide(`after ${outcome} ${id}`);
+    inOrder(`after ${outcome} ${id}`);
     const joined = textsSideBySide(blocks);
     if (joined.length > 0)
       problems.push(`U texts side by side after ${outcome} ${id} in ${joined.join(", ")}`);
   }
   // What is left is out of date: Reject alone takes it.
   if (resolveInEditor(editor, "all", "reject").length > 0) decisions++;
-  problems.push(...wrongIn(doc, expected, shown, accepted));
+  problems.push(...wrongIn(doc, expected, shown, accepted), ...cellsLeftWrong(doc, mayBeEmpty));
+  inOrder("decided");
   for (let step = 0; step < decisions; step++) undo?.undo();
   if (JSON.stringify(blocks.toJSON()) !== waiting) problems.push("U Undo of each decision");
+  // The last table asked for, with the User's edits since, when nothing waits out of date and
+  // it is one request's or the run's.
+  const last = asks.at(-1);
+  const wanted = last && stale.size === 0 && (run || asks.length === 1) && withEdits(last, since);
   for (const outcome of ["accept", "reject"] as const) {
-    if (resolveInEditor(editor, "all", outcome).length === 0) continue;
+    const decided = resolveInEditor(editor, "all", outcome).length > 0;
+    if (outcome === "accept" && wanted) {
+      const now = readingGrid(namedNote(blocks, RUN_WORDS, {})) ?? [];
+      const seen = wordsOfGrid(now).filter(
+        (cells, at) => at === 0 || !wanted.rows.has(rowIdOf(cells.flat()) ?? ""),
+      );
+      const differs = sameCells(seen, wanted.grid);
+      if (differs) problems.push(`A accept all: ${differs}`);
+    }
+    if (outcome === "reject") {
+      const differs = tableDiffers(cellsIn(doc), users);
+      if (differs) problems.push(`J reject all: ${differs}`);
+    }
+    if (pendingProposals(blocks).length === 0) {
+      problems.push(
+        ...cellsLeftWrong(doc, mayBeEmpty).map((each) => `${each} after ${outcome} all`),
+      );
+    }
+    if (!decided) continue;
     undo?.undo();
     if (JSON.stringify(blocks.toJSON()) !== waiting) problems.push(`U one Undo of ${outcome} all`);
   }

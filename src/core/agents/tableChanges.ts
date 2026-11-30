@@ -30,6 +30,13 @@ export interface ReadRow {
   /** Its place among the table's children in the Note. */
   index: number;
   cells: readonly ReadCell[];
+  /**
+   * The reading doesn't show it: the run took it out, and its cells' words leave out the figures
+   * and Citations it holds (`heldTable` in proposals.ts).
+   */
+  hidden?: boolean;
+  /** Of a row the reading doesn't show: its cells hold figures, Citations or footnotes. */
+  holds?: boolean;
 }
 
 export interface ReadTable {
@@ -197,6 +204,11 @@ export function sentTableOf(
 const NAME_IN_CELL = /(^|[^\\])(¶\d{1,5})[✓✗]?(?=\s|$)/g;
 
 const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+
+const HELD = /(?<!\\)\[(?:note|kept|figure):\d{1,4}(?: [^\]\n]{0,60})?\]/g;
+
+/** A cell's words without the handles of the footnotes, Citations and figures it holds. */
+const bare = (words: string) => squash(words.replace(HELD, " "));
 
 /**
  * A sent cell's words split at the paragraph names the agent copied with them, each piece's
@@ -401,10 +413,14 @@ export interface TablePlan {
 /**
  * How `read` becomes `rows`, the heading row first. Columns pair by all their words, then by
  * their body's, then by their heading's, then by their cells in the rows that pair; rows by the
- * words of the columns kept, then by one of those columns' words at a time. The heading row is
- * always the heading row. Words that pair with none are a row or column taken out and one added.
- * `asRead`: the rows and columns `rows` keeps as they were read, by their place there, which pair
- * with those alone, so of two with the same words the one kept is the one asked for.
+ * words of the columns kept, then by those words without the handles of what the cells hold, which
+ * can move from one of a row's cells to another, then by one of those columns' words at a time.
+ * The heading row is always the heading row. Words that pair with none are a row or column taken
+ * out and one added. `asRead`: the rows and columns `rows` keeps as they were read, by their place
+ * there, which pair with those alone, so of two with the same words the one kept is the one asked
+ * for. A row the reading doesn't show (`ReadRow.hidden`) pairs only by all its words, with one no
+ * shown row pairs with, and with none when its cells hold what its words leave out
+ * (`ReadRow.holds`): no row sent can say what becomes of that.
  */
 export function planTable(
   read: ReadTable,
@@ -444,16 +460,26 @@ export function planTable(
     const kept = columns.flatMap((pair) =>
       pair.old !== null && pair.next !== null ? [{ old: pair.old, next: pair.next }] : [],
     );
+    const all = (side: "old" | "next", row: number) =>
+      keyOf(kept.map((pair) => cellKey(side, row, pair[side])).join("\u0000"), side, row);
+    const wordsOnly = (side: "old" | "next", row: number) =>
+      keyOf(kept.map((pair) => bare(cellKey(side, row, pair[side]))).join("\u0000"), side, row);
+    const hidden = (side: "old" | "next", row: number) =>
+      side === "old" && read.rows[row]?.hidden === true;
+    const shown =
+      (key: (side: "old" | "next", row: number) => string) => (side: "old" | "next", row: number) =>
+        hidden(side, row) ? alone(side, row) : key(side, row);
     return anchored(
       read.rows.slice(1).map((_, at) => at + 1),
       rows.slice(1).map((_, at) => at + 1),
       asRead?.rows,
       [
+        shown(all),
         (side, row) =>
-          keyOf(kept.map((pair) => cellKey(side, row, pair[side])).join("\u0000"), side, row),
-        ...kept.map(
-          (pair) => (side: "old" | "next", row: number) =>
-            keyOf(cellKey(side, row, pair[side]), side, row),
+          side === "old" && read.rows[row]?.holds === true ? alone(side, row) : all(side, row),
+        shown(wordsOnly),
+        ...kept.map((pair) =>
+          shown((side, row) => keyOf(cellKey(side, row, pair[side]), side, row)),
         ),
       ],
     );

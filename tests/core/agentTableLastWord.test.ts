@@ -16,14 +16,24 @@ import {
   namedNote,
   proposeNamed,
 } from "../../src/core/agents/proposals";
-import { CALCULATED_FIGURE_NODE, CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import {
+  CALCULATED_FIGURE_NODE,
+  CITATION_NODE,
+  CLAIM_CHECK_MARK,
+  MIND_CONTENT_FIELD,
+  PROPOSAL_ATTRIBUTE,
+} from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   ProposalReview,
   proposalsIn,
   resolveInEditor,
 } from "../../src/renderer/src/editor/proposalReview";
-import { outOfDateProposals, pendingProposals } from "../../src/shared/proposals";
+import {
+  outOfDateProposals,
+  pendingProposals,
+  readProposalAttribute,
+} from "../../src/shared/proposals";
 import { optionsWith, QUOTES } from "../helpers/agentChanges";
 import { boundEditorTo } from "../helpers/editor";
 import { RUN_WORDS, textsSideBySide } from "../helpers/tableRuns";
@@ -221,10 +231,37 @@ function opened(doc: Y.Doc) {
     editor,
     decideAll: (outcome: "accept" | "reject") =>
       resolveInEditor(editor, "all", outcome).map((each) => each.id),
+    decide: (id: string, outcome: "accept" | "reject") =>
+      resolveInEditor(editor, new Set([id]), outcome).map((each) => each.id),
     undo: () => undo.undo(),
     held: () => JSON.stringify(blocks.toJSON()),
   };
 }
+
+/** The words of the table that carry a check mark. */
+function checkedIn(doc: Y.Doc): string[] {
+  const found: string[] = [];
+  const visit = (parent: Y.XmlElement) => {
+    for (const child of parent.toArray()) {
+      if (child instanceof Y.XmlElement) visit(child);
+      if (!(child instanceof Y.XmlText)) continue;
+      for (const run of child.toDelta() as { insert: unknown; attributes?: object }[]) {
+        const marked = Object.keys(run.attributes ?? {}).some((key) =>
+          key.startsWith(CLAIM_CHECK_MARK),
+        );
+        if (marked && typeof run.insert === "string") found.push(run.insert);
+      }
+    }
+  };
+  visit(tableIn(doc));
+  return found;
+}
+
+const checked = (text: string): JSONContent => ({
+  type: "text",
+  text,
+  marks: [{ type: CLAIM_CHECK_MARK, attrs: { id: `k-${text}`, state: "found", text } }],
+});
 
 const waitingIds = (doc: Y.Doc) => [
   ...new Set(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).map((ref) => ref.id)),
@@ -470,6 +507,40 @@ describe("a run's later call that reshapes a table it reshaped before is its las
     expect(JSON.stringify(doc.getXmlFragment(MIND_CONTENT_FIELD).toJSON())).toBe(waiting);
   });
 
+  // protects=another request's rewrite of one cell by its name is held while a change of the first request to that cell's column, words or row waits, a cell the first request adds isn't in another request's reading to be named, so two requests are never decided apart on one cell, and a cell no change waits on is written; fails_when=the later request writes into a cell another request's waiting change takes out, rewrites or adds
+  it("holds a cell another request's change waits on, and writes one none waits on", () => {
+    const at = (read: NamedNote, text: string) =>
+      read.paragraphs.findIndex((paragraph) => paragraph.text === text);
+    const rewrite =
+      (text: string, to: string) =>
+      (read: NamedNote): NamedChange[] => [{ kind: "rewrite", at: at(read, text), text: to }];
+    const rowOut = (read: NamedNote): NamedChange[] =>
+      ["Eastbrook", "23", "2"].map((text) => ({ kind: "remove", at: at(read, text) }));
+    const withHours = ROUTES.map((row, place) => [...row, place === 0 ? "Hours" : `${place + 6}h`]);
+    const firsts = [
+      { change: columnOut("Vans"), cell: "2", added: false },
+      { change: rewrite("23", "24"), cell: "23", added: false },
+      { change: rowOut, cell: "23", added: false },
+      { change: sent([...ROUTES, ["Northgate", "5", "3"]] as string[][]), cell: "5", added: true },
+      { change: sent(withHours as string[][]), cell: "8h", added: true },
+    ];
+    for (const { change, cell, added } of firsts) {
+      const doc = noteOf(ROUTES);
+      aRun(doc, "first")(change);
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const waiting = JSON.stringify(blocks.toJSON());
+      const later = aRun(doc, "later");
+      if (added) {
+        expect(at(namedNote(blocks, RUN_WORDS, {}), cell)).toBe(-1);
+      } else {
+        expect(() => later(rewrite(cell, "99"))).toThrow(HeldParagraph);
+        expect(JSON.stringify(blocks.toJSON())).toBe(waiting);
+      }
+      later(rewrite("17", "18"));
+      expect(waitingIds(doc)).toHaveLength(2);
+    }
+  });
+
   // protects=on a Note mixing a row moved, a cell of it rewritten and a figure moved out of that cell, every decision leaves each paragraph's text in one piece, so one Undo after Accept all or Reject all gives back exactly what waited, in the editor; fails_when=a paragraph keeps three texts side by side, whose words the editor drops when an Undo brings the paragraph back
   it("gives back exactly what waited with one Undo after Accept all or Reject all", () => {
     const doc = noteOf([
@@ -521,6 +592,265 @@ describe("a run's later call that reshapes a table it reshaped before is its las
       { outcome: "reject", exact: true, sideBySide: [] },
     ]);
     expect(written).toEqual([]);
+  });
+  // protects=a row the run took out holding a cell of a column it put in earlier stays current when a later call takes that column out again: the cell goes, as it was never in the Note, and the row's removal records the row without it, so the change can be accepted as it arrives, in the core and the editor (seed 702465); fails_when=the change is out of date as it arrives and Accept does nothing
+  it("takes a column out again from rows it took out, current as it arrives", () => {
+    const doc = noteOf([
+      ["A", "B"],
+      ["a1", "b1"],
+      ["a2", "b2"],
+      ["a3", "b3"],
+      ["a4", "b4"],
+    ]);
+    const call = aRun(doc);
+    call(
+      sent([
+        ["N1", "A", "B"],
+        ["n1", "a1", "b1"],
+        ["n2", "a2", "b2"],
+        ["n4", "a4", "b4"],
+      ]),
+    );
+    call(
+      sent([
+        ["N1", "N2", "A", "B"],
+        ["n1", "m1", "a1", "b1"],
+        ["n2", "m2", "a2", "b2"],
+      ]),
+    );
+    call(columnOut("N1"));
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    expect(waitingIds(doc)).toHaveLength(1);
+    expect(outOfDateProposals(blocks)).toEqual(new Set());
+    const note = opened(doc);
+    expect(proposalsIn(note.editor.state.doc).filter((each) => each.outOfDate)).toEqual([]);
+    const waiting = note.held();
+    expect(note.decideAll("accept")).toHaveLength(1);
+    expect(rowsOf(doc)).toEqual(["N2 | A | B", "m1 | a1 | b1", "m2 | a2 | b2"]);
+    note.undo();
+    expect(note.held()).toBe(waiting);
+    note.decideAll("reject");
+    expect(rowsOf(doc)).toEqual(["A | B", "a1 | b1", "a2 | b2", "a3 | b3", "a4 | b4"]);
+    note.undo();
+    expect(note.held()).toBe(waiting);
+  });
+
+  // protects=a row whose cell a figure moved into by an earlier call moves whole when a later call moves it: after Accept the cell holds what the run's table says for it, its words once, in one paragraph, and Reject gives the table back (seeds 802129, 801463); fails_when=the moved row's cell keeps the run's rewrite beside the words it replaced, so Accept leaves them twice
+  it("moves a row whose cell a figure moved into, its words once", () => {
+    const doc = noteOf([
+      ["A", "B", "C"],
+      ["a1", "b1", [{ type: "text", text: "c1 " }, figure("f1", 7)]],
+      ["a2", "b2", "c2"],
+      ["a3", "b3", "c3"],
+    ]);
+    const handleIn = (read: NamedNote, words: string) =>
+      /\[figure:\d+[^\]]*\]/.exec(shownOf(read, words))?.[0] ?? "";
+    const call = aRun(doc);
+    call((read) =>
+      sent([
+        ["A", "B", "C"],
+        ["a1", "b1", "c1"],
+        ["a2", "b2", `c2 ${handleIn(read, "c1")}`],
+        ["a3", "b3", "c3"],
+      ])(read),
+    );
+    call((read) =>
+      sent([
+        ["A", "B", "C"],
+        ["a1", "b1", "c1"],
+        ["a3", "b3", "c3"],
+        ["a2", "b2", `c2 ${handleIn(read, "c2")}`],
+      ])(read),
+    );
+    const note = opened(doc);
+    const waiting = note.held();
+    const decided = {
+      accept: ["A | B | C", "a1 | b1 | c1", "a3 | b3 | c3", "a2 | b2 | c2 =7%"],
+      reject: ["A | B | C", "a1 | b1 | c1 =7%", "a2 | b2 | c2", "a3 | b3 | c3"],
+    };
+    for (const outcome of ["accept", "reject"] as const) {
+      note.decideAll(outcome);
+      expect(rowsOf(doc)).toEqual(decided[outcome]);
+      const paragraphs = elementsOf(tableIn(doc)).flatMap((row) =>
+        elementsOf(row).map((cell) => elementsOf(cell).length),
+      );
+      expect(new Set(paragraphs)).toEqual(new Set([1]));
+      note.undo();
+      expect(note.held()).toBe(waiting);
+    }
+  });
+
+  // protects=a row the run took out and moved, whose figure a later call drops, pairs with the run's row, not with the row the User has: Accept gives the run's table, its words once, and Reject the User's (seed 801463); fails_when=the row the run took out is read as the later table's row, so a value is left twice or the figure comes back
+  it("pairs a row the run took out only with what no row the run shows pairs with", () => {
+    const doc = noteOf([
+      ["A", "B"],
+      ["a1", "b1"],
+      ["a2", "b2"],
+      ["a3", [{ type: "text", text: "b3 " }, figure("f1", 9)]],
+    ]);
+    const call = aRun(doc);
+    call((read) =>
+      sent([
+        ["A", "B"],
+        ["a3", shownOf(read, "b3")],
+        ["a1", "b1"],
+        ["a2", "b2"],
+      ])(read),
+    );
+    call(
+      sent([
+        ["A", "B"],
+        ["a1", "b1"],
+        ["a2", "b2"],
+        ["a3", "b3"],
+      ]),
+    );
+    expect(outOfDateProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual(new Set());
+    const note = opened(doc);
+    const waiting = note.held();
+    const decided = {
+      accept: ["A | B", "a1 | b1", "a2 | b2", "a3 | b3"],
+      reject: ["A | B", "a1 | b1", "a2 | b2", "a3 | b3 =9%"],
+    };
+    for (const outcome of ["accept", "reject"] as const) {
+      note.decideAll(outcome);
+      expect(rowsOf(doc)).toEqual(decided[outcome]);
+      note.undo();
+      expect(note.held()).toBe(waiting);
+    }
+  });
+
+  // protects=a column the run put in goes when its later table leaves it out again: nothing waits, and the run reads the table as it sent it; fails_when=the later call writes nothing and the column still waits
+  it("takes out a column it put in when its later table leaves it out", () => {
+    const doc = noteOf(ROUTES);
+    const call = aRun(doc);
+    call(
+      sent([
+        ["Route", "Drops", "Hours", "Vans"],
+        ["Eastbrook", "23", "6", "2"],
+        ["Mill Cross", "17", "4", "1"],
+        ["Saltgate", "9", "3", "1"],
+      ]),
+    );
+    call(sent(ROUTES as string[][]));
+    expect(waitingIds(doc)).toEqual([]);
+    expect(rowsOf(doc)).toEqual([
+      "Route | Drops | Vans",
+      "Eastbrook | 23 | 2",
+      "Mill Cross | 17 | 1",
+      "Saltgate | 9 | 1",
+    ]);
+  });
+
+  // protects=a row a call keeps where it moved it is decided apart from the call's checked row: each sorted row and a row added keep their check marks, after Accept and after Reject, in one call and in a later call that takes over; fails_when=a row moved in a call that also adds a column is written anew from its words, its check mark lost
+  it("keeps the check marks of rows moved by a table that also adds a column", () => {
+    const checkedRoutes: Cell[][] = [
+      ["Route", "Drops", "Vans"],
+      [[checked("Eastbrook")], "23", "2"],
+      ["Mill Cross", "17", "1"],
+      [[checked("Saltgate")], "9", "1"],
+    ];
+    const sorted = [
+      ["Route", "Drops", "Vans", "Hours"],
+      ["Saltgate", "9", "1", "3"],
+      ["Mill Cross", "17", "1", "4"],
+      ["Eastbrook", "23", "2", "6"],
+    ];
+    const withHours = [
+      ["Route", "Drops", "Vans", "Hours"],
+      ["Eastbrook", "23", "2", "6"],
+      ["Mill Cross", "17", "1", "4"],
+      ["Saltgate", "9", "1", "3"],
+    ];
+    for (const calls of [[sorted], [withHours, sorted]]) {
+      const doc = noteOf(checkedRoutes);
+      const call = aRun(doc);
+      for (const rows of calls) call(sent(rows));
+      const note = opened(doc);
+      const waiting = note.held();
+      for (const outcome of ["accept", "reject"] as const) {
+        note.decideAll(outcome);
+        expect(checkedIn(doc).sort()).toEqual(["Eastbrook", "Saltgate"]);
+        note.undo();
+        expect(note.held()).toBe(waiting);
+      }
+      note.decideAll("accept");
+      expect(rowsOf(doc)).toEqual([
+        "Route | Drops | Vans | Hours",
+        "Saltgate | 9 | 1 | 3",
+        "Mill Cross | 17 | 1 | 4",
+        "Eastbrook | 23 | 2 | 6",
+      ]);
+    }
+  });
+});
+
+describe("a table sent whole, its changes decided one by one (#3958)", () => {
+  // protects=a figure moved from one of a row's cells to another keeps the row: its cells' words change in place, so however the changes are decided each value is in the table once (seeds 3958, 3983 of the property test); fails_when=the row is taken out and put in again as two changes, and keeping one and accepting the other leaves the row's values twice
+  it("keeps a row whose figure moves to another of its cells", () => {
+    for (const first of ["accept", "reject"] as const) {
+      const doc = noteOf([
+        ["A", "B"],
+        [[{ type: "text", text: "a1 " }, figure("f1", 6)], "b1"],
+        ["a2", "b2"],
+      ]);
+      const row = elementsOf(tableIn(doc))[1];
+      aRun(doc)((read) =>
+        sent([
+          ["A", "B"],
+          ["a1", `b1 ${/\[figure:\d+[^\]]*\]/.exec(shownOf(read, "a1"))?.[0] ?? ""}`],
+          ["a2", "b2"],
+        ])(read),
+      );
+      expect(elementsOf(tableIn(doc))).toHaveLength(3);
+      expect(elementsOf(tableIn(doc))[1]).toBe(row);
+      const note = opened(doc);
+      const [one, ...rest] = waitingIds(doc);
+      note.decide(one ?? "", first);
+      for (const id of rest) note.decide(id, first === "accept" ? "reject" : "accept");
+      const words = rowsOf(doc)
+        .join(" ")
+        .replace(/=\S+/g, "")
+        .split(/[\s|]+/)
+        .filter(Boolean);
+      expect(words.sort()).toEqual(["A", "B", "a1", "a2", "b1", "b2"]);
+    }
+  });
+
+  // protects=a row moved and another taken out in one table: accepting the move and keeping the other row leaves the moved row before it, as the User had them, after the row the agent put it after (seed 4174 of the property test); fails_when=the moved row goes after the row taken out, in an order neither the User's table nor the agent's had
+  it("puts a row moved among the rows taken out where the User had them", () => {
+    const doc = noteOf([
+      ["A", "B"],
+      ["a1", "b1"],
+      ["a2", "b2"],
+      ["a3", "b3"],
+      ["a4", "b4"],
+      ["a5", "b5"],
+    ]);
+    aRun(doc)(
+      sent([
+        ["A", "B"],
+        ["a1", "b1"],
+        ["a2", "b2"],
+        ["a4", "b4"],
+        ["a3", "b3"],
+      ]),
+    );
+    const note = opened(doc);
+    const ids = waitingIds(doc);
+    expect(ids).toHaveLength(2);
+    // By its words: a moved cell's paragraph has a random id, which can hold "a5".
+    const a5 = elementsOf(tableIn(doc)).find((row) =>
+      row
+        .toString()
+        .replace(/<[^>]*>/g, "")
+        .startsWith("a5"),
+    );
+    const gone = readProposalAttribute(a5?.getAttribute(PROPOSAL_ATTRIBUTE))?.id;
+    note.decide(ids.find((id) => id !== gone) ?? "", "accept");
+    note.decide(gone ?? "", "reject");
+    expect(waitingIds(doc)).toEqual([]);
+    expect(rowsOf(doc)).toEqual(["A | B", "a1 | b1", "a2 | b2", "a4 | b4", "a3 | b3", "a5 | b5"]);
   });
 });
 

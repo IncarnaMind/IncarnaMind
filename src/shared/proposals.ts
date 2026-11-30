@@ -689,15 +689,25 @@ function resolveExactly(
 }
 
 /**
+ * Whether a part of a Note was taken out of it, or is in a part that was. Yjs keeps a deleted
+ * part's parent and has no public way to ask this: its own record, `Item.deleted`, is reached
+ * through `_item` (tests/shared/removedFromNote.test.ts fails if a Yjs upgrade changes that).
+ */
+export function removedFromNote(part: Y.XmlElement | Y.XmlText): boolean {
+  for (let at: unknown = part; at instanceof Y.AbstractType; at = at.parent) {
+    if (at._item?.deleted) return true;
+  }
+  return false;
+}
+
+/**
  * Joins the texts side by side in `element` into one, as the editor keeps a paragraph's text. Its
  * Yjs binding joins two as it draws them but drops the words of a third (the fix for
  * y-prosemirror issue 160), so a paragraph an Undo brought back with three would come back
  * without them (#3958).
  */
 function joinTexts(element: Y.XmlElement): void {
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    if (at._item?.deleted) return;
-  }
+  if (removedFromNote(element)) return;
   const children = element.toArray();
   for (let index = children.length - 1; index > 0; index--) {
     const before = children[index - 1];
