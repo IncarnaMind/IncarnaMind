@@ -105,11 +105,14 @@ export function onlyNamesItsSource(words: string, cited: readonly CitedSource[])
   return written.some(({ name, labelled }) => {
     const source = namedSource(name);
     if (!source || !/\p{L}/u.test(withoutExtension(source.name))) return false;
-    if (!labelled && readFigures(source.name).some((figure) => !plainNumber(figure))) return false;
-    return cited.some(
-      (citation) =>
-        citesSource(citation, source) &&
-        (source.location === null || sameKind(source.location, placeOf(citation))),
+    // The figures last: reading them is the slow part, and almost no sentence names what it cites.
+    return (
+      cited.some(
+        (citation) =>
+          citesSource(citation, source) &&
+          (source.location === null || sameKind(source.location, placeOf(citation))),
+      ) &&
+      (labelled || !readFigures(source.name).some((figure) => !plainNumber(figure)))
     );
   });
 }

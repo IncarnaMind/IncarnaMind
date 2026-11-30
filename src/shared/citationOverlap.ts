@@ -9,17 +9,37 @@ export type CitedPlace = Pick<
 
 const FIGURE = /\p{Nd}+(?:[.,]\p{Nd}+)*|[〇零一二三四五六七八九十百千万亿两]+/gu;
 
-function wordsOf(quote: string): string[] {
-  // The keyword index's words, so Chinese splits as it does there and punctuation, width and
-  // traditional characters never tell two quotes apart.
-  const words = keywordText(quote).split(" ").filter(Boolean);
-  const content = words.filter((word) => !isStopword(word));
-  return content.length > 0 ? content : words;
+interface ReadQuote {
+  words: readonly string[];
+  figures: ReadonlySet<string>;
 }
 
-function figuresOf(quote: string): Set<string> {
-  return new Set(normaliseText(quote).match(FIGURE));
+/**
+ * Each quote's words and figures, read once: a sentence's card compares each of its Citations with
+ * each Passage its check found, the same quotes again and again, and every mark of a Note does so
+ * as it is drawn (#3943). Kept for the last few thousand quotes, then read anew.
+ */
+const readQuotes = new Map<string, ReadQuote>();
+const QUOTES_KEPT = 4096;
+
+function readQuote(quote: string): ReadQuote {
+  const known = readQuotes.get(quote);
+  if (known) return known;
+  // The keyword index's words, so Chinese splits as it does there and punctuation, width and
+  // traditional characters never tell two quotes apart.
+  const all = keywordText(quote).split(" ").filter(Boolean);
+  const content = all.filter((word) => !isStopword(word));
+  const read = {
+    words: content.length > 0 ? content : all,
+    figures: new Set(normaliseText(quote).match(FIGURE)),
+  };
+  if (readQuotes.size >= QUOTES_KEPT) readQuotes.clear();
+  readQuotes.set(quote, read);
+  return read;
 }
+
+const wordsOf = (quote: string) => readQuote(quote).words;
+const figuresOf = (quote: string) => readQuote(quote).figures;
 
 function sharedInOrder(short: readonly string[], long: readonly string[]): number {
   let row = new Array<number>(long.length + 1).fill(0);
