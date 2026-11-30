@@ -103,6 +103,7 @@ export interface OwnAiChecksOptions {
     share?: CheckShare,
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
+    runPrefix?: string,
     withdrawAsk?: boolean,
   ): {
     launch: AgentLaunch;
@@ -116,6 +117,7 @@ export interface OwnAiChecksOptions {
     stopped?: () => boolean,
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
+    runPrefix?: string,
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
@@ -136,8 +138,11 @@ export interface OwnAiChecksOptions {
   toJudge?(mindId: string): number;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
   progress(mindId: string, share: CheckShare): { done: number; total: number };
-  /** Marks any unrepaired sentences from unretainable evidence as not checked and returns the count (#3961). */
-  finalizeUnkept?(mindId: string, share?: CheckShare): number;
+  /**
+   * Marks the sentences its runs, by `runPrefix`, left unrepaired from unretainable evidence as not
+   * checked, and returns the count (#3961).
+   */
+  finalizeUnkept?(mindId: string, share: CheckShare | undefined, runPrefix: string): number;
   /** How long a Note's check may take, all its runs together: 15 minutes unless a test says. */
   checkMs?: number;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
@@ -182,6 +187,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   >();
   /** A press still deciding how the check goes, by Note: a second press waits for its answer. */
   const pressing = new Map<string, Promise<OwnAiCheckStart>>();
+  let launched = 0;
 
   /**
    * The first agent that can run the check in the background, in the order the Ask pill lists
@@ -276,6 +282,17 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     }
   }
 
+  /** Ends a run's grant: one whose end fails is logged, and its check still ends (#3961). */
+  async function endGrant(grant: { end(): Promise<void> }): Promise<void> {
+    try {
+      await grant.end();
+    } catch (error) {
+      options.log.warn("agents.ownCheckGrantEnd", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
+
   /**
    * Starts the run, settled once the request is about to reach the agent's model, or once the run
    * ended before: "link" when the agent can't be held to IncarnaMind's Tools as it is. A Note's
@@ -304,6 +321,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     };
     running.set(target.targetId, active);
     const share = target.kind === "note" ? newCheckShare() : undefined;
+    launched += 1;
+    const runPrefix = `pressed-${launched}:`;
     const runGrants = new Set<{ end(): Promise<void> }>();
     let landed = false;
     let marks = false;
@@ -408,11 +427,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     async function finish(): Promise<void> {
       over = true;
       offReach();
-      await Promise.all([...runGrants].map((grant) => grant.end()));
+      await Promise.all([...runGrants].map(endGrant));
       runGrants.clear();
       running.delete(target.targetId);
       const unkept =
-        !signal.aborted && !lost ? (options.finalizeUnkept?.(target.targetId, share) ?? 0) : 0;
+        !signal.aborted && !lost
+          ? (options.finalizeUnkept?.(target.targetId, share, runPrefix) ?? 0)
+          : 0;
       if (unkept > 0) landed = true;
       const now = progressOf();
       const remaining = now ? Math.max(0, now.total - now.done) : 0;
@@ -506,6 +527,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               runStopped,
               called,
               onRunRepeated,
+              runPrefix,
             )
           : options.checkGrant(
               pairing.id,
@@ -514,12 +536,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               share,
               called,
               onRunRepeated,
+              runPrefix,
               first,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
         if (!runGrants.delete(runGrant)) return;
-        await runGrant.end();
+        await endGrant(runGrant);
       };
       const runSignal = AbortSignal.any([signal, runStop.signal]);
       void runner

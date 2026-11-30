@@ -1354,6 +1354,7 @@ export function createAgents(options: AgentsOptions) {
       share?: CheckShare,
       called?: (call: RunCall) => void,
       onRepeated?: CheckRun["onRepeated"],
+      runPrefix?: string,
       withdrawAsk = true,
     ): {
       launch: AgentLaunch;
@@ -1369,6 +1370,7 @@ export function createAgents(options: AgentsOptions) {
         ...(share && { share }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
+        ...(runPrefix && { runPrefix }),
       });
     },
 
@@ -1383,6 +1385,7 @@ export function createAgents(options: AgentsOptions) {
       stopped?: () => boolean,
       called?: (call: RunCall) => void,
       onRepeated?: CheckRun["onRepeated"],
+      runPrefix?: string,
     ): {
       launch: AgentLaunch;
       waitForToolsListed(signal: AbortSignal): Promise<void>;
@@ -1398,6 +1401,7 @@ export function createAgents(options: AgentsOptions) {
         ...(stopped && { stopped }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
+        ...(runPrefix && { runPrefix }),
       });
     },
 

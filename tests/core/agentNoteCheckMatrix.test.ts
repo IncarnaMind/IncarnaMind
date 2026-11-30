@@ -385,6 +385,7 @@ function directAccess({
         changesNotKept: [],
         explainIn: null,
         evidenceUnkept: [],
+        changed: [],
       },
     }),
     giveBack: () => undefined,
