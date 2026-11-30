@@ -1408,7 +1408,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
 
       const given = await task(agent, mindId);
-      expect(given.sentences).toEqual([
+      expect(given.sentences).toMatchObject([
         { n: 1, text: "Merged" },
         { n: 2, text: "Margin", cell: "Merged!A2", column: "Metric" },
         { n: 3, text: "42%", cell: "Merged!B2", row: "Margin", column: "2026" },
@@ -1635,7 +1635,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
 
       const given = await task(agent, mindId);
-      expect(given.sentences).toEqual([
+      expect(given.sentences).toMatchObject([
         { n: 1, text: "Terms" },
         { n: 2, text: "Break clause", cell: "Terms!A2", column: "Topic" },
         {
@@ -2027,7 +2027,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
 
       const given = await task(agent, mindId);
-      expect(given.sentences).toEqual([
+      expect(given.sentences).toMatchObject([
         { n: 1, text: "Terms" },
         { n: 2, text: "Payment terms", cell: "Terms!A2", column: "Topic" },
         {
@@ -2057,7 +2057,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(partial.unreported).toEqual([4]);
 
       const remaining = await task(agent, mindId);
-      expect(remaining.sentences).toEqual([
+      expect(remaining.sentences).toMatchObject([
         {
           n: 1,
           text: "Payment is due in 30 days.",
@@ -2117,8 +2117,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const c3Fresh = freshTask.sentences.find(
         (each) => each.text === "300" && each.column === "2027",
       );
-      expect(b3Fresh).toEqual({ n: 5, text: "200", cell: "Vert!B3", column: "2026" });
-      expect(c3Fresh).toEqual({ n: 6, text: "300", cell: "Vert!C3", column: "2027" });
+      expect(b3Fresh).toMatchObject({ n: 5, text: "200", cell: "Vert!B3", column: "2026" });
+      expect(c3Fresh).toMatchObject({ n: 6, text: "300", cell: "Vert!C3", column: "2027" });
       if (!a2Fresh || !b2Fresh || !c2Fresh || !b3Fresh || !c3Fresh) {
         throw new Error("Expected Vert cells missing.");
       }
@@ -2205,7 +2205,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Preliminary working schedule for internal committee review",
       );
       // Every non-empty cell emits (including col A) while covered merge cells (B3, B4:G4, C8) do not.
-      expect(wbTask.sentences).toEqual([
+      expect(wbTask.sentences).toMatchObject([
         { n: 1, text: "Schedule" },
         {
           n: 2,
@@ -2392,7 +2392,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await askCheck(mindId);
 
       const given = await task(agent, mindId);
-      expect(given.sentences).toEqual([
+      expect(given.sentences).toMatchObject([
         { n: 1, text: "Annual revenue summary" },
         { n: 2, text: "Overview", cell: "Annual revenue summary!A2", column: "Topic" },
         {
@@ -2735,7 +2735,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
 
       // Call 2: land Budget!C2 (partial mid-row completion) -> existing marks stay standing!
       const task2 = await task(agent, mindId);
-      expect(task2.sentences).toEqual([
+      expect(task2.sentences).toMatchObject([
         { n: 1, text: "150", cell: "Budget!C2", row: "Revenue", column: "Q2" },
       ]);
       await report(agent, mindId, task2.task, [{ n: 1, verdict: "supported", cites: [finCite] }]);
@@ -3148,7 +3148,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         );
 
         const given = await task(agent, mindId);
-        expect(given.sentences).toEqual([
+        expect(given.sentences).toMatchObject([
           { n: 1, text: "120", cell: "S!B2", row: "Revenue", column: "2025" },
         ]);
 
@@ -3541,7 +3541,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       // B2 ("Finance team") skip is withdrawn -> re-sent in next task, AND counted in noteHealth & checkRecord!
       await askCheck(mindId);
       const afterTask = await task(agent, mindId);
-      expect(afterTask.sentences).toEqual([
+      expect(afterTask.sentences).toMatchObject([
         { n: 1, text: "Approved by", cell: "Signoff!A2", column: "Role" },
         {
           n: 2,

@@ -232,7 +232,44 @@ export const MAX_WORKBOOK_CLASS2_PARTS = 4;
 /** Byte budget matching the 4-part Class 2 commentary cap across cross-sheet framing (#3974). */
 export const MAX_CROSS_SHEET_CLASS2_BYTES = 96_000;
 
-const MAX_ROW_TEXT_CHARS = 2_000;
+/** Per-cell cap for `rowText` and `rowNeighboursFor` so trailing qualifier columns survive (#3974). */
+const MAX_ROW_CELL_CHARS = 400;
+const utf8Encoder = new TextEncoder();
+
+/** UTF-8 byte length of a string (portable across Node and browser). */
+export const utf8ByteLength = (text: string): number => utf8Encoder.encode(text).length;
+
+/**
+ * Selects the canonical first `maxBytes` UTF-8 bytes of Class 2 commentary lines across all sheets
+ * in sheet order, stopping immediately on the first line that exceeds the cap so a shorter later
+ * sheet never slips past an earlier capped sheet (#3974).
+ */
+export function selectCanonicalClass2Prefix(
+  sheets: readonly { class2Lines: readonly string[] }[],
+  maxBytes = MAX_CROSS_SHEET_CLASS2_BYTES,
+): { included: string[][]; omitted: string[][] } {
+  let usedBytes = 0;
+  let capped = false;
+  const included: string[][] = [];
+  const omitted: string[][] = [];
+  for (const sheet of sheets) {
+    const inc: string[] = [];
+    const omi: string[] = [];
+    for (const line of sheet.class2Lines) {
+      const cost = utf8ByteLength(line) + 1;
+      if (!capped && usedBytes + cost <= maxBytes) {
+        usedBytes += cost;
+        inc.push(line);
+      } else {
+        capped = true;
+        omi.push(line);
+      }
+    }
+    included.push(inc);
+    omitted.push(omi);
+  }
+  return { included, omitted };
+}
 
 export interface ResolvedWorkbookSheet {
   page: string;
@@ -640,8 +677,9 @@ function coverTextForTable(prepared: PreparedWorkbook, target: IndexedTable): st
   const sheets: {
     sortKey: number;
     headerLine: string;
-    class1: string[];
-    class2: string[];
+    class1Lines: string[];
+    class2Lines: string[];
+    isTarget: boolean;
   }[] = [];
 
   for (const part of prepared.unimportedCoverParts) {
@@ -649,15 +687,17 @@ function coverTextForTable(prepared: PreparedWorkbook, target: IndexedTable): st
     sheets.push({
       sortKey: part.sortKey,
       headerLine: classified.headerLine,
-      class1: classified.class1Lines,
-      class2: classified.class2Lines,
+      class1Lines: classified.class1Lines,
+      class2Lines: classified.class2Lines,
+      isTarget: false,
     });
   }
 
   const emittedPages = new Set<string>();
   for (const other of prepared.tables) {
-    if (other.tableIndex === target.tableIndex) continue;
-    if (target.sheetPage !== null && other.sheetPage === target.sheetPage) continue;
+    const isTarget =
+      other.tableIndex === target.tableIndex ||
+      (target.sheetPage !== null && other.sheetPage === target.sheetPage);
     if (other.sheetPage !== null) {
       const pageKey = String(other.sheetPage);
       if (emittedPages.has(pageKey)) continue;
@@ -675,49 +715,43 @@ function coverTextForTable(prepared: PreparedWorkbook, target: IndexedTable): st
           row.isClass1FramingRow && row.liveLine !== null ? [row.liveLine] : [],
         ),
       );
-      const class1: string[] = [];
-      const class2: string[] = [];
+      const class1Lines: string[] = [];
+      const class2Lines: string[] = [];
       for (const line of framingLines) {
-        if (class1Set.has(line)) class1.push(line);
-        else class2.push(line);
+        if (class1Set.has(line)) class1Lines.push(line);
+        else class2Lines.push(line);
       }
-      sheets.push({ sortKey: other.sheetPage, headerLine, class1, class2 });
+      sheets.push({ sortKey: other.sheetPage, headerLine, class1Lines, class2Lines, isTarget });
     } else if (other.crossSheetFramingText !== "") {
-      const class1: string[] = [];
-      const class2: string[] = [];
+      const class1Lines: string[] = [];
+      const class2Lines: string[] = [];
       for (const row of other.rows) {
         if (!row.isFramingRow || row.liveLine === null) continue;
-        if (row.isClass1FramingRow) class1.push(row.liveLine);
-        else class2.push(row.liveLine);
+        if (row.isClass1FramingRow) class1Lines.push(row.liveLine);
+        else class2Lines.push(row.liveLine);
       }
       sheets.push({
         sortKey: 10_000 + other.tableIndex,
         headerLine: other.table.caption,
-        class1,
-        class2,
+        class1Lines,
+        class2Lines,
+        isTarget,
       });
     }
   }
 
   sheets.sort((a, b) => a.sortKey - b.sortKey);
-  // Class 1 of every other sheet is ALWAYS included; Class 2 of other sheets is bounded to the
-  // 4-part cap (`MAX_CROSS_SHEET_CLASS2_BYTES`) so omitted cross-sheet commentary is in NEITHER
-  // what is handed out NOR the cell's mark basis (#3974).
-  let class2Bytes = 0;
+  // Canonical UTF-8-byte prefix across ALL workbook Class 2 (shared with `buildSheetFramingPlan`),
+  // so `basis(S)` is independent of batching and omitted rows are in NEITHER basis NOR sent (#3974).
+  const { included } = selectCanonicalClass2Prefix(sheets);
   const parts: string[] = [];
-  for (const sheet of sheets) {
-    const includedClass2: string[] = [];
-    for (const line of sheet.class2) {
-      const cost = line.length + 1;
-      if (class2Bytes + cost > MAX_CROSS_SHEET_CLASS2_BYTES) break;
-      class2Bytes += cost;
-      includedClass2.push(line);
-    }
-    const body = [...sheet.class1, ...includedClass2];
+  sheets.forEach((sheet, idx) => {
+    if (sheet.isTarget) return;
+    const body = [...sheet.class1Lines, ...(included[idx] ?? [])];
     if (body.length > 0) {
       parts.push([sheet.headerLine, ...body].filter(Boolean).join("\n"));
     }
-  }
+  });
   return parts.join("\n\n");
 }
 
@@ -934,6 +968,14 @@ export function workbookFramingSheets(
   );
 }
 
+function clipCellText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let end = maxChars - 1;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${text.slice(0, Math.max(1, end))}…`;
+}
+
 function rowNeighboursFor(item: IndexedItem): string {
   const selfNumeric = isNumericCell(item.cell);
   const headerless = item.table.headings.every((heading) => heading.trim() === "");
@@ -944,17 +986,9 @@ function rowNeighboursFor(item: IndexedItem): string {
     if (!headerless && selfNumeric && isNumericCell(each) && col !== 0) {
       if (!isWorkbookPeriodOrScaleCell(each.text, heading)) return;
     }
-    parts.push(`${col}:${heading}=${each.text}`);
+    parts.push(`${col}:${heading}=${clipCellText(each.text, MAX_ROW_CELL_CHARS)}`);
   });
   return parts.join(" | ");
-}
-
-function clipRowText(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  let end = maxChars - 1;
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${text.slice(0, Math.max(1, end))}…`;
 }
 
 function rowTextFor(item: IndexedItem): string {
@@ -962,12 +996,12 @@ function rowTextFor(item: IndexedItem): string {
   item.row.cells.forEach((each, col) => {
     if (each.text === "") return;
     const heading = formatWorkbookColumnHeading(item.table.headings[col] ?? "");
-    parts.push(heading ? `${heading}: ${each.text}` : each.text);
+    const cellShown = clipCellText(each.text, MAX_ROW_CELL_CHARS);
+    parts.push(heading ? `${heading}: ${cellShown}` : cellShown);
   });
   const body = parts.join(" | ");
   if (body === "") return "";
-  const full = item.row.excelRow !== null ? `Row ${item.row.excelRow}: ${body}` : body;
-  return clipRowText(full, MAX_ROW_TEXT_CHARS);
+  return item.row.excelRow !== null ? `Row ${item.row.excelRow}: ${body}` : body;
 }
 
 interface SheetFramingIndex {

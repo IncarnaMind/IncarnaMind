@@ -2655,8 +2655,6 @@ export function createAgentAccess(
   }
   const sheetDeliveryByTask = new Map<string, SheetPartsDelivery>();
   const activeSheetDeliveryByMind = new Map<string, string>();
-  const withoutRowText = (items: readonly AgentCheckSentence[]): AgentCheckSentence[] =>
-    items.map(({ rowText: _dropped, ...rest }) => rest);
   const prioritySheetsFor = (items: readonly { cell?: string }[]): string[] => {
     const names: string[] = [];
     for (const item of items) {
@@ -6204,7 +6202,6 @@ export function createAgentAccess(
               const buildShared = (
                 partSheets: string[] | undefined,
                 sheetsNext: number | undefined,
-                partSentences: AgentCheckSentence[] = sentences,
               ): AgentCheckTask => {
                 const prefixes = [
                   ...(sheetsNext !== undefined
@@ -6216,7 +6213,7 @@ export function createAgentAccess(
                   mindId: mind.id,
                   title: mindName(mind),
                   task,
-                  sentences: partSentences,
+                  sentences,
                   ...(sentences.length > 0
                     ? {
                         passages,
@@ -6253,13 +6250,9 @@ export function createAgentAccess(
                         packed.sheetsNext,
                         sentences,
                       );
-                      return buildShared(
-                        packed.sheets,
-                        packed.sheetsNext,
-                        packed.usedFraming ? sentences : withoutRowText(sentences),
-                      );
+                      return buildShared(packed.sheets, packed.sheetsNext);
                     })()
-                  : buildShared(sheets, undefined, withoutRowText(sentences));
+                  : buildShared(sheets, undefined);
               return {
                 result,
                 count: sentences.length,
@@ -6352,7 +6345,7 @@ export function createAgentAccess(
             }
             return buildDirect(
               withSheetsNotice(packed.sheetsNext),
-              packed.usedFraming ? partSentences : withoutRowText(partSentences),
+              partSentences,
               packed.sheets,
               packed.sheetsNext,
               left,

@@ -2185,5 +2185,35 @@ describe("workbookTable shared rules (#3920)", () => {
         );
       }
     }
+
+    // P1 #4: a long col-0 cell (>400 chars) is capped per cell so trailing "Unit: £k" survives in rowText!
+    const longColTable: WorkbookTableInput[] = [
+      {
+        caption: "Wide",
+        headings: ["Description", "FY25", "Unit"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("wh1", "Description"), mkCell("wh2", "FY25"), mkCell("wh3", "Unit")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("wa2", `Long description ${"z".repeat(2_500)}`),
+              mkCell("wb2", "45000", true),
+              mkCell("wc2", "£k"),
+            ],
+          },
+        ],
+      },
+    ];
+    const wideBasis = resolveWorkbookBasis(longColTable, undefined, new Set());
+    const wideItem = wideBasis.items.get(workbookItemKey("wb2", 0, "45000"));
+    expect(wideItem?.rowText).toContain("Unit: £k");
+    expect((wideItem?.rowText ?? "").length).toBeLessThan(600);
   });
 });

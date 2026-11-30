@@ -4,7 +4,10 @@
  * whole; Class 2 own-sheet first up to the 4-part cap, with omitted-sheet notices and reachable
  * `sheetsFrom` cursors) and covered-interval tracking so verdicts never land on unread framing.
  */
-import { MAX_CROSS_SHEET_CLASS2_BYTES } from "../../shared/workbookTable";
+import {
+  MAX_CROSS_SHEET_CLASS2_BYTES,
+  selectCanonicalClass2Prefix,
+} from "../../shared/workbookTable";
 import { estimateTokens } from "../answers/context";
 
 /** Matches `READ_PART_TOKENS` and `#3941` Tool result token bound. */
@@ -209,8 +212,10 @@ export function buildSheetFramingPlan(
   prioritySheetNames: readonly string[],
 ): SheetFramingPlan {
   const priority = new Set(prioritySheetNames.map((name) => name.toUpperCase()));
-  const withNames = sheets.map((sheet) => ({
+  const { included, omitted } = selectCanonicalClass2Prefix(sheets, MAX_CROSS_SHEET_CLASS2_BYTES);
+  const withNames = sheets.map((sheet, index) => ({
     ...sheet,
+    index,
     sheetName: sheetNameOfHeader(sheet.headerLine) ?? sheet.headerLine,
   }));
   const prioritySheets = withNames.filter((s) => priority.has(s.sheetName.toUpperCase()));
@@ -231,49 +236,36 @@ export function buildSheetFramingPlan(
     }
   }
 
-  let crossSheetClass2Bytes = 0;
-  let autoEnd = entries.length;
-  const omittedCrossSheet: OmittedSheetClass2[] = [];
-  const omittedEntries: SheetLineEntry[] = [];
-
   for (const sheet of otherSheets) {
-    if (sheet.class2Lines.length === 0) continue;
-    const includedLines: string[] = [];
-    const skippedLines: string[] = [];
-    for (const line of sheet.class2Lines) {
-      const cost = line.length + 1;
-      if (
-        skippedLines.length === 0 &&
-        crossSheetClass2Bytes + cost <= MAX_CROSS_SHEET_CLASS2_BYTES
-      ) {
-        crossSheetClass2Bytes += cost;
-        includedLines.push(line);
-      } else {
-        skippedLines.push(line);
-      }
-    }
+    const includedLines = included[sheet.index] ?? [];
+    if (includedLines.length === 0) continue;
     const start = entries.length;
     pushLines(entries, sheet.headerLine, sheet.sheetName, includedLines);
-    autoEnd = entries.length;
     if (entries.length > start) {
       class2RangeBySheet.set(sheet.sheetName.toUpperCase(), [start, entries.length]);
     }
-    if (skippedLines.length > 0) {
-      const sheetOmitted: SheetLineEntry[] = [];
-      pushLines(sheetOmitted, sheet.headerLine, sheet.sheetName, skippedLines);
-      if (sheetOmitted.length > 0) {
-        omittedCrossSheet.push({
-          sheet: sheet.sheetName,
-          rows: formatRowRange(sheetOmitted),
-          from: autoEnd + omittedEntries.length,
-        });
-        omittedEntries.push(...sheetOmitted);
-      }
-    }
   }
 
-  // Append omitted cross-sheet Class 2 entries after `autoEnd` so `sheetsFrom` can still read them.
-  for (const entry of omittedEntries) entries.push(entry);
+  const autoEnd = entries.length;
+  const omittedCrossSheet: OmittedSheetClass2[] = [];
+
+  // Compute every `omittedCrossSheet[i].from` AFTER final `autoEnd` is known so every cursor is
+  // guaranteed `>= autoEnd` and reaches that exact sheet's omitted rows (#3974).
+  for (const sheet of otherSheets) {
+    const skippedLines = omitted[sheet.index] ?? [];
+    if (skippedLines.length === 0) continue;
+    const from = entries.length;
+    const sheetOmitted: SheetLineEntry[] = [];
+    pushLines(sheetOmitted, sheet.headerLine, sheet.sheetName, skippedLines);
+    if (sheetOmitted.length > 0) {
+      for (const entry of sheetOmitted) entries.push(entry);
+      omittedCrossSheet.push({
+        sheet: sheet.sheetName,
+        rows: formatRowRange(sheetOmitted),
+        from,
+      });
+    }
+  }
 
   return {
     entries,

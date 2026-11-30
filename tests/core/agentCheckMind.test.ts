@@ -2572,5 +2572,69 @@ describe("an outside agent has its Note checked (#3317)", () => {
       }),
     );
     expect(ownLanded.marked).toBe(1);
+
+    // P0 #1 regression: 130-row sheet whose preview cuts at 8,000 chars ("more rows omitted"),
+    // where the final batch containing Row 130 ("Revenue | £k | 45000") past the 8 KB cut fits
+    // full-preview mode (`usedFraming: false`, `sheetsNext: undefined`) AND still carries `rowText`
+    // containing "£k"!
+    const fullPreviewPath = join(sources, "full-preview-row300.xlsx");
+    writeFileSync(
+      fullPreviewPath,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Line item", "Unit", "FY25"],
+            ...Array.from({ length: 128 }, (_, i) => [
+              `Row item ${i + 1} ${"r".repeat(75)}`,
+              "",
+              10_000 + i,
+            ]),
+            ["Revenue", "£k", 45000],
+          ],
+        },
+      ]),
+    );
+    const fullHanded = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: fullPreviewPath } }),
+    );
+    type RowTextTask = {
+      task: string;
+      sentences: { n: number; cell?: string; rowText?: string }[];
+      sheets?: string[];
+      sheetsNext?: number;
+    };
+    let foundRow130 = false;
+    for (let batch = 0; batch < 20; batch++) {
+      const t = structured<RowTextTask>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: fullHanded.mindId },
+        }),
+      );
+      const rev130 = t.sentences.find((s) => s.cell === "PL!C130");
+      if (rev130) {
+        expect(t.sheetsNext).toBeUndefined();
+        expect((t.sheets ?? []).join("\n")).toContain("more rows omitted");
+        expect(rev130.rowText).toContain("£k");
+        expect(rev130.rowText).toContain("45000");
+        foundRow130 = true;
+        break;
+      }
+      if (t.sentences.length === 0) break;
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: fullHanded.mindId,
+          task: t.task,
+          results: t.sentences.map((s) => ({
+            n: s.n,
+            verdict: "nothing to check",
+            explanation: "Skip.",
+          })),
+        },
+      });
+    }
+    expect(foundRow130).toBe(true);
   });
 });

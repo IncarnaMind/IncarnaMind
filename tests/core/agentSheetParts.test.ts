@@ -233,4 +233,65 @@ describe("workbook sheet result bound and paging (#3974)", () => {
     expect(sheetNameOfCellRef("'O''Brien'!A1")).toBe("O'Brien");
     expect(sheetNameOfHeader('Sheet "P&L (2025)" (A1:B2):')).toBe("P&L (2025)");
   });
+
+  test("canonical UTF-8 96 KB cap stops on first overflow across 2 otherSheets (including CJK) and omittedCrossSheet[0].from reaches Sheet 1 omitted rows (#3974)", () => {
+    // 1,000 CJK lines of ~50 chars (~150 UTF-8 bytes each = ~150 KB > 96 KB, even though UTF-16 length is ~50K < 96K!).
+    const cjkSheet1 = Array.from(
+      { length: 1_000 },
+      (_, i) => `Row ${i + 2}: 附注说明第${i + 1}条 ${"中".repeat(40)}`,
+    );
+    const shortSheet2 = ["Row 2: Short trailing note on sheet 2"];
+    const plan = buildSheetFramingPlan(
+      [
+        { headerLine: 'Sheet "PL":', class1Lines: ["Row 1: Item | FY25"], class2Lines: [] },
+        {
+          headerLine: 'Sheet "Notes 1":',
+          class1Lines: ["Row 1: Note | Detail"],
+          class2Lines: cjkSheet1,
+        },
+        {
+          headerLine: 'Sheet "Notes 2":',
+          class1Lines: ["Row 1: Note | Detail"],
+          class2Lines: shortSheet2,
+        },
+      ],
+      ["PL"],
+    );
+
+    // UTF-8 byte cap trips inside Notes 1 (~680 lines), so BOTH Notes 1 (tail) and Notes 2 are omitted!
+    expect(plan.omittedCrossSheet).toHaveLength(2);
+    const firstOmitted = plan.omittedCrossSheet[0];
+    const secondOmitted = plan.omittedCrossSheet[1];
+    expect(firstOmitted?.sheet).toBe("Notes 1");
+    expect(secondOmitted?.sheet).toBe("Notes 2");
+    expect(firstOmitted?.from).toBe(plan.autoEnd);
+    expect((secondOmitted?.from ?? 0) > (firstOmitted?.from ?? 0)).toBe(true);
+
+    // Calling packWorkbookSheets with omittedCrossSheet[0].from serves Notes 1's omitted rows!
+    const served1 = packWorkbookSheets({
+      sheets: [],
+      framingSheets: [],
+      plan,
+      from: firstOmitted?.from,
+      buildResult: (partSheets, sheetsNext) => ({
+        sheets: partSheets,
+        ...(sheetsNext !== undefined && { sheetsNext }),
+      }),
+    });
+    expect(served1.sheets.join("\n")).toContain('Sheet "Notes 1"');
+    expect(served1.sheets.join("\n")).not.toContain('Sheet "Notes 2"');
+
+    // Calling packWorkbookSheets with omittedCrossSheet[1].from serves Notes 2's omitted row!
+    const served2 = packWorkbookSheets({
+      sheets: [],
+      framingSheets: [],
+      plan,
+      from: secondOmitted?.from,
+      buildResult: (partSheets, sheetsNext) => ({
+        sheets: partSheets,
+        ...(sheetsNext !== undefined && { sheetsNext }),
+      }),
+    });
+    expect(served2.sheets.join("\n")).toContain("Short trailing note on sheet 2");
+  });
 });
