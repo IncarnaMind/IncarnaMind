@@ -686,18 +686,34 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await readFile(kept, "utf8")).toBe("not valid json");
   });
 
-  // protects=what only says OpenCode is working, and what is read and let go (thinking and words as they come, a call's end with the picture it returned), never counts towards what a request may keep, however much of it comes, while a call it keeps past the cap stops it with its own reason, as on Claude Code and Codex (#3955); fails_when=a long honest OpenCode run is cut off as "stopped before it finished", or a runaway goes on
+  // protects=what only says OpenCode is working, and what is read and let go (thinking as it comes, a call's end with the picture it returned, a running call's updates that each replace the last), never counts towards what a request may keep, however much of it comes, while a call it keeps past the cap stops it with its own reason, as on Claude Code and Codex (#3955); fails_when=a long honest OpenCode run is cut off as "stopped before it finished", or a runaway goes on
   it("counts only what it keeps of a request towards the cap", async () => {
     await mode("conv-progress-bytes");
-    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+    expect(await converse({ maxRunBytes: 32_000 }).ended).toEqual({
       kind: "finished",
       reply: "Read them all.",
     });
 
     await mode("conv-kept-bytes");
-    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+    expect(await converse({ maxRunBytes: 32_000 }).ended).toEqual({
       kind: "failed",
       reason: "too-much",
+    });
+  });
+
+  // protects=what IncarnaMind keeps of OpenCode's updates counts where it is kept: each call's record, a call it never started included, with every key its updates pile on it, and each line of words between calls, while nothing of another session on the same connection counts (#3955); fails_when=a stream of updates grows what IncarnaMind holds without bound, or another session's updates cut the request off
+  it("counts each call's record and each line of words as they are kept, and nothing of another session", async () => {
+    for (const each of ["conv-unseen-calls", "conv-piled-keys", "conv-words-between-calls"]) {
+      await mode(each);
+      expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+        kind: "failed",
+        reason: "too-much",
+      });
+    }
+    await mode("conv-other-session-bytes");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Done beside another session.",
     });
   });
 

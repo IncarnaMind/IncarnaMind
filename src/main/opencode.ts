@@ -18,6 +18,7 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { isRunnableFile } from "./claudeBinary";
+import { keptBytes } from "./keptBytes";
 
 /**
  * Lowest OpenCode version whose `opencode acp` unconditionally starts a private standalone server
@@ -219,7 +220,7 @@ export async function probeOpenCodeAcp(
       agent: "OpenCode",
       signal: combined,
       end: () => tree.end(),
-      maxBytes: 256 * 1024,
+      kept: keptBytes(256 * 1024),
       lineMaxBytes: 1024 * 1024,
       begin(stdin) {
         stdin.write(

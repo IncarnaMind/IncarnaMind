@@ -41,6 +41,7 @@ import {
 import { actionOf, allowed, oursIn, type Places, questionOf, REFUSED } from "./claudeCodeAsks";
 import { codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { deleteCodexThreads, runCodexConversation } from "./codexConversation";
+import { keptBytes, told } from "./keptBytes";
 import {
   findOpenCode,
   inspectOpenCodePermissions,
@@ -68,9 +69,10 @@ export const LOWEST_CLAUDE_CODE = "2.1.248";
  */
 const RUN_MS = 15 * 60_000;
 /**
- * The most of one request IncarnaMind keeps of what the AI prints: its words, its calls, its
- * questions and its result (#3955). What only says it is working, and what is read and let go,
- * as a Tool's result and the pictures in it, doesn't count: the run's time bounds those.
+ * The most of one request IncarnaMind keeps of what the AI prints, counted where it is kept
+ * (`keptBytes`): its words, its calls, its questions and its result (#3955). What only says it is
+ * working, and what is read and let go, as a Tool's result and the pictures in it, doesn't count:
+ * the run's time bounds those.
  */
 const MAX_RUN_BYTES = 8 * 1024 * 1024;
 /** As much of the agent's last reply as the Note's label and its conversation show. */
@@ -896,6 +898,8 @@ export function createOwnAi({
       const asking = new Map<string, AbortController>();
       const worked = workingTime(runMs, () => asking.size > 0);
       const signal = AbortSignal.any([request.signal, worked.signal, compactionOver.signal]);
+      const kept = keptBytes(maxRunBytes);
+      const progress = request.progress && told(kept, request.progress);
       const { conversation } = request;
       const scratch = await mkdtemp(join(tmpdir(), "incarnamind-check-"));
       const cwd = conversation ? folderOf(conversation.key) : scratch;
@@ -916,7 +920,7 @@ export function createOwnAi({
       let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
       const mode = (value: unknown) => {
         if (own && typeof value === "string" && value !== "") {
-          request.progress?.({ kind: "mode", mode: value });
+          progress?.({ kind: "mode", mode: value });
         }
       };
       const ask = (
@@ -933,7 +937,7 @@ export function createOwnAi({
         if (!question) {
           reply(REFUSED);
           const step = typeof asked.tool_use_id === "string" ? asked.tool_use_id : id;
-          request.progress?.({
+          progress?.({
             kind: "own",
             id: step,
             action: ownCalls.get(step) ?? {
@@ -993,7 +997,7 @@ export function createOwnAi({
         if (compacting === null) return;
         clearTimeout(compacting);
         compacting = null;
-        request.progress?.({ kind: "compacted" });
+        progress?.({ kind: "compacted" });
       };
       const compactionStarts = () => {
         if (compacting !== null) return;
@@ -1001,10 +1005,27 @@ export function createOwnAi({
           compactionStuck = true;
           compactionOver.abort();
         }, compactMs);
-        request.progress?.({ kind: "compacting" });
+        progress?.({ kind: "compacting" });
       };
-      // Each call of IncarnaMind's server whose input is streaming, by its block in the message.
-      const writing = new Map<number, { name: string; json: string; told: string; at: number }>();
+      // Each call of IncarnaMind's server whose input is streaming, by its block in the message,
+      // held until its whole message comes (#3955).
+      const writing = new Map<
+        number,
+        { id: string; name: string; json: string; bytes: number; told: string; at: number }
+      >();
+      const inputOf = (index: number) => `input ${index}`;
+      const letGo = (index: number) => {
+        writing.delete(index);
+        kept.hold(inputOf(index), 0);
+      };
+      /** A call's whole input, from its whole message: what streamed of it is let go. */
+      const whole = (part: Record<string, unknown>) => {
+        for (const [index, call] of writing) {
+          if (call.id === "" || call.id !== part.id) continue;
+          letGo(index);
+          progress?.({ kind: "tool", name: call.name, input: object(part.input) });
+        }
+      };
       let thought = "";
       let thoughtTold = "";
       let thoughtAt = 0;
@@ -1018,17 +1039,25 @@ export function createOwnAi({
         if (saying === null || saying === "" || saying === thoughtTold) return;
         thoughtAt = performance.now();
         thoughtTold = saying;
-        request.progress?.({ kind: "thinking", text: saying });
+        progress?.({ kind: "thinking", text: saying });
       };
       const heardPart = (event: Record<string, unknown>) => {
         const block = object(event.content_block);
         const delta = object(event.delta);
         const index = typeof event.index === "number" ? event.index : -1;
-        if (event.type === "message_start") writing.clear();
+        if (event.type === "message_start") for (const each of [...writing.keys()]) letGo(each);
         if (event.type === "content_block_start" && block.type === "tool_use" && ours(block.name)) {
           const name = String(block.name).slice(`mcp__${SERVER}__`.length);
-          writing.set(index, { name, json: "", told: "", at: Number.NEGATIVE_INFINITY });
-          request.progress?.({ kind: "tool", name });
+          const id = typeof block.id === "string" ? block.id : "";
+          writing.set(index, {
+            id,
+            name,
+            json: "",
+            bytes: 0,
+            told: "",
+            at: Number.NEGATIVE_INFINITY,
+          });
+          progress?.({ kind: "tool", name });
         } else if (event.type === "content_block_start" && block.type === "text") {
           written = "";
         } else if (event.type === "content_block_start" && block.type === "thinking") {
@@ -1037,7 +1066,7 @@ export function createOwnAi({
           thoughtTold = "";
           thoughtAt = Number.NEGATIVE_INFINITY;
           thinkingBlock = index;
-          request.progress?.({ kind: "thinking", text: "" });
+          progress?.({ kind: "thinking", text: "" });
         } else if (event.type === "content_block_stop") {
           // Its last words, whole, before the calls it led to start.
           if (index === thinkingBlock) {
@@ -1045,9 +1074,9 @@ export function createOwnAi({
             tellThought(thought.trim());
           }
           const call = writing.get(index);
-          writing.delete(index);
+          letGo(index);
           const input = call ? parsedInput(call.json) : null;
-          if (call && input) request.progress?.({ kind: "tool", name: call.name, input });
+          if (call && input) progress?.({ kind: "tool", name: call.name, input });
         } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
           if (delta.thinking === "") return;
           thought = `${thought}${delta.thinking}`.slice(-MAX_THOUGHT_CHARS);
@@ -1056,8 +1085,10 @@ export function createOwnAi({
           else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
         } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
           const call = writing.get(index);
-          if (!call || call.json.length > maxRunBytes) return;
+          if (!call) return;
           call.json += delta.partial_json;
+          call.bytes += Buffer.byteLength(delta.partial_json);
+          kept.hold(inputOf(index), call.bytes);
           if (performance.now() - call.at < SAY_EVERY_MS) return;
           const text = writingNow(call.name, call.json);
           const passageId = text === null ? quotingNow(call.name, call.json) : null;
@@ -1065,14 +1096,14 @@ export function createOwnAi({
           if (told === "" || told === call.told) return;
           call.told = told;
           call.at = performance.now();
-          request.progress?.(
+          progress?.(
             text !== null
               ? { kind: "writing", tool: call.name, text }
               : { kind: "quoting", passageId: told },
           );
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
           written = `${written}${delta.text}`.slice(0, MAX_REPLY_CHARS);
-          request.progress?.({ kind: "said", text: written });
+          progress?.({ kind: "said", text: written });
         }
       };
       try {
@@ -1124,7 +1155,7 @@ export function createOwnAi({
           systemPrompt: request.instructions,
           prompt: request.prompt,
           signal,
-          maxResponseBytes: maxRunBytes,
+          kept,
           server: { configFile, name: SERVER, tools: request.tools },
           ...(conversation && {
             session: { id: conversation.sessionId, resume: conversation.resume },
@@ -1145,30 +1176,30 @@ export function createOwnAi({
                   ...(request.modes.start && { start: request.modes.start }),
                   hear: request.modes.hear,
                   refused: (mode: string, reason: string) =>
-                    request.progress?.({ kind: "modeRefused", mode, reason }),
+                    progress?.({ kind: "modeRefused", mode, reason }),
                 },
               }),
               ...(own.meanwhile && { meanwhile: own.meanwhile }),
               taken: (id: string) => {
                 resetTimeFor(id);
-                request.progress?.({ kind: "taken", id });
+                progress?.({ kind: "taken", id });
               },
               answered: (result: Record<string, unknown>, nextId?: string) => {
                 resetTimeFor(nextId);
                 const end = endOf(result);
                 failure = null;
                 written = "";
-                request.progress?.({ kind: "answered", end });
+                progress?.({ kind: "answered", end });
               },
               readOn: (result: Record<string, unknown>) =>
-                request.progress?.({ kind: "background", reply: replyOf(result) }),
+                progress?.({ kind: "background", reply: replyOf(result) }),
             },
           }),
           ...(request.model && { model: request.model }),
           ...((request.listModels || own) && {
             onModels: (answer: Record<string, unknown>) => {
               if (request.listModels) {
-                request.progress?.({ kind: "models", models: modelsIn(answer) });
+                progress?.({ kind: "models", models: modelsIn(answer) });
               }
               mode(answer.current_permission_mode);
             },
@@ -1187,7 +1218,7 @@ export function createOwnAi({
             // A heartbeat or a retry's notice says the AI isn't getting anywhere, rather than that it is.
             if (progressed(message) && performance.now() - toldHeard >= HEARD_EVERY_MS) {
               toldHeard = performance.now();
-              request.progress?.({ kind: "heard" });
+              progress?.({ kind: "heard" });
             }
             if (message.type === "user") {
               const content = object(message.message).content;
@@ -1199,7 +1230,7 @@ export function createOwnAi({
                 const action = ownCalls.get(id);
                 if (action) {
                   ownCalls.delete(id);
-                  request.progress?.({
+                  progress?.({
                     kind: "own",
                     id,
                     action,
@@ -1242,7 +1273,7 @@ export function createOwnAi({
             }
             if (message.type === "system" && message.subtype === "thinking_tokens") {
               compactionEnds();
-              request.progress?.({ kind: "thinking" });
+              progress?.({ kind: "thinking" });
               return;
             }
             if (message.type === "system" && message.subtype === "init") {
@@ -1264,7 +1295,7 @@ export function createOwnAi({
               session = typeof message.session_id === "string" ? message.session_id : null;
               begun = true;
               if (typeof message.model === "string" && message.model !== "")
-                request.progress?.({ kind: "model", model: message.model });
+                progress?.({ kind: "model", model: message.model });
               return;
             }
             if (message.type === "system" && message.subtype === "api_retry") {
@@ -1284,10 +1315,11 @@ export function createOwnAi({
                 typeof part.text === "string" &&
                 part.text.trim() !== ""
               ) {
-                request.progress?.({ kind: "said", text: part.text.slice(0, MAX_REPLY_CHARS) });
+                progress?.({ kind: "said", text: part.text.slice(0, MAX_REPLY_CHARS) });
               }
               if (stray(part)) throw new StrayRunError("a call to a tool of its own");
               if (part.type !== "tool_use") continue;
+              whole(part);
               if (ours(part.name) || !own) {
                 running.add(String(part.id));
                 continue;
@@ -1298,7 +1330,7 @@ export function createOwnAi({
               const action = actionOf(String(part.name ?? ""), part.input, places);
               if (action) {
                 ownCalls.set(String(part.id), action);
-                request.progress?.({ kind: "own", id: String(part.id), action, state: "going" });
+                progress?.({ kind: "own", id: String(part.id), action, state: "going" });
               }
             }
           },

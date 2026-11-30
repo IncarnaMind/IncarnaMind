@@ -348,6 +348,46 @@ async function act(mode, prompt) {
         });
     }
     reply("Read them all.");
+  } else if (mode === "conv-words-bytes" || mode === "conv-one-line-bytes") {
+    // Words as they come (#3955): of 200 messages that never come whole, each its own line, or of
+    // one message in 200 pieces, one line as it grows.
+    for (let n = 0; n < 200; n++)
+      notify("item/agentMessage/delta", {
+        threadId: thread,
+        turnId: turn,
+        itemId: mode === "conv-words-bytes" ? `said-${n}` : "said",
+        delta: `${n} `.padEnd(1_000, "w"),
+      });
+    reply("Said it all.");
+  } else if (mode === "conv-other-thread-bytes") {
+    // Everything a subagent's thread tells on this connection, of which the request keeps nothing.
+    const sub = { threadId: "thread-of-a-subagent", turnId: "turn-of-a-subagent" };
+    for (let n = 0; n < 200; n++) {
+      const body = {
+        type: "commandExecution",
+        id: `sub-exec-${n}`,
+        command: "x".repeat(1_000),
+        cwd,
+        status: "inProgress",
+      };
+      notify("item/started", { ...sub, item: body });
+      notify("item/agentMessage/delta", {
+        ...sub,
+        itemId: `sub-said-${n}`,
+        delta: "w".repeat(1_000),
+      });
+      notify("item/completed", {
+        ...sub,
+        item: {
+          type: "agentMessage",
+          id: `sub-said-${n}`,
+          text: "w".repeat(1_000),
+          phase: "commentary",
+        },
+      });
+      notify("item/completed", { ...sub, item: { ...body, status: "completed", exitCode: 0 } });
+    }
+    reply("Done beside the subagent.");
   } else if (mode === "conv-steer-bytes") {
     const emitBytes = (counted, raw) => {
       if (counted > 0) {
@@ -361,11 +401,11 @@ async function act(mode, prompt) {
         });
       }
       if (raw > 0) {
-        const id = `delta-${randomUUID()}`;
-        item(true, { type: "agentMessage", id, text: "", phase: "commentary" });
+        const id = `thinking-${randomUUID()}`;
+        item(true, { type: "reasoning", id, summary: [], content: [] });
         const step = 200;
         for (let left = raw; left > 0; left -= step) {
-          notify("item/agentMessage/delta", {
+          notify("item/reasoning/textDelta", {
             threadId: thread,
             turnId: turn,
             itemId: id,

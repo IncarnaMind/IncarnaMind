@@ -408,15 +408,15 @@ async function runPrompt(promptMode, promptText) {
   }
 
   if (promptMode === "conv-progress-bytes" || promptMode === "conv-kept-bytes") {
-    // What only says OpenCode is working, and what is read and let go (#3955): thinking and words
-    // as they come, each call's end with what it returned, a picture in it, and a running call's
-    // updates after the one that brought its input.
+    // What only says OpenCode is working, and what is read and let go (#3955): thinking as it
+    // comes, a line of words in many pieces, kept once as they grow, each call's end with what it
+    // returned, a picture in it, and a running call's updates, each of which replaces the last.
+    for (let n = 0; n < 40; n++) sendText("w".repeat(100));
     for (let n = 0; n < 40; n++) {
       sendUpdate({
         sessionUpdate: "agent_thought_chunk",
         content: { type: "text", text: "r".repeat(10_000) },
       });
-      sendText("w".repeat(1_000));
       const toolCallId = `call-read-${n}`;
       sendUpdate({
         sessionUpdate: "tool_call",
@@ -458,7 +458,7 @@ async function runPrompt(promptMode, promptText) {
         kind: "execute",
         title: command.command,
         rawInput: command,
-        content: [{ type: "content", content: { type: "text", text: "o".repeat(n * 2_000) } }],
+        content: [{ type: "content", content: { type: "text", text: "o".repeat(n * 400) } }],
       });
     }
     sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: build, status: "completed" });
@@ -483,11 +483,102 @@ async function runPrompt(promptMode, promptText) {
         sessionUpdate: "tool_call_update",
         toolCallId,
         status: "in_progress",
-        rawInput: { filePath: "notes.md", content: "k".repeat(20_000) },
+        rawInput: { filePath: "notes.md", content: "k".repeat(40_000) },
       });
       sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
     }
     sendText("Read them all.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-unseen-calls") {
+    // Updates of calls OpenCode never started, with no input: each is kept until it ends (#3955).
+    for (let n = 0; n < 200; n++)
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: `call-unseen-${n}`,
+        status: "in_progress",
+        content: [{ type: "content", content: { type: "text", text: "o".repeat(1_000) } }],
+      });
+    sendText("Done.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-piled-keys") {
+    // One call whose updates each bring keys of OpenCode's own, which pile up on what is kept of it.
+    const toolCallId = "call-piled";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "bash",
+      kind: "execute",
+      status: "pending",
+      name: "bash",
+    });
+    for (let n = 0; n < 200; n++)
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "in_progress",
+        ...(n % 2 === 0
+          ? { _meta: { [`opencode/note-${n}`]: "m".repeat(1_000) } }
+          : { [`note-${n}`]: "u".repeat(1_000) }),
+      });
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    sendText("Done.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-words-between-calls") {
+    // Words in many lines, a call's update between each two: each line is a step of its own.
+    for (let n = 0; n < 200; n++) {
+      sendText(`${n} `.padEnd(1_000, "w"));
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call-between",
+        status: "in_progress",
+      });
+    }
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-between",
+      status: "completed",
+    });
+    sendText("Done.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-other-session-bytes") {
+    // Everything of another session on this connection, of which the request keeps nothing.
+    const other = "session-of-another";
+    for (let n = 0; n < 200; n++) {
+      const toolCallId = `other-call-${n}`;
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title: "bash",
+          kind: "execute",
+          status: "pending",
+          name: "bash",
+          rawInput: { command: "x".repeat(1_000) },
+        },
+        other,
+      );
+      sendUpdate(
+        { sessionUpdate: "tool_call_update", toolCallId, status: "in_progress", _meta: { n } },
+        other,
+      );
+      sendText(`${n} `.padEnd(1_000, "w"), other);
+      sendUpdate(
+        {
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "r".repeat(1_000) },
+        },
+        other,
+      );
+    }
+    sendText("Done beside another session.");
     return { stopReason: "end_turn" };
   }
 

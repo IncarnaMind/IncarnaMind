@@ -679,7 +679,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(await untakenOver.ended).toEqual({ kind: "failed", reason: "timeout" });
   }, 20_000);
 
-  // protects=what is kept of each request on Codex resets per request so two requests can each keep under the cap, its words as they come never count, while one request keeping past its own cap still stops with its own reason (#3815, #3955); fails_when=a late request fails the output cap from earlier turns' bytes or keeps past its own cap
+  // protects=what is kept of each request on Codex resets per request so two requests can each keep under the cap, its thinking as it comes never counts, while one request keeping past its own cap still stops with its own reason (#3815, #3955); fails_when=a late request fails the output cap from earlier turns' bytes or keeps past its own cap
   it("counts the output cap per request across steered turns", async () => {
     await mode("conv-steer-bytes");
     const ok = converse({
@@ -710,6 +710,25 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
       kind: "failed",
       reason: "too-much",
+    });
+  }, 20_000);
+
+  // protects=the words of Codex's messages as they come, which a Note's conversation keeps as steps, count as they are kept, a line of its own each or one line as it grows, while nothing a subagent's thread tells on the same connection counts (#3955); fails_when=words of messages that never come whole grow what IncarnaMind holds without bound, a long line counts each time it grows, or another thread's messages cut the request off
+  it("counts the words it keeps as they come, and nothing of another thread", async () => {
+    await mode("conv-words-bytes");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
+    await mode("conv-one-line-bytes");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Said it all.",
+    });
+    await mode("conv-other-thread-bytes");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Done beside the subagent.",
     });
   }, 20_000);
 

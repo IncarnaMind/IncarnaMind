@@ -15,6 +15,7 @@ import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./a
 import { TOOL_OUTPUT_TOKENS } from "./codex";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import { type Asking, itemActionOf, questionOf, refusalOf } from "./codexAsks";
+import { keptBytes, told } from "./keptBytes";
 import {
   agentSteering,
   codexHomeOf,
@@ -140,7 +141,9 @@ export interface CodexConversation {
  * longer has ends "lost-conversation".
  */
 export async function runCodexConversation(run: CodexConversation): Promise<OwnAiEnd> {
-  const { progress, own } = run;
+  const { own } = run;
+  const kept = keptBytes(run.maxBytes);
+  const progress = run.progress && told(kept, run.progress);
   const environment = await processes.environment();
   const places: Places = {
     folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
@@ -166,7 +169,6 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   const tree = wholeTree(child, closed, run.processes);
 
   let rpc: ReturnType<typeof appServerWriter<OwnAiEnd>> | null = null;
-  let resetBytes = () => {};
   let threadId: string | null = null;
   let turnId: string | null = null;
   let turning = false;
@@ -193,7 +195,9 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   let cancelled = false;
   let failure: OwnAiFailure | null = null;
   let reply = "";
+  // The words of each message as they come, by its item's id, until the message comes whole.
   const written = new Map<string, string>();
+  const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
   let thought = "";
   let thoughtTold = "";
@@ -462,6 +466,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     const id = text(item.id);
     if (item.type === "agentMessage") {
       written.delete(id);
+      kept.hold(wordsOf(id), 0);
       const said = text(item.text);
       if (said.trim() === "") return;
       reply = said;
@@ -517,7 +522,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     if (!next) return end;
     run.resetTime?.(next.id);
     progress?.({ kind: "answered", end });
-    if (claimBytesReset(next.id)) resetBytes();
+    if (claimBytesReset(next.id)) kept.reset();
     startTurn(next.prompt, next.id);
     return undefined;
   };
@@ -527,12 +532,13 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       agent: "Codex",
       signal: run.signal,
       end: tree.end,
-      maxBytes: run.maxBytes,
+      kept,
       lineMaxBytes: MAX_LINE_BYTES,
-      // What IncarnaMind keeps of Codex's messages (#3955): a question of Codex's while it waits,
-      // a step, a call or a file's change as it starts, and a whole message's words. The rest is
-      // read and let go: the words, thinking and output as they come, what a step or call returned,
-      // its thinking whole, the turn's and the thread's notices, what answers IncarnaMind's own
+      // What IncarnaMind keeps whole of Codex's messages (#3955): a question of Codex's while it
+      // waits, a step, a call or a file's change as it starts, and a whole message's words. The
+      // words as they come count where they are kept, until their message comes whole. The rest is
+      // read and let go: the thinking and output as they come, what a step or call returned, its
+      // thinking whole, the turn's and the thread's notices, what answers IncarnaMind's own
       // requests, and another thread's items.
       counted: (message) => {
         const method = text(message.method);
@@ -561,8 +567,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           [...going.values()].some((at) => at > since)
         );
       },
-      begin(stdin: Writable, reset: () => void) {
-        resetBytes = reset;
+      begin(stdin: Writable) {
         rpc = appServerWriter<OwnAiEnd>(stdin);
         const writer = rpc;
         writer.request("initialize", initializeParams("incarnamind"), (message) => {
@@ -618,6 +623,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
           const id = text(params.itemId);
           const said = `${written.get(id) ?? ""}${text(params.delta)}`.slice(0, run.maxReplyChars);
           written.set(id, said);
+          kept.hold(wordsOf(id), Buffer.byteLength(said));
           progress?.({ kind: "said", text: said });
         } else if (method === "item/reasoning/summaryTextDelta") {
           const delta = text(params.delta);
@@ -690,7 +696,7 @@ export async function deleteCodexThreads(
   return readJsonLines<boolean>(child, {
     agent: "Codex",
     signal,
-    maxBytes: 1024 * 1024,
+    kept: keptBytes(1024 * 1024),
     lineMaxBytes: 8 * 1024 * 1024,
     begin(stdin) {
       rpc = appServerWriter<boolean>(stdin);

@@ -1,12 +1,13 @@
 /**
- * Direct boundary tests for `readJsonLines` output caps (#3815, #3955): the bytes of the messages
- * `counted` keeps (`maxBytes`), however much else the stream prints; each line's own length
- * (`lineMaxBytes`), counted or not, unterminated partial lines included; and per-request resets
- * (`startsRequest` / `reset`).
+ * Direct boundary tests for `readJsonLines` output caps (#3815, #3955): what it keeps (`kept`), the
+ * messages `counted` keeps whole and the pieces a reader keeps of the rest, however much else the
+ * stream prints; each line's own length (`lineMaxBytes`), counted or not, unterminated partial
+ * lines included; and per-request resets (`startsRequest`).
  */
 import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { OutputTooLargeError, readJsonLines } from "../../src/main/agentCommand";
+import { keptBytes } from "../../src/main/keptBytes";
 
 function spawnScript(script: string) {
   return spawn(process.execPath, ["-e", script], { stdio: ["pipe", "pipe", "pipe"] });
@@ -26,13 +27,42 @@ describe("readJsonLines output cap boundaries (#3815, #3955)", () => {
       readJsonLines(spawnScript(printing(stream)), {
         agent: "Test",
         signal: new AbortController().signal,
-        maxBytes,
+        kept: keptBytes(maxBytes),
         lineMaxBytes: 1_000,
         counted: (m) => m.type !== "tick",
         onMessage: (m) => (m.type === "done" ? m : undefined),
       });
     await expect(read(Buffer.byteLength(done))).resolves.toEqual(JSON.parse(done));
     await expect(read(Buffer.byteLength(done) - 1)).rejects.toThrow(OutputTooLargeError);
+  });
+
+  // protects=what a reader counts it keeps of messages that don't count whole stops the run past the most, and a piece let go while reading the message that replaces it never counts beside it (#3955); fails_when=pieces kept of uncounted messages grow without bound, or a message is judged before it has let go what it replaces
+  it("counts the pieces a reader keeps, once it has read the message", async () => {
+    const piece = JSON.stringify({ type: "piece" });
+    const whole = JSON.stringify({ type: "whole", d: "w".repeat(100) });
+    const done = JSON.stringify({ type: "done" });
+    const read = (lines: readonly string[], max: number) => {
+      const kept = keptBytes(max);
+      return readJsonLines(spawnScript(printing(lines)), {
+        agent: "Test",
+        signal: new AbortController().signal,
+        kept,
+        lineMaxBytes: 1_000,
+        counted: (m) => m.type !== "piece",
+        onMessage: (m) => {
+          if (m.type === "piece") kept.hold("streamed", 600);
+          if (m.type === "whole") kept.hold("streamed", 0);
+          return m.type === "done" ? m : undefined;
+        },
+      });
+    };
+    const held = 600 + Buffer.byteLength("streamed") + 64;
+    const after = Buffer.byteLength(whole) + Buffer.byteLength(done);
+    // Held, and the whole message as it is read, pass the most together; once it is read, only
+    // the whole counts.
+    await expect(read([piece, whole, done], held)).resolves.toEqual({ type: "done" });
+    await expect(read([piece, done], held - 1)).rejects.toThrow(OutputTooLargeError);
+    await expect(read([whole, done], after - 1)).rejects.toThrow(OutputTooLargeError);
   });
 
   // protects=one line longer than lineMaxBytes stops the run whether or not it is kept, and a line of exactly lineMaxBytes passes (#3955); fails_when=a dropped line of any size is read whole, or the boundary is off by one
@@ -43,7 +73,7 @@ describe("readJsonLines output cap boundaries (#3815, #3955)", () => {
       readJsonLines(spawnScript(printing([picture, done])), {
         agent: "Test",
         signal: new AbortController().signal,
-        maxBytes: Buffer.byteLength(done),
+        kept: keptBytes(Buffer.byteLength(done)),
         lineMaxBytes,
         counted: (m) => m.type !== "picture",
         onMessage: (m) => (m.type === "done" ? m : undefined),
@@ -68,7 +98,7 @@ describe("readJsonLines output cap boundaries (#3815, #3955)", () => {
         {
           agent: "Test",
           signal: new AbortController().signal,
-          maxBytes: cap,
+          kept: keptBytes(cap),
           lineMaxBytes: cap,
           onMessage: (m) => (m.type === "done" ? m : undefined),
         },
@@ -88,7 +118,7 @@ describe("readJsonLines output cap boundaries (#3815, #3955)", () => {
         {
           agent: "Test",
           signal: new AbortController().signal,
-          maxBytes: cap,
+          kept: keptBytes(cap),
           lineMaxBytes: cap,
           onMessage: () => undefined,
         },
@@ -107,7 +137,7 @@ describe("readJsonLines output cap boundaries (#3815, #3955)", () => {
       readJsonLines(spawnScript(printing([line1, start2, line2, done])), {
         agent: "Test",
         signal: new AbortController().signal,
-        maxBytes,
+        kept: keptBytes(maxBytes),
         lineMaxBytes: 1_000,
         startsRequest: (m) => m.type === "start",
         onMessage: (m) => (m.type === "done" ? m : undefined),

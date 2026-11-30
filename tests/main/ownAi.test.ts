@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
 import { runClaudeCodeTurn } from "../../src/main/claudeCode";
+import { keptBytes } from "../../src/main/keptBytes";
 import { createOwnAi } from "../../src/main/ownAi";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -824,7 +825,7 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
         if (counted > 0) say({ type: "assistant", message: { content: [{ type: "text", text: "a".repeat(counted) }] } });
         const step = 200;
         for (let left = raw; left > 0; left -= step) {
-          say({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "b".repeat(Math.min(step, left)) } } });
+          say({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "b".repeat(Math.min(step, left)) } } });
         }
       };
       let first = null;
@@ -882,9 +883,9 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     }
   };
 
-  // protects=what is kept of a run resets per request on Claude Code (including when R1 sits just below the cap as M2's echo arrives), its words as they come never count, while a late request keeping past its own cap still stops with its own reason (#3815, #3955); fails_when=a late request hits the output cap from earlier turns' bytes or keeps past its own cap
+  // protects=what is kept of a run resets per request on Claude Code (including when R1 sits just below the cap as M2's echo arrives), its thinking as it comes never counts, while a late request keeping past its own cap still stops with its own reason (#3815, #3955); fails_when=a late request hits the output cap from earlier turns' bytes or keeps past its own cap
   it("counts what is kept of each request on Claude Code", async () => {
-    // Mid-turn: what is kept (1,500 + 1,500 > 2,600) resets; the words as they come never count.
+    // Mid-turn: what is kept (1,500 + 1,500 > 2,600) resets; the thinking as it comes never counts.
     expect((await runBytes("step", 1_500, 5_500, 1_500, 5_500)).end).toEqual({
       kind: "finished",
       reply: "Second bytes done.",
@@ -3695,7 +3696,7 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
           systemPrompt: INSTRUCTIONS,
           prompt: "Check the note.",
           signal: new AbortController().signal,
-          maxResponseBytes,
+          kept: keptBytes(maxResponseBytes),
           partial: true,
           server: { configFile, name: "incarnamind", tools: "all" },
         });
@@ -4292,4 +4293,148 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     },
     15_000,
   );
+});
+
+describe("what a run keeps of the messages it doesn't keep whole, counted where it is kept (#3955)", () => {
+  const CAP = 100_000;
+  /** A check whose Claude Code prints the lines `printing` makes, in code, then ends. */
+  const checked = async (printing: string) => {
+    useClaude({
+      run: session(
+        [init()],
+        false,
+        `const say = (value) => console.log(JSON.stringify(value));
+        const part = (event) => say({ type: "stream_event", event });
+        ${printing}
+        say(${JSON.stringify(done)});`,
+      ),
+    });
+    const steps: OwnAiProgress[] = [];
+    const end = await createOwnAi({ maxRunBytes: CAP }).run({
+      client: "claude-code",
+      server: SERVER,
+      tools: TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check my note “Tides” in IncarnaMind (mindId: m1).",
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+    });
+    return { end, steps };
+  };
+
+  // protects=the words of the stream, which a Note's conversation keeps as steps, count as they are kept: a line of its own each, or one line as it grows, and once its whole message comes, only as that message (#3955); fails_when=words in many lines grow what IncarnaMind holds without bound, a long line of words counts each time it grows, or words count twice once their whole message comes
+  it("counts each line of words it keeps as the stream tells them", async () => {
+    const lines = await checked(`for (let n = 0; n < 300; n++) {
+      part({ type: "content_block_start", index: n, content_block: { type: "text", text: "" } });
+      part({ type: "content_block_delta", index: n, delta: { type: "text_delta", text: (n + " ").padEnd(1000, "w") } });
+    }`);
+    expect(lines.end).toEqual({ kind: "failed", reason: "too-much" });
+
+    const line =
+      await checked(`part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    for (let n = 0; n < 300; n++)
+      part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "w".repeat(1000) } });`);
+    expect(line.end).toEqual({ kind: "finished", reply: "Checked." });
+
+    // 25 lines of 3,000 characters, each then whole in its message: each counts once, 77 kB.
+    const whole = await checked(`for (let n = 0; n < 25; n++) {
+      const text = (n + " ").padEnd(3000, "w");
+      part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+      part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+      say({ type: "assistant", message: { content: [{ type: "text", text }] } });
+    }`);
+    expect(whole.end).toEqual({ kind: "finished", reply: "Checked." });
+  });
+
+  // protects=a call's input as it streams is kept until its block ends or its whole message comes, and counts while it is, in any number of blocks; its whole message lets go of what streamed and names the call (#3955); fails_when=blocks of input that never end grow what IncarnaMind holds without bound, or a call's input counts twice once its whole message comes
+  it("counts a call's input as it streams, until its whole message comes", async () => {
+    const block = (end: string) => `for (let n = 0; n < 200; n++) {
+      part({ type: "content_block_start", index: n, content_block: { type: "tool_use", id: "toolu_" + n, name: "mcp__incarnamind__search", input: {} } });
+      part({ type: "content_block_delta", index: n, delta: { type: "input_json_delta", partial_json: '{"query":"' + "q".repeat(1000) } });
+      ${end}
+    }`;
+    expect((await checked(block(""))).end).toEqual({ kind: "failed", reason: "too-much" });
+    expect((await checked(block(`part({ type: "content_block_stop", index: n });`))).end).toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+
+    // 60 kB of input, then its whole message: held both at once, 120 kB, past the cap.
+    const query = "q".repeat(60_000);
+    const whole = await checked(`
+      part({ type: "message_start", message: {} });
+      part({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_whole", name: "mcp__incarnamind__search", input: {} } });
+      part({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: ${JSON.stringify(JSON.stringify({ query }))} } });
+      say({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_whole", name: "mcp__incarnamind__search", input: { query: ${JSON.stringify(query)} } }] } });
+      part({ type: "content_block_stop", index: 0 });
+      say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_whole", content: "found" }] } });`);
+    expect(whole.end).toEqual({ kind: "finished", reply: "Checked." });
+    expect(whole.steps).toContainEqual({ kind: "tool", name: "search", input: { query } });
+  });
+
+  /** A request in a Note's conversation whose Claude Code prints the lines `printing` makes, then its result. */
+  const asked = async (printing: string) => {
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        let first = true;
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          ${printing}
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });
+      `,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-kept-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    return createOwnAi({ conversations, maxRunBytes: CAP }).run({
+      client: "claude-code",
+      server: SERVER,
+      tools: "all",
+      own: { ask: async () => "deny" },
+      instructions: INSTRUCTIONS,
+      prompt: "In their note “Tides” (mindId: m1), the User's request: shorter",
+      conversation: {
+        key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a2c",
+        sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e2b",
+        resume: false,
+      },
+      signal: new AbortController().signal,
+    });
+  };
+
+  // protects=what Claude Code says of its background work and its hook and cancel messages, which IncarnaMind answers or reads and keeps nothing of, never counts, however much of it comes, while each id of work it put in the background, which it keeps, counts as it is kept (#3897, #3955); fails_when=those messages cut a long run off, or a stream of task ids grows what IncarnaMind holds without bound
+  it("counts the ids of background work it keeps, and nothing of what it answers or reads", async () => {
+    expect(
+      await asked(`for (let n = 0; n < 2000; n++) {
+        say({ type: "control_request", request_id: "h" + n, request: { subtype: "hook_callback", callback_id: "another", input: { hook_event_name: "PreToolUse", note: "h".repeat(200) } } });
+        say({ type: "control_cancel_request", request_id: "q" + n });
+        say({ type: "system", subtype: "task_progress", task_id: "t1", description: "p".repeat(200) });
+        say({ type: "system", subtype: "task_updated", task_id: "t1", description: "u".repeat(200) });
+        say({ type: "system", subtype: "task_notification", task_id: "never-started-" + n, run_id: "r" + n, status: "completed" });
+        say({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "t1" }, { task_id: "t2" }] });
+      }
+      say({ type: "system", subtype: "background_tasks_changed", tasks: [] });`),
+    ).toEqual({ kind: "finished", reply: "Done." });
+
+    expect(
+      await asked(`for (let n = 0; n < 2000; n++)
+        say({ type: "system", subtype: "task_started", task_id: "task-" + String(n).padStart(36, "0"), is_backgrounded: true });`),
+    ).toEqual({ kind: "failed", reason: "too-much" });
+    expect(
+      await asked(
+        `say({ type: "system", subtype: "background_tasks_changed", tasks: Array.from({ length: 2000 }, (_, n) => ({ task_id: "task-" + String(n).padStart(36, "0") })) });`,
+      ),
+    ).toEqual({ kind: "failed", reason: "too-much" });
+  }, 30_000);
 });
