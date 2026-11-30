@@ -1095,6 +1095,8 @@ export function QuestionCard({
           }}
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
+            // Details sits among the answers when they are split or one under another: it never waits.
+            if (![...buttons.current.values()].some((each) => each === event.target)) return;
             early.current.key = waiting || event.repeat;
             if (early.current.key) event.preventDefault();
           }}

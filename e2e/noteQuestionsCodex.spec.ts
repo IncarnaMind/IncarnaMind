@@ -238,15 +238,22 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
       expect
         .soft([...at, ((await opened.textContent()) ?? "").startsWith(`${label}${separator}`)])
         .toEqual([...at, true]);
-      await pointAndClick(
-        window,
-        card.getByTestId(language === "en" && !narrow ? "own-ask-suggested" : "own-ask-deny"),
-      );
+      const rule = language === "en" && !narrow;
+      await writeFile(join(bin, "answers.jsonl"), "");
+      await pointAndClick(window, card.getByTestId(rule ? "own-ask-suggested" : "own-ask-deny"));
       await ended(window, mindId, before);
+      const heard = (await readFile(join(bin, "answers.jsonl"), "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          const decision: unknown = JSON.parse(line).result?.decision;
+          return typeof decision === "object" && decision !== null
+            ? Object.keys(decision).join()
+            : decision;
+        });
+      expect([...at, heard]).toEqual([...at, [rule ? "acceptWithExecpolicyAmendment" : "cancel"]]);
     }
     await setLanguage(window, "en");
-    const heard = await readFile(join(bin, "answers.jsonl"), "utf8");
-    expect(heard).toContain("acceptWithExecpolicyAmendment");
   } finally {
     await app.close();
   }

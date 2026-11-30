@@ -411,7 +411,8 @@ const pastWhatRuns = (card: Locator) =>
     const part =
       node.getAttribute("data-kind") === "command"
         ? node.querySelector(".own-ask-shown")
-        : node.querySelector('[data-testid="own-ask-facts"], .approval-title');
+        : (node.querySelector('[data-testid="own-ask-facts"]') ??
+          node.querySelector(".approval-title"));
     if (!view || !part) return false;
     return part.getBoundingClientRect().top < view.getBoundingClientRect().top + view.clientTop;
   });
@@ -462,8 +463,9 @@ async function answersWithoutWhatRuns(window: Page, card: Locator): Promise<stri
     await window.keyboard.press("Shift+Tab");
     const answer = () =>
       card.evaluate((node) =>
+        document.activeElement?.matches(".approval-button") &&
         node.querySelector('[data-testid="own-ask-answers"]')?.contains(document.activeElement)
-          ? (document.activeElement?.textContent ?? "")
+          ? (document.activeElement.textContent ?? "")
           : null,
       );
     const reached = await answer();
@@ -2156,7 +2158,7 @@ const answerUnder = (window: Page, at: { x: number; y: number }) =>
     return hit?.getAttribute("data-testid") ?? null;
   }, at);
 
-test("a second press on Details, a double-click's or an impatient one's, never answers where Details moves the answers, whatever it moves under the pointer, at several card sizes at 100% and 125%; pressed by keyboard, Details keeps the focus as the answers move; in the smallest window with Details open, every answer the card offers is reached by keyboard, drawn itself with the command in view", async () => {
+test("a second press on Details, a double-click's or an impatient one's, never answers where Details moves the answers, whatever it moves under the pointer, at several card sizes at 100% and 125%; pressed by keyboard, Details keeps the focus as the answers move and takes a second press while they wait; in the smallest window with Details open, every answer the card offers is reached by keyboard, drawn itself with the command in view", async () => {
   test.setTimeout(480_000);
   const { app, window } = await launched();
   const zoom = (factor: number) =>
@@ -2212,6 +2214,7 @@ test("a second press on Details, a double-click's or an impatient one's, never a
     // and with the system's fonts it may or may not be one.
     const moved: string[] = [];
     const remounted: string[] = [];
+    const waited: string[] = [];
     for (const [factor, pushes] of [
       [1, [380, 400, 420, 440, 460, 480, 500, 520]],
       [1.25, [200, 220, 240, 260, 280, 300, 320, 340]],
@@ -2262,10 +2265,23 @@ test("a second press on Details, a double-click's or an impatient one's, never a
           await expect(more).toBeFocused();
           if ((await layoutOf(card)) !== was) remounted.push(where.join(" "));
           expect([...where, await heardCount()]).toEqual([...where, heard]);
+          // Pressed again at once, while the answers it moved still wait: Details takes the key.
+          await window.keyboard.press("Enter");
+          await expect(more).toBeFocused();
+          if ((await card.getAttribute("data-answers-wait")) !== null) {
+            await window.keyboard.press("Enter");
+            waited.push(where.join(" "));
+            await expect(more).toHaveAttribute("aria-expanded", String(open));
+          } else {
+            await detailsOpen(open);
+          }
+          await settled();
+          await expect(more).toBeFocused();
+          expect([...where, await heardCount()]).toEqual([...where, heard]);
         }
       }
     }
-    expect([moved.length > 0, remounted.length > 0]).toEqual([true, true]);
+    expect([moved.length > 0, remounted.length > 0, waited.length > 0]).toEqual([true, true, true]);
     await reset();
 
     // In the smallest window, Details opened, then the Note's height coming down: Shift+Tab from the
@@ -2389,7 +2405,7 @@ async function toAnswers(window: Page) {
   await inNote(window, "note-ask-input").focus();
   const inAnswers = () =>
     window.evaluate(() =>
-      Boolean(document.activeElement?.closest('.own-ask-card [role="toolbar"]')),
+      Boolean(document.activeElement?.matches('.own-ask-card [role="toolbar"] .approval-button')),
     );
   for (let press = 0; press < 8 && !(await inAnswers()); press++) {
     const onCommand = await window.evaluate(
@@ -2503,6 +2519,7 @@ test("in the smallest window at 100% and 125%, Details closed and open: what the
           const short = (await card.getAttribute("data-short")) !== null;
           offered.push(`${where.join(" ")}${short ? " short" : ""}`);
           const first = await firstDrawn(card);
+          expect([...where, "own-ask-grants" in first]).toEqual([...where, open]);
           const never = Object.entries(first).flatMap(([part, at]) => (at === null ? [part] : []));
           expect([...where, never]).toEqual([...where, []]);
           const answered = Object.entries(first).flatMap(([part, at]) =>
