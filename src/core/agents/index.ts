@@ -691,6 +691,7 @@ export function createAgents(options: AgentsOptions) {
     workings: createAgentWorkings(),
     handOverTurns: createHandOverTurns(),
     versions: new Map(),
+    pagedRequests: new Map(),
     passageCites: createPassageCiteRegistry(),
     citations,
     requests: {

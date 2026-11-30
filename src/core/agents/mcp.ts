@@ -1029,14 +1029,19 @@ export function createAgentServer(
     {
       title: "Read the User's request",
       description:
-        "Read pending request when message names a Note, open Document, meeting, flagged sentence or search scope (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId. Ordinary Library question: search.",
+        "Read pending request for a Note, open Document, meeting, flagged sentence or scope (pass note); or requestId + from from left. Skip in a Note's conversation. Ordinary question: search.",
       inputSchema: z.object({
         note: z.string().optional().describe("The note's name, as the User wrote it."),
+        requestId: z.string().optional(),
+        from: z.number().int().min(0).optional(),
       }),
       outputSchema: z.object({
         mindId: z.string().nullable(),
         title: z.string(),
         request: z.string(),
+        requestId: z.string().optional(),
+        nextFrom: z.number().optional(),
+        left,
       }),
       // It reads the User's own request; reading it once is all that changes.
       annotations: { ...READ_ONLY, idempotentHint: false },

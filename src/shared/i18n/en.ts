@@ -8768,14 +8768,12 @@ export const en = {
     "Not the whole note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
   "agents.canvas.left":
     "Not the whole Canvas: {count} of its {total} characters are still to read. Read on with offset {offset}.",
-  "agents.request.clipped":
-    "The request’s last {count} characters aren’t here, to keep this answer short: {rest}",
-  "agents.request.selectionClipped":
-    "Only the first {shown} of {total} characters of the selection fit here ({count} more follow after the last line above): {rest}",
-  "agents.request.restInNote": "read the rest in the note with read_mind (mindId “{mindId}”).",
-  "agents.request.restInDocument":
-    "read the rest in the Document with read_passages (documentId “{documentId}”).",
-  "agents.request.restNowhere": "ask the User for the rest of what they asked.",
+  "agents.request.left":
+    "Not the whole request: {count} characters remain. Call read_request with requestId “{requestId}” and from {from} to read the rest.",
+  "agents.request.scopeMore":
+    "call read_request with requestId “{requestId}” and from {from} to read the rest, or list_minds",
+  "agents.request.fromUnknown":
+    "That request continuation isn’t available: call read_request without requestId or from for a pending request.",
   "agents.mind.listLeft.one":
     "One more note isn’t listed, to keep this answer short: list_minds with after “{after}” lists it.",
   "agents.mind.listLeft.other":
@@ -10146,8 +10144,14 @@ export const en = {
     "My message is about the document I have open in IncarnaMind: {documents}.",
   "agents.ask.request.documents":
     "My message is about the documents I have open in IncarnaMind, the one in front first: {documents}.",
+  "agents.ask.request.documentsPartial":
+    "My message is about the documents I have open in IncarnaMind, the one in front first: {documents} ({count} more not listed here).",
   "agents.ask.request.scope":
-    "I limited this question to these folders and documents in IncarnaMind: {items}. Look only there.",
+    "Look only in these folders and documents in IncarnaMind for this question: {items}.",
+  "agents.ask.request.scopePartial":
+    "Look only in these folders and documents in IncarnaMind for this question: {items} ({count} more not listed here; {how}).",
+  "agents.ask.request.scopeCountOnly":
+    "Look only in the {count} folders and documents chosen in IncarnaMind for this question ({how}).",
   "agents.ask.request.item": "{name} ({idName}: {id})",
   "agents.ask.request.check":
     "My message is about my note {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",

@@ -8206,13 +8206,12 @@ export const zhCN = {
     "这不是整篇笔记：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
   "agents.canvas.left":
     "这不是整个页面：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
-  "agents.request.clipped": "为免结果过长，请求的最后 {count} 个字符不在这里：{rest}",
-  "agents.request.selectionClipped":
-    "为免结果过长，此处仅显示所选文字的前 {shown} 个字符（共 {total} 个字符，上面最后一行之后还有 {count} 个字符）：{rest}",
-  "agents.request.restInNote": "调用 read_mind（mindId 设为“{mindId}”）即可在笔记中读取其余部分。",
-  "agents.request.restInDocument":
-    "调用 read_passages（documentId 设为“{documentId}”）即可在文档中读取其余部分。",
-  "agents.request.restNowhere": "请向用户询问其余的请求内容。",
+  "agents.request.left":
+    "未包含完整请求：还剩 {count} 个字符。调用 read_request 并把 requestId 设为“{requestId}”、from 设为 {from} 即可读取其余内容。",
+  "agents.request.scopeMore":
+    "调用 read_request 并把 requestId 设为“{requestId}”、from 设为 {from} 查看其余内容，或调用 list_minds",
+  "agents.request.fromUnknown":
+    "找不到对应的请求续页：请不带 requestId 和 from 调用 read_request 读取待处理请求。",
   "agents.mind.listLeft.one":
     "为免结果过长，还有 1 篇笔记没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.mind.listLeft.other":
@@ -9450,8 +9449,13 @@ export const zhCN = {
   "agents.ask.request.document": "我这条消息说的是我在 IncarnaMind 中打开的文档：{documents}。",
   "agents.ask.request.documents":
     "我这条消息说的是我在 IncarnaMind 中打开的几个文档，最前面的排第一：{documents}。",
-  "agents.ask.request.scope":
-    "我把这个问题限定在 IncarnaMind 的这些文件夹和文档里：{items}。只在这些范围内查找。",
+  "agents.ask.request.documentsPartial":
+    "我这条消息说的是我在 IncarnaMind 中打开的几个文档，最前面的排第一：{documents}（另有 {count} 个未在此列出）。",
+  "agents.ask.request.scope": "只在 IncarnaMind 的以下文件夹和文档范围内查找：{items}。",
+  "agents.ask.request.scopePartial":
+    "只在 IncarnaMind 的以下文件夹和文档范围内查找：{items}（另有 {count} 项未在此列出；{how}）。",
+  "agents.ask.request.scopeCountOnly":
+    "只在 IncarnaMind 中选定的 {count} 个文件夹和文档范围内查找（{how}）。",
   "agents.ask.request.item": "{name}（{idName}：{id}）",
   "agents.ask.request.check":
     "我这条消息说的是我在 IncarnaMind 中的笔记{title}（mindId：{mindId}）。请对照我的文档，逐句核对这篇笔记：先用 check_mind_yourself，再用 report_check 交回你的结果。最后告诉我哪些句子需要留意。",

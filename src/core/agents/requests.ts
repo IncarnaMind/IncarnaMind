@@ -35,7 +35,9 @@ export interface RequestNamed {
   open: string[];
   folders: string[];
   documents: string[];
-  /** Character offset in `text` where a long selection starts, so only it is ever shortened (#3941). */
+  /** Character offset in `text` where the User's task/instruction starts, after fixed rules (#3941). */
+  instructionStart?: number;
+  /** Character offset in `text` where a long selection or shape text starts (#3941). */
   selectionStart?: number;
 }
 
@@ -64,6 +66,9 @@ function namedOf(json: string | null): RequestNamed | null {
           open: idsOf(value.open),
           folders: idsOf(value.folders),
           documents: idsOf(value.documents),
+          ...(typeof value.instructionStart === "number" &&
+            Number.isInteger(value.instructionStart) &&
+            value.instructionStart >= 0 && { instructionStart: value.instructionStart }),
           ...(typeof value.selectionStart === "number" &&
             Number.isInteger(value.selectionStart) &&
             value.selectionStart >= 0 && { selectionStart: value.selectionStart }),

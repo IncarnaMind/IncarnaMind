@@ -226,25 +226,34 @@ export function agentRequest(
 const itemOf = (item: Named, idName: "folderId" | "documentId", say: Say) =>
   say("agents.ask.request.item", { name: quotedName(item.name), idName, id: item.id });
 
+/** Formatted open-Document and Search-scope entries for `read_request` (#3941). */
+export function lookingParts(
+  { open, folders, documents }: Looking,
+  say: Say,
+): { openItems: string[]; scopeItems: string[] } {
+  return {
+    openItems: open.map((each) => itemOf(each, "documentId", say)),
+    scopeItems: [
+      ...folders.map((each) => itemOf(each, "folderId", say)),
+      ...documents.map((each) => itemOf(each, "documentId", say)),
+    ],
+  };
+}
+
 /** What a question names of what the User looks at, as sentences: the Documents open, then the scope. */
-export function lookingText({ open, folders, documents }: Looking, say: Say): string {
+export function lookingText(looking: Looking, say: Say): string {
+  const { openItems, scopeItems } = lookingParts(looking, say);
   const parts = [
-    ...(open.length > 0
+    ...(openItems.length > 0
       ? [
-          say(open.length === 1 ? "agents.ask.request.document" : "agents.ask.request.documents", {
-            documents: open.map((each) => itemOf(each, "documentId", say)).join("; "),
-          }),
+          say(
+            openItems.length === 1 ? "agents.ask.request.document" : "agents.ask.request.documents",
+            { documents: openItems.join("; ") },
+          ),
         ]
       : []),
-    ...(folders.length + documents.length > 0
-      ? [
-          say("agents.ask.request.scope", {
-            items: [
-              ...folders.map((each) => itemOf(each, "folderId", say)),
-              ...documents.map((each) => itemOf(each, "documentId", say)),
-            ].join("; "),
-          }),
-        ]
+    ...(scopeItems.length > 0
+      ? [say("agents.ask.request.scope", { items: scopeItems.join("; ") })]
       : []),
   ];
   return parts.join("\n\n");
@@ -802,17 +811,19 @@ export function createAgentAsk(options: AgentAskOptions) {
           slide: edit.slide,
           instruction: edit.instruction,
         });
-        const headParts = [
+        const rules = [
           options.say("agents.ask.deckEdit.deck", { name, id: edit.documentId }),
           options.say("agents.ask.deckEdit.target", { target }),
-          options.say("agents.ask.deckEdit.request", { instruction: edit.instruction }),
           options.say("agents.ask.deckEdit.rule"),
-        ];
+        ].join("\n\n");
+        const instruction = options.say("agents.ask.deckEdit.request", {
+          instruction: edit.instruction,
+        });
         const current = edit.text
           ? options.say("agents.ask.deckEdit.currentText", { text: edit.text })
           : "";
-        const prefix = headParts.join("\n\n");
-        const fullText = current ? `${prefix}\n\n${current}` : prefix;
+        const withInstruction = `${rules}\n\n${instruction}`;
+        const fullText = current ? `${withInstruction}\n\n${current}` : withInstruction;
         return {
           line,
           request: fullText,
@@ -820,7 +831,8 @@ export function createAgentAsk(options: AgentAskOptions) {
             open: [edit.documentId],
             documents: [edit.documentId],
             folders: [],
-            ...(current !== "" && { selectionStart: prefix.length + 2 }),
+            instructionStart: rules.length + 2,
+            ...(current !== "" && { selectionStart: withInstruction.length + 2 }),
           } as RequestNamed,
           sentences: [] as { sentence: string; checkId: string | null }[],
         };

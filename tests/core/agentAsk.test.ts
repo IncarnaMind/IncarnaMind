@@ -737,7 +737,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
     expect(await requestRead(agent)).toMatchObject({
       request: [
         `My message is about the document I have open in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}).`,
-        `I limited this question to these folders and documents in IncarnaMind: “Tallow Sound Ferries” (folderId: ${ferries.id}); “Tariffs” (documentId: ${tariffs.id}); “Annual summary 2025” (documentId: ${summary.id}). Look only there.`,
+        `Look only in these folders and documents in IncarnaMind for this question: “Tallow Sound Ferries” (folderId: ${ferries.id}); “Tariffs” (documentId: ${tariffs.id}); “Annual summary 2025” (documentId: ${summary.id}).`,
       ].join("\n\n"),
     });
   });
@@ -754,7 +754,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
     });
     const open = `My message is about the document I have open in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}).`;
     expect(await requestRead(agent)).toMatchObject({
-      request: `${open}\n\nI limited this question to these folders and documents in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}); “Tariffs” (documentId: ${tariffs.id}). Look only there.`,
+      request: `${open}\n\nLook only in these folders and documents in IncarnaMind for this question: “Annual summary 2025” (documentId: ${summary.id}); “Tariffs” (documentId: ${tariffs.id}).`,
     });
 
     await core.askAgent({
@@ -765,7 +765,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
       scope: { folderIds: [], tagIds: [], documentIds: [summary.id] },
     });
     expect(await requestRead(agent)).toMatchObject({
-      request: `${open}\n\nI limited this question to these folders and documents in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}). Look only there.`,
+      request: `${open}\n\nLook only in these folders and documents in IncarnaMind for this question: “Annual summary 2025” (documentId: ${summary.id}).`,
     });
   });
 
@@ -782,7 +782,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
     expect(await requestRead(agent)).toMatchObject({
       request: [
         `My message is about the document I have open in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}).`,
-        `I limited this question to these folders and documents in IncarnaMind: “Tallow Sound Ferries” (folderId: ${ferries.id}). Look only there.`,
+        `Look only in these folders and documents in IncarnaMind for this question: “Tallow Sound Ferries” (folderId: ${ferries.id}).`,
       ].join("\n\n"),
     });
   });
@@ -804,7 +804,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
     expect(await requestRead(agent)).toEqual({
       mindId: null,
       title: "",
-      request: `I limited this question to these folders and documents in IncarnaMind: “Tallow Sound Ferries” (folderId: ${ferries.id}). Look only there.`,
+      request: `Look only in these folders and documents in IncarnaMind for this question: “Tallow Sound Ferries” (folderId: ${ferries.id}).`,
     });
   });
 
@@ -1239,7 +1239,7 @@ describe("handing the User's own AI the words they selected (#3612)", () => {
       }),
     ).toEqual({ kind: "copy", text: "From the Documents in my search scope in IncarnaMind:" });
     expect(await requestRead(agent)).toMatchObject({
-      request: `I limited this question to these folders and documents in IncarnaMind: “Tallow Sound Ferries” (folderId: ${ferries.id}). Look only there.`,
+      request: `Look only in these folders and documents in IncarnaMind for this question: “Tallow Sound Ferries” (folderId: ${ferries.id}).`,
     });
   });
 

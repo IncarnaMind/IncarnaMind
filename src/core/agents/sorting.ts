@@ -27,8 +27,10 @@ import { READ_PART_TOKENS } from "./access";
 import { AgentRefusedError } from "./refusals";
 import {
   DEFAULT_RESULT_BOUND,
+  ensureResultFits,
   fitWhile,
   type ResultBound,
+  resultFits,
   resultSize,
   safeSlice,
 } from "./resultBound";
@@ -460,14 +462,32 @@ export function createAgentSorting(
     }
     const slice = rows.slice(start, start + maxDocs + 1);
     const pageRows = slice.slice(0, maxDocs);
-    const base = resultSize({
+    const makeEnvelope = (
+      keptFolders: typeof folders,
+      keptTags: typeof tags,
+      docs: SortingBatch["documents"] = [],
+      nextId: string | null = slice[0]?.id ?? "",
+    ) => ({
       ...extra,
       total,
-      folders,
-      tags,
-      next: slice[0]?.id ?? "",
-      documents: [],
+      folders: keptFolders,
+      tags: keptTags,
+      next: nextId,
+      documents: docs,
     });
+    let shownFolders = folders;
+    let shownTags = tags;
+    if (!resultFits(makeEnvelope(shownFolders, shownTags), bound)) {
+      const fFit = fitWhile(folders.length, (n) => makeEnvelope(folders.slice(0, n), []), bound);
+      shownFolders = folders.slice(0, fFit.count);
+      const tFit = fitWhile(
+        tags.length,
+        (n) => makeEnvelope(shownFolders, tags.slice(0, n)),
+        bound,
+      );
+      shownTags = tags.slice(0, tFit.count);
+    }
+    const base = resultSize(makeEnvelope(shownFolders, shownTags));
     let size = { tokens: base.tokens, bytes: base.bytes };
     const perDocBudget =
       compact && pageRows.length > 0
@@ -521,8 +541,8 @@ export function createAgentSorting(
             ...extra,
             documents: [{ ...publicRow, text: safeSlice(text, chars) }],
             total,
-            folders,
-            tags,
+            folders: shownFolders,
+            tags: shownTags,
             next: slice.length > 1 ? publicRow.id : null,
           }),
           bound,
@@ -533,14 +553,17 @@ export function createAgentSorting(
       documents.push(doc);
       size = { tokens: size.tokens + cost.tokens + 1, bytes: size.bytes + cost.bytes + 1 };
     }
-    return {
-      ...extra,
-      documents,
-      total,
-      folders,
-      tags,
-      next: slice.length > documents.length ? (documents.at(-1)?.id ?? null) : null,
-    };
+    return ensureResultFits(
+      {
+        ...extra,
+        documents,
+        total,
+        folders: shownFolders,
+        tags: shownTags,
+        next: slice.length > documents.length ? (documents.at(-1)?.id ?? null) : null,
+      },
+      bound,
+    );
   }
 
   /**

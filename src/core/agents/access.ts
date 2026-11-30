@@ -128,7 +128,7 @@ import { isKnownKind } from "../mindAccess";
 import type { Footnote } from "../mindText";
 import { insertBlocks } from "../noteAdding";
 import { callMarkupIn } from "../tools/callMarkup";
-import { type Looking, lookingText } from "./ask";
+import { type Looking, lookingParts } from "./ask";
 import {
   type AskedChecks,
   type CallHears,
@@ -207,6 +207,7 @@ import {
 import type { AgentRequests, RequestNamed } from "./requests";
 import {
   DEFAULT_RESULT_BOUND,
+  ensureResultFits,
   fitWhile as fitWhileBound,
   type ResultBound,
   resultFits as resultFitsBound,
@@ -708,9 +709,11 @@ export interface AgentAskInput {
   folderIds?: string[];
 }
 
-/** Which of the pairing's waiting requests `read_request` reads: the one about this Note, by name. */
+/** Which of the pairing's waiting requests `read_request` reads, or which continuation page (#3941). */
 export interface AgentReadRequestInput {
   note?: string;
+  requestId?: string;
+  from?: number;
 }
 
 export interface AgentReadRequest {
@@ -719,6 +722,20 @@ export interface AgentReadRequest {
   title: string;
   /** What the User asked, beyond the line they sent: which Note, which sentences, what to do. */
   request: string;
+  /** Present when the request continues on later pages (#3941). */
+  requestId?: string;
+  /** Next character offset to pass as `from` on `read_request` when more remains (#3941). */
+  nextFrom?: number;
+  /** How much of the request remains and the `read_request` call that reads it. */
+  left?: string;
+}
+
+/** Continuation state for a paged `read_request` response, keyed by pairing + request id (#3941). */
+export interface PagedRequest {
+  mindId: string | null;
+  title: string;
+  baseOffset: number;
+  remainder: string;
 }
 
 export interface AgentAnswer {
@@ -1144,6 +1161,8 @@ export interface AgentAccessDeps {
   workings: AgentWorkings;
   /** What each pairing was told of each Note, by `versionKey`, shared by every connection. */
   versions: Map<string, ToldVersions>;
+  /** Continuation state for paged `read_request` calls, shared across connections (#3941). */
+  pagedRequests?: Map<string, PagedRequest>;
   /** Pairing-scoped sentence Citation handles shared across connections (#3753). */
   passageCites?: PassageCiteRegistry;
   /** `CHECK_WAIT_MS`, unless a test waits less. */
@@ -2292,6 +2311,12 @@ export function createAgentAccess(
   }
 
   /** Runs a call: admits the pairing, then records what came of it. */
+  // These three return full raw citations from their helper and apply `tellCitations` + `ensureResultFits` outside `call`.
+  const RAW_BEFORE_TELL: ReadonlySet<AgentToolName> = new Set([
+    "save_as_word",
+    "publish_canvas",
+    "update_canvas",
+  ]);
   async function call<T>(
     tool: AgentToolName,
     summary: string,
@@ -2351,6 +2376,9 @@ export function createAgentAccess(
     hears = (grant?.kind === "conversation" && grant.calling?.(tool)) || null;
     try {
       const done = await run(pairing, hears);
+      const bounded = RAW_BEFORE_TELL.has(tool)
+        ? done.result
+        : (ensureResultFits(done.result as object, bound) as T);
       record(
         "done",
         {
@@ -2362,7 +2390,7 @@ export function createAgentAccess(
         done.requestId,
         done.saved,
       );
-      return done.result;
+      return bounded;
     } catch (error) {
       if (error instanceof StoppedCall) throw error;
       const failedName = failureSummary?.() ?? "";
@@ -2928,8 +2956,30 @@ export function createAgentAccess(
   const tasksGiven: string[] = [];
   /** How many draws this connection made: each run's first is small, so its first marks come soon. */
   let draws = 0;
-  /** Sentence numbers already judged in an overflowing `again: true` pass on this connection, by mindId. */
-  const recheckDone = new Map<string, Set<number>>();
+  /**
+   * Sentences already judged in an overflowing `again: true` pass on this connection, by mindId
+   * (#3941): tracked by sentence identity (row, column, text multiset) rather than position so a
+   * deletion above between pages never causes a shifted sentence to be skipped.
+   */
+  const recheckDone = new Map<
+    string,
+    { counts: Map<string, number>; byTask: Map<string, Map<number, string>> }
+  >();
+  const sentenceKey = (each: { text: string; row?: string; column?: string }) =>
+    `${each.row ?? ""}\u0000${each.column ?? ""}\u0000${each.text}`;
+  const markRecheckKey = (counts: Map<string, number>, key: string) =>
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  const pagedRequests = deps.pagedRequests ?? new Map<string, PagedRequest>();
+  const MAX_PAGED_REQUESTS = 32;
+  const keepPagedRequest = (key: string, entry: PagedRequest) => {
+    pagedRequests.delete(key);
+    pagedRequests.set(key, entry);
+    while (pagedRequests.size > MAX_PAGED_REQUESTS) {
+      const oldest = pagedRequests.keys().next().value;
+      if (oldest === undefined) break;
+      pagedRequests.delete(oldest);
+    }
+  };
 
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
@@ -7072,9 +7122,19 @@ export function createAgentAccess(
           workOut.checks(pairing.id, mind.id);
           const { task, sentences: allSentences, sheets } = found.value;
           const doneInAgain = every ? recheckDone.get(mind.id) : undefined;
-          const pendingSentences = doneInAgain
-            ? allSentences.filter((each) => !doneInAgain.has(each.n))
-            : allSentences;
+          const pendingSentences = (() => {
+            if (!doneInAgain) return allSentences;
+            const remainingSkip = new Map(doneInAgain.counts);
+            return allSentences.filter((each) => {
+              const key = sentenceKey(each);
+              const skip = remainingSkip.get(key) ?? 0;
+              if (skip > 0) {
+                remainingSkip.set(key, skip - 1);
+                return false;
+              }
+              return true;
+            });
+          })();
           if (every && doneInAgain && pendingSentences.length === 0) {
             recheckDone.delete(mind.id);
           }
@@ -7122,9 +7182,24 @@ export function createAgentAccess(
                 ...(more !== undefined && { more }),
               };
             };
+            const markTooLongBatch = (batch: typeof pendingSentences) => {
+              const ns = batch.map((each) => each.n);
+              const markedLong = deps.markTooLong(
+                mind.id,
+                checkReach(pairing),
+                pairing.name,
+                task,
+                ns,
+                libraryVersionOf(pairing, scopeMindId),
+              );
+              if (!markedLong.ok) throw notJudged(markedLong.reason, mind);
+              if (doneInAgain) {
+                for (const each of batch) markRecheckKey(doneInAgain.counts, sentenceKey(each));
+              }
+            };
             // Sentences too long to fit whole even alone are never cut: mark Not checked ("too-long").
-            const tooLongNs: number[] = [];
-            const eligible: typeof pendingSentences = [];
+            const tooLongItems: typeof pendingSentences = [];
+            let eligible: typeof pendingSentences = [];
             for (const sentence of pendingSentences) {
               if (
                 !resultFits(
@@ -7134,31 +7209,22 @@ export function createAgentAccess(
                     pendingSentences.length,
                     undefined,
                     false,
-                    tooLongNs.length + 1,
+                    tooLongItems.length + 1,
                   ),
                 )
               ) {
-                tooLongNs.push(sentence.n);
+                tooLongItems.push(sentence);
               } else {
                 eligible.push(sentence);
               }
             }
-            if (tooLongNs.length > 0) {
-              const markedLong = deps.markTooLong(
-                mind.id,
-                checkReach(pairing),
-                pairing.name,
-                task,
-                tooLongNs,
-                libraryVersionOf(pairing, scopeMindId),
-              );
-              if (!markedLong.ok) throw notJudged(markedLong.reason, mind);
-              if (doneInAgain) {
-                for (const n of tooLongNs) doneInAgain.add(n);
-              }
-              tooLongNotice = tooLongText(tooLongNs.length);
+            if (tooLongItems.length > 0) {
+              markTooLongBatch(tooLongItems);
+              tooLongNotice = tooLongText(tooLongItems.length);
             }
-            if (eligible.length > 0) {
+            // Match the per-sentence size test against the exact final page envelope so a boundary
+            // sentence never yields an empty `sentences: []` part first (#3941).
+            while (eligible.length > 0) {
               let keptSheets = !doneInAgain ? sheets : undefined;
               let sheetsClipped = false;
               const minSentences = Math.min(eligible.length, 10);
@@ -7171,7 +7237,7 @@ export function createAgentAccess(
                     eligible.length,
                     keptSheets,
                     false,
-                    tooLongNs.length,
+                    tooLongItems.length,
                   ),
                 )
               ) {
@@ -7184,7 +7250,7 @@ export function createAgentAccess(
                     eligible.length,
                     chars > 0 ? [`${safeSlice(joined, chars)}…`] : [],
                     true,
-                    tooLongNs.length,
+                    tooLongItems.length,
                   ),
                 );
                 keptSheets =
@@ -7197,17 +7263,78 @@ export function createAgentAccess(
                   eligible.length,
                   keptSheets,
                   sheetsClipped,
-                  tooLongNs.length,
+                  tooLongItems.length,
                 ),
               );
+              if (fittedResult.count === 0) {
+                // Retry without sheets first when sheets pushed the single boundary sentence over.
+                if (keptSheets && keptSheets.length > 0) {
+                  const withoutSheets = fitWhile(eligible.length, (count) =>
+                    buildTask(
+                      eligible.slice(0, count),
+                      eligible.length - count,
+                      eligible.length,
+                      undefined,
+                      true,
+                      tooLongItems.length,
+                    ),
+                  );
+                  if (withoutSheets.count > 0) {
+                    const result = withoutSheets.result;
+                    deps.keepTaskOnly(
+                      mind.id,
+                      task,
+                      result.sentences.map((each) => each.n),
+                    );
+                    if (every && withoutSheets.count < eligible.length) {
+                      const tracker = recheckDone.get(mind.id) ?? {
+                        counts: new Map<string, number>(),
+                        byTask: new Map<string, Map<number, string>>(),
+                      };
+                      if (!recheckDone.has(mind.id)) {
+                        for (const each of tooLongItems) {
+                          markRecheckKey(tracker.counts, sentenceKey(each));
+                        }
+                        recheckDone.set(mind.id, tracker);
+                      }
+                      tracker.byTask.set(
+                        task,
+                        new Map(result.sentences.map((each) => [each.n, sentenceKey(each)])),
+                      );
+                    }
+                    return { result, count: result.sentences.length, documentIds: [] };
+                  }
+                }
+                const [firstTooLong, ...restEligible] = eligible;
+                if (firstTooLong) {
+                  tooLongItems.push(firstTooLong);
+                  markTooLongBatch([firstTooLong]);
+                  tooLongNotice = tooLongText(tooLongItems.length);
+                }
+                eligible = restEligible;
+                continue;
+              }
               const result = fittedResult.result;
               deps.keepTaskOnly(
                 mind.id,
                 task,
                 result.sentences.map((each) => each.n),
               );
-              if (every && fittedResult.count < eligible.length && !recheckDone.has(mind.id)) {
-                recheckDone.set(mind.id, new Set(tooLongNs));
+              if (every && fittedResult.count < eligible.length) {
+                const tracker = recheckDone.get(mind.id) ?? {
+                  counts: new Map<string, number>(),
+                  byTask: new Map<string, Map<number, string>>(),
+                };
+                if (!recheckDone.has(mind.id)) {
+                  for (const each of tooLongItems) {
+                    markRecheckKey(tracker.counts, sentenceKey(each));
+                  }
+                  recheckDone.set(mind.id, tracker);
+                }
+                tracker.byTask.set(
+                  task,
+                  new Map(result.sentences.map((each) => [each.n, sentenceKey(each)])),
+                );
               }
               return {
                 result,
@@ -7373,9 +7500,15 @@ export function createAgentAccess(
         const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
         const trackedAgain = recheckDone.get(mind.id);
         if (trackedAgain) {
+          const byN = trackedAgain.byTask.get(task);
           const unconfirmedSet = new Set(unconfirmed);
           for (const each of judged) {
-            if (!unconfirmedSet.has(each.n)) trackedAgain.add(each.n);
+            if (unconfirmedSet.has(each.n)) continue;
+            const key = byN?.get(each.n);
+            if (key !== undefined) markRecheckKey(trackedAgain.counts, key);
+          }
+          if (unconfirmed.length === 0 && unreported.length === 0) {
+            trackedAgain.byTask.delete(task);
           }
         }
         // Told to report again what didn't land, or with more bounded pages to judge, keep the ask.
@@ -7592,13 +7725,15 @@ export function createAgentAccess(
       });
     },
 
-    publishCanvas: async (input) => tellCanvas(await canvasTools.publishCanvas(input)),
-    readCanvas: canvasTools.readCanvas,
-    updateCanvas: async (input) => tellCanvas(await canvasTools.updateCanvas(input)),
+    publishCanvas: async (input) =>
+      ensureResultFits(tellCanvas(await canvasTools.publishCanvas(input)), bound),
+    readCanvas: async (input) => ensureResultFits(await canvasTools.readCanvas(input), bound),
+    updateCanvas: async (input) =>
+      ensureResultFits(tellCanvas(await canvasTools.updateCanvas(input)), bound),
     async handOverFile(input) {
       const handed = await handedFileTool.handOverFile(input);
       if (handed.mindId !== null) opened({ kind: "mind", mindId: handed.mindId });
-      return handed;
+      return ensureResultFits(handed, bound);
     },
     async saveAsWord(input) {
       const saved = await wordFileTool.saveAsWord(input);
@@ -7611,7 +7746,7 @@ export function createAgentAccess(
         saved.left,
       );
       if (resultFits(result)) return result;
-      return fitWhile(result.claims.length, (kept) => {
+      const claimsFitted = fitWhile(result.claims.length, (kept) => {
         const omitted = result.claims.length - kept;
         const claimsLeft =
           omitted > 0
@@ -7634,10 +7769,71 @@ export function createAgentAccess(
           ...(left !== undefined && { left }),
         };
       }).result;
+      return ensureResultFits(claimsFitted, bound);
     },
-    readDeck: deckEditTools.readDeck,
-    proposeDeckChanges: deckEditTools.proposeDeckChanges,
+    readDeck: async (input) => ensureResultFits(await deckEditTools.readDeck(input), bound),
+    proposeDeckChanges: async (input) =>
+      ensureResultFits(await deckEditTools.proposeDeckChanges(input), bound),
     readRequest(input) {
+      const hasContinuation = input?.requestId !== undefined || input?.from !== undefined;
+      const requestIdArg = typeof input?.requestId === "string" ? input.requestId.trim() : "";
+      const fromArg = input?.from;
+      const leftFor = (count: number, requestId: string, nextFrom: number) =>
+        t("agents.request.left", { count, requestId, from: nextFrom });
+      if (hasContinuation) {
+        const storedKey = `${pairingId}\u0000${requestIdArg}`;
+        const stored = requestIdArg !== "" ? pagedRequests.get(storedKey) : undefined;
+        const effects: Effect[] = stored?.mindId
+          ? [{ action: "read", scope: { kind: "mind", mindId: stored.mindId } }]
+          : [];
+        return call("read_request", stored?.title ?? "", effects, (pairing) => {
+          if (
+            !stored ||
+            typeof fromArg !== "number" ||
+            !Number.isInteger(fromArg) ||
+            fromArg < stored.baseOffset ||
+            fromArg > stored.baseOffset + stored.remainder.length
+          ) {
+            throw new AgentRefusedError("invalid", t("agents.request.fromUnknown"));
+          }
+          if (stored.mindId !== null) {
+            const mind = deps.minds().find((each) => each.id === stored.mindId);
+            if (!mind) {
+              pagedRequests.delete(storedKey);
+              throw new AgentRefusedError("not-found", t("agents.problem.requestNoteDeleted"));
+            }
+            if (!reaches(pairing, mind)) {
+              throw new AgentRefusedError("outside-scope", t("agents.problem.requestOutOfReach"));
+            }
+          }
+          const rel = fromArg - stored.baseOffset;
+          const tail = stored.remainder.slice(rel);
+          const wholePage: AgentReadRequest = {
+            mindId: stored.mindId,
+            title: stored.title,
+            request: tail,
+          };
+          if (resultFits(wholePage)) {
+            return { result: wholePage, count: 1, documentIds: [], summary: stored.title };
+          }
+          const page = fitWhile(tail.length, (chars): AgentReadRequest => {
+            const slice = safeSlice(tail, chars);
+            const omitted = tail.length - slice.length;
+            const nextFrom = fromArg + slice.length;
+            return {
+              mindId: stored.mindId,
+              title: stored.title,
+              request: slice,
+              ...(omitted > 0 && {
+                requestId: requestIdArg,
+                nextFrom,
+                left: leftFor(omitted, requestIdArg, nextFrom),
+              }),
+            };
+          }).result;
+          return { result: page, count: 1, documentIds: [], summary: stored.title };
+        });
+      }
       const named = typeof input?.note === "string" ? comparableName(input.note) : "";
       const minds = new Map(deps.minds().map((mind) => [mind.id, mind]));
       const titleOf = (mindId: string) => {
@@ -7671,7 +7867,7 @@ export function createAgentAccess(
       // What a request about no Note names is not said until it is read: only then are its
       // Documents and Folders known to be the agent's to read, and named as they are by then.
       const summary = chosen?.mindId ? titleOf(chosen.mindId) : "";
-      return call("read_request", summary, effects, (pairing) => {
+      return call<AgentReadRequest>("read_request", summary, effects, (pairing) => {
         if (!chosen) return none;
         if (chosen.mindId !== null) {
           const mind = minds.get(chosen.mindId);
@@ -7705,88 +7901,389 @@ export function createAgentAccess(
           looking && chosen.named?.organize
             ? sortingRequest(pairing, chosen.named.organize, looking)
             : null;
-        const scopeText = looking ? lookingText(looking, t) : "";
+        const { openItems, scopeItems } =
+          !organized && looking ? lookingParts(looking, t) : { openItems: [], scopeItems: [] };
         const selStart =
           !organized && chosen.named?.selectionStart !== undefined
             ? Math.min(chosen.text.length, chosen.named.selectionStart)
             : null;
-        // Task and scope always precede the selection so shortening only ever cuts the selection (#3941).
-        const selectionHeader = (() => {
-          if (selStart === null) return null;
+        const instStart =
+          !organized && chosen.named?.instructionStart !== undefined
+            ? Math.min(selStart ?? chosen.text.length, chosen.named.instructionStart)
+            : null;
+        // Order (#3941): 1) fixed rules, 2) User's task/instruction, 3) open Docs & "Look only in"
+        // before scope items, 4) selection or shape text.
+        let rules = "";
+        let instruction = "";
+        let selLead = "";
+        let selBody = "";
+        if (organized) {
+          rules = organized.text;
+        } else if (instStart !== null) {
+          rules = chosen.text.slice(0, instStart).trimEnd();
+          instruction = chosen.text.slice(instStart, selStart ?? chosen.text.length).trim();
+          selBody = selStart !== null ? chosen.text.slice(selStart).trim() : "";
+        } else if (selStart !== null) {
           const head = chosen.text.slice(0, selStart).trimEnd();
-          if (scopeText === "") return head;
           if (chosen.mindId !== null) {
             const leadAt = head.lastIndexOf("\n\n");
             if (leadAt !== -1) {
-              return [head.slice(0, leadAt), scopeText, head.slice(leadAt + 2)]
-                .filter((part) => part !== "")
-                .join("\n\n");
+              rules = head.slice(0, leadAt).trimEnd();
+              selLead = head.slice(leadAt + 2).trim();
+            } else {
+              rules = head;
             }
+          } else {
+            rules = head;
           }
-          return [head, scopeText].filter((part) => part !== "").join("\n\n");
-        })();
-        const selectionBody = selStart !== null ? chosen.text.slice(selStart) : null;
-        const request = organized
-          ? organized.text
-          : selectionHeader !== null && selectionBody !== null
-            ? [selectionHeader, selectionBody].filter((part) => part !== "").join("\n\n")
-            : [chosen.text, scopeText].filter((part) => part !== "").join("\n\n");
-        const read = deps.requests.markRead(chosen.id, request);
+          selBody = chosen.text.slice(selStart);
+        } else {
+          rules = chosen.text;
+        }
+        const openFull =
+          openItems.length > 0
+            ? t(
+                openItems.length === 1
+                  ? "agents.ask.request.document"
+                  : "agents.ask.request.documents",
+                { documents: openItems.join("; ") },
+              )
+            : "";
+        const scopeFull =
+          scopeItems.length > 0
+            ? t("agents.ask.request.scope", { items: scopeItems.join("; ") })
+            : "";
+        const selFull = [selLead, selBody].filter((part) => part !== "").join("\n\n");
+        const fullRequest = [rules, instruction, openFull, scopeFull, selFull]
+          .filter((part) => part !== "")
+          .join("\n\n");
+        const read = deps.requests.markRead(chosen.id, fullRequest);
         if (!read) return none;
         askedFromIncarnaMind = true;
         requestedSorting = organized ? organized.target : null;
         // As the line named it: the Note, else the Document in front.
-        const title =
+        const rawTitle =
           chosen.mindId !== null
             ? titleOf(chosen.mindId)
             : chosen.named?.organize
               ? chosen.title
               : (looking?.open[0]?.name ?? "");
-        const openDocument = looking?.open[0]?.id;
-        const rest =
-          chosen.mindId !== null
-            ? t("agents.request.restInNote", { mindId: chosen.mindId })
-            : openDocument !== undefined
-              ? t("agents.request.restInDocument", { documentId: openDocument })
-              : t("agents.request.restNowhere");
-        let result: { mindId: string | null; title: string; request: string };
-        if (resultFits({ mindId: chosen.mindId, title, request })) {
-          result = { mindId: chosen.mindId, title, request };
-        } else if (selectionHeader !== null && selectionBody !== null) {
-          result = fitWhile(selectionBody.length, (chars) => {
-            const shown = safeSlice(selectionBody, chars);
-            const omitted = selectionBody.length - shown.length;
-            const body =
-              omitted === 0
-                ? selectionBody
-                : `${shown}…\n\n${t("agents.request.selectionClipped", {
-                    shown: shown.length,
-                    total: selectionBody.length,
-                    count: omitted,
-                    rest,
-                  })}`;
-            return {
-              mindId: chosen.mindId,
-              title,
-              request: `${selectionHeader}\n\n${body}`,
-            };
-          }).result;
+        const title =
+          rawTitle.length > 200 ||
+          !resultFits({ mindId: chosen.mindId, title: rawTitle, request: "" })
+            ? fitWhile(Math.min(rawTitle.length, 200), (chars) => ({
+                mindId: chosen.mindId,
+                title: chars < rawTitle.length ? `${safeSlice(rawTitle, chars)}…` : rawTitle,
+                request: "",
+              })).result.title
+            : rawTitle;
+        const wholeResult: AgentReadRequest = {
+          mindId: chosen.mindId,
+          title,
+          request: fullRequest,
+        };
+        if (resultFits(wholeResult)) {
+          return {
+            result: wholeResult,
+            count: 1,
+            documentIds: [],
+            requestId: read.id,
+            summary: title,
+          };
+        }
+        const placeholder = Math.max(999_999, fullRequest.length);
+        const scopeHow = (nextFrom: number) =>
+          t("agents.request.scopeMore", { requestId: chosen.id, from: nextFrom });
+        const formatOpen = (keptCount: number) => {
+          if (openItems.length === 0 || keptCount <= 0) return "";
+          if (keptCount >= openItems.length) return openFull;
+          return t("agents.ask.request.documentsPartial", {
+            documents: openItems.slice(0, keptCount).join("; "),
+            count: openItems.length - keptCount,
+          });
+        };
+        const formatScope = (keptCount: number, nextFrom: number) => {
+          if (scopeItems.length === 0) return "";
+          if (keptCount >= scopeItems.length) return scopeFull;
+          if (keptCount > 0) {
+            return t("agents.ask.request.scopePartial", {
+              items: scopeItems.slice(0, keptCount).join("; "),
+              count: scopeItems.length - keptCount,
+              how: scopeHow(nextFrom),
+            });
+          }
+          return t("agents.ask.request.scopeCountOnly", {
+            count: scopeItems.length,
+            how: scopeHow(nextFrom),
+          });
+        };
+        const assemblePart1 = (parts: {
+          rulesText: string;
+          instText: string;
+          openCount: number;
+          scopeCount: number;
+          selText: string;
+          nextFrom: number;
+          remChars: number;
+        }): AgentReadRequest => {
+          const textOut = [
+            parts.rulesText,
+            parts.instText,
+            formatOpen(parts.openCount),
+            formatScope(parts.scopeCount, parts.nextFrom),
+            parts.selText,
+          ]
+            .filter((part) => part !== "")
+            .join("\n\n");
+          return {
+            mindId: chosen.mindId,
+            title,
+            request: textOut,
+            ...(parts.remChars > 0 && {
+              requestId: chosen.id,
+              nextFrom: parts.nextFrom,
+              left: leftFor(parts.remChars, chosen.id, parts.nextFrom),
+            }),
+          };
+        };
+        const withRulesOnly = assemblePart1({
+          rulesText: rules,
+          instText: "",
+          openCount: 0,
+          scopeCount: 0,
+          selText: "",
+          nextFrom: placeholder,
+          remChars: placeholder,
+        });
+        let rulesShown = rules;
+        let rulesOmitted = "";
+        let instShown = "";
+        let instOmitted = instruction;
+        let openKept = 0;
+        let scopeKept = 0;
+        let selShown = "";
+        let selOmitted = selFull;
+
+        if (!resultFits(withRulesOnly)) {
+          // Even the opening text alone exceeds the bound: keep as much as fits and page the rest.
+          const fit = fitWhile(rules.length, (chars) =>
+            assemblePart1({
+              rulesText: safeSlice(rules, chars),
+              instText: "",
+              openCount: 0,
+              scopeCount: 0,
+              selText: "",
+              nextFrom: placeholder,
+              remChars: placeholder,
+            }),
+          );
+          rulesShown = safeSlice(rules, fit.count);
+          rulesOmitted = rules.slice(rulesShown.length);
         } else {
-          result = fitWhile(request.length, (chars) => {
-            const shown = safeSlice(request, chars);
-            const omitted = request.length - shown.length;
-            return {
-              mindId: chosen.mindId,
-              title,
-              request:
-                omitted === 0
-                  ? request
-                  : `${shown}…\n\n${t("agents.request.clipped", {
-                      count: omitted,
-                      rest,
-                    })}`,
-            };
-          }).result;
+          // 1. Rules stay whole. Next: fit the User's instruction (paged if longer than the bound).
+          const instWholeFits =
+            instruction === "" ||
+            resultFits(
+              assemblePart1({
+                rulesText: rules,
+                instText: instruction,
+                openCount: 0,
+                scopeCount: 0,
+                selText: "",
+                nextFrom: placeholder,
+                remChars: placeholder,
+              }),
+            );
+          if (!instWholeFits) {
+            const fit = fitWhile(instruction.length, (chars) =>
+              assemblePart1({
+                rulesText: rules,
+                instText: safeSlice(instruction, chars),
+                openCount: 0,
+                scopeCount: 0,
+                selText: "",
+                nextFrom: placeholder,
+                remChars: placeholder,
+              }),
+            );
+            instShown = safeSlice(instruction, fit.count);
+            instOmitted = instruction.slice(instShown.length);
+          } else {
+            instShown = instruction;
+            instOmitted = "";
+            // 2. Rules + instruction fit whole. Keep a short selection/shape text intact while
+            // trimming oversized scope lists first so a short selection is never cut to 0 (#3941).
+            const keepSelWhole =
+              selFull !== "" &&
+              resultFits(
+                assemblePart1({
+                  rulesText: rules,
+                  instText: instruction,
+                  openCount: 0,
+                  scopeCount: Math.min(scopeItems.length, 1),
+                  selText: selFull,
+                  nextFrom: placeholder,
+                  remChars: placeholder,
+                }),
+              );
+            if (keepSelWhole) {
+              selShown = selFull;
+              selOmitted = "";
+              openKept = fitWhile(openItems.length, (n) =>
+                assemblePart1({
+                  rulesText: rules,
+                  instText: instruction,
+                  openCount: n,
+                  scopeCount: Math.min(scopeItems.length, 1),
+                  selText: selFull,
+                  nextFrom: placeholder,
+                  remChars: placeholder,
+                }),
+              ).count;
+              scopeKept = fitWhile(scopeItems.length, (n) =>
+                assemblePart1({
+                  rulesText: rules,
+                  instText: instruction,
+                  openCount: openKept,
+                  scopeCount: n,
+                  selText: selFull,
+                  nextFrom: placeholder,
+                  remChars: placeholder,
+                }),
+              ).count;
+            } else {
+              // Either no selection, or a long selection that must itself be paged.
+              const allScopeFitsWithLead =
+                selFull === ""
+                  ? false
+                  : resultFits(
+                      assemblePart1({
+                        rulesText: rules,
+                        instText: instruction,
+                        openCount: openItems.length,
+                        scopeCount: scopeItems.length,
+                        selText: [selLead, safeSlice(selBody, Math.min(selBody.length, 200))]
+                          .filter(Boolean)
+                          .join("\n\n"),
+                        nextFrom: placeholder,
+                        remChars: placeholder,
+                      }),
+                    );
+              if (allScopeFitsWithLead) {
+                openKept = openItems.length;
+                scopeKept = scopeItems.length;
+              } else {
+                const reserveSel =
+                  selBody === ""
+                    ? ""
+                    : [selLead, safeSlice(selBody, Math.min(selBody.length, 2_000))]
+                        .filter(Boolean)
+                        .join("\n\n");
+                openKept = fitWhile(openItems.length, (n) =>
+                  assemblePart1({
+                    rulesText: rules,
+                    instText: instruction,
+                    openCount: n,
+                    scopeCount: 0,
+                    selText: reserveSel,
+                    nextFrom: placeholder,
+                    remChars: placeholder,
+                  }),
+                ).count;
+                scopeKept = fitWhile(scopeItems.length, (n) =>
+                  assemblePart1({
+                    rulesText: rules,
+                    instText: instruction,
+                    openCount: openKept,
+                    scopeCount: n,
+                    selText: reserveSel,
+                    nextFrom: placeholder,
+                    remChars: placeholder,
+                  }),
+                ).count;
+              }
+              if (selBody !== "") {
+                const leadFits =
+                  selLead === "" ||
+                  resultFits(
+                    assemblePart1({
+                      rulesText: rules,
+                      instText: instruction,
+                      openCount: openKept,
+                      scopeCount: scopeKept,
+                      selText: selLead,
+                      nextFrom: placeholder,
+                      remChars: placeholder,
+                    }),
+                  );
+                if (!leadFits) {
+                  selShown = "";
+                  selOmitted = selFull;
+                } else {
+                  const fitSel = fitWhile(selBody.length, (chars) =>
+                    assemblePart1({
+                      rulesText: rules,
+                      instText: instruction,
+                      openCount: openKept,
+                      scopeCount: scopeKept,
+                      selText: [selLead, safeSlice(selBody, chars)].filter(Boolean).join("\n\n"),
+                      nextFrom: placeholder,
+                      remChars: placeholder,
+                    }),
+                  );
+                  const slice = safeSlice(selBody, fitSel.count);
+                  selShown = [selLead, slice].filter(Boolean).join("\n\n");
+                  selOmitted = selBody.slice(slice.length);
+                }
+              } else {
+                selShown = "";
+                selOmitted = "";
+              }
+            }
+          }
+        }
+        const openOmitted =
+          openKept < openItems.length
+            ? t(
+                openItems.length - openKept === 1
+                  ? "agents.ask.request.document"
+                  : "agents.ask.request.documents",
+                { documents: openItems.slice(openKept).join("; ") },
+              )
+            : "";
+        const scopeOmitted =
+          scopeKept < scopeItems.length
+            ? t("agents.ask.request.scope", { items: scopeItems.slice(scopeKept).join("; ") })
+            : "";
+        const remainder = [rulesOmitted, instOmitted, openOmitted, scopeOmitted, selOmitted]
+          .filter((part) => part !== "")
+          .join("\n\n");
+        const preview = assemblePart1({
+          rulesText: rulesShown,
+          instText: instShown,
+          openCount: openKept,
+          scopeCount: scopeKept,
+          selText: selShown,
+          nextFrom: placeholder,
+          remChars: remainder.length,
+        });
+        const baseOffset = Math.max(1, preview.request.length);
+        const result = assemblePart1({
+          rulesText: rulesShown,
+          instText: instShown,
+          openCount: openKept,
+          scopeCount: scopeKept,
+          selText: selShown,
+          nextFrom: baseOffset,
+          remChars: remainder.length,
+        });
+        if (remainder.length > 0) {
+          keepPagedRequest(`${pairing.id}\u0000${chosen.id}`, {
+            mindId: chosen.mindId,
+            title,
+            baseOffset,
+            remainder,
+          });
         }
         return {
           result,
