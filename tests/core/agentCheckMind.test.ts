@@ -2200,4 +2200,181 @@ describe("an outside agent has its Note checked (#3317)", () => {
     );
     expect(reported.next).toContain("call check_mind_yourself again");
   });
+
+  // protects=Blocker 1 (judged cell's own row carried via rowText in fallback mode after sibling cell is marked nothing-to-check) AND Blocker 2 (report_check refuses verdicts until unread framing parts are read, writes nothing, gives actionable sheetsFrom, and lands once all parts are handed out) (#3974); fails_when=fallback drops row qualifier £k or report_check lands verdicts before framing parts were read
+  it("carries judged cell rowText in fallback mode and refuses report_check until framing parts are read (#3974)", async () => {
+    const sources = await createSourceFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      canvasFiles: createCanvasFiles(join(sources, "canvases")),
+    });
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Rev.md", "# Ref\n\nRevenue was £45,000,000 in FY24.\n"),
+    ]);
+    if (!doc) throw new Error("Missing Rev.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "Blockers", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    // Blocker 1 repro: PL ("Line item | Unit | FY24" / "Revenue | £k | 45000") + 5 long Data sheets
+    // forcing fallback mode; on 2nd call after "£k" is marked nothing-to-check, "45000" still carries "£k" via rowText!
+    const fallbackPath = join(sources, "blocker1-fallback.xlsx");
+    writeFileSync(
+      fallbackPath,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Line item", "Unit", "FY24"],
+            ["Revenue", "£k", 45000],
+          ],
+        },
+        ...Array.from({ length: 5 }, (_, idx) => ({
+          name: `Data ${idx + 1}`,
+          rows: [
+            ["Code", "Value"],
+            ...Array.from({ length: 35 }, (_, r) => [
+              `D${idx + 1}-${r + 1} ${"x".repeat(220)}`,
+              10_000 + r,
+            ]),
+          ],
+        })),
+      ]),
+    );
+    const fbHanded = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: fallbackPath } }),
+    );
+    interface TaskSentence {
+      n: number;
+      text: string;
+      cell?: string;
+      row?: string;
+      column?: string;
+      rowText?: string;
+    }
+    interface TaskOut {
+      task: string;
+      how: string;
+      sentences: TaskSentence[];
+      sheets?: string[];
+      sheetsNext?: number;
+    }
+    const call1 = structured<TaskOut>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: fbHanded.mindId } }),
+    );
+    const unitCell = call1.sentences.find((s) => s.text === "£k");
+    expect(unitCell).toBeDefined();
+    if (!unitCell) throw new Error("Missing £k sentence.");
+    let c1Next = call1.sheetsNext;
+    while (c1Next !== undefined) {
+      const p = structured<TaskOut>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: fbHanded.mindId, sheetsFrom: c1Next },
+        }),
+      );
+      c1Next = p.sheetsNext;
+    }
+    await agent.callTool({
+      name: "report_check",
+      arguments: {
+        mindId: fbHanded.mindId,
+        task: call1.task,
+        results: [{ n: unitCell.n, verdict: "nothing to check", explanation: "Unit qualifier." }],
+      },
+    });
+    const call2 = structured<TaskOut>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: fbHanded.mindId } }),
+    );
+    const rev45000 = call2.sentences.find((s) => s.cell === "PL!C2");
+    expect(rev45000).toBeDefined();
+    expect(rev45000?.rowText).toContain("Unit: £k");
+    expect(rev45000?.rowText).toContain("Line item: Revenue");
+    expect(rev45000?.rowText).toContain("FY24: 45000");
+
+    // Blocker 2 repro: PL ("Revenue | 45000", 300 commentary rows, "Units | £ thousands") returns
+    // sheetsNext; calling report_check before reading remaining parts is refused (marked: 0, nothing
+    // written, actionable sheetsFrom), and succeeds once remaining parts are read!
+    const gatedPath = join(sources, "blocker2-gated.xlsx");
+    writeFileSync(
+      gatedPath,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Line item", "Amount"],
+            ["Revenue", 45000],
+            ...Array.from({ length: 300 }, (_, r) => [
+              `Commentary row ${r + 1}: ${"c".repeat(80)}`,
+              "",
+            ]),
+            ["Units", "£ thousands"],
+          ],
+        },
+      ]),
+    );
+    const gatedHanded = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: gatedPath } }),
+    );
+    const gatedPart1 = structured<TaskOut>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: gatedHanded.mindId },
+      }),
+    );
+    expect(gatedPart1.sheetsNext).toBeDefined();
+    const gatedRev = gatedPart1.sentences.find((s) => s.cell === "PL!B2");
+    expect(gatedRev).toBeDefined();
+    if (!gatedRev) throw new Error("Missing PL!B2.");
+
+    // Premature report_check before reading remaining framing parts -> refused cleanly, marked: 0!
+    const premature = structured<{ marked: number; next: string | null }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: gatedHanded.mindId,
+          task: gatedPart1.task,
+          results: [{ n: gatedRev.n, verdict: "not found", explanation: "Premature." }],
+        },
+      }),
+    );
+    expect(premature.marked).toBe(0);
+    expect(premature.next).toContain(`sheetsFrom: ${gatedPart1.sheetsNext}`);
+
+    // Read every remaining framing part until sheetsNext is undefined.
+    const collected: string[] = [...(gatedPart1.sheets ?? [])];
+    let nextCursor = gatedPart1.sheetsNext;
+    while (nextCursor !== undefined) {
+      const p = structured<TaskOut>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: gatedHanded.mindId, sheetsFrom: nextCursor },
+        }),
+      );
+      collected.push(...(p.sheets ?? []));
+      nextCursor = p.sheetsNext;
+    }
+    expect(collected.join("\n")).toContain("Units | £ thousands");
+
+    // Now report_check lands!
+    const landed = structured<{ marked: number; next: string | null }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: gatedHanded.mindId,
+          task: gatedPart1.task,
+          results: [
+            { n: gatedRev.n, verdict: "not found", explanation: "Checked after reading parts." },
+          ],
+        },
+      }),
+    );
+    expect(landed.marked).toBe(1);
+  });
 });

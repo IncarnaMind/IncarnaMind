@@ -1843,4 +1843,149 @@ describe("workbookTable shared rules (#3920)", () => {
       "£ thousands",
     );
   });
+
+  // protects=preamble rows above header (Item 4), unit-suffixed figures 1.2亿元/4.5bn/25bp (Item 5), second table on a sheet parity (Blocker 1), and single WORKBOOK_FRAMING_HEADING (Item 7.1) (#3974); fails_when=preamble rows are dropped, 1.2亿元/4.5bn/25bp frame other rows, second-table framing is missing from first table's basis, or WORKBOOK_FRAMING_HEADING is emitted twice
+  test("preamble rows, unit-suffixed figures (1.2亿元, 4.5bn, 25bp), second-table parity, and no duplicate framing heading (#3974)", () => {
+    // Item 5: unit-suffixed figures are recognized as figures (not framing rows).
+    expect(isWorkbookTextFigure("1.2亿元")).toBe(true);
+    expect(isWorkbookTextFigure("4.5bn")).toBe(true);
+    expect(isWorkbookTextFigure("25bp")).toBe(true);
+
+    const mkCell = (id: string, text: string, isTyped = false) => ({
+      blockId: id,
+      text,
+      isFormula: false,
+      isTyped,
+      sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
+    });
+
+    // Item 4: preamble rows above the header row are framing whatever they hold.
+    const preambleTables: WorkbookTableInput[] = [
+      {
+        caption: "PL",
+        headings: ["Line item", "FY24"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p1a", "Figures ×"), mkCell("p1b", "1,000", true)],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p2a", "Rounded to"), mkCell("p2b", "1,000", true)],
+          },
+          {
+            excelRow: 3,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("p3a", "Line item"), mkCell("p3b", "FY24")],
+          },
+          {
+            excelRow: 4,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p4a", "营业收入"), mkCell("p4b", "1.2亿元")],
+          },
+          {
+            excelRow: 5,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p5a", "Revenue"), mkCell("p5b", "4.5bn")],
+          },
+          {
+            excelRow: 6,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p6a", "Spread"), mkCell("p6b", "25bp")],
+          },
+        ],
+      },
+    ];
+    const preambleStored = { "1": 'Sheet "PL":\nRow 3: Line item | FY24\n… (5 more rows omitted)' };
+    const preambleBasis = resolveWorkbookBasis(
+      preambleTables,
+      preambleStored,
+      new Set(),
+      new Set(["1"]),
+    );
+    const preambleLive = liveWorkbookSheets(preambleTables, preambleStored, new Set(["1"]));
+    const revCtx = preambleBasis.items.get(workbookItemKey("p5b", 0, "4.5bn"))?.context ?? "";
+    expect(revCtx).toContain("Row 1: Figures × | 1,000");
+    expect(revCtx).toContain("Row 2: Rounded to | 1,000");
+    expect(revCtx).not.toContain("Row 4: 营业收入 | 1.2亿元");
+    expect(revCtx).not.toContain("Row 6: Spread | 25bp");
+    expect(preambleLive?.["1"]).toContain("Row 1: Figures × | 1,000");
+    expect(preambleLive?.["1"]).toContain("Row 2: Rounded to | 1,000");
+
+    // Blocker 1.2: second table on the same sheet is in BOTH first table's mark basis AND liveSheetText.
+    const twoTableSheet: WorkbookTableInput[] = [
+      {
+        caption: "Summary",
+        headings: ["Line item", "Unit", "FY24"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("t1h1", "Line item"), mkCell("t1h2", "Unit"), mkCell("t1h3", "FY24")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("t1r2a", "Revenue"),
+              mkCell("t1r2b", "£k"),
+              mkCell("t1r2c", "45000", true),
+            ],
+          },
+        ],
+      },
+      {
+        caption: "Footnotes",
+        headings: ["Note", "Detail"],
+        rows: [
+          {
+            excelRow: 10,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("t2h1", "Note"), mkCell("t2h2", "Detail")],
+          },
+          {
+            excelRow: 11,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("t2r11a", "Units"), mkCell("t2r11b", "All figures in £ thousands")],
+          },
+        ],
+      },
+    ];
+    const twoStored = {
+      "1": 'Sheet "Summary":\nRow 1: Line item | Unit | FY24\nRow 2: Revenue | £k | 45000\n… (2 more rows omitted)',
+    };
+    const twoBasis = resolveWorkbookBasis(twoTableSheet, twoStored, new Set(), new Set(["1"]));
+    const twoLive = liveWorkbookSheets(twoTableSheet, twoStored, new Set(["1"]));
+    const revItem = twoBasis.items.get(workbookItemKey("t1r2c", 0, "45000"));
+    expect(revItem?.context).toContain("Row 11: Units | All figures in £ thousands");
+    expect(revItem?.rowText).toBe("Row 2: Line item: Revenue | Unit: £k | FY24: 45000");
+    expect(twoLive?.["1"]).toContain("Row 11: Units | All figures in £ thousands");
+
+    // Item 7.1: never emits a second WORKBOOK_FRAMING_HEADING when stored text already has one.
+    const alreadyHeadedStored = {
+      "1": [
+        'Sheet "Summary":',
+        "Row 1: Line item | Unit | FY24",
+        "… (2 more rows omitted)",
+        WORKBOOK_FRAMING_HEADING,
+        "Row 10: Note | Detail",
+      ].join("\n"),
+    };
+    const noDupLive =
+      liveWorkbookSheets(twoTableSheet, alreadyHeadedStored, new Set(["1"]))?.["1"] ?? "";
+    expect(noDupLive.split(WORKBOOK_FRAMING_HEADING)).toHaveLength(2);
+    expect(noDupLive).toContain("Row 11: Units | All figures in £ thousands");
+  });
 });

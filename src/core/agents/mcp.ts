@@ -103,6 +103,10 @@ const checkSentence = z.object({
   cell: z.string().optional().describe("A workbook table cell's address, e.g. Actual!B2."),
   row: z.string().optional().describe("A table cell's row label."),
   column: z.string().optional().describe("A table cell's column heading."),
+  rowText: z
+    .string()
+    .optional()
+    .describe("The cell's own row with its column headings and values."),
   passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
   cited: z
     .array(z.string())

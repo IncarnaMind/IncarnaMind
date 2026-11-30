@@ -205,11 +205,10 @@ import {
 import type { AgentRequests, RequestNamed } from "./requests";
 import {
   jsonResultSize,
+  orderFramingSheets,
   packWorkbookSheets,
-  SHEET_PARTS_DONE_NOTICE,
   SHEET_RESULT_MAX_BYTES,
   SHEET_RESULT_MAX_TOKENS,
-  sheetContinuationNotice,
 } from "./sheetParts";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import { openTabs, TAB_FENCE } from "./tabs";
@@ -582,6 +581,7 @@ export interface AgentCheckSentence {
   cell?: string;
   row?: string;
   column?: string;
+  rowText?: string;
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
   passages?: string[];
   /** The [cite:…] of each quote it cites, as `report_check` takes it. */
@@ -2635,6 +2635,47 @@ export function createAgentAccess(
   let lastDirectTask: string | null = null;
   /** Direct tasks whose sentences were trimmed to fit `#3941`, so `report_check` tells the AI more remain. */
   const trimmedDirectTasks = new Set<string>();
+  interface SheetPartsDelivery {
+    mindId: string;
+    framingSheets: readonly string[];
+    totalEntries: number;
+    nextUnread: number;
+  }
+  const sheetDeliveryByTask = new Map<string, SheetPartsDelivery>();
+  const activeSheetDeliveryByMind = new Map<string, string>();
+  const prioritySheetsFor = (items: readonly { cell?: string }[]): string[] => {
+    const names: string[] = [];
+    for (const item of items) {
+      const bang = item.cell?.indexOf("!") ?? -1;
+      if (bang > 0 && item.cell) {
+        const name = item.cell.slice(0, bang);
+        if (!names.includes(name)) names.push(name);
+      }
+    }
+    return names;
+  };
+  const recordSheetDelivery = (
+    mindId: string,
+    task: string,
+    framingSheets: readonly string[],
+    totalEntries: number,
+    sheetsNext: number | undefined,
+  ) => {
+    if (sheetsNext !== undefined) {
+      sheetDeliveryByTask.set(task, {
+        mindId,
+        framingSheets,
+        totalEntries,
+        nextUnread: sheetsNext,
+      });
+      activeSheetDeliveryByMind.set(mindId, task);
+    } else {
+      sheetDeliveryByTask.delete(task);
+      if (activeSheetDeliveryByMind.get(mindId) === task) {
+        activeSheetDeliveryByMind.delete(mindId);
+      }
+    }
+  };
   /** Every task this connection was given in a check IncarnaMind started, in the order given. */
   const tasksGiven: string[] = [];
   /** How many draws this connection made: each run's first is small, so its first marks come soon. */
@@ -5980,33 +6021,43 @@ export function createAgentAccess(
               !Number.isInteger(input.sheetsFrom) ||
               input.sheetsFrom < 0)
           ) {
-            throw new AgentRefusedError("invalid", "sheetsFrom must be a non-negative integer.");
+            throw new AgentRefusedError("invalid", t("agents.check.sheetsFromInvalid"));
           }
           const sheetsFrom = input?.sheetsFrom;
           if (sheetsFrom !== undefined) {
-            const loaded = deps.checkSheets
-              ? deps.checkSheets(
-                  mind.id,
-                  checkReach(pairing),
-                  libraryVersionOf(pairing, scopeMindId),
-                )
-              : (() => {
-                  const found = deps.checkTask(
+            const activeTask = activeSheetDeliveryByMind.get(mind.id);
+            const activeDelivery = activeTask ? sheetDeliveryByTask.get(activeTask) : undefined;
+            const loaded = activeDelivery
+              ? {
+                  ok: true as const,
+                  value: {
+                    sheets: [...activeDelivery.framingSheets],
+                    framingSheets: [...activeDelivery.framingSheets],
+                  },
+                }
+              : deps.checkSheets
+                ? deps.checkSheets(
                     mind.id,
                     checkReach(pairing),
-                    false,
                     libraryVersionOf(pairing, scopeMindId),
-                  );
-                  return found.ok
-                    ? {
-                        ok: true as const,
-                        value: {
-                          sheets: found.value.sheets ?? [],
-                          framingSheets: found.value.framingSheets ?? found.value.sheets ?? [],
-                        },
-                      }
-                    : found;
-                })();
+                  )
+                : (() => {
+                    const found = deps.checkTask(
+                      mind.id,
+                      checkReach(pairing),
+                      false,
+                      libraryVersionOf(pairing, scopeMindId),
+                    );
+                    return found.ok
+                      ? {
+                          ok: true as const,
+                          value: {
+                            sheets: found.value.sheets ?? [],
+                            framingSheets: found.value.framingSheets ?? found.value.sheets ?? [],
+                          },
+                        }
+                      : found;
+                  })();
             if (!loaded.ok) throw notJudged(loaded.reason, mind);
             const buildPart = (
               partSheets: string[],
@@ -6014,12 +6065,12 @@ export function createAgentAccess(
             ): AgentCheckTask => ({
               mindId: mind.id,
               title: mindName(mind),
-              task: heldTask ?? lastDirectTask ?? "",
+              task: activeTask ?? heldTask ?? lastDirectTask ?? "",
               sentences: [],
               how:
                 sheetsNext !== undefined
-                  ? sheetContinuationNotice(sheetsNext)
-                  : SHEET_PARTS_DONE_NOTICE,
+                  ? t("agents.check.sheetsMore", { from: sheetsNext })
+                  : t("agents.check.sheetsDone"),
               ...(partSheets.length > 0 && { sheets: partSheets }),
               ...(sheetsNext !== undefined && { sheetsNext }),
             });
@@ -6029,6 +6080,12 @@ export function createAgentAccess(
               from: sheetsFrom,
               buildResult: buildPart,
             });
+            if (activeDelivery && sheetsFrom <= activeDelivery.nextUnread) {
+              activeDelivery.nextUnread = Math.max(
+                activeDelivery.nextUnread,
+                packed.sheetsNext ?? activeDelivery.totalEntries,
+              );
+            }
             return {
               result: buildPart(packed.sheets, packed.sheetsNext),
               count: 0,
@@ -6074,7 +6131,7 @@ export function createAgentAccess(
                       left: share.left,
                       how:
                         sheetsNext !== undefined
-                          ? `${sheetContinuationNotice(sheetsNext)}\n\n${how}`
+                          ? `${t("agents.check.sheetsMore", { from: sheetsNext })}\n\n${how}`
                           : how,
                       ...(partSheets && partSheets.length > 0 && { sheets: partSheets }),
                       ...(sheetsNext !== undefined && { sheetsNext }),
@@ -6084,13 +6141,24 @@ export function createAgentAccess(
               const result =
                 sentences.length > 0 && sheets && sheets.length > 0
                   ? (() => {
+                      const orderedFraming = orderFramingSheets(
+                        framingSheets ?? sheets,
+                        prioritySheetsFor(sentences),
+                      );
                       const packed = packWorkbookSheets({
                         sheets,
-                        framingSheets: framingSheets ?? sheets,
+                        framingSheets: orderedFraming,
                         from: undefined,
                         buildResult: (partSheets, sheetsNext) =>
                           buildShared(partSheets, sheetsNext),
                       });
+                      recordSheetDelivery(
+                        mind.id,
+                        task,
+                        orderedFraming,
+                        packed.totalEntries,
+                        packed.sheetsNext,
+                      );
                       return buildShared(packed.sheets, packed.sheetsNext);
                     })()
                   : buildShared(sheets, undefined);
@@ -6135,17 +6203,22 @@ export function createAgentAccess(
             partSentences: AgentCheckSentence[],
             left?: number,
             checked?: AgentCheckedNote,
+            trackDelivery = false,
           ): AgentCheckTask => {
             if (!sheets || sheets.length === 0) {
               return buildDirect(howBase, partSentences, sheets, undefined, left, checked);
             }
+            const orderedFraming = orderFramingSheets(
+              framingSheets ?? sheets,
+              prioritySheetsFor(partSentences),
+            );
             const withSheetsNotice = (sheetsNext: number | undefined) =>
               sheetsNext !== undefined
-                ? `${sheetContinuationNotice(sheetsNext)}\n\n${howBase}`
+                ? `${t("agents.check.sheetsMore", { from: sheetsNext })}\n\n${howBase}`
                 : howBase;
             const packed = packWorkbookSheets({
               sheets,
-              framingSheets: framingSheets ?? sheets,
+              framingSheets: orderedFraming,
               from: undefined,
               buildResult: (partSheets, sheetsNext) =>
                 buildDirect(
@@ -6157,6 +6230,15 @@ export function createAgentAccess(
                   checked,
                 ),
             });
+            if (trackDelivery) {
+              recordSheetDelivery(
+                mind.id,
+                task,
+                orderedFraming,
+                packed.totalEntries,
+                packed.sheetsNext,
+              );
+            }
             return buildDirect(
               withSheetsNotice(packed.sheetsNext),
               partSentences,
@@ -6171,56 +6253,58 @@ export function createAgentAccess(
             let keptSentences = sentences;
             let leftCount: number | undefined;
             if (sheets && sheets.length > 0 && deps.trimTask && keptSentences.length > 1) {
-              // When a large workbook's sentences alone leave too little byte or token room for
-              // Part 1 of `sheets`, keep the prefix that fits half the remaining budget and trim.
               const overhead = jsonResultSize({
                 mindId: mind.id,
                 title: mindName(mind),
                 task,
                 how: baseHow,
               });
-              const maxSentenceBytes = Math.max(
-                2_000,
-                Math.floor((SHEET_RESULT_MAX_BYTES - overhead.bytes - 1_000) / 2),
-              );
-              const maxSentenceTokens = Math.max(
-                500,
-                Math.floor((SHEET_RESULT_MAX_TOKENS - overhead.tokens - 300) / 2),
-              );
+              const framingSize = jsonResultSize(framingSheets ?? sheets);
               const sentenceSize = jsonResultSize(keptSentences);
+              const remBytes = Math.max(0, SHEET_RESULT_MAX_BYTES - overhead.bytes - 1_000);
+              const remTokens = Math.max(0, SHEET_RESULT_MAX_TOKENS - overhead.tokens - 300);
               if (
-                sentenceSize.bytes > maxSentenceBytes ||
-                sentenceSize.tokens > maxSentenceTokens
+                sentenceSize.bytes + framingSize.bytes > remBytes ||
+                sentenceSize.tokens + framingSize.tokens > remTokens
               ) {
-                let usedBytes = 2;
-                let usedTokens = 2;
-                let kept = 0;
-                for (const sentence of keptSentences) {
-                  const cost = jsonResultSize(sentence);
-                  if (
-                    kept > 0 &&
-                    (usedBytes + cost.bytes + 1 > maxSentenceBytes ||
-                      usedTokens + cost.tokens + 1 > maxSentenceTokens)
-                  ) {
-                    break;
+                const reservedSheetBytes = Math.min(framingSize.bytes, Math.floor(remBytes / 2));
+                const reservedSheetTokens = Math.min(framingSize.tokens, Math.floor(remTokens / 2));
+                const maxSentenceBytes = Math.max(2_000, remBytes - reservedSheetBytes);
+                const maxSentenceTokens = Math.max(500, remTokens - reservedSheetTokens);
+                if (
+                  sentenceSize.bytes > maxSentenceBytes ||
+                  sentenceSize.tokens > maxSentenceTokens
+                ) {
+                  let usedBytes = 2;
+                  let usedTokens = 2;
+                  let kept = 0;
+                  for (const sentence of keptSentences) {
+                    const cost = jsonResultSize(sentence);
+                    if (
+                      kept > 0 &&
+                      (usedBytes + cost.bytes + 1 > maxSentenceBytes ||
+                        usedTokens + cost.tokens + 1 > maxSentenceTokens)
+                    ) {
+                      break;
+                    }
+                    usedBytes += cost.bytes + 1;
+                    usedTokens += cost.tokens + 1;
+                    kept += 1;
                   }
-                  usedBytes += cost.bytes + 1;
-                  usedTokens += cost.tokens + 1;
-                  kept += 1;
-                }
-                if (kept < keptSentences.length) {
-                  deps.trimTask(mind.id, task, kept);
-                  leftCount = keptSentences.length - kept;
-                  keptSentences = keptSentences.slice(0, kept);
-                  trimmedDirectTasks.add(task);
+                  if (kept < keptSentences.length) {
+                    deps.trimTask(mind.id, task, kept);
+                    leftCount = keptSentences.length - kept;
+                    keptSentences = keptSentences.slice(0, kept);
+                    trimmedDirectTasks.add(task);
+                  }
                 }
               }
             }
             const directHow =
               leftCount !== undefined && leftCount > 0
-                ? `${leftCount} more sentences remain after these: after calling report_check for this task, call check_mind_yourself again to judge the rest.\n\n${baseHow}`
+                ? `${t("agents.check.moreSentences", { left: leftCount })}\n\n${baseHow}`
                 : baseHow;
-            const result = packDirectSheets(directHow, keptSentences, leftCount);
+            const result = packDirectSheets(directHow, keptSentences, leftCount, undefined, true);
             return {
               result,
               count: result.sentences.length,
@@ -6349,6 +6433,21 @@ export function createAgentAccess(
             task,
             judged.map((each) => each.n),
           );
+        const pendingSheets = sheetDeliveryByTask.get(task);
+        if (pendingSheets && pendingSheets.nextUnread < pendingSheets.totalEntries) {
+          return {
+            result: {
+              mindId: mind.id,
+              title: mindName(mind),
+              marked: 0,
+              unconfirmed: [],
+              unreported: judged.map((each) => each.n),
+              next: t("agents.check.readSheetPartsFirst", { from: pendingSheets.nextUnread }),
+            },
+            count: 0,
+            documentIds: [],
+          };
+        }
         const scopeMindId =
           grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
         const landed = deps.landJudged(
@@ -6406,12 +6505,16 @@ export function createAgentAccess(
               : [];
           }),
         ];
+        if (!again) {
+          sheetDeliveryByTask.delete(task);
+          if (activeSheetDeliveryByMind.get(mind.id) === task) {
+            activeSheetDeliveryByMind.delete(mind.id);
+          }
+        }
         if (!share && !again) {
           if (lastDirectTask === task) lastDirectTask = null;
           if (trimmedDirectTasks.delete(task)) {
-            lines.push(
-              "More unchecked sentences remain in this Note: call check_mind_yourself again to judge them.",
-            );
+            lines.push(t("agents.check.moreDirect"));
           }
         }
         // Only the task held now draws more, not a report again on an earlier one (#3946).
@@ -6440,7 +6543,9 @@ export function createAgentAccess(
           sheetsNext: number | undefined,
         ): AgentReported => {
           const nextLines =
-            sheetsNext !== undefined ? [...lines, sheetContinuationNotice(sheetsNext)] : lines;
+            sheetsNext !== undefined
+              ? [...lines, t("agents.check.sheetsMore", { from: sheetsNext })]
+              : lines;
           const nextPayload =
             next && share
               ? {
@@ -6465,12 +6570,23 @@ export function createAgentAccess(
         const reported =
           next && share && next.sheets && next.sheets.length > 0
             ? (() => {
+                const orderedFraming = orderFramingSheets(
+                  next.framingSheets ?? next.sheets,
+                  prioritySheetsFor(next.sentences),
+                );
                 const packed = packWorkbookSheets({
                   sheets: next.sheets,
-                  framingSheets: next.framingSheets ?? next.sheets,
+                  framingSheets: orderedFraming,
                   from: undefined,
                   buildResult: (partSheets, sheetsNext) => buildReported(partSheets, sheetsNext),
                 });
+                recordSheetDelivery(
+                  mind.id,
+                  next.task,
+                  orderedFraming,
+                  packed.totalEntries,
+                  packed.sheetsNext,
+                );
                 return buildReported(packed.sheets, packed.sheetsNext);
               })()
             : buildReported(next?.sheets, undefined);

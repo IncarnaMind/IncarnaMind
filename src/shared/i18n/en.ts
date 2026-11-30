@@ -8839,6 +8839,17 @@ export const en = {
   "agents.check.taskHolds.one": "task {task} gave sentence {sentences}",
   "agents.check.allGiven":
     "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line.",
+  "agents.check.sheetsMore":
+    "Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read every remaining part before judging.",
+  "agents.check.sheetsDone":
+    "All workbook sheet parts have been given; judge the sentences and call report_check.",
+  "agents.check.moreSentences":
+    "{left} more sentences remain after these: after calling report_check for this task, call check_mind_yourself again to judge the rest.",
+  "agents.check.moreDirect":
+    "More unchecked sentences remain in this Note: call check_mind_yourself again to judge them.",
+  "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
+  "agents.check.readSheetPartsFirst":
+    "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
   // Why a change given with a sentence wasn't kept (#3715). One that its verdict takes none of asks
   // for nothing more, so that the line never reads as a reason to report a sentence otherwise.
   "agents.check.changeTakesNone":

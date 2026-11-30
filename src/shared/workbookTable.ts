@@ -11,7 +11,7 @@ import { INLINE_NODE, type SentenceSpan, sentenceSpans } from "./sentences";
 export const WORKBOOK_WORDS = /[\p{L}\p{N}]/u;
 
 const FOUR_DIGIT_YEAR = /^(?:19|20)\d{2}$/;
-const SCALE = "(?:[kKmMbB]|thousand|million|billion|trillion|[万亿])";
+const SCALE = "(?:bn|mn|[kKmMbB]|thousand|million|billion|trillion|[万亿]元?)";
 const NUMBER_TEXT = new RegExp(
   `^[\\s(-]*[£$€¥]?\\s*-?[\\d,]*\\.?\\d+\\s*[%)]?(?:\\s*${SCALE})?$`,
   "i",
@@ -21,7 +21,7 @@ const CURRENCY_TEXT = new RegExp(
   "i",
 );
 const QUANTITY_TEXT =
-  /^-?[\d,]+(?:\.\d+)?\s*(?:days?|weeks?|months?|years?|hours?|minutes?|bps|tonnes?|tons?|kg|km|miles?|shares?|units?)$/i;
+  /^-?[\d,]+(?:\.\d+)?\s*(?:days?|weeks?|months?|years?|hours?|minutes?|bps?|tonnes?|tons?|kg|km|miles?|shares?|units?)$/i;
 
 const DATE_OR_PERIOD =
   /^(?:\d{4}[-/.]\d{1,2}(?:[-/.]\d{1,2})?|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}|(?:19|20)\d{2}\s*[-/]?\s*(?:Q[1-4]|H[12])|(?:Q[1-4]|H[12])\s*[-/]?\s*(?:19|20)?\d{2}|FY\s*(?:19|20)?\d{2}|(?:19|20)\d{2}年(?:\d{1,2}月)?)$/i;
@@ -243,6 +243,8 @@ export interface WorkbookItemBasis {
   /** Positional sentence index within the cell (`0, 1, 2, ...`, used in `skipKey` and `carryChecks`). */
   sentenceIndex: number;
   cellRef?: string;
+  /** The cell's own row with its column headings and values, matching `rowNeighboursFor` (#3974). */
+  rowText: string;
   claim: string;
   context: string;
   basisHash: string;
@@ -298,15 +300,17 @@ export function isWorkbookUnitLabelledRow(
 
 /**
  * Whether a workbook row frames its sheet's and other sheets' figures (#3920, #3974):
- * non-empty, and either a header row, a row with no non-qualifier numeric figure in `col > 0`,
- * or a unit-labelled row. Shared by `prepareWorkbook`, `resolveWorkbookSheets` and `sheetText`.
+ * non-empty, and either a preamble row above the header row, a header row, a row with no
+ * non-qualifier numeric figure in `col > 0`, or a unit-labelled row.
  */
 export function isWorkbookFramingRow(
   row: { isHeader: boolean; cells: readonly WorkbookRowCell[] },
   headings: readonly string[] = [],
+  isPreamble = false,
 ): boolean {
   if (!row.cells.some((cell) => cell.text !== "")) return false;
   return (
+    isPreamble ||
     row.isHeader ||
     !hasNonQualifierFigureInValueCol(row, headings) ||
     isWorkbookUnitLabelledRow(row, headings)
@@ -462,13 +466,15 @@ function prepareWorkbook(
     }
     const tableRows: IndexedRow[] = [];
     const byExcelRow = new Map<number, IndexedRow>();
+    const headerRowIndex = table.rows.findIndex((row) => row.isHeader);
 
     table.rows.forEach((row, rowIndex) => {
       const section = currentSection;
       const texts = row.cells.map((cell) => cell.text);
       if (isWorkbookSectionRow(texts)) currentSection = texts[0];
       const frame = [table.caption, section].filter(Boolean).join("\n");
-      const isFramingRow = isWorkbookFramingRow(row, table.headings);
+      const isPreamble = headerRowIndex > 0 && rowIndex < headerRowIndex;
+      const isFramingRow = isWorkbookFramingRow(row, table.headings, isPreamble);
 
       const rowItems: IndexedItem[] = [];
 
@@ -568,12 +574,28 @@ function prepareWorkbook(
 
 function coverTextForTable(prepared: PreparedWorkbook, target: IndexedTable): string {
   const parts: { sortKey: number; text: string }[] = [...prepared.unimportedCoverParts];
+  const emittedPages = new Set<string>();
   for (const other of prepared.tables) {
     if (other.tableIndex === target.tableIndex) continue;
     if (target.sheetPage !== null && other.sheetPage === target.sheetPage) continue;
-    if (other.crossSheetFramingText !== "") {
+    if (other.sheetPage !== null) {
+      const pageKey = String(other.sheetPage);
+      if (emittedPages.has(pageKey)) continue;
+      emittedPages.add(pageKey);
+      const pageTables = prepared.tablesByPage.get(pageKey) ?? [other];
+      const pageRows = pageTables.flatMap((each) => each.rows);
+      if (!pageRows.some((row) => row.isFramingRow && row.liveLine !== null)) continue;
+      const stored = prepared.storedSheets?.[pageKey];
+      const byRow = prepared.rowsByPage.get(pageKey);
+      const { lines } = collectFramingLines(stored, pageRows, byRow, null, true);
+      const text =
+        stored !== undefined
+          ? lines.join("\n")
+          : [pageTables[0]?.table.caption ?? "", ...lines].filter(Boolean).join("\n");
+      if (text !== "") parts.push({ sortKey: other.sheetPage, text });
+    } else if (other.crossSheetFramingText !== "") {
       parts.push({
-        sortKey: other.sheetPage ?? 10_000 + other.tableIndex,
+        sortKey: 10_000 + other.tableIndex,
         text: other.crossSheetFramingText,
       });
     }
@@ -592,7 +614,10 @@ function buildRowFraming(
   const pageKey = sheetPage !== null ? String(sheetPage) : null;
   const stored = pageKey !== null ? prepared.storedSheets?.[pageKey] : undefined;
   const byRow = pageKey !== null ? prepared.rowsByPage.get(pageKey) : undefined;
-  const { lines } = collectFramingLines(stored, tableInfo.rows, byRow, excludedRow, true);
+  const pageTables = pageKey !== null ? prepared.tablesByPage.get(pageKey) : undefined;
+  const pageRows =
+    pageTables && pageTables.length > 1 ? pageTables.flatMap((each) => each.rows) : tableInfo.rows;
+  const { lines } = collectFramingLines(stored, pageRows, byRow, excludedRow, true);
   return [lines.join("\n"), coverText].filter(Boolean).join("\n\n");
 }
 
@@ -719,10 +744,12 @@ export function resolveWorkbookSheets(
       (tracked) => tracked.isFramingRow && tracked.liveLine !== null && !emittedRows.has(tracked),
     );
     if (extraFraming.length > 0) {
-      lines.push(WORKBOOK_FRAMING_HEADING);
+      if (!lines.includes(WORKBOOK_FRAMING_HEADING)) lines.push(WORKBOOK_FRAMING_HEADING);
       for (const tracked of extraFraming) {
         if (tracked.liveLine !== null) lines.push(tracked.liveLine);
       }
+    } else if (lines.at(-1) === WORKBOOK_FRAMING_HEADING) {
+      lines.pop();
     }
 
     const { lines: framingOut, framingLines } = collectFramingLines(
@@ -784,10 +811,22 @@ function rowNeighboursFor(item: IndexedItem): string {
   return parts.join(" | ");
 }
 
+function rowTextFor(item: IndexedItem): string {
+  const parts: string[] = [];
+  item.row.cells.forEach((each, col) => {
+    if (each.text === "") return;
+    const heading = formatWorkbookColumnHeading(item.table.headings[col] ?? "");
+    parts.push(heading ? `${heading}: ${each.text}` : each.text);
+  });
+  const body = parts.join(" | ");
+  if (body === "") return "";
+  return item.row.excelRow !== null ? `Row ${item.row.excelRow}: ${body}` : body;
+}
+
 function computeItemBasis(
   item: IndexedItem,
   framing: string,
-): { claim: string; context: string; basisHash: string } {
+): { claim: string; context: string; basisHash: string; rowText: string } {
   const trimmedSentence = item.sentence.text.trim();
   const baseClaim = workbookCellClaim(trimmedSentence, item.rowLabel, item.colHeading);
   const claim = item.cell.cellRef ? `${item.cell.cellRef}: ${baseClaim}` : baseClaim;
@@ -796,7 +835,12 @@ function computeItemBasis(
   const occLine = item.sentenceIndex > 0 ? `#${item.sentenceIndex}` : "";
   const neighbours = rowNeighboursFor(item);
   const context = [cellLine, occLine, item.frame, neighbours, framing].filter(Boolean).join("\n\n");
-  return { claim, context, basisHash: workbookFingerprint(claim, context) };
+  return {
+    claim,
+    context,
+    basisHash: workbookFingerprint(claim, context),
+    rowText: rowTextFor(item),
+  };
 }
 
 type SkipMatcher = (item: IndexedItem, basisHash: string) => boolean;
@@ -825,7 +869,7 @@ function resolveFileAlone(
         : sharedDataFraming;
 
       for (const item of indexedRow.items) {
-        const { claim, context, basisHash } = computeItemBasis(item, framing);
+        const { claim, context, basisHash, rowText } = computeItemBasis(item, framing);
         const skipped = isSkippedMatch(item, basisHash);
         const skipKey = workbookSkipKey(item.sentence.blockId, item.sentenceIndex, basisHash);
         if (skipped) {
@@ -837,6 +881,7 @@ function resolveFileAlone(
           occurrence: item.sentence.occurrence,
           sentenceIndex: item.sentenceIndex,
           ...(item.cell.cellRef && { cellRef: item.cell.cellRef }),
+          rowText,
           claim,
           context,
           basisHash,

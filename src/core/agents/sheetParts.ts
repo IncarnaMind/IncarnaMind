@@ -107,9 +107,34 @@ function formatEntries(entries: readonly SheetLineEntry[]): string[] {
   return grouped.map(({ header, lines }) => [header, ...lines].filter(Boolean).join("\n"));
 }
 
+const SHEET_HEADER_NAME = /^Sheet "([^"]+)"/;
+
+/**
+ * Orders framing sheets so sheets referenced by the judged cells come first, then all remaining
+ * cross-sheet framing sheets, preserving relative order within each group (#3974).
+ */
+export function orderFramingSheets(
+  framingSheets: readonly string[],
+  prioritySheetNames: readonly string[],
+): string[] {
+  if (prioritySheetNames.length === 0 || framingSheets.length <= 1) return [...framingSheets];
+  const priority = new Set(prioritySheetNames.map((name) => name.toUpperCase()));
+  const first: string[] = [];
+  const rest: string[] = [];
+  for (const sheet of framingSheets) {
+    const firstLine = sheet.split("\n", 1)[0] ?? "";
+    const name = SHEET_HEADER_NAME.exec(firstLine)?.[1];
+    if (name && priority.has(name.toUpperCase())) first.push(sheet);
+    else rest.push(sheet);
+  }
+  return [...first, ...rest];
+}
+
 export interface PackedWorkbookSheets {
   sheets: string[];
   sheetsNext: number | undefined;
+  /** Total flattened framing entries across `framingSheets`, for tracking unread parts (#3974). */
+  totalEntries: number;
 }
 
 /**
@@ -132,21 +157,23 @@ export function packWorkbookSheets(options: {
   const fits = (candidateSheets: string[], sheetsNext: number | undefined): boolean =>
     fitsSheetResultBound(options.buildResult(candidateSheets, sheetsNext), maxTokens, maxBytes);
 
+  const entries = flattenFramingSheets(options.framingSheets);
+  const totalEntries = entries.length;
+
   if (options.from === undefined) {
     const full = [...options.sheets];
-    if (fits(full, undefined)) return { sheets: full, sheetsNext: undefined };
+    if (fits(full, undefined)) return { sheets: full, sheetsNext: undefined, totalEntries };
     const framing = [...options.framingSheets];
-    if (fits(framing, undefined)) return { sheets: framing, sheetsNext: undefined };
+    if (fits(framing, undefined)) return { sheets: framing, sheetsNext: undefined, totalEntries };
   }
 
-  const entries = flattenFramingSheets(options.framingSheets);
   const start = Math.max(0, Math.floor(options.from ?? 0));
-  if (start >= entries.length) return { sheets: [], sheetsNext: undefined };
+  if (start >= totalEntries) return { sheets: [], sheetsNext: undefined, totalEntries };
 
-  const remaining = entries.length - start;
+  const remaining = totalEntries - start;
   const allRemaining = formatEntries(entries.slice(start));
   if (fits(allRemaining, undefined)) {
-    return { sheets: allRemaining, sheetsNext: undefined };
+    return { sheets: allRemaining, sheetsNext: undefined, totalEntries };
   }
 
   let lo = 0;
@@ -166,6 +193,7 @@ export function packWorkbookSheets(options: {
   const next = start + count;
   return {
     sheets: count > 0 ? formatEntries(entries.slice(start, next)) : [],
-    sheetsNext: next < entries.length ? next : undefined,
+    sheetsNext: next < totalEntries ? next : undefined,
+    totalEntries,
   };
 }

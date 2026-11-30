@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   fitsSheetResultBound,
   jsonResultSize,
+  orderFramingSheets,
   packWorkbookSheets,
   SHEET_RESULT_MAX_BYTES,
   SHEET_RESULT_MAX_TOKENS,
@@ -153,5 +154,18 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       expect(joined).toContain(`Sheet "附注${i}":`);
       expect(joined).toContain(`Row 25: 财务报表附注说明第${i}表第25行`);
     }
+  });
+
+  test("orders judged cells' own sheets first before cross-sheet framing sheets (#3974)", () => {
+    const sheets = [
+      'Sheet "Notes":\nRow 1: Global note',
+      'Sheet "Cover":\nRow 1: Cover note',
+      'Sheet "PL":\nRow 1: Units | £ thousands',
+    ];
+    expect(orderFramingSheets(sheets, ["PL"])).toEqual([
+      'Sheet "PL":\nRow 1: Units | £ thousands',
+      'Sheet "Notes":\nRow 1: Global note',
+      'Sheet "Cover":\nRow 1: Cover note',
+    ]);
   });
 });

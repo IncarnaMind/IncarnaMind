@@ -132,7 +132,14 @@ export interface CheckTask {
    * their words changed are refused.
    */
   task: string;
-  sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
+  sentences: {
+    n: number;
+    text: string;
+    cell?: string;
+    row?: string;
+    column?: string;
+    rowText?: string;
+  }[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** Framing-row-only sheet text from the same resolved rows, used when full previews pass the Tool result bound (#3974). */
@@ -811,13 +818,21 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ok: true,
           value: {
             task,
-            sentences: sentences.map((sentence, index) => ({
-              n: numbers[index] ?? index + 1,
-              text: perCellWorkbook ? sentence.text : sentence.said,
-              ...(perCellWorkbook
-                ? workbookCellHeadings(sentence.element, workbookCells, tableCache)
-                : verification === null && cellHeadings(sentence.element, grids)),
-            })),
+            sentences: sentences.map((sentence, index) => {
+              const rowText = perCellWorkbook
+                ? resolvedBasis?.items.get(
+                    workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
+                  )?.rowText
+                : undefined;
+              return {
+                n: numbers[index] ?? index + 1,
+                text: perCellWorkbook ? sentence.text : sentence.said,
+                ...(perCellWorkbook
+                  ? workbookCellHeadings(sentence.element, workbookCells, tableCache)
+                  : verification === null && cellHeadings(sentence.element, grids)),
+                ...(rowText && { rowText }),
+              };
+            }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),
             ...(draw && {
