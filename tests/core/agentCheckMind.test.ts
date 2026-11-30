@@ -2629,12 +2629,49 @@ describe("an outside agent has its Note checked (#3317)", () => {
           task: t.task,
           results: t.sentences.map((s) => ({
             n: s.n,
-            verdict: "nothing to check",
-            explanation: "Skip.",
+            verdict: "not found",
+            explanation: "Checked.",
           })),
         },
       });
     }
     expect(foundRow130).toBe(true);
+
+    // Trimmed direct again: true pass where a prefix sentence is marked nothing-to-check MUST
+    // still deliver the very first tail sentence on the follow-up draw (#3974).
+    const firstAgain = structured<RowTextTask>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: fullHanded.mindId, again: true },
+      }),
+    );
+    expect(firstAgain.sentences.length).toBeGreaterThan(1);
+    const lastPrefixCell = firstAgain.sentences.at(-1)?.cell;
+    expect(lastPrefixCell).toBeDefined();
+    await agent.callTool({
+      name: "report_check",
+      arguments: {
+        mindId: fullHanded.mindId,
+        task: firstAgain.task,
+        results: firstAgain.sentences.map((s, idx) =>
+          idx === 0
+            ? { n: s.n, verdict: "nothing to check", explanation: "Skip heading." }
+            : { n: s.n, verdict: "not found", explanation: "Rechecked." },
+        ),
+      },
+    });
+    const nextAgain = structured<RowTextTask>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: fullHanded.mindId },
+      }),
+    );
+    expect(nextAgain.sentences.length).toBeGreaterThan(0);
+    // Must not redraw any prefix cell AND must immediately follow lastPrefixCell without skipping!
+    const prefixCells = new Set(firstAgain.sentences.map((s) => s.cell).filter(Boolean));
+    expect(nextAgain.sentences.some((s) => s.cell && prefixCells.has(s.cell))).toBe(false);
+    const prevRowNum = Number(lastPrefixCell?.replace(/^PL![A-Z]+/, "") ?? "0");
+    const nextRowNum = Number(nextAgain.sentences[0]?.cell?.replace(/^PL![A-Z]+/, "") ?? "0");
+    expect(nextRowNum).toBeLessThanOrEqual(prevRowNum + 1);
   });
 });

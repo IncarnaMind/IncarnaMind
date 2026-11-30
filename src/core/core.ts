@@ -7392,8 +7392,8 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw, skip) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, skip),
+      checkTask: (mindId, documentIds, every, libVersion, draw, excludeTasks) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, excludeTasks),
       checkSheets: (mindId, documentIds, libVersion) =>
         checks.checkSheetsOutside(mindId, documentIds, libVersion),
       landJudged: (mindId, documentIds, agent, task, judged, libVersion, share) =>

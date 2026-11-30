@@ -961,10 +961,15 @@ export function workbookFramingSheets(
 ): Record<string, string> | undefined {
   const resolved = resolveWorkbookSheets(tables, storedSheets, importedPages);
   if (!resolved) return undefined;
+  const ordered = Object.entries(resolved).sort(([a], [b]) => Number(a) - Number(b));
+  const { included } = selectCanonicalClass2Prefix(ordered.map(([, each]) => each));
   return Object.fromEntries(
-    Object.entries(resolved).flatMap(([page, each]) =>
-      each.framingText !== "" ? [[page, each.framingText]] : [],
-    ),
+    ordered.flatMap(([page, each], idx) => {
+      const body = [...each.class1Lines, ...(included[idx] ?? [])];
+      if (body.length === 0) return [];
+      const text = [each.headerLine, ...body].filter(Boolean).join("\n");
+      return text !== "" ? [[page, text]] : [];
+    }),
   );
 }
 

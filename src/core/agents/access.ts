@@ -1088,7 +1088,7 @@ export interface AgentAccessDeps {
     every?: boolean,
     libraryVersion?: string | null,
     draw?: { share: CheckShare; most: number },
-    skip?: number,
+    excludeTasks?: readonly string[],
   ): Judged<CheckTask>;
   /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
   checkSheets?(
@@ -2685,8 +2685,8 @@ export function createAgentAccess(
   let lastDirectTask: string | null = null;
   /** Direct tasks whose sentences were trimmed to fit `#3941`, so `report_check` tells the AI more remain. */
   const trimmedDirectTasks = new Set<string>();
-  /** Prefix offset for trimmed direct `again: true` rechecks so follow-up draws continue the tail (#3974). */
-  const directAgainSkipByMind = new Map<string, number>();
+  /** Prior task IDs for trimmed direct `again: true` rechecks so follow-up draws exclude already-handled lines (#3974). */
+  const directAgainTasksByMind = new Map<string, string[]>();
   interface SheetPartsDelivery {
     mindId: string;
     framingSheets: readonly string[];
@@ -6363,16 +6363,17 @@ export function createAgentAccess(
               };
             }
           }
-          const continuingAgain = input?.again !== true && directAgainSkipByMind.has(mind.id);
+          const continuingAgain = input?.again !== true && directAgainTasksByMind.has(mind.id);
           const directEvery = input?.again === true || continuingAgain;
-          const directSkip = input?.again === true ? 0 : (directAgainSkipByMind.get(mind.id) ?? 0);
+          const priorAgainTasks =
+            input?.again === true ? [] : (directAgainTasksByMind.get(mind.id) ?? []);
           const found = deps.checkTask(
             mind.id,
             checkReach(pairing),
             directEvery,
             libraryVersionOf(pairing, scopeMindId),
             undefined,
-            directSkip,
+            priorAgainTasks.length > 0 ? priorAgainTasks : undefined,
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
@@ -6510,18 +6511,20 @@ export function createAgentAccess(
                     leftCount = keptSentences.length - kept;
                     keptSentences = keptSentences.slice(0, kept);
                     trimmedDirectTasks.add(task);
-                    if (directEvery) directAgainSkipByMind.set(mind.id, directSkip + kept);
+                    if (directEvery) {
+                      directAgainTasksByMind.set(mind.id, [...priorAgainTasks, task]);
+                    }
                   } else if (directEvery) {
-                    directAgainSkipByMind.delete(mind.id);
+                    directAgainTasksByMind.delete(mind.id);
                   }
                 } else if (directEvery) {
-                  directAgainSkipByMind.delete(mind.id);
+                  directAgainTasksByMind.delete(mind.id);
                 }
               } else if (directEvery) {
-                directAgainSkipByMind.delete(mind.id);
+                directAgainTasksByMind.delete(mind.id);
               }
             } else if (directEvery) {
-              directAgainSkipByMind.delete(mind.id);
+              directAgainTasksByMind.delete(mind.id);
             }
             const directHow =
               leftCount !== undefined && leftCount > 0

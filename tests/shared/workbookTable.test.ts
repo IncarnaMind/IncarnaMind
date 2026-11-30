@@ -23,6 +23,7 @@ import {
   workbookCellRowNumber,
   workbookCellSpans,
   workbookFingerprint,
+  workbookFramingSheets,
   workbookItemKey,
   workbookRowLabel,
   workbookSkipKey,
@@ -2215,5 +2216,68 @@ describe("workbookTable shared rules (#3920)", () => {
     const wideItem = wideBasis.items.get(workbookItemKey("wb2", 0, "45000"));
     expect(wideItem?.rowText).toContain("Unit: £k");
     expect((wideItem?.rowText ?? "").length).toBeLessThan(600);
+
+    // Non-first-row header with no unit word survives workbookFramingSheets even after an earlier
+    // sheet exhausts the 96,000-byte Class 2 budget (#3974).
+    const heavyNotes: WorkbookTableInput = {
+      caption: "Notes",
+      headings: ["Note", "Detail"],
+      rows: [
+        {
+          excelRow: 1,
+          sheetPage: 1,
+          isHeader: true,
+          cells: [mkCell("hn-h1", "Note"), mkCell("hn-h2", "Detail")],
+        },
+        ...Array.from({ length: 1_500 }, (_, i) => ({
+          excelRow: i + 2,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            mkCell(`hn-a${i}`, `Note ${i + 1}`),
+            mkCell(`hn-b${i}`, `Commentary ${i + 1} ${"n".repeat(75)}`),
+          ],
+        })),
+      ],
+    };
+    const preambleHeaderSheet: WorkbookTableInput = {
+      caption: "Schedule",
+      headings: ["Line item", "FY24"],
+      rows: [
+        {
+          excelRow: 1,
+          sheetPage: 2,
+          isHeader: false,
+          cells: [mkCell("ph-p1", "Board pack draft")],
+        },
+        {
+          excelRow: 2,
+          sheetPage: 2,
+          isHeader: false,
+          cells: [mkCell("ph-p2", "Internal review")],
+        },
+        {
+          excelRow: 3,
+          sheetPage: 2,
+          isHeader: true,
+          cells: [mkCell("ph-h1", "Line item"), mkCell("ph-h2", "FY24")],
+        },
+        {
+          excelRow: 4,
+          sheetPage: 2,
+          isHeader: false,
+          cells: [mkCell("ph-a4", "Revenue"), mkCell("ph-b4", "120", true)],
+        },
+      ],
+    };
+    const boundedFraming = workbookFramingSheets(
+      [heavyNotes, preambleHeaderSheet],
+      {
+        "1": 'Sheet "Notes":\nRow 1: Note | Detail\n… (1500 more rows omitted)',
+        "2": 'Sheet "Schedule":\nRow 1: Board pack draft\nRow 2: Internal review\nRow 3: Line item | FY24\nRow 4: Revenue | 120',
+      },
+      new Set(["1", "2"]),
+    );
+    expect(boundedFraming?.["2"]).toContain("Row 3: Line item | FY24");
   });
 });
