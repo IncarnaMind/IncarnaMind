@@ -7392,8 +7392,8 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw),
+      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey),
       landJudged: (mindId, documentIds, agent, task, judged, libVersion, share, runKey) =>
         checks.landJudgedOutside(
           mindId,
@@ -7410,6 +7410,9 @@ export function createCore(adapters: CoreAdapters): Core {
       clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
       giveBack: (task, share) => checks.giveBackOutside(task, share),
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
+      keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
+      markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
+        checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       show: (place) => events.emit("agents.citationShown", place),
@@ -7821,10 +7824,10 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, onRepeated) =>
-      agents.checkGrant(pairingId, mindId, stopped, share, onRepeated),
-    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, onRepeated) =>
-      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped, onRepeated),
+    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated) =>
+      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated),
+    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated) =>
+      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped, called, onRepeated),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
@@ -7834,7 +7837,6 @@ export function createCore(adapters: CoreAdapters): Core {
     finalizeUnkept: (mindId, share) => checks.finalizeUnkeptOutside(mindId, share),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
-    onActivity: (listener) => events.on("agents.activity", listener),
     started: (event) => {
       activeOwnChecks.add(event.mindId);
       events.emit("agents.ownCheckStarted", event);

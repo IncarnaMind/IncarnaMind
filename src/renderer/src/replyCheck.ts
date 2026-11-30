@@ -21,6 +21,8 @@ export interface ReplyCheckRunState {
   pairing?: AgentPairing;
   problem?: OwnAiCheckProblem | "unavailable";
   versions?: { found: string; lowest: string };
+  /** Some of its marks landed before it stopped (#3955). */
+  marked?: true;
 }
 
 export const useReplyChecks = create<{
@@ -43,6 +45,7 @@ function onReplyCheckEnd(end: ReplyCheckEnd): void {
         ...current,
         state: "failed",
         problem: end.problem ?? "failed",
+        ...(end.marked && { marked: true }),
       };
     } else if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
       next[end.turnId] = {
@@ -55,7 +58,7 @@ function onReplyCheckEnd(end: ReplyCheckEnd): void {
     }
     return { byTurn: next };
   });
-  if (end.outcome === "landed") {
+  if (end.outcome === "landed" || end.marked) {
     useNoteColumns.setState((state) => ({ changed: state.changed + 1 }));
   }
 }
@@ -173,7 +176,7 @@ export function useReplyCheckView({
   const agent = run?.pairing ? runnerName({ agent: run.pairing, background: true }) : "";
   const working = run?.state === "working";
   const failed = run?.state === "failed";
-  const problemText =
+  const why =
     failed && run
       ? t(`agents.ownCheck.problem.${run.problem ?? "failed"}`, {
           agent,
@@ -181,6 +184,7 @@ export function useReplyCheckView({
           lowest: run.versions?.lowest ?? "",
         })
       : null;
+  const problemText = why !== null && run?.marked ? t("agents.ownCheck.marksStay", { why }) : why;
 
   const view = checkButtonOf(
     {

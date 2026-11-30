@@ -71,6 +71,11 @@ export interface CheckRun {
   stopped?: () => boolean;
   /** The Note's sentences this run draws from, with the runs beside it (#3946). */
   share?: CheckShare;
+  /**
+   * Each call of the run, as its activity row records it: the check hears its own calls and none of
+   * the agent's other connections, which may check the same Note meanwhile (#3955).
+   */
+  called?(call: RunCall): void;
   /** Called when this run hits a repeated whole-call refusal so only this run stops (#3961). */
   onRepeated?: (detail?: RepeatedRefusalDetail) => void;
 }

@@ -8023,7 +8023,9 @@ export type ClaimCheckFailure =
    */
   | "analysis-unnamed"
   | "working-not-sent"
-  | "assistant-conclusion";
+  | "assistant-conclusion"
+  /** Longer than one bounded agent check result can hold whole, so never judged from a part (#3941). */
+  | "too-long";
 
 /** What a check in an Answer's scope found the Documents don't state of a sentence (#2809). */
 export interface UnstatedParts {
@@ -13574,6 +13576,8 @@ export type OwnAiCheckProblem =
   | "partly-checked"
   /** The note or task changed before results landed (#3961). */
   | "changed"
+  /** It printed more of one request than IncarnaMind keeps, and was stopped (#3955). */
+  | "too-much"
   | "failed";
 
 /**
@@ -13607,6 +13611,8 @@ export interface OwnAiCheckEnd {
   problem: OwnAiCheckProblem | null;
   /** Sentences whose evidence couldn't be kept while the other marks landed (#3961). */
   unkept?: number;
+  /** It failed after some of its marks landed, which stay, with sentences still to check (#3955). */
+  marked?: true;
 }
 
 /**
@@ -13668,6 +13674,8 @@ export interface ReplyCheckEnd {
   problem: OwnAiCheckProblem | null;
   /** Sentences whose evidence couldn't be kept while the other marks landed (#3961). */
   unkept?: number;
+  /** As a Note's check's (`OwnAiCheckEnd`). */
+  marked?: true;
 }
 
 /**

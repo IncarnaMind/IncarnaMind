@@ -244,30 +244,30 @@ describe("Check integrity after marks (#3961)", () => {
         return res.id as string;
       };
 
-      const r1 = await runOn("Sheet_01");
-      const r2 = await runOn("Sheet_02");
-      const r20 = await runOn("Sheet_20");
-      const nOf = (text: string) => given.sentences.find((s) => s.text === text)?.n;
+      const bySentence = new Map([
+        [S1, { run: await runOn("Sheet_01"), explanation: "Sheet_01 sums to 1,200." }],
+        [S2, { run: await runOn("Sheet_02"), explanation: "Sheet_02 sums to 2,400." }],
+        [S20, { run: await runOn("Sheet_20"), explanation: "Sheet_20 sums to 24,000." }],
+      ]);
 
-      structured(
-        await agent.callTool({
-          name: "report_check",
-          arguments: {
-            mindId,
-            task: given.task,
-            results: [
-              { n: nOf(S1), verdict: "supported", run: r1, explanation: "Sheet_01 sums to 1,200." },
-              { n: nOf(S2), verdict: "supported", run: r2, explanation: "Sheet_02 sums to 2,400." },
-              {
-                n: nOf(S20),
+      // A draw holds what fits the result bound; report_check hands the rest out (#3972).
+      let part: { task?: string; sentences?: { n: number; text: string }[] } = given;
+      while (part.task && part.sentences && part.sentences.length > 0) {
+        part = structured<{ task?: string; sentences?: { n: number; text: string }[] }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: part.task,
+              results: part.sentences.map(({ n, text }) => ({
+                n,
                 verdict: "supported",
-                run: r20,
-                explanation: "Sheet_20 sums to 24,000.",
-              },
-            ],
-          },
-        }),
-      );
+                ...bySentence.get(text),
+              })),
+            },
+          }),
+        );
+      }
       return { kind: "finished", reply: "Checked." };
     });
 
@@ -1819,8 +1819,8 @@ describe("Check integrity after marks (#3961)", () => {
     }
   });
 
-  // protects=#3961 blocker (a) & item 4: stored legacy marks with non-positive ranges (0..0) — both top-level and inside malformed `parts` — skip only the invalid entries in retainEvidenceOn, log checks.retainEvidence.skipped with markId and range, and still retain evidence for a later Supported mark citing a new version; fails_when=0..0 throws for the whole list, skips logging markId/range, or leaves the new version unretained
-  it("retains evidence for a new Supported mark even when the Note holds legacy 0..0 marks", async () => {
+  // protects=#3961 blocker (a) & item 4: stored legacy marks with non-positive ranges (0..0) — both top-level and inside malformed `parts` — and a stored part whose Unit is an object skip only the invalid entries in retainEvidenceOn, log checks.retainEvidence.skipped with markId and range, and still retain evidence for a later Supported mark citing a new version; fails_when=0..0 or an object Unit throws for the whole list, skips logging markId/range, or leaves the new version unretained
+  it("retains evidence for a new Supported mark even when the Note holds legacy 0..0 marks or a mark whose Unit is an object", async () => {
     const dataDir = await createTempDataFolder();
     const skippedLogs: Record<string, unknown>[] = [];
     const log = {
@@ -1852,15 +1852,22 @@ describe("Check integrity after marks (#3961)", () => {
       writeMind(client, [
         note("Old claim on zero range."),
         note("Old parts claim on zero range."),
+        note("Old parts claim on an object Unit."),
         note("Revenue was $200."),
       ]);
       await client.settled();
 
-      // Inject both a top-level legacy 0..0 mark (paragraph 1) and a `parts`-based 0..0 mark (paragraph 2).
+      // Inject a top-level legacy 0..0 mark (paragraph 1), a `parts`-based 0..0 mark (paragraph 2)
+      // and a `parts`-based mark whose first Unit can't even be turned into text (paragraph 3).
       client.doc.transact(() => {
         const firstBlock = client.blocks.get(0);
         const secondBlock = client.blocks.get(1);
-        if (!(firstBlock instanceof Y.XmlElement) || !(secondBlock instanceof Y.XmlElement)) {
+        const thirdBlock = client.blocks.get(2);
+        if (
+          !(firstBlock instanceof Y.XmlElement) ||
+          !(secondBlock instanceof Y.XmlElement) ||
+          !(thirdBlock instanceof Y.XmlElement)
+        ) {
           throw new Error("Expected blocks missing.");
         }
         const legacyMark: ClaimCheckAttributes = {
@@ -1934,6 +1941,23 @@ describe("Check integrity after marks (#3961)", () => {
           ],
         };
         markSentence(secondBlock, 0, "Old parts claim on zero range.".length, partsZeroMark);
+
+        const unitWithoutText: unknown = { toString: null };
+        const [zeroPart] = partsZeroMark.parts ?? [];
+        const [zeroEvidence] = zeroPart?.evidence ?? [];
+        if (!zeroPart || !zeroEvidence) throw new Error("Legacy part missing.");
+        markSentence(thirdBlock, 0, "Old parts claim on an object Unit.".length, {
+          ...partsZeroMark,
+          id: "legacy-object-unit-mark",
+          text: "Old parts claim on an object Unit.",
+          parts: [
+            {
+              ...zeroPart,
+              span: { start: 0, end: "Old parts claim on an object Unit.".length },
+              evidence: [{ ...zeroEvidence, pageFrom: unitWithoutText as number }],
+            },
+          ],
+        });
       });
       await client.settled();
 
@@ -2014,6 +2038,16 @@ describe("Check integrity after marks (#3961)", () => {
           markId: "legacy-parts-zero-mark",
           documentId: doc.id,
           pageFrom: 0,
+          pageTo: 0,
+          reason: expect.any(String),
+        }),
+      );
+      expect(skippedLogs).toContainEqual(
+        expect.objectContaining({
+          mindId: mind.id,
+          markId: "legacy-object-unit-mark",
+          documentId: doc.id,
+          pageFrom: "[object]",
           pageTo: 0,
           reason: expect.any(String),
         }),
@@ -2724,210 +2758,453 @@ describe("Check integrity after marks (#3961)", () => {
     }
   });
 
-  // protects=#3961 & PR review 4735690089: neither a repeated bad-evidence report nor finalizeUnkept overwrites a newer settled verdict written after the first bad-evidence refusal; fails_when=either path replaces the newer Supported mark with not-checked
-  it("does not overwrite a newer settled verdict on repeated bad-evidence report or finalization", async () => {
+  // protects=#3961 & PR review 4735690089: neither a repeated bad-evidence report nor finalizeUnkept overwrites a verdict that settled after the first bad-evidence refusal, whether in a newer mark or in place, in the mark a running check had already put on the sentence; fails_when=either path replaces that Supported mark with not-checked
+  it.each([
+    { settled: "in a newer mark", inPlace: false },
+    { settled: "in place, in the mark a running check had put there", inPlace: true },
+  ])(
+    "does not overwrite a verdict that settled $settled on repeated bad-evidence report or finalization",
+    async ({ inPlace }) => {
+      const GOOD_TEXT = "Revenue was $100.";
+      const BAD_TEXT = "Costs were $40.";
+      let clockMs = Date.parse("2026-11-30T00:00:00.000Z");
+      const { core, dataDir } = await startAgentsCore(
+        checkingModel({}, []),
+        { now: () => new Date(clockMs) },
+        { modelSetUp: false },
+      );
+      try {
+        const sources = await createSourceFolder();
+        const [goodDoc, badDoc] = await addAndProcess(core, [
+          await writeSourceFile(sources, "good.md", GOOD_TEXT),
+          await writeSourceFile(sources, "bad.md", BAD_TEXT),
+        ]);
+        if (!goodDoc || !badDoc) throw new Error("Documents missing.");
+        const folder = await core.createLibraryGroup({ name: "NewerGuard", description: "" });
+        await core.assignDocumentGroup(goodDoc.id, folder.id);
+        await core.assignDocumentGroup(badDoc.id, folder.id);
+        await core.setAgentsEnabled(true);
+        const { pairing, launch } = await core.connectAgent({
+          name: "Claude Desktop",
+          client: "claude-desktop",
+          folderIds: [folder.id],
+        });
+
+        const mindRepeat = await core.createMind({ title: "Newer repeat", folderId: folder.id });
+        const clientRepeat = await connectToMind(core, mindRepeat.id);
+        writeMind(clientRepeat, [
+          note("Sentence 1 states fact 1."),
+          note("Sentence 2 states fact 2."),
+        ]);
+        await clientRepeat.settled();
+
+        const mindTimeout = await core.createMind({ title: "Newer timeout", folderId: folder.id });
+        const clientTimeout = await connectToMind(core, mindTimeout.id);
+        writeMind(clientTimeout, [
+          note("Sentence 1 states fact 1."),
+          note("Sentence 2 states fact 2."),
+        ]);
+        await clientTimeout.settled();
+
+        await core.askAgent({
+          pairingId: pairing.id,
+          mindId: mindRepeat.id,
+          ask: { kind: "check" },
+        });
+        await core.askAgent({
+          pairingId: pairing.id,
+          mindId: mindTimeout.id,
+          ask: { kind: "check" },
+        });
+        const agent = await connectLegacyAgent(launch);
+        try {
+          const pBad = structured<{ passages: { passageId: string }[] }>(
+            await agent.callTool({ name: "search", arguments: { query: "Costs $40" } }),
+          ).passages[0]?.passageId;
+          const badToken =
+            structured<{ citations: { cite: string | null }[] }>(
+              await agent.callTool({
+                name: "cite",
+                arguments: { citations: [{ passageId: pBad ?? "", quote: BAD_TEXT }] },
+              }),
+            ).citations[0]?.cite ?? "";
+          corruptCitationRange(dataDir, badToken, 3, null);
+
+          const writeNewerSupported = (
+            client: Awaited<ReturnType<typeof connectToMind>>,
+            markId: string,
+            state: ClaimCheckAttributes["state"] = "supported",
+          ) => {
+            client.doc.transact(() => {
+              const block = client.blocks.get(0);
+              if (!(block instanceof Y.XmlElement)) throw new Error("Block missing.");
+              markSentence(block, 0, "Sentence 1 states fact 1.".length, {
+                id: markId,
+                request: "req-newer",
+                action: "check-against-documents",
+                state,
+                reason: null,
+                detail: null,
+                providerId: null,
+                modelId: "Built-in",
+                text: "Sentence 1 states fact 1.",
+                evidence: {
+                  passageId: "p-good",
+                  documentId: goodDoc.id,
+                  documentName: goodDoc.name,
+                  contentHash: goodDoc.contentHash ?? "hash",
+                  pageFrom: 1,
+                  pageTo: 1,
+                  location: { kind: "page", from: 1, to: 1 },
+                  quote: GOOD_TEXT,
+                  check: "found",
+                  checkReason: null,
+                },
+                says: "Supported.",
+                unsupported: null,
+                calculation: null,
+                citedCaseUnchecked: false,
+                citedCaseFound: false,
+                scope: { folderId: folder.id, widened: false },
+                versions: [{ documentId: goodDoc.id, contentHash: goodDoc.contentHash ?? "hash" }],
+                excluded: [],
+                checkedAt: "2026-11-30T00:01:00.000Z",
+              });
+            });
+          };
+          const repeatMarkId = inPlace ? "running-repeat-mark" : "newer-repeat-mark";
+          const timeoutMarkId = inPlace ? "running-timeout-mark" : "newer-timeout-mark";
+
+          // Case A (4735690089): first bad report on sentence 1 -> newer Supported mark written ->
+          // repeating the same bad report skips overwriting the newer Supported verdict.
+          const givenRepeat = structured<{ task: string }>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: mindRepeat.id },
+            }),
+          );
+          if (inPlace) {
+            writeNewerSupported(clientRepeat, repeatMarkId, "checking");
+            await clientRepeat.settled();
+          }
+          const firstRepeat = structured<{ unconfirmed: number[] }>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: mindRepeat.id,
+                task: givenRepeat.task,
+                results: [
+                  { n: 1, verdict: "supported", cites: [badToken], explanation: "Bad cite." },
+                ],
+              },
+            }),
+          );
+          expect(firstRepeat.unconfirmed).toEqual([1]);
+
+          writeNewerSupported(clientRepeat, repeatMarkId);
+          await clientRepeat.settled();
+
+          // Repeat the same bad report on sentence 1: newer-verdict guard must keep Supported intact.
+          structured(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: mindRepeat.id,
+                task: givenRepeat.task,
+                results: [
+                  {
+                    n: 1,
+                    verdict: "supported",
+                    cites: [badToken],
+                    explanation: "Repeated bad cite.",
+                  },
+                ],
+              },
+            }),
+          );
+          await clientRepeat.settled();
+          const markRepeat = markedSentences(clientRepeat.blocks).find(
+            ({ check }) => check.text === "Sentence 1 states fact 1.",
+          );
+          expect(markRepeat?.check.state).toBe("supported");
+          expect(markRepeat?.check.id).toBe(repeatMarkId);
+
+          // Case B: first bad report on mindTimeout -> newer Supported mark written -> ask expires
+          // (triggering finalizeUnkept) -> newer Supported verdict stays intact and unkept is 0.
+          const givenTimeout = structured<{ task: string }>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: mindTimeout.id },
+            }),
+          );
+          if (inPlace) {
+            writeNewerSupported(clientTimeout, timeoutMarkId, "checking");
+            await clientTimeout.settled();
+          }
+          const firstTimeout = structured<{ unconfirmed: number[] }>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: mindTimeout.id,
+                task: givenTimeout.task,
+                results: [
+                  { n: 1, verdict: "supported", cites: [badToken], explanation: "Bad cite." },
+                ],
+              },
+            }),
+          );
+          expect(firstTimeout.unconfirmed).toEqual([1]);
+
+          writeNewerSupported(clientTimeout, timeoutMarkId);
+          await clientTimeout.settled();
+
+          const endedAsks: AskedCheckEnd[] = [];
+          core.on("agents.askedCheckEnded", (end) => endedAsks.push(end));
+          clockMs += ASKED_CHECK_MS + 1_000;
+          // Touch the expired ask through check_mind_yourself to trigger expiry and finalization.
+          refusal(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: mindTimeout.id },
+            }),
+          );
+          expect(endedAsks).toContainEqual({
+            pairingId: pairing.id,
+            mindId: mindTimeout.id,
+            reason: "timeout",
+          });
+          await clientTimeout.settled();
+          const markTimeout = markedSentences(clientTimeout.blocks).find(
+            ({ check }) => check.text === "Sentence 1 states fact 1.",
+          );
+          expect(markTimeout?.check.state).toBe("supported");
+          expect(markTimeout?.check.id).toBe(timeoutMarkId);
+        } finally {
+          await agent.close();
+        }
+      } finally {
+        await core.close();
+      }
+    },
+  );
+
+  // protects=#3961 & PR review 4737081433: when another run lands a verdict on a sentence after this run's first bad-evidence refusal, this run's identical report counts as a first refusal again and never replaces that verdict with not-checked; fails_when=the repeat ends the sentence not-checked over the other run's Supported
+  it("never replaces another run's verdict when this run repeats a bad-evidence report the other run repaired", async () => {
     const GOOD_TEXT = "Revenue was $100.";
     const BAD_TEXT = "Costs were $40.";
-    let clockMs = Date.parse("2026-11-30T00:00:00.000Z");
     const { core, dataDir } = await startAgentsCore(
       checkingModel({}, []),
-      { now: () => new Date(clockMs) },
+      {},
       { modelSetUp: false },
     );
     try {
       const sources = await createSourceFolder();
-      const [goodDoc, badDoc] = await addAndProcess(core, [
+      const docs = await addAndProcess(core, [
         await writeSourceFile(sources, "good.md", GOOD_TEXT),
         await writeSourceFile(sources, "bad.md", BAD_TEXT),
       ]);
-      if (!goodDoc || !badDoc) throw new Error("Documents missing.");
-      const folder = await core.createLibraryGroup({ name: "NewerGuard", description: "" });
-      await core.assignDocumentGroup(goodDoc.id, folder.id);
-      await core.assignDocumentGroup(badDoc.id, folder.id);
+      const folder = await core.createLibraryGroup({ name: "Repaired", description: "" });
+      for (const doc of docs) await core.assignDocumentGroup(doc.id, folder.id);
       await core.setAgentsEnabled(true);
-      const { pairing, launch } = await core.connectAgent({
+      const repairing = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const asked = await core.connectAgent({
         name: "Claude Desktop",
         client: "claude-desktop",
         folderIds: [folder.id],
       });
-
-      const mindRepeat = await core.createMind({ title: "Newer repeat", folderId: folder.id });
-      const clientRepeat = await connectToMind(core, mindRepeat.id);
-      writeMind(clientRepeat, [
-        note("Sentence 1 states fact 1."),
-        note("Sentence 2 states fact 2."),
-      ]);
-      await clientRepeat.settled();
-
-      const mindTimeout = await core.createMind({ title: "Newer timeout", folderId: folder.id });
-      const clientTimeout = await connectToMind(core, mindTimeout.id);
-      writeMind(clientTimeout, [
-        note("Sentence 1 states fact 1."),
-        note("Sentence 2 states fact 2."),
-      ]);
-      await clientTimeout.settled();
-
-      await core.askAgent({ pairingId: pairing.id, mindId: mindRepeat.id, ask: { kind: "check" } });
-      await core.askAgent({
-        pairingId: pairing.id,
-        mindId: mindTimeout.id,
-        ask: { kind: "check" },
-      });
-      const agent = await connectLegacyAgent(launch);
+      const runB = await connectLegacyAgent(repairing.launch);
+      const runA = await connectLegacyAgent(asked.launch);
       try {
-        const pBad = structured<{ passages: { passageId: string }[] }>(
-          await agent.callTool({ name: "search", arguments: { query: "Costs $40" } }),
-        ).passages[0]?.passageId;
-        const badToken =
-          structured<{ citations: { cite: string | null }[] }>(
+        const { mindId } = structured<{ mindId: string }>(
+          await runB.callTool({
+            name: "create_mind",
+            arguments: { title: "Repaired", folderId: folder.id, markdown: GOOD_TEXT },
+          }),
+        );
+        await core.askAgent({ pairingId: asked.pairing.id, mindId, ask: { kind: "check" } });
+        const citeWith = async (agent: Agent, query: string, quote: string) => {
+          const { passages } = structured<{ passages: { passageId: string }[] }>(
+            await agent.callTool({ name: "search", arguments: { query } }),
+          );
+          const { citations } = structured<{ citations: { cite: string | null }[] }>(
             await agent.callTool({
               name: "cite",
-              arguments: { citations: [{ passageId: pBad ?? "", quote: BAD_TEXT }] },
+              arguments: { citations: [{ passageId: passages[0]?.passageId ?? "", quote }] },
             }),
-          ).citations[0]?.cite ?? "";
-        corruptCitationRange(dataDir, badToken, 3, null);
-
-        // Case A (4735690089): first bad report on sentence 1 -> newer Supported mark written ->
-        // repeating the same bad report skips overwriting the newer Supported verdict.
-        const givenRepeat = structured<{ task: string }>(
-          await agent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: mindRepeat.id },
-          }),
-        );
-        const firstRepeat = structured<{ unconfirmed: number[] }>(
-          await agent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: mindRepeat.id,
-              task: givenRepeat.task,
-              results: [
-                { n: 1, verdict: "supported", cites: [badToken], explanation: "Bad cite." },
-              ],
-            },
-          }),
-        );
-        expect(firstRepeat.unconfirmed).toEqual([1]);
-
-        const writeNewerSupported = (
-          client: Awaited<ReturnType<typeof connectToMind>>,
-          markId: string,
-        ) => {
-          client.doc.transact(() => {
-            const block = client.blocks.get(0);
-            if (!(block instanceof Y.XmlElement)) throw new Error("Block missing.");
-            markSentence(block, 0, "Sentence 1 states fact 1.".length, {
-              id: markId,
-              request: "req-newer",
-              action: "check-against-documents",
-              state: "supported",
-              reason: null,
-              detail: null,
-              providerId: null,
-              modelId: "Built-in",
-              text: "Sentence 1 states fact 1.",
-              evidence: {
-                passageId: "p-good",
-                documentId: goodDoc.id,
-                documentName: goodDoc.name,
-                contentHash: goodDoc.contentHash ?? "hash",
-                pageFrom: 1,
-                pageTo: 1,
-                location: { kind: "page", from: 1, to: 1 },
-                quote: GOOD_TEXT,
-                check: "found",
-                checkReason: null,
-              },
-              says: "Supported.",
-              unsupported: null,
-              calculation: null,
-              citedCaseUnchecked: false,
-              citedCaseFound: false,
-              scope: { folderId: folder.id, widened: false },
-              versions: [{ documentId: goodDoc.id, contentHash: goodDoc.contentHash ?? "hash" }],
-              excluded: [],
-              checkedAt: "2026-11-30T00:01:00.000Z",
-            });
-          });
+          );
+          return citations[0]?.cite ?? "";
         };
+        const badToken = await citeWith(runA, "Costs $40", BAD_TEXT);
+        corruptCitationRange(dataDir, badToken, 3, null);
+        const reportBad = async (task: string) =>
+          structured<{ unconfirmed: number[] }>(
+            await runA.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task,
+                results: [{ n: 1, verdict: "supported", cites: [badToken] }],
+              },
+            }),
+          );
 
-        writeNewerSupported(clientRepeat, "newer-repeat-mark");
-        await clientRepeat.settled();
+        const givenA = structured<{ task: string }>(
+          await runA.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        expect((await reportBad(givenA.task)).unconfirmed).toEqual([1]);
 
-        // Repeat the same bad report on sentence 1: newer-verdict guard must keep Supported intact.
-        structured(
-          await agent.callTool({
+        const givenB = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await runB.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        expect(givenB.sentences.map(({ text }) => text)).toEqual([GOOD_TEXT]);
+        const goodToken = await citeWith(runB, "Revenue $100", GOOD_TEXT);
+        const landedB = structured<{ marked: number }>(
+          await runB.callTool({
             name: "report_check",
             arguments: {
-              mindId: mindRepeat.id,
-              task: givenRepeat.task,
-              results: [
-                {
-                  n: 1,
-                  verdict: "supported",
-                  cites: [badToken],
-                  explanation: "Repeated bad cite.",
-                },
-              ],
+              mindId,
+              task: givenB.task,
+              results: [{ n: 1, verdict: "supported", cites: [goodToken] }],
             },
           }),
         );
-        await clientRepeat.settled();
-        const markRepeat = markedSentences(clientRepeat.blocks).find(
-          ({ check }) => check.text === "Sentence 1 states fact 1.",
-        );
-        expect(markRepeat?.check.state).toBe("supported");
-        expect(markRepeat?.check.id).toBe("newer-repeat-mark");
+        expect(landedB.marked).toBe(1);
+        const client = await connectToMind(core, mindId);
+        await client.settled();
+        const repaired = markedSentences(client.blocks)[0]?.check;
+        expect(repaired?.state).toBe("supported");
 
-        // Case B: first bad report on mindTimeout -> newer Supported mark written -> ask expires
-        // (triggering finalizeUnkept) -> newer Supported verdict stays intact and unkept is 0.
-        const givenTimeout = structured<{ task: string }>(
-          await agent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: mindTimeout.id },
-          }),
-        );
-        const firstTimeout = structured<{ unconfirmed: number[] }>(
-          await agent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId: mindTimeout.id,
-              task: givenTimeout.task,
-              results: [
-                { n: 1, verdict: "supported", cites: [badToken], explanation: "Bad cite." },
-              ],
-            },
-          }),
-        );
-        expect(firstTimeout.unconfirmed).toEqual([1]);
-
-        writeNewerSupported(clientTimeout, "newer-timeout-mark");
-        await clientTimeout.settled();
-
-        const endedAsks: AskedCheckEnd[] = [];
-        core.on("agents.askedCheckEnded", (end) => endedAsks.push(end));
-        clockMs += ASKED_CHECK_MS + 1_000;
-        // Touch the expired ask through check_mind_yourself to trigger expiry and finalization.
-        refusal(
-          await agent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: mindTimeout.id },
-          }),
-        );
-        expect(endedAsks).toContainEqual({
-          pairingId: pairing.id,
-          mindId: mindTimeout.id,
-          reason: "timeout",
-        });
-        await clientTimeout.settled();
-        const markTimeout = markedSentences(clientTimeout.blocks).find(
-          ({ check }) => check.text === "Sentence 1 states fact 1.",
-        );
-        expect(markTimeout?.check.state).toBe("supported");
-        expect(markTimeout?.check.id).toBe("newer-timeout-mark");
+        expect((await reportBad(givenA.task)).unconfirmed).toEqual([1]);
+        await client.settled();
+        const kept = markedSentences(client.blocks)[0]?.check;
+        expect(kept?.state).toBe("supported");
+        expect(kept?.id).toBe(repaired?.id);
       } finally {
-        await agent.close();
+        await runA.close();
+        await runB.close();
       }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 & PR review 4737081440: a check the User's AI runs in the background (a shared run) never ends a sentence not-checked over a verdict another check wrote after its bad-evidence refusal, while a sentence with no newer verdict still ends not-checked; fails_when=the shared run's end replaces the newer Supported mark with not-checked
+  it("keeps a newer Supported mark when a shared run ends with that sentence's evidence refused", async () => {
+    const GOOD_TEXT = "Revenue was $100.";
+    const BAD_TEXT = "Costs were $40.";
+    const NEWER = "Sentence 1 states fact 1.";
+    const LEFT = "Sentence 2 states fact 2.";
+    let dataDir = "";
+    let client: Awaited<ReturnType<typeof connectToMind>> | null = null;
+    let folderId = "";
+    const runner = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const { passages } = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "Costs $40" } }),
+      );
+      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: { citations: [{ passageId: passages[0]?.passageId ?? "", quote: BAD_TEXT }] },
+        }),
+      );
+      const badToken = citations[0]?.cite ?? "";
+      corruptCitationRange(dataDir, badToken, 3, null);
+      const refused = structured<{ unconfirmed: number[] }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: given.sentences.map(({ n }) => ({
+              n,
+              verdict: "supported",
+              cites: [badToken],
+            })),
+          },
+        }),
+      );
+      expect(refused.unconfirmed).toHaveLength(2);
+      const newer = client;
+      if (!newer) throw new Error("Note missing.");
+      newer.doc.transact(() => {
+        const block = newer.blocks.get(0);
+        if (!(block instanceof Y.XmlElement)) throw new Error("Block missing.");
+        markSentence(block, 0, NEWER.length, {
+          id: "built-in-mark",
+          request: "req-built-in",
+          action: "check-against-documents",
+          state: "supported",
+          reason: null,
+          detail: null,
+          providerId: null,
+          modelId: "Built-in",
+          text: NEWER,
+          evidence: null,
+          says: "Supported.",
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId, widened: false },
+          versions: [],
+          excluded: [],
+          checkedAt: "2026-11-30T00:01:00.000Z",
+        });
+      });
+      await newer.settled();
+      await agent.close();
+      return { kind: "finished", reply: "Stopped." };
+    });
+    const started = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: runner },
+      { modelSetUp: false },
+    );
+    const { core } = started;
+    dataDir = started.dataDir;
+    try {
+      const sources = await createSourceFolder();
+      const docs = await addAndProcess(core, [
+        await writeSourceFile(sources, "good.md", GOOD_TEXT),
+        await writeSourceFile(sources, "bad.md", BAD_TEXT),
+      ]);
+      const folder = await core.createLibraryGroup({ name: "SharedNewer", description: "" });
+      folderId = folder.id;
+      for (const doc of docs) await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: false,
+      });
+      const mind = await core.createMind({ title: "Shared newer", folderId: folder.id });
+      client = await connectToMind(core, mind.id);
+      writeMind(client, [note(NEWER), note(LEFT)]);
+      await client.settled();
+
+      const ends: OwnAiCheckEnd[] = [];
+      core.on("agents.ownCheck", (end) => ends.push(end));
+      await core.checkWithOwnAi(mind.id);
+      await expect.poll(() => ends.length).toBeGreaterThan(0);
+      await client.settled();
+
+      const marks = markedSentences(client.blocks);
+      const newer = marks.find(({ check }) => check.text === NEWER)?.check;
+      expect(newer?.id).toBe("built-in-mark");
+      expect(newer?.state).toBe("supported");
+      const left = marks.find(({ check }) => check.text === LEFT)?.check;
+      expect(left?.state).toBe("not-checked");
+      expect(left?.reason).toBe("evidence-unkept");
     } finally {
       await core.close();
     }

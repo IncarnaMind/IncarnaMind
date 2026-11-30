@@ -428,6 +428,202 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     expect(await away.ended()).toMatchObject({ outcome: "failed", problem: "access" });
   });
 
+  // protects=a check whose every sentence got its mark before a limit stopped the run is done, and says so; one stopped part way, a check of every sentence again among them, keeps the marks that landed and is told so with why it stopped; one that marked nothing is told only why it stopped (#3955); fails_when=a complete check reads "Claude Code stopped before it finished", or a partial one hides that its marks stay
+  it("lands a check done before a limit stopped it, and keeps the marks of one stopped part way", async () => {
+    const complete = await written(
+      runner(async (agent, request) => {
+        await checks(agent, request);
+        return { kind: "failed", reason: "too-much" };
+      }).adapter,
+    );
+    await complete.core.checkWithOwnAi(complete.mindId);
+    expect(await complete.ended()).toEqual({
+      mindId: complete.mindId,
+      pairingId: complete.claude.pairing.id,
+      outcome: "landed",
+      problem: null,
+    });
+    expect(await complete.marks()).toEqual([
+      [SPRING, "supported"],
+      [NEAP, "contradicted"],
+    ]);
+
+    const partial = await written(
+      runner(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        const given = await sentencesOf(agent, mindId);
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "spring tides" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: passages.map(({ passageId }) => ({
+                passageId,
+                quote: "Spring tides happen twice a month",
+              })),
+            },
+          }),
+        );
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: given.task,
+              results: [
+                {
+                  n: given.sentences.find((each) => each.text === SPRING)?.n,
+                  verdict: "supported",
+                  cites: [citations.find((each) => each.cite !== null)?.cite ?? ""],
+                },
+              ],
+            },
+          }),
+        );
+        return { kind: "failed", reason: "timeout" };
+      }).adapter,
+    );
+    await partial.core.checkWithOwnAi(partial.mindId);
+    expect(await partial.ended()).toMatchObject({
+      outcome: "failed",
+      problem: "timeout",
+      marked: true,
+    });
+    expect(await partial.marks()).toEqual([[SPRING, "supported"]]);
+
+    // Asked to judge every sentence again, it judged one before the limit: the other's older
+    // mark doesn't make the check done.
+    let presses = 0;
+    const again = await written(
+      runner(async (agent, request) => {
+        presses++;
+        if (presses === 1) return checks(agent, request);
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again: true } }),
+        );
+        expect(given.sentences.map((each) => each.text)).toEqual([SPRING, NEAP]);
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "spring tides" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: passages.map(({ passageId }) => ({
+                passageId,
+                quote: "Spring tides happen twice a month",
+              })),
+            },
+          }),
+        );
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: given.task,
+              results: [
+                {
+                  n: given.sentences.find((each) => each.text === SPRING)?.n,
+                  verdict: "supported",
+                  cites: [citations.find((each) => each.cite !== null)?.cite ?? ""],
+                },
+              ],
+            },
+          }),
+        );
+        return { kind: "failed", reason: "too-much" };
+      }).adapter,
+    );
+    await again.core.checkWithOwnAi(again.mindId);
+    expect(await again.ended()).toMatchObject({ outcome: "landed" });
+    await again.core.checkWithOwnAi(again.mindId);
+    await expect.poll(() => again.ends.length).toBe(2);
+    expect(again.ends[1]).toMatchObject({ outcome: "failed", problem: "too-much", marked: true });
+
+    // A report that marked nothing, then the limit: nothing stays to speak of.
+    const none = await written(
+      runner(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        const given = await sentencesOf(agent, mindId);
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: { mindId, task: given.task, results: [] },
+          }),
+        );
+        return { kind: "failed", reason: "too-much" };
+      }).adapter,
+    );
+    await none.core.checkWithOwnAi(none.mindId);
+    const ended = await none.ended();
+    expect(ended).toMatchObject({ outcome: "failed", problem: "too-much" });
+    expect(ended).not.toHaveProperty("marked");
+  });
+
+  // protects=a check cut by a limit before its own runs judged anything is told why it stopped, with no word of marks, while the User's own session of the same AI checks part of the Note meanwhile; fails_when=another connection's report makes the check read done, or says its marks stay (#3955)
+  it("counts no other connection's report for a check cut before it judged anything", async () => {
+    const holder: { outside: Agent | null } = { outside: null };
+    const run = runner(async (_agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const outside = holder.outside;
+      if (!outside) throw new Error("no outside connection");
+      const given = await sentencesOf(outside, mindId);
+      const { passages } = structured<{ passages: { passageId: string }[] }>(
+        await outside.callTool({ name: "search", arguments: { query: "spring tides" } }),
+      );
+      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+        await outside.callTool({
+          name: "cite",
+          arguments: {
+            citations: passages.map(({ passageId }) => ({
+              passageId,
+              quote: "Spring tides happen twice a month",
+            })),
+          },
+        }),
+      );
+      structured(
+        await outside.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: [
+              {
+                n: given.sentences.find((each) => each.text === SPRING)?.n,
+                verdict: "supported",
+                cites: [citations.find((each) => each.cite !== null)?.cite ?? ""],
+              },
+            ],
+          },
+        }),
+      );
+      return { kind: "failed", reason: "too-much" };
+    });
+    const ctx = await written(run.adapter);
+    await ctx.core.updateAgent(ctx.claude.pairing.id, { propose: true });
+    const outside = await connectLegacyAgent(ctx.claude.launch);
+    const made = structured<{ mindId: string }>(
+      await outside.callTool({
+        name: "create_mind",
+        arguments: { title: "Tide notes, by Claude", markdown: `${SPRING}\n\n${NEAP}` },
+      }),
+    );
+    holder.outside = outside;
+    await ctx.core.checkWithOwnAi(made.mindId);
+    const end = await ctx.ended();
+    expect(end).toMatchObject({ outcome: "failed", problem: "too-much" });
+    expect(end).not.toHaveProperty("marked");
+    const left = structured<{ sentences: { n: number; text: string }[] }>(
+      await outside.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
+    );
+    expect(left.sentences.map((each) => each.text)).toContain(NEAP);
+  }, 60_000);
+
   // protects=a check run reads only the pairing's Folders: it cites no file by its path, so nothing on the computer is opened or added, and a Citation the agent got for a file by its path on its own connection marks nothing in the run; fails_when=a check run opens any file the User's account can read, or rests a mark on one outside the Folders
   it("cites no file by its path, and rests no mark on a file cited elsewhere", async () => {
     const elsewhere = await createSourceFolder();

@@ -3,11 +3,13 @@
  * its own chat (whether cleanly, with unkept sentences, or after a repeated refusal), the Note's
  * asked line stops saying working immediately and shows plain non-blaming wording with Try again.
  */
+import { join } from "node:path";
 import { DOMParser } from "linkedom";
 import type { ComponentType } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import type { Core } from "../../src/core";
+import { type Core, DATABASE_FILE } from "../../src/core";
 import { type AgentPairing, ALL_SHARED_ID, ASKED_CHECK_MS } from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
 import { translate } from "../../src/shared/i18n";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -99,7 +101,7 @@ const { AskedCheckLine }: { AskedCheckLine: ComponentType<{ mindId: string }> } 
 let unmount: (() => Promise<void>) | null = null;
 let closeAgent: (() => Promise<void>) | null = null;
 
-async function setup() {
+async function setup(lines: readonly string[] = ["Revenue was $100."]) {
   const dataDir = await createTempDataFolder();
   real = startCore(dataDir, {
     agents: {
@@ -121,7 +123,10 @@ async function setup() {
   if (!doc) throw new Error("Document missing.");
   const mind = await real.createMind({ title: "Asked check", folderId: null });
   const client = await connectToMind(real, mind.id);
-  writeMind(client, [note("Revenue was $100.")]);
+  writeMind(
+    client,
+    lines.map((line) => note(line)),
+  );
   await client.settled();
 
   useAppStore.setState({
@@ -144,8 +149,143 @@ async function setup() {
     await agent.close();
   };
 
-  return { core: real, pairing: pairing as AgentPairing, mind, agent, host };
+  return { core: real, pairing: pairing as AgentPairing, mind, agent, host, dataDir };
 }
+
+type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
+interface Part {
+  task: string;
+  sentences: { n: number; text: string }[];
+  more?: string;
+}
+
+/** More sentences than one check result holds (#3972), so a check hands them out in parts. */
+const ROUTES = Array.from(
+  { length: 240 },
+  (_, i) =>
+    `Route ${i + 1} carried ${1_000 + i} passengers in 2025 on the summer timetable that the harbour board agreed with the crews, the pier staff and the ticket office for every crossing of the estuary between the north landing and the old town quay.`,
+);
+const KEPT_QUOTE = "The ferry carried 212,000 passengers in 2025.";
+const LOST_QUOTE = "The second ramp opens in 2027.";
+
+/** A Note of `ROUTES`, a Document to cite, and one whose evidence IncarnaMind can't keep. */
+async function setupParts() {
+  const ctx = await setup(ROUTES);
+  const sources = await createSourceFolder();
+  const [kept, lost] = await addAndProcess(ctx.core, [
+    await writeSourceFile(sources, "kept.md", KEPT_QUOTE),
+    await writeSourceFile(sources, "lost.md", LOST_QUOTE),
+  ]);
+  if (!kept || !lost) throw new Error("Documents missing.");
+  const db = openDatabase(join(ctx.dataDir, DATABASE_FILE));
+  try {
+    db.run(
+      `CREATE TRIGGER lose_evidence BEFORE INSERT ON retained_versions
+       WHEN NEW.document_id = '${lost.id}'
+       BEGIN SELECT RAISE(ABORT, 'Evidence not kept'); END`,
+    );
+  } finally {
+    db.close();
+  }
+  const citeOf = async (query: string, quote: string) => {
+    const { passages } = (await ctx.agent.callTool({ name: "search", arguments: { query } }))
+      .structuredContent as { passages: { passageId: string }[] };
+    const { citations } = (
+      await ctx.agent.callTool({
+        name: "cite",
+        arguments: { citations: [{ passageId: passages[0]?.passageId ?? "", quote }] },
+      })
+    ).structuredContent as { citations: { cite: string }[] };
+    return citations[0]?.cite ?? "";
+  };
+  const cites = {
+    kept: await citeOf("ferry passengers 2025", KEPT_QUOTE),
+    lost: await citeOf("second ramp 2027", LOST_QUOTE),
+  };
+  expect(cites.kept).not.toBe("");
+  expect(cites.lost).not.toBe("");
+  return { ...ctx, cites };
+}
+
+async function askCheck(core: Core, pairing: AgentPairing, mindId: string) {
+  await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+  await act(async () => {
+    rememberAsked(
+      pairing,
+      { kind: "check", mindId },
+      { copied: false, at: new Date().toISOString() },
+    );
+  });
+}
+
+const partOf = (agent: Agent, mindId: string) =>
+  act(async () => {
+    const result = await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } });
+    return result.structuredContent as Part;
+  });
+
+/** Reports every sentence of `part` Supported, those numbered in `lost` on the evidence lost. */
+const reportPart = (
+  agent: Agent,
+  mindId: string,
+  part: Part,
+  lost: ReadonlySet<number>,
+  cites: { kept: string; lost: string },
+) =>
+  act(async () => {
+    const result = await agent.callTool({
+      name: "report_check",
+      arguments: {
+        mindId,
+        task: part.task,
+        results: part.sentences.map(({ n }) => ({
+          n,
+          verdict: "supported",
+          cites: [lost.has(n) ? cites.lost : cites.kept],
+        })),
+      },
+    });
+    return result.structuredContent as { unconfirmed: number[]; next: string | null };
+  });
+
+/**
+ * Checks the Note part by part until its last part, citing the evidence lost for the first
+ * sentence of the first part and the last of the last: the sentences each part held, in order.
+ */
+async function checkInParts(
+  agent: Agent,
+  mindId: string,
+  cites: { kept: string; lost: string },
+  host: HTMLElement,
+  first?: Part,
+) {
+  const parts: Part[] = [];
+  for (;;) {
+    const part = parts.length === 0 && first ? first : await partOf(agent, mindId);
+    parts.push(part);
+    const last = part.more === undefined;
+    const lost = new Set([
+      ...(parts.length === 1 ? [part.sentences[0]?.n ?? 0] : []),
+      ...(last ? [part.sentences.at(-1)?.n ?? 0] : []),
+    ]);
+    const reported = await reportPart(agent, mindId, part, lost, cites);
+    expect(reported.unconfirmed).toEqual([]);
+    if (last) return parts;
+    expect(stateOf(host)).toBe("working");
+  }
+}
+
+const stateOf = (host: HTMLElement) =>
+  host.querySelector('[data-testid="checks-asked"]')?.getAttribute("data-state") ?? null;
+const timesHanded = (parts: readonly Part[]) => {
+  const times = new Map<string, number>();
+  for (const { text } of parts.flatMap((part) => part.sentences)) {
+    times.set(text, (times.get(text) ?? 0) + 1);
+  }
+  return times;
+};
+const unkeptWords = (count: number) =>
+  translate("en", "agents.ownCheck.problem.evidence-unkept.many", { count: String(count) });
 
 describe("asked-in-chat check stops showing working when the core ends the ask (#3961)", () => {
   beforeAll(async () => {
@@ -522,4 +662,57 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
     });
     expect(host.querySelector('[data-testid="checks-asked"]')).toBeNull();
   });
+  // protects=#3961 with #3972's bound: a check handed out in three or more parts leaves each sentence whose evidence couldn't be kept out of its later parts, ends once the rest are judged with the count of every part, and the asked line leaves working; fails_when=the line stays working, an unkept sentence is handed out twice, or the count covers one part only
+  test("ends a check handed out in three or more parts, counting every part's unkept sentences and handing none out twice", async () => {
+    const { core, pairing, mind, agent, host, cites } = await setupParts();
+    await askCheck(core, pairing, mind.id);
+
+    const parts = await checkInParts(agent, mind.id, cites, host);
+
+    expect(parts.length).toBeGreaterThanOrEqual(3);
+    const times = timesHanded(parts);
+    expect(times.size).toBe(ROUTES.length);
+    expect([...times.values()].every((each) => each === 1)).toBe(true);
+    expect(stateOf(host)).toBe("failed");
+    expect(host.querySelector('[data-testid="checks-asked"]')?.textContent).toBe(unkeptWords(2));
+  }, 120_000);
+
+  // protects=#3961: a sentence a check ended with its evidence unkept is done for that check only: Try again starts the next check, whose check_mind_yourself hands it out again, checks it and leaves working; fails_when=the next check leaves those sentences out or the line stays working
+  test("hands the unkept sentences out again when Try again starts the next check", async () => {
+    const { core, pairing, mind, agent, host, cites } = await setupParts();
+    await askCheck(core, pairing, mind.id);
+    const parts = await checkInParts(agent, mind.id, cites, host);
+    const unkept = [parts[0]?.sentences[0]?.text, parts.at(-1)?.sentences.at(-1)?.text];
+    expect(stateOf(host)).toBe("failed");
+
+    await askCheck(core, pairing, mind.id);
+    const again = await partOf(agent, mind.id);
+    expect(again.sentences.map(({ text }) => text)).toEqual(unkept);
+    expect(stateOf(host)).toBe("working");
+    const reported = await reportPart(agent, mind.id, again, new Set(), cites);
+    expect(reported.unconfirmed).toEqual([]);
+    expect(host.querySelector('[data-testid="checks-asked"]')).toBeNull();
+  }, 120_000);
+
+  // protects=#3961: an agent that starts over with check_mind_yourself in the middle of a part begins a new run of the same check: the new run hands out what is still to judge, the earlier run's unkept sentence again, and still ends, counting its own unkept sentences, so the asked line leaves working; fails_when=the check never ends, stays working, or the new run hands a sentence out twice
+  test("ends the check when the agent starts over in the middle of a part, in a new run", async () => {
+    const { core, pairing, mind, agent, host, cites } = await setupParts();
+    await askCheck(core, pairing, mind.id);
+    const first = await partOf(agent, mind.id);
+    const firstLost = first.sentences[0];
+    await reportPart(agent, mind.id, first, new Set([firstLost?.n ?? 0]), cites);
+    const second = await partOf(agent, mind.id);
+    expect(second.sentences.map(({ text }) => text)).not.toContain(firstLost?.text);
+
+    const restarted = await partOf(agent, mind.id);
+    expect(restarted.sentences[0]?.text).toBe(firstLost?.text);
+    expect(restarted.sentences.map(({ text }) => text)).toContain(second.sentences[0]?.text);
+    const parts = await checkInParts(agent, mind.id, cites, host, restarted);
+
+    const times = timesHanded(parts);
+    expect([...times.values()].every((each) => each === 1)).toBe(true);
+    expect(times.size).toBe(ROUTES.length - first.sentences.length + 1);
+    expect(stateOf(host)).toBe("failed");
+    expect(host.querySelector('[data-testid="checks-asked"]')?.textContent).toBe(unkeptWords(2));
+  }, 120_000);
 });

@@ -957,7 +957,9 @@ export function createChecks(options: ChecksOptions) {
                 ? value
                 : value == null
                   ? null
-                  : String(value);
+                  : typeof value === "object" || typeof value === "function"
+                    ? "[object]"
+                    : String(value);
             options.watch.log.warn("checks.retainEvidence.skipped", {
               mindId: ownerId,
               markId,
@@ -1876,9 +1878,11 @@ export function createChecks(options: ChecksOptions) {
       every = false,
       agentLibraryVersion?: string | null,
       draw?: { share: CheckShare; most: number },
+      peek = false,
+      runKey?: string,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw),
+        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek, runKey),
       ),
     landJudgedOutside: (
       mindId: string,
@@ -1899,6 +1903,20 @@ export function createChecks(options: ChecksOptions) {
     giveBackOutside: (task: string, share: CheckShare) => judgedOutside.giveBack(task, share),
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
+    keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
+      judgedOutside.keepOnly(mindId, task, ns),
+    markTooLongOutside: (
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agent: string,
+      task: string,
+      ns: readonly number[],
+      agentLibraryVersion?: string | null,
+      share?: CheckShare,
+    ) =>
+      withScopeMind(mindId, () =>
+        judgedOutside.markTooLong(mindId, reach, agent, task, ns, agentLibraryVersion, share),
+      ),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
     toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),

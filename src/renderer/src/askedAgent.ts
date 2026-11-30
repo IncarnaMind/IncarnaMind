@@ -56,11 +56,15 @@ export interface AgentAsked {
   background?: true;
   /** How many of the sentences that background check judges have a result so far (#3946). */
   progress?: { done: number; total: number };
-  /** Why the run didn't finish whole, with versions for one too old or unkept count (#3961). */
+  /**
+   * Why the run didn't finish whole, with versions for one too old or unkept count (#3961);
+   * `marked`, some of its marks landed before it stopped (#3955).
+   */
   problem?: {
     problem: OwnAiCheckProblem;
     versions?: { found: string; lowest: string };
     count?: number;
+    marked?: true;
   };
 }
 
@@ -256,6 +260,7 @@ function ended(end: OwnAiCheckEnd): void {
       problem: {
         problem: end.problem ?? "failed",
         ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
+        ...(end.marked && { marked: true }),
       },
     });
     return;
@@ -453,7 +458,7 @@ export function useAskedAgent(
               count > 1
             ? (`agents.ownCheck.problem.${problem}.many` as const)
             : (`agents.ownCheck.problem.${problem}` as const);
-  const words =
+  const why =
     now.state === "failed"
       ? t(problemKey, {
           agent,
@@ -461,6 +466,12 @@ export function useAskedAgent(
           lowest: now.problem?.versions?.lowest ?? "",
           ...(count !== undefined && { count: String(count) }),
         })
+      : "";
+  const words =
+    now.state === "failed"
+      ? now.problem?.marked
+        ? t("agents.ownCheck.marksStay", { why })
+        : why
       : now.state === "asked"
         ? t(now.copied ? "agents.asked.copied" : "agents.asked.opened", { agent })
         : now.state === "working"
