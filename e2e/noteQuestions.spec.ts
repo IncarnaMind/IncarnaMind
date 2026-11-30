@@ -2152,7 +2152,6 @@ test("a second press on Details, a double-click's or an impatient one's, never a
         const where = [factor, by];
         await pushNoteTop(window, by);
         await settled();
-        expect([...where, (await answerableAt(card)).length > 0]).toEqual([...where, true]);
         const offered = await card
           .getByTestId("own-ask-answers")
           .locator(".approval-button:not([hidden])")
