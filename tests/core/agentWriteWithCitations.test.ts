@@ -1,6 +1,7 @@
 /**
  * Writing and checking with inline citations and sentence handles (#3753).
  */
+import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -36,6 +37,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
+import { footnotesOf, part, unzip } from "../helpers/docx";
 import { handOver, started as startedHanded } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
@@ -84,9 +86,9 @@ interface ProposedOut {
   mindId: string;
   status: string;
   waiting: number;
-  markdown: string;
   version: string;
   citations: CitationOut[];
+  found: number;
   uncited: string[];
 }
 
@@ -95,6 +97,7 @@ interface CreatedOut {
   title: string;
   folder: string;
   citations: CitationOut[];
+  found: number;
   uncited: string[];
 }
 
@@ -329,20 +332,29 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     );
 
     expect(proposed.uncited).toEqual([]);
-    expect(proposed.citations).toHaveLength(3);
-    expect(proposed.citations.every((each) => each.check === "found" && !each.text)).toBe(true);
-    expect(proposed.citations[0]?.cite).toMatch(/^\[cite:[a-z0-9]{8}\]$/);
+    expect(proposed).toMatchObject({ found: 3, citations: [] });
 
     const activities = await core.listAgentActivity(pairing.id);
     expect(activities.filter((each) => each.tool === "cite")).toHaveLength(0);
 
     const inspected = await inspectMind(core, mind.id);
     expect(inspected.citations).toHaveLength(4);
+    expect(inspected.citations.map((each) => each.quote)).toEqual([
+      SPRING,
+      COLON_BRACKET,
+      SPRING,
+      NEAP,
+    ]);
+    expect(inspected.citations.every((each) => each.check === "found")).toBe(true);
     expect(inspected.text).not.toMatch(/\[cite:/);
     expect(inspected.text).not.toContain("[quote not found]");
 
-    const mintedToken = proposed.citations[0]?.cite ?? "";
-    const mixed = structured<CreatedOut>(
+    const namedAfter = structured<{ markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+    );
+    const mintedToken = /\[cite:[a-z0-9]{8}\]/.exec(namedAfter.markdown)?.[0] ?? "";
+    expect(mintedToken).toMatch(/^\[cite:[a-z0-9]{8}\]$/);
+    const mixed = structured<CreatedOut & { found: number }>(
       await agent.callTool({
         name: "create_mind",
         arguments: {
@@ -352,10 +364,11 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     expect(mixed.uncited).toEqual([]);
-    expect(mixed.citations).toHaveLength(2);
-    expect(mixed.citations.every((each) => each.check === "found")).toBe(true);
+    expect(mixed).toMatchObject({ found: 2, citations: [] });
     const mixedInspected = await inspectMind(core, mixed.mindId);
     expect(mixedInspected.citations).toHaveLength(2);
+    expect(mixedInspected.citations.map((each) => each.quote)).toEqual([SPRING, NEAP]);
+    expect(mixedInspected.citations.every((each) => each.check === "found")).toBe(true);
     expect(mixedInspected.text).not.toMatch(/\[cite:/);
     await agent.close();
   });
@@ -374,10 +387,11 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     );
 
     expect(created.uncited).toEqual([]);
-    expect(created.citations).toHaveLength(2);
-    expect(created.citations.every((each) => each.check === "found" && !each.text)).toBe(true);
+    expect(created).toMatchObject({ found: 2, citations: [] });
     const inspected = await inspectMind(core, created.mindId);
     expect(inspected.citations).toHaveLength(2);
+    expect(inspected.citations.map((each) => each.quote)).toEqual([EAST_ZH, SOUTH_ZH]);
+    expect(inspected.citations.every((each) => each.check === "found")).toBe(true);
     expect(inspected.text).not.toMatch(/\[cite:/);
 
     const activities = await core.listAgentActivity(pairing.id);
@@ -488,7 +502,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(proposed.uncited).toEqual(["Harbour boats double in winter."]);
+    expect(proposed.uncited).toEqual(["¶1: Harbour boats double in winter."]);
     const propInspected = await inspectMind(core, existing.id);
     expect(propInspected.citations).toHaveLength(0);
     expect(propInspected.text).not.toMatch(/\[cite:/);
@@ -528,9 +542,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       "Harbour fees are fixed annually.",
     ]);
 
-    const found = created.citations.find((each) => each.quote === SPRING);
-    expect(found?.check).toBe("found");
-    expect(found?.text).toBeUndefined();
+    expect(created).toMatchObject({ found: 1 });
 
     const notFound = created.citations.find(
       (each) => each.quote === "High winds double the tide height every Tuesday.",
@@ -645,10 +657,11 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(legacyProp.citations).toHaveLength(1);
-    expect(legacyProp.citations[0]?.check).toBe("found");
-    expect(legacyProp.citations[0]?.text).toBeUndefined();
-    expect(legacyProp.uncited).toEqual([]);
+    expect(legacyProp).toMatchObject({ found: 1, citations: [], uncited: [] });
+    const legacyInspected = await inspectMind(core, existing.id);
+    expect(legacyInspected.citations).toEqual([
+      expect.objectContaining({ quote: SPRING, check: "found" }),
+    ]);
     await agent.close();
   });
 
@@ -768,8 +781,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(created.uncited).toEqual([]);
-    expect(created.citations.filter((each) => each.check === "found")).toHaveLength(2);
+    expect(created).toMatchObject({ uncited: [], found: 2 });
     const fakeReport = created.citations.find((each) => each.cite === fakeHandle);
     expect(fakeReport?.check).toBe("unknown");
     expect(fakeReport?.text).toBe(translate("en", "agents.propose.citationUnknownHandle"));
@@ -810,9 +822,10 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       }),
     );
     expect(proposed.status).toBe("applied");
-    expect(proposed.citations.some((each) => each.check === "found" && each.quote === NEAP)).toBe(
-      true,
-    );
+    expect(proposed.found).toBe(1);
+    expect(proposed.citations).toEqual([]);
+    const afterNeap = await inspectMind(core, created.mindId);
+    expect(afterNeap.citations.map((each) => each.quote)).toEqual([SPRING, EAST_ZH, NEAP]);
 
     const toCheck = structured<{ task: string; sentences: { n: number; text: string }[] }>(
       await agent.callTool({
@@ -911,11 +924,12 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(fenced.citations.some((each) => each.check === "found" && each.quote === SPRING)).toBe(
-      true,
-    );
+    expect(fenced.found).toBe(1);
+    expect(fenced.citations).toEqual([]);
     const fencedInspected = await inspectMind(core, fenced.mindId);
-    expect(fencedInspected.citations).toHaveLength(1);
+    expect(fencedInspected.citations).toEqual([
+      expect.objectContaining({ quote: SPRING, check: "found" }),
+    ]);
     expect(fencedInspected.text).toContain(springHandle);
 
     await core.setNotCited(tides.id, true);
@@ -1085,7 +1099,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     expect(updatedShape?.citations).toHaveLength(1);
     expect(updatedShape?.citations?.[0]?.quote).toContain("42 boats");
 
-    const wordSaved = structured<{ citations: CitationOut[] }>(
+    const wordSaved = structured<{ mindId: string | null; citations: CitationOut[] }>(
       await agent.callTool({
         name: "save_as_word",
         arguments: {
@@ -1095,9 +1109,19 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(wordSaved.citations).toEqual([
-      expect.objectContaining({ check: "found", quote: expect.stringContaining("42 boats") }),
-    ]);
+    expect(wordSaved).toMatchObject({ found: 1, citations: [] });
+    expect(wordSaved.mindId).toBeTruthy();
+    const handedWord = await core.handedFileOf(wordSaved.mindId ?? "");
+    const wordDoc = (await core.listDocuments()).find(
+      (each) => each.id === handedWord?.file.documentId,
+    );
+    expect(wordDoc).toBeTruthy();
+    const wordZip = unzip(new Uint8Array(readFileSync(wordDoc?.path ?? "")));
+    const wordFootnotes = Object.values(footnotesOf(part(wordZip, "word/footnotes.xml")));
+    const wordXml = part(wordZip, "word/document.xml");
+    expect(wordFootnotes.join("\n")).toContain(survey.name);
+    expect(wordXml).toContain("42 boats");
+    expect(wordXml).not.toContain("[cite:");
     await agent.close();
 
     let replyHandle = "";
@@ -1224,10 +1248,15 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(created.uncited).toEqual([]);
-    expect(created.citations.filter((each) => each.check === "found")).toHaveLength(3);
+    expect(created).toMatchObject({ uncited: [], found: 3, citations: [] });
     const inspected = await inspectMind(core, created.mindId);
     expect(inspected.citations).toHaveLength(3);
+    expect(inspected.citations.map((each) => each.quote)).toEqual([
+      expect.stringContaining("Move the North crossing"),
+      expect.stringContaining("Inform the pier master"),
+      expect.stringContaining("The harbour can open"),
+    ]);
+    expect(inspected.citations.every((each) => each.check === "found")).toBe(true);
     expect(inspected.text).not.toMatch(/\[cite:/);
 
     const activity = await core.listAgentActivity(pairing.id);

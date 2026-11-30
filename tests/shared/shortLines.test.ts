@@ -24,7 +24,7 @@ const EXCEPTIONS: readonly Exception[] = [
   {
     why: "Sent to the User's own AI, as a request it reads or a Tool's result: a change to one is an AI change",
     pattern:
-      /^agents\.(ask|check|write|read|propose|handOver|cite|canvas|sorting|problem)\.|^agents\.notShared$/,
+      /^agents\.(ask|check|write|written|read|propose|handOver|cite|canvas|sorting|problem|mind|create|deck|search|request|analysis)\.|^agents\.notShared$/,
   },
   {
     why: "Read by a model: an instruction, a command's purpose, or a command's refusal as its Tool result",

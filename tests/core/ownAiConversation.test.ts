@@ -1575,14 +1575,15 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       const one = await change(first.version, [
         { paragraph: nameOf(first.markdown, FERRY), text: "The ferry carried 214,500 passengers." },
       ]);
-      seen.push(one.markdown);
-      const ferry = nameOf(one.markdown, "214,500");
-      const two = await change(one.version, [
+      const afterOne = await read();
+      seen.push(afterOne.markdown);
+      const ferry = nameOf(afterOne.markdown, "214,500");
+      await change(one.version, [
         { paragraph: ferry, text: "The ferry carried 214,500 passengers, a record." },
         { paragraph: `${ferry}+`, text: "Most of them travel before nine." },
-        { paragraph: nameOf(one.markdown, FARES), remove: true },
+        { paragraph: nameOf(afterOne.markdown, FARES), remove: true },
       ]);
-      seen.push(two.markdown);
+      seen.push((await read()).markdown);
       userTypes();
       seen.push((await read()).markdown);
       return { kind: "finished", reply: "Done." };
@@ -1661,12 +1662,12 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         }),
       );
       expect(done.status).toBe("applied");
-      seen.result = done.markdown;
       const again = structured<{ markdown: string; version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
       );
+      seen.result = again.markdown;
       seen.again = again.markdown;
-      seen.twice = structured(
+      const twice = structured<{ status: string }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -1676,18 +1677,23 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
+      const afterTwice = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      seen.twice = { status: twice.status, markdown: afterTwice.markdown };
       const other = structured<{ version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
       );
-      seen.elsewhere = structured<{ status: string; markdown: string }>(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId: otherId,
-            version: other.version,
-            changes: [{ paragraph: "¶1", remove: true }],
-          },
-        }),
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: otherId,
+          version: other.version,
+          changes: [{ paragraph: "¶1", remove: true }],
+        },
+      });
+      seen.elsewhere = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
       ).markdown;
       return { kind: "finished", reply: "Done." };
     });
@@ -1769,7 +1775,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       const other = structured<{ version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
       );
-      seen.elsewhere = structured<{ status: string; markdown: string }>(
+      seen.elsewhere = structured<{ status: string }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -1778,6 +1784,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             changes: [{ paragraph: "¶1", text: "Fares rose by a tenth." }],
           },
         }),
+      );
+      seen.elsewhereRead = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
       );
       seen.again = structured<{ markdown: string; version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
@@ -1791,6 +1800,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             changes: [{ paragraph: "¶2", text: "Fares rose by a tenth this year." }],
           },
         }),
+      );
+      seen.twiceRead = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
       );
       return { kind: "finished", reply: "Shortened the fares." };
     });
@@ -1811,9 +1823,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const again = seen.again as { markdown: string; version: string };
     expect(result.status).toBe("applied");
     expect(result.waitingInNote).toBe(0);
-    // The result and a later read show the change in, marked as this request's own: not waiting,
+    // A read back shows the change in, marked as this request's own: not waiting,
     // its Citation read back as a token, as an ordinary read gives it.
-    for (const markdown of [result.markdown, again.markdown]) {
+    for (const markdown of [again.markdown]) {
       expect(markdown).toContain(`¶2${yours} Fares rose by a tenth.`);
       expect(markdown).toContain(`${yours} The council meets the ferry company in January.`);
       expect(markdown).toMatch(
@@ -1826,17 +1838,19 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     }
     // An outside agent reads the Note as it is meanwhile; another Note's change waits there.
     expect((seen.outside as { markdown: string }).markdown).toContain(`¶2 ${waiting} ${FARES}`);
-    const elsewhere = seen.elsewhere as { status: string; markdown: string };
+    const elsewhere = seen.elsewhere as { status: string };
+    const elsewhereRead = seen.elsewhereRead as { markdown: string };
     expect(elsewhere.status).toBe("waiting");
-    expect(elsewhere.markdown).toContain(`¶1 ${waiting}`);
-    expect(elsewhere.markdown).not.toContain(yours);
+    expect(elsewhereRead.markdown).toContain(`¶1 ${waiting}`);
+    expect(elsewhereRead.markdown).not.toContain(yours);
     // Its names and version are the Note's, so a next change is placed as it reads, and replaces
     // the first there: in the Note once the request ends, never for the User to accept.
     expect(again.version).toBe(result.version);
-    const twice = seen.twice as { status: string; markdown: string; waitingInNote: number };
+    const twice = seen.twice as { status: string; waitingInNote: number };
+    const twiceRead = seen.twiceRead as { markdown: string };
     expect(twice.status).toBe("applied");
     expect(twice.waitingInNote).toBe(0);
-    expect(twice.markdown).toContain(`¶2${yours} Fares rose by a tenth this year.`);
+    expect(twiceRead.markdown).toContain(`¶2${yours} Fares rose by a tenth this year.`);
     // The window that asked puts it in once the request ends: once, the paragraph added once.
     await core.applyAskedChanges({
       answerId: end?.turnId ?? "",
@@ -1899,7 +1913,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             },
           }),
         );
-        seen.first = first;
+        const afterFirst = structured<{ markdown: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        seen.first = { ...first, markdown: afterFirst.markdown };
         const found = structured<{ passages: { passageId: string }[] }>(
           await agent.callTool({ name: "search", arguments: { query: "ferry passengers 2025" } }),
         ).passages;
@@ -1910,7 +1927,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
               arguments: { citations: found.map(({ passageId }) => ({ passageId, quote: FERRY })) },
             }),
           ).citations.find((each) => each.cite !== null)?.cite ?? "";
-        seen.second = structured<Proposed>(
+        const second = structured<Proposed>(
           await agent.callTool({
             name: "propose_changes",
             arguments: {
@@ -1926,6 +1943,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
             },
           }),
         );
+        const afterSecond = structured<{ markdown: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        seen.second = { ...second, markdown: afterSecond.markdown };
         return { kind: "finished", reply: "Done." };
       });
       const { core, mindId, client, ended } = await written(run.adapter);
@@ -2007,7 +2028,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
-      shown = first.markdown;
+      shown = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      ).markdown;
       again = structured(
         await agent.callTool({
           name: "propose_changes",
@@ -2077,7 +2100,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
-      again = structured(
+      const second = structured<{ status: string }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -2087,6 +2110,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
+      const afterSecond = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      again = { status: second.status, markdown: afterSecond.markdown };
       return { kind: "finished", reply: "Done." };
     });
     const { core, mindId, client, ended } = await written(run.adapter);
@@ -2180,7 +2207,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           changes: [{ paragraph: "¶2", text: "Fares fell." }],
         },
       });
-      again = structured(
+      const back = structured<{ status: string }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -2190,6 +2217,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           },
         }),
       );
+      const afterBack = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      again = { status: back.status, markdown: afterBack.markdown };
       return { kind: "finished", reply: "Done." };
     });
     const { core, mindId, client, ended } = await written(run.adapter);
@@ -2341,18 +2372,20 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       const read = structured<{ version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
       );
-      results.push(
-        structured(
-          await agent.callTool({
-            name: "propose_changes",
-            arguments: {
-              mindId,
-              version: read.version,
-              changes: [{ paragraph: targetOther ? "¶1" : "¶2", text: "Fares rose by a tenth." }],
-            },
-          }),
-        ),
+      const proposed = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId,
+            version: read.version,
+            changes: [{ paragraph: targetOther ? "¶1" : "¶2", text: "Fares rose by a tenth." }],
+          },
+        }),
       );
+      const after = structured<{ markdown: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      results.push({ status: proposed.status, markdown: after.markdown });
       return { kind: "finished", reply: "" };
     });
     const { core, mindId, claude, ended, selectionOf, otherId } = await written(run.adapter);
@@ -2378,7 +2411,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const read = structured<{ version: string }>(
       await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
     );
-    const outside = structured<{ status: string; markdown: string }>(
+    const outside = structured<{ status: string }>(
       await agent.callTool({
         name: "propose_changes",
         arguments: {
@@ -2389,7 +2422,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       }),
     );
     expect(outside.status).toBe("applied");
-    expect(outside.markdown).toContain("Fares rose by a tenth.");
+    const outsideRead = structured<{ markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: otherId, named: true } }),
+    );
+    expect(outsideRead.markdown).toContain("Fares rose by a tenth.");
   });
 
   // protects=one conversation per Note: the first request starts it under an id IncarnaMind makes, every later one continues it in the same working folder; a conversation the agent no longer has starts anew once, and says so; fails_when=a follow-up starts a new conversation, or a cleared one fails the request
@@ -5675,6 +5711,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   it("marks AI-inserted charts and analysis tables unchecked in an already-checked Note and keeps uncovered blocks across report_check", async () => {
     let createdId = "";
     let paragraphTask = "";
+    let paragraphN = 1;
     let citedFerry = "";
     const run = runner(async (agent, request) => {
       if (request.prompt.includes("create checked note")) {
@@ -5723,10 +5760,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             changes: [{ paragraph: "¶1+", text: FARES }],
           },
         });
-        const task = structured<{ task: string }>(
+        const task = structured<{ task: string; sentences: { n: number }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
         );
         paragraphTask = task.task;
+        paragraphN = task.sentences[0]?.n ?? 1;
         return { kind: "finished", reply: "Added paragraph." };
       }
       if (request.prompt.includes("insert table and chart")) {
@@ -5762,7 +5800,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           arguments: {
             mindId: createdId,
             task: paragraphTask,
-            results: [{ n: 1, verdict: "not found", explanation: "Not in the report." }],
+            results: [{ n: paragraphN, verdict: "not found", explanation: "Not in the report." }],
           },
         });
         return { kind: "finished", reply: "Reported paragraph." };
@@ -6181,6 +6219,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     }) => {
       let noteId = "";
       let savedTask = "";
+      let savedN = 1;
       let citedA = "";
       const run = runner(async (agent, request) => {
         if (!citedA) {
@@ -6240,6 +6279,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           expect(task.sentences).toHaveLength(1);
           savedTask = task.task;
+          savedN = task.sentences[0]?.n ?? 1;
           // Wrong calculation figure -> worked is null -> lands no mark, must stay unchecked!
           const reported = structured<{
             marked: number;
@@ -6253,7 +6293,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
                 task: savedTask,
                 results: [
                   {
-                    n: 1,
+                    n: savedN,
                     verdict: "supported",
                     cites: [citedA],
                     working: {
@@ -6267,7 +6307,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           expect(reported.marked).toBe(0);
-          expect(reported.unconfirmed).toEqual([1]);
+          expect(reported.unconfirmed).toEqual([savedN]);
           expect(reported.unreported).toEqual([]);
           return { kind: "finished", reply: "Stopped after unconfirmed calculation." };
         }
@@ -6284,7 +6324,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               task: savedTask,
               results: [
                 {
-                  n: 1,
+                  n: savedN,
                   verdict: "supported",
                   cites: [citedA],
                   working: {
@@ -6457,6 +6497,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           expect(tA.sentences).toHaveLength(1);
           taskA = tA.task;
+          const nA = tA.sentences[0]?.n ?? 1;
           // Now an accepted outside write appends AI sentence B to that SAME paragraph (¶2) without changing A.
           const read2 = structured<{ version: string }>(
             await agent.callTool({
@@ -6481,7 +6522,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               arguments: {
                 mindId: aiAppendNoteId,
                 task: taskA,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                results: [{ n: nA, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
@@ -6502,7 +6543,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               arguments: {
                 mindId: aiAppendNoteId,
                 task: tB.task,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                results: [{ n: tB.sentences[0]?.n ?? 1, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
@@ -6565,7 +6606,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             arguments: {
               mindId: userTypeNoteId,
               task: taskUser,
-              results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+              results: [{ n: tU.sentences[0]?.n ?? 1, verdict: "supported", cites: [citedA] }],
             },
           }),
         );
@@ -8680,20 +8721,26 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
           "| West Lake | Zhou |",
           "| East Pier | Lin |",
         ].join("\n");
-        const done = structured<Proposed & { markdown: string }>(
+        const done = structured<Proposed>(
           await change(agent, mindId, version, [{ paragraph: "¶2+", text: table }]),
         );
         expect(done.status).toBe("applied");
-        expect(done.markdown).toMatch(/\| ¶\d+✓ Store \| ¶\d+✓ Manager \|/);
-        expect(done.markdown).toMatch(/\| --- \| --- \|/);
-        expect(done.markdown).toMatch(/\| ¶\d+✓ West Lake \| ¶\d+✓ Zhou \|/);
-        const match = done.markdown.match(/(¶\d+)✓ Zhou/);
+        const afterTable = await readNamed(agent, mindId);
+        expect(afterTable.markdown).toMatch(/\| ¶\d+✓ Store \| ¶\d+✓ Manager \|/);
+        expect(afterTable.markdown).toMatch(/\| --- \| --- \|/);
+        expect(afterTable.markdown).toMatch(/\| ¶\d+✓ West Lake \| ¶\d+✓ Zhou \|/);
+        const match = afterTable.markdown.match(/(¶\d+)✓ Zhou/);
         cellName = match?.[1] ?? "";
         toldVersion = done.version;
       } else if (run.runs.length === 2) {
-        results.push(
-          await change(agent, mindId, toldVersion, [{ paragraph: cellName, text: "Zhou Xiaowen" }]),
-        );
+        const res = await change(agent, mindId, toldVersion, [
+          { paragraph: cellName, text: "Zhou Xiaowen" },
+        ]);
+        const afterCell = await readNamed(agent, mindId);
+        const s = res as { structuredContent?: Record<string, unknown> };
+        if (s.structuredContent)
+          s.structuredContent = { ...s.structuredContent, markdown: afterCell.markdown };
+        results.push(res);
       } else {
         results.push(
           await change(agent, mindId, toldVersion, [{ paragraph: cellName, text: "Stale edit" }]),
