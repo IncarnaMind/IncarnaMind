@@ -8008,6 +8008,8 @@ export type ClaimCheckFailure =
   | "sign-word"
   | "sign-unclear"
   | "readings-unsettled"
+  /** IncarnaMind could not keep the evidence for this sentence (#3961). */
+  | "evidence-unkept"
   /** A figure's equal number that the quoted table gives in another row's or column's cell. */
   | "other-cell"
   | "library-unsettled"
@@ -13597,6 +13599,18 @@ export interface OwnAiCheckEnd {
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
   problem: OwnAiCheckProblem | null;
+  /** Sentences whose evidence couldn't be kept while the other marks landed (#3961). */
+  unkept?: number;
+}
+
+/** A check the User asked of their AI in its own chat ended (#3961). */
+export interface AskedCheckEnd {
+  mindId: string;
+  pairingId: string;
+  /** Set when the check ended after a repeated refusal. */
+  reason?: "refused";
+  /** Sentences whose evidence couldn't be kept while the other marks landed. */
+  unkept?: number;
 }
 
 /** How far a check on the User's own AI has come: `done` of the `total` sentences it judges (#3946). */
@@ -17246,6 +17260,8 @@ export interface CoreEvents {
   /** A check on the User's own AI ended (see `checkWithOwnAi`). */
   "agents.ownCheck": OwnAiCheckEnd;
   "agents.ownCheckProgress": OwnAiCheckProgress;
+  /** A check the User asked of their AI in its own chat ended (#3961). */
+  "agents.askedCheckEnded": AskedCheckEnd;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
   "agents.replyCheck": ReplyCheckEnd;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */

@@ -1694,6 +1694,8 @@ export const en = {
     "A figure here could be read more than one way, so it wasn’t checked.",
   "claim.reason.readings-unsettled": "“{detail}” could be read several ways, so it wasn’t checked.",
   "claim.reason.library-unsettled": "Only your Library’s counts, names and kinds can be checked.",
+  "claim.reason.evidence-unkept":
+    "IncarnaMind couldn’t keep the evidence for this sentence. Try again.",
   "claim.reason.working-not-sent":
     "Checked when you run Check: the background check doesn’t send its working.",
   "claim.recheck.edited": "The sentence has changed since it was checked.",
@@ -8821,7 +8823,14 @@ export const en = {
   // An outside agent checks a note it wrote with its own model (#3342).
   "agents.check.taskChanged":
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
-  "agents.check.invalid": "Nothing was marked because this report couldn’t be kept: {detail}",
+  "agents.check.evidenceCite.unit": "the citation on “{document}” (unit {from})",
+  "agents.check.evidenceCite.units": "the citation on “{document}” (units {from}–{to})",
+  "agents.check.evidenceCite.incomplete": "the citation on “{document}” (incomplete unit range)",
+  "agents.check.evidenceCite.plain": "the citation on “{document}”",
+  "agents.check.evidenceUnkept":
+    "Sentence {n} wasn’t marked because {cite} couldn’t be kept; cite that passage again with cite or run_analysis, then report sentence {n} again.",
+  "agents.check.evidenceUnkept.ended":
+    "Sentence {n} was marked not checked because {cite} couldn’t be kept twice in a row; continue with any remaining sentences.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
   "agents.check.nothingLeft":
     "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
@@ -9394,7 +9403,9 @@ export const en = {
   // A check run on the User's own command-line AI in the background (#3606).
   "agents.asked.stop": "Stop",
   "agents.asked.checkAgain": "Check again",
+  "agents.asked.tryAgain": "Try again",
   "agents.asked.short.failed": "{agent} stopped",
+  "agents.asked.short.unkept": "Partly checked",
   "agents.asked.short.unavailable": "Couldn’t check",
   "agents.ownCheck.openSettings": "Open Settings",
   "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
@@ -9426,7 +9437,11 @@ export const en = {
   "agents.ownCheck.problem.taken-back":
     "{agent} stopped: running it in the background was turned off in Settings › Privacy.",
   "agents.ownCheck.problem.refused":
-    "{agent} couldn’t save its check results, so the remaining sentences weren’t checked. Try again.",
+    "IncarnaMind couldn’t keep the evidence for part of this check. The other marks stand.",
+  "agents.ownCheck.problem.refused.one":
+    "IncarnaMind couldn’t keep the evidence for 1 sentence. The other marks stand.",
+  "agents.ownCheck.problem.refused.many":
+    "IncarnaMind couldn’t keep the evidence for {count} sentences. The other marks stand.",
   "agents.ownCheck.problem.failed": "{agent} stopped before it finished. Try again.",
   // A check run on Codex stopped by its watch, or ended by its service with no category (#3639).
   "agents.ownCheck.problem.outside":
@@ -9809,7 +9824,7 @@ export const en = {
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
   "noteAsk.problem.refused":
-    "{agent} couldn’t save its check results, so the remaining sentences weren’t checked. Try again.",
+    "IncarnaMind couldn’t keep the evidence for part of this check. The other marks stand.",
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
   "noteAsk.problem.background-stopped":
     "{agent} was still working in the background, so that work was stopped.",

@@ -18,6 +18,7 @@ import { create } from "zustand";
 import type {
   AgentActivity,
   AgentPairing,
+  AskedCheckEnd,
   ChatReadiness,
   OrganizeTarget,
   OwnAiCheckEnd,
@@ -54,8 +55,12 @@ export interface AgentAsked {
   background?: true;
   /** How many of the sentences that background check judges have a result so far (#3946). */
   progress?: { done: number; total: number };
-  /** Why the background run didn't land, with the versions for one too old. */
-  problem?: { problem: OwnAiCheckProblem; versions?: { found: string; lowest: string } };
+  /** Why the run didn't finish whole, with versions for one too old or unkept count (#3961). */
+  problem?: {
+    problem: OwnAiCheckProblem;
+    versions?: { found: string; lowest: string };
+    count?: number;
+  };
 }
 
 /**
@@ -156,7 +161,12 @@ export function onOrganizeEnded(listener: (asked: AgentAsked) => void): () => vo
 
 function heard(activity: AgentActivity): void {
   for (const [key, before] of Object.entries(useAgentAsked.getState().byKey)) {
-    if (before.background || activity.pairingId !== before.agent.id || activity.at < before.at) {
+    if (
+      before.background ||
+      before.state === "failed" ||
+      activity.pairingId !== before.agent.id ||
+      activity.at < before.at
+    ) {
       continue;
     }
     const asked = sortedWith(before, activity);
@@ -169,6 +179,19 @@ function heard(activity: AgentActivity): void {
       put(key, now);
       if (!organizeEnded(before) && organizeEnded(now))
         for (const listener of endListeners) listener(now);
+    } else if (
+      asked.for.kind === "check" &&
+      activity.tool === "report_check" &&
+      about(activity, asked) &&
+      activity.outcome === "refused" &&
+      (activity.problem === "repeated" || activity.problem === "outside-scope")
+    ) {
+      put(key, {
+        ...asked,
+        seen: true,
+        state: "failed",
+        problem: { problem: activity.problem === "outside-scope" ? "beyond-reach" : "refused" },
+      });
     } else if (asked.state !== "landed" && (asked.seen || about(activity, asked)))
       put(key, { ...asked, seen: true, state: "working" });
     else if (asked !== before) put(key, asked);
@@ -189,17 +212,39 @@ function forgetChecks({ chatReadiness }: { chatReadiness: ChatReadiness | null }
   }
 }
 
-/** A check run in the background ended: landed or stopped, the line goes; failed, it says why. */
+/** A check run in the background ended: landed or stopped, the line goes; unkept or failed, it says why. */
 function ended(end: OwnAiCheckEnd): void {
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
   if (!now?.background || now.agent.id !== end.pairingId) return;
-  put(
-    key,
-    end.outcome === "failed"
-      ? { ...now, state: "failed", problem: { problem: end.problem ?? "failed" } }
-      : null,
-  );
+  if (end.outcome === "failed") {
+    put(key, { ...now, state: "failed", problem: { problem: end.problem ?? "failed" } });
+    return;
+  }
+  if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
+    put(key, { ...now, state: "failed", problem: { problem: "refused", count: end.unkept } });
+    return;
+  }
+  put(key, null);
+}
+
+/** A check asked of the User's AI in its own chat ended: stop showing working (#3961). */
+function heardAskedCheckEnded(end: AskedCheckEnd): void {
+  const key = keyOf({ kind: "check", mindId: end.mindId });
+  const now = useAgentAsked.getState().byKey[key];
+  if (!now || now.background || now.agent.id !== end.pairingId) return;
+  if ((end.unkept !== undefined && end.unkept > 0) || end.reason === "refused") {
+    put(key, {
+      ...now,
+      state: "failed",
+      problem: {
+        problem: "refused",
+        ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
+      },
+    });
+    return;
+  }
+  put(key, null);
 }
 
 function progressed({ mindId, pairingId, done, total }: OwnAiCheckProgress): void {
@@ -235,6 +280,7 @@ function listen(): void {
   core.on("agents.ownCheckStarted", heardOwnCheckStarted);
   core.on("agents.ownCheck", ended);
   core.on("agents.ownCheckProgress", progressed);
+  core.on("agents.askedCheckEnded", heardAskedCheckEnded);
   useAppStore.subscribe(forgetChecks);
 }
 
@@ -334,21 +380,31 @@ export function useAskedAgent(
   if (!now || now.state === "landed") return null;
   const agent = runnerName(now);
   const problem = now.problem?.problem ?? "failed";
+  const count = now.problem?.count;
   const problemKey =
     problem === "signed-out" && now.agent.client !== "claude-code"
       ? "agents.ownCheck.problem.signed-out.other"
-      : (`agents.ownCheck.problem.${problem}` as const);
+      : problem === "refused" && count === 1
+        ? "agents.ownCheck.problem.refused.one"
+        : problem === "refused" && count !== undefined && count > 1
+          ? "agents.ownCheck.problem.refused.many"
+          : (`agents.ownCheck.problem.${problem}` as const);
   const words =
     now.state === "failed"
       ? t(problemKey, {
           agent,
           found: now.problem?.versions?.found ?? "",
           lowest: now.problem?.versions?.lowest ?? "",
+          ...(count !== undefined && { count: String(count) }),
         })
       : now.state === "asked"
         ? t(now.copied ? "agents.asked.copied" : "agents.asked.opened", { agent })
         : now.state === "working"
           ? t(WORKING[now.for.kind], { agent })
           : t("agents.asked.quiet", { agent });
-  return { asked: now, words, short: t(`agents.asked.short.${now.state}`, { agent }) };
+  const short =
+    now.state === "failed" && problem === "refused"
+      ? t("agents.asked.short.unkept")
+      : t(`agents.asked.short.${now.state}`, { agent });
+  return { asked: now, words, short };
 }

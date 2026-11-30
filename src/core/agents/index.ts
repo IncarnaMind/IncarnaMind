@@ -231,6 +231,13 @@ export interface AgentsOptions {
   called(activity: AgentActivity): void;
   /** A request to the User's own AI was made or read (#3419). */
   requested(request: AgentRequest): void;
+  /** A check the User asked of their AI in its own chat ended (#3961). */
+  askedCheckEnded?(end: {
+    pairingId: string;
+    mindId: string;
+    reason?: "refused";
+    unkept?: number;
+  }): void;
   reportError(error: unknown): void;
 }
 
@@ -323,7 +330,7 @@ export function createAgents(options: AgentsOptions) {
   const { db } = options;
   const citations = createAgentCitations(db, options.now);
   const requests = createAgentRequests(db, options.now, randomUUID);
-  const askedChecks = createAskedChecks(options.now);
+  const askedChecks = createAskedChecks(options.now, options.askedCheckEnded);
   /** Tokens read from ../secrets, by pairing, so a connection needn't read the keychain. */
   const tokens = new Map<string, string>();
   /** The connections being served, by pairing (null: a token that belongs to none). */
@@ -1296,6 +1303,7 @@ export function createAgents(options: AgentsOptions) {
       mindId: string,
       stopped?: () => boolean,
       share?: CheckShare,
+      onRepeated?: () => void,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
@@ -1304,6 +1312,7 @@ export function createAgents(options: AgentsOptions) {
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
         ...(share && { share }),
+        ...(onRepeated && { onRepeated }),
       });
     },
 
@@ -1316,6 +1325,7 @@ export function createAgents(options: AgentsOptions) {
       turnId: string,
       scopeMindId: string,
       stopped?: () => boolean,
+      onRepeated?: () => void,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       const targetId = replyTargetId(turnId);
       askedChecks.withdraw(targetId);
@@ -1325,6 +1335,7 @@ export function createAgents(options: AgentsOptions) {
         reply: { turnId, scopeMindId },
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
+        ...(onRepeated && { onRepeated }),
       });
     },
 

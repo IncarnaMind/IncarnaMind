@@ -1062,7 +1062,12 @@ export interface AgentAccessDeps {
     judged: readonly JudgedSentence[],
     libraryVersion?: string | null,
     share?: CheckShare,
+    runKey?: string,
   ): Judged<LandedCheck>;
+  /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
+  finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
+  /** Clears per-run refusal history when a new check starts on the same connection (#3961). */
+  clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
@@ -1092,7 +1097,8 @@ export interface AgentAccessDeps {
   /** The requests the User made of their own AI, kept for each agent to read once (./requests). */
   requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind">;
   /** The checks the User asked of an agent, for a Note it may not have written (./askedChecks). */
-  askedChecks: Pick<AskedChecks, "holds" | "end" | "recordReportRefusal" | "clearReportRefusals">;
+  askedChecks: Pick<AskedChecks, "holds" | "end" | "recordReportRefusal" | "clearReportRefusals"> &
+    Partial<Pick<AskedChecks, "runId">>;
   /** Keeps a call for the pairing's activity list, with the request it read. */
   record(activity: Omit<AgentActivity, "id" | "at" | "request">, requestId?: string): void;
   /** A message in the interface language. */
@@ -3302,7 +3308,7 @@ export function createAgentAccess(
       : ownNote(pairing, mindId);
   };
 
-  const notJudged = (reason: NotJudgedReason, mind: Mind, detail?: string): AgentRefusedError => {
+  const notJudged = (reason: NotJudgedReason, mind: Mind): AgentRefusedError => {
     switch (reason) {
       case "beyond-reach":
         return new AgentRefusedError("outside-scope", t("agents.check.beyondReach"));
@@ -3312,28 +3318,29 @@ export function createAgentAccess(
         return stillReading();
       case "changed":
         return new AgentRefusedError("changed", t("agents.check.taskChanged"));
-      case "invalid":
-        return new AgentRefusedError(
-          "invalid",
-          detail ? t("agents.check.invalid", { detail }) : t("agents.problem.invalid"),
-        );
     }
   };
 
-  const accessRunId = deps.newId();
-  const reportRunScope = grant?.kind === "check" && grant.share ? accessRunId : undefined;
+  let checkRunId = deps.newId();
+  const reportRunScopeFor = (pairingId: string, targetId: string): string =>
+    grant?.kind === "check"
+      ? checkRunId
+      : `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${checkRunId}`;
 
   /**
-   * Stops a `report_check` loop once the same refusal repeats twice on one target (#3961).
-   * A stale-task `"changed"` refusal keys on the task too so a genuine User edit does not trip it.
+   * Stops a whole-call `report_check` loop once the same refusal repeats twice back-to-back within
+   * one check run (#3961). "Still being read" never counts; a different reason, different sentences,
+   * or success resets it.
    */
   const withReportRefusal =
     <T>(
       targetId: string,
       taskInput: unknown,
+      resultsInput: unknown,
       run: (pairing: AdmittedPairing, hears: CallHears | null) => Promise<Done<T>> | Done<T>,
     ) =>
     async (pairing: AdmittedPairing, hears: CallHears | null): Promise<Done<T>> => {
+      const runScope = reportRunScopeFor(pairing.id, targetId);
       try {
         return await run(pairing, hears);
       } catch (error) {
@@ -3341,19 +3348,42 @@ export function createAgentAccess(
         const refused = error instanceof AgentRefusedError;
         if (!refused) deps.reportError(error);
         const problem = refused ? error.problem : "failed";
+        // "Still being read" never counts toward a repeated refusal (#3961).
+        if (refused && error.message === t("agents.check.reading")) throw error;
         const message = refused ? error.message : t("agents.problem.failed");
         const taskKey = typeof taskInput === "string" ? taskInput.trim() : "";
+        const sentenceNumbers = Array.isArray(resultsInput)
+          ? [
+              ...new Set(
+                resultsInput
+                  .filter(
+                    (each): each is { n: number } =>
+                      isRecord(each) && typeof each.n === "number" && Number.isInteger(each.n),
+                  )
+                  .map((each) => each.n),
+              ),
+            ]
+              .sort((a, b) => a - b)
+              .join(",")
+          : "";
         const reasonKey =
-          problem === "changed" ? `${problem}\0${taskKey}\0${message}` : `${problem}\0${message}`;
+          problem === "changed"
+            ? `${problem}\0${taskKey}\0${sentenceNumbers}\0${message}`
+            : `${problem}\0${sentenceNumbers}\0${message}`;
         if (targetId !== "") {
           const count = deps.askedChecks.recordReportRefusal(
             pairing.id,
             targetId,
             reasonKey,
-            reportRunScope,
+            runScope,
           );
           if (count >= 2) {
-            deps.askedChecks.end(pairing.id, targetId);
+            const unkept = deps.finalizeUnkept?.(targetId, undefined, runScope) ?? 0;
+            deps.askedChecks.end(pairing.id, targetId, {
+              reason: "refused",
+              ...(unkept > 0 && { unkept }),
+            });
+            if (grant?.kind === "check") grant.onRepeated?.();
             throw new AgentRefusedError("repeated", `${message} ${t("agents.problem.repeated")}`);
           }
         }
@@ -5994,6 +6024,10 @@ export function createAgentAccess(
             ...(sheets && { sheets }),
           };
           if (sentences.length > 0) {
+            const prevScope = reportRunScopeFor(pairing.id, mind.id);
+            deps.clearOutsideRun?.(prevScope);
+            deps.askedChecks.clearReportRefusals(pairing.id, mind.id, prevScope);
+            checkRunId = deps.newId();
             return {
               result: { ...given, how: howToJudge(mind.folderId) },
               count: sentences.length,
@@ -6029,194 +6063,230 @@ export function createAgentAccess(
         { action: "write", scope: { kind: "mind", mindId } },
       ];
       const targetId = grant?.kind === "check" ? grant.mindId : mindId;
-      const run = withReportRefusal(targetId, input?.task, async (pairing, hears) => {
-        notStopped(hears);
-        const mind = noteToCheck(pairing, input?.mindId);
-        const share = grant?.kind === "check" ? grant.share : undefined;
-        const task = text(input?.task, "task", 200);
-        if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
-          throw new AgentRefusedError(
-            "invalid",
-            t("agents.check.results", { max: MAX_REPORTED_SENTENCES }),
-          );
-        }
-        const reach = reachOf(pairing);
-        const inScope = reach.documentIds;
-        const worked = new Set<string>();
-        const workings: string[] = [];
-        const confirmed = new Map<string, Citation | null>();
-        const citationOfToken = (given: string): Citation | null => {
-          const trimmed = given.trim();
-          const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
-          if (sentence?.[1] && sentence[2]) {
-            if (!confirmed.has(trimmed)) {
-              const resolved = resolveLiveSentenceHandle(
-                pairing,
-                inScope,
-                sentence[1],
-                Number(sentence[2]),
-              );
-              confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
+      const run = withReportRefusal(
+        targetId,
+        input?.task,
+        input?.results,
+        async (pairing, hears) => {
+          notStopped(hears);
+          const mind = noteToCheck(pairing, input?.mindId);
+          const share = grant?.kind === "check" ? grant.share : undefined;
+          const task = text(input?.task, "task", 200);
+          if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
+            throw new AgentRefusedError(
+              "invalid",
+              t("agents.check.results", { max: MAX_REPORTED_SENTENCES }),
+            );
+          }
+          const reach = reachOf(pairing);
+          const inScope = reach.documentIds;
+          const worked = new Set<string>();
+          const workings: string[] = [];
+          const confirmed = new Map<string, Citation | null>();
+          const citationOfToken = (given: string): Citation | null => {
+            const trimmed = given.trim();
+            const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
+            if (sentence?.[1] && sentence[2]) {
+              if (!confirmed.has(trimmed)) {
+                const resolved = resolveLiveSentenceHandle(
+                  pairing,
+                  inScope,
+                  sentence[1],
+                  Number(sentence[2]),
+                );
+                confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
+              }
+              return confirmed.get(trimmed) ?? null;
             }
-            return confirmed.get(trimmed) ?? null;
-          }
-          const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
-          if (!confirmed.has(token)) {
-            const kept = deps.citations.find(pairing.id, token);
-            confirmed.set(
-              token,
-              kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
-                ? foundNow(kept, recheckKept(kept))
-                : null,
-            );
-          }
-          return confirmed.get(token) ?? null;
-        };
-        const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
-          if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n)) return [];
-          const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
-          if (verdict === undefined) return [];
-          const tokens = (given: unknown): Citation[] =>
-            (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
-              typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
-            );
-          const otherwise = tokens(each.otherwise);
-          const named = tokens(each.cites);
-          const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
-          const change = givenChange(each.change);
-          const working = isRecord(each.working)
-            ? workedFrom(each.working, citationOfToken, cited)
-            : undefined;
-          if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
-          const run = working
-            ? working.ok
-              ? working.worked
-              : null
-            : typeof each.run === "string" && each.run.trim() !== ""
-              ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
-              : undefined;
-          if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
-          // The run's report named it too; told here beside the sentence, the agent can cite its quote.
-          if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
-            workings.push(
-              `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
-            );
-          }
-          return [
-            {
-              n: each.n,
-              verdict,
-              evidence: cited,
-              ...(run !== undefined && { worked: run }),
-              explanation:
-                typeof each.explanation === "string" && each.explanation.trim() !== ""
-                  ? clip(each.explanation.trim(), EXPLANATION_CHARS)
+            const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
+            if (!confirmed.has(token)) {
+              const kept = deps.citations.find(pairing.id, token);
+              confirmed.set(
+                token,
+                kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
+                  ? foundNow(kept, recheckKept(kept))
                   : null,
-              otherwise,
-              change,
-            },
-          ];
-        });
-        if (share)
-          inItsTask(
-            share,
+              );
+            }
+            return confirmed.get(token) ?? null;
+          };
+          const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
+            if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
+              return [];
+            const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
+            if (verdict === undefined) return [];
+            const tokens = (given: unknown): Citation[] =>
+              (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
+                typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
+              );
+            const otherwise = tokens(each.otherwise);
+            const named = tokens(each.cites);
+            const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
+            const change = givenChange(each.change);
+            const working = isRecord(each.working)
+              ? workedFrom(each.working, citationOfToken, cited)
+              : undefined;
+            if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
+            const run = working
+              ? working.ok
+                ? working.worked
+                : null
+              : typeof each.run === "string" && each.run.trim() !== ""
+                ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
+                : undefined;
+            if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
+            // The run's report named it too; told here beside the sentence, the agent can cite its quote.
+            if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
+              workings.push(
+                `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
+              );
+            }
+            return [
+              {
+                n: each.n,
+                verdict,
+                evidence: cited,
+                ...(run !== undefined && { worked: run }),
+                explanation:
+                  typeof each.explanation === "string" && each.explanation.trim() !== ""
+                    ? clip(each.explanation.trim(), EXPLANATION_CHARS)
+                    : null,
+                otherwise,
+                change,
+              },
+            ];
+          });
+          if (share)
+            inItsTask(
+              share,
+              task,
+              judged.map((each) => each.n),
+            );
+          const scopeMindId =
+            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          const reportRunKey = reportRunScopeFor(pairing.id, targetId);
+          const landed = deps.landJudged(
+            mind.id,
+            inScope,
+            pairing.name,
             task,
-            judged.map((each) => each.n),
+            judged,
+            libraryVersionOf(pairing, scopeMindId),
+            share,
+            reportRunKey,
           );
-        const scopeMindId =
-          grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
-        const landed = deps.landJudged(
-          mind.id,
-          inScope,
-          pairing.name,
-          task,
-          judged,
-          libraryVersionOf(pairing, scopeMindId),
-          share,
-        );
-        // A report on sentences that changed since is refused, and the ask stands, as the refusal
-        // tells the agent to take them again: the User may go on writing while their AI checks.
-        if (!landed.ok) {
-          if (share && landed.reason === "changed") {
-            deps.giveBack(task, share);
-            if (heldTask === task) heldTask = null;
+          // A report on sentences that changed since is refused, and the ask stands, as the refusal
+          // tells the agent to take them again: the User may go on writing while their AI checks.
+          if (!landed.ok) {
+            if (share && landed.reason === "changed") {
+              deps.giveBack(task, share);
+              if (heldTask === task) heldTask = null;
+            }
+            throw notJudged(landed.reason, mind);
           }
-          throw notJudged(landed.reason, mind, landed.detail);
-        }
-        deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunScope);
-        const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
-        // Told to report again what didn't land, the agent keeps the ask until nothing is left.
-        const again = unconfirmed.length > 0 || unreported.length > 0;
-        if (!again && explainIn === null) deps.askedChecks.end(pairing.id, mind.id);
-        const lines = [
-          ...(again
-            ? [
-                share
-                  ? t("agents.check.reportAgain.shared", { task })
-                  : t("agents.check.reportAgain"),
-                ...workings,
-              ]
-            : []),
-          ...(explainIn
-            ? [
-                t(
-                  EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
-                    explainIn.language
-                  ],
-                  {
-                    sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
-                  },
-                ),
-              ]
-            : []),
-          ...NOT_KEPT_LINES.flatMap(([why, key]) => {
-            const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
-            return sentences.length > 0
+          deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
+          const { marked, unconfirmed, unreported, changesNotKept, explainIn, evidenceUnkept } =
+            landed.value;
+          // Told to report again what didn't land, the agent keeps the ask until nothing is left.
+          const again = unconfirmed.length > 0 || unreported.length > 0;
+          if (!again && explainIn === null) {
+            const unkept = share
+              ? 0
+              : (deps.finalizeUnkept?.(mind.id, undefined, reportRunKey) ?? 0);
+            deps.askedChecks.end(pairing.id, mind.id, unkept > 0 ? { unkept } : undefined);
+          }
+          const evidenceLines = evidenceUnkept.map(({ n, cite, ended }) => {
+            const citeText =
+              cite.pageFrom !== null && cite.pageTo !== null
+                ? cite.pageFrom === cite.pageTo
+                  ? t("agents.check.evidenceCite.unit", {
+                      document: cite.document,
+                      from: String(cite.pageFrom),
+                    })
+                  : t("agents.check.evidenceCite.units", {
+                      document: cite.document,
+                      from: String(cite.pageFrom),
+                      to: String(cite.pageTo),
+                    })
+                : cite.pageFrom !== null || cite.pageTo !== null
+                  ? t("agents.check.evidenceCite.incomplete", { document: cite.document })
+                  : t("agents.check.evidenceCite.plain", { document: cite.document });
+            return t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
+              n: String(n),
+              cite: citeText,
+            });
+          });
+          const lines = [
+            ...evidenceLines,
+            ...(again
               ? [
-                  t(key, {
-                    sentences: unitsOf(sentences.map(String), deps.language()),
-                    max: CHANGE_CHARS,
-                  }),
+                  share
+                    ? t("agents.check.reportAgain.shared", { task })
+                    : t("agents.check.reportAgain"),
+                  ...workings,
                 ]
-              : [];
-          }),
-        ];
-        // Only the task held now draws more, not a report again on an earlier one (#3946).
-        const more =
-          share && task === heldTask
-            ? await drawShared(
-                pairing,
-                mind.id,
-                share,
-                false,
-                DRAWN_RESULT_BYTES -
-                  bytesOf({ marked, unconfirmed, unreported, next: lines.join("\n") }) -
-                  2_000,
-              )
-            : null;
-        notStopped(hears);
-        const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
-        if (next) lines.push(t("agents.check.more"));
-        return {
-          result: {
-            mindId: mind.id,
-            title: mindName(mind),
-            marked,
-            unconfirmed,
-            unreported,
-            next: lines.length > 0 ? lines.join("\n") : null,
-            ...(next && share && { ...next, left: share.left }),
-          },
-          count: marked,
-          documentIds: [
-            ...new Set([
-              ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
-              ...worked,
-              ...(next?.passages.map((each) => each.documentId) ?? []),
-            ]),
-          ],
-        };
-      });
+              : []),
+            ...(explainIn
+              ? [
+                  t(
+                    EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
+                      explainIn.language
+                    ],
+                    {
+                      sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
+                    },
+                  ),
+                ]
+              : []),
+            ...NOT_KEPT_LINES.flatMap(([why, key]) => {
+              const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
+              return sentences.length > 0
+                ? [
+                    t(key, {
+                      sentences: unitsOf(sentences.map(String), deps.language()),
+                      max: CHANGE_CHARS,
+                    }),
+                  ]
+                : [];
+            }),
+          ];
+          // Only the task held now draws more, not a report again on an earlier one (#3946).
+          const more =
+            share && task === heldTask
+              ? await drawShared(
+                  pairing,
+                  mind.id,
+                  share,
+                  false,
+                  DRAWN_RESULT_BYTES -
+                    bytesOf({ marked, unconfirmed, unreported, next: lines.join("\n") }) -
+                    2_000,
+                )
+              : null;
+          notStopped(hears);
+          const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
+          if (next) lines.push(t("agents.check.more"));
+          return {
+            result: {
+              mindId: mind.id,
+              title: mindName(mind),
+              marked,
+              unconfirmed,
+              unreported,
+              next: lines.length > 0 ? lines.join("\n") : null,
+              ...(next && share && { ...next, left: share.left }),
+            },
+            count: marked,
+            documentIds: [
+              ...new Set([
+                ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
+                ...worked,
+                ...(next?.passages.map((each) => each.documentId) ?? []),
+              ]),
+            ],
+          };
+        },
+      );
       return call("report_check", known ? mindName(known) : "", effects, run);
     },
 

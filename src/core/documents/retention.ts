@@ -135,6 +135,17 @@ export function retainedVersionProblem(input: unknown): string | null {
   }
 }
 
+/** Normalizes a stored row's Unit range so reversed or half-missing ranges from earlier versions still read (#3961). */
+function normalizedStoredUnits(
+  pageFrom: number | null,
+  pageTo: number | null,
+): { pageFrom: number | null; pageTo: number | null } {
+  if (isUnit(pageFrom) && isUnit(pageTo)) {
+    return { pageFrom: Math.min(pageFrom, pageTo), pageTo: Math.max(pageFrom, pageTo) };
+  }
+  return { pageFrom: null, pageTo: null };
+}
+
 /**
  * A row as a version. A Location of a kind a newer version wrote reads as
  * none, so retaining the same version without a Location keeps that row, and
@@ -143,8 +154,7 @@ export function retainedVersionProblem(input: unknown): string | null {
 const toVersion = (row: Row): RetainedVersion => ({
   documentId: row.document_id,
   contentHash: row.content_hash,
-  pageFrom: row.page_from,
-  pageTo: row.page_to,
+  ...normalizedStoredUnits(row.page_from, row.page_to),
   location: parseLocation(row.location),
 });
 
@@ -281,8 +291,7 @@ export function createVersionRetention(db: Database, now: () => string) {
         const units = {
           documentId: row.document_id,
           contentHash: row.content_hash,
-          pageFrom: row.page_from,
-          pageTo: row.page_to,
+          ...normalizedStoredUnits(row.page_from, row.page_to),
         };
         addCitedUnit(units, documentIds, cited);
       }

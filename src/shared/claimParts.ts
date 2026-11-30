@@ -95,6 +95,7 @@ const FAILURES: Record<ClaimCheckFailure, true> = {
   "analysis-unnamed": true,
   "working-not-sent": true,
   "assistant-conclusion": true,
+  "evidence-unkept": true,
 };
 export const CLAIM_CHECK_FAILURES: readonly ClaimCheckFailure[] = Object.keys(FAILURES).filter(
   (key): key is ClaimCheckFailure => Object.hasOwn(FAILURES, key),

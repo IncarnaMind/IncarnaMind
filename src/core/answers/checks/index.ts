@@ -1743,10 +1743,14 @@ export function createChecks(options: ChecksOptions) {
       judged: Parameters<typeof judgedOutside.land>[4],
       agentLibraryVersion?: string | null,
       share?: CheckShare,
+      runKey?: string,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion, share),
+        judgedOutside.land(mindId, reach, agent, task, judged, agentLibraryVersion, share, runKey),
       ),
+    finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
+      withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
+    clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),
     giveBackOutside: (task: string, share: CheckShare) => judgedOutside.giveBack(task, share),
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),

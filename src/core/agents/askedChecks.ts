@@ -57,6 +57,8 @@ export interface CheckRun {
   stopped?: () => boolean;
   /** The Note's sentences this run draws from, with the runs beside it (#3946). */
   share?: CheckShare;
+  /** Called when this run hits a repeated whole-call refusal so only this run stops (#3961). */
+  onRepeated?: () => void;
 }
 
 /**
@@ -145,10 +147,14 @@ export type RunGrant = CheckRun | ConversationRun;
  */
 export const ASKED_CHECK_MS = 30 * 60_000;
 
-export function createAskedChecks(now: () => string) {
-  const asked = new Map<string, { pairingId: string; at: number }>();
-  /** Refusal counts per (pairing, target, runScope, reason) so a report refused twice for the same reason stops (#3961). */
-  const refusals = new Map<string, Map<string, number>>();
+export function createAskedChecks(
+  now: () => string,
+  onEnd?: (end: { pairingId: string; mindId: string; reason?: "refused"; unkept?: number }) => void,
+) {
+  let askSeq = 0;
+  const asked = new Map<string, { pairingId: string; at: number; runId: string }>();
+  /** Back-to-back whole-call refusal tracking per (pairing, target, runScope): a different reason resets it (#3961). */
+  const refusals = new Map<string, { reason: string; count: number }>();
   const scopeOf = (pairingId: string, mindId: string, runScope?: string) =>
     runScope ? `${pairingId}\u0000${mindId}\u0000${runScope}` : `${pairingId}\u0000${mindId}`;
   const clearMind = (mindId: string) => {
@@ -159,8 +165,18 @@ export function createAskedChecks(now: () => string) {
   return {
     /** The User asked `pairingId` to check the Note: the agent asked before it no longer may. */
     asked(pairingId: string, mindId: string): void {
-      asked.set(mindId, { pairingId, at: Date.parse(now()) });
+      asked.set(mindId, { pairingId, at: Date.parse(now()), runId: `ask-${++askSeq}` });
       clearMind(mindId);
+    },
+    /** The current ask's run id for `pairingId` on `mindId`, or null when none stands (#3961). */
+    runId(pairingId: string, mindId: string): string | null {
+      const ask = asked.get(mindId);
+      if (!ask || ask.pairingId !== pairingId) return null;
+      if (Date.parse(now()) - ask.at > ASKED_CHECK_MS) {
+        asked.delete(mindId);
+        return null;
+      }
+      return ask.runId;
     },
     /** Whether the User asked `pairingId` to check the Note, and the ask still stands. */
     holds(pairingId: string, mindId: string): boolean {
@@ -172,16 +188,26 @@ export function createAskedChecks(now: () => string) {
       }
       return ask.pairingId === pairingId;
     },
-    /** The check landed whole: the ask is over. */
-    end(pairingId: string, mindId: string): void {
-      if (asked.get(mindId)?.pairingId === pairingId) asked.delete(mindId);
+    /** The check ended: the ask is over, and listeners are told so the UI stops showing working (#3961). */
+    end(pairingId: string, mindId: string, detail?: { reason?: "refused"; unkept?: number }): void {
+      const existing = asked.get(mindId);
+      if (existing?.pairingId === pairingId) {
+        asked.delete(mindId);
+        clearMind(mindId);
+        onEnd?.({
+          pairingId,
+          mindId,
+          ...(detail?.reason && { reason: detail.reason }),
+          ...(detail?.unkept !== undefined && detail.unkept > 0 && { unkept: detail.unkept }),
+        });
+      }
     },
     /** IncarnaMind started an agent for the Note's check (./ownRun): an agent asked before no longer may. */
     withdraw(mindId: string): void {
       asked.delete(mindId);
       clearMind(mindId);
     },
-    /** Records a `report_check` refusal for `reason` and returns how many times it occurred. */
+    /** Records a back-to-back `report_check` refusal for `reason` and returns how many times it occurred in a row. */
     recordReportRefusal(
       pairingId: string,
       mindId: string,
@@ -189,17 +215,13 @@ export function createAskedChecks(now: () => string) {
       runScope?: string,
     ): number {
       const key = scopeOf(pairingId, mindId, runScope);
-      let counts = refusals.get(key);
-      if (!counts) {
-        counts = new Map();
-        refusals.set(key, counts);
-        if (refusals.size > 200) {
-          const oldest = refusals.keys().next().value;
-          if (oldest !== undefined) refusals.delete(oldest);
-        }
+      const prev = refusals.get(key);
+      const next = prev?.reason === reason ? prev.count + 1 : 1;
+      refusals.set(key, { reason, count: next });
+      if (refusals.size > 200) {
+        const oldest = refusals.keys().next().value;
+        if (oldest !== undefined) refusals.delete(oldest);
       }
-      const next = (counts.get(reason) ?? 0) + 1;
-      counts.set(reason, next);
       return next;
     },
     /** Clears tracked refusals once a `report_check` succeeds on this Note. */

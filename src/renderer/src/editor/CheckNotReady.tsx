@@ -188,7 +188,9 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
         label={(name) =>
           name !== agent.name || byLink
             ? t("agents.ask.action", { agent: name })
-            : t(background ? "agents.asked.checkAgain" : "agents.asked.again")
+            : state === "failed" && asked.asked.problem?.problem === "refused"
+              ? t("agents.asked.tryAgain")
+              : t(background ? "agents.asked.checkAgain" : "agents.asked.again")
         }
         onAsk={(each) => void ask(each)}
         {...(signedOut && {

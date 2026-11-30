@@ -1605,6 +1605,7 @@ export const zhCN = {
   "claim.reason.two-readings.unknown": "这里的数字有多种读法，所以未核对。",
   "claim.reason.readings-unsettled": "“{detail}”有多种读法，所以未核对。",
   "claim.reason.library-unsettled": "只能核对资料库的数量、名称和类型。",
+  "claim.reason.evidence-unkept": "IncarnaMind 未能保留这句话的依据。请再试一次。",
   "claim.reason.working-not-sent": "运行“核对”时才会核对：后台核对不发送这个数字的算法。",
   "claim.recheck.edited": "核对之后，这句话改过了。",
   "claim.recheck.new-version": "核对时用到的文档有了新版本。",
@@ -8245,7 +8246,14 @@ export const zhCN = {
   "agents.check.stopped.plan-limit": "核对因达到 AI 模型套餐的限额而停止。",
   "agents.check.taskChanged":
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
-  "agents.check.invalid": "尚未标记任何句子，因为这份核对结果无法保存：{detail}",
+  "agents.check.evidenceCite.unit": "“{document}”上的引用（第 {from} 单元）",
+  "agents.check.evidenceCite.units": "“{document}”上的引用（第 {from}–{to} 单元）",
+  "agents.check.evidenceCite.incomplete": "“{document}”上的引用（范围不完整）",
+  "agents.check.evidenceCite.plain": "“{document}”上的引用",
+  "agents.check.evidenceUnkept":
+    "第 {n} 句尚未标记，因为{cite}无法保留；请用 cite 或 run_analysis 重新引用该段落，再重新交回第 {n} 句。",
+  "agents.check.evidenceUnkept.ended":
+    "第 {n} 句已标为未核对，因为{cite}连续两次无法保留；请继续处理其余句子。",
   "agents.check.results": "请提供 results：每个句子一条结果，最多 {max} 条。",
   "agents.check.nothingLeft":
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",
@@ -8768,7 +8776,9 @@ export const zhCN = {
   "agents.asked.short.quiet": "{agent}还没有动静",
   "agents.asked.stop": "停止",
   "agents.asked.checkAgain": "再次核对",
+  "agents.asked.tryAgain": "重试",
   "agents.asked.short.failed": "{agent}已停止",
+  "agents.asked.short.unkept": "部分未核对",
   "agents.asked.short.unavailable": "无法核对",
   "agents.ownCheck.openSettings": "打开设置",
   "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
@@ -8793,7 +8803,10 @@ export const zhCN = {
   "agents.ownCheck.problem.reading": "文档仍在读取中，请过一分钟再点“核对”。",
   "agents.ownCheck.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "agents.ownCheck.problem.taken-back": "{agent} 已停止：已在“设置 › 隐私”中关闭后台运行。",
-  "agents.ownCheck.problem.refused": "{agent} 未能保存核对结果，其余句子未核对。再试一次。",
+  "agents.ownCheck.problem.refused": "IncarnaMind 未能保留部分句子的依据。其余标记保持不变。",
+  "agents.ownCheck.problem.refused.one": "IncarnaMind 未能保留 1 句的依据。其余标记保持不变。",
+  "agents.ownCheck.problem.refused.many":
+    "IncarnaMind 未能保留 {count} 句的依据。其余标记保持不变。",
   "agents.ownCheck.problem.failed": "{agent} 未完成就停止了。再试一次。",
   "agents.ownCheck.problem.outside":
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
@@ -9147,7 +9160,7 @@ export const zhCN = {
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",
   "noteAsk.problem.compaction": "{agent} 压缩这篇笔记的对话十分钟仍未完成，已停止。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
-  "noteAsk.problem.refused": "{agent} 未能保存核对结果，其余句子未核对。再试一次。",
+  "noteAsk.problem.refused": "IncarnaMind 未能保留部分句子的依据。其余标记保持不变。",
   "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
   "noteAsk.problem.background-stopped": "{agent} 的后台任务仍在运行，已停止。",
   "noteAsk.problem.isolation": "{agent} 带有你所在组织设置的钩子或插件，无法在这里运行。",

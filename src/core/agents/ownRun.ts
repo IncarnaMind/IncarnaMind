@@ -77,12 +77,14 @@ export interface OwnAiChecksOptions {
     mindId: string,
     stopped?: () => boolean,
     share?: CheckShare,
+    onRepeated?: () => void,
   ): { launch: AgentLaunch; end(): Promise<void> };
   replyCheckGrant?(
     pairingId: string,
     turnId: string,
     scopeMindId: string,
     stopped?: () => boolean,
+    onRepeated?: () => void,
   ): { launch: AgentLaunch; end(): Promise<void> };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
@@ -99,6 +101,8 @@ export interface OwnAiChecksOptions {
   toJudge?(mindId: string): number;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
   progress(mindId: string, share: CheckShare): { done: number; total: number };
+  /** Marks any unrepaired sentences from unretainable evidence as not checked and returns the count (#3961). */
+  finalizeUnkept?(mindId: string, share?: CheckShare): number;
   /** How long a Note's check may take, all its runs together: 15 minutes unless a test says. */
   checkMs?: number;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
@@ -264,12 +268,28 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     };
     running.set(target.targetId, active);
     const share = target.kind === "note" ? newCheckShare() : undefined;
+    const activeRunStops = new Set<AbortController>();
+    let landed = false;
+    let anyRefused = false;
+    let lost: OwnAiCheckProblem | null = null;
+    const onRepeated = () => {
+      anyRefused = true;
+      // Only stop the single live run; in parallel runs, never stop the other runs (#3961).
+      if (activeRunStops.size === 1) {
+        const [only] = activeRunStops;
+        only?.abort();
+      }
+    };
     const grant =
       target.kind === "reply" && options.replyCheckGrant
-        ? options.replyCheckGrant(pairing.id, target.turnId, target.scopeMindId, stopped)
-        : options.checkGrant(pairing.id, target.scopeMindId, stopped, share);
-    let landed = false;
-    let lost: OwnAiCheckProblem | null = null;
+        ? options.replyCheckGrant(
+            pairing.id,
+            target.turnId,
+            target.scopeMindId,
+            stopped,
+            onRepeated,
+          )
+        : options.checkGrant(pairing.id, target.scopeMindId, stopped, share, onRepeated);
     let begun = false;
     let told: (start: OwnAiCheckStart) => void = () => undefined;
     const start = new Promise<OwnAiCheckStart>((resolve) => {
@@ -310,14 +330,6 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         activity.problem === "outside-scope"
       ) {
         lost ??= "beyond-reach";
-        stop.abort();
-      }
-      if (
-        activity.tool === "report_check" &&
-        activity.outcome === "refused" &&
-        activity.problem === "repeated"
-      ) {
-        lost ??= "refused";
         stop.abort();
       }
       if (
@@ -374,19 +386,24 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       offReach();
       await grant.end();
       running.delete(target.targetId);
-      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem"> = lost
+      const unkept =
+        !signal.aborted && !lost ? (options.finalizeUnkept?.(target.targetId, share) ?? 0) : 0;
+      if (unkept > 0) landed = true;
+      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept"> = lost
         ? { outcome: "failed", problem: lost }
         : outOfTime()
           ? { outcome: "failed", problem: PROBLEM_OF.timeout }
           : signal.aborted
             ? { outcome: "stopped", problem: null }
             : landed && judgedAll()
-              ? { outcome: "landed", problem: null }
+              ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
               : failed
                 ? { outcome: "failed", problem: PROBLEM_OF[failed] }
                 : landed
-                  ? { outcome: "landed", problem: null }
-                  : { outcome: "failed", problem: "no-marks" };
+                  ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+                  : anyRefused
+                    ? { outcome: "failed", problem: "refused" }
+                    : { outcome: "failed", problem: "no-marks" };
       if (!begun) {
         // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
         // is leaves the check to the link with nothing said; any other says why in the press's line.
@@ -419,6 +436,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       runs += 1;
       live += 1;
       const first = runs === 1;
+      const runStop = new AbortController();
+      activeRunStops.add(runStop);
+      const runSignal = AbortSignal.any([signal, runStop.signal]);
       void runner
         .run({
           client,
@@ -426,7 +446,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           tools: CHECK_RUN_TOOLS,
           instructions: share ? NOTE_INSTRUCTIONS : INSTRUCTIONS,
           prompt,
-          signal,
+          signal: runSignal,
           started() {
             if (!first) return;
             begun = true;
@@ -441,7 +461,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           },
         })
         .catch((error: unknown): OwnAiEnd => {
-          if (!signal.aborted) {
+          if (!runSignal.aborted) {
             options.log.warn("agents.ownCheckFailed", {
               error: error instanceof Error ? error.name : "unknown",
             });
@@ -450,11 +470,16 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         })
         .then((end) => {
           live -= 1;
+          activeRunStops.delete(runStop);
           if (first) firstEnd = end;
-          if (end.kind === "failed" && (failed === null || rank(end.reason) < rank(failed))) {
+          if (
+            !runStop.signal.aborted &&
+            end.kind === "failed" &&
+            (failed === null || rank(end.reason) < rank(failed))
+          ) {
             failed = end.reason;
           }
-          if (live === 0 && end.kind === "finished" && orphansLeft()) runOne();
+          if (live === 0 && end.kind === "finished" && !anyRefused && orphansLeft()) runOne();
           else if (live === 0) void finish();
         });
     }
