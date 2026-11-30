@@ -14,6 +14,12 @@ import { dirname, join } from "node:path";
 import { pageScale } from "../../shared/figures";
 import type { TextUnit } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
+import {
+  WHOLE_TABLE_FILE_BYTES,
+  WHOLE_TABLE_LIMITS,
+  type WholeTableRead,
+  workbookToWholeTable,
+} from "../analysis/wholeFile";
 import type { DocumentFailureReason, DocumentKind, FileProperties, UnreadParts } from "../api";
 import {
   type FileMetadata,
@@ -28,9 +34,10 @@ import { addDepositionAnchors, hasPrintedLines } from "./deposition";
 import { ExtractionError, extractText, type PageReading, pdfMetadata } from "./extract";
 import { readableText } from "./fileProperties";
 import { officeProperties } from "./formats/coreProperties";
+import { extractCsv } from "./formats/csv";
 import { htmlTitleOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
-import { workbookSheets } from "./formats/xlsx";
+import { readWorkbook, workbookSheets } from "./formats/xlsx";
 import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { joinCjkLineWraps } from "./lineWrap";
@@ -92,9 +99,10 @@ import type { PictureProblem } from "./web/pictures";
  * paragraphs, so a quote's Location names them). 32: #3288 (a PDF line beside
  * CJK text that stops well short of where its block's lines end, such as a
  * title or a heading with no full stop, keeps its break; one that reaches it
- * is joined, whatever the line under it).
+ * is joined, whatever the line under it). 33: #3962 (a CSV past the row or
+ * cell limit records its cut rows in `unread_parts`, as workbooks do).
  */
-export const PROCESSING_VERSION = 32;
+export const PROCESSING_VERSION = 33;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -165,7 +173,7 @@ export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   docx: 27,
   pptx: 27,
   xlsx: 28,
-  csv: 28,
+  csv: 33,
   image: 22,
   rtf: 31,
   html: 31,
@@ -331,7 +339,19 @@ export interface TextJob {
   kind: DocumentKind;
 }
 
-export type WorkerJob = ProcessingJob | MetadataJob | KeywordsJob | TextJob;
+/**
+ * Reads a spreadsheet or CSV file whole (up to `WHOLE_TABLE_LIMITS`) off the main thread for
+ * `run_analysis`, verifying that the file on disk still matches `contentHash` (#3962).
+ */
+export interface TableJob {
+  task: "table";
+  file: string;
+  kind: "xlsx" | "csv";
+  contentHash: string;
+  readHiddenSheets: boolean;
+}
+
+export type WorkerJob = ProcessingJob | MetadataJob | KeywordsJob | TextJob | TableJob;
 
 /** A Passage as the worker hands it over. */
 export interface ProcessedPassage extends BuiltPassage {
@@ -427,7 +447,18 @@ export interface KeywordsResult {
 /** A text job's Units, or that the file couldn't be read. */
 export type TextResult = { outcome: "text"; pages: TextUnit[] } | { outcome: "unread" };
 
-export type WorkerResult = ProcessingResult | MetadataResult | KeywordsResult | TextResult;
+/** A whole-file table job's sheets, or why the file couldn't be read (#3962). */
+export interface TableResult {
+  outcome: "table";
+  read: WholeTableRead;
+}
+
+export type WorkerResult =
+  | ProcessingResult
+  | MetadataResult
+  | KeywordsResult
+  | TextResult
+  | TableResult;
 
 /**
  * How a job reads scanned pages: the text recognition model, which the core
@@ -497,7 +528,54 @@ export function runJob(
     } satisfies KeywordsResult);
   }
   if (job.task === "text") return readText(job);
+  if (job.task === "table") return readTable(job);
   return job.task === "process" ? processFile(job, channel, password) : readMetadata(job, password);
+}
+
+async function readTable(job: TableJob): Promise<TableResult> {
+  try {
+    const info = await stat(job.file);
+    if (info.size > WHOLE_TABLE_FILE_BYTES) {
+      return {
+        outcome: "table",
+        read: {
+          ok: false,
+          reason: "too-large",
+          message: `the file is larger than the ${Math.round(WHOLE_TABLE_FILE_BYTES / (1024 * 1024))} MB whole-file analysis limit`,
+        },
+      };
+    }
+    const bytes = await readFile(job.file);
+    if (sha256(bytes) !== job.contentHash) {
+      return {
+        outcome: "table",
+        read: {
+          ok: false,
+          reason: "changed",
+          message: "the file changed on disk since it was last read",
+        },
+      };
+    }
+    const workbook =
+      job.kind === "csv"
+        ? extractCsv(bytes, WHOLE_TABLE_LIMITS).workbook
+        : await readWorkbook(bytes, WHOLE_TABLE_LIMITS, undefined, job.readHiddenSheets);
+    return {
+      outcome: "table",
+      read: { ok: true, file: workbookToWholeTable(workbook, job.kind === "xlsx") },
+    };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const missing = code === "ENOENT" || code === "ENOTDIR";
+    return {
+      outcome: "table",
+      read: {
+        ok: false,
+        reason: missing ? "missing" : "unreadable",
+        message: missing ? "the file is no longer on disk" : messageOf(error),
+      },
+    };
+  }
 }
 
 async function readText(job: TextJob): Promise<TextResult> {

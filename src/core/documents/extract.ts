@@ -14,6 +14,7 @@ import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../ada
 import type { DocumentKind, UnreadParts } from "../api";
 import { isRecord } from "../errors";
 import { ExtractionError, extractUnits } from "./formats";
+import { extractCsv } from "./formats/csv";
 import { extractDocx } from "./formats/docx";
 import { extractPptx } from "./formats/pptx";
 import { type FigureReading, readWebPage, webUnits } from "./formats/web";
@@ -143,6 +144,10 @@ export async function extractText(
     const { units, workbook } = await extractXlsx(bytes, readHiddenSheets);
     const { unreadable } = workbook;
     return { pageCount: null, units, unread: null, parts: unreadPartsOf(workbook), unreadable };
+  }
+  if (kind === "csv") {
+    const { units, workbook } = extractCsv(bytes);
+    return { pageCount: null, units, unread: null, parts: unreadPartsOf(workbook) };
   }
   if (kind === "docx" || kind === "pptx") {
     const { units, unreadable } = await (kind === "docx" ? extractDocx(bytes) : extractPptx(bytes));
