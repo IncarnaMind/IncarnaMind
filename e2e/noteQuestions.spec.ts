@@ -446,13 +446,41 @@ async function answersWithoutWhatRuns(window: Page, card: Locator): Promise<stri
   return found;
 }
 
+/** How many lines `part` draws. */
+const linesOf = (part: Locator) =>
+  part.evaluate((node) =>
+    Math.round(
+      node.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(node).lineHeight),
+    ),
+  );
+
+/** How far right of the heading's first letter the purpose's first letter is drawn. */
+const purposeOffset = (card: Locator) =>
+  card.evaluate((node) => {
+    const left = (selector: string) => {
+      const part = node.querySelector(selector);
+      const text = part && document.createTreeWalker(part, NodeFilter.SHOW_TEXT).nextNode();
+      if (!text) return Number.NaN;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, 1);
+      return range.getBoundingClientRect().left;
+    };
+    return Math.round(left('[data-testid="own-ask-purpose"]') - left(".own-ask-headline"));
+  });
+
 /**
- * The purpose of a card that cut it to one line, reached by Shift+Tab from the Note's input: what
- * its tip then says.
+ * The purpose of a card that cut it to three lines, reached by Shift+Tab from the Note's input:
+ * what its tip then says.
  */
 async function purposeByKeyboard(window: Page, card: Locator): Promise<string> {
   const purpose = card.getByTestId("own-ask-purpose");
-  await inNote(window, "note-ask-input").focus();
+  // The input under this card: with one Note in two groups, each group has its own.
+  const input = card
+    .locator('xpath=ancestor::*[@data-testid="tab-group"]')
+    .getByTestId("note-ask-input")
+    .or(window.getByTestId("note-column").getByTestId("note-ask-input"));
+  await input.focus();
   for (let press = 0; press < 6; press++) {
     if (await purpose.evaluate((node) => node === document.activeElement)) break;
     await window.keyboard.press("Shift+Tab");
@@ -461,7 +489,7 @@ async function purposeByKeyboard(window: Page, card: Locator): Promise<string> {
   const tip = window.getByTestId("own-ask-purpose-whole");
   await expect(tip).toBeVisible();
   const words = (await tip.textContent()) ?? "";
-  await inNote(window, "note-ask-input").focus();
+  await input.focus();
   await expect(tip).toHaveCount(0);
   return words;
 }
@@ -943,8 +971,13 @@ test("each kind of question shows as a card in the conversation's column, what i
         await expect(show).toHaveText("Hide details");
       }
       if (kind === "described") {
-        // Its purpose runs long: all of it, never cut.
-        expect((await shownOf(card.getByTestId("own-ask-purpose"))).whole).toBe(true);
+        // Its purpose runs long: three lines of it drawn, the rest a focus away; all of it read out.
+        const purpose = card.getByTestId("own-ask-purpose");
+        expect(await linesOf(purpose)).toBe(3);
+        await expect(purpose).toHaveAttribute("tabindex", "0");
+        await expect(purpose).toHaveText(
+          /^Count every late crossing in the delays file .* so the note can cite them\.$/,
+        );
         await expect(card.getByTestId("own-ask-value")).toHaveText(
           "python3 late_crossings.py --all",
         );
@@ -1198,7 +1231,7 @@ for (const [mode, kind] of Object.entries(everyKind)) {
   });
 }
 
-test("where even the Note's height is too little for a card, it gives up its purpose's lines, then a line of its heading, then a line of its box, then its lasting answers, then scrolls as one piece from its top, its answers never drawn without what it would do; one that appears in the open conversation there shows from its top; a height held by the pointer yields while a card asks", async () => {
+test("where even the Note's height is too little for a card, it gives up lines of its box, then its lasting answers, then scrolls as one piece from its top, its answers never drawn without what it would do; one that appears in the open conversation there shows from its top; a height held by the pointer yields while a card asks", async () => {
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -1207,9 +1240,9 @@ test("where even the Note's height is too little for a card, it gives up its pur
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
 
     // A window too short for the card even over the whole Note: as the Note's top comes down, the
-    // twenty-line command's card gives up the purpose's second line, then the heading's own line,
-    // then a line of its box, then its lasting answers, and then scrolls as one piece; its answers
-    // never show without it.
+    // twenty-line command's card gives up lines of its box, then its lasting answers, and then
+    // scrolls as one piece; its answers never show without it, and its purpose is whole again once
+    // the Note has room.
     let before = (await outcomesOf(window, mindId)).length;
     let card = await ask(window, "ask-twenty", "Work out the weekday delays");
     const tightOf = async () => Number((await card.getAttribute("data-tight")) ?? "0");
@@ -1221,10 +1254,7 @@ test("where even the Note's height is too little for a card, it gives up its pur
       was = tight;
       expect([by, await answersWithoutWhatRuns(window, card)]).toEqual([by, []]);
     }
-    expect(was).toBe(4);
-    expect(await purposeByKeyboard(window, card)).toBe(
-      "Work out each weekday crossing's average delay and write a table to late.md",
-    );
+    expect(was).toBe(2);
     await pushNoteTop(window, 0);
     await expect(card).not.toHaveAttribute("data-tight");
     await expect(card.getByTestId("own-ask-purpose")).not.toHaveAttribute("tabindex");
@@ -1687,7 +1717,7 @@ for (const by of [8, 0.6]) {
       await window.evaluate((px) => {
         const style = document.createElement("style");
         style.textContent = `[data-testid="own-ask-card"] { width: 320.2px !important; }
-          [data-testid="own-ask-card"]:is([data-tight="1"], [data-tight="3"]) {
+          [data-testid="own-ask-card"][data-tight="1"] {
             width: ${320.2 + px}px !important;
           }`;
         document.head.append(style);
@@ -1734,8 +1764,9 @@ const PATHS =
 
 /**
  * The lines a command's box draws, told by the top of each character; the runs of what isn't space
- * that a line ends inside of, each with whether it alone is wider than the box; and the command as
- * selected, as read and as stored.
+ * that a line ends inside of, each with whether it alone is wider than the box, and whether the
+ * piece of it between its "/"s that the line ends in is; and the command as selected, as read and
+ * as stored.
  */
 const commandLines = (card: Locator) =>
   card.getByTestId("own-ask-value").evaluate((pre) => {
@@ -1765,20 +1796,27 @@ const commandLines = (card: Locator) =>
         last.end = at;
       } else lines.push({ text: char, end: at });
     });
-    const runs = [...(pre.textContent ?? "").matchAll(/\S+/g)].map((run) => ({
+    const all = pre.textContent ?? "";
+    const wider = (from: number, to: number) =>
+      chars.slice(from, to + 1).reduce((sum, each) => sum + each.width, 0) > room + 0.5;
+    // A backslash's escaped space is inside a run, as the shell reads it.
+    const runs = [...all.matchAll(/(?:\\\s|\S)+/g)].map((run) => ({
       run: run[0],
       from: run.index,
       to: run.index + run[0].length - 1,
-      wide:
-        chars
-          .slice(run.index, run.index + run[0].length)
-          .reduce((sum, each) => sum + each.width, 0) >
-        room + 0.5,
+      wide: wider(run.index, run.index + run[0].length - 1),
     }));
     const endsInside = lines.flatMap(({ text, end }) => {
       const last = end - (text.length - text.trimEnd().length);
       const run = runs.find((each) => each.from <= last && last < each.to);
-      return run ? [{ line: text.trimEnd(), run: run.run, wide: run.wide }] : [];
+      if (!run) return [];
+      // The piece of the run, between its "/"s, that the line ends in.
+      const slash = all.indexOf("/", last);
+      const piece = wider(
+        Math.max(run.from, all.lastIndexOf("/", last - 1) + 1),
+        slash === -1 ? run.to : Math.min(slash, run.to),
+      );
+      return [{ line: text.trimEnd(), run: run.run, wide: run.wide, piece }];
     });
     getSelection()?.selectAllChildren(pre);
     const selected = getSelection()?.toString() ?? "";
@@ -1791,6 +1829,34 @@ const commandLines = (card: Locator) =>
       stored: pre.textContent ?? "",
     };
   });
+
+test("a command with a tab, two spaces in a row, a path in Chinese and an emoji selects, reads and copies exactly as it runs, at 1440 and 900 wide", async () => {
+  const VERBATIM = "cut -f1,3\t~/文档/渡轮/晚点记录.tsv  | sort -u > ~/文档/渡轮/🚢-crossings.txt";
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    for (const [width, height] of [
+      [1440, 900],
+      [900, 560],
+    ] as const) {
+      await setWindowSize(app, window, width, height);
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await ask(window, "ask-verbatim", "List the late crossings");
+      const drawn = await commandLines(card);
+      expect([width, drawn.selected, drawn.read, drawn.stored]).toEqual([
+        width,
+        VERBATIM,
+        VERBATIM,
+        VERBATIM,
+      ]);
+      await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      await ended(window, mindId, before);
+    }
+  } finally {
+    await app.close();
+  }
+});
 
 /**
  * The Note's lines that the edge where the box grown over it hides the Note wholly cuts across, 16
@@ -1811,7 +1877,7 @@ const noteLinesCut = (window: Page) =>
     });
   });
 
-test("a command of one line longer than its box breaks only at its spaces, but inside a run wider than the box itself, and reads, selects and copies exactly as it runs; it says no count of lines; at 900 × 560 the box grown over the Note cuts none of the Note's lines, in English and Chinese", async () => {
+test("a command of one line longer than its box breaks only at its spaces, never one after a backslash, and a run wider than the box after a slash, no line ending in a backslash; it reads, selects and copies exactly as it runs; it says no count of lines; at 900 × 560 the box grown over the Note cuts none of the Note's lines, in English and Chinese", async () => {
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -1834,6 +1900,13 @@ test("a command of one line longer than its box breaks only at its spaces, but i
         PATHS,
       ]);
       expect([...at, drawn.endsInside.filter((each) => !each.wide)]).toEqual([...at, []]);
+      // A run wider than the box breaks after a "/", but inside a piece wider still; and no line
+      // ends in "\", which reads as the shell going on to the next line.
+      expect([
+        ...at,
+        drawn.endsInside.filter((each) => !each.line.endsWith("/") && !each.piece),
+      ]).toEqual([...at, []]);
+      expect([...at, drawn.lines.filter((line) => line.endsWith("\\"))]).toEqual([...at, []]);
       expect([...at, drawn.lines.filter((line) => line.endsWith("-"))]).toEqual([
         ...at,
         drawn.endsInside.filter((each) => each.line.endsWith("-")).map((each) => each.line),
@@ -1897,6 +1970,8 @@ test("a lasting answer's Details open in a small window at 125%, folded and open
       const at = [language, place];
       await expect(card.getByTestId("own-ask-suggested")).toBeVisible();
       expect([...at, ["row", "split"].includes(await layoutOf(card))]).toEqual([...at, true]);
+      // Its purpose starts where the heading's words do, as at 100%.
+      expect([...at, await purposeOffset(card)]).toEqual([...at, 0]);
       const hide = language === "en" ? "Hide details" : "收起详情";
       await expect(card.getByTestId("own-ask-covers-more")).toHaveText(hide);
       expect([...at, await answersOf(card)]).toEqual([
@@ -1929,7 +2004,197 @@ test("a lasting answer's Details open in a small window at 125%, folded and open
   }
 });
 
-test("a command's card can be answered in the smallest window at 125% and 150%, folded and open: where the row can't hold a lasting answer whole it isn't offered, Deny and Allow once whole and taking a press, and it comes back as the window grows; at a group's least width who asks stays whole, only the purpose is cut, and the whole purpose is a focus away", async () => {
+/** Narrows every command's card to at most `width` CSS pixels, as a narrower Note would; `null` lets it be. */
+async function cardWidth(window: Page, width: number | null) {
+  await window.evaluate((px) => {
+    let style = document.getElementById("own-ask-card-width");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "own-ask-card-width";
+      document.head.append(style);
+    }
+    style.textContent = px === null ? "" : `[data-testid="own-ask-card"] { max-width: ${px}px; }`;
+  }, width);
+}
+
+/** The answer a press at `at` lands on, once what a press before it moved has come to rest. */
+const answerUnder = (window: Page, at: { x: number; y: number }) =>
+  window.evaluate(async ({ x, y }) => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const hit = document.elementFromPoint(x, y)?.closest('[role="toolbar"] > button');
+    return hit?.getAttribute("data-testid") ?? null;
+  }, at);
+
+test("a second press on Details, a double-click's or an impatient one's, never answers, though Details moves an answer under the pointer, at several card sizes at 100% and 125%; pressed by keyboard, Details keeps the focus as the answers move; in the smallest window with Details open, every answer the card offers is reached by keyboard", async () => {
+  test.setTimeout(480_000);
+  const { app, window } = await launched();
+  const zoom = (factor: number) =>
+    app.evaluate(({ BrowserWindow }, by) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(by);
+    }, factor);
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    const before = (await outcomesOf(window, mindId)).length;
+    const heard = await heardCount();
+    const card = await ask(window, "ask-command", "Count the late crossings");
+    const more = card.getByTestId("own-ask-covers-more");
+    const settled = () => expect(card).not.toHaveAttribute("data-answers-wait");
+    const detailsOpen = async (open: boolean) => {
+      if ((await more.getAttribute("aria-expanded")) !== String(open)) {
+        await more.focus();
+        await window.keyboard.press("Enter");
+      }
+      await expect(more).toHaveAttribute("aria-expanded", String(open));
+      await settled();
+    };
+    const stillAsking = async (where: unknown[]) => {
+      // What a press sent reaches the stand-in well within this; there is nothing to wait on for
+      // an answer that must never come.
+      await window.waitForTimeout(600);
+      const outcomes = await outcomesOf(window, mindId);
+      expect([...where, await heardCount(), outcomes.length, outcomes.at(-1)]).toEqual([
+        ...where,
+        heard,
+        before + 1,
+        "working",
+      ]);
+      await expect(card).toBeVisible();
+    };
+    const reset = async () => {
+      await cardWidth(window, null);
+      await pushNoteTop(window, 0);
+      await detailsOpen(false);
+    };
+    /** The card at `width` with the Note's top down by `by`, Details closed: where it is pressed. */
+    const sizedAt = async (width: number, by: number) => {
+      await reset();
+      await cardWidth(window, width);
+      await pushNoteTop(window, by);
+      await settled();
+      if ((await more.count()) === 0 || !(await centreDrawn(more))) return null;
+      const b = await more.boundingBox();
+      return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null;
+    };
+    // Where Details moves an answer under the pointer: its place shifts with the system's fonts,
+    // so the Note's top comes down ten pixels at a time until one does, at each width.
+    const found: string[] = [];
+    const remounted: string[] = [];
+    for (const [factor, pushes] of [
+      [1, [380, 390, 400, 410, 420, 430, 440, 450, 460, 470, 480, 490, 500, 510, 520]],
+      [1.25, [200, 210, 220, 230, 240, 250, 260, 270, 280, 290, 300, 310, 320, 330, 340]],
+    ] as const) {
+      await zoom(factor);
+      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(900 / factor));
+      for (const width of [520, 600, 700]) {
+        let hazard: number | null = null;
+        for (const by of pushes) {
+          const at = await sizedAt(width, by);
+          if (!at) continue;
+          await window.mouse.click(at.x, at.y);
+          const under = await answerUnder(window, at);
+          await settled();
+          if (under) {
+            hazard = by;
+            found.push(`${factor} ${width} ${by} ${under}`);
+            break;
+          }
+        }
+        if (hazard === null) continue;
+        for (const press of ["again", "double-click"] as const) {
+          const where = [factor, width, hazard, press];
+          const at = await sizedAt(width, hazard);
+          if (!at) throw new Error(`Details not drawn at ${where.join(" ")}`);
+          if (press === "again") {
+            const started = Date.now();
+            await window.mouse.click(at.x, at.y);
+            await window.mouse.click(at.x, at.y);
+            expect([...where, Date.now() - started < 300]).toEqual([...where, true]);
+          } else {
+            await window.mouse.dblclick(at.x, at.y);
+          }
+          await stillAsking(where);
+        }
+        // By keyboard, both ways: the focus stays on Details as the answers move.
+        for (const open of [true, false]) {
+          const where = [factor, width, hazard, open];
+          if (!(await sizedAt(width, hazard))) throw new Error(`No Details at ${where.join(" ")}`);
+          if (!open) await detailsOpen(true);
+          const was = await layoutOf(card);
+          await more.focus();
+          await window.keyboard.press("Enter");
+          await expect(more).toHaveAttribute("aria-expanded", String(open));
+          await expect(more).toBeFocused();
+          await settled();
+          await expect(more).toBeFocused();
+          if ((await layoutOf(card)) !== was) remounted.push(where.join(" "));
+          expect([...where, await heardCount()]).toEqual([...where, heard]);
+        }
+      }
+    }
+    expect([found.length > 0, remounted.length > 0]).toEqual([true, true]);
+    await reset();
+
+    // In the smallest window, Details opened, then the Note's height coming down as far as the
+    // command and the answers can still be drawn together: Shift+Tab from the input reaches the
+    // answers, and the arrows every one the card offers, each with the command in view.
+    await zoom(1);
+    await setWindowSize(app, window, 900, 560);
+    for (const [factor, pushes] of [
+      [1, [0, 120, 200, 250]],
+      [1.25, [0, 60, 120]],
+    ] as const) {
+      await zoom(factor);
+      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / factor));
+      await pushNoteTop(window, 0);
+      await detailsOpen(true);
+      for (const by of pushes) {
+        const where = [factor, by];
+        await pushNoteTop(window, by);
+        await settled();
+        expect([...where, (await answerableAt(card)).length > 0]).toEqual([...where, true]);
+        const offered = await card
+          .getByTestId("own-ask-answers")
+          .locator(".approval-button:not([hidden])")
+          .evaluateAll((buttons) => buttons.map((each) => each.getAttribute("data-testid")));
+        await inNote(window, "note-ask-input").focus();
+        const inAnswers = () =>
+          window.evaluate(() =>
+            Boolean(document.activeElement?.closest('.own-ask-card [role="toolbar"]')),
+          );
+        for (let press = 0; press < 8 && !(await inAnswers()); press++) {
+          await window.keyboard.press("Shift+Tab");
+        }
+        expect([...where, await inAnswers()]).toEqual([...where, true]);
+        const reached = new Set<string | null>();
+        for (let step = 0; step < offered.length; step++) {
+          const focused = await window.evaluate(
+            () => document.activeElement?.getAttribute("data-testid") ?? null,
+          );
+          reached.add(focused);
+          expect([...where, focused, (await drawnOf(card)).named]).toEqual([
+            ...where,
+            focused,
+            true,
+          ]);
+          await window.keyboard.press("ArrowRight");
+        }
+        expect([...where, [...reached].sort()]).toEqual([...where, [...offered].sort()]);
+        await window.keyboard.press("Escape");
+      }
+      await pushNoteTop(window, 0);
+    }
+    await zoom(1);
+    await detailsOpen(false);
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
+    expect(await lastAnswer()).toBe("deny");
+  } finally {
+    await app.close();
+  }
+});
+
+test("a command's card can be answered in the smallest window at 125% and 150%, folded and open: where the row can't hold a lasting answer whole it isn't offered, Deny and Allow once whole and taking a press, and it comes back as the window grows; at a group's least width who asks stays whole and the purpose starts under its words, up to three lines, fewer and then beside the heading only where the Note is too short, the whole of a longer one a focus away", async () => {
   test.setTimeout(300_000);
   const { app, window } = await launched();
   const zoom = (factor: number) =>
@@ -1970,6 +2235,7 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
           ...at,
           language === "en" ? ["Deny", "Allow once"] : ["拒绝", "允许一次"],
         ]);
+        expect([...at, await purposeOffset(card)]).toEqual([...at, 0]);
         await expect(card.getByTestId("own-ask-covers")).toHaveCount(0);
         expect([...at, await answersWithoutWhatRuns(window, card)]).toEqual([...at, []]);
         await expect(card.getByTestId("own-ask-deny")).toHaveAttribute("tabindex", "0");
@@ -2025,8 +2291,9 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     await zoom(1);
     await setWindowSize(app, window, 1440, 900);
 
-    // At a group's least width: who asks whole at every step; the purpose the one part cut. The
-    // second group's, which has no lead before its tabs on any system.
+    // At a group's least width, the second group's, which has no lead before its tabs on any
+    // system: who asks whole at every step, and the purpose under its words, up to three lines,
+    // fewer where the Note has less room, then one beside the heading; the whole of it a focus away.
     const groups = window.getByTestId("tab-group");
     await pointAndClick(window, groups.first().getByTestId("mind-tab"));
     await window.keyboard.press("ControlOrMeta+Alt+Backslash");
@@ -2054,22 +2321,47 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     const headline = card.locator(".own-ask-headline");
     const purpose = card.getByTestId("own-ask-purpose");
     await expect(headline).toHaveText("Claude Code wants to run a command");
+    const besideHeading = () =>
+      card.evaluate((node) => {
+        const top = (selector: string) =>
+          node.querySelector(selector)?.getBoundingClientRect().top ?? Number.NaN;
+        return Math.abs(top('[data-testid="own-ask-purpose"]') - top(".own-ask-headline")) <= 4;
+      });
     const steps = new Set<number>();
     for (const by of [0, 200, 300, 400, 450, 500, 550, 600, 650]) {
       await pushNoteTop(window, by);
       const tight = Number((await card.getAttribute("data-tight")) ?? "0");
       steps.add(tight);
-      expect([by, tight, await cutOf(headline)]).toEqual([by, tight, false]);
-      if (tight > 0) {
-        expect([by, tight, await cutOf(purpose)]).toEqual([by, tight, true]);
+      const beside = (await card.getAttribute("data-beside")) !== null;
+      expect([
+        by,
+        tight,
+        await cutOf(headline),
+        await cutOf(purpose),
+        // Beside the heading, or under its words where the heading takes the whole width.
+        beside
+          ? (await besideHeading()) || (await purposeOffset(card)) === 0
+          : await purposeOffset(card),
+      ]).toEqual([by, tight, false, false, beside ? true : 0]);
+      if ((await purpose.getAttribute("tabindex")) !== null) {
+        expect([by, await purposeByKeyboard(window, card)]).toEqual([
+          by,
+          "Work out each weekday crossing's average delay and write a table to late.md",
+        ]);
       }
     }
-    // Down to where the heading and the purpose share a row, and past it.
-    expect([steps.has(0), Math.max(...steps)]).toEqual([true, 4]);
-    expect(await purposeByKeyboard(window, card)).toBe(
-      "Work out each weekday crossing's average delay and write a table to late.md",
-    );
+    expect([steps.has(0), Math.max(...steps)]).toEqual([true, 2]);
     await pushNoteTop(window, 0);
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
+
+    // A purpose longer than three lines there: three drawn, the whole of it a focus away.
+    before = (await outcomesOf(window, mindId)).length;
+    card = await ask(window, "ask-described", "Count every late crossing");
+    expect(await linesOf(card.getByTestId("own-ask-purpose"))).toBe(3);
+    expect(await purposeByKeyboard(window, card)).toMatch(
+      /^Count every late crossing in the delays file .* so the note can cite them\.$/,
+    );
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
   } finally {

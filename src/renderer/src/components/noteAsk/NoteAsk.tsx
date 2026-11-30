@@ -28,6 +28,7 @@ import {
   focusNoteAsk,
   isGoing,
   listen,
+  nearestTo,
   openColumnAt,
   refreshNoteConversations,
   seedConversationFor,
@@ -55,7 +56,7 @@ import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
-import { ASKS_NOTHING, QuestionCard } from "./OwnAsk";
+import { ASKS_NOTHING, focusInPlace, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
 
 /**
@@ -283,12 +284,13 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
     // The card never takes the focus: Shift+Tab from the input reaches its answers, on Deny (#3653),
     // while they are in reach: not while what the card would do is out of view (#3942).
     if (event.key === "Tab" && event.shiftKey && question) {
-      const deny = document.querySelector<HTMLButtonElement>(
+      const deny = nearestTo<HTMLButtonElement>(
+        event.currentTarget,
         `[data-testid="own-ask-card"][data-mind-id="${CSS.escape(mindId)}"] [data-testid="own-ask-deny"]`,
       );
       if (deny && deny.tabIndex === 0) {
         event.preventDefault();
-        deny.focus();
+        focusInPlace(deny);
         return;
       }
     }

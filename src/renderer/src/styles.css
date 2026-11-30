@@ -4331,10 +4331,40 @@
     display: inline-block;
     max-width: 100%;
   }
-  /* What the ask itself names, or the AI's purpose for a command (#3942), whole: cut short only where the card is short of room. */
+  /* A backslash's escape kept on one line (#3988): pre, not nowrap, which would merge its spaces. */
+  .own-ask-escaped {
+    white-space: pre;
+  }
+  /* What the ask itself names, or the AI's purpose for a command (#3942), broken inside a long name rather than run past the card. */
   .own-ask-facts,
   .own-ask-purpose {
     overflow-wrap: anywhere;
+  }
+  /* The AI's purpose for a command, up to three lines: past them, its tip reads it whole (#3988). */
+  .own-ask-purpose {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+  /*
+   * Where even one line of it under the heading would put the command out of view, beside the
+   * heading; under its words still, should the heading take the whole width (#3988).
+   */
+  .own-ask-card[data-beside] .approval-head {
+    flex-flow: row wrap;
+    align-items: baseline;
+    & > * {
+      flex: 1 1 100%;
+    }
+    & > .approval-title {
+      flex: none;
+      max-width: 100%;
+    }
+    & > .own-ask-purpose {
+      flex: 1 1 0;
+      min-width: 0;
+    }
   }
   /* The thing itself, once shown: past twelve lines, or what the conversation's box leaves it, it scrolls in itself. */
   .own-ask-shown {
@@ -4466,6 +4496,11 @@
         visibility: visible;
       }
     }
+  }
+  /* Taking no press yet, just shown or drawn somewhere new on the card (#3988): they look it. */
+  .own-ask-card[data-answers-wait] .own-ask-answers .approval-button {
+    opacity: 0.5;
+    cursor: default;
   }
   .own-ask-answers {
     display: flex;
@@ -7020,33 +7055,6 @@
 
     .approval-dot {
       margin-top: 7px;
-    }
-  }
-  /*
-   * An ask card short of room (#3942) gives up what `Tight` in OwnAsk.tsx says, in turn. The heading,
-   * who asks and for what, stays whole: the purpose beside it takes what is left, or goes under it.
-   * After the approval card's own rules, which it changes.
-   */
-  .own-ask-card:where([data-tight]) .own-ask-purpose {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .own-ask-card:where([data-tight]:not([data-tight="1"])) {
-    .approval-head {
-      flex-direction: row;
-      flex-wrap: wrap;
-      align-items: baseline;
-      column-gap: 8px;
-    }
-    .approval-title {
-      flex: none;
-      max-width: 100%;
-    }
-    .own-ask-purpose {
-      flex: 1 1 8em;
-      min-width: 0;
-      margin-left: 0;
     }
   }
   .choice-card:not([data-open]) .choice-question {

@@ -1088,12 +1088,26 @@ export async function askFromSelection(
 }
 
 /**
- * Puts the keyboard in the Note's input, where ⌘J asks with the words selected as context: at the
- * Note's foot, or at the column's foot while it is open (#3677).
+ * The first `selector` inside the closest ancestor of `from` that has one: with one Note open in two
+ * groups, the one in `from`'s own group (#3988).
  */
-export function focusNoteAsk(mindId: string): void {
+export function nearestTo<T extends Element>(from: Element | null, selector: string): T | null {
+  for (let at = from?.parentElement ?? null; at; at = at.parentElement) {
+    const found = at.querySelector<T>(selector);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Puts the keyboard in the Note's input, where ⌘J asks with the words selected as context: at the
+ * Note's foot, or at the column's foot while it is open (#3677); the one nearest `near` when given.
+ */
+export function focusNoteAsk(mindId: string, near: Element | null = null): void {
+  const own = `[data-note-ask-input="${CSS.escape(mindId)}"]`;
   const field =
-    document.querySelector<HTMLTextAreaElement>(`[data-note-ask-input="${CSS.escape(mindId)}"]`) ??
+    nearestTo<HTMLTextAreaElement>(near, own) ??
+    document.querySelector<HTMLTextAreaElement>(own) ??
     document.querySelector<HTMLTextAreaElement>("[data-note-ask-input]");
   field?.focus();
 }

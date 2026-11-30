@@ -182,6 +182,23 @@ describe("a command's runs", () => {
     const between = [...(value?.childNodes ?? [])].filter((node) => node.nodeType !== 1);
     expect(between.map((node) => node.textContent)).toEqual([" ", " ", " ", "\n  ", " "]);
   });
+
+  // protects=a backslash and the space it escapes are inside one run, so no line ends in "\" as if the shell went on to the next; a backslash before a newline still ends its line, as written (#3988); fails_when=a run ends at an escaped space, or a line the command carries on is joined to the next
+  it("keeps a backslash with the space it escapes, and a line the command carries on as written", async () => {
+    const command = "cp ~/Kestrel\\ Bay/a.md \\\n  ~/b.md";
+    const value = (await card(asked(command, "Copy the review"))).querySelector(
+      '[data-testid="own-ask-value"]',
+    );
+    expect(value?.textContent).toBe(command);
+    expect([...(value?.children ?? [])].map((run) => run.textContent)).toEqual([
+      "cp",
+      "~/Kestrel\\ Bay/a.md",
+      "\\",
+      "~/b.md",
+    ]);
+    const between = [...(value?.childNodes ?? [])].filter((node) => node.nodeType !== 1);
+    expect(between.map((node) => node.textContent)).toEqual([" ", " ", "\n  "]);
+  });
 });
 
 describe("what a lasting answer covers", () => {
@@ -372,6 +389,21 @@ describe("a press across the wait", () => {
     expect((await key(button(shown, answer), "keydown", " ")).defaultPrevented).toBe(false);
     await key(button(shown, answer), "keyup", " ");
     await keyed(button(shown, answer));
+    expect(answered).toEqual([answer]);
+  });
+
+  // protects=the second press of a double-click answers only where its first press was, for every answer of every kind of card: one begun on the card's other words, as on a Details link that moves the answers, answers nothing (#3988); fails_when=a double-click begun on something else answers with its second press
+  test.each(cases)("%s, %s: by a double-click begun elsewhere", async (_kind, answer, action) => {
+    const shown = await waiting(action);
+    await elapse(500);
+    const elsewhere = shown.querySelector<HTMLElement>(".approval-title") ?? shown;
+    await send(elsewhere, "mousedown", { detail: 1 });
+    await send(button(shown, answer), "mousedown", { detail: 2 });
+    await send(button(shown, answer), "click", { detail: 2 });
+    expect(answered).toEqual([]);
+    await send(button(shown, answer), "mousedown", { detail: 1 });
+    await send(button(shown, answer), "mousedown", { detail: 2 });
+    await send(button(shown, answer), "click", { detail: 2 });
     expect(answered).toEqual([answer]);
   });
 });

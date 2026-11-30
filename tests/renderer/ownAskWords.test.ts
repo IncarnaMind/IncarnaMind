@@ -91,6 +91,24 @@ describe("the lasting answer's words", () => {
   ] as const)("several grants, %s", (language, suggested, label, covers, grants) => {
     expect(said(language, [...suggested])).toEqual({ label, covers, grants, more: true });
   });
+
+  // protects=in Chinese a space stands between the list's own words and a part that begins or ends in a Latin letter or a number, after 以及 and around 和 alike (docs/agents/zh-CN.md, rule 2); fails_when=it reads "以及python3" or "命令和python3"
+  test("Chinese spaced from a command's words where the list joins them", () => {
+    const TWO: NoteSuggested = {
+      kind: "rules",
+      kept: "request",
+      rules: [
+        { kind: "commands", start: "python3 late_crossings.py" },
+        { kind: "commands", start: "make" },
+      ],
+    };
+    expect(said("zh-CN", [TWO])).toEqual({
+      label: "本次请求内不再询问",
+      covers: "适用于：python3 late_crossings.py 命令，以及 make 命令",
+      grants: "本次请求内不再询问：python3 late_crossings.py 命令和 make 命令",
+      more: false,
+    });
+  });
   // protects=Codex's answer for this request on one file names it as a file, not as a folder whose edits it allows (#3653); fails_when=a file reads as "edits in" a folder
   test.each([
     [

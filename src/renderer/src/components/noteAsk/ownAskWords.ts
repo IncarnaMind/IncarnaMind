@@ -12,10 +12,25 @@ import type {
   NoteSuggested,
 } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
+import { isCjk } from "../../../../shared/text";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
 
 type Translate = ReturnType<typeof useT>;
+
+/** Stands for a value inside a sentence, so the value can be drawn, or joined, on its own. */
+export const SLOT = "\u0000";
+
+const LATIN = /[A-Za-z0-9]/;
+
+/** `before` then `after`, a space between where Chinese meets a Latin letter or a number. */
+const spaced = (before: string, after: string) => {
+  const left = before.at(-1) ?? "";
+  const right = after.charAt(0);
+  return (isCjk(left) && LATIN.test(right)) || (LATIN.test(left) && isCjk(right))
+    ? `${before} ${after}`
+    : `${before}${after}`;
+};
 
 /** What the working line says of each IncarnaMind Tool while it runs, with `{summary}` where named. */
 export const AGENT_DOING: Record<AgentToolName, MessageKey> = {
@@ -198,19 +213,23 @@ const QUOTES = /[“”]/g;
 const codeOf = (mark: string) => `⟨U+${mark.charCodeAt(0).toString(16).toUpperCase()}⟩`;
 
 const list = (language: string, parts: string[]) =>
-  new Intl.ListFormat(language, { type: "conjunction" }).format(parts);
+  new Intl.ListFormat(language, { type: "conjunction" })
+    .formatToParts(parts)
+    .reduce((said, part) => spaced(said, part.value), "");
 
 /**
  * What a lasting answer covers, listed: in Chinese with 以及 before its last part, not 和, which
  * reads "所有修改和访问…" as one thing done to both (#3988).
  */
-const coveredList = (t: Translate, parts: string[]) =>
-  parts.length < 2
-    ? (parts[0] ?? "")
-    : t(parts.length === 2 ? "ownAsk.covers.two" : "ownAsk.covers.more", {
-        first: parts.slice(0, -1).join(t("ownAsk.covers.comma")),
-        last: parts.at(-1) ?? "",
-      });
+const coveredList = (t: Translate, parts: string[]) => {
+  if (parts.length < 2) return parts[0] ?? "";
+  const [head = "", between = "", tail = ""] = t(
+    parts.length === 2 ? "ownAsk.covers.two" : "ownAsk.covers.more",
+    { first: SLOT, last: SLOT },
+  ).split(SLOT);
+  const first = parts.slice(0, -1).join(t("ownAsk.covers.comma"));
+  return `${spaced(spaced(spaced(head, first), between), parts.at(-1) ?? "")}${tail}`;
+};
 
 const capitalized = (language: string, text: string) =>
   `${text.charAt(0).toLocaleUpperCase(language)}${text.slice(1)}`;
