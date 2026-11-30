@@ -4117,7 +4117,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     const resumed = (await recorded("asked-meanwhile"))[15].message;
     const resumedWith = async (more: Record<string, unknown>[]) =>
       background([...COMMAND_ENDED, resumed, ...more]);
-    const words = Array.from({ length: 300 }, (_, n) => [
+    const words = Array.from({ length: 60 }, (_, n) => [
       {
         type: "stream_event",
         event: { type: "content_block_start", index: n, content_block: { type: "text", text: "" } },
@@ -4132,7 +4132,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
       },
     ]).flat();
     useClaude({ run: replaying(await resumedWith(words)) });
-    expect((await converse({ maxRunBytes: 100_000 })).end).toEqual({
+    expect((await converse({ maxRunBytes: 30_000 })).end).toEqual({
       kind: "failed",
       reason: "too-much",
     });
