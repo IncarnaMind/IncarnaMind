@@ -48,6 +48,7 @@ import { parseUnreadParts } from "../../shared/unreadFiles";
 import { silentLogger } from "../activityLog";
 import type { Logger } from "../adapters";
 import { dropPurgedHanded, isKeptCopy } from "../agentFiles/kept";
+import { createWholeTableCache, type WholeTableRead } from "../analysis/wholeFile";
 import { cleanQuote } from "../answers/citations";
 import type { CitedUnits } from "../answers/citedVersions";
 import type {
@@ -105,6 +106,7 @@ import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
+import { notReadLineOfParts } from "./notRead";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import {
@@ -122,6 +124,7 @@ import {
   type ProcessingResult,
   SCAN_CURRENT_SINCE,
   type ScanJob,
+  type TableJob,
   type TextJob,
   type WorkerResult,
 } from "./processing";
@@ -531,6 +534,8 @@ export interface DocumentImage {
 export interface DocumentsOptions {
   db: Database;
   dataDir: string;
+  /** Folders of IncarnaMind's own outside the data folder (`Paths.ownFolders`). */
+  ownFolders?: readonly string[];
   now: () => string;
   /**
    * The embedding model in use (the built-in one unless the User chose
@@ -877,7 +882,10 @@ export function createDocuments(options: DocumentsOptions) {
    */
   const reembedding = new Set<string>();
 
+  const wholeTables = createWholeTableCache();
+
   const announce = (id: string, unchanged = false) => {
+    if (!unchanged) wholeTables.drop(id);
     const row = find(id);
     if (!row) return;
     const reembedded = reembedding.has(id);
@@ -1535,6 +1543,82 @@ export function createDocuments(options: DocumentsOptions) {
 
   /** Text jobs under way, each with what takes its Units, or null for a file that can't be read. */
   const textReads = new Map<TextJob, (pages: TextUnit[] | null) => void>();
+  /** Whole-file table jobs under way for `run_analysis` (#3962). */
+  const tableReads = new Map<TableJob, (read: WholeTableRead) => void>();
+
+  /**
+   * Reads a spreadsheet or CSV Document whole off the main thread for `run_analysis`, verifying
+   * that the file on disk still matches `contentHash` and caching by version (#3962).
+   */
+  function readWholeTable(
+    documentId: string,
+    contentHash: string,
+    signal?: AbortSignal,
+  ): Promise<WholeTableRead> {
+    if (closed || signal?.aborted) {
+      return Promise.resolve({ ok: false, reason: "unreadable", message: "Stopped." });
+    }
+    const row = find(documentId);
+    if (!row || (row.kind !== "xlsx" && row.kind !== "csv")) {
+      wholeTables.drop(documentId);
+      return Promise.resolve({
+        ok: false,
+        reason: "missing",
+        message: "the file is no longer in the Library",
+      });
+    }
+    if (row.file_status === "missing") {
+      wholeTables.drop(documentId);
+      return Promise.resolve({
+        ok: false,
+        reason: "missing",
+        message: `"${row.name}" is missing on disk`,
+      });
+    }
+    if (row.content_hash !== contentHash) {
+      wholeTables.drop(documentId);
+      return Promise.resolve({
+        ok: false,
+        reason: "changed",
+        message: `"${row.name}" changed since it was last read`,
+      });
+    }
+    const readHiddenSheets = row.read_hidden_sheets === 1;
+    const key = `${documentId}\u0000${contentHash}\u0000${readHiddenSheets ? 1 : 0}`;
+    const load = wholeTables.load(
+      key,
+      documentId,
+      () =>
+        new Promise<WholeTableRead>((resolve) => {
+          if (closed) {
+            resolve({ ok: false, reason: "unreadable", message: "Stopped." });
+            return;
+          }
+          const job: TableJob = {
+            task: "table",
+            file: row.path,
+            kind: row.kind as "xlsx" | "csv",
+            contentHash,
+            readHiddenSheets,
+          };
+          tableReads.set(job, resolve);
+          processor.enqueue(job);
+        }),
+    );
+    if (!signal) return load;
+    return new Promise<WholeTableRead>((resolve) => {
+      if (signal.aborted) {
+        resolve({ ok: false, reason: "unreadable", message: "Stopped." });
+        return;
+      }
+      const onAbort = () => resolve({ ok: false, reason: "unreadable", message: "Stopped." });
+      signal.addEventListener("abort", onAbort, { once: true });
+      void load.then((result) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      });
+    });
+  }
 
   /**
    * A file's text as processing reads a Document's, read on a worker and kept nowhere (#2216).
@@ -1698,6 +1782,20 @@ export function createDocuments(options: DocumentsOptions) {
       const read = textReads.get(job);
       textReads.delete(job);
       read?.(result.outcome === "text" ? result.pages : null);
+    },
+    onTable(job, result) {
+      const read = tableReads.get(job);
+      tableReads.delete(job);
+      read?.(
+        result.outcome === "table"
+          ? result.read
+          : {
+              ok: false,
+              reason: "unreadable",
+              message:
+                result.outcome === "crashed" ? result.message : "the whole file couldn't be read",
+            },
+      );
     },
     onKeywords(job, result) {
       try {
@@ -2040,6 +2138,7 @@ export function createDocuments(options: DocumentsOptions) {
       vectors.removeDocument(id);
       processor.cancel(id);
       reading.forget(id);
+      wholeTables.drop(id);
       heads.delete(id);
     }
     // Pushed first, so a Citation quoting what is kept never shows "can't check" meanwhile.
@@ -2077,6 +2176,7 @@ export function createDocuments(options: DocumentsOptions) {
     db,
     now,
     dataDir,
+    ownFolders: options.ownFolders ?? [],
     folders: options.folders,
     watch: options.linkedFolders.watch,
     stat: options.linkedFolders.stat,
@@ -3417,7 +3517,44 @@ export function createDocuments(options: DocumentsOptions) {
     upgradeKeywordIndex,
     fillTextFingerprints,
     readFileText,
+    readWholeTable,
+    /** Releases cached whole-file table reads once a check ends (#3962). */
+    clearWholeTables(): void {
+      wholeTables.clear();
+    },
     textCopies,
+
+    /**
+     * Live non-missing Documents among `documentIds` with unread visible parts, in one SQL query
+     * (no per-Document tag/folder/version subqueries, #3962). Preserves `documentIds` order.
+     */
+    unreadPartial(
+      documentIds?: readonly string[],
+    ): { id: string; name: string; notRead: string }[] {
+      if (documentIds && documentIds.length === 0) return [];
+      const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
+      const rows = db.all<{
+        id: string;
+        name: string;
+        unread_parts: string | null;
+      }>(
+        `SELECT id, name, unread_parts FROM documents
+         WHERE ${where} AND file_status <> 'missing' AND unread_parts IS NOT NULL`,
+        params,
+      );
+      const byId = new Map<string, { id: string; name: string; notRead: string }>();
+      for (const row of rows) {
+        const parts = parseUnreadParts(row.unread_parts);
+        const unknown = row.unread_parts !== null && parts === null;
+        const line = notReadLineOfParts(parts, unknown);
+        if (line) byId.set(row.id, { id: row.id, name: row.name, notRead: line });
+      }
+      if (!documentIds) return [...byId.values()];
+      return documentIds.flatMap((id) => {
+        const hit = byId.get(id);
+        return hit ? [hit] : [];
+      });
+    },
 
     /** The live Documents (of these, or all of them) that failed, have no text or were read in part: the few `findUnreadDocuments` looks at. */
     unread(documentIds?: readonly string[]): Document[] {
@@ -3894,6 +4031,7 @@ export function createDocuments(options: DocumentsOptions) {
           now(),
           id,
         ]);
+        wholeTables.drop(id);
       }
       process(id);
       return toDocument(find(id) ?? row);
@@ -4129,6 +4267,11 @@ export function createDocuments(options: DocumentsOptions) {
 
     close(): void {
       closed = true;
+      wholeTables.clear();
+      for (const resolve of tableReads.values()) {
+        resolve({ ok: false, reason: "unreadable", message: "Stopped." });
+      }
+      tableReads.clear();
       if (fingerprintTurn) clearTimeout(fingerprintTurn);
       fingerprintsFilled = null;
       library.close();

@@ -597,6 +597,35 @@ describe("A folder in IncarnaMind's own data folder", { timeout: 30_000 }, () =>
     expect((await core.listDocuments()).map((doc) => doc.id)).toEqual([noteDoc.id]);
   });
 
+  // protects=the folder where the User's own AI works on a Note's conversations is the app's own as the data folder is: a Linked folder around it (the User's home or application-data folder linked) previews, scans and keeps nothing of the AI's files as Documents, and it and the folders in it can't be linked (#3959); fails_when=a file the AI made while working becomes a Document, citable, or the folder is linked
+  test("a Linked folder skips the folder where the User's own AI works on conversations (#3959)", async () => {
+    const parent = await createSourceFolder();
+    const conversations = join(parent, "IncarnaMind Own AI conversations");
+    const userFile = await writeSourceFile(parent, "User.md", `# User\n\n${TIDES}`);
+    const working = join(conversations, "3f0b9a2e-6c1d-4e8f-9a7b-2c5d8e1f0a3b");
+    await writeSourceFile(working, "draft.md", "# Draft\n\nThe east quay holds 31 boats.");
+    await writeSourceFile(conversations, ".codex-threads/a.json", '["thread-1"]');
+    const core = startCore(await createTempDataFolder(), {
+      paths: { ownFolders: [conversations] },
+    });
+
+    expect((await core.previewLinkedFolder(parent)).files).toBe(1);
+    for (const path of [conversations, working]) {
+      await expect(core.previewLinkedFolder(path)).rejects.toMatchObject(refused);
+      await expect(core.addLinkedFolder(path)).rejects.toMatchObject(refused);
+    }
+    await core.addLinkedFolder(parent);
+    await waitForDocuments(core, (documents) => {
+      expect(documents.map((doc) => doc.path)).toEqual([userFile]);
+      expect(documents[0]?.status).toBe("ready");
+    });
+    await writeSourceFile(working, "later.md", "# Later\n\nWritten while watched.");
+    await core.reconcileDocuments();
+    expect((await core.listDocuments()).map((doc) => doc.path)).toEqual([userFile]);
+    expect(await core.listUnreadFiles()).toEqual([]);
+    core.close();
+  });
+
   // protects=a Linked folder around the data folder still skips the data folder when the data folder or the Linked folder is reached through a symbolic link (#3566); fails_when=a symlinked data folder path or symlinked parent lets files inside the data folder become Documents
   test("a Linked folder skips the data folder when reached through a link (#3566)", async () => {
     // 1. Data folder itself passed to the core through a symbolic link pointing inside the Linked folder.

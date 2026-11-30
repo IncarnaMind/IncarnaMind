@@ -1024,7 +1024,7 @@ describe("an Analysis an Answer runs", () => {
 
   test("a sheet longer than an Analysis reads is read only in part, and the model is told to say so", async () => {
     const rows = Array.from(
-      { length: 20_050 },
+      { length: 200_050 },
       (_, index) => `R${index % 7},${index},${index * 2}`,
     );
     const model = analysingModel({

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { openDatabase } from "../src/core/storage";
 import { modelRuntimeFolderPaths } from "../src/main/modelRuntimeFolder";
+import { homeEnv } from "../tests/helpers/home";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -15,7 +16,6 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
-import { lifecycleHomeEnv } from "./lifecycle";
 
 let dataDir: string;
 let home: string;
@@ -30,7 +30,7 @@ test.afterEach(async () => {
 });
 
 const folderPath = () =>
-  modelRuntimeFolderPaths({ platform: process.platform, home, env: lifecycleHomeEnv(home) })[0];
+  modelRuntimeFolderPaths({ platform: process.platform, home, env: homeEnv(home) })[0];
 
 async function putRuntimeFolder(): Promise<string> {
   const path = folderPath();
