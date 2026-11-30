@@ -28,8 +28,9 @@ import { NoteHistoryPopover } from "./NoteHistoryPopover";
  * The conversation's top row (#3765, #3731): at the left, the conversation's name (first request
  * or user-renamed title, or "New conversation" before its first turn), whose menu starts a new
  * conversation, moves it between the window's column and the Note's foot where both can stand, and
- * hides it; at the right end, a clock button that opens the History popover. Each item gives the
- * keyboard back to the input, where it was before the menu took it.
+ * hides it; at the right end, a plus button that starts a new conversation as the menu's row does
+ * and a clock button that opens the History popover (#3939). Each item gives the keyboard back to
+ * the input, where it was before the menu took it.
  */
 export function ConversationMenu({
   mindId,
@@ -84,6 +85,11 @@ export function ConversationMenu({
       : summary
         ? noteConversationTitle(summary, t("noteColumn.title"))
         : t("noteColumn.title");
+  const whyNotNew = working
+    ? t("noteColumn.newBusy")
+    : conversationId === null || !pairingId
+      ? t("noteColumn.newEmpty")
+      : null;
   const back = () => requestAnimationFrame(() => focusNoteAsk(mindId));
   const item = (testId: string, icon: Icon, label: string, run: () => void, disabled = false) => (
     <button
@@ -151,6 +157,23 @@ export function ConversationMenu({
         )}
       </div>
       <button
+        type="button"
+        data-testid="conversation-new-button"
+        aria-label={t("noteColumn.new")}
+        // Not `disabled`: a disabled button shows no tooltip, and the tooltip is its reason.
+        aria-disabled={whyNotNew !== null || undefined}
+        title={whyNotNew ?? t("noteColumn.new")}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          if (whyNotNew !== null) return;
+          startNewConversation(pairingId);
+          back();
+        }}
+        className="note-column-icon note-conversation-new-button"
+      >
+        <PlusLineIcon />
+      </button>
+      <button
         ref={historyButton}
         type="button"
         data-testid="conversation-history-button"
@@ -162,7 +185,7 @@ export function ConversationMenu({
         onClick={(event) =>
           setHistoryOpen((was) => (was ? false : event.detail === 0 ? "keyboard" : "pointer"))
         }
-        className="note-column-icon note-conversation-history-button"
+        className="note-column-icon"
       >
         <HistoryLineIcon />
       </button>

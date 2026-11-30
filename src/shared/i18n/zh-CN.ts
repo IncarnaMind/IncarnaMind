@@ -8950,6 +8950,8 @@ export const zhCN = {
   "noteAsk.mode.refused.auto_mode_fast_mode": "快速模式开启时不可用。",
   "noteAsk.mode.refused.other": "{agent} 没有切换。",
   "noteColumn.new": "新对话",
+  "noteColumn.newBusy": "等回复结束，或按“停止”，再开始新对话",
+  "noteColumn.newEmpty": "当前已是新对话",
   "noteColumn.moveLeft": "移到左侧",
   "noteColumn.moveDown": "移回笔记下方",
   "noteColumn.copy": "拷贝",
