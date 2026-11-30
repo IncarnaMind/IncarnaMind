@@ -2,7 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "vitest";
 import { howToJudge } from "../../src/core/agents/ownCheck";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
-import { checkInstructions } from "../../src/core/answers/checks/prompt";
+import { WHOLE_TABLE_LIMITS, workbookToWholeTable } from "../../src/core/analysis/wholeFile";
+import { claimPrompt } from "../../src/core/answers/checks/prompt";
 import { withPassageNotes } from "../../src/core/answers/prompt";
 import { notReadLineOfParts, notReadSummary } from "../../src/core/documents/notRead";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -99,12 +100,56 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
     expect(out).not.toContain("couldn't read the text");
   });
 
-  test("check instructions carry the general whole-claim principle in both built-in and outside checks", () => {
-    const builtIn = checkInstructions("tools", "en", "", false, false, true, false);
+  test("check prompts carry the whole-claim principle only when parts are unread in built-in checks, and in outside checks", () => {
+    const withPartial = claimPrompt({
+      claim: "The workbook has 20 sheets.",
+      language: "en",
+      notRead: 'Read in part: "Big.xlsx" (16 other sheets not read for search).',
+    });
+    const withoutPartial = claimPrompt({
+      claim: "The workbook has 20 sheets.",
+      language: "en",
+      notRead: null,
+    });
     const outside = howToJudge(null, true);
-    expect(builtIn).toContain("speaking for a whole");
-    expect(outside).toContain("speaking for a whole");
+    expect(withPartial).toContain("speaking for a whole");
+    expect(withoutPartial).not.toContain("speaking for a whole");
+    expect(outside).toContain("whole-file claims");
     expect(outside).toContain("notRead");
+  });
+
+  test("workbookToWholeTable caps expanded dense cells on sparse wide sheets without OOM", () => {
+    const wide = workbookToWholeTable(
+      {
+        sheets: [
+          {
+            name: "Sparse",
+            cells: Array.from({ length: 200 }, (_, i) => ({
+              row: i + 1,
+              column: 16_383,
+              value: String(i + 1),
+              raw: i + 1,
+              numeric: true,
+            })),
+            merges: [],
+            rowCount: 200,
+            columnCount: 16_384,
+            columnWidths: [],
+          },
+        ],
+        hiddenSheets: [],
+        sheetsNotRead: [],
+        rowsCut: [],
+        unreadable: [],
+        truncated: false,
+      },
+      true,
+    );
+    expect(wide.truncated).toBe(true);
+    expect(wide.cellCount).toBeLessThanOrEqual(WHOLE_TABLE_LIMITS.cells);
+    expect(wide.sheets[0]?.cut).toBe(true);
+    expect(wide.rowsCut[0]?.sheet).toBe("Sparse");
+    expect(wide.sheets[0]?.rows.length).toBeLessThan(200);
   });
 
   test("updated rows-cut strings read cleanly in English and Simplified Chinese", () => {

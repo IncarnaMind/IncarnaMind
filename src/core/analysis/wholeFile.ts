@@ -74,11 +74,14 @@ function cellValue(cell: Cell, sheet: Sheet, named: boolean): AnalysisCell {
 /** Converts a parsed `Workbook` (xlsx or csv) into a structured-clone-safe `WholeTableFile`. */
 export function workbookToWholeTable(workbook: Workbook, named: boolean): WholeTableFile {
   const cutSheets = new Set(workbook.rowsCut.map((each) => each.sheet));
+  const sheetsNotRead = [...workbook.sheetsNotRead];
+  const rowsCut = workbook.rowsCut.map((each) => ({ ...each }));
+  let truncated = workbook.truncated;
   const sheets: WholeTableSheet[] = [];
   let cellCount = 0;
 
   for (const sheet of workbook.sheets) {
-    if (named && workbook.sheetsNotRead.includes(sheet.name)) continue;
+    if (named && sheetsNotRead.includes(sheet.name)) continue;
     const byRow = new Map<number, Cell[]>();
     for (const cell of sheet.cells) {
       const list = byRow.get(cell.row);
@@ -86,31 +89,50 @@ export function workbookToWholeTable(workbook: Workbook, named: boolean): WholeT
       else byRow.set(cell.row, [cell]);
     }
     const rowNumbers = [...byRow.keys()].sort((a, b) => a - b);
+    if (named && rowNumbers.length > 0 && cellCount >= WHOLE_TABLE_LIMITS.cells) {
+      sheetsNotRead.push(sheet.name);
+      truncated = true;
+      continue;
+    }
+    const keptRowNumbers: number[] = [];
     const rows: AnalysisCell[][] = [];
     let headerQuote = "";
+    let expandedCut = false;
     for (const [index, rowNum] of rowNumbers.entries()) {
       const cells = byRow.get(rowNum) ?? [];
       cells.sort((a, b) => a.column - b.column);
       const lastCol = cells.at(-1)?.column ?? -1;
-      const values = new Array<AnalysisCell>(lastCol + 1).fill(null);
+      const width = lastCol + 1;
+      // Guard against sparse wide sheets (e.g. a single value in column XFD) exhausting memory before cache admission.
+      if (width > 0 && cellCount + width > WHOLE_TABLE_LIMITS.cells) {
+        expandedCut = true;
+        truncated = true;
+        const cutKey = named ? sheet.name : "";
+        if (!rowsCut.some((each) => each.sheet === cutKey)) {
+          rowsCut.push({ sheet: cutKey, from: rowNum });
+        }
+        break;
+      }
+      const values = new Array<AnalysisCell>(width).fill(null);
       for (const cell of cells) {
         values[cell.column] = cellValue(cell, sheet, named);
       }
       if (index === 0) {
-        const display = new Array<string>(lastCol + 1).fill("");
+        const display = new Array<string>(width).fill("");
         for (const cell of cells) display[cell.column] = cell.value;
         headerQuote = display.join("\t");
       }
+      keptRowNumbers.push(rowNum);
       rows.push(values);
-      cellCount += values.length;
+      cellCount += width;
     }
     sheets.push({
       name: named ? sheet.name : null,
-      rowNumbers,
+      rowNumbers: keptRowNumbers,
       rows,
       struckRows: [...(sheet.struckRows ?? [])],
       hiddenRows: [...(sheet.hiddenRows ?? [])],
-      cut: named ? cutSheets.has(sheet.name) : workbook.truncated,
+      cut: expandedCut || (named ? cutSheets.has(sheet.name) : truncated),
       headerQuote,
     });
   }
@@ -118,9 +140,9 @@ export function workbookToWholeTable(workbook: Workbook, named: boolean): WholeT
   return {
     sheets,
     hiddenSheets: [...workbook.hiddenSheets],
-    sheetsNotRead: [...workbook.sheetsNotRead],
-    rowsCut: workbook.rowsCut.map((each) => ({ ...each })),
-    truncated: workbook.truncated,
+    sheetsNotRead,
+    rowsCut,
+    truncated,
     cellCount,
   };
 }

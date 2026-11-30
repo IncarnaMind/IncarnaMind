@@ -499,8 +499,13 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
     recordLibraryVersion();
     return notChecked("library-unsettled");
   }
-  if (read.verdict === "supported" && worked && rowsOf(worked).some((rows) => rows.cut)) {
-    const cutFile = rowsOf(worked).find((rows) => rows.cut)?.citation.documentName ?? worked.title;
+  const cutRun = !quoted
+    ? runs.findLast((run) => run.end.kind === "done" && rowsOf(run).some((rows) => rows.cut))
+    : worked && rowsOf(worked).some((rows) => rows.cut)
+      ? worked
+      : undefined;
+  if (read.verdict === "supported" && cutRun) {
+    const cutFile = rowsOf(cutRun).find((rows) => rows.cut)?.citation.documentName ?? cutRun.title;
     return notChecked("rows-cut", cutFile);
   }
   if (!quoted && runs.length > 0) {
