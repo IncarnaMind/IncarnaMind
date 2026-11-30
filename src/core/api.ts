@@ -13694,7 +13694,9 @@ export type NoteTurnProblem =
   /** It landed with what it had said, the work it put in the background stopped unfinished (#3897). */
   | "background-stopped"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
-  | "bad-config";
+  | "bad-config"
+  /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
+  | "tools-unavailable";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",

@@ -44,6 +44,11 @@ describe("OpenCode connect/consent disclosure and NoteModelChoice copy", () => {
           ? "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON."
           : "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
       );
+      expect(t("noteAsk.problem.tools-unavailable", { agent: "OpenCode" })).toBe(
+        language === "en"
+          ? "OpenCode couldn’t connect to IncarnaMind’s tools, so nothing was sent."
+          : "OpenCode 无法连接 IncarnaMind 的工具，没有发送任何内容。",
+      );
       expect(
         t(
           consentPurposeKey({

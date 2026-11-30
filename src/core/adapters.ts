@@ -1799,6 +1799,8 @@ export type OwnAiFailure =
   | "update"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
+  /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
+  | "tools-unavailable"
   | "other";
 
 /**
@@ -1917,6 +1919,12 @@ export interface OwnAiRunner {
   run(request: {
     client: OwnAiClient;
     server: AgentLaunch;
+    /**
+     * Resolves once IncarnaMind's grant server finishes answering `tools/list` after this call
+     * subscribes, so agents whose MCP servers connect asynchronously can wait before sending a
+     * prompt (#3966).
+     */
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
     tools: readonly string[] | "all";
     /**
      * The agent works with its own tools too, on the User's own settings for it (#3653): beside

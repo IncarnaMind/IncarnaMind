@@ -1044,6 +1044,62 @@ export interface AgentChallengeSession {
 }
 
 /**
+ * Wraps a stdio transport to notify `onListed` once a `tools/list` request has had its successful
+ * JSON-RPC result written out, so a run waiting on its grant server knows its Tools are live (#3966).
+ */
+function observeToolsListed(
+  inner: StdioServerTransport,
+  onListed: () => void,
+): NonNullable<NonNullable<Parameters<typeof serveStdio>[1]>["transport"]> {
+  const pending = new Set<string | number>();
+  return {
+    start: () => inner.start(),
+    close: () => inner.close(),
+    async send(message) {
+      await inner.send(message);
+      if (
+        "id" in message &&
+        (typeof message.id === "string" || typeof message.id === "number") &&
+        pending.delete(message.id) &&
+        "result" in message
+      ) {
+        onListed();
+      }
+    },
+    get onclose() {
+      return inner.onclose;
+    },
+    set onclose(fn) {
+      inner.onclose = fn;
+    },
+    get onerror() {
+      return inner.onerror;
+    },
+    set onerror(fn) {
+      inner.onerror = fn;
+    },
+    get onmessage() {
+      return inner.onmessage;
+    },
+    set onmessage(fn) {
+      inner.onmessage = fn
+        ? (message) => {
+            if (
+              "method" in message &&
+              message.method === "tools/list" &&
+              "id" in message &&
+              (typeof message.id === "string" || typeof message.id === "number")
+            ) {
+              pending.add(message.id);
+            }
+            fn(message);
+          }
+        : undefined;
+    },
+  };
+}
+
+/**
  * Reads the shim's handshake from a connection, then serves MCP over the rest
  * of it with the pairing's access. Supports both v2 mutual HMAC challenge-
  * response (ADR-0036) and legacy v1 (`{"incarnamind":1,"token":"…"}`) for
@@ -1066,6 +1122,8 @@ export function serveConnection(
       grant?: string,
       handshakeVersion?: 1 | 2,
     ): void;
+    /** Called after a grant connection finishes sending a `tools/list` result (#3966). */
+    toolsListed?(grant: string): void;
     reportError(error: unknown): void;
     handshakeTimeoutMs?: number;
   },
@@ -1103,7 +1161,12 @@ export function serveConnection(
         let modelNow = ready;
         let heard = false;
         let current: AgentServer | null = null;
-        const transport = new StdioServerTransport(input, socket);
+        const rawTransport = new StdioServerTransport(input, socket);
+        const grantKey = opened.grant;
+        const transport =
+          grantKey !== undefined && options.toolsListed
+            ? observeToolsListed(rawTransport, () => options.toolsListed?.(grantKey))
+            : rawTransport;
         const handle = serveStdio(
           () => {
             current = createAgentServer(opened.access, options.version, modelNow);

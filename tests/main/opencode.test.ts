@@ -13,10 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   effectiveActionEffect,
   findOpenCode,
+  hasOpenCodeSubstitution,
   inspectOpenCodePermissions,
   LOWEST_OPENCODE,
   mergeOpenCodeConfig,
   OPENCODE_UNASKED_MODE,
+  openCodeMcpServerFor,
   opencodeAsksNothing,
   opencodeStatus,
   opencodeVersion,
@@ -316,6 +318,158 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
     for (const bad of ["{not json", "[]", '"hello"', "42", "null", "true"]) {
       expect(mergeOpenCodeConfig(bad, "incarnamind_note")).toEqual({ kind: "invalid" });
     }
+  });
+
+  // protects=mergeOpenCodeConfig registers incarnamind_note with codemode:false (and protocol:"legacy" in v2; enabled:true without protocol in legacy v1) across all 3 mcp shapes while leaving user_default, user_direct, user_legacy, and strict ask * permissions untouched (#3966); fails_when=codemode:false is omitted, protocol leaks into v1, or any User MCP server is altered
+  it("injects incarnamind_note with codemode:false across empty, v2, and legacy v1 configs without touching User MCP servers", () => {
+    const runServer = {
+      command: ["/usr/bin/node", "/app/agentShim.js"],
+      environment: {
+        INCARNAMIND_AGENT_TOKEN: "{file:/tmp/scratch/token}",
+        INCARNAMIND_AGENT_SOCKET: "/tmp/im.sock",
+      },
+    };
+
+    // 1. Empty/absent mcp -> v2 mcp.servers with codemode:false and protocol:"legacy".
+    const empty = mergeOpenCodeConfig(undefined, "incarnamind_note", "/tmp/inst.md", runServer);
+    expect(empty.kind).toBe("ok");
+    const parsedEmpty = JSON.parse(empty.kind === "ok" ? empty.content : "{}") as Record<
+      string,
+      unknown
+    >;
+    expect(parsedEmpty.mcp).toEqual({
+      servers: {
+        incarnamind: { type: "local", command: ["true"], disabled: true },
+        incarnamind_note: {
+          type: "local",
+          command: runServer.command,
+          environment: runServer.environment,
+          codemode: false,
+          protocol: "legacy",
+        },
+      },
+    });
+
+    // 2. v2 mcp.servers with BOTH user_default (Code Mode ON) and user_direct (codemode:false) + strict ask *.
+    const v2 = mergeOpenCodeConfig(
+      JSON.stringify({
+        mcp: {
+          servers: {
+            user_default: { type: "local", command: ["gh-mcp"] },
+            user_direct: { type: "local", command: ["linear-mcp"], codemode: false },
+          },
+        },
+        permissions: [{ action: "*", resource: "*", effect: "ask" }],
+      }),
+      "incarnamind_note",
+      "/tmp/inst.md",
+      runServer,
+    );
+    expect(v2.kind).toBe("ok");
+    const parsedV2 = JSON.parse(v2.kind === "ok" ? v2.content : "{}") as Record<string, unknown>;
+    expect(parsedV2.mcp).toEqual({
+      servers: {
+        user_default: { type: "local", command: ["gh-mcp"] },
+        user_direct: { type: "local", command: ["linear-mcp"], codemode: false },
+        incarnamind: { type: "local", command: ["true"], disabled: true },
+        incarnamind_note: {
+          type: "local",
+          command: runServer.command,
+          environment: runServer.environment,
+          codemode: false,
+          protocol: "legacy",
+        },
+      },
+    });
+    expect(parsedV2.permissions).toEqual([
+      { action: "*", resource: "*", effect: "ask" },
+      { action: "incarnamind_note", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
+    ]);
+
+    // 3. Legacy v1 mcp.<name> map -> preserves user_legacy, omits protocol, sets enabled:true and codemode:false.
+    const v1 = mergeOpenCodeConfig(
+      JSON.stringify({
+        mcp: {
+          user_legacy: { type: "local", command: ["legacy-mcp"], enabled: true },
+        },
+      }),
+      "incarnamind_note",
+      "/tmp/inst.md",
+      runServer,
+    );
+    expect(v1.kind).toBe("ok");
+    const parsedV1 = JSON.parse(v1.kind === "ok" ? v1.content : "{}") as {
+      mcp: Record<string, Record<string, unknown>>;
+    };
+    expect(parsedV1.mcp).toEqual({
+      user_legacy: { type: "local", command: ["legacy-mcp"], enabled: true },
+      incarnamind: { type: "local", command: ["true"], enabled: false },
+      incarnamind_note: {
+        type: "local",
+        command: runServer.command,
+        environment: runServer.environment,
+        enabled: true,
+        codemode: false,
+      },
+    });
+    expect("protocol" in (parsedV1.mcp.incarnamind_note ?? {})).toBe(false);
+  });
+
+  // protects=openCodeMcpServerFor substitutes INCARNAMIND_AGENT_TOKEN with {file:...} using forward slashes (never the literal token) and fails closed on brace/substitution injection in tokenFile, command, args or env (#3966); fails_when=literal token appears in output or {file:/{env: injection slips through
+  it("builds {file:...} server env without literal token and rejects substitution hazards", () => {
+    const token = "im_secret_grant_token_value";
+    const built = openCodeMcpServerFor(
+      {
+        command: "C:\\Program Files\\IncarnaMind\\IncarnaMind.exe",
+        args: ["C:\\Program Files\\IncarnaMind\\agentShim.js"],
+        env: {
+          INCARNAMIND_AGENT_TOKEN: token,
+          INCARNAMIND_AGENT_SOCKET: "\\\\.\\pipe\\im",
+          ELECTRON_RUN_AS_NODE: "1",
+        },
+      },
+      "C:\\Users\\test\\Temp\\incarnamind-opencode-1\\token",
+    );
+    expect(built).toEqual({
+      command: [
+        "C:\\Program Files\\IncarnaMind\\IncarnaMind.exe",
+        "C:\\Program Files\\IncarnaMind\\agentShim.js",
+      ],
+      environment: {
+        INCARNAMIND_AGENT_TOKEN: "{file:C:/Users/test/Temp/incarnamind-opencode-1/token}",
+        INCARNAMIND_AGENT_SOCKET: "\\\\.\\pipe\\im",
+        ELECTRON_RUN_AS_NODE: "1",
+      },
+    });
+    expect(JSON.stringify(built)).not.toContain(token);
+
+    const baseLaunch = {
+      command: "/usr/bin/node",
+      args: ["/app/agentShim.js"],
+      env: { INCARNAMIND_AGENT_TOKEN: token, INCARNAMIND_AGENT_SOCKET: "/tmp/im.sock" },
+    };
+    for (const badTokenFile of ["", "/tmp/{bad}/token", "/tmp/bad}/token", "/tmp/bad\n/token"]) {
+      expect(openCodeMcpServerFor(baseLaunch, badTokenFile)).toBeNull();
+    }
+    expect(
+      openCodeMcpServerFor({ ...baseLaunch, command: "/tmp/{env:SECRET}/node" }, "/tmp/token"),
+    ).toBeNull();
+    expect(
+      openCodeMcpServerFor({ ...baseLaunch, args: ["/tmp/{file:/etc/passwd}"] }, "/tmp/token"),
+    ).toBeNull();
+    expect(
+      openCodeMcpServerFor(
+        {
+          ...baseLaunch,
+          env: { ...baseLaunch.env, INCARNAMIND_AGENT_SOCKET: "/tmp/{env:HOME}/im.sock" },
+        },
+        "/tmp/token",
+      ),
+    ).toBeNull();
+    expect(hasOpenCodeSubstitution("/tmp/{file:/etc/passwd}")).toBe(true);
+    expect(hasOpenCodeSubstitution("/tmp/{env:HOME}/inst.md")).toBe(true);
+    expect(hasOpenCodeSubstitution("/tmp/normal/inst.md")).toBe(false);
   });
 
   // protects=malformed or unrecognized debug output returns null rather than guessing; fails_when=a broken payload returns an empty list or throws

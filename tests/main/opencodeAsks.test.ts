@@ -13,6 +13,7 @@ import { questionOf as codexQuestionOf } from "../../src/main/codexAsks";
 import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
+  directOurOpenCodeTool,
   isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
@@ -275,6 +276,13 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
 
   // protects=isDirectOurOpenCodeServer matches ONLY known AGENT_TOOLS (no prefix collision), and isOnlyOurOpenCodeServer uses a fail-closed structural allowlist rejecting every adversarial JS bypass; fails_when=mixed/arbitrary execute JS or incarnamind_note_other is silently suppressed or auto-allowed
   it("distinguishes incarnamind_note calls from external tool servers and blocks adversarial JS bypasses", () => {
+    expect(directOurOpenCodeTool({ name: "incarnamind_note_read_mind" }, SERVER)).toBe("read_mind");
+    expect(directOurOpenCodeTool({ name: "incarnamind_note:search" }, SERVER)).toBe("search");
+    expect(
+      directOurOpenCodeTool({ _meta: { toolName: "mcp__incarnamind_note__cite" } }, SERVER),
+    ).toBe("cite");
+    expect(directOurOpenCodeTool({ name: "incarnamind_note_other" }, SERVER)).toBeNull();
+    expect(directOurOpenCodeTool({ name: "probe_stub_ping" }, SERVER)).toBeNull();
     expect(isDirectOurOpenCodeServer({ name: "incarnamind_note_read_mind" }, SERVER)).toBe(true);
     expect(isDirectOurOpenCodeServer({ name: "incarnamind_note:search" }, SERVER)).toBe(true);
     expect(
@@ -601,5 +609,109 @@ describe("OpenCode steering protection across Claude Code, Codex and OpenCode (#
       value: "/outside/secret.txt\ncopied.txt",
       inFolder: false,
     });
+  });
+
+  // protects=external_directory asks without write/edit fields map to kind:"read" (including parentDir and kind:"search"), while edit-bearing external_directory asks stay kind:"change"/"write" and pathless ones fail closed (#3966); fails_when=a read outside the working folder is shown as a file change
+  it("maps path-only external_directory and search-kind asks to read, keeping write-bearing external_directory asks as changes", () => {
+    const outsideFile = "/outside/notes/report.md";
+    const outsideDir = "/outside/notes";
+
+    // Path-only external_directory -> kind:"read" (inFolder: false).
+    expect(
+      actionOfOpenCodeTool(
+        {
+          name: "external_directory",
+          kind: "other",
+          rawInput: { filePath: outsideFile },
+          locations: [{ path: outsideFile }],
+        },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({ kind: "read", value: outsideFile, inFolder: false });
+
+    expect(
+      actionOfOpenCodeTool(
+        {
+          name: "external_directory",
+          kind: "other",
+          rawInput: { parentDir: outsideDir },
+        },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({ kind: "read", value: outsideDir, inFolder: false });
+
+    // Unnamed kind:"search" -> kind:"read".
+    expect(
+      actionOfOpenCodeTool(
+        {
+          kind: "search",
+          rawInput: { path: outsideDir, pattern: "*.md" },
+        },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({ kind: "read", value: `${outsideDir} *.md`, inFolder: false });
+
+    // Write-bearing external_directory (oldString/newString, content, or diff) -> stays change/write.
+    expect(
+      actionOfOpenCodeTool(
+        {
+          name: "external_directory",
+          kind: "other",
+          rawInput: { filePath: outsideFile, oldString: "old\n", newString: "new\n" },
+        },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toMatchObject({ kind: "change", value: outsideFile, inFolder: false });
+
+    expect(
+      actionOfOpenCodeTool(
+        {
+          name: "external_directory",
+          kind: "other",
+          rawInput: { filePath: outsideFile, content: "hello\n" },
+        },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toMatchObject({ kind: "change", value: outsideFile, inFolder: false });
+
+    expect(
+      actionOfOpenCodeTool(
+        {
+          name: "external_directory",
+          kind: "other",
+          content: [{ type: "diff", path: outsideFile, oldText: "a\n", newText: "b\n" }],
+        },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toMatchObject({ kind: "change", value: outsideFile, inFolder: false });
+
+    // Pathless external_directory -> fails closed (null).
+    expect(
+      actionOfOpenCodeTool(
+        { name: "external_directory", kind: "other", rawInput: {} },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toBeNull();
   });
 });

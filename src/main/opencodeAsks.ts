@@ -111,17 +111,28 @@ export function mergeOpenCodeToolCall(
   return merged;
 }
 
+/** The known IncarnaMind Tool name when `toolCall` directly invokes our run server, else null. */
+export function directOurOpenCodeTool(
+  toolCall: Record<string, unknown>,
+  server: string,
+): string | null {
+  const name = toolNameOf(toolCall);
+  if (name === "") return null;
+  for (const prefix of [`${server}_`, `${server}.`, `${server}:`, `mcp__${server}__`]) {
+    if (name.startsWith(prefix)) {
+      const tool = name.slice(prefix.length);
+      return KNOWN_AGENT_TOOLS.has(tool) ? tool : null;
+    }
+  }
+  return null;
+}
+
 /** Whether a direct tool name belongs to a known Tool on IncarnaMind's own run server (`incarnamind_note`). */
 export function isDirectOurOpenCodeServer(
   toolCall: Record<string, unknown>,
   server: string,
 ): boolean {
-  const name = toolNameOf(toolCall);
-  if (name === "") return false;
-  for (const prefix of [`${server}_`, `${server}.`, `${server}:`, `mcp__${server}__`]) {
-    if (name.startsWith(prefix)) return KNOWN_AGENT_TOOLS.has(name.slice(prefix.length));
-  }
-  return false;
+  return directOurOpenCodeTool(toolCall, server) !== null;
 }
 
 const FORBIDDEN_CODE_WORDS = [
@@ -546,7 +557,7 @@ export function actionOfOpenCodeTool(
     return path === "" ? null : { kind: "read", ...placeOf(path, places) };
   }
 
-  if (name === "glob" || name === "grep" || name === "list" || name === "ls") {
+  if (name === "glob" || name === "grep" || name === "list" || name === "ls" || kind === "search") {
     const path = text(input.path) || firstLocationPath(toolCall);
     const pattern = text(input.pattern) || text(input.query);
     const where = path === "" ? { value: "", inFolder: true } : placeOf(path, places);
@@ -562,8 +573,25 @@ export function actionOfOpenCodeTool(
   }
 
   if (name === "external_directory") {
-    const file = fileToolAction("edit", toolCall, places, steering);
-    if (file) return file;
+    const hasWriteFields =
+      diffsOf(toolCall).length > 0 ||
+      typeof input.content === "string" ||
+      typeof input.oldString === "string" ||
+      typeof input.old_string === "string" ||
+      typeof input.newString === "string" ||
+      typeof input.new_string === "string";
+    if (hasWriteFields) {
+      const file = fileToolAction("edit", toolCall, places, steering);
+      if (file) return file;
+    }
+    const path =
+      text(input.path) ||
+      text(input.filePath) ||
+      text(input.filepath) ||
+      text(input.file_path) ||
+      text(input.parentDir) ||
+      firstLocationPath(toolCall);
+    return path === "" ? null : { kind: "read", ...placeOf(path, places) };
   }
 
   const mcp = mcpToolName(name);

@@ -258,6 +258,7 @@ const RETRIED: ReadonlySet<string> = new Set([
   "unreadable",
   "service",
   "no-reply",
+  "tools-unavailable",
 ]);
 
 /**
