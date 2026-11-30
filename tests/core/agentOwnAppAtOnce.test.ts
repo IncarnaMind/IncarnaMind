@@ -1153,8 +1153,13 @@ describe("outside-app changes to any Note apply at once (#3839)", () => {
       }),
     );
     expect(prepareCalls).toBe(1);
-    expect(applied).toMatchObject({ status: "applied", waiting: 0, uncited: [] });
-    expect(applied.citations.filter((each) => each.check === "found")).toHaveLength(2);
+    expect(applied).toMatchObject({
+      status: "applied",
+      waiting: 0,
+      uncited: [],
+      found: 2,
+      citations: [],
+    });
     await client.settled();
     const attachedQuotes: string[] = [];
     readMind(client).descendants((node) => {

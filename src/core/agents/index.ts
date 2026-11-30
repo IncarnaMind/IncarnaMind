@@ -82,6 +82,7 @@ import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
 import { createAgentRequests, type KeptRequest } from "./requests";
+import { resultBoundFor } from "./resultBound";
 import {
   AgentEndpointError,
   type AgentListener,
@@ -682,6 +683,7 @@ export function createAgents(options: AgentsOptions) {
   const accessDeps: AgentAccessDeps = {
     ...options.access,
     admit,
+    resultBound: (id) => resultBoundFor(findPairing(id)?.client),
     reachOf,
     record,
     notesWrittenSince,
@@ -694,9 +696,10 @@ export function createAgents(options: AgentsOptions) {
     citations,
     requests: {
       ofPairing: requests.ofPairing,
+      byId: requests.byId,
       forMind: requests.forMind,
-      markRead: (id, text) => {
-        const read = requests.markRead(id, text);
+      markRead: (id, text, named) => {
+        const read = requests.markRead(id, text, named);
         if (read) options.requested(shownRequest(read));
         return read;
       },
@@ -934,6 +937,7 @@ export function createAgents(options: AgentsOptions) {
             grants.get(grant)?.markToolsListed();
           },
           reportError: options.reportError,
+          oversized: (tool, size) => options.log.warn("agents.resultOverBound", { tool, ...size }),
         }),
       (error: unknown) => {
         options.reportError(error);

@@ -30,11 +30,27 @@ interface RequestRow {
  * Documents of the chat box's Search scope (#3533). Their names are put in the text when the agent
  * reads it, and only for those it still reads.
  */
+/** Saved continuation slice offsets into `agent_requests.text` so paging survives restarts (#3941). */
+export interface RequestPaged {
+  baseOffset: number;
+  rules?: [number, number];
+  inst?: [number, number];
+  open?: { range: [number, number]; count: number };
+  scope?: { range: [number, number]; count: number; forRequest?: boolean };
+  sel?: [number, number];
+}
+
 export interface RequestNamed {
   organize?: "loose" | "selected" | "folder";
   open: string[];
   folders: string[];
   documents: string[];
+  /** Character offset in `text` where the User's task/instruction starts, after fixed rules (#3941). */
+  instructionStart?: number;
+  /** Character offset in `text` where a long selection or shape text starts (#3941). */
+  selectionStart?: number;
+  /** Present once page 1 overflowed so continuation pages derive from SQLite with no memory map (#3941). */
+  paged?: RequestPaged;
 }
 
 /** A request as IncarnaMind keeps it, with the name its line gave (a Note's, else a Document's) and the text the agent reads. */
@@ -50,10 +66,69 @@ const COLUMNS = "id, pairing_id, mind_id, title, sentences, text, named, read_at
 const idsOf = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
 
+const rangeOf = (value: unknown): [number, number] | undefined =>
+  Array.isArray(value) &&
+  value.length === 2 &&
+  typeof value[0] === "number" &&
+  typeof value[1] === "number" &&
+  Number.isInteger(value[0]) &&
+  Number.isInteger(value[1]) &&
+  value[0] >= 0 &&
+  value[1] >= value[0]
+    ? [value[0], value[1]]
+    : undefined;
+
+function pagedOf(value: unknown): RequestPaged | undefined {
+  if (!isRecord(value)) return undefined;
+  if (
+    typeof value.baseOffset !== "number" ||
+    !Number.isInteger(value.baseOffset) ||
+    value.baseOffset < 1
+  ) {
+    return undefined;
+  }
+  const rules = rangeOf(value.rules);
+  const inst = rangeOf(value.inst);
+  const sel = rangeOf(value.sel);
+  const openRec = isRecord(value.open) ? value.open : null;
+  const openRange = openRec ? rangeOf(openRec.range) : undefined;
+  const open =
+    openRec &&
+    openRange &&
+    typeof openRec.count === "number" &&
+    Number.isInteger(openRec.count) &&
+    openRec.count > 0
+      ? { range: openRange, count: openRec.count }
+      : undefined;
+  const scopeRec = isRecord(value.scope) ? value.scope : null;
+  const scopeRange = scopeRec ? rangeOf(scopeRec.range) : undefined;
+  const scope =
+    scopeRec &&
+    scopeRange &&
+    typeof scopeRec.count === "number" &&
+    Number.isInteger(scopeRec.count) &&
+    scopeRec.count > 0
+      ? {
+          range: scopeRange,
+          count: scopeRec.count,
+          ...(scopeRec.forRequest === true && { forRequest: true }),
+        }
+      : undefined;
+  return {
+    baseOffset: value.baseOffset,
+    ...(rules && { rules }),
+    ...(inst && { inst }),
+    ...(open && { open }),
+    ...(scope && { scope }),
+    ...(sel && { sel }),
+  };
+}
+
 function namedOf(json: string | null): RequestNamed | null {
   if (json === null) return null;
   try {
     const value: unknown = JSON.parse(json);
+    const paged = isRecord(value) ? pagedOf(value.paged) : undefined;
     return isRecord(value)
       ? {
           ...((value.organize === "loose" ||
@@ -62,6 +137,13 @@ function namedOf(json: string | null): RequestNamed | null {
           open: idsOf(value.open),
           folders: idsOf(value.folders),
           documents: idsOf(value.documents),
+          ...(typeof value.instructionStart === "number" &&
+            Number.isInteger(value.instructionStart) &&
+            value.instructionStart >= 0 && { instructionStart: value.instructionStart }),
+          ...(typeof value.selectionStart === "number" &&
+            Number.isInteger(value.selectionStart) &&
+            value.selectionStart >= 0 && { selectionStart: value.selectionStart }),
+          ...(paged && { paged }),
         }
       : null;
   } catch {
@@ -149,11 +231,21 @@ export function createAgentRequests(db: Database, now: () => string, newId: () =
         .map(toRequest);
     },
 
+    /** One request of this pairing by id, read or waiting, for durable `read_request` paging (#3941). */
+    byId(pairingId: string, id: string): KeptRequest | null {
+      const row = db.get<RequestRow>(
+        `SELECT ${COLUMNS} FROM agent_requests
+         WHERE pairing_id = ? AND id = ? AND deleted_at IS NULL`,
+        [pairingId, id],
+      );
+      return row ? toRequest(row) : null;
+    },
+
     /**
      * Marks a request read, as it is now; null when it was read or let go already. `text` is what the
      * agent was given, with the names put in, which its activity shows.
      */
-    markRead(id: string, text?: string): KeptRequest | null {
+    markRead(id: string, text?: string, named?: RequestNamed | null): KeptRequest | null {
       return db.transaction(() => {
         const row = db.get<RequestRow>(
           `SELECT ${COLUMNS} FROM agent_requests
@@ -163,13 +255,13 @@ export function createAgentRequests(db: Database, now: () => string, newId: () =
         if (!row) return null;
         const at = now();
         const given = text ?? row.text;
-        db.run("UPDATE agent_requests SET read_at = ?, text = ?, updated_at = ? WHERE id = ?", [
-          at,
-          given,
-          at,
-          id,
-        ]);
-        return toRequest({ ...row, text: given, read_at: at });
+        const nextNamed =
+          named === undefined ? row.named : named === null ? null : JSON.stringify(named);
+        db.run(
+          "UPDATE agent_requests SET read_at = ?, text = ?, named = ?, updated_at = ? WHERE id = ?",
+          [at, given, nextNamed, at, id],
+        );
+        return toRequest({ ...row, text: given, named: nextNamed, read_at: at });
       });
     },
 

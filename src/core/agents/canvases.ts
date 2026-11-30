@@ -21,6 +21,7 @@ import { tokensOutsideText } from "../canvases/markers";
 import { networkReferences } from "../canvases/references";
 import type { AdmittedPairing } from "./access";
 import { AgentRefusedError, MAX_PATH_CHARS, NotReachedError, text, whole } from "./refusals";
+import { DEFAULT_RESULT_BOUND, fitWhile, type ResultBound } from "./resultBound";
 
 /** The most versions, first publishes and updates together, one pairing publishes in an hour. */
 export const MAX_CANVAS_VERSIONS_AN_HOUR = 60;
@@ -67,6 +68,8 @@ export interface AgentCanvasText {
   html: string;
   offset: number;
   nextOffset: number | null;
+  /** When there is more (#3941): how much, and the call that reads on. */
+  left?: string;
   files: { name: string; type: string; size: number }[];
 }
 
@@ -97,6 +100,8 @@ interface Done<T> {
 export interface CanvasToolContext {
   /** Whether a Canvas may name files by their paths: not for a run IncarnaMind started (ADR-0034). */
   filesByPath: boolean;
+  /** Result-size bound for the connected AI program (#3941). */
+  bound?: ResultBound;
   deps: CanvasToolDeps;
   t(key: MessageKey, params?: MessageParams): string;
   call<T>(
@@ -302,18 +307,35 @@ export function createCanvasTools(context: CanvasToolContext) {
         if (!canvasReached(deps.canvases.get(canvas.id) ?? canvas, now, context.reached(now))) {
           throw new AgentRefusedError("outside-scope", t("agents.problem.reachChanged"));
         }
-        const end = Math.min(version.html.length, offset + CANVAS_PAGE_CHARS);
-        return {
-          result: {
+        const { html } = version;
+        const part = (chars: number): AgentCanvasText => {
+          let end = Math.min(html.length, offset + Math.max(1, chars));
+          if (end > offset + 1 && end < html.length) {
+            const code = html.charCodeAt(end - 1);
+            if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+          }
+          return {
             canvasId: canvas.id,
             title: canvas.title,
             folder: folderName(canvas.folderId),
             version: version.number,
-            html: version.html.slice(offset, end),
+            html: html.slice(offset, end),
             offset,
-            nextOffset: end < version.html.length ? end : null,
+            nextOffset: end < html.length ? end : null,
+            ...(end < html.length && {
+              left: t("agents.canvas.left", {
+                count: html.length - end,
+                total: html.length,
+                offset: end,
+              }),
+            }),
             files: version.files.map(({ name, type, size }) => ({ name, type, size })),
-          },
+          };
+        };
+        // A Canvas in Chinese holds fewer characters a part than one in English (#3941).
+        const bound = context.bound ?? DEFAULT_RESULT_BOUND;
+        return {
+          result: fitWhile(CANVAS_PAGE_CHARS, part, bound).result,
           count: 1,
           documentIds: [],
         };
