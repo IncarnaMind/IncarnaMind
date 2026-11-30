@@ -3321,11 +3321,28 @@ export function createAgentAccess(
     }
   };
 
-  let checkRunId = deps.newId();
-  const reportRunScopeFor = (pairingId: string, targetId: string): string =>
-    grant?.kind === "check"
-      ? checkRunId
-      : `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${checkRunId}`;
+  const checkRunIds = new Map<string, string>();
+  const checkRunIdFor = (targetId: string): string => {
+    const existing = checkRunIds.get(targetId);
+    if (existing) return existing;
+    const created = deps.newId();
+    if (checkRunIds.size >= 200) {
+      const oldest = checkRunIds.keys().next().value;
+      if (oldest !== undefined) checkRunIds.delete(oldest);
+    }
+    checkRunIds.set(targetId, created);
+    return created;
+  };
+  const rotateCheckRunId = (targetId: string): void => {
+    checkRunIds.delete(targetId);
+    checkRunIdFor(targetId);
+  };
+  const reportRunScopeFor = (pairingId: string, targetId: string): string => {
+    const runId = checkRunIdFor(targetId);
+    return grant?.kind === "check"
+      ? runId
+      : `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${runId}`;
+  };
 
   /**
    * Stops a whole-call `report_check` loop once the same refusal repeats twice back-to-back within
@@ -6027,7 +6044,7 @@ export function createAgentAccess(
             const prevScope = reportRunScopeFor(pairing.id, mind.id);
             deps.clearOutsideRun?.(prevScope);
             deps.askedChecks.clearReportRefusals(pairing.id, mind.id, prevScope);
-            checkRunId = deps.newId();
+            rotateCheckRunId(mind.id);
             return {
               result: { ...given, how: howToJudge(mind.folderId) },
               count: sentences.length,

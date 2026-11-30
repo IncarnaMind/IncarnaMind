@@ -27,6 +27,7 @@ import { createJudgedOutside } from "../../src/core/answers/checks/judgedOutside
 import { markedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import type { CitedUnits } from "../../src/core/answers/citedVersions";
 import {
+  ALL_SHARED_ID,
   type Citation,
   type ClaimCheckAttributes,
   GENERATED_MARK,
@@ -1594,6 +1595,72 @@ describe("Check integrity after marks (#3961)", () => {
       expect(many).not.toContain("{agent}");
       expect(reason).toContain("IncarnaMind");
       expect(tryAgain.length).toBeGreaterThan(0);
+    }
+  });
+
+  // protects=#3961: drawing Note B on the same persistent MCP connection keeps Note A's check run scope so a second identical refusal on Note A still stops the loop; fails_when=drawing Note B rotates a connection-wide run id and resets Note A's refusal count
+  it("keeps per-Note check run scope when another Note is drawn on the same connection", async () => {
+    const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
+    const sources = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "fact.md", "Revenue was $100."),
+    ]);
+    if (!doc) throw new Error("Document missing.");
+    await core.setAgentsEnabled(true);
+    const { pairing, launch } = await core.connectAgent({
+      name: "Claude Desktop",
+      client: "claude-desktop",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const noteA = await core.createMind({ title: "Note A", folderId: null });
+    const noteB = await core.createMind({ title: "Note B", folderId: null });
+    const clientA = await connectToMind(core, noteA.id);
+    writeMind(clientA, [note("Revenue was $100.")]);
+    await clientA.settled();
+    const clientB = await connectToMind(core, noteB.id);
+    writeMind(clientB, [note("Revenue was $100.")]);
+    await clientB.settled();
+
+    await core.askAgent({ pairingId: pairing.id, mindId: noteA.id, ask: { kind: "check" } });
+    await core.askAgent({ pairingId: pairing.id, mindId: noteB.id, ask: { kind: "check" } });
+    const ended: { pairingId: string; mindId: string; reason?: string }[] = [];
+    core.on("agents.askedCheckEnded", (end) => ended.push(end));
+
+    const agent = await connectLegacyAgent(launch);
+    try {
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteA.id } });
+      const first = (await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: noteA.id,
+          task: "stale-task",
+          results: [{ n: 1, verdict: "supported", cites: [] }],
+        },
+      })) as { isError?: boolean; content?: { text?: string }[] };
+      const repeated = translate("en", "agents.problem.repeated");
+      expect(first.isError).toBe(true);
+      expect(first.content?.[0]?.text).not.toContain(repeated);
+
+      // Drawing Note B on the same connection must not reset Note A's refusal count.
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteB.id } });
+
+      const second = (await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: noteA.id,
+          task: "stale-task",
+          results: [{ n: 1, verdict: "supported", cites: [] }],
+        },
+      })) as { isError?: boolean; content?: { text?: string }[] };
+      expect(second.isError).toBe(true);
+      expect(second.content?.[0]?.text).toContain(repeated);
+      expect(ended).toContainEqual({
+        pairingId: pairing.id,
+        mindId: noteA.id,
+        reason: "refused",
+      });
+    } finally {
+      await agent.close();
     }
   });
 });

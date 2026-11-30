@@ -116,10 +116,13 @@ const about = (activity: AgentActivity, asked: AgentAsked): boolean => {
   );
 };
 
-/** For an Organize, its Suggestions came, or the list it read had nothing waiting in it. */
+/**
+ * For an Organize, its Suggestions came, or the list it read had nothing waiting in it.
+ * A link check ends through `agents.askedCheckEnded` once its last batch lands (#3961).
+ */
 const landed = (activity: AgentActivity, asked: AgentAsked): boolean => {
   if (activity.outcome !== "done") return false;
-  if (asked.for.kind === "check") return activity.tool === "report_check" && about(activity, asked);
+  if (asked.for.kind === "check") return false;
   if (asked.for.kind === "change")
     return activity.tool === "propose_changes" && about(activity, asked);
   if (asked.for.kind === "explain") return about(activity, asked);

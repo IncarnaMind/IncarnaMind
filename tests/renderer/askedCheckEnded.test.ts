@@ -317,4 +317,69 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
     );
     expect(host.textContent).toContain(translate("en", "agents.asked.tryAgain"));
   });
+
+  // protects=#3961: a partial first batch of report_check leaves an asked-in-chat check working until the final batch triggers agents.askedCheckEnded; fails_when=batch 1 clears the asked line prematurely
+  test("stays working across a partial report_check batch and clears only once the check ends", async () => {
+    const { core, pairing, mind, agent, host } = await setup();
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note("Revenue was $100. Costs were $40.")]);
+    await client.settled();
+
+    const at = new Date().toISOString();
+    await core.askAgent({ pairingId: pairing.id, mindId: mind.id, ask: { kind: "check" } });
+    await act(async () => {
+      rememberAsked(pairing, { kind: "check", mindId: mind.id }, { copied: false, at });
+    });
+
+    const given = (
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } })
+    ).structuredContent as { task: string; sentences: { n: number }[] };
+    expect(given.sentences).toHaveLength(2);
+    await act(async () => Promise.resolve());
+    expect(host.querySelector('[data-testid="checks-asked"]')?.getAttribute("data-state")).toBe(
+      "working",
+    );
+
+    const { passages } = (
+      await agent.callTool({ name: "search", arguments: { query: "Revenue $100" } })
+    ).structuredContent as { passages: { passageId: string }[] };
+    const { citations } = (
+      await agent.callTool({
+        name: "cite",
+        arguments: {
+          citations: [{ passageId: passages[0]?.passageId ?? "", quote: "Revenue was $100." }],
+        },
+      })
+    ).structuredContent as { citations: { cite: string }[] };
+
+    // Batch 1 reports only sentence 1: sentence 2 stays unreported, so the asked line must stay working.
+    await act(async () => {
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: mind.id,
+          task: given.task,
+          results: [
+            { n: given.sentences[0]?.n, verdict: "supported", cites: [citations[0]?.cite] },
+          ],
+        },
+      });
+    });
+    expect(host.querySelector('[data-testid="checks-asked"]')?.getAttribute("data-state")).toBe(
+      "working",
+    );
+
+    // Batch 2 reports sentence 2: the core ends the ask and the asked line clears.
+    await act(async () => {
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: mind.id,
+          task: given.task,
+          results: [{ n: given.sentences[1]?.n, verdict: "not found", says: "Not in the source." }],
+        },
+      });
+    });
+    expect(host.querySelector('[data-testid="checks-asked"]')).toBeNull();
+  });
 });

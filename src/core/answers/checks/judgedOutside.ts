@@ -189,17 +189,25 @@ const isPositiveUnit = (value: unknown): value is number =>
 
 /**
  * Document versions a check mark's evidence retains, shared with `retainEvidenceOn` (#3961).
- * Reversed Unit ranges left by earlier versions normalize to `min..max`, and a half-missing or
- * non-positive range falls back to the whole version so damaged Notes open, check and heal.
+ * Reversed positive Unit ranges left by earlier versions normalize to `min..max`, and a
+ * half-missing range falls back to the whole version so damaged Notes open, check and heal;
+ * non-positive ranges stay untouched so retention rejects them (#3889).
  */
 export function retainedEvidenceOf(check: ClaimCheckAttributes): RetainVersion[] {
   return restsOn(check).flatMap((evidence) => {
     // The Library's facts an earlier check quoted are no Document's text to keep (#2525).
     if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) return [];
-    const from = isPositiveUnit(evidence.pageFrom) ? evidence.pageFrom : null;
-    const to = isPositiveUnit(evidence.pageTo) ? evidence.pageTo : null;
-    const pageFrom = from !== null && to !== null ? Math.min(from, to) : null;
-    const pageTo = from !== null && to !== null ? Math.max(from, to) : null;
+    const from = evidence.pageFrom ?? null;
+    const to = evidence.pageTo ?? null;
+    let pageFrom = from;
+    let pageTo = to;
+    if (isPositiveUnit(from) && isPositiveUnit(to) && from > to) {
+      pageFrom = to;
+      pageTo = from;
+    } else if ((from === null) !== (to === null)) {
+      pageFrom = null;
+      pageTo = null;
+    }
     return [
       {
         documentId: evidence.documentId,

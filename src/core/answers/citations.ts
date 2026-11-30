@@ -977,14 +977,14 @@ function onlyGrew(
   );
 }
 
-/** Whether `units` are all row Units of the one sheet a range Citation names (#3961). */
+/** Whether `units` are a multi-Unit row span on the one sheet a Citation names (#3961). */
 function isRowsSpan(
   units: readonly PageText[],
   location: CitationLocation | null | undefined,
 ): boolean {
   return (
     location?.kind === "rows" &&
-    units.length > 0 &&
+    units.length > MAX_CITED_PAGES &&
     units.every((unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === location.sheet)
   );
 }
