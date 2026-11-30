@@ -78,6 +78,11 @@ export interface CheckRun {
   called?(call: RunCall): void;
   /** Called when this run hits a repeated whole-call refusal so only this run stops (#3961). */
   onRepeated?: (detail?: RepeatedRefusalDetail) => void;
+  /**
+   * Begins the key of every run its reports record under, the same for each run of one check, so
+   * the check's end finalizes its own runs and no other check's (#3961).
+   */
+  runPrefix?: string;
 }
 
 /**

@@ -1002,7 +1002,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     expect(await pageRows(core, made.mindId)).toMatchObject({ toCheck: 1 });
     const again = await task();
     expect(again.sentences).toEqual([
-      { n: 1, text: "610", row: "Pears", column: "Picked in 2026 (tonnes)" },
+      { n: 1, text: "610", frame: 1, row: "Pears", column: "Picked in 2026 (tonnes)" },
     ]);
     expect(
       await report(again.task, [{ n: 1, verdict: "supported", cites: [pears] }]),

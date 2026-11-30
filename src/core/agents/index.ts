@@ -1351,6 +1351,7 @@ export function createAgents(options: AgentsOptions) {
       share?: CheckShare,
       called?: (call: RunCall) => void,
       onRepeated?: CheckRun["onRepeated"],
+      runPrefix?: string,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
@@ -1361,6 +1362,7 @@ export function createAgents(options: AgentsOptions) {
         ...(share && { share }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
+        ...(runPrefix && { runPrefix }),
       });
     },
 
@@ -1375,6 +1377,7 @@ export function createAgents(options: AgentsOptions) {
       stopped?: () => boolean,
       called?: (call: RunCall) => void,
       onRepeated?: CheckRun["onRepeated"],
+      runPrefix?: string,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       const targetId = replyTargetId(turnId);
       askedChecks.withdraw(targetId);
@@ -1386,6 +1389,7 @@ export function createAgents(options: AgentsOptions) {
         ...(stopped && { stopped }),
         ...(called && { called }),
         ...(onRepeated && { onRepeated }),
+        ...(runPrefix && { runPrefix }),
       });
     },
 
