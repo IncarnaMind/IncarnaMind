@@ -122,6 +122,7 @@ const PROTECTED_KEYS = new Set([
   "shown",
   "verdict",
   "left",
+  "more",
 ]);
 
 function mapValue(
@@ -213,7 +214,7 @@ function withCutNotice<R extends object>(
   if (cutFields.size === 0) return shaped;
   const rec = shaped as Record<string, unknown>;
   const notice = describeCut([...cutFields], rec);
-  const slot = typeof rec.left === "number" ? ("sentences" in rec ? "more" : "next") : "left";
+  const slot = typeof rec.left === "number" ? ("next" in rec ? "next" : "more") : "left";
   const prior = typeof rec[slot] === "string" && rec[slot] !== "" ? (rec[slot] as string) : null;
   return { ...rec, [slot]: prior ? `${prior} ${notice}` : notice } as R;
 }

@@ -2774,6 +2774,48 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(boundedCheck.more).toContain("title");
     expect(boundedCheck.more).toContain("Shortened");
 
+    // Cutting `sheets` or `how` on check_mind_yourself keeps existing `more` and names the cut fields.
+    const checkWithSheets = {
+      mindId: "22222222-2222-2222-2222-222222222222",
+      title: "Workbook",
+      task: "task-2",
+      how: monster,
+      sentences: [{ n: 1, text: "Revenue was 10." }],
+      sheets: [monster],
+      left: 5,
+      more: "5 more sentences remain.",
+    };
+    const boundedCheckSheets = ensureResultFits(checkWithSheets);
+    expect(resultFits(boundedCheckSheets)).toBe(true);
+    expect(boundedCheckSheets.left).toBe(5);
+    expect(boundedCheckSheets.more).toContain("5 more sentences remain.");
+    expect(boundedCheckSheets.more).toContain("Shortened");
+    expect(boundedCheckSheets.more).toContain("how");
+    expect(boundedCheckSheets.more).toContain("sheets");
+
+    // On report_check with a shared draw (numeric `left`, `sentences`, AND `next`), cut notice goes into `next`, never `more`.
+    const reportWithDraw = {
+      mindId: "22222222-2222-2222-2222-222222222222",
+      title: "Workbook",
+      marked: 1,
+      unconfirmed: [],
+      unreported: [],
+      next: "More sentences follow.",
+      task: "task-3",
+      sentences: [{ n: 2, text: "Costs were 8." }],
+      sheets: [monster],
+      left: 5,
+    };
+    const boundedReport = ensureResultFits(reportWithDraw) as typeof reportWithDraw & {
+      more?: string;
+    };
+    expect(resultFits(boundedReport)).toBe(true);
+    expect(boundedReport.left).toBe(5);
+    expect(boundedReport.more).toBeUndefined();
+    expect(boundedReport.next).toContain("More sentences follow.");
+    expect(boundedReport.next).toContain("Shortened");
+    expect(boundedReport.next).toContain("sheets");
+
     // 2. Live list_sorting and list_minds with 100 long-named Chinese Folders (>35KB) and 220 Tags never overflow bound.
     const sources = await createSourceFolder();
     const docPath = await writeSourceFile(sources, "Note.md", "Harbour cargo log.");

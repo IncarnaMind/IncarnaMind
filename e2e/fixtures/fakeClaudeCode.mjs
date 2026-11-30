@@ -891,7 +891,11 @@ async function run(message) {
         version: read?.version,
         changes: [{ paragraph: "¶0+", text: markdown }],
       });
-      writeFileSync(`${modeFile}.told`, JSON.stringify(told ?? {}));
+      const after = await use("read_mind", { mindId, named: true });
+      writeFileSync(
+        `${modeFile}.told`,
+        JSON.stringify({ ...(told ?? {}), markdown: after?.markdown ?? "" }),
+      );
       await agent.close();
       end(chinese ? "我已把访谈总结写进笔记。" : "I wrote the interview summary in your note.");
       return;
