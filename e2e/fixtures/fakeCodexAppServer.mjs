@@ -434,6 +434,21 @@ async function act(mode, prompt) {
       status: "completed",
     });
     reply("Finished after waiting for the helper.");
+  } else if (mode === "conv-subagent-failed") {
+    const sub = "sub-thread-failed";
+    item(false, {
+      type: "subAgentActivity",
+      id: "sub-act-fail-start",
+      kind: "started",
+      agentThreadId: sub,
+    });
+    item(false, {
+      type: "subAgentActivity",
+      id: "sub-act-fail-end",
+      kind: "failed",
+      agentThreadId: sub,
+    });
+    reply("Handled failed subagent.");
   } else if (mode === "conv-bg-command-left") {
     item(true, {
       type: "commandExecution",

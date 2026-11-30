@@ -434,6 +434,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     const finished = new Set<string>();
     const ownSteps = new Map<string, NoteAction>();
     const going = new Map<string, number>();
+    const childCalls = new Map<string, Set<string>>();
     const toldDirectStart = new Set<string>();
     const toldDirectInput = new Set<string>();
     const helpers = createOpenCodeHelpers({
@@ -514,6 +515,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       finished.clear();
       ownSteps.clear();
       going.clear();
+      childCalls.clear();
       toldDirectStart.clear();
       toldDirectInput.clear();
       tellThought(null);
@@ -552,10 +554,9 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             return undefined;
           }
           const after = helpers.onEndTurn();
+          denied = false;
           if (after === "done") {
-            const end: OwnAiEnd = { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
-            denied = false;
-            return end;
+            return { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
           }
           const interim = reply.trim();
           if (interim !== "") replies.push(interim);
@@ -760,6 +761,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       const question = questionOfOpenCode(params, merged, places, steering, SERVER);
       if (!question) {
         denied = true;
+        if (callId !== "") going.delete(callId);
         writer.respond(id, refusalOfOpenCode(params));
         const step = callId || String(id);
         progress?.({
@@ -771,6 +773,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           },
           state: "refused",
         });
+        if (helpers.isLive()) helpers.armSettle();
         return;
       }
 
@@ -788,8 +791,10 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         .then(
           (given) => {
             if (questions.get(id) !== waiting || waiting.signal.aborted) return;
-            if (given === "deny") denied = true;
-            else if (given === "once" && callId !== "") {
+            if (given === "deny") {
+              denied = true;
+              if (callId !== "") going.delete(callId);
+            } else if (given === "once" && callId !== "") {
               going.set(callId, performance.now());
               helpers.cancelSettle();
             }
@@ -802,6 +807,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
               error instanceof Error ? error.message : String(error),
             );
             denied = true;
+            if (callId !== "") going.delete(callId);
             writer.respond(id, answer("deny"));
           },
         )
@@ -934,21 +940,23 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
 
     const handleChildUpdate = (params: Record<string, unknown>) => {
       if (sessionId === null || text(params.rootSessionId) !== sessionId) return;
+      const childId = text(params.childSessionId);
       const type = text(params.type);
       if (type === "status") {
-        const childId = text(params.childSessionId);
         const status = text(params.status);
         const change = helpers.onChildStatus(childId, status);
         if (change === "closed" && childId !== "") {
           const prefix = `${childId}:`;
+          const tracked = childCalls.get(childId);
+          const belongs = (key: string) => key.startsWith(prefix) || Boolean(tracked?.has(key));
           for (const key of [...going.keys()]) {
-            if (key.startsWith(prefix)) going.delete(key);
+            if (belongs(key)) going.delete(key);
           }
           for (const key of [...toolCalls.keys()]) {
-            if (key.startsWith(prefix)) toolCalls.delete(key);
+            if (belongs(key)) toolCalls.delete(key);
           }
           for (const [key, action] of [...ownSteps.entries()]) {
-            if (!key.startsWith(prefix)) continue;
+            if (!belongs(key)) continue;
             ownSteps.delete(key);
             progress?.({
               kind: "own",
@@ -957,6 +965,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
               state: status === "completed" ? "done" : "failed",
             });
           }
+          childCalls.delete(childId);
           if (helpers.isLive()) helpers.armSettle();
         }
         return;
@@ -965,6 +974,15 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       const update = object(params.update);
       const kind = text(update.sessionUpdate);
       if (kind === "tool_call" || kind === "tool_call_update") {
+        const callId = text(update.toolCallId);
+        if (childId !== "" && callId !== "") {
+          let calls = childCalls.get(childId);
+          if (!calls) {
+            calls = new Set();
+            childCalls.set(childId, calls);
+          }
+          calls.add(callId);
+        }
         handleToolUpdate(update, true);
       }
     };
@@ -1063,12 +1081,13 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     }).catch((error: unknown) => {
       if (settled.signal.aborted && error === settled.signal.reason && !run.signal.aborted) {
         const parts = joinedParts();
+        const endedAtAsk = denied && !helpers.repliedAfterBackground();
         return {
           kind: "finished",
           reply: joinReply(parts),
           ...newestPart(parts),
-          ...(denied && { endedAtAsk: true }),
-          ...(!denied &&
+          ...(endedAtAsk && { endedAtAsk: true }),
+          ...(!endedAtAsk &&
             helpers.waitedOnBackground() &&
             !helpers.repliedAfterBackground() && { backgroundNoReply: true }),
         };

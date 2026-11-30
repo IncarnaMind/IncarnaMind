@@ -748,12 +748,18 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     });
   });
 
-  // protects=when Codex waits for its subagent before turn/completed, the run finishes cleanly with the final words and without backgroundStopped (#3976); fails_when=a completed subagent falsely triggers backgroundStopped
-  it("finishes cleanly without backgroundStopped when Codex waits for its subagent", async () => {
+  // protects=when Codex waits for its subagent before turn/completed, or a subagent ends mid-turn with failed/interrupted, the run finishes cleanly without backgroundStopped (#3976); fails_when=a completed or failed subagent falsely triggers backgroundStopped
+  it("finishes cleanly without backgroundStopped when Codex waits for or handles a failed subagent", async () => {
     await mode("conv-subagent-wait");
     expect(await converse().ended).toEqual({
       kind: "finished",
       reply: "Finished after waiting for the helper.",
+    });
+
+    await mode("conv-subagent-failed");
+    expect(await converse().ended).toEqual({
+      kind: "finished",
+      reply: "Handled failed subagent.",
     });
   });
 });

@@ -1586,6 +1586,97 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-helper-after-main-deny") {
+    const denyCallId = "call-main-deny";
+    const rawInput = { command: "rm -rf nope" };
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: denyCallId,
+      title: "rm -rf nope",
+      kind: "execute",
+      status: "pending",
+      name: "shell",
+      rawInput,
+    });
+    await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId: denyCallId,
+        title: "rm -rf nope",
+        kind: "execute",
+        name: "shell",
+        rawInput,
+      },
+      options: STANDARD_OPTIONS,
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: denyCallId,
+      status: "failed",
+    });
+    const childId = "ses_child_recover";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-recover",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Skipped command and started helper.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+      sendText("Recovered after main-turn deny.", root, "msg_wake_recover");
+    }, 25);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-parent-ask-deny") {
+    const childId = "ses_child_parent_deny";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-parent-deny",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Starting helper.");
+    const root = currentSession;
+    setTimeout(async () => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+      const toolCallId = "call-parent-wake-deny";
+      const rawInput = { command: "echo WAKEASK", cwd: currentCwd };
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call",
+          messageId: "msg_wake_parent_deny",
+          toolCallId,
+          title: "echo WAKEASK",
+          kind: "execute",
+          status: "pending",
+          name: "shell",
+          rawInput,
+        },
+        root,
+      );
+      // Intentionally emit no follow-up tool_call_update after deny to prove going is cleared.
+      await ask("session/request_permission", {
+        sessionId: root,
+        toolCall: { toolCallId, title: "echo WAKEASK", kind: "execute", name: "shell", rawInput },
+        options: STANDARD_OPTIONS,
+      });
+    }, 25);
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-bg-shell") {
     sendUpdate({
       sessionUpdate: "tool_call",

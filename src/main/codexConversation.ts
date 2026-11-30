@@ -200,6 +200,13 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   const going = new Map<string, number>();
   const openSubagents = new Set<string>();
   const openCommands = new Set<string>();
+  const terminalSubagentKinds = new Set([
+    "completed",
+    "failed",
+    "interrupted",
+    "cancelled",
+    "errored",
+  ]);
   const questions = new Map<unknown, AbortController>();
   let compacting: number | null = null;
   // The User said no where Codex offers only "cancel", which ends its turn: the request is over.
@@ -468,8 +475,9 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     if (item.type === "subAgentActivity") {
       const subId = text(item.agentThreadId) || id;
       if (subId !== "") {
-        if (item.kind === "started") openSubagents.add(subId);
-        else if (item.kind === "completed") openSubagents.delete(subId);
+        const kind = text(item.kind);
+        if (kind === "started") openSubagents.add(subId);
+        else if (terminalSubagentKinds.has(kind)) openSubagents.delete(subId);
       }
       return;
     }
@@ -507,13 +515,15 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     if (item.type === "subAgentActivity") {
       const subId = text(item.agentThreadId) || id;
       if (subId !== "") {
-        if (item.kind === "started") openSubagents.add(subId);
-        else if (item.kind === "completed") openSubagents.delete(subId);
+        const kind = text(item.kind);
+        if (kind === "started") openSubagents.add(subId);
+        else if (terminalSubagentKinds.has(kind)) openSubagents.delete(subId);
       }
       return;
     }
-    if (item.type === "commandExecution" && id !== "" && item.status !== "inProgress") {
-      openCommands.delete(id);
+    if (item.type === "commandExecution" && id !== "") {
+      if (item.status === "inProgress") openCommands.add(id);
+      else openCommands.delete(id);
     }
     going.delete(id);
     fileItems.delete(id);

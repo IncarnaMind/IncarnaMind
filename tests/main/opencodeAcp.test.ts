@@ -1505,4 +1505,28 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       state: "done",
     });
   });
+
+  // protects=a denied ask during the main turn does not leak endedAtAsk into a recovered helper run after end_turn (#3976); fails_when=stale denied flag sets endedAtAsk:true on a recovered helper run
+  it("resets denied across end_turn when the main turn recovers and spawns a helper", async () => {
+    await mode("conv-helper-after-main-deny");
+    const run = converse({ settleMs: 120, answer: async () => "deny" });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Skipped command and started helper.\n\nRecovered after main-turn deny.",
+      newest: "Recovered after main-turn deny.",
+    });
+  });
+
+  // protects=a denied parent ask during a post-end_turn wake without a follow-up tool_call_update clears going and settles immediately at settleMs (#3976); fails_when=going leaks and blocks settle or defeats stallMs
+  it("clears going and settles promptly when a post-end_turn parent ask is denied without a follow-up update", async () => {
+    await mode("conv-helper-parent-ask-deny");
+    const started = performance.now();
+    const run = converse({ settleMs: 120, stallMs: 2_000, answer: async () => "deny" });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Starting helper.",
+      endedAtAsk: true,
+    });
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
 });
