@@ -8,6 +8,7 @@ import { writeFile } from "node:fs/promises";
 import type { JSONContent } from "@tiptap/core";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
 import { type Core, createOllamaModels, type Document } from "../../src/core";
 import type { Logger } from "../../src/core/adapters";
 import {
@@ -277,6 +278,49 @@ describe("Check for contradictions", () => {
     });
     // The Document the claims cite is never searched, nor is the uncited sentence checked.
     expect(searched(calls)).toEqual(new Set([office.name]));
+  });
+
+  // protects=a contradiction the watch marks records what frames its sentence, so an edit of the heading it is under asks a new check of it (#3986); fails_when=the watch's mark lands with no record, or the heading edited leaves it Contradicted
+  test("its mark records the heading its sentence is under, and the heading edited asks for a new check", async () => {
+    const { core, tides, folder } = await setUp();
+    const mind = await core.createMind({ title: "Harbour notes", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      { type: "heading", attrs: { id: "tides", level: 2 }, content: [text("Tide tables")] },
+      {
+        type: "paragraph",
+        attrs: { id: "cited" },
+        content: [text(`${YEARLY} `), citation(tides, YEARLY)],
+      },
+    ]);
+    await client.settled();
+    await core.checkContradictions({ requestId: "r1", mindId: mind.id });
+    const shownNow = async () => {
+      await client.settled();
+      const { lines } = await core.judgedWithNow(mind.id);
+      return (await shownChecks(core, client, folder.id)).map(({ check, sentence }) =>
+        claimCheckShown(check, {
+          footing: "not-yet-known",
+          text: sentence,
+          versions: null,
+          folderId: folder.id,
+          scope: null,
+          judgedWith: () => lines[check.id] ?? null,
+        }),
+      );
+    };
+    const [marked] = await shownChecks(core, client, folder.id);
+    expect(marked?.check).toMatchObject({
+      action: "contradiction-watch",
+      judgedWith: { framing: expect.any(String) },
+    });
+    expect(await shownNow()).toEqual([{ state: "contradicted" }]);
+
+    const heading = client.blocks.get(0);
+    const words = heading instanceof Y.XmlElement ? heading.get(0) : null;
+    if (!(words instanceof Y.XmlText)) throw new Error("The Note has no heading.");
+    client.doc.transact(() => words.insert(words.length, " for 2026"));
+    expect(await shownNow()).toEqual([{ state: "needs-recheck", why: "context" }]);
   });
 
   test("Check again on its mark checks that sentence again, after a new version of its evidence", async () => {

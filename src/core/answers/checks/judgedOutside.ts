@@ -70,6 +70,7 @@ import {
 } from "./sentences";
 import {
   fileCheckLines,
+  framingReader,
   isPerCellWorkbook,
   judgedWithOf,
   liveSheetText,
@@ -789,6 +790,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       folderId,
       scope: content.readSettings(mindId, mindScopeIn),
       reach,
+      title: options.titleOf?.(mindId) ?? "",
     };
     return { ok: true as const, check, documentIds: new Set(read), reader };
   };
@@ -1054,6 +1056,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const open = pending(blocks, lines, skipped, scope.reader, liveResolved);
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
+        const framing = framingReader(title);
         const sentences = sentencesOf(task, mindId, lines, open, liveResolved, (sentence) =>
           contextKeyOf(contextOf(sentence.element)),
         );
@@ -1265,11 +1268,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             excluded: [],
             checkedAt: at,
             outside: true,
-            ...(verification && {
-              judgedWith:
-                workbookBasisHash ??
-                judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
-            }),
+            judgedWith: verification
+              ? {
+                  file:
+                    workbookBasisHash ??
+                    judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
+                }
+              : { framing: framing(sentence.element) },
           };
           const givenChange = changeOf(each, result, sentence.text, values !== null);
           if (givenChange && "notKept" in givenChange) {

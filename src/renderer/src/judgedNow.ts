@@ -1,32 +1,49 @@
 import { useEffect, useState } from "react";
 import type * as Y from "yjs";
-import { MIND_CONTENT_FIELD } from "../../core/api";
+import { type JudgedWith, MIND_CONTENT_FIELD } from "../../core/api";
+import { sameJudgedWith } from "../../shared/claimChecks";
 import { fingerprintOfMind } from "../../shared/mindState";
-import { verificationOf } from "../../shared/verification";
+import { mindName } from "../../shared/naming";
 import { core } from "./core";
 import { useAppStore } from "./store";
 
+/** How long the window waits after a change before it asks again: a run of typing asks once. */
+const SETTLE_MS = 150;
+
+const sameLines = (a: ReadonlyMap<string, JudgedWith>, b: ReadonlyMap<string, JudgedWith>) =>
+  a.size === b.size && [...a].every(([id, judged]) => sameJudgedWith(judged, b.get(id)));
+
 /**
  * What each result of the Note that keeps what it was judged with would be judged with now, by its
- * id (`JudgedWithNow`), as the core works it out (#3455): the window reads each result with it, so
- * a line whose heading or slide changed since its check shows Needs re-check here as in exports
- * and the agents' replies. Asked again after every change; until the core's answer for the new
- * text comes, the last one stays, as the figure schedule's does. Null for a Note no file check
- * made, whose results keep none.
+ * id (`JudgedWithNow`), as the core works it out (#3455, #3986): the window reads each result with
+ * it, so a sentence whose heading, lead-in, table or slide changed since its check shows Needs
+ * re-check here as in exports and the agents' replies. Asked again once a run of changes settles;
+ * until the core's answer for the new text comes, the last one stays, as the figure schedule's
+ * does, and an answer that reads as the last one keeps it, so the marks aren't read again.
  */
 export function useJudgedNow(
   mindId: string,
   doc: Y.Doc | null,
-): ReadonlyMap<string, string> | null {
-  const [read, setRead] = useState<{ doc: Y.Doc; lines: ReadonlyMap<string, string> } | null>(null);
+): ReadonlyMap<string, JudgedWith> | null {
+  const title = useAppStore((state) => {
+    const mind = state.minds.find((each) => each.id === mindId);
+    return mind ? mindName(mind) : "";
+  });
+  const [read, setRead] = useState<{
+    doc: Y.Doc;
+    lines: ReadonlyMap<string, JudgedWith>;
+  } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a rename is when to ask again, as the title frames the Note's sentences once the core counts it (#3986).
   useEffect(() => {
     if (!doc) return;
     const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
     let active = true;
     let pending = false;
     let changed = false;
-    const refresh = () => {
-      if (verificationOf(doc) === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let last: ReadonlyMap<string, JudgedWith> | null = null;
+    const ask = () => {
+      timer = undefined;
       if (pending) {
         changed = true;
         return;
@@ -37,27 +54,35 @@ export function useJudgedNow(
       core
         .judgedWithNow(mindId)
         .then((now) => {
-          if (active && now.basis === basis && basis === fingerprintOfMind(doc))
-            setRead({ doc, lines: new Map(Object.entries(now.lines)) });
+          if (!active || now.basis !== basis || basis !== fingerprintOfMind(doc)) return;
+          const lines = new Map(Object.entries(now.lines));
+          if (last && sameLines(last, lines)) return;
+          last = lines;
+          setRead({ doc, lines });
         })
         .catch((error: unknown) => {
           if (active) useAppStore.getState().reportError(error);
         })
         .finally(() => {
           pending = false;
-          if (active && changed) refresh();
+          if (active && changed) settle();
         });
     };
-    blocks.observeDeep(refresh);
+    const settle = () => {
+      clearTimeout(timer);
+      timer = setTimeout(ask, SETTLE_MS);
+    };
+    blocks.observeDeep(settle);
     const stop = core.on("mind.update", (event) => {
-      if (event.mindId === mindId) refresh();
+      if (event.mindId === mindId) settle();
     });
-    refresh();
+    ask();
     return () => {
       active = false;
+      clearTimeout(timer);
       stop();
-      blocks.unobserveDeep(refresh);
+      blocks.unobserveDeep(settle);
     };
-  }, [mindId, doc]);
+  }, [mindId, doc, title]);
   return read?.doc === doc ? read.lines : null;
 }

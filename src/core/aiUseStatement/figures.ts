@@ -148,6 +148,8 @@ export interface FigureSources {
   libraryVersion?: string | null;
   kept: readonly KeptCitationText[];
   folderId: string | null;
+  /** The Mind's own title (`TITLE_FRAMES`). */
+  title: string;
   /** The name to give a model, or null when the record names none. */
   modelName(providerId: string | null, modelId: string | null): string | null;
   /** What the model column says for a change an outside agent made (#352): its name, as an agent's. */
@@ -353,6 +355,7 @@ export function readFigures(sources: FigureSources): AiUseFigures {
     scope,
     reach: null,
     footing,
+    title: sources.title,
   });
   const checked: CheckedSentence[] = [];
   const requests: string[] = [];

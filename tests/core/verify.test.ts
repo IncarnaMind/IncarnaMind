@@ -669,7 +669,7 @@ describe("Verify a document", () => {
       await core.verifyClaims(request(mind.id));
 
       const checks = await shownChecks(core, client);
-      expect(checks.map(({ check }) => check.judgedWith)).toEqual(stored);
+      expect(checks.map(({ check }) => check.judgedWith)).toEqual(stored.map((file) => ({ file })));
       const verdicts = [
         { state: "supported" },
         { state: "contradicted" },
@@ -688,7 +688,7 @@ describe("Verify a document", () => {
             versions,
             folderId: null,
             scope: null,
-            judgedWith: () => "a fingerprint it never kept",
+            judgedWith: () => ({ file: "a fingerprint it never kept" }),
           }),
         ),
       ).toEqual(verdicts);

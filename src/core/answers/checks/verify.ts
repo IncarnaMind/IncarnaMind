@@ -177,6 +177,8 @@ type Prepared =
 
 export interface VerifyOptions extends CheckRuns {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+  /** The Mind's own title; empty when it has none. */
+  mindTitle?(mindId: string): string;
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
   /** Throws unless the Folder exists. */
@@ -605,7 +607,12 @@ export function createVerify(options: VerifyOptions) {
           });
         }
       }
-      const reading = readingOf(blocks, { versions, folderId, scope, reach }, effectiveMindSkipped);
+      const title = options.mindTitle?.(mindId) ?? "";
+      const reading = readingOf(
+        blocks,
+        { versions, folderId, scope, reach, title },
+        effectiveMindSkipped,
+      );
       const stands = (sentence: SelectedSentence) =>
         markedSentences(blocks).some(
           (mark) =>
@@ -661,7 +668,9 @@ export function createVerify(options: VerifyOptions) {
           excluded: [],
           checkedAt: startedAt,
           ...(reach !== null && { outside: true as const }),
-          judgedWith: judgedWithOf(sentence, verification, undefined, resolvedBasis, tableCache),
+          judgedWith: {
+            file: judgedWithOf(sentence, verification, undefined, resolvedBasis, tableCache),
+          },
         };
         // A line whose sort couldn't be read is shown not checked, never as checked (#3506).
         if (claim.unsorted) {
@@ -993,9 +1002,10 @@ export function createVerify(options: VerifyOptions) {
       const byJudged = new Map<string, ClaimCheckAttributes[]>();
       const seen = new Set<string>();
       for (const { check } of markedSentences(blocks)) {
-        if (seen.has(check.id) || !check.judgedWith || !LANDED.has(check.state)) continue;
+        const judged = check.judgedWith?.file;
+        if (seen.has(check.id) || !judged || !LANDED.has(check.state)) continue;
         seen.add(check.id);
-        byJudged.set(check.judgedWith, [...(byJudged.get(check.judgedWith) ?? []), check]);
+        byJudged.set(judged, [...(byJudged.get(judged) ?? []), check]);
       }
       return byJudged;
     });

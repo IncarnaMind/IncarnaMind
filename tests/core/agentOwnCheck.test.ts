@@ -1759,7 +1759,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         excluded: [],
         checkedAt: "2026-11-28T09:00:00.000Z",
         outside: true,
-        judgedWith: fingerprintOf(basis),
+        judgedWith: { file: fingerprintOf(basis) },
       });
       client.doc.transact(() => {
         markSentence(
@@ -2430,6 +2430,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         documents: docs,
         kept: [],
         folderId: folder.id,
+        title: "",
         t: (key, params) => translate("en", key, params),
         model: () => null,
         readQuote: (attrs) => attrs.quote ?? null,
@@ -3379,7 +3380,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       ]);
       const b3After = afterCall2[0];
       if (!b3After) throw new Error("B3 mark missing.");
-      expect(b3After.check.judgedWith).toBe(b3JudgedWithBefore);
+      expect(b3After.check.judgedWith).toEqual(b3JudgedWithBefore);
       expect(placeChange(EditorState.create({ doc: readMind(client) }), b3After)).toEqual({
         ok: false,
         why: "none",
@@ -3549,6 +3550,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         documents: docs,
         kept: [],
         folderId: folder.id,
+        title: "",
         t: (key, params) => translate("en", key, params),
         model: () => null,
         readQuote: (attrs) => attrs.quote ?? null,
@@ -4325,6 +4327,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           documents: docs,
           kept: [],
           folderId: folder.id,
+          title: "",
           t: (key, params) => translate("en", key, params),
           model: () => null,
           readQuote: (attrs) => attrs.quote ?? null,

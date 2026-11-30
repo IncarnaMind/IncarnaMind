@@ -1,0 +1,914 @@
+/**
+ * A Note's check stands on what frames its sentence beyond its own words (#3986): the headings
+ * it is under, the lines that lead into it, and a table's caption, header row, row and column.
+ * Once that changes, its mark no longer shows Supported or flagged and the next check checks it
+ * again; an edit that frames nothing keeps it. Read on both ways of checking a Note, the User's
+ * own AI over the outside tools and IncarnaMind's Check this Note, as the User sees each mark
+ * and the Check control.
+ */
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeAll, describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes, type JudgedWith } from "../../src/core";
+import { TITLE_FRAMES } from "../../src/core/answers/checks/standing";
+import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
+import { cardStageOf, wholeCheckStands } from "../../src/renderer/src/editor/checkCardStage";
+import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
+import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
+import { noteStateOf } from "../../src/renderer/src/noteState";
+import { citationState } from "../../src/shared/citations";
+import { claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
+import { keepCheckAsView } from "../../src/shared/claimParts";
+import { translate } from "../../src/shared/i18n";
+import { countingCheckOf } from "../../src/shared/markKeys";
+import { mindCheckOf } from "../../src/shared/mindCheck";
+import { checkRows } from "../../src/shared/noteHealth";
+import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
+import { createTempDataFolder } from "../helpers/core";
+import { recordRows } from "../helpers/csv";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind, type MindClient } from "../helpers/mindClient";
+import { readMind } from "../helpers/minds";
+import type { ModelCall } from "../helpers/models";
+import { called } from "../helpers/ownRunShared";
+
+const SAID = "Every ferry, market and dock in the region opens at 6 each morning.";
+
+/** What makes a claim in these Notes: a line that says what opens when. */
+const claims = (text: string) => / opens /.test(text);
+
+/** Check this Note's model: every claim Supported by the one line that says so. */
+const PLANS = new Proxy({} as Record<string, Plan>, {
+  get: (_, key) =>
+    typeof key === "string" && claims(key) ? { verdict: "supported", quote: SAID } : undefined,
+  has: (_, key) => typeof key === "string" && claims(key),
+});
+
+const structured = <T>(result: unknown): T =>
+  (result as { structuredContent: T }).structuredContent;
+
+interface Drawn {
+  task?: string;
+  sentences?: { n: number; text: string }[];
+}
+
+/** A core whose Library has the one Document, in a Folder an outside agent is connected to. */
+async function harbours() {
+  const calls: ModelCall[] = [];
+  const { core } = await startAgentsCore(checkingModel(PLANS, calls));
+  await core.setAgentsEnabled(true);
+  const sources = await createSourceFolder();
+  const [document] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Harbours.md", `# Harbours\n\n${SAID}\n`),
+  ]);
+  if (!document) throw new Error("The Document wasn't added.");
+  const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
+  await core.assignDocumentGroup(document.id, folder.id);
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [folder.id],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const { passages } = structured<{ passages: { passageId: string }[] }>(
+    await agent.callTool({ name: "search", arguments: { query: "opens each morning" } }),
+  );
+  const { citations } = structured<{ citations: { cite: string | null }[] }>(
+    await agent.callTool({
+      name: "cite",
+      arguments: { citations: [{ passageId: passages[0]?.passageId ?? "", quote: SAID }] },
+    }),
+  );
+  const cite = citations[0]?.cite;
+  if (!cite) throw new Error("The agent's Citation wasn't made.");
+  return { core, agent, folderId: folder.id, calls, cite };
+}
+
+type Harbours = Awaited<ReturnType<typeof harbours>>;
+
+/** One way of checking a Note: the next check, and the sentences it checks. */
+interface Way {
+  name: string;
+  check(on: Harbours, mindId: string, first: boolean): Promise<string[]>;
+}
+
+/** The User's own AI, over `check_mind_yourself` and `report_check`: each claim Supported. */
+const OUTSIDE: Way = {
+  name: "the User's own AI",
+  async check({ agent, cite }, mindId) {
+    const checked: string[] = [];
+    for (;;) {
+      const drawn = (await called(agent, "check_mind_yourself", { mindId })).given as Drawn;
+      const sentences = drawn.sentences ?? [];
+      if (!drawn.task || sentences.length === 0) return checked;
+      checked.push(...sentences.map((each) => each.text));
+      const reported = await called(agent, "report_check", {
+        mindId,
+        task: drawn.task,
+        results: sentences.map(({ n, text }) =>
+          claims(text)
+            ? { n, verdict: "supported", cites: [cite], explanation: "Stated in Harbours." }
+            : { n, verdict: "nothing to check" },
+        ),
+      });
+      expect(reported.refused).toBe(false);
+    }
+  },
+};
+
+/** IncarnaMind's Check this Note: the whole Note first, then what needs a check. */
+const BUILT_IN: Way = {
+  name: "Check this Note",
+  async check({ core, calls }, mindId, first) {
+    const before = calls.length;
+    const result = await core.checkMind({
+      requestId: randomUUID(),
+      mindId,
+      mode: first ? "all" : "changed",
+    });
+    expect(["checked", "nothing"]).toContain(result.kind);
+    return calls
+      .slice(before)
+      .filter((call) => isCheckRun(call) && call.fresh)
+      .map(sentenceOf);
+  },
+};
+
+/** A Note of `markdown`, written by the agent, and checked whole. */
+async function checkedNote(on: Harbours, way: Way, markdown: string, title = "Harbour notes") {
+  const { mindId } = structured<{ mindId: string }>(
+    await on.agent.callTool({
+      name: "create_mind",
+      arguments: { title, folderId: on.folderId, markdown },
+    }),
+  );
+  const client = await connectToMind(on.core, mindId);
+  await client.settled();
+  const first = await way.check(on, mindId, true);
+  await client.settled();
+  return {
+    on,
+    mindId,
+    client,
+    first,
+    /** The next check: the sentences it checks again. */
+    again: async () => {
+      const checked = await way.check(on, mindId, false);
+      await client.settled();
+      return checked.filter(claims).sort();
+    },
+    seen: (language: "en" | "zh-CN" = "en") => seenIn(on, mindId, client, language),
+  };
+}
+
+const shownAs = (shown: { state: string; why?: string }) =>
+  shown.state === "needs-recheck" ? `needs-recheck (${shown.why})` : shown.state;
+
+/** Each mark as the editor shows it, and the Check control, as the window reads them now. */
+async function seenIn(on: Harbours, mindId: string, client: MindClient, language: "en" | "zh-CN") {
+  await client.settled();
+  const doc = readMind(client);
+  const documents = await on.core.listDocuments();
+  const { lines } = await on.core.judgedWithNow(mindId);
+  const { claims: shown, kept } = claimsOf(doc, {
+    footing: "not-yet-known",
+    versions: new Map(documents.map((each) => [each.id, each.contentHash])),
+    folderId: on.folderId,
+    scope: null,
+    judgedNow: new Map(Object.entries(lines)),
+  });
+  const run = mindCheckOf(client.doc);
+  const health = noteHealth(doc, {
+    claims: shown,
+    kept,
+    skipped: new Set(run?.skipped ?? []),
+    unchecked: new Set(run?.unchecked ?? []),
+    uncheckedBlocks: new Set(run?.uncheckedBlocks ?? []),
+    citationCheck: (attributes) => citationState(attributes, documents, []).check,
+  });
+  const state = noteStateOf(health);
+  const wholeCheck = wholeCheckStands(run, health);
+  const button = checkButtonOf(
+    { state, running: null, asked: null, waiting: false, justChecked: false, wholeCheck },
+    (key, params) => translate(language, key, params),
+    language,
+  );
+  const marks = shown.map((claim) => [claim.sentence.text.trim(), shownAs(claim.shown)] as const);
+  return {
+    marks: Object.fromEntries(marks),
+    /** The sentences whose mark asks for a new check, as the editor shows them. */
+    again: marks
+      .flatMap(([text, state]) => (state.startsWith("needs-recheck") ? [text] : []))
+      .sort(),
+    kept: kept.map((each) => each.text.trim()),
+    health,
+    /** The Check control: its words, its tooltip, and its ✓ or not. */
+    button: button && {
+      words: button.words,
+      title: button.title,
+      tone: button.tone,
+      mark: button.mark,
+    },
+    /** The check card's stage, and its count of sentences not checked yet. */
+    card: cardStageOf({ progress: null, state, wholeCheck, health, problem: false })?.kind,
+    notChecked: checkRows(health).find(({ row }) => row === "toCheck")?.places.length ?? 0,
+  };
+}
+
+/** The Check control once a whole check stands and `count` sentences wait for a new one. */
+const waiting = (count: number) => ({
+  words: "Checked",
+  title: `Checked · ${count === 1 ? "1 not checked yet" : `${count} not checked yet`}`,
+  tone: "neutral",
+  mark: "notChecked",
+});
+
+const CHECKED = { words: "Checked", title: "Checked", tone: "success", mark: "checked" };
+
+// --- The Note, as the User edits it ---------------------------------------------------------
+
+function* elementsOf(parent: Y.XmlFragment | Y.XmlElement): Generator<Y.XmlElement> {
+  for (const child of parent.toArray()) {
+    if (!(child instanceof Y.XmlElement)) continue;
+    yield child;
+    yield* elementsOf(child);
+  }
+}
+
+const wordsOf = (element: Y.XmlElement): string =>
+  element
+    .toArray()
+    .map((child) =>
+      child instanceof Y.XmlText
+        ? (child.toDelta() as { insert: unknown }[])
+            .map((run) => (typeof run.insert === "string" ? run.insert : ""))
+            .join("")
+        : child instanceof Y.XmlElement
+          ? wordsOf(child)
+          : "",
+    )
+    .join("");
+
+/** The Block, heading or paragraph whose words are `words`. */
+function blockOf(client: MindClient, nodeName: string, words: string): Y.XmlElement {
+  for (const element of elementsOf(client.blocks))
+    if (element.nodeName === nodeName && wordsOf(element) === words) return element;
+  throw new Error(`No ${nodeName} reads "${words}".`);
+}
+
+const indexIn = (element: Y.XmlElement) => {
+  const parent = element.parent as Y.XmlFragment | Y.XmlElement;
+  return { parent, at: parent.toArray().indexOf(element) };
+};
+
+/** Types over a heading's or a line's words from where they differ, as the User does in the editor. */
+function retype(client: MindClient, nodeName: string, from: string, to: string) {
+  client.doc.transact(() => {
+    const text = blockOf(client, nodeName, from).get(0);
+    if (!(text instanceof Y.XmlText)) throw new Error(`"${from}" holds no text.`);
+    let at = 0;
+    while (at < from.length && from[at] === to[at]) at++;
+    text.delete(at, from.length - at);
+    text.insert(at, to.slice(at));
+  });
+}
+
+/** Moves a Block before `before` (null: to the end of the Note), as a drag in the editor does. */
+function move(client: MindClient, block: Y.XmlElement, before: Y.XmlElement | null) {
+  client.doc.transact(() => {
+    const copy = block.clone();
+    const from = indexIn(block);
+    from.parent.delete(from.at, 1);
+    if (before === null) client.blocks.push([copy]);
+    else {
+      const to = indexIn(before);
+      to.parent.insert(to.at, [copy]);
+    }
+  });
+}
+
+function insertBefore(client: MindClient, before: Y.XmlElement, block: Y.XmlElement) {
+  client.doc.transact(() => {
+    const to = indexIn(before);
+    to.parent.insert(to.at, [block]);
+  });
+}
+
+function remove(client: MindClient, block: Y.XmlElement) {
+  client.doc.transact(() => {
+    const from = indexIn(block);
+    from.parent.delete(from.at, 1);
+  });
+}
+
+/** A new Block with its id, as the editor makes one. */
+const block = (nodeName: string, words: string) => {
+  const element = new Y.XmlElement(nodeName);
+  element.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
+  element.insert(0, [new Y.XmlText(words)]);
+  return element;
+};
+
+const heading = (level: number, words: string) => {
+  const element = block("heading", words);
+  element.setAttribute("level", level as unknown as string);
+  return element;
+};
+
+const paragraph = (words: string) => block("paragraph", words);
+
+/** Turns a heading into a line of text with its words, as the editor's block menu does. */
+function toParagraph(client: MindClient, words: string) {
+  const block = blockOf(client, "heading", words);
+  client.doc.transact(() => {
+    const at = indexIn(block);
+    at.parent.delete(at.at, 1);
+    at.parent.insert(at.at, [paragraph(words)]);
+  });
+}
+
+function setLevel(client: MindClient, words: string, level: number) {
+  client.doc.transact(() => {
+    blockOf(client, "heading", words).setAttribute("level", level as unknown as string);
+  });
+}
+
+/** Each checked sentence's stored check, by its words. */
+const storedChecks = (client: MindClient) =>
+  new Map(claimSpans(readMind(client)).map((span) => [span.sentence.text.trim(), span.check]));
+
+/** Rewrites every check in the Note, as a build that keeps other attributes writes it. */
+function rewriteChecks(
+  client: MindClient,
+  change: (check: ClaimCheckAttributes) => ClaimCheckAttributes,
+) {
+  client.doc.transact(() => {
+    for (const element of elementsOf(client.blocks))
+      for (const text of element.toArray()) {
+        if (!(text instanceof Y.XmlText)) continue;
+        let offset = 0;
+        for (const run of text.toDelta() as {
+          insert: unknown;
+          attributes?: Record<string, unknown>;
+        }[]) {
+          const length = typeof run.insert === "string" ? run.insert.length : 1;
+          const key = countingCheckOf(run.attributes)?.key;
+          const check = key ? readClaimCheck(run.attributes?.[key]) : null;
+          if (key && check) text.format(offset, length, { [key]: change(check) });
+          offset += length;
+        }
+      }
+  });
+}
+
+const withoutRecord = ({ judgedWith: _, ...check }: ClaimCheckAttributes) => check;
+
+// --- The Notes ------------------------------------------------------------------------------
+
+const ALDER = "The Alder ferry opens each morning.";
+const BIRCH = "The Birch market opens each morning.";
+const CEDAR = "The Cedar dock opens each morning.";
+const DOGWOOD = "The Dogwood pier opens each morning.";
+
+/** Two sections of lines, each sentence its own paragraph. */
+const SECTIONS = ["## Larkmoor", ALDER, BIRCH, "## Pellin", CEDAR].join("\n\n");
+const EVERY = [ALDER, BIRCH, CEDAR].sort();
+
+/** A lead-in above a list, and a line after it in the same section. */
+const LISTED = [
+  "## Larkmoor",
+  "Hours below are for the summer season.",
+  `- ${ALDER}\n- ${BIRCH}`,
+  CEDAR,
+  "## Pellin",
+  DOGWOOD,
+].join("\n\n");
+
+const LARKMOOR_FERRY = "The ferry opens each morning.";
+const LARKMOOR_MARKET = "The market opens each morning.";
+const PELLIN_FERRY = "The ferry opens each evening.";
+const PELLIN_MARKET = "The market opens each evening.";
+
+/** A table with its caption: a row for each harbour. */
+const TABLED = [
+  "## Timetable",
+  "Opening times by harbour.",
+  [
+    "| Harbour | Ferry | Market |",
+    "| --- | --- | --- |",
+    `| Larkmoor | ${LARKMOOR_FERRY} | ${LARKMOOR_MARKET} |`,
+    `| Pellin | ${PELLIN_FERRY} | ${PELLIN_MARKET} |`,
+  ].join("\n"),
+].join("\n\n");
+
+const sorted = (...texts: string[]) => [...texts].sort();
+
+const HARBOURS = ["Larkmoor", "Pellin", "Ostrey", "Dunmere", "Calloway", "Brisk"];
+const BERTHS = ["Alder", "Birch", "Cedar", "Dogwood", "Elm", "Fir", "Gorse", "Hazel", "Ivy"].concat(
+  ["Juniper", "Larch", "Maple", "Oak", "Pine", "Rowan"],
+);
+const berthsAt = (harbour: string) =>
+  BERTHS.map((berth) => `The ${berth} berth at ${harbour} opens each morning.`);
+
+/** Six harbours' headings, 15 sentences under each: 90 in all. */
+const NINETY = HARBOURS.flatMap((harbour) => [`## ${harbour} harbour`, ...berthsAt(harbour)]).join(
+  "\n\n",
+);
+const UNDER_OSTREY = sorted(...berthsAt("Ostrey"));
+
+/** The cells a table edit asks a new check of for what frames them, and the cell it edited itself. */
+interface TableEdit {
+  again: string[];
+  edited?: string;
+}
+
+beforeAll(async () => {
+  await buildAgentShim();
+}, 60_000);
+
+describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
+  const note = async (markdown: string, title?: string) =>
+    checkedNote(await harbours(), way, markdown, title);
+
+  // protects=a heading edited asks for a new check of the sentences under it only, the Check control counts them, and the next check checks exactly those (#3986); fails_when=a mark under the edited heading stays Supported, one under another heading is asked again, or the next check checks more or fewer
+  test("a heading edited: its sentences need a new check, and the next check checks them", async () => {
+    const it = await note(SECTIONS);
+    expect(it.first.filter(claims).sort()).toEqual(sorted(ALDER, BIRCH, CEDAR));
+    const before = await it.seen();
+    expect(before.marks).toEqual({
+      [ALDER]: "supported",
+      [BIRCH]: "supported",
+      [CEDAR]: "supported",
+    });
+    expect(before.button).toEqual(CHECKED);
+
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    const seen = await it.seen();
+    expect(seen.marks).toEqual({
+      [ALDER]: "needs-recheck (context)",
+      [BIRCH]: "needs-recheck (context)",
+      [CEDAR]: "supported",
+    });
+    expect(seen.health.recheck).toHaveLength(2);
+    expect(seen.notChecked).toBe(2);
+    expect(seen.button).toEqual(waiting(2));
+    expect(seen.card).toBe("done");
+
+    expect(await it.again()).toEqual(sorted(ALDER, BIRCH));
+    const after = await it.seen();
+    expect(after.again).toEqual([]);
+    expect(after.button).toEqual(CHECKED);
+    expect(await it.again()).toEqual([]);
+  });
+
+  // protects=a heading moved between two sentences asks again only for the sentence it now frames (#3986); fails_when=a sentence whose headings stayed the same is asked again, or the one now under the moved heading stays Supported
+  test("a heading moved: the sentence it now stands over needs a new check", async () => {
+    const it = await note(SECTIONS);
+    move(
+      it.client,
+      blockOf(it.client, "heading", "Pellin"),
+      blockOf(it.client, "paragraph", BIRCH),
+    );
+    expect((await it.seen()).again).toEqual([BIRCH]);
+    expect(await it.again()).toEqual([BIRCH]);
+  });
+
+  // protects=a heading deleted, turned into a line, or given another level asks again for the sentences whose headings that changed (#3986); fails_when=any of them leaves the sentence Supported, or asks again for a sentence whose headings didn't change
+  test.each([
+    ["deleted", (client: MindClient) => remove(client, blockOf(client, "heading", "Pellin"))],
+    ["turned into a line", (client: MindClient) => toParagraph(client, "Pellin")],
+    ["put under the heading above it", (client: MindClient) => setLevel(client, "Pellin", 3)],
+  ])("a heading %s: the sentences under it need a new check", async (_, change) => {
+    const it = await note(SECTIONS);
+    change(it.client);
+    expect((await it.seen()).again).toEqual([CEDAR]);
+    expect(await it.again()).toEqual([CEDAR]);
+  });
+
+  // protects=a sentence moved under another heading needs a new check, and the sentences it left don't (#3986); fails_when=the moved sentence keeps its Supported, or a sentence it left is asked again
+  test("a sentence moved under another heading needs a new check", async () => {
+    const it = await note(SECTIONS);
+    move(it.client, blockOf(it.client, "paragraph", ALDER), null);
+    const seen = await it.seen();
+    expect(seen.marks).toEqual({
+      [ALDER]: "needs-recheck (context)",
+      [BIRCH]: "supported",
+      [CEDAR]: "supported",
+    });
+    expect(await it.again()).toEqual([ALDER]);
+  });
+
+  // protects=a sentence copied under another heading is checked on its own there, and the original keeps its verdict (#3986); fails_when=the copy shows the original's Supported, or the original is asked again
+  test("a sentence copied under another heading: the copy is checked, the original stands", async () => {
+    const it = await note(SECTIONS);
+    it.client.doc.transact(() => {
+      it.client.blocks.push([paragraph(ALDER)]);
+    });
+    const seen = await it.seen();
+    expect(seen.marks).toEqual({
+      [ALDER]: "supported",
+      [BIRCH]: "supported",
+      [CEDAR]: "supported",
+    });
+    expect(seen.health.toCheck).toHaveLength(1);
+    expect(await it.again()).toEqual([ALDER]);
+    const after = claimsOf(readMind(it.client), {
+      footing: "not-yet-known",
+      versions: null,
+      folderId: it.on.folderId,
+      scope: null,
+      judgedNow: new Map(Object.entries((await it.on.core.judgedWithNow(it.mindId)).lines)),
+    }).claims;
+    expect(after.map((claim) => [claim.sentence.text.trim(), shownAs(claim.shown)])).toEqual([
+      [ALDER, "supported"],
+      [BIRCH, "supported"],
+      [CEDAR, "supported"],
+      [ALDER, "supported"],
+    ]);
+  });
+
+  // protects=the title in the Note's text is a heading like any other: an edit of it asks a new check of the sentences under it, and an Undo brings them back (#3986); fails_when=a body title edit leaves its sentences Supported, or its Undo leaves them asked again
+  test("the title in the Note's text frames its sentences as a heading does", async () => {
+    const it = await note(["# Harbour notes", SECTIONS].join("\n\n"));
+    const undo = new Y.UndoManager(it.client.blocks);
+    retype(it.client, "heading", "Harbour notes", "Harbour notes, final");
+    expect((await it.seen()).again).toEqual(EVERY);
+    undo.undo();
+    expect((await it.seen()).again).toEqual([]);
+  });
+
+  // protects=a rename in the sidebar or tab asks a new check of the Note's sentences only once the Note's title counts as what they were judged with (TITLE_FRAMES), and a rename back brings their verdicts back (#3986); fails_when=a rename flips the marks while the title counts for nothing, or doesn't once it counts, or a rename back leaves them asked again
+  test("a rename of the Note, and a rename back", async () => {
+    const it = await note(SECTIONS);
+    await it.on.core.renameMind(it.mindId, "Harbour notes, final");
+    expect((await it.seen()).again).toEqual(TITLE_FRAMES ? EVERY : []);
+    await it.on.core.renameMind(it.mindId, "Harbour notes");
+    expect((await it.seen()).again).toEqual([]);
+    await it.on.core.renameMind(it.mindId, "Harbour notes, final");
+    expect(await it.again()).toEqual(TITLE_FRAMES ? EVERY : []);
+    expect((await it.seen()).again).toEqual([]);
+  });
+
+  // protects=naming a Note the User never named asks a new check of its sentences only once the title counts (TITLE_FRAMES), and naming it what it is already called asks none (#3986); fails_when=naming it flips the marks while the title counts for nothing, or doesn't once it counts, or the same name flips them
+  test("naming a Note that had no name", async () => {
+    const it = await note(SECTIONS);
+    const named = async () => (await it.on.core.listMinds()).find((each) => each.id === it.mindId);
+    expect(await named()).toMatchObject({ title: "", autoTitle: "Harbour notes" });
+    await it.on.core.renameMind(it.mindId, "Harbour notes");
+    expect((await it.seen()).again).toEqual([]);
+    await it.on.core.renameMind(it.mindId, "Ferries and markets");
+    expect((await it.seen()).again).toEqual(TITLE_FRAMES ? EVERY : []);
+  });
+
+  // protects=a lead-in edited, added or taken out asks again for the list it leads into, and not for a line beside the list or under another heading (#3986); fails_when=the list's sentences stay Supported, or a sentence the lead-in doesn't frame is asked again
+  test.each([
+    [
+      "edited",
+      (client: MindClient) =>
+        retype(
+          client,
+          "paragraph",
+          "Hours below are for the summer season.",
+          "Hours below are for the winter season.",
+        ),
+    ],
+    [
+      "added",
+      (client: MindClient) =>
+        insertBefore(
+          client,
+          blockOf(client, "paragraph", "Hours below are for the summer season."),
+          paragraph("Times below are local."),
+        ),
+    ],
+    [
+      "taken out",
+      (client: MindClient) =>
+        remove(client, blockOf(client, "paragraph", "Hours below are for the summer season.")),
+    ],
+  ])("a lead-in %s: the list it leads into needs a new check", async (_, change) => {
+    const it = await note(LISTED);
+    change(it.client);
+    expect((await it.seen()).again).toEqual(sorted(ALDER, BIRCH));
+    expect(await it.again()).toEqual(sorted(ALDER, BIRCH));
+  });
+
+  // protects=the lines before a Note's first heading frame every sentence under its headings (#3986); fails_when=an opening line edited leaves the sentences under the headings Supported
+  test("an opening line before the first heading frames every section", async () => {
+    const it = await note(["All harbours keep summer hours.", SECTIONS].join("\n\n"));
+    retype(
+      it.client,
+      "paragraph",
+      "All harbours keep summer hours.",
+      "All harbours keep winter hours.",
+    );
+    expect((await it.seen()).again).toEqual(sorted(ALDER, BIRCH, CEDAR));
+  });
+
+  // protects=a table's caption, header row, row label or another cell of the row edited asks again for the cells it frames, and a cell edited itself shows it was edited (#3986); fails_when=a cell framed by the edit stays Supported, a cell of another row is asked again, or the edited cell reads as anything but edited
+  test.each<[string, (client: MindClient) => void, TableEdit]>([
+    [
+      "its caption",
+      (client: MindClient) =>
+        retype(client, "paragraph", "Opening times by harbour.", "Opening times by port."),
+      { again: sorted(LARKMOOR_FERRY, LARKMOOR_MARKET, PELLIN_FERRY, PELLIN_MARKET) },
+    ],
+    [
+      "a column heading",
+      (client: MindClient) => retype(client, "paragraph", "Market", "Fish market"),
+      { again: sorted(LARKMOOR_FERRY, LARKMOOR_MARKET, PELLIN_FERRY, PELLIN_MARKET) },
+    ],
+    [
+      "a row label",
+      (client: MindClient) => retype(client, "paragraph", "Larkmoor", "Larkmoor East"),
+      { again: sorted(LARKMOOR_FERRY, LARKMOOR_MARKET) },
+    ],
+    [
+      "another cell of the row",
+      (client: MindClient) =>
+        retype(client, "paragraph", LARKMOOR_MARKET, "The market opens each noon."),
+      { again: [LARKMOOR_FERRY], edited: "The market opens each noon." },
+    ],
+  ])("a table's %s edited: the cells it frames need a new check", async (_, change, expected) => {
+    const it = await note(TABLED);
+    expect(it.first.filter(claims).sort()).toEqual(
+      sorted(LARKMOOR_FERRY, LARKMOOR_MARKET, PELLIN_FERRY, PELLIN_MARKET),
+    );
+    change(it.client);
+    const seen = await it.seen();
+    expect(seen.again.filter((text) => seen.marks[text] === "needs-recheck (context)")).toEqual(
+      expected.again,
+    );
+    if (expected.edited) expect(seen.marks[expected.edited]).toBe("needs-recheck (edited)");
+    expect(await it.again()).toEqual(
+      sorted(...expected.again, ...(expected.edited ? [expected.edited] : [])),
+    );
+  });
+
+  // protects=a table row moved up or down with its cells as they were keeps its cells' marks (#3986); fails_when=moving a row asks for a new check of its cells or another row's
+  test("a table row moved with its cells unchanged keeps its marks", async () => {
+    const it = await note(TABLED);
+    const pellin = blockOf(it.client, "tableRow", `Pellin${PELLIN_FERRY}${PELLIN_MARKET}`);
+    const larkmoor = blockOf(it.client, "tableRow", `Larkmoor${LARKMOOR_FERRY}${LARKMOOR_MARKET}`);
+    move(it.client, pellin, larkmoor);
+    const seen = await it.seen();
+    expect(seen.again).toEqual([]);
+    expect(Object.values(seen.marks)).toEqual(Array(4).fill("supported"));
+    expect(await it.again()).toEqual([]);
+  });
+
+  // protects=an Undo of the edit that framed a sentence otherwise brings its verdict back with nothing checked (#3986); fails_when=the mark stays asked again after the Undo, or the Undo loses the verdict
+  test("an Undo brings the marks back as they were", async () => {
+    const it = await note(SECTIONS);
+    const undo = new Y.UndoManager(it.client.blocks);
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    expect((await it.seen()).again).toEqual(sorted(ALDER, BIRCH));
+    undo.undo();
+    const seen = await it.seen();
+    expect(seen.again).toEqual([]);
+    expect(Object.values(seen.marks)).toEqual(Array(3).fill("supported"));
+    expect(await it.again()).toEqual([]);
+  });
+
+  // protects=a sentence no heading framed needs a new check once a heading is put above it, and the Undo of that keeps it standing (#3986); fails_when=a heading put over a sentence that had none leaves it Supported
+  test("a heading put above a sentence nothing framed: it needs a new check", async () => {
+    const it = await note([ALDER, BIRCH].join("\n\n"));
+    const undo = new Y.UndoManager(it.client.blocks);
+    insertBefore(it.client, blockOf(it.client, "paragraph", BIRCH), heading(2, "Pellin"));
+    expect((await it.seen()).again).toEqual([BIRCH]);
+    undo.undo();
+    expect((await it.seen()).again).toEqual([]);
+  });
+
+  // protects=an edit that frames nothing keeps every mark: another section's words, a sentence beside it, a heading added after it, words typed at the end (#3986); fails_when=any of these asks for a new check of a sentence it doesn't frame
+  test("an edit that frames nothing keeps the marks", async () => {
+    const it = await note(LISTED);
+    retype(it.client, "paragraph", DOGWOOD, "The Dogwood pier opens each day.");
+    retype(it.client, "paragraph", CEDAR, "The Cedar dock opens each day.");
+    it.client.doc.transact(() => {
+      it.client.blocks.push([heading(2, "Appendix"), paragraph("More to follow")]);
+    });
+    const seen = await it.seen();
+    expect(seen.marks).toMatchObject({ [ALDER]: "supported", [BIRCH]: "supported" });
+    expect(seen.again).toEqual(
+      sorted("The Cedar dock opens each day.", "The Dogwood pier opens each day."),
+    );
+    expect(await it.again()).toEqual(
+      sorted("The Cedar dock opens each day.", "The Dogwood pier opens each day."),
+    );
+  });
+
+  // protects=a mark made before marks recorded what framed them is kept as it was, whatever the headings do, and takes the record at its next check (#3986); fails_when=a heading edit asks again for a mark with no record, or a check of it leaves it without one
+  test("a mark from before the record stands, and its next check records it", async () => {
+    const it = await note(SECTIONS);
+    rewriteChecks(it.client, withoutRecord);
+    await it.client.settled();
+    expect([...storedChecks(it.client).values()].map((check) => check.judgedWith)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    expect((await it.seen()).again).toEqual([]);
+
+    retype(it.client, "paragraph", ALDER, "The Alder ferry opens each day.");
+    expect(await it.again()).toEqual(["The Alder ferry opens each day."]);
+    const stored = storedChecks(it.client);
+    expect(stored.get("The Alder ferry opens each day.")?.judgedWith).toEqual({
+      framing: expect.any(String),
+    });
+    expect(stored.get(BIRCH)?.judgedWith).toBeUndefined();
+  });
+
+  // protects=a sentence the User keeps as their own view stays kept whatever frames it, as it is the User's judgement (#3986); fails_when=a heading edit turns a kept sentence back into one to check
+  test("a sentence kept as the User's own view stays kept after its heading changes", async () => {
+    const it = await note(SECTIONS);
+    rewriteChecks(it.client, (check) =>
+      check.text.includes("Alder") ? keepCheckAsView(check) : check,
+    );
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    const seen = await it.seen();
+    expect(seen.kept).toEqual([ALDER]);
+    expect(seen.again).toEqual([BIRCH]);
+    expect(await it.again()).toEqual([BIRCH]);
+  });
+
+  // protects=every reader counts the same sentences as needing a new check after a heading edit: the editor's marks, the check card's count, the Check control in English and Chinese, the figure schedule, a Word export, the check record and the AI use statement (#3986); fails_when=any reader shows the edited section's sentence as standing, or counts another
+  test("every reader counts the same sentences as needing a new check", async () => {
+    const FIGURED = "The Cedar dock opens at 6 each morning.";
+    const it = await note(["## Larkmoor", ALDER, BIRCH, "## Pellin", FIGURED].join("\n\n"));
+    const { core } = it.on;
+    const schedule = async () =>
+      (await core.getFigureSchedule(it.mindId)).rows.map((row) => shownAs(row.shown));
+    expect(await schedule()).toEqual(["supported"]);
+
+    retype(it.client, "heading", "Pellin", "Pellin Harbour");
+    await it.client.settled();
+    const seen = await it.seen();
+    expect(seen.again).toEqual([FIGURED]);
+    expect(seen.notChecked).toBe(1);
+    expect(seen.button).toEqual(waiting(1));
+    expect((await it.seen("zh-CN")).button).toEqual({
+      words: "已核对",
+      title: "已核对 · 1 句未核对",
+      tone: "neutral",
+      mark: "notChecked",
+    });
+
+    expect(await schedule()).toEqual(["needs-recheck (context)"]);
+
+    const exported = await core.exportMind(it.mindId, {
+      format: "docx",
+      commentFailedChecks: true,
+    });
+    expect(exported.sentenceChecks).toMatchObject({
+      contradicted: 0,
+      notFound: 0,
+      unsupported: 0,
+      needsRecheck: 1,
+      commented: true,
+      comments: 1,
+    });
+
+    const outDir = await createTempDataFolder();
+    await core.setOutputLocation(outDir);
+    const saved = await core.saveCheckRecord(it.mindId);
+    if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+    const rows = recordRows(
+      readFileSync(join(outDir, saved.file.name.replace(/\.(pdf|csv)$/, ".csv")), "utf8"),
+    ).filter((row) => row.Kind === "Sentence");
+    expect(rows.map((row) => [row.Sentence, row.Result])).toEqual([
+      [ALDER, "Supported"],
+      [BIRCH, "Supported"],
+      [FIGURED, "Needs re-check"],
+    ]);
+
+    const statement = await core.createAiUseStatement(it.mindId);
+    const statementClient = await connectToMind(core, statement.id);
+    await statementClient.settled();
+    const said = readMind(statementClient).textContent;
+    expect(said).toContain("ResultSentencesSupported2Needs re-check1Each sentence");
+    expect(said).toContain(`${FIGURED}Needs re-check`);
+
+    expect(await it.again()).toEqual([FIGURED]);
+    expect(await schedule()).toEqual(["supported"]);
+    expect((await it.seen()).button).toEqual(CHECKED);
+  });
+
+  // protects=a one-word edit of one heading in a 90-sentence Note with 6 headings asks a new check of the 15 sentences under it and no other, and the next check checks only those (#3986); fails_when=more or fewer than 15 sentences need a new check, or the next check sends any other
+  test("one heading of six edited by a word: its 15 sentences of 90 need a new check", async () => {
+    const it = await note(NINETY);
+    expect(it.first.filter(claims)).toHaveLength(90);
+    retype(it.client, "heading", "Ostrey harbour", "Ostrey marina");
+    const seen = await it.seen();
+    expect(Object.keys(seen.marks)).toHaveLength(90);
+    expect(seen.again).toEqual(UNDER_OSTREY);
+    expect(seen.notChecked).toBe(15);
+    expect(seen.button).toEqual(waiting(15));
+    expect(await it.again()).toEqual(UNDER_OSTREY);
+  });
+});
+
+describe("a mark's record of what it was judged with, as builds read and write it", () => {
+  const RAW = {
+    id: "check-1",
+    request: "request-1",
+    action: "check-against-documents",
+    state: "supported",
+    reason: null,
+    detail: null,
+    text: ALDER,
+    evidence: null,
+    says: null,
+    unsupported: null,
+    scope: { folderId: null, widened: false },
+    versions: [],
+    excluded: [],
+    checkedAt: "2026-11-30T10:00:00.000Z",
+  };
+  const shownWith = (check: ClaimCheckAttributes, now: JudgedWith | null) =>
+    shownAs(
+      claimCheckShown(check, {
+        footing: "not-yet-known",
+        text: ALDER,
+        versions: new Map(),
+        folderId: null,
+        scope: null,
+        judgedWith: () => now,
+      }),
+    );
+  const read = (judgedWith: unknown) => {
+    const check = readClaimCheck({ ...RAW, judgedWith });
+    if (!check) throw new Error("The mark wasn't read.");
+    return check;
+  };
+
+  // protects=a file check's record from before #3986, a plain fingerprint, still reads as the file it was judged on, so verified files keep their re-check (#3986); fails_when=an older mark's fingerprint is lost or read as something else
+  test("a record from before, a plain fingerprint, reads as the file it was judged on", () => {
+    const check = read("a-fingerprint");
+    expect(check.judgedWith).toEqual({ file: "a-fingerprint" });
+    expect(shownWith(check, { file: "a-fingerprint" })).toBe("supported");
+    expect(shownWith(check, { file: "another" })).toBe("needs-recheck (context)");
+  });
+
+  // protects=a kind of record this build doesn't work out, as a later build may add, survives a read and a write-back and asks for no new check here, while the kinds it knows still do (#3986); fails_when=a write-back drops a kind it doesn't know, or that kind flips the mark
+  test("a kind this build doesn't know survives a read and a write-back, and flips nothing", () => {
+    const check = read({ framing: "judged-framing", workbookRows: "judged-rows" });
+    const written = readClaimCheck(JSON.parse(JSON.stringify(keepCheckAsView(check))));
+    expect(written?.judgedWith).toEqual({
+      framing: "judged-framing",
+      workbookRows: "judged-rows",
+    });
+    expect(shownWith(check, { framing: "judged-framing" })).toBe("supported");
+    expect(shownWith(check, { framing: "framed-otherwise" })).toBe("needs-recheck (context)");
+  });
+
+  // protects=a record no build could have written leaves the mark and its verdict as a mark with no record: kept (#3986); fails_when=a malformed record drops the mark, or flips it
+  test.each([[3], [""], [null], [{ framing: 3 }], [{}]])(
+    "a record that reads as nothing, %j, leaves the mark standing",
+    (judgedWith) => {
+      const check = read(judgedWith);
+      expect(check.judgedWith).toBeUndefined();
+      expect(shownWith(check, { framing: "anything" })).toBe("supported");
+    },
+  );
+});
+
+describe("a sentence checked on its own", () => {
+  // protects=a sentence checked on its own records what frames it, so its heading edited asks a new check of it and another section's doesn't (#3986); fails_when=its mark lands with no record, a heading edit leaves it Supported, or another heading's edit flips it
+  test("records what frames it, and its heading edited asks for a new check", async () => {
+    const on = await harbours();
+    const { mindId } = structured<{ mindId: string }>(
+      await on.agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Harbour notes", folderId: on.folderId, markdown: SECTIONS },
+      }),
+    );
+    const client = await connectToMind(on.core, mindId);
+    await client.settled();
+    const blockId = String(blockOf(client, "paragraph", ALDER).getAttribute(BLOCK_ID_ATTRIBUTE));
+    const result = await on.core.checkSentences({
+      requestId: randomUUID(),
+      mindId,
+      action: "check-against-documents",
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: ALDER.length },
+    });
+    expect(result.kind).toBe("checked");
+    await client.settled();
+    expect([...storedChecks(client)].map(([text, check]) => [text, check.judgedWith])).toEqual([
+      [ALDER, { framing: expect.any(String) }],
+    ]);
+
+    retype(client, "heading", "Pellin", "Pellin Harbour");
+    expect((await seenIn(on, mindId, client, "en")).marks).toEqual({ [ALDER]: "supported" });
+    retype(client, "heading", "Larkmoor", "Larkmoor North");
+    expect((await seenIn(on, mindId, client, "en")).marks).toEqual({
+      [ALDER]: "needs-recheck (context)",
+    });
+  });
+});

@@ -152,6 +152,7 @@ import {
   unmarkSourceNames,
   updateCheck,
 } from "./sentences";
+import { framingReader } from "./standing";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
 import { createContradictionWatch, type WatchOptions } from "./watch";
@@ -698,6 +699,9 @@ function chooseInput(value: unknown): ChooseRecordCiteSourceInput {
 
 export function createChecks(options: ChecksOptions) {
   const { content, chat } = options;
+  /** A Note's own title; an Answer's sentences have none. */
+  const titleOf = (targetId: string) =>
+    replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
 
   function noteResult(
     check: ClaimCheckAttributes,
@@ -1056,6 +1060,7 @@ export function createChecks(options: ChecksOptions) {
     prepared: PreparedChatModel,
     scope: ClaimCheckScope,
     startedAt: string,
+    framing: string,
   ) {
     const priorOwners = markedSentences(blocks).filter(
       (each) =>
@@ -1085,6 +1090,10 @@ export function createChecks(options: ChecksOptions) {
       versions: [],
       excluded: [],
       checkedAt: startedAt,
+      // A part is judged within its sentence's check, with what that was judged with (#3986).
+      ...(owner?.check
+        ? owner.check.judgedWith && { judgedWith: owner.check.judgedWith }
+        : { judgedWith: { framing } }),
     };
     const priorFigures =
       allMarks(blocks).find(
@@ -1184,6 +1193,7 @@ export function createChecks(options: ChecksOptions) {
       if (!again.ok) return [];
       waiting = again.waiting;
       const owner = input.part ? partOwner(blocks, input.part) : null;
+      const framing = framingReader(titleOf(mindId));
       const marked = again.sentences.flatMap((sentence) => {
         if (
           owner &&
@@ -1202,6 +1212,7 @@ export function createChecks(options: ChecksOptions) {
           ready.prepared,
           scope,
           startedAt,
+          framing(sentence.element),
         );
         markSentence(sentence.element, sentence.from, sentence.to, started.pending);
         if (input.part) removeOpinion(blocks, input.part.id);
@@ -1489,8 +1500,7 @@ export function createChecks(options: ChecksOptions) {
     citedOutside: (documentId) =>
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
-    titleOf: (targetId) =>
-      replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? ""),
+    titleOf,
     withResult: (check, result, at, blocks, targetId, sourceText) =>
       noteResult(
         check,

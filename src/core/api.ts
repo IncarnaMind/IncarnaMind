@@ -8519,13 +8519,14 @@ export interface FigureSchedule {
 /**
  * What each result of a Note that keeps what it was judged with (`ClaimCheckBasis.judgedWith`)
  * would be judged with now, by the result's id, read at the Note's fingerprint `basis`
- * (`fingerprintOfMind`). The core works it out from the Note, a deck's slides and a table's
- * headings, and the window reads each result with it, as the core does (#3455).
+ * (`fingerprintOfMind`), of each kind the result recorded. The core works it out from the Note, a
+ * deck's slides and a table's headings, and the window reads each result with it, as the core
+ * does (#3455).
  */
 export interface JudgedWithNow {
   mindId: string;
   basis: string;
-  lines: Record<string, string>;
+  lines: Record<string, JudgedWith>;
 }
 
 export interface FigureScheduleChange extends Omit<FigureSchedule, "rows"> {
@@ -8685,12 +8686,24 @@ export interface ClaimCheckBasis {
   /** Checked by an outside agent (`check_mind`) under its scoped grant (#2525). */
   outside?: true;
   /**
-   * A fingerprint of what the result stands on, its claim and what frames its line: a deck's slide,
-   * else the headings it is under (#3412): read against the line as it is now, a reading that knows
-   * it says whether the result still stands there. Absent on a check that kept none.
+   * What the result was judged with beyond the sentence's own words, by kind (`JudgedWith`): read
+   * against the line as it is now, a reading that knows it says whether the result still stands
+   * there. Absent on a check that kept none, as on one made before #3986, which stands until its
+   * next check records it.
    */
-  judgedWith?: string;
+  judgedWith?: JudgedWith;
 }
+
+/**
+ * Each kind of what a result was judged with (`ClaimCheckBasis.judgedWith`), as a fingerprint.
+ * "file": a file's line, its claim and what frames it there, a deck's slide or the headings it is
+ * under (#3412). "framing": a Note's sentence, what frames it in the Note (#3986): the headings it
+ * is under, the lines that lead into it, a table's caption, header row and its row and column.
+ */
+export type JudgedWithKind = "file" | "framing";
+
+/** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
+export type JudgedWith = Partial<Record<JudgedWithKind, string>>;
 
 /** Pages read of a whole-read pick's total pages; a page without text cannot be read. */
 export interface WholeRead {
