@@ -475,8 +475,15 @@ export interface CreateMindInput {
  *   its own provenance rather than inheriting from neighboring prose (#3839). An older editor's
  *   `code` mark excluded `GENERATED_MARK`, so it opens these Notes read-only. Older content is
  *   version 63 content as it is.
+ * - 65: a table's row or cell may carry `PROPOSAL_ATTRIBUTE`, an outside agent's row or column
+ *   added or taken out (#3958). One change's rows and cells lie apart, a column's one in each row,
+ *   and are not out of date for that. An older editor's table nodes don't keep it, so the row
+ *   would read as the User's own and could never be decided; it opens these Notes read-only.
+ *   A change's recorded text counts calculated figures (`recordedTarget`), which an older editor
+ *   would read as every change out of date. Older content is version 64 content as it is: a
+ *   change recorded before reads as it did (`holdsTarget`).
  */
-export const CONTENT_SCHEMA_VERSION = 64;
+export const CONTENT_SCHEMA_VERSION = 65;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
@@ -783,6 +790,12 @@ export interface ProposalRef {
 /** The `proposal` attribute of a Block or an inline node: it adds it, or removes it. */
 export interface ProposalAttribute extends ProposalRef {
   kind: "insert" | "delete";
+  /**
+   * The Proposals of a top-level Block's change that was made from them, such as a chart drawn
+   * again from its table's change (#3958). Accepting or rejecting it decides them too; rejecting
+   * one of them rejects it, and accepting the last of them that waits accepts it.
+   */
+  follows?: string[];
 }
 
 /**

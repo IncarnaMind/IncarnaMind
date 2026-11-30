@@ -4348,24 +4348,36 @@ export function createAgentAccess(
   };
 
   const PIPE_TABLE_SEP = /^\|(?:\s*:?-{3,}:?\s*\|)+\s*$/;
+  // A table's own name, and its status, on the line before its rows (#3958).
+  const TABLE_NAME_LINE = /^¶\d+[✓✗]?(?: .*)?$/;
 
   const pipeTableAt = (
     markdown: string,
     pos: number,
-  ): { start: number; end: number; headerEnd: number; header: string } | null => {
+  ): { start: number; end: number; headerEnd: number; header: string; name: string } | null => {
     const prevGap = markdown.lastIndexOf("\n\n", Math.max(0, pos - 1));
     const start = prevGap === -1 ? 0 : prevGap + 2;
     const nextGap = markdown.indexOf("\n\n", start);
     const end = nextGap === -1 ? markdown.length : nextGap;
     if (pos < start || pos > end) return null;
-    const firstNl = markdown.indexOf("\n", start);
+    const nameEnd = markdown.indexOf("\n", start);
+    const named =
+      nameEnd !== -1 && nameEnd < end && TABLE_NAME_LINE.test(markdown.slice(start, nameEnd));
+    const rowsStart = named ? nameEnd + 1 : start;
+    const firstNl = markdown.indexOf("\n", rowsStart);
     if (firstNl === -1 || firstNl >= end) return null;
     const secondNl = markdown.indexOf("\n", firstNl + 1);
     const headerEnd = secondNl === -1 || secondNl > end ? end : secondNl;
-    const firstLine = markdown.slice(start, firstNl);
+    const firstLine = markdown.slice(rowsStart, firstNl);
     const secondLine = markdown.slice(firstNl + 1, headerEnd);
     if (!firstLine.startsWith("|") || !PIPE_TABLE_SEP.test(secondLine)) return null;
-    return { start, end, headerEnd, header: `${firstLine}\n${secondLine}` };
+    return {
+      start,
+      end,
+      headerEnd,
+      header: markdown.slice(start, headerEnd),
+      name: named ? markdown.slice(start, nameEnd) : "",
+    };
   };
 
   /**
@@ -4380,12 +4392,23 @@ export function createAgentAccess(
     repeatHeader = true,
   ): AgentMindText => {
     const startTable = offset > 0 ? pipeTableAt(markdown, offset) : null;
-    const continuesTable =
-      startTable !== null &&
-      offset > startTable.headerEnd &&
-      (markdown[offset] === "\n" ? offset + 1 : offset) < startTable.end;
-    const bodyStart = continuesTable && markdown[offset] === "\n" ? offset + 1 : offset;
-    const prefix = repeatHeader && continuesTable && startTable ? `${startTable.header}\n` : "";
+    const inTable =
+      startTable !== null && (markdown[offset] === "\n" ? offset + 1 : offset) < startTable.end;
+    const continuesTable = inTable && offset > startTable.headerEnd;
+    // A page that starts past a table's name, even inside a header too long to repeat, still
+    // says which table its rows are (#3958).
+    const pastName =
+      inTable && startTable.name !== "" && offset >= startTable.start + startTable.name.length;
+    const bodyStart =
+      (continuesTable || pastName) && markdown[offset] === "\n" ? offset + 1 : offset;
+    const repeated = !inTable
+      ? ""
+      : continuesTable && repeatHeader
+        ? startTable.header
+        : pastName
+          ? startTable.name
+          : "";
+    const prefix = repeated ? `${repeated}\n` : "";
     const budget = Math.max(0, pageChars);
     let end = Math.min(markdown.length, bodyStart + budget);
     if (budget > 0 && end < markdown.length) {
@@ -7218,7 +7241,10 @@ export function createAgentAccess(
         const mapWriteError = (error: unknown): never => {
           if (error instanceof ChangeRefused) {
             const line = error.left ? visuals.line(error.left) : "";
-            throw new AgentRefusedError("invalid", t(error.key, { name: error.paragraph, line }));
+            throw new AgentRefusedError(
+              "invalid",
+              t(error.key, { ...error.values, name: error.paragraph, line }),
+            );
           }
           if (!(error instanceof HeldParagraph)) throw error;
           throw new AgentRefusedError(

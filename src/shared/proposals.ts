@@ -15,6 +15,7 @@ import * as Y from "yjs";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
+  CALCULATED_FIGURE_NODE,
   CITATION_NODE,
   COMPARISON_TABLE_NODE,
   editActions,
@@ -79,24 +80,79 @@ export const INLINE_NODES: ReadonlySet<string> = new Set([
   "image",
 ]);
 
+/** What of a table one Proposal may add or take out apart: a row, or a column's cell in each row. */
+export const TABLE_PARTS: ReadonlySet<string> = new Set(["tableRow", "tableHeader", "tableCell"]);
+
+/** How `targetTextIn` reads a node of one kind of document: the Note's or the editor's. */
+export interface TargetReading<N> {
+  /** A text's characters, anything else in it as `NODE_CHARACTER`; null for any other node. */
+  text(node: N): string | null;
+  name(node: N): string;
+  children(node: N): readonly N[];
+}
+
 /**
  * A node's text as a Proposal's target reads it: its characters, an inline
  * node as `NODE_CHARACTER`, a Block as the text of everything in it, run
- * together. The editor reads its own nodes the same way (`proposalsIn`).
+ * together. A calculated figure reads as an inline node too, or, with
+ * `figures` false, as nothing, as targets recorded before figures counted
+ * read it (`holdsTarget`). The core reads the Note's nodes with it
+ * (`targetText`) and the editor its own (`proposalsIn`), so the two never
+ * read a change's text apart (#3958).
  */
-export function targetText(node: Y.XmlElement | Y.XmlText): string {
-  if (node instanceof Y.XmlText) {
-    return (node.toDelta() as Run[])
-      .map((run) => (typeof run.insert === "string" ? run.insert : NODE_CHARACTER))
-      .join("");
-  }
-  if (INLINE_NODES.has(node.nodeName)) return NODE_CHARACTER;
-  return node
-    .toArray()
-    .map((child) =>
-      child instanceof Y.XmlText || child instanceof Y.XmlElement ? targetText(child) : "",
-    )
+export function targetTextIn<N>(node: N, reading: TargetReading<N>, figures = true): string {
+  const text = reading.text(node);
+  if (text !== null) return text;
+  const name = reading.name(node);
+  if (INLINE_NODES.has(name)) return NODE_CHARACTER;
+  if (name === CALCULATED_FIGURE_NODE) return figures ? NODE_CHARACTER : "";
+  return reading
+    .children(node)
+    .map((child) => targetTextIn(child, reading, figures))
     .join("");
+}
+
+type NoteNode = Y.XmlElement | Y.XmlText;
+
+const NOTE_READING: TargetReading<NoteNode> = {
+  text: (node) =>
+    node instanceof Y.XmlText
+      ? (node.toDelta() as Run[])
+          .map((run) => (typeof run.insert === "string" ? run.insert : NODE_CHARACTER))
+          .join("")
+      : null,
+  name: (node) => (node instanceof Y.XmlElement ? node.nodeName : ""),
+  children: (node) =>
+    node instanceof Y.XmlElement
+      ? node
+          .toArray()
+          .filter(
+            (child): child is NoteNode =>
+              child instanceof Y.XmlText || child instanceof Y.XmlElement,
+          )
+      : [],
+};
+
+/** `targetTextIn` of a node of the Note. */
+export const targetText = (node: NoteNode, figures = true): string =>
+  targetTextIn(node, NOTE_READING, figures);
+
+/** Begins what a target hashes since calculated figures count in it, to tell it from one recorded before. */
+const FIGURES_COUNT = "\u0002";
+
+/** The target a Proposal records of the text it changes, as `targetText` reads it. */
+export function recordedTarget(text: string): string {
+  return targetHash(`${FIGURES_COUNT}${text}`);
+}
+
+/**
+ * Whether a recorded target is of the text a Proposal changes now: `text` as `targetText` reads
+ * it, or, for a target recorded before calculated figures counted, `before`, read without them,
+ * so a figure the User puts in what a removal takes out puts it out of date (#3958) and no
+ * Proposal made before is put out of date by that alone.
+ */
+export function holdsTarget(target: string, text: string, before: string): boolean {
+  return target === recordedTarget(text) || target === targetHash(before);
 }
 
 /**
@@ -105,24 +161,83 @@ export function targetText(node: Y.XmlElement | Y.XmlText): string {
  * removed words (or the Block it removes) must still be what they were, in
  * one piece: words typed between them, or a paragraph split among them, put
  * it out of date as much as an edit to them does. Words typed into what it
- * adds don't: the User may finish a change before accepting it. A Proposal
- * that records no text (made before version 5) is never out of date.
+ * adds don't: the User may finish a change before accepting it. A table's
+ * rows and cells it takes out need only be what they were: a column's cells
+ * are one in each row (#3958); a cell the User filled where an Accept would
+ * take out a column's cells puts that change out of date (`cellsInColumnsOf`).
+ * One drawn from a change out of date (`ProposalAttribute.follows`) is out
+ * of date with it, as it can't be accepted without it (#3958).
+ * A Proposal that records no text (made before version 5) is never out of date.
  */
 export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
-  /** Per Proposal: the text it records, the text it removes now, and where each removed part is. */
-  const seen = new Map<string, { target: string | undefined; text: string; at: number[] }>();
+  const { found, tables } = foundTargets(blocks);
+  const stale = new Set<string>();
+  for (const [id, entry] of found) if (!upToDate(entry)) stale.add(id);
+  for (const table of tables) {
+    for (const id of cellsInColumnsOf(gridOf(table)).outOfDate) {
+      if (found.get(id)?.target !== undefined) stale.add(id);
+    }
+  }
+  for (const [id, entry] of found) if (entry.follows.some((each) => stale.has(each))) stale.add(id);
+  return stale;
+}
+
+/** A Proposal as `outOfDateProposals` finds it: what it records, and what it changes now. */
+interface FoundTarget {
+  request: string;
+  target: string | undefined;
+  /** What it removes now (`targetText`), and the same read as targets were before figures counted. */
+  text: string;
+  before: string;
+  /** Where each removed part is: parts in one piece are numbered in a row. */
+  at: number[];
+  /** Whether each of its parts met is a table's row or cell. */
+  table: boolean;
+  /** The Proposals it was made from (`ProposalAttribute.follows`). */
+  follows: string[];
+}
+
+const upToDate = (entry: FoundTarget) => {
+  if (entry.target === undefined) return true;
+  const apart = entry.at.some((at, index) => index > 0 && at !== (entry.at[index - 1] ?? 0) + 1);
+  return !apart && holdsTarget(entry.target, entry.text, entry.before);
+};
+
+/** Each Proposal in the Note as `outOfDateProposals` finds it, by id, with the tables met. */
+function foundTargets(blocks: Y.XmlFragment): {
+  found: Map<string, FoundTarget>;
+  tables: Y.XmlElement[];
+} {
+  const found = new Map<string, FoundTarget>();
   /** Each run of text, Block boundary and node counts one: parts in one piece are numbered in a row. */
   let atom = 0;
-  const note = (ref: ProposalRef, removes: string | null) => {
-    let entry = seen.get(ref.id);
+  const tables: Y.XmlElement[] = [];
+  const note = (
+    ref: ProposalRef,
+    removes: { text: string; before: string } | null,
+    part: Y.XmlElement | null,
+  ) => {
+    let entry = found.get(ref.id);
     if (!entry) {
-      entry = { target: ref.target, text: "", at: [] };
-      seen.set(ref.id, entry);
+      entry = {
+        request: ref.request,
+        target: ref.target,
+        text: "",
+        before: "",
+        at: [],
+        table: true,
+        follows: [],
+      };
+      found.set(ref.id, entry);
     }
     entry.target ??= ref.target;
+    if (part) entry.follows.push(...followsOf(part.getAttribute(PROPOSAL_ATTRIBUTE)));
+    const placed = part === null || !TABLE_PARTS.has(part.nodeName);
+    if (placed) entry.table = false;
     if (removes !== null) {
-      entry.text += removes;
-      entry.at.push(atom);
+      entry.text += removes.text;
+      entry.before += removes.before;
+      if (placed) entry.at.push(atom);
     }
   };
   const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
@@ -131,17 +246,25 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
         for (const run of child.toDelta() as Run[]) {
           const removed = readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
           const added = readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes));
-          if (removed) note(removed, typeof run.insert === "string" ? run.insert : NODE_CHARACTER);
-          if (added) note(added, null);
+          const text = typeof run.insert === "string" ? run.insert : NODE_CHARACTER;
+          if (removed) note(removed, { text, before: text }, null);
+          if (added) note(added, null, null);
           atom++;
         }
       } else if (child instanceof Y.XmlElement) {
         const attribute = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
         if (attribute) {
-          note(attribute, attribute.kind === "delete" ? targetText(child) : null);
+          note(
+            attribute,
+            attribute.kind === "delete"
+              ? { text: targetText(child), before: targetText(child, false) }
+              : null,
+            child,
+          );
           atom++;
           continue;
         }
+        if (child.nodeName === "table") tables.push(child);
         atom++;
         visit(child);
         atom++;
@@ -149,13 +272,175 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
     }
   };
   visit(blocks);
-  const stale = new Set<string>();
-  for (const [id, entry] of seen) {
-    if (entry.target === undefined) continue;
-    const apart = entry.at.some((at, index) => index > 0 && at !== (entry.at[index - 1] ?? 0) + 1);
-    if (apart || targetHash(entry.text) !== entry.target) stale.add(id);
+  return { found, tables };
+}
+
+/**
+ * Does `change`, then records again the text each change to a table's rows or cells takes out
+ * (`ProposalRef.target`) that was up to date before and no longer is: a part of it that went into
+ * another change's row reads as gone, and one that came out of it as back, which no edit of the
+ * User's did (#3958). So deciding one change, or a later change of the same run, never leaves
+ * another the User can't decide. `which` limits it to the changes it picks.
+ */
+export function keepingTablesDecidable<T>(
+  blocks: Y.XmlFragment,
+  change: () => T,
+  which: (proposal: ProposalRef) => boolean = () => true,
+): T {
+  const before = new Set<string>();
+  for (const [id, entry] of foundTargets(blocks).found) {
+    if (entry.table && upToDate(entry) && which({ id, request: entry.request })) {
+      before.add(id);
+    }
   }
-  return stale;
+  const result = change();
+  if (before.size === 0) return result;
+  const again = new Map<string, string>();
+  for (const [id, entry] of foundTargets(blocks).found) {
+    if (before.has(id) && entry.table && !upToDate(entry))
+      again.set(id, recordedTarget(entry.text));
+  }
+  if (again.size === 0) return result;
+  const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
+    for (const child of parent.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      const value: unknown = child.getAttribute(PROPOSAL_ATTRIBUTE);
+      const target = again.get(readProposalAttribute(value)?.id ?? "");
+      if (target !== undefined && typeof value === "object" && value !== null) {
+        (child as unknown as Y.XmlElement<Record<string, object>>).setAttribute(
+          PROPOSAL_ATTRIBUTE,
+          { ...value, target },
+        );
+      }
+      if (!TEXT_BLOCKS.has(child.nodeName)) visit(child);
+    }
+  };
+  visit(blocks);
+  return result;
+}
+
+/**
+ * A table as its changes' decisions meet it: each row's own change, and each cell's, whether it
+ * holds anything, and how many columns it spans (a merged cell more than one).
+ */
+export type TableGrid = readonly {
+  ref: ProposalAttribute | null;
+  cells: readonly { ref: ProposalAttribute | null; filled: boolean; span: number }[];
+}[];
+
+/** A cell of a row the User added or pasted, in the place of a column a change takes out or puts in. */
+export interface ColumnPlace {
+  ref: ProposalAttribute;
+  row: number;
+  cell: number;
+  /** What takes it out with the column's own cells: an Accept of a column taken out, a Reject of one put in. */
+  on: "accept" | "reject";
+  filled: boolean;
+  /**
+   * For a merged cell, which of its columns is the place: the decision narrows it by that one,
+   * as deleting a column in the editor does, and it stays with its words. Null for a cell of its own.
+   */
+  within: number | null;
+}
+
+/**
+ * The cells of rows the User added or pasted while a column's change waited that lie in the
+ * place of that column's cells in the rows the change was made for, counted in columns, a merged
+ * cell as the columns it spans. The decision that takes the column's cells out takes these out
+ * too, or narrows a merged cell there, or the row is left a column wider with its values under
+ * other headings (#3958). One the User filled makes the change out of date when an Accept would
+ * take it out; one a Reject would take out is drawn with the column it goes with. Rows of another
+ * width than the change's are left as they are.
+ */
+export function cellsInColumnsOf(grid: TableGrid): {
+  places: ColumnPlace[];
+  outOfDate: Set<string>;
+} {
+  const widthOf = (row: TableGrid[number]) =>
+    row.cells.reduce((width, cell) => width + cell.span, 0);
+  const columns = new Map<
+    string,
+    { ref: ProposalAttribute; width: number; at: Map<number, "accept" | "reject"> }
+  >();
+  for (const row of grid) {
+    if (row.ref) continue;
+    const width = widthOf(row);
+    let column = 0;
+    for (const cell of row.cells) {
+      const at = column;
+      column += cell.span;
+      if (!cell.ref) continue;
+      const known = columns.get(cell.ref.id) ?? {
+        ref: cell.ref,
+        width,
+        at: new Map<number, "accept" | "reject">(),
+      };
+      if (known.width === width) known.at.set(at, cell.ref.kind === "delete" ? "accept" : "reject");
+      columns.set(cell.ref.id, known);
+    }
+  }
+  const places: ColumnPlace[] = [];
+  const outOfDate = new Set<string>();
+  for (const [rowAt, row] of grid.entries()) {
+    // A row another change takes out is still the User's till that change is decided.
+    if (row.ref?.kind === "insert") continue;
+    const marked = new Set(row.cells.flatMap((cell) => cell.ref?.id ?? []));
+    const starts: number[] = [];
+    let column = 0;
+    for (const cell of row.cells) {
+      starts.push(column);
+      column += cell.span;
+    }
+    for (const [id, { ref, width, at }] of columns) {
+      if (marked.has(id) || width !== column || row.ref?.id === id) continue;
+      for (const [place, on] of at) {
+        const cellAt = starts.findLastIndex((start) => start <= place);
+        const cell = row.cells[cellAt];
+        if (!cell) continue;
+        const within = cell.span > 1 ? place - (starts[cellAt] ?? 0) : null;
+        places.push({ ref, row: rowAt, cell: cellAt, on, filled: cell.filled, within });
+        if (on === "accept" && cell.filled && within === null) outOfDate.add(id);
+      }
+    }
+  }
+  return { places, outOfDate };
+}
+
+const elementsOf = (parent: Y.XmlElement) =>
+  parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
+
+/** How many columns a cell with this `colspan` spans. */
+export const spanOf = (colspan: unknown): number =>
+  typeof colspan === "number" && Number.isInteger(colspan) && colspan > 1 ? colspan : 1;
+
+/** A table's rows and cells as its changes' decisions meet them (`TableGrid`). */
+export function gridOf(table: Y.XmlElement): TableGrid {
+  const refOf = (element: Y.XmlElement) =>
+    readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
+  return elementsOf(table).map((row) => ({
+    ref: refOf(row),
+    cells: elementsOf(row).map((cell) => ({
+      ref: refOf(cell),
+      filled: holdsContent(cell),
+      span: spanOf(cell.getAttribute("colspan")),
+    })),
+  }));
+}
+
+/**
+ * Whether a Block holds anything the User put there: words, or an inline node, such as a
+ * calculated figure, of which a Proposal's target reads no text (#3958). Empty paragraphs hold
+ * nothing. The editor reads its own nodes the same way (`holdsContentOf`).
+ */
+export function holdsContent(element: Y.XmlElement): boolean {
+  return element
+    .toArray()
+    .some((child) =>
+      child instanceof Y.XmlText
+        ? child.length > 0
+        : child instanceof Y.XmlElement &&
+          (TEXT_BLOCKS.has(element.nodeName) || holdsContent(child)),
+    );
 }
 
 /** A node's `proposal` attribute, or null for none or anything malformed. */
@@ -195,12 +480,79 @@ const idOf = (element: Y.XmlElement): string | null => {
   return typeof id === "string" && id !== "" ? id : null;
 };
 
+/** The Proposals a Proposal's attribute says it follows (`ProposalAttribute.follows`). */
+export function followsOf(value: unknown): string[] {
+  const follows =
+    typeof value === "object" && value !== null
+      ? (value as Record<string, unknown>).follows
+      : undefined;
+  return Array.isArray(follows) ? follows.filter(isText) : [];
+}
+
+/**
+ * What a decision of `picked` decides: with each Proposal that follows others
+ * (`ProposalAttribute.follows`), them, and with them, it, so a chart drawn again from a table's
+ * change never stands without that change, nor stays drawn from one rejected (#3958).
+ */
+function decidedWith(
+  blocks: Y.XmlFragment,
+  picked: (proposal: ProposalRef) => boolean,
+  outcome: "accept" | "reject",
+): (proposal: ProposalRef) => boolean {
+  const follows = new Map<string, string[]>();
+  for (const child of blocks.toArray()) {
+    if (!(child instanceof Y.XmlElement)) continue;
+    const value = child.getAttribute(PROPOSAL_ATTRIBUTE);
+    const ref = readProposalAttribute(value);
+    const followed = followsOf(value);
+    if (ref && followed.length > 0) follows.set(ref.id, followed);
+  }
+  if (follows.size === 0) return picked;
+  const stale = outcome === "accept" ? outOfDateProposals(blocks) : new Set<string>();
+  const waiting = pendingProposals(blocks);
+  const open = new Set(waiting.map((ref) => ref.id));
+  const chosen = new Set(
+    waiting.filter((ref) => picked(ref) && !stale.has(ref.id)).map((ref) => ref.id),
+  );
+  const leftOf = (followed: readonly string[]) => followed.filter((id) => open.has(id));
+  for (const [id, followed] of follows) {
+    if (!chosen.has(id)) continue;
+    const left = leftOf(followed);
+    // Accepted, it would draw what one of them, out of date, can no longer put in.
+    if (left.some((each) => stale.has(each))) chosen.delete(id);
+    else for (const each of left) chosen.add(each);
+  }
+  for (const [id, followed] of follows) {
+    const left = leftOf(followed);
+    if (chosen.has(id) || left.length === 0) continue;
+    const decides =
+      outcome === "reject"
+        ? left.some((each) => chosen.has(each))
+        : left.every((each) => chosen.has(each));
+    if (decides) chosen.add(id);
+  }
+  return (proposal) => chosen.has(proposal.id);
+}
+
 /**
  * Accepts or rejects the Proposals `wanted` picks, everywhere in the Mind's
- * Blocks, in the caller's Yjs transaction. Returns what each one did, in the
- * order they come in the Mind. One out of date is left as it is when accepting.
+ * Blocks, in the caller's Yjs transaction, with those decided with them
+ * (`ProposalAttribute.follows`). Returns what each one did, in the order they
+ * come in the Mind. One out of date is left as it is when accepting.
  */
 export function resolveProposals(
+  blocks: Y.XmlFragment,
+  picked: (proposal: ProposalRef) => boolean,
+  outcome: "accept" | "reject",
+  within?: ReadonlySet<string>,
+): ResolvedProposal[] {
+  return keepingTablesDecidable(blocks, () =>
+    resolveExactly(blocks, decidedWith(blocks, picked, outcome), outcome, within),
+  );
+}
+
+/** `resolveProposals` of what `picked` picks alone. */
+function resolveExactly(
   blocks: Y.XmlFragment,
   picked: (proposal: ProposalRef) => boolean,
   outcome: "accept" | "reject",
@@ -232,6 +584,8 @@ export function resolveProposals(
       entry.blockIds.push(blockId);
   };
 
+  /** Where a decision took text or an inline node out: texts it leaves side by side are joined. */
+  const narrowed = new Set<Y.XmlElement>();
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) => {
     const edits: { at: number; length: number; cleared: Record<string, null>; gone: boolean }[] =
       [];
@@ -252,6 +606,9 @@ export function resolveProposals(
       }
       if (edit.gone || Object.keys(edit.cleared).length > 0) edits.push(edit);
       at += length;
+    }
+    if (edits.some((edit) => edit.gone) && text.parent instanceof Y.XmlElement) {
+      narrowed.add(text.parent);
     }
     // From the end, so each edit's place is still where it was read.
     for (const edit of edits.reverse()) {
@@ -290,15 +647,18 @@ export function resolveProposals(
             removedFrom.set(attribute.request, answerOf(child));
           }
           parent.delete(index, 1);
+          if (parent instanceof Y.XmlElement) narrowed.add(parent);
           continue;
         }
         child.removeAttribute(PROPOSAL_ATTRIBUTE);
       }
+      if (child.nodeName === "table") refitRows(child, wanted, outcome);
       visit(child, own, top);
     }
   };
 
   visit(blocks, null, null);
+  for (const element of narrowed) joinTexts(element);
   const restored = settleRevisions(
     blocks,
     new Set([...resolved.values()].map((each) => each.request)),
@@ -326,6 +686,79 @@ export function resolveProposals(
   }
   // Walked from the end: the first one met is the last in the Mind.
   return order.reverse().map((id) => resolved.get(id) as ResolvedProposal);
+}
+
+/**
+ * Whether a part of a Note was taken out of it, or is in a part that was. Yjs keeps a deleted
+ * part's parent and has no public way to ask this: its own record, `Item.deleted`, is reached
+ * through `_item` (tests/shared/removedFromNote.test.ts fails if a Yjs upgrade changes that).
+ */
+export function removedFromNote(part: Y.XmlElement | Y.XmlText): boolean {
+  for (let at: unknown = part; at instanceof Y.AbstractType; at = at.parent) {
+    if (at._item?.deleted) return true;
+  }
+  return false;
+}
+
+/**
+ * Joins the texts side by side in `element` into one, as the editor keeps a paragraph's text. Its
+ * Yjs binding joins two as it draws them but drops the words of a third (the fix for
+ * y-prosemirror issue 160), so a paragraph an Undo brought back with three would come back
+ * without them (#3958).
+ */
+function joinTexts(element: Y.XmlElement): void {
+  if (removedFromNote(element)) return;
+  const children = element.toArray();
+  for (let index = children.length - 1; index > 0; index--) {
+    const before = children[index - 1];
+    const text = children[index];
+    if (!(before instanceof Y.XmlText) || !(text instanceof Y.XmlText)) continue;
+    before.applyDelta([{ retain: before.length }, ...text.toDelta()]);
+    element.delete(index, 1);
+  }
+}
+
+/**
+ * Before a table's changes are decided: takes out of each row the User added or pasted the cells
+ * the decision takes out with a column's own, or narrows a merged cell there (`cellsInColumnsOf`),
+ * so every row keeps as many columns as the others and each value stays under its heading (#3958).
+ */
+function refitRows(
+  table: Y.XmlElement,
+  wanted: (ref: ProposalRef) => boolean,
+  outcome: "accept" | "reject",
+): void {
+  const rows = elementsOf(table);
+  const out = new Map<number, Map<number, (number | null)[]>>();
+  for (const place of cellsInColumnsOf(gridOf(table)).places) {
+    if (place.on !== outcome || !wanted(place.ref)) continue;
+    const row = out.get(place.row) ?? new Map<number, (number | null)[]>();
+    row.set(place.cell, [...(row.get(place.cell) ?? []), place.within]);
+    out.set(place.row, row);
+  }
+  for (const [at, places] of out) {
+    const row = rows[at];
+    if (!row) continue;
+    const cells = elementsOf(row);
+    for (const [place, within] of [...places].sort(([a], [b]) => b - a)) {
+      const cell = cells[place];
+      if (!cell) continue;
+      const span = spanOf(cell.getAttribute("colspan")) - within.length;
+      if (within.includes(null) || span < 1) {
+        row.delete(row.toArray().indexOf(cell), 1);
+        continue;
+      }
+      const widths: unknown = cell.getAttribute("colwidth");
+      const kept = Array.isArray(widths)
+        ? widths.flatMap((width: unknown, column) =>
+            typeof width === "number" && !within.includes(column) ? [width] : [],
+          )
+        : null;
+      const attributes = cell as unknown as Y.XmlElement<Record<string, number | number[] | null>>;
+      attributes.setAttribute("colspan", span);
+      attributes.setAttribute("colwidth", kept?.some((width) => width > 0) ? kept : null);
+    }
+  }
 }
 
 function waitsIn(blocks: Y.XmlFragment, blockId: string, request: string): boolean {
@@ -457,8 +890,18 @@ function settleRevisions(
 /** The Proposals waiting in the Mind's Blocks, each once, in the order they start. */
 export function pendingProposals(blocks: Y.XmlFragment | Y.XmlElement): ProposalRef[] {
   const found = new Map<string, ProposalRef>();
+  for (const ref of proposalParts(blocks)) if (!found.has(ref.id)) found.set(ref.id, ref);
+  return [...found.values()];
+}
+
+/**
+ * Each part of the Proposals waiting in the Mind's Blocks, in the order they come: a Block's
+ * attribute or a run of marked text, so a change with parts in two cells is there twice.
+ */
+export function proposalParts(blocks: Y.XmlFragment | Y.XmlElement): ProposalRef[] {
+  const parts: ProposalRef[] = [];
   const add = (ref: ProposalRef | null) => {
-    if (ref && !found.has(ref.id)) found.set(ref.id, ref);
+    if (ref) parts.push(ref);
   };
   const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
     for (const child of parent.toArray()) {
@@ -474,7 +917,7 @@ export function pendingProposals(blocks: Y.XmlFragment | Y.XmlElement): Proposal
     }
   };
   visit(blocks);
-  return [...found.values()];
+  return parts;
 }
 
 /**
@@ -729,8 +1172,9 @@ export function decideProposals(
   outcome: "accept" | "reject",
 ): ResolvedProposal[] {
   const { doc } = blocks;
-  const touched = outcome === "accept" && doc ? outsideProposalBlockIds(doc, blocks, picked) : null;
-  const resolved = resolveProposals(blocks, picked, outcome);
+  const wanted = decidedWith(blocks, picked, outcome);
+  const touched = outcome === "accept" && doc ? outsideProposalBlockIds(doc, blocks, wanted) : null;
+  const resolved = keepingTablesDecidable(blocks, () => resolveExactly(blocks, wanted, outcome));
   if (!doc) return resolved;
   const requests = requestsOf(doc);
   if (outcome === "accept") {

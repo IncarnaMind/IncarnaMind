@@ -3746,90 +3746,208 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(boundedDefault.left).toContain("read_mind");
   });
 
-  // protects=read_mind omits an oversized repeated pipe-table header instead of advancing nextOffset past unread table body text; fails_when=continuation repeats a truncated header and skips body rows
-  it("pages every body row when a pipe table header alone exceeds the result bound", {
-    timeout: 60_000,
-  }, async () => {
-    const { core } = await startAgentsCore(replyingModel("ok"));
-    const folder = await core.createLibraryGroup({ name: "Tables", description: "Tables" });
-    await core.setAgentsEnabled(true);
-    const { launch } = await core.connectAgent({
-      name: "Claude Code",
-      folderIds: [folder.id],
-      propose: true,
-    });
-    const agent = await connectLegacyAgent(launch);
-
-    // 11,200-CJK-char pipe table header (~33,600 UTF-8 bytes) exceeds RESULT_BYTES (32,000) on its
-    // own; enough body rows follow (total < MAX_CHANGE_CHARS = 20,000) so continuation pages begin
-    // inside the table body (`offset > headerEnd`) and must omit the oversized repeated header.
-    const wideHeader = `| HDR-START ${"表格列标题说明".repeat(800)} HDR-MID ${"表格列标题说明".repeat(800)} HDR-END | 值 |`;
-    const sep = "| --- | --- |";
-    const rows = [
-      "| ROW-ALPHA-01 | 101 |",
-      ...Array.from(
-        { length: 75 },
-        (_, i) =>
-          `| 第${String(i + 2).padStart(3, "0")}行${"明细记录数据核对条目说明及季度复核备注".repeat(2)} | ${i + 200} |`,
-      ),
-      "| ROW-BETA-MID | 202 |",
-      ...Array.from(
-        { length: 75 },
-        (_, i) =>
-          `| 第${String(i + 80).padStart(3, "0")}行${"后续汇总指标核对说明及最终复核结论归档".repeat(2)} | ${i + 500} |`,
-      ),
-      "| ROW-OMEGA-LAST | 999 |",
-    ];
-    const mind = await core.createMind({ title: "Wide Table", folderId: folder.id });
-    const first = structured<{ version: string }>(
-      await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
-    );
-    const propRaw = await agent.callTool({
-      name: "propose_changes",
-      arguments: {
-        mindId: mind.id,
-        version: first.version,
-        changes: [{ paragraph: "¶0+", text: [wideHeader, sep, ...rows].join("\n") }],
-      },
-    });
-    expect((propRaw as { isError?: boolean }).isError ?? false).toBe(false);
-
-    let offset: number | null = 0;
-    let combined = "";
-    let pages = 0;
-    let sawBodyContinuationPage = false;
-    while (offset !== null && pages < 30) {
-      const raw = await agent.callTool({
-        name: "read_mind",
-        arguments: { mindId: mind.id, offset },
+  for (const named of [false, true]) {
+    // protects=read_mind omits an oversized repeated pipe-table header instead of advancing nextOffset past unread table body text, and in a named read every later page of the table still starts with the table's own name (#3958); fails_when=continuation repeats a truncated header and skips body rows, or a page of the table's rows comes without its name
+    it(`pages every body row when a pipe table header alone exceeds the result bound (named: ${named})`, {
+      timeout: 60_000,
+    }, async () => {
+      const { core } = await startAgentsCore(replyingModel("ok"));
+      const folder = await core.createLibraryGroup({ name: "Tables", description: "Tables" });
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
       });
-      expectWithinBound(raw, `wide-table:p${pages + 1}`);
-      const part = structured<{ markdown: string; nextOffset: number | null; left?: string }>(raw);
-      if (combined.includes("HDR-END") && !part.markdown.includes("HDR-START")) {
-        sawBodyContinuationPage = true;
+      const agent = await connectLegacyAgent(launch);
+
+      // 11,200-CJK-char pipe table header (~33,600 UTF-8 bytes) exceeds RESULT_BYTES (32,000) on its
+      // own; enough body rows follow (total < MAX_CHANGE_CHARS = 20,000) so continuation pages begin
+      // inside the table body (`offset > headerEnd`) and must omit the oversized repeated header.
+      const wideHeader = `| HDR-START ${"表格列标题说明".repeat(800)} HDR-MID ${"表格列标题说明".repeat(800)} HDR-END | 值 |`;
+      const sep = "| --- | --- |";
+      const rows = [
+        "| ROW-ALPHA-01 | 101 |",
+        ...Array.from(
+          { length: 75 },
+          (_, i) =>
+            `| 第${String(i + 2).padStart(3, "0")}行${"明细记录数据核对条目说明及季度复核备注".repeat(2)} | ${i + 200} |`,
+        ),
+        "| ROW-BETA-MID | 202 |",
+        ...Array.from(
+          { length: 75 },
+          (_, i) =>
+            `| 第${String(i + 80).padStart(3, "0")}行${"后续汇总指标核对说明及最终复核结论归档".repeat(2)} | ${i + 500} |`,
+        ),
+        "| ROW-OMEGA-LAST | 999 |",
+      ];
+      const mind = await core.createMind({ title: "Wide Table", folderId: folder.id });
+      const first = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+      );
+      const propRaw = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: mind.id,
+          version: first.version,
+          changes: [{ paragraph: "¶0+", text: [wideHeader, sep, ...rows].join("\n") }],
+        },
+      });
+      expect((propRaw as { isError?: boolean }).isError ?? false).toBe(false);
+
+      let offset: number | null = 0;
+      let combined = "";
+      let pages = 0;
+      let sawBodyContinuationPage = false;
+      let tableName = "";
+      const pagesNamed: string[] = [];
+      while (offset !== null && pages < 30) {
+        const raw = await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: mind.id, offset, named },
+        });
+        expectWithinBound(raw, `wide-table:p${pages + 1}`);
+        const part = structured<{ markdown: string; nextOffset: number | null; left?: string }>(
+          raw,
+        );
+        if (combined.includes("HDR-END") && !part.markdown.includes("HDR-START")) {
+          sawBodyContinuationPage = true;
+        }
+        const [firstLine = ""] = part.markdown.split("\n");
+        if (named && pages === 0) tableName = firstLine;
+        else if (named) pagesNamed.push(firstLine);
+        combined += part.markdown;
+        if (part.nextOffset !== null) {
+          expect(part.nextOffset).toBeGreaterThan(offset);
+        }
+        offset = part.nextOffset;
+        pages += 1;
       }
-      combined += part.markdown;
-      if (part.nextOffset !== null) {
-        expect(part.nextOffset).toBeGreaterThan(offset);
+      expect(offset).toBeNull();
+      // A plain read gives the title a page of its own; a named one names no title here.
+      expect(pages).toBeGreaterThanOrEqual(named ? 3 : 4);
+      expect(sawBodyContinuationPage).toBe(true);
+      for (const marker of [
+        "HDR-START",
+        "HDR-MID",
+        "HDR-END",
+        "ROW-ALPHA-01",
+        "ROW-BETA-MID",
+        "ROW-OMEGA-LAST",
+      ]) {
+        expect(combined).toContain(marker);
       }
-      offset = part.nextOffset;
-      pages += 1;
-    }
-    expect(offset).toBeNull();
-    expect(pages).toBeGreaterThanOrEqual(4);
-    expect(sawBodyContinuationPage).toBe(true);
-    for (const marker of [
-      "HDR-START",
-      "HDR-MID",
-      "HDR-END",
-      "ROW-ALPHA-01",
-      "ROW-BETA-MID",
-      "ROW-OMEGA-LAST",
-    ]) {
-      expect(combined).toContain(marker);
-    }
-    await agent.close();
-  });
+      if (named) {
+        expect(tableName).toMatch(/^¶\d+✓?$/);
+        expect(pagesNamed).toEqual(pagesNamed.map(() => tableName));
+      }
+      await agent.close();
+    });
+  }
+
+  for (const language of ["en", "zh-CN"] as const) {
+    // protects=after a table edit, propose_changes' result fits the bound and its version and lastParagraph (a cell's name in a Note ending in a table) carry the next change with no reading between, and a named read of a table over several pages starts each page of its rows with the table's name and header and skips or repeats no name or row (#3958); fails_when=a write after a table edit needs a fresh read, words after the last cell go into it, a page of rows comes without the table's name, or a row or name is lost or doubled at a page edge
+    it(`chains table edits on propose_changes' result and pages the table by its name (${language})`, {
+      timeout: 120_000,
+    }, async () => {
+      const { core } = await startAgentsCore(replyingModel("ok"));
+      const folder = await core.createLibraryGroup({ name: "Stores", description: "Stores" });
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      const en = language === "en";
+      const header = en ? "| Store | Region | Notes |" : "| 门店 | 区域 | 说明 |";
+      const row = (i: number) => {
+        const n = String(i).padStart(3, "0");
+        return en
+          ? `| Store-${n} | Region-${n} | Quarterly inventory check and staffing summary for location ${n} |`
+          : `| 门店${n} | 区域${n} | 第${n}号门店季度库存盘点与人员配置情况汇总说明及复核备注，含排班与补货记录 |`;
+      };
+      const rows = Array.from({ length: 380 }, (_, i) => row(i + 1));
+      const closing = en ? "Every store reports again in March." : "各门店三月再次汇报。";
+      const mind = await core.createMind({ title: "Stores", folderId: folder.id });
+      type Written = { status: string; version: string; lastParagraph: string | null };
+      const write = async (version: string, changes: { paragraph: string; text: string }[]) => {
+        const raw = await agent.callTool({
+          name: "propose_changes",
+          arguments: { mindId: mind.id, version, changes },
+        });
+        expectWithinBound(raw, `table-chain:${language}`);
+        const done = structured<Written>(raw);
+        expect(done.status).toBe("applied");
+        return done;
+      };
+      const numberOf = (name: string | null) => Number(name?.slice(1));
+
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+      );
+      const made = await write(read.version, [
+        { paragraph: "¶0+", text: en ? "Store figures for the quarter." : "本季度各门店数据。" },
+        {
+          paragraph: "¶+",
+          text: [header, "| --- | --- | --- |", ...rows.slice(0, 190)].join("\n"),
+        },
+      ]);
+      expect(made.lastParagraph).toMatch(/^¶\d+$/);
+      const grown = await write(made.version, [
+        { paragraph: `${made.lastParagraph}+`, text: rows.slice(190).join("\n") },
+      ]);
+      expect(numberOf(grown.lastParagraph)).toBe(numberOf(made.lastParagraph) + 190 * 3);
+      const closed = await write(grown.version, [
+        { paragraph: `${grown.lastParagraph}+`, text: closing },
+      ]);
+      expect(numberOf(closed.lastParagraph)).toBe(numberOf(grown.lastParagraph) + 1);
+
+      const pages: string[] = [];
+      let offset: number | null = 0;
+      while (offset !== null && pages.length < 40) {
+        const raw = await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: mind.id, named: true, offset },
+        });
+        expectWithinBound(raw, `table-pages:${language}`);
+        const part = structured<{ markdown: string; nextOffset: number | null }>(raw);
+        pages.push(part.markdown);
+        offset = part.nextOffset;
+      }
+      expect(offset).toBeNull();
+      expect(pages.length).toBeGreaterThanOrEqual(3);
+      const [opening = "", ...rest] = pages;
+      const firstLines = opening.split("\n");
+      const headerAt = firstLines.findIndex((line) => line.startsWith("|"));
+      expect(headerAt).toBeGreaterThan(0);
+      expect(firstLines[headerAt - 1]).toMatch(/^¶\d+✓?$/);
+      const repeated = firstLines.slice(headerAt - 1, headerAt + 2);
+      const ofRows = rest.filter((page) => page.includes("\n|"));
+      expect(ofRows.length).toBeGreaterThanOrEqual(2);
+      for (const page of ofRows) expect(page.split("\n").slice(0, 3)).toEqual(repeated);
+      // A page of rows stands for the Note's text from the line break its rows follow.
+      const combined = [
+        opening,
+        ...rest.map((page) =>
+          ofRows.includes(page) ? `\n${page.split("\n").slice(3).join("\n")}` : page,
+        ),
+      ].join("");
+      const names = [...combined.matchAll(/¶(\d+)/g)].map((match) => Number(match[1]));
+      const firstName = names[0] ?? 0;
+      expect(names).toEqual(names.map((_, at) => firstName + at));
+      expect(names.at(-1)).toBe(numberOf(closed.lastParagraph));
+      const unnamed = combined.replace(/¶\d+✓? ?/g, "").split("\n");
+      expect(
+        unnamed.filter(
+          (line) => line.startsWith("|") && line !== header && line !== "| --- | --- | --- |",
+        ),
+      ).toEqual(rows);
+      expect(unnamed.at(-1)).toBe(closing);
+      expect(unnamed.at(-2)).toBe("");
+      await agent.close();
+    });
+  }
 
   // protects=list_minds pages Canvases via after cursor instead of silently dropping them when Canvases exceed the bound (both all-folders and folder-paged paths); fails_when=Canvases are omitted with no left notice or unreachable via after
   it("pages omitted Canvases in list_minds across all-folders and folder-paged paths", {
