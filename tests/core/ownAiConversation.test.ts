@@ -8850,4 +8850,69 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     expect(whole).toMatch(/^¶3✗$/m);
     expect(whole).not.toContain("|");
   });
+
+  // protects=in a Note's conversation, a change that names a cell of a table the AI took out, from a reading before it did, is refused in words and the table stays out, as a real run met it (#3958); fails_when=the change answers applied, brings the table back with a row of emptied cells, or the table is left in the Note
+  it("refuses a change to a cell of a table the AI took out, and the table stays out (#3958)", async () => {
+    const answers: string[] = [];
+    const readings: string[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      if (run.runs.length === 1) {
+        const { version } = await readNamed(agent, mindId);
+        await change(agent, mindId, version, [
+          {
+            paragraph: "¶2+",
+            text: "## Key figures\n\n| Route | Drops |\n| --- | --- |\n| Eastbrook | 23 |\n| Saltgate | 9 |",
+          },
+        ]);
+        return { kind: "finished", reply: "" };
+      }
+      const first = await readNamed(agent, mindId);
+      const heading = first.markdown.match(/^(¶\d+) ## Key figures$/m)?.[1] ?? "";
+      const table = first.markdown.match(/^¶\d+$/m)?.[0] ?? "";
+      const cells = [...first.markdown.matchAll(/(¶\d+) [^|\n]+ \|/g)].map((each) => each[1]);
+      const saltgate = ["Saltgate", "9"].map(
+        (words) => first.markdown.match(new RegExp(`(¶\\d+) ${words} \\|`))?.[1] ?? "",
+      );
+      structured<Proposed>(
+        await change(
+          agent,
+          mindId,
+          first.version,
+          [heading, table, ...cells].map((paragraph) => ({ paragraph, remove: true })),
+        ),
+      );
+      const read = await readNamed(agent, mindId);
+      answers.push(
+        refusal(
+          await change(
+            agent,
+            mindId,
+            read.version,
+            saltgate.map((paragraph) => ({ paragraph, remove: true })),
+          ),
+        ),
+      );
+      answers.push(saltgate[0] ?? "");
+      readings.push((await readNamed(agent, mindId)).markdown);
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the key figures" });
+    await applyEnd(core, client, mindId, await ended());
+    await core.askInNote({ mindId, words: "take the key figures out" });
+    await applyEnd(core, client, mindId, await ended(2));
+
+    const [words = "", name = ""] = answers;
+    expect(name).toMatch(/^¶\d+$/);
+    expect(words).toBe(
+      `${name} is in a table, row or column you took out, so it is gone: read the Note again with named before you change that table.`,
+    );
+    expect(readings[0]).toMatch(/^¶\d+✗$/m);
+    expect(readings[0]).not.toContain("|");
+    const blocks = (readMind(client).toJSON().content ?? []) as { type?: string }[];
+    expect(blocks.filter((block) => block.type === "table")).toEqual([]);
+    expect(JSON.stringify(blocks)).not.toContain("Key figures");
+    expect(pendingProposals(client.blocks)).toEqual([]);
+  });
 });

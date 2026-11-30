@@ -9004,6 +9004,8 @@ export const en = {
     "{names} are one cell’s paragraphs: send that cell with each paragraph’s name before its words, as read_mind gave them, or change each paragraph by its name.",
   "agents.propose.tableLarge":
     "So many rows of the table {name} is in change at once that they can’t be told apart: change its rows or cells by their names, or send new rows after a cell.",
+  "agents.propose.tableGone":
+    "{name} is in a table, row or column you took out, so it is gone: read the Note again with named before you change that table.",
   "agents.propose.tableMerged":
     "The table {name} is in has merged cells, so its rows and columns stay as they are: change its cells’ words by their names.",
   "agents.propose.lost":

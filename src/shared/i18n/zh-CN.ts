@@ -8384,6 +8384,8 @@ export const zhCN = {
     "{names} 是同一个单元格中的几个段落：发送这个单元格时，在每段文字前保留 read_mind 给出的段落名称，或按名称逐段修改。",
   "agents.propose.tableLarge":
     "{name} 所在的表格一次改动的行太多，无法分辨对应关系：请按名称修改行或单元格，或在某个单元格之后发送新行。",
+  "agents.propose.tableGone":
+    "{name} 在你删掉的表格、行或列里，已经不在了：改这张表格前，请用 named 重新读取这篇笔记。",
   "agents.propose.tableMerged":
     "{name} 所在的表格有合并的单元格，行和列保持不变：按名称修改单元格中的文字。",
   "agents.propose.lost":

@@ -154,6 +154,11 @@ export interface NamedParagraph {
    * it will be, and a later change of the same run replaces the earlier one there.
    */
   yours?: "added" | "changed" | "removed";
+  /**
+   * A cell's paragraph in a table, row or column this run takes out: the reading shows none of it,
+   * so no change can name it (#3958).
+   */
+  gone?: true;
 }
 
 export interface NamedNote {
@@ -671,6 +676,14 @@ export function namedNote(
     if (emittedTables.has(table)) return;
     emittedTables.add(table);
     const rendered = namedTable(table, byId, line, own, placeOf);
+    const shownCells = new Set(
+      rendered.rows.flatMap((row) => row.cells.flatMap((cell) => cell.at)),
+    );
+    for (const [place, each] of paragraphs.entries()) {
+      if (!each.table && tableFor.get(each.blockId) === table && !shownCells.has(place)) {
+        each.gone = true;
+      }
+    }
     const at = tableNames.get(table) ?? null;
     const head = at === null ? undefined : paragraphs[at];
     if (head && at !== null) {
@@ -1088,6 +1101,7 @@ export class ChangeRefused extends Error {
       | "agents.propose.tableHandle"
       | "agents.propose.tableParagraphs"
       | "agents.propose.tableLarge"
+      | "agents.propose.tableGone"
       | (typeof REFUSAL_WORDS)[keyof typeof REFUSAL_WORDS]["agent"],
     readonly paragraph: string,
     /** The picture or chart a replacement couldn't put in, which kept the old one (#3429). */
@@ -2298,6 +2312,12 @@ function tableChangesIn(
   changes: readonly NamedChange[],
 ): { changes: NamedChange[]; tables: TableRows[]; used: Map<string, Set<string>> } {
   const used = new Map<string, Set<string>>();
+  for (const change of changes) {
+    const at = change.kind === "add" ? change.after : change.at;
+    const paragraph = at === null ? undefined : note.paragraphs[at];
+    // Written, it took the run's own change out of the whole table and emptied the cell (#3958).
+    if (paragraph?.gone) throw new ChangeRefused("agents.propose.tableGone", paragraph.name);
+  }
   if (note.tables.size === 0) return { changes: [...changes], tables: [], used };
   const elements = namedElements(blocks);
   const asked = new Map<

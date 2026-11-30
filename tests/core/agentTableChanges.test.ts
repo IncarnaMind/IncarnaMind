@@ -925,6 +925,46 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
     expect(blocks.toJSON()).toBe(before);
   });
 
+  // protects=a cell of a table, row or column this run took out reads as gone, and a change that names it from an earlier reading is refused in words with nothing written, the run's change left whole; fails_when=the change takes the run's change off the whole table and empties the cell, brings the row back, or answers applied
+  it.each([
+    ["a cell's words taken out, in a table", ["¶2"], ["¶9", "¶10"], "remove"],
+    ["a cell rewritten, in a table", ["¶2"], ["¶3"], "rewrite"],
+    ["rows after a cell, in a table", ["¶2"], ["¶10"], "add"],
+    ["a cell rewritten, in a row", ["¶5", "¶6"], ["¶5"], "rewrite"],
+    ["a cell's words taken out, in a column", ["¶4", "¶6", "¶8", "¶10"], ["¶8"], "remove"],
+  ] as const)("refuses %s the run took out", (_, out, named, kind) => {
+    const { doc, blocks } = noteOf(FIGURES);
+    const words = { ...WORDS, yours: "✓", yoursRemoved: "✗" };
+    const write = (read: NamedNote, request: string, changes: NamedChange[], own: Set<string>) =>
+      doc.transact(() =>
+        proposeNamed(blocks, read, changes, {
+          ...optionsWith(() => `id-${++ids}`),
+          request,
+          own,
+        }),
+      );
+    const first = namedNote(blocks, words);
+    write(
+      first,
+      "r1",
+      out.map((name) => ({ kind: "remove", at: nameAt(first, name) })),
+      new Set(),
+    );
+    const read = namedNote(blocks, words, { ownPending: new Set(["r1"]) });
+    for (const name of named) expect(read.text).not.toMatch(new RegExp(`${name}(?!\\d)`));
+    const waiting = shape(blocks);
+    const changes = named.map((name): NamedChange => {
+      const at = nameAt(read, name);
+      if (kind === "remove") return { kind, at };
+      if (kind === "add") return { kind, after: at, text: "| Staff | 11 |" };
+      return { kind, at, text: "Spend" };
+    });
+    expect(() => write(read, "r2", changes, new Set(["r1"]))).toThrow(
+      expect.objectContaining({ key: "agents.propose.tableGone", paragraph: named[0] }),
+    );
+    expect(shape(blocks)).toEqual(waiting);
+  });
+
   // protects=Reject puts the table back exactly as it was, and Undo of an Accept puts back exactly what was waiting, for a row, a column and a cell added, taken out or moved; fails_when=a footnote, Citation or check is not back where it was
   it.each([
     ["a row added", table(pipe(H, L, P, B, ["Staff", "11 people"]))],
