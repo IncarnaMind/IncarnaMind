@@ -99,6 +99,7 @@ interface Named {
 interface Proposed {
   status: "applied" | "waiting";
   waiting: number;
+  found: number;
   citations: { cite: string; check: string; changed: boolean; document: string | null }[];
   uncited: string[];
 }
@@ -318,11 +319,15 @@ describe("an outside agent's proposed changes (#352)", () => {
     expect(structured<Proposed>(await propose())).toMatchObject({
       status: "applied",
       waiting: 0,
-      citations: [expect.objectContaining({ check: "found" })],
+      found: 1,
+      citations: [],
     });
     expect(refusal(await propose())).toContain("Your own change");
     await client.settled();
     expect(pendingProposals(client.blocks)).toEqual([]);
+    expect(citationsIn(client)).toEqual([
+      expect.objectContaining({ documentName: "Tides", quote: SPRING, check: "found" }),
+    ]);
     expect(await asItReads(agent, mind.id)).toContain("Spring tides");
     expect(steps).toHaveLength(1);
     expect(await core.undoAgentChange(steps[0] ?? "")).toBe("done");
@@ -379,9 +384,8 @@ describe("an outside agent's proposed changes (#352)", () => {
       }),
     );
     expect(proposed.status).toBe("waiting");
-    expect(proposed.citations).toEqual([
-      expect.objectContaining({ cite: spring, check: "found", document: "Tides", changed: false }),
-    ]);
+    expect(proposed.found).toBe(1);
+    expect(proposed.citations).toEqual([]);
     expect(proposed.uncited).toContain("King tides are the biggest of the year.");
     await client.settled();
 
@@ -547,8 +551,8 @@ describe("an outside agent's proposed changes (#352)", () => {
         },
       }),
     );
+    expect(proposed.found).toBe(1);
     expect(proposed.citations).toEqual([
-      expect.objectContaining({ cite: mine, check: "found" }),
       expect.objectContaining({ cite: theirs, check: "unknown" }),
     ]);
     // The other agent's check of its own token still finds it.
@@ -561,7 +565,9 @@ describe("an outside agent's proposed changes (#352)", () => {
     expect(checked.citations).toEqual([expect.objectContaining({ check: "found" })]);
     await client.settled();
     decide(client, undoOf(client), () => true, "accept");
-    expect(citationsIn(client)).toEqual([expect.objectContaining({ quote: SPRING })]);
+    expect(citationsIn(client)).toEqual([
+      expect.objectContaining({ documentName: "Tides", quote: SPRING, check: "found" }),
+    ]);
   });
 
   it("are refused, with nothing written, what their pairing doesn't allow, and allowed once it does", async () => {
@@ -613,7 +619,7 @@ describe("an outside agent's proposed changes (#352)", () => {
       [[{ paragraph: "¶2a", text: "x" }], /“¶2a” isn’t a paragraph’s name/],
       [
         [{ paragraph: "¶+", text: "x" }],
-        "¶+ adds after the change before it: name a paragraph first, or write at the top of the note, as into an empty one, with ¶0+.",
+        "¶+ adds after the change before it: name a paragraph first (the last is ¶2, so ¶2+ adds at the end), or write at the top of the note with ¶0+.",
       ],
       [
         [
@@ -714,7 +720,7 @@ describe("an outside agent's proposed changes (#352)", () => {
     for (const [paragraph, said] of [
       [
         "¶2a",
-        "“¶2a”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加，用 ¶+ 在上一处修改之后添加。",
+        "“¶2a”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加（这篇笔记的最后一段是 ¶1），用 ¶+ 在上一处修改之后添加。",
       ],
       ["¶9", "笔记中没有 ¶9：¶0 是标题，段落为 ¶1 到 ¶1。"],
     ] as const) {
@@ -945,11 +951,14 @@ describe("an outside agent's proposed changes (#352)", () => {
         }),
       );
 
-    expect((await propose(`Spring tides come twice a month ${spring}.`)).citations).toEqual([
-      expect.objectContaining({ cite: spring, check: "found" }),
-    ]);
+    expect(await propose(`Spring tides come twice a month ${spring}.`)).toMatchObject({
+      found: 1,
+      citations: [],
+    });
     await client.settled();
-    expect(citationsIn(client)).toHaveLength(1);
+    expect(citationsIn(client)).toEqual([
+      expect.objectContaining({ documentName: "Tides", quote: SPRING, check: "found" }),
+    ]);
 
     // Tides' Folder is no longer shared: the same token cites nothing.
     await core.updateAgent(pairing.id, { folderIds: [notes.id] });
@@ -1297,8 +1306,8 @@ describe("an outside agent's proposed changes (#352)", () => {
     // Check barUncited still matches on a held >50% rewrite where proposals wait in the editor.
     expect(proposed.status).toBe("applied");
     expect(proposed.uncited).toEqual([
-      "The moon is made of green cheese.",
-      "Harbour walls flood in winter storms.",
+      "¶1: The moon is made of green cheese.",
+      "¶7: Harbour walls flood in winter storms.",
     ]);
     await client.settled();
     expect(pendingProposals(client.blocks)).toEqual([]);
@@ -1320,7 +1329,8 @@ describe("an outside agent's proposed changes (#352)", () => {
     );
     expect(held.status).toBe("waiting");
     await client.settled();
-    expect(barUncited(client)).toEqual(held.uncited);
+    expect(held.uncited.map((line) => line.replace(/^¶\d+: /, ""))).toEqual(barUncited(client));
+    expect(held.uncited[0]).toMatch(/^¶1: /);
   });
 
   it("are refused, with nothing written, when a token sits where it would be read as a formula, or a table makes no table", async () => {
