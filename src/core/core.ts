@@ -7394,6 +7394,9 @@ export function createCore(adapters: CoreAdapters): Core {
         ),
       checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey) =>
         checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey),
+      checkSheets: (mindId, documentIds, libVersion) =>
+        checks.checkSheetsOutside(mindId, documentIds, libVersion),
+      sheetDelivery: checks.sheetDeliveryOutside,
       landJudged: (mindId, documentIds, agent, task, judged, libVersion, share, runKey) =>
         checks.landJudgedOutside(
           mindId,

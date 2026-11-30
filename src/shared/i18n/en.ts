@@ -8879,8 +8879,6 @@ export const en = {
     "1 sentence was too long to check in one piece and was marked not checked.",
   "agents.check.sentenceTooLong.other":
     "{count} sentences were too long to check in one piece and were marked not checked.",
-  "agents.check.sheetsClipped":
-    "Some workbook sheet context didn’t fit: read_passages reads the workbook.",
   "agents.check.reportLeft":
     "This report was shortened ({count} more items not listed): call check_mind_yourself for any remaining sentences.",
   "agents.analysis.left":
@@ -9007,6 +9005,25 @@ export const en = {
   "agents.check.taskHolds.one": "task {task} gave sentence {sentences}",
   "agents.check.allGiven":
     "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line.",
+  "agents.check.sheetsMore":
+    "Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read every remaining part before judging.",
+  "agents.check.sheetsDone":
+    "All workbook sheet parts have been given; judge the sentences and call report_check.",
+  "agents.check.reportNothingLeft":
+    "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
+  "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
+  "agents.check.sheetsFromNoTask":
+    "You don’t hold an active workbook check task for this note: call check_mind_yourself without sheetsFrom first.",
+  "agents.check.sheetsTaskMismatch":
+    "Task {task} doesn’t belong to this note: call check_mind_yourself on this note to get its task.",
+  "agents.check.readSheetPartsFirst":
+    "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
+  "agents.check.sheetsOmitted":
+    "Sheet “{sheet}”: commentary rows {rows} not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} to read them.",
+  "agents.check.sheetsOmittedMore.one":
+    "1 more sheet has commentary rows not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read them.",
+  "agents.check.sheetsOmittedMore.other":
+    "{count} more sheets have commentary rows not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read them.",
   // Why a change given with a sentence wasn't kept (#3715). One that its verdict takes none of asks
   // for nothing more, so that the line never reads as a reason to report a sentence otherwise.
   "agents.check.changeTakesNone":

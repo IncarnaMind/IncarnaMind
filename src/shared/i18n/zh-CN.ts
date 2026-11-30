@@ -8309,7 +8309,6 @@ export const zhCN = {
     "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
   "agents.check.sentenceTooLong.one": "有 1 句话太长，无法一次核对，已标为未核对。",
   "agents.check.sentenceTooLong.other": "有 {count} 句话太长，无法一次核对，已标为未核对。",
-  "agents.check.sheetsClipped": "部分工作表上下文放不下：调用 read_passages 可读取工作簿内容。",
   "agents.check.reportLeft":
     "该报告已缩短（还有 {count} 项未列出）：请调用 check_mind_yourself 获取剩余句子。",
   "agents.analysis.left":
@@ -8419,6 +8418,24 @@ export const zhCN = {
   "agents.check.taskHolds.one": "task {task} 给出的是第 {sentences} 句",
   "agents.check.allGiven":
     "这篇笔记的句子都已交给同时核对它的其他运行，没有留给你的句子了。回复一句简短的话即可。",
+  "agents.check.sheetsMore":
+    "工作簿内容还有后续部分：请先用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完剩余部分后再做判断。",
+  "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
+  "agents.check.reportNothingLeft":
+    "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
+  "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",
+  "agents.check.sheetsFromNoTask":
+    "你目前没有这篇笔记进行中的工作簿核对任务：请先不带 sheetsFrom 调用 check_mind_yourself。",
+  "agents.check.sheetsTaskMismatch":
+    "task {task} 不属于这篇笔记：请先对这篇笔记调用 check_mind_yourself 获取它的 task。",
+  "agents.check.readSheetPartsFirst":
+    "提交判断前请先读完工作簿的其余部分：请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完后再调用 report_check。",
+  "agents.check.sheetsOmitted":
+    "工作表“{sheet}”：说明行 {rows} 未给出（已达 4 部分上限）；如需阅读，请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself。",
+  "agents.check.sheetsOmittedMore.one":
+    "另有 1 个工作表的说明行未给出（已达 4 部分上限）；如需阅读，请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取）。",
+  "agents.check.sheetsOmittedMore.other":
+    "另有 {count} 个工作表的说明行未给出（已达 4 部分上限）；如需阅读，请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取）。",
   "agents.check.changeTakesNone":
     "第 {sentences} 句的修改没有保留：这个结论的句子不需要修改。这句无需再做什么。",
   "agents.check.changeSame":

@@ -59,7 +59,7 @@ import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
-import { called, mindIdOf, runner, written } from "../helpers/ownRunShared";
+import { called, type Given, mindIdOf, runner, written } from "../helpers/ownRunShared";
 import { para, plainDeck, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
 
 type Language = "en" | "zh-CN";
@@ -3467,6 +3467,253 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
   });
 
   // protects=ensureResultFits honors bound even when protected fields alone overflow build(0, 0), preserving write identity/status; fails_when=fallback returns an oversized object or drops committed-write status
+  // protects=a check or report result carrying workbook sheets is cut into its `more` or `next`, never its numeric `left`, and keeps `sheetsNext` even as a bare acknowledgement (#3974); fails_when=the cut notice lands in `left` as text, failing the Tool's output schema, or `sheetsNext` is dropped
+  it("keeps sheetsNext and puts the cut notice in more or next when a check result with sheets is cut (#3974)", () => {
+    const monster = "表".repeat(15_000);
+    const direct = {
+      mindId: "22222222-2222-2222-2222-222222222222",
+      title: "Workbook",
+      task: "task-d",
+      how: monster,
+      sentences: [{ n: 1, text: "Revenue was 10." }],
+      sheets: [monster],
+      sheetsNext: 7,
+    };
+    const boundedDirect = ensureResultFits(direct) as typeof direct & {
+      more?: string;
+      left?: unknown;
+    };
+    expect(resultFits(boundedDirect)).toBe(true);
+    expect(boundedDirect.sheetsNext).toBe(7);
+    expect(boundedDirect.left).toBeUndefined();
+    expect(boundedDirect.more).toContain("Shortened");
+
+    const report = {
+      mindId: "22222222-2222-2222-2222-222222222222",
+      title: monster,
+      marked: 0,
+      unconfirmed: [],
+      unreported: [1],
+      next: null,
+    };
+    const boundedReport = ensureResultFits(report) as typeof report & {
+      next: string | null;
+      left?: unknown;
+    };
+    expect(resultFits(boundedReport)).toBe(true);
+    expect(boundedReport.left).toBeUndefined();
+    expect(boundedReport.next).toContain("Shortened");
+
+    const tight = { tokens: 60, bytes: 240 };
+    const acked = ensureResultFits(
+      {
+        ...direct,
+        extra: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, "v".repeat(20)])),
+      },
+      tight,
+    ) as Record<string, unknown>;
+    expect(resultFits(acked, tight)).toBe(true);
+    expect(acked.sheetsNext).toBe(7);
+    expect(acked.left).toBeUndefined();
+  });
+
+  // protects=check_mind_yourself and report_check results with a workbook's largest sheets stay within the bound, still give sentences, and name where the sheets left to read start (#3974); fails_when=sheets or the notes on sheets past the cap push a result over the bound, crowd out every sentence, or drop sheetsFrom
+  it("fits check_mind_yourself results with a workbook's largest sheets, each naming the sheets left to read (#3974)", {
+    timeout: 300_000,
+  }, async () => {
+    const sources = await createSourceFolder();
+    const docPath = await writeSourceFile(sources, "Ref.md", "# Ref\n\nRevenue is 100.\n");
+    const { core } = await startAgentsCore(checkingModel({}), {
+      canvasFiles: createCanvasFiles(join(sources, "canvases")),
+    });
+    const [doc] = await addAndProcess(core, [docPath]);
+    if (!doc) throw new Error("Missing Ref.md.");
+    const folder = await core.createLibraryGroup({ name: "Books", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    // Chinese rows past the longest sheet part, and 90 commentary sheets: most past the 4-part cap.
+    const book = new WorkbookBuilder();
+    const pl = book
+      .sheet("PL")
+      .text("A1", "Item")
+      .text("B1", "Amount")
+      .text("A2", "Revenue")
+      .number("B2", 100);
+    for (let r = 3; r <= 6; r++) pl.text(`A${r}`, `损益说明 ${r}：${"损".repeat(4_500)}`);
+    for (let s = 1; s <= 90; s++) {
+      const sheet = book.sheet(`Notes ${s}`);
+      for (let r = 1; r <= 12; r++) sheet.text(`A${r}`, `Note ${s}.${r}: ${"n".repeat(300)}`);
+    }
+    const bookPath = await writeSourceFile(sources, "Largest.xlsx", book.xlsx());
+    const handed = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: bookPath } }),
+    );
+    type Drawn = {
+      task: string;
+      how: string;
+      sentences: { n: number; text: string }[];
+      sheets?: string[];
+      sheetsNext?: number;
+    };
+    const firstRes = await agent.callTool({
+      name: "check_mind_yourself",
+      arguments: { mindId: handed.mindId },
+    });
+    expectWithinBound(firstRes, "check_mind_yourself(largest sheets)");
+    const first = structured<Drawn>(firstRes);
+    expect(first.sentences.length).toBeGreaterThan(0);
+    expect(first.sheetsNext).toBeDefined();
+    expect(first.how.split("\n")[0]).toContain(`sheetsFrom: ${first.sheetsNext}`);
+    expect(first.how).toContain("more sheets have commentary rows not given");
+
+    let cursor = first.sheetsNext;
+    for (let part = 0; cursor !== undefined; part++) {
+      expect(part).toBeLessThan(200);
+      const partRes = await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: handed.mindId, sheetsFrom: cursor },
+      });
+      expectWithinBound(partRes, "check_mind_yourself(sheetsFrom, largest sheets)");
+      const given = structured<Drawn>(partRes);
+      expect((given.sheets ?? []).length).toBeGreaterThan(0);
+      if (given.sheetsNext !== undefined) {
+        expect(given.sheetsNext).toBeGreaterThan(cursor);
+        expect(given.how).toContain(`sheetsFrom: ${given.sheetsNext}`);
+      }
+      cursor = given.sheetsNext;
+    }
+    const reportRes = await agent.callTool({
+      name: "report_check",
+      arguments: {
+        mindId: handed.mindId,
+        task: first.task,
+        results: first.sentences.map((s) => ({
+          n: s.n,
+          verdict: "nothing to check",
+          explanation: "Label.",
+        })),
+      },
+    });
+    expectWithinBound(reportRes, "report_check(largest sheets)");
+    expect(structured<{ unreported: number[] }>(reportRes).unreported).toEqual([]);
+    await agent.close();
+  });
+
+  // protects=report_check's result carrying the next draw's sheets stays within the bound and names where the sheets left to read start (#3974); fails_when=a report drawing sheets goes over the bound or its next omits sheetsFrom
+  it("fits report_check results that draw a workbook's largest sheets, naming the sheets left to read (#3974)", {
+    timeout: 300_000,
+  }, async () => {
+    const book = new WorkbookBuilder();
+    book
+      .sheet("PL")
+      .text("A1", "Item")
+      .text("B1", "Amount")
+      .text("A2", "Revenue")
+      .number("B2", 100);
+    const bs = book
+      .sheet("BS")
+      .text("A1", "Item")
+      .text("B1", "Amount")
+      .text("A2", "Cash")
+      .number("B2", 200);
+    for (let r = 3; r <= 11; r++) bs.text(`A${r}`, `资产负债说明 ${r}：${"资".repeat(4_500)}`);
+
+    const sizes: { what: string; bytes: number; tokens: number }[] = [];
+    const drawnSheets: { sheetsNext?: number; next?: string | null; sheets: number }[] = [];
+    let runError: unknown = null;
+    const measured = async (agent: Agent, name: string, args: Record<string, unknown>) => {
+      const result = await called(agent, name, args);
+      expect(result.refused, result.text).toBe(false);
+      sizes.push({ what: name, bytes: result.bytes, tokens: resultSize(result.given).tokens });
+      return result.given as Given & { sheets?: string[]; sheetsNext?: number };
+    };
+    const readParts = async (agent: Agent, mindId: string, from: number | undefined) => {
+      for (let cursor = from; cursor !== undefined; ) {
+        cursor = (await measured(agent, "check_mind_yourself", { mindId, sheetsFrom: cursor }))
+          .sheetsNext;
+      }
+    };
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      try {
+        let given = await measured(agent, "check_mind_yourself", { mindId });
+        while ((given.sentences?.length ?? 0) > 0 && given.task) {
+          await readParts(agent, mindId, given.sheetsNext);
+          given = await measured(agent, "report_check", {
+            mindId,
+            task: given.task,
+            results: (given.sentences ?? []).map((s) => ({
+              n: s.n,
+              verdict: /^\d/.test(s.text) ? "not found" : "nothing to check",
+              explanation: "Read.",
+            })),
+          });
+          if ((given.sheets ?? []).length > 0) {
+            drawnSheets.push({
+              sheetsNext: given.sheetsNext,
+              next: given.next,
+              sheets: given.sheets?.length ?? 0,
+            });
+          }
+        }
+      } catch (error) {
+        runError = error;
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: run.adapter },
+      { modelSetUp: false },
+    );
+    const sources = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Ref.md", "# Ref\n\nRevenue is 100.\n\nCash is 200.\n"),
+    ]);
+    if (!doc) throw new Error("Missing Ref.md.");
+    const folder = await core.createLibraryGroup({ name: "Finance", description: "Reports." });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: false,
+    });
+    const bookPath = await writeSourceFile(sources, "Model.xlsx", book.xlsx());
+    const verified = await core.verifyDocument({
+      path: bookPath,
+      folderId: folder.id,
+      allSheets: true,
+    });
+    if (!verified.ok) throw new Error(`Workbook not verified: ${verified.reason}`);
+    const ends: unknown[] = [];
+    core.on("agents.ownCheck", (end) => ends.push(end));
+    try {
+      await core.checkWithOwnAi(verified.mind.id);
+      await expect.poll(() => ends.length, { timeout: 120_000 }).toBeGreaterThan(0);
+      if (runError) throw runError;
+      expect(ends[0]).toMatchObject({ outcome: "landed", problem: null });
+      expect(drawnSheets.length).toBeGreaterThan(0);
+      for (const drawn of drawnSheets) {
+        expect(drawn.sheetsNext).toBeDefined();
+        expect(drawn.next).toContain(`sheetsFrom: ${drawn.sheetsNext}`);
+      }
+      expect(Math.max(...sizes.map((each) => each.bytes))).toBeLessThanOrEqual(RESULT_BYTES);
+      expect(Math.max(...sizes.map((each) => each.tokens))).toBeLessThanOrEqual(RESULT_TOKENS);
+    } finally {
+      await core.close();
+    }
+  });
+
   it("honors the bound in ensureResultFits even when protected fields exceed it", () => {
     const tight = { tokens: 40, bytes: 160 };
     const oversizedWrite = {

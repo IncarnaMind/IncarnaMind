@@ -1884,6 +1884,12 @@ export function createChecks(options: ChecksOptions) {
       withScopeMind(mindId, () =>
         judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek, runKey),
       ),
+    checkSheetsOutside: (
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agentLibraryVersion?: string | null,
+    ) => withScopeMind(mindId, () => judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion)),
+    sheetDeliveryOutside: judgedOutside.sheetDelivery,
     landJudgedOutside: (
       mindId: string,
       reach: ReadonlySet<string>,
