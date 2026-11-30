@@ -64,6 +64,8 @@
 // "summary" does. "silent" ends with no words and changes nothing. A command that never exits
 // (#3903): "cited-reply-server" starts a server in the background, then answers as "cited-reply"
 // does; "silent-server" starts one and ends with no words; neither command ever ends.
+// Each run of a Note's conversation notes the folder it runs in, a line of "cwds" beside the mode
+// file, as the fakes of Codex and OpenCode do (#3959).
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
@@ -73,6 +75,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -106,6 +109,7 @@ if (modeFile !== "") {
   ]) {
     if (args.includes(flag)) {
       appendFileSync(`${modeFile}.sessions`, `${kind} ${args[args.indexOf(flag) + 1]}\n`);
+      appendFileSync(join(dirname(modeFile), "cwds"), `${process.cwd()}\n`);
     }
   }
 }

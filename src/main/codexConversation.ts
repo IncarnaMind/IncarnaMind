@@ -119,6 +119,8 @@ export interface CodexConversation {
   path: string;
   /** The conversation's own folder, made already. */
   cwd: string;
+  /** Where the conversation's folder was kept before (#3959): a thread begun there is its own. */
+  movedFrom?: readonly string[];
   server: AgentLaunch;
   tools: readonly string[] | "all";
   instructions: string;
@@ -353,7 +355,7 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     writer.request("thread/read", { threadId: thread }, (read) => {
       if (read.error !== undefined) return unopened(read.error);
       const cwd = text(object(object(read.result).thread).cwd);
-      if (!ownFolder(cwd, places.folders)) {
+      if (!ownFolder(cwd, [...places.folders, ...(run.movedFrom ?? [])])) {
         console.warn(
           "A conversation's thread in Codex was of another folder, so it wasn't resumed.",
         );
