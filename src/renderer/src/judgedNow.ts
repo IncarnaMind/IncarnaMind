@@ -10,6 +10,9 @@ import { useAppStore } from "./store";
 /** How long the window waits after a change before it asks again: a run of typing asks once. */
 const SETTLE_MS = 150;
 
+/** The longest the first question waits for the window to be idle once the Note is shown. */
+const FIRST_ASK_MS = 1_000;
+
 const sameLines = (a: ReadonlyMap<string, JudgedWith>, b: ReadonlyMap<string, JudgedWith>) =>
   a.size === b.size && [...a].every(([id, judged]) => sameJudgedWith(judged, b.get(id)));
 
@@ -40,9 +43,11 @@ export function useJudgedNow(
     let pending = false;
     let changed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let first: number | undefined;
     let last: ReadonlyMap<string, JudgedWith> | null = null;
     const ask = () => {
       timer = undefined;
+      first = undefined;
       if (pending) {
         changed = true;
         return;
@@ -68,6 +73,8 @@ export function useJudgedNow(
         });
     };
     const settle = () => {
+      if (first !== undefined) cancelIdleCallback(first);
+      first = undefined;
       clearTimeout(timer);
       timer = setTimeout(ask, SETTLE_MS);
     };
@@ -76,9 +83,13 @@ export function useJudgedNow(
     const stop = core.on("mind.update", (event) => {
       if (event.mindId === mindId) settle();
     });
-    ask();
+    // The first question waits until the window is idle once the Note is shown, its marks showing
+    // as they were stored until the answer comes: asked at once, the question and its answer would
+    // stand in the way of the Note's first paint.
+    first = requestIdleCallback(ask, { timeout: FIRST_ASK_MS });
     return () => {
       active = false;
+      if (first !== undefined) cancelIdleCallback(first);
       clearTimeout(timer);
       stop();
     };
