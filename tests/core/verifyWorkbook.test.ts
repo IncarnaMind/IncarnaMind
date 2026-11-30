@@ -2335,4 +2335,47 @@ describe("Verify a workbook", () => {
       true,
     );
   });
+
+  test("real .xlsx preamble rows above a multi-column header become Class 1 framing in both mark standing and liveSheetText (#3974)", async () => {
+    const { core, sources } = await setUp();
+    const book = new WorkbookBuilder();
+    book
+      .sheet("PL")
+      .text("A1", "Figures ×")
+      .number("B1", 1000)
+      .text("A2", "Rounded to")
+      .number("B2", 1000)
+      .text("A3", "Line item")
+      .text("B3", "FY24")
+      .text("A4", "Revenue")
+      .number("B4", 120);
+
+    const path = await writeSourceFile(sources, "PreambleUnits.xlsx", book.xlsx());
+    const ver = await core.verifyDocument({ path, sheet: "PL" });
+    if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+
+    const client = await connectToMind(core, ver.mind.id);
+    await client.settled();
+    const blocks = client.doc.getXmlFragment("blocks");
+    const verification = verificationOf(client.doc);
+    if (!verification) throw new Error("Verification missing.");
+
+    const basis = resolveWorkbookBasisFromBlocks(blocks, verification, new Set());
+    const live = liveSheetText(blocks, verification);
+    const revSentence = everySentence(blocks, { headings: true }).find(
+      (each) => each.text === "120",
+    );
+    if (!revSentence) throw new Error("PL!B4 sentence missing.");
+    const revContext =
+      basis.items.get(
+        workbookItemKey(revSentence.blockId, revSentence.occurrence, revSentence.text),
+      )?.context ?? "";
+
+    expect(revContext).toContain("Row 1: Figures × | 1000");
+    expect(revContext).toContain("Row 2: Rounded to | 1000");
+    expect(revContext).toContain("Row 3: Line item | FY24");
+    expect(live?.["1"]).toContain("Row 1: Figures × | 1000");
+    expect(live?.["1"]).toContain("Row 2: Rounded to | 1000");
+    expect(live?.["1"]).toContain("Row 3: Line item | FY24");
+  });
 });

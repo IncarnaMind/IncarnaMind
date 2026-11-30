@@ -2377,4 +2377,200 @@ describe("an outside agent has its Note checked (#3317)", () => {
     );
     expect(landed.marked).toBe(1);
   });
+
+  it("CEO Item 3: 5,000-row Notes + PL caps cross-sheet Class 2 with reachable sheetsFrom, lands Supported on PL, and gates own-sheet unread commentary + skips (#3974)", async () => {
+    const sources = await createSourceFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      canvasFiles: createCanvasFiles(join(sources, "canvases")),
+    });
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "RevenueRef.md", "# Report\n\nRevenue is 45000 in £k.\n"),
+    ]);
+    if (!doc) throw new Error("Missing RevenueRef.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "Capped", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const searched = structured<{ passages: { passageId: string }[] }>(
+      await agent.callTool({
+        name: "search",
+        arguments: { query: "Revenue is 45000" },
+      }),
+    );
+    const passageId = searched.passages[0]?.passageId;
+    if (!passageId) throw new Error("Missing passageId.");
+    const cited = structured<{ citations: { cite: string | null }[] }>(
+      await agent.callTool({
+        name: "cite",
+        arguments: { citations: [{ passageId, quote: "Revenue is 45000 in £k." }] },
+      }),
+    );
+    const citeId = cited.citations[0]?.cite;
+    if (!citeId) throw new Error("Missing citation id.");
+
+    // Workbook (b): 2,000-row Notes (past 96 KB 4-part cap) + PL ("Revenue | 45000").
+    const cappedPath = join(sources, "capped-notes-pl.xlsx");
+    writeFileSync(
+      cappedPath,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Line item", "Amount"],
+            ["Revenue", 45000],
+            ...Array.from({ length: 120 }, (_, i) => [
+              `Line ${i + 1} ${"p".repeat(120)}`,
+              10_000 + i,
+            ]),
+          ],
+        },
+        {
+          name: "Notes",
+          rows: [
+            ["Notes to the Financial Statements"],
+            ...Array.from({ length: 1_500 }, (_, i) => [
+              `Note ${i + 1}: Commentary ${i + 1} ${"n".repeat(75)}`,
+            ]),
+            ["Units: £ thousands"],
+          ],
+        },
+      ]),
+    );
+    const cappedHanded = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: cappedPath } }),
+    );
+    type TaskOut = {
+      task: string;
+      how: string;
+      sentences: { n: number; cell?: string }[];
+      sheets?: string[];
+      sheetsNext?: number;
+    };
+    const part1 = structured<TaskOut>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: cappedHanded.mindId },
+      }),
+    );
+    // Notice names Notes, its omitted row range, and the exact sheetsFrom cursor.
+    expect(part1.how).toContain('Sheet "Notes": commentary rows');
+    const fromMatch = /sheetsFrom: (\d+)/.exec(
+      part1.how.split("\n").find((line) => line.includes('Sheet "Notes":')) ?? "",
+    );
+    expect(fromMatch?.[1]).toBeDefined();
+    const omittedFrom = Number(fromMatch?.[1]);
+
+    // Class 1 unit line on Notes (Row 1502) is delivered in Part 1!
+    expect((part1.sheets ?? []).join("\n")).toContain("Units: £ thousands");
+
+    // Calling check_mind_yourself(sheetsFrom=omittedFrom) serves the past-cap Notes rows inside #3941!
+    const pastCapPart = structured<TaskOut>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: cappedHanded.mindId, sheetsFrom: omittedFrom },
+      }),
+    );
+    expect((pastCapPart.sheets ?? []).length).toBeGreaterThan(0);
+    expect((pastCapPart.sheets ?? []).join("\n")).toContain('Sheet "Notes"');
+
+    // Supported on PL!B2 LANDS immediately (PL's Class 1 + own Class 2 are already covered,
+    // even though Notes's remaining cross-sheet Class 2 parts were NOT fetched!).
+    const plCell = part1.sentences.find((s) => s.cell === "PL!B2");
+    if (!plCell) throw new Error("Missing PL!B2.");
+    const plLanded = structured<{ marked: number; next: string | null }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: cappedHanded.mindId,
+          task: part1.task,
+          results: [{ n: plCell.n, verdict: "supported", cites: [citeId] }],
+        },
+      }),
+    );
+    expect(plLanded.marked).toBe(1);
+
+    // Jump-forward skip + out-of-order fetch on a sheet with multi-part own commentary:
+    const ownPath = join(sources, "own-commentary-skip.xlsx");
+    writeFileSync(
+      ownPath,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Line item", "Amount"],
+            ["Revenue", 45000],
+            ...Array.from({ length: 650 }, (_, i) => [
+              `Own commentary ${i + 1}: ${"c".repeat(80)}`,
+              "",
+            ]),
+            ["Units", "£ thousands"],
+          ],
+        },
+      ]),
+    );
+    const ownHanded = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: ownPath } }),
+    );
+    const ownPart1 = structured<TaskOut>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: ownHanded.mindId },
+      }),
+    );
+    expect(ownPart1.sheetsNext).toBeDefined();
+    const firstGap = ownPart1.sheetsNext ?? 0;
+    const ownCell = ownPart1.sentences.find((s) => s.cell === "PL!B2");
+    if (!ownCell) throw new Error("Missing own PL!B2.");
+
+    // Jump forward past the gap (e.g. firstGap + 200) -> gap at firstGap is STILL uncovered!
+    const jumped = structured<TaskOut>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: ownHanded.mindId, sheetsFrom: firstGap + 200 },
+      }),
+    );
+    expect((jumped.sheets ?? []).length).toBeGreaterThan(0);
+
+    const blocked = structured<{ marked: number; next: string | null }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: ownHanded.mindId,
+          task: ownPart1.task,
+          results: [{ n: ownCell.n, verdict: "supported", cites: [citeId] }],
+        },
+      }),
+    );
+    expect(blocked.marked).toBe(0);
+    expect(blocked.next).toContain(`sheetsFrom: ${firstGap}`);
+
+    // Now read the remaining own-sheet parts from firstGap until complete (out-of-order fill).
+    let cursor: number | undefined = firstGap;
+    while (cursor !== undefined) {
+      const part: TaskOut = structured<TaskOut>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: ownHanded.mindId, sheetsFrom: cursor },
+        }),
+      );
+      cursor = part.sheetsNext;
+    }
+    const ownLanded = structured<{ marked: number; next: string | null }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: ownHanded.mindId,
+          task: ownPart1.task,
+          results: [{ n: ownCell.n, verdict: "supported", cites: [citeId] }],
+        },
+      }),
+    );
+    expect(ownLanded.marked).toBe(1);
+  });
 });

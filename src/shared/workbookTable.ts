@@ -226,14 +226,28 @@ export interface WorkbookTableInput {
 /** Heading before framing rows omitted by a sheet's general preview (#3974). */
 export const WORKBOOK_FRAMING_HEADING = "Rows the figures are read by:";
 
+/** Maximum automatic parts for Class 2 commentary rows across a workbook (#3974). */
+export const MAX_WORKBOOK_CLASS2_PARTS = 4;
+
+/** Byte budget matching the 4-part Class 2 commentary cap across cross-sheet framing (#3974). */
+export const MAX_CROSS_SHEET_CLASS2_BYTES = 96_000;
+
+const MAX_ROW_TEXT_CHARS = 2_000;
+
 export interface ResolvedWorkbookSheet {
   page: string;
+  /** Sheet header line (e.g. `Sheet "PL":`). */
+  headerLine: string;
   /** Sheet text with bounded general preview plus every framing row (in place or under `WORKBOOK_FRAMING_HEADING`). */
   text: string;
   /** Sheet header plus every resolved framing row for this sheet (used when full previews exceed the Tool result bound). */
   framingText: string;
   /** Exact resolved framing lines for this sheet, in order. */
   framingLines: readonly string[];
+  /** Class 1 framing lines (header, preamble, unit-labelled rows): always given whole (#3974). */
+  class1Lines: readonly string[];
+  /** Class 2 framing lines (other text-only commentary rows): subject to the 4-part cap (#3974). */
+  class2Lines: readonly string[];
 }
 
 export interface WorkbookItemBasis {
@@ -299,22 +313,31 @@ export function isWorkbookUnitLabelledRow(
 }
 
 /**
+ * Class 1 framing rows (always given whole, never capped): preamble rows above a table's header,
+ * header rows, and unit-labelled rows (#3974).
+ */
+export function isWorkbookClass1FramingRow(
+  row: { isHeader: boolean; cells: readonly WorkbookRowCell[] },
+  headings: readonly string[] = [],
+  isPreamble = false,
+): boolean {
+  if (!row.cells.some((cell) => cell.text !== "")) return false;
+  return isPreamble || row.isHeader || isWorkbookUnitLabelledRow(row, headings);
+}
+
+/**
  * Whether a workbook row frames its sheet's and other sheets' figures (#3920, #3974):
- * non-empty, and either a preamble row above the header row, a header row, a row with no
- * non-qualifier numeric figure in `col > 0`, or a unit-labelled row.
+ * Class 1 (preamble, header, unit-labelled) or Class 2 (non-empty text-only commentary with no
+ * non-qualifier numeric figure in `col > 0`).
  */
 export function isWorkbookFramingRow(
   row: { isHeader: boolean; cells: readonly WorkbookRowCell[] },
   headings: readonly string[] = [],
   isPreamble = false,
 ): boolean {
+  if (isWorkbookClass1FramingRow(row, headings, isPreamble)) return true;
   if (!row.cells.some((cell) => cell.text !== "")) return false;
-  return (
-    isPreamble ||
-    row.isHeader ||
-    !hasNonQualifierFigureInValueCol(row, headings) ||
-    isWorkbookUnitLabelledRow(row, headings)
-  );
+  return !hasNonQualifierFigureInValueCol(row, headings);
 }
 
 /** Sheet page keys imported into the Note (`verification.pages`), distinguishing deleted tables from unimported sheets. */
@@ -352,6 +375,8 @@ interface IndexedRow {
   rowIndex: number;
   /** Frames every other row on its own sheet and every row on every other sheet (#3920). */
   isFramingRow: boolean;
+  /** Class 1 framing (header, preamble, unit-labelled): always given whole (#3974). */
+  isClass1FramingRow: boolean;
   liveLine: string | null;
   items: IndexedItem[];
 }
@@ -474,7 +499,8 @@ function prepareWorkbook(
       if (isWorkbookSectionRow(texts)) currentSection = texts[0];
       const frame = [table.caption, section].filter(Boolean).join("\n");
       const isPreamble = headerRowIndex > 0 && rowIndex < headerRowIndex;
-      const isFramingRow = isWorkbookFramingRow(row, table.headings, isPreamble);
+      const isClass1FramingRow = isWorkbookClass1FramingRow(row, table.headings, isPreamble);
+      const isFramingRow = isClass1FramingRow || isWorkbookFramingRow(row, table.headings, false);
 
       const rowItems: IndexedItem[] = [];
 
@@ -510,6 +536,7 @@ function prepareWorkbook(
         tableIndex,
         rowIndex,
         isFramingRow,
+        isClass1FramingRow,
         liveLine: rowLiveLine(row),
         items: rowItems,
       };
@@ -572,8 +599,61 @@ function prepareWorkbook(
   };
 }
 
+function classifyUnimportedSheet(storedText: string): {
+  headerLine: string;
+  framingLines: string[];
+  class1Lines: string[];
+  class2Lines: string[];
+} {
+  const rawLines = storedText.split("\n");
+  const headerLine = rawLines.find((line) => line.startsWith('Sheet "')) ?? "";
+  const framingLines: string[] = [];
+  const class1Lines: string[] = [];
+  const class2Lines: string[] = [];
+  let seenRow = false;
+  for (const line of rawLines) {
+    if (
+      line === "" ||
+      line.startsWith('Sheet "') ||
+      OMITTED_ROWS_FOOTER.test(line) ||
+      line === WORKBOOK_FRAMING_HEADING
+    ) {
+      continue;
+    }
+    framingLines.push(line);
+    const body = line.replace(ROW_LINE, "");
+    const cells: WorkbookRowCell[] = body
+      .split(" | ")
+      .map((text) => ({ text: text.trim(), isFormula: false, isTyped: false }));
+    const isFirstRow = !seenRow;
+    seenRow = true;
+    if (isFirstRow || isWorkbookUnitLabelledRow({ cells })) {
+      class1Lines.push(line);
+    } else {
+      class2Lines.push(line);
+    }
+  }
+  return { headerLine, framingLines, class1Lines, class2Lines };
+}
+
 function coverTextForTable(prepared: PreparedWorkbook, target: IndexedTable): string {
-  const parts: { sortKey: number; text: string }[] = [...prepared.unimportedCoverParts];
+  const sheets: {
+    sortKey: number;
+    headerLine: string;
+    class1: string[];
+    class2: string[];
+  }[] = [];
+
+  for (const part of prepared.unimportedCoverParts) {
+    const classified = classifyUnimportedSheet(part.text);
+    sheets.push({
+      sortKey: part.sortKey,
+      headerLine: classified.headerLine,
+      class1: classified.class1Lines,
+      class2: classified.class2Lines,
+    });
+  }
+
   const emittedPages = new Set<string>();
   for (const other of prepared.tables) {
     if (other.tableIndex === target.tableIndex) continue;
@@ -587,21 +667,58 @@ function coverTextForTable(prepared: PreparedWorkbook, target: IndexedTable): st
       if (!pageRows.some((row) => row.isFramingRow && row.liveLine !== null)) continue;
       const stored = prepared.storedSheets?.[pageKey];
       const byRow = prepared.rowsByPage.get(pageKey);
-      const { lines } = collectFramingLines(stored, pageRows, byRow, null, true);
-      const text =
-        stored !== undefined
-          ? lines.join("\n")
-          : [pageTables[0]?.table.caption ?? "", ...lines].filter(Boolean).join("\n");
-      if (text !== "") parts.push({ sortKey: other.sheetPage, text });
+      const { lines, framingLines } = collectFramingLines(stored, pageRows, byRow, null, false);
+      const headerLine =
+        lines.find((line) => line.startsWith('Sheet "')) ?? pageTables[0]?.table.caption ?? "";
+      const class1Set = new Set(
+        pageRows.flatMap((row) =>
+          row.isClass1FramingRow && row.liveLine !== null ? [row.liveLine] : [],
+        ),
+      );
+      const class1: string[] = [];
+      const class2: string[] = [];
+      for (const line of framingLines) {
+        if (class1Set.has(line)) class1.push(line);
+        else class2.push(line);
+      }
+      sheets.push({ sortKey: other.sheetPage, headerLine, class1, class2 });
     } else if (other.crossSheetFramingText !== "") {
-      parts.push({
+      const class1: string[] = [];
+      const class2: string[] = [];
+      for (const row of other.rows) {
+        if (!row.isFramingRow || row.liveLine === null) continue;
+        if (row.isClass1FramingRow) class1.push(row.liveLine);
+        else class2.push(row.liveLine);
+      }
+      sheets.push({
         sortKey: 10_000 + other.tableIndex,
-        text: other.crossSheetFramingText,
+        headerLine: other.table.caption,
+        class1,
+        class2,
       });
     }
   }
-  parts.sort((a, b) => a.sortKey - b.sortKey);
-  return parts.map((each) => each.text).join("\n\n");
+
+  sheets.sort((a, b) => a.sortKey - b.sortKey);
+  // Class 1 of every other sheet is ALWAYS included; Class 2 of other sheets is bounded to the
+  // 4-part cap (`MAX_CROSS_SHEET_CLASS2_BYTES`) so omitted cross-sheet commentary is in NEITHER
+  // what is handed out NOR the cell's mark basis (#3974).
+  let class2Bytes = 0;
+  const parts: string[] = [];
+  for (const sheet of sheets) {
+    const includedClass2: string[] = [];
+    for (const line of sheet.class2) {
+      const cost = line.length + 1;
+      if (class2Bytes + cost > MAX_CROSS_SHEET_CLASS2_BYTES) break;
+      class2Bytes += cost;
+      includedClass2.push(line);
+    }
+    const body = [...sheet.class1, ...includedClass2];
+    if (body.length > 0) {
+      parts.push([sheet.headerLine, ...body].filter(Boolean).join("\n"));
+    }
+  }
+  return parts.join("\n\n");
 }
 
 function buildRowFraming(
@@ -620,6 +737,11 @@ function buildRowFraming(
   const { lines } = collectFramingLines(stored, pageRows, byRow, excludedRow, true);
   return [lines.join("\n"), coverText].filter(Boolean).join("\n\n");
 }
+
+export type WorkbookSheetFraming = Pick<
+  ResolvedWorkbookSheet,
+  "headerLine" | "class1Lines" | "class2Lines"
+>;
 
 /**
  * Resolves each sheet's live text and framing rows from the same `prepareWorkbook` pass used by
@@ -642,16 +764,16 @@ export function resolveWorkbookSheets(
     const pageTables = prepared.tablesByPage.get(page);
     if (!pageTables || pageTables.length === 0) {
       if (!importedPages?.has(page)) {
-        const framingLines = storedText
-          .split("\n")
-          .filter(
-            (line) =>
-              line !== "" &&
-              !line.startsWith('Sheet "') &&
-              !OMITTED_ROWS_FOOTER.test(line) &&
-              line !== WORKBOOK_FRAMING_HEADING,
-          );
-        result[page] = { page, text: storedText, framingText: storedText, framingLines };
+        const classified = classifyUnimportedSheet(storedText);
+        result[page] = {
+          page,
+          headerLine: classified.headerLine,
+          text: storedText,
+          framingText: storedText,
+          framingLines: classified.framingLines,
+          class1Lines: classified.class1Lines,
+          class2Lines: classified.class2Lines,
+        };
       }
       continue;
     }
@@ -759,11 +881,27 @@ export function resolveWorkbookSheets(
       null,
       false,
     );
+    const headerLine =
+      framingOut.find((line) => line.startsWith('Sheet "')) ?? storedText.split("\n", 1)[0] ?? "";
+    const class1Set = new Set(
+      allRows.flatMap((tracked) =>
+        tracked.isClass1FramingRow && tracked.liveLine !== null ? [tracked.liveLine] : [],
+      ),
+    );
+    const class1Lines: string[] = [];
+    const class2Lines: string[] = [];
+    for (const line of framingLines) {
+      if (class1Set.has(line)) class1Lines.push(line);
+      else class2Lines.push(line);
+    }
     result[page] = {
       page,
+      headerLine,
       text: lines.join("\n"),
       framingText: framingLines.length > 0 ? framingOut.join("\n") : "",
       framingLines,
+      class1Lines,
+      class2Lines,
     };
   }
 
@@ -811,6 +949,14 @@ function rowNeighboursFor(item: IndexedItem): string {
   return parts.join(" | ");
 }
 
+function clipRowText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let end = maxChars - 1;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return `${text.slice(0, Math.max(1, end))}…`;
+}
+
 function rowTextFor(item: IndexedItem): string {
   const parts: string[] = [];
   item.row.cells.forEach((each, col) => {
@@ -820,13 +966,94 @@ function rowTextFor(item: IndexedItem): string {
   });
   const body = parts.join(" | ");
   if (body === "") return "";
-  return item.row.excelRow !== null ? `Row ${item.row.excelRow}: ${body}` : body;
+  const full = item.row.excelRow !== null ? `Row ${item.row.excelRow}: ${body}` : body;
+  return clipRowText(full, MAX_ROW_TEXT_CHARS);
+}
+
+interface SheetFramingIndex {
+  prefixHashes: string[];
+  suffixHashes: string[];
+  allHash: string;
+  rowPosition: Map<IndexedRow, number>;
+}
+
+function buildSheetFramingIndex(
+  prepared: PreparedWorkbook,
+  tableInfo: IndexedTable,
+): SheetFramingIndex {
+  const pageKey = tableInfo.sheetPage !== null ? String(tableInfo.sheetPage) : null;
+  const stored = pageKey !== null ? prepared.storedSheets?.[pageKey] : undefined;
+  const byRow = pageKey !== null ? prepared.rowsByPage.get(pageKey) : undefined;
+  const pageTables = pageKey !== null ? prepared.tablesByPage.get(pageKey) : undefined;
+  const pageRows =
+    pageTables && pageTables.length > 1 ? pageTables.flatMap((each) => each.rows) : tableInfo.rows;
+
+  const lineEntries: { row: IndexedRow | null; text: string }[] = [];
+  if (stored !== undefined) {
+    const seenRows = new Set<IndexedRow>();
+    let skipContinuation = false;
+    for (const line of stored.split("\n")) {
+      const match = ROW_LINE.exec(line);
+      if (match?.[1]) {
+        const tracked = byRow?.get(Number(match[1]));
+        if (tracked) {
+          seenRows.add(tracked);
+          if (tracked.isFramingRow && tracked.liveLine !== null) {
+            lineEntries.push({ row: tracked, text: tracked.liveLine });
+          }
+        }
+        skipContinuation = true;
+      } else if (skipContinuation) {
+        if (OMITTED_ROWS_FOOTER.test(line) || line.startsWith('Sheet "')) {
+          skipContinuation = false;
+          lineEntries.push({ row: null, text: line });
+        }
+      } else {
+        lineEntries.push({ row: null, text: line });
+      }
+    }
+    for (const tracked of pageRows) {
+      if (!seenRows.has(tracked) && tracked.isFramingRow && tracked.liveLine !== null) {
+        lineEntries.push({ row: tracked, text: tracked.liveLine });
+      }
+    }
+  } else {
+    for (const tracked of pageRows) {
+      if (tracked.isFramingRow && tracked.liveLine !== null) {
+        lineEntries.push({ row: tracked, text: tracked.liveLine });
+      }
+    }
+  }
+
+  const n = lineEntries.length;
+  const prefixHashes: string[] = new Array<string>(n + 1);
+  const suffixHashes: string[] = new Array<string>(n + 1);
+  prefixHashes[0] = "";
+  for (let i = 0; i < n; i++) {
+    prefixHashes[i + 1] = targetHash(`${prefixHashes[i] ?? ""}\n${lineEntries[i]?.text ?? ""}`);
+  }
+  suffixHashes[n] = "";
+  for (let i = n - 1; i >= 0; i--) {
+    suffixHashes[i] = targetHash(`${lineEntries[i]?.text ?? ""}\n${suffixHashes[i + 1] ?? ""}`);
+  }
+  const rowPosition = new Map<IndexedRow, number>();
+  for (let i = 0; i < n; i++) {
+    const row = lineEntries[i]?.row;
+    if (row && !rowPosition.has(row)) rowPosition.set(row, i);
+  }
+  return {
+    prefixHashes,
+    suffixHashes,
+    allHash: prefixHashes[n] ?? "",
+    rowPosition,
+  };
 }
 
 function computeItemBasis(
   item: IndexedItem,
-  framing: string,
-): { claim: string; context: string; basisHash: string; rowText: string } {
+  ownFramingHash: string,
+  coverHash: string,
+): { claim: string; localContext: string; basisHash: string; rowText: string } {
   const trimmedSentence = item.sentence.text.trim();
   const baseClaim = workbookCellClaim(trimmedSentence, item.rowLabel, item.colHeading);
   const claim = item.cell.cellRef ? `${item.cell.cellRef}: ${baseClaim}` : baseClaim;
@@ -834,21 +1061,19 @@ function computeItemBasis(
   const cellLine = fullCellText !== trimmedSentence ? `Cell: ${fullCellText}` : "";
   const occLine = item.sentenceIndex > 0 ? `#${item.sentenceIndex}` : "";
   const neighbours = rowNeighboursFor(item);
-  const context = [cellLine, occLine, item.frame, neighbours, framing].filter(Boolean).join("\n\n");
-  return {
+  const localContext = [cellLine, occLine, item.frame, neighbours].filter(Boolean).join("\n\n");
+  const basisHash = workbookFingerprint(
     claim,
-    context,
-    basisHash: workbookFingerprint(claim, context),
-    rowText: rowTextFor(item),
-  };
+    [localContext, ownFramingHash, coverHash].filter(Boolean).join("\n\n"),
+  );
+  return { claim, localContext, basisHash, rowText: rowTextFor(item) };
 }
 
 type SkipMatcher = (item: IndexedItem, basisHash: string) => boolean;
 
 /**
- * File-alone single-pass basis resolution (#3920): framing is decided purely from the live
- * tables and rows (never from earlier verdicts or skips), so every item's `basisHash` is a pure
- * function of the workbook's live state.
+ * File-alone single-pass basis resolution (#3920, #3974): framing is hashed once per sheet so
+ * memory and time are O(1) per item regardless of framing length.
  */
 function resolveFileAlone(
   prepared: PreparedWorkbook,
@@ -860,34 +1085,48 @@ function resolveFileAlone(
 
   for (const tableInfo of prepared.tables) {
     const coverText = coverTextForTable(prepared, tableInfo);
-    const sharedDataFraming = buildRowFraming(prepared, tableInfo, null, coverText);
+    const coverHash = coverText !== "" ? targetHash(coverText) : "";
+    const framingIndex = buildSheetFramingIndex(prepared, tableInfo);
 
     for (const indexedRow of tableInfo.rows) {
       if (indexedRow.items.length === 0) continue;
-      const framing = indexedRow.isFramingRow
-        ? buildRowFraming(prepared, tableInfo, indexedRow, coverText)
-        : sharedDataFraming;
+      const pos = indexedRow.isFramingRow ? framingIndex.rowPosition.get(indexedRow) : undefined;
+      const ownFramingHash =
+        pos !== undefined
+          ? targetHash(
+              `${framingIndex.prefixHashes[pos] ?? ""}\n${framingIndex.suffixHashes[pos + 1] ?? ""}`,
+            )
+          : framingIndex.allHash;
 
       for (const item of indexedRow.items) {
-        const { claim, context, basisHash, rowText } = computeItemBasis(item, framing);
+        const { claim, localContext, basisHash, rowText } = computeItemBasis(
+          item,
+          ownFramingHash,
+          coverHash,
+        );
         const skipped = isSkippedMatch(item, basisHash);
         const skipKey = workbookSkipKey(item.sentence.blockId, item.sentenceIndex, basisHash);
         if (skipped) {
           activeSkippedItems.add(item.key);
           validSkipKeys.add(skipKey);
         }
-        items.set(item.key, {
+        const excludedRow = indexedRow.isFramingRow ? indexedRow : null;
+        const entry: WorkbookItemBasis = {
           blockId: item.sentence.blockId,
           occurrence: item.sentence.occurrence,
           sentenceIndex: item.sentenceIndex,
           ...(item.cell.cellRef && { cellRef: item.cell.cellRef }),
           rowText,
           claim,
-          context,
+          get context(): string {
+            const framing = buildRowFraming(prepared, tableInfo, excludedRow, coverText);
+            return [localContext, framing].filter(Boolean).join("\n\n");
+          },
           basisHash,
           skipped,
           skipKey,
-        });
+        };
+        items.set(item.key, entry);
       }
     }
   }

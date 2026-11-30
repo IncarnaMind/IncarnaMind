@@ -920,7 +920,7 @@ export function createVerify(options: VerifyOptions) {
         formulaBlocks.push(...idsOf((row) => row.formulas));
         typedBlocks.push(...idsOf((row) => row.typed));
         if (grid && table.headed && table.headerRow !== undefined) {
-          const headerRowEl = grid.toArray()[0];
+          const headerRowEl = grid.toArray()[table.headerRowIndex ?? 0];
           if (headerRowEl instanceof Y.XmlElement) {
             const excelRow = table.headerRow;
             table.columns.forEach((column, colIndex) => {

@@ -305,7 +305,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           ({ scope }) => scope.kind === "mind" && scope.mindId === target.targetId,
         );
       if (!ours) return;
-      if (activity.tool === "report_check" && activity.outcome === "done") landed = true;
+      if (
+        activity.tool === "report_check" &&
+        activity.outcome === "done" &&
+        activity.summary !== "unread-sheet-parts"
+      ) {
+        landed = true;
+      }
       if (
         activity.tool === "check_mind_yourself" &&
         activity.outcome === "refused" &&

@@ -105,16 +105,16 @@ export function workbookTablesFromBlocks(
     const rowEls = child
       .toArray()
       .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-    const first = rowEls[0];
-    const firstCell = first?.toArray()[0];
-    const headed = firstCell instanceof Y.XmlElement && firstCell.nodeName === "tableHeader";
-    const headings =
-      headed && first
-        ? first.toArray().map((cell) => {
-            const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
-            return para instanceof Y.XmlElement ? wordsOf(para).trim() : "";
-          })
-        : [];
+    const headerRowEl = rowEls.find((each) => {
+      const firstCell = each.toArray()[0];
+      return firstCell instanceof Y.XmlElement && firstCell.nodeName === "tableHeader";
+    });
+    const headings = headerRowEl
+      ? headerRowEl.toArray().map((cell) => {
+          const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
+          return para instanceof Y.XmlElement ? wordsOf(para).trim() : "";
+        })
+      : [];
     const rows: WorkbookRowInput[] = [];
     for (const rowEl of rowEls) {
       if (rowEl.nodeName !== "tableRow") continue;
@@ -368,7 +368,7 @@ export function standsOn(
     const item = basis?.items.get(
       workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
     );
-    if (item) return { claim: item.claim, context: item.context };
+    if (item) return { claim: item.claim, context: item.basisHash };
   }
   const workbook = workbookCellsOf(verification, tableCache);
   const row = tableClaim(sentence, workbook, tableCache);

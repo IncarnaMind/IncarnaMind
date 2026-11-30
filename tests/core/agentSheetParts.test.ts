@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
+  addCoveredRange,
+  buildSheetFramingPlan,
+  firstUncoveredOffset,
   fitsSheetResultBound,
   jsonResultSize,
   orderFramingSheets,
@@ -7,6 +10,8 @@ import {
   SHEET_RESULT_MAX_BYTES,
   SHEET_RESULT_MAX_TOKENS,
   sheetContinuationNotice,
+  sheetNameOfCellRef,
+  sheetNameOfHeader,
 } from "../../src/core/agents/sheetParts";
 
 describe("workbook sheet result bound and paging (#3974)", () => {
@@ -167,5 +172,65 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       'Sheet "Notes":\nRow 1: Global note',
       'Sheet "Cover":\nRow 1: Cover note',
     ]);
+  });
+
+  test("two-class framing plan: Class 1 whole, cross-sheet Class 2 capped with reachable sheetsFrom, covered intervals handle skips and out-of-order fetches (#3974)", () => {
+    const notesClass2 = Array.from(
+      { length: 2_000 },
+      (_, i) => `Row ${i + 2}: Note ${i + 1} | ${"n".repeat(80)}`,
+    );
+    const plan = buildSheetFramingPlan(
+      [
+        {
+          headerLine: 'Sheet "Notes":',
+          class1Lines: ["Row 1: Note | Detail", "Row 2002: Units | £ thousands"],
+          class2Lines: notesClass2,
+        },
+        {
+          headerLine: 'Sheet "P&L (2025)" (A1:B2):',
+          class1Lines: ["Row 1: Item | FY25"],
+          class2Lines: ["Row 3: Own PL commentary"],
+        },
+      ],
+      ["P&L (2025)"],
+    );
+
+    expect(plan.class1End).toBe(3);
+    expect(plan.entries.slice(0, plan.class1End).map((e) => e.line)).toEqual([
+      "Row 1: Item | FY25",
+      "Row 1: Note | Detail",
+      "Row 2002: Units | £ thousands",
+    ]);
+    expect(plan.omittedCrossSheet).toHaveLength(1);
+    const omitted = plan.omittedCrossSheet[0];
+    expect(omitted?.sheet).toBe("Notes");
+    expect(omitted?.from).toBe(plan.autoEnd);
+    expect(omitted?.rows).toMatch(/^\d+–2001$/);
+
+    const pastCap = packWorkbookSheets({
+      sheets: [],
+      framingSheets: [],
+      plan,
+      from: omitted?.from,
+      buildResult: (partSheets, sheetsNext) => ({
+        sheets: partSheets,
+        ...(sheetsNext !== undefined && { sheetsNext }),
+      }),
+    });
+    expect(pastCap.sheets.length).toBeGreaterThan(0);
+    expect(fitsSheetResultBound({ sheets: pastCap.sheets, sheetsNext: pastCap.sheetsNext })).toBe(
+      true,
+    );
+
+    const covered: [number, number][] = [[0, 60]];
+    addCoveredRange(covered, 120, 180);
+    expect(firstUncoveredOffset(covered, [[0, 180]])).toBe(60);
+    addCoveredRange(covered, 60, 120);
+    expect(covered).toEqual([[0, 180]]);
+    expect(firstUncoveredOffset(covered, [[0, 180]])).toBeNull();
+
+    expect(sheetNameOfCellRef("'P&L (2025)'!B2")).toBe("P&L (2025)");
+    expect(sheetNameOfCellRef("'O''Brien'!A1")).toBe("O'Brien");
+    expect(sheetNameOfHeader('Sheet "P&L (2025)" (A1:B2):')).toBe("P&L (2025)");
   });
 });

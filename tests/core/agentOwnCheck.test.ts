@@ -11,6 +11,7 @@ import { EditorState } from "@tiptap/pm/state";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes, MIND_SETTINGS_FIELD } from "../../src/core";
+import { fitsSheetResultBound } from "../../src/core/agents/sheetParts";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   createWorkbookSnapshotPool,
@@ -3038,27 +3039,44 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Every metric value in the schedule is 42.",
       );
 
-      const tTaskStart = performance.now();
-      const bigTask = await task(agent, bigVer.mind.id);
-      const taskMs = performance.now() - tTaskStart;
-      expect(bigTask.sentences).toHaveLength(301);
+      let totalSentences = 0;
+      let totalMarked = 0;
+      let taskMs = 0;
+      let landMs = 0;
+      let batches = 0;
+      let lastReport: Reported | null = null;
+      while (batches < 20) {
+        const tTaskStart = performance.now();
+        const bigTask = await task(agent, bigVer.mind.id);
+        taskMs += performance.now() - tTaskStart;
+        expect(fitsSheetResultBound(bigTask)).toBe(true);
+        if (bigTask.sentences.length === 0) break;
+        batches += 1;
+        totalSentences += bigTask.sentences.length;
 
-      const tLandStart = performance.now();
-      const bigReport = structured<Reported>(
-        await report(
-          agent,
-          bigVer.mind.id,
-          bigTask.task,
-          bigTask.sentences.map((each) =>
-            each.row
-              ? { n: each.n, verdict: "supported", cites: [metricCite] }
-              : { n: each.n, verdict: "nothing to check" },
+        const tLandStart = performance.now();
+        const bigReport = structured<Reported>(
+          await report(
+            agent,
+            bigVer.mind.id,
+            bigTask.task,
+            bigTask.sentences.map((each) =>
+              each.row
+                ? { n: each.n, verdict: "supported", cites: [metricCite] }
+                : { n: each.n, verdict: "nothing to check" },
+            ),
           ),
-        ),
-      );
-      const landMs = performance.now() - tLandStart;
-      expect(bigReport).toMatchObject({ marked: 250, unreported: [], next: null });
-      // Target < 1000 ms (down from 49,500 ms O(N²) regression).
+        );
+        landMs += performance.now() - tLandStart;
+        expect(bigReport.unreported).toEqual([]);
+        totalMarked += bigReport.marked;
+        lastReport = bigReport;
+        if (bigReport.next === null) break;
+      }
+      expect(totalSentences).toBe(301);
+      expect(totalMarked).toBe(250);
+      expect(lastReport?.next).toBeNull();
+      // Target < 1000 ms total across bounded batches (down from 49,500 ms O(N²) regression).
       expect(taskMs).toBeLessThan(1_000);
       expect(landMs).toBeLessThan(1_000);
     });

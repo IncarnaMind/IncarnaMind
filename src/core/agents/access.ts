@@ -204,11 +204,17 @@ import {
 } from "./refusals";
 import type { AgentRequests, RequestNamed } from "./requests";
 import {
+  addCoveredRange,
+  buildSheetFramingPlan,
+  firstUncoveredOffset,
   jsonResultSize,
   orderFramingSheets,
   packWorkbookSheets,
   SHEET_RESULT_MAX_BYTES,
   SHEET_RESULT_MAX_TOKENS,
+  type SheetFramingInput,
+  type SheetFramingPlan,
+  sheetNameOfCellRef,
 } from "./sheetParts";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import { openTabs, TAB_FENCE } from "./tabs";
@@ -1075,7 +1081,11 @@ export interface AgentAccessDeps {
     mindId: string,
     documentIds: ReadonlySet<string>,
     libraryVersion?: string | null,
-  ): Judged<{ sheets: string[]; framingSheets: string[] }>;
+  ): Judged<{
+    sheets: string[];
+    framingSheets: string[];
+    sheetFraming?: readonly SheetFramingInput[];
+  }>;
   /** Marks a task's sentences with what the agent `agent` judged of them. */
   landJudged(
     mindId: string,
@@ -2638,42 +2648,83 @@ export function createAgentAccess(
   interface SheetPartsDelivery {
     mindId: string;
     framingSheets: readonly string[];
+    plan?: SheetFramingPlan;
     totalEntries: number;
-    nextUnread: number;
+    covered: [number, number][];
+    cellSheetByNumber: ReadonlyMap<number, string>;
   }
   const sheetDeliveryByTask = new Map<string, SheetPartsDelivery>();
   const activeSheetDeliveryByMind = new Map<string, string>();
+  const withoutRowText = (items: readonly AgentCheckSentence[]): AgentCheckSentence[] =>
+    items.map(({ rowText: _dropped, ...rest }) => rest);
   const prioritySheetsFor = (items: readonly { cell?: string }[]): string[] => {
     const names: string[] = [];
     for (const item of items) {
-      const bang = item.cell?.indexOf("!") ?? -1;
-      if (bang > 0 && item.cell) {
-        const name = item.cell.slice(0, bang);
-        if (!names.includes(name)) names.push(name);
-      }
+      const name = sheetNameOfCellRef(item.cell);
+      if (name && !names.includes(name)) names.push(name);
     }
     return names;
+  };
+  const cellSheetMapFor = (items: readonly { n: number; cell?: string }[]): Map<number, string> => {
+    const map = new Map<number, string>();
+    for (const item of items) {
+      const name = sheetNameOfCellRef(item.cell);
+      if (name) map.set(item.n, name.toUpperCase());
+    }
+    return map;
+  };
+  const omittedSheetLines = (plan: SheetFramingPlan | undefined): string[] =>
+    plan
+      ? plan.omittedCrossSheet.map((item) =>
+          t("agents.check.sheetsOmitted", {
+            sheet: item.sheet,
+            rows: item.rows,
+            from: item.from,
+          }),
+        )
+      : [];
+  const unreadSheetOffset = (
+    delivery: SheetPartsDelivery,
+    judged: readonly JudgedSentence[],
+  ): number | null => {
+    if (delivery.plan) {
+      const required: [number, number][] = [];
+      if (delivery.plan.class1End > 0) required.push([0, delivery.plan.class1End]);
+      for (const each of judged) {
+        const sheetKey = delivery.cellSheetByNumber.get(each.n);
+        if (!sheetKey) continue;
+        const ownRange = delivery.plan.class2RangeBySheet.get(sheetKey);
+        if (ownRange) required.push([ownRange[0], ownRange[1]]);
+      }
+      return firstUncoveredOffset(delivery.covered, required);
+    }
+    return firstUncoveredOffset(delivery.covered, [[0, delivery.totalEntries]]);
   };
   const recordSheetDelivery = (
     mindId: string,
     task: string,
     framingSheets: readonly string[],
+    plan: SheetFramingPlan | undefined,
     totalEntries: number,
+    deliveredEnd: number,
     sheetsNext: number | undefined,
+    sentences: readonly { n: number; cell?: string }[],
   ) => {
-    if (sheetsNext !== undefined) {
+    const hasOmitted = (plan?.omittedCrossSheet.length ?? 0) > 0;
+    if (sheetsNext !== undefined || hasOmitted) {
+      const covered: [number, number][] = deliveredEnd > 0 ? [[0, deliveredEnd]] : [];
       sheetDeliveryByTask.set(task, {
         mindId,
         framingSheets,
+        plan,
         totalEntries,
-        nextUnread: sheetsNext,
+        covered,
+        cellSheetByNumber: cellSheetMapFor(sentences),
       });
       activeSheetDeliveryByMind.set(mindId, task);
     } else {
       sheetDeliveryByTask.delete(task);
-      if (activeSheetDeliveryByMind.get(mindId) === task) {
-        activeSheetDeliveryByMind.delete(mindId);
-      }
+      activeSheetDeliveryByMind.delete(mindId);
     }
   };
   /** Every task this connection was given in a check IncarnaMind started, in the order given. */
@@ -2702,6 +2753,7 @@ export function createAgentAccess(
       passages: AgentCheckPassage[];
       sheets?: string[];
       framingSheets?: string[];
+      sheetFraming?: readonly SheetFramingInput[];
     }>
   > => {
     const take = (most: number) =>
@@ -2716,11 +2768,12 @@ export function createAgentAccess(
         : drawn;
     }
     draws += 1;
-    const { task, sheets, framingSheets } = drawn.value;
+    const { task, sheets, framingSheets, sheetFraming } = drawn.value;
     const sheetsKey = sheets ? JSON.stringify(sheets) : null;
     const sentSheets =
       sheets && (includeUnchangedSheets || sheetsKey !== lastSheetsKey) ? sheets : undefined;
     const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
+    const sentSheetFraming = sentSheets ? sheetFraming : undefined;
     heldTask = task;
     tasksGiven.push(task);
     let read: Awaited<ReturnType<typeof withPassages>>;
@@ -2753,6 +2806,7 @@ export function createAgentAccess(
         ...fit,
         ...(sentSheets && { sheets: sentSheets }),
         ...(sentFramingSheets && { framingSheets: sentFramingSheets }),
+        ...(sentSheetFraming && { sheetFraming: sentSheetFraming }),
       },
     };
   };
@@ -6033,14 +6087,29 @@ export function createAgentAccess(
                   value: {
                     sheets: [...activeDelivery.framingSheets],
                     framingSheets: [...activeDelivery.framingSheets],
+                    plan: activeDelivery.plan,
                   },
                 }
               : deps.checkSheets
-                ? deps.checkSheets(
-                    mind.id,
-                    checkReach(pairing),
-                    libraryVersionOf(pairing, scopeMindId),
-                  )
+                ? (() => {
+                    const found = deps.checkSheets(
+                      mind.id,
+                      checkReach(pairing),
+                      libraryVersionOf(pairing, scopeMindId),
+                    );
+                    return found.ok
+                      ? {
+                          ok: true as const,
+                          value: {
+                            sheets: found.value.sheets,
+                            framingSheets: found.value.framingSheets,
+                            plan: found.value.sheetFraming
+                              ? buildSheetFramingPlan(found.value.sheetFraming, [])
+                              : undefined,
+                          },
+                        }
+                      : found;
+                  })()
                 : (() => {
                     const found = deps.checkTask(
                       mind.id,
@@ -6054,6 +6123,9 @@ export function createAgentAccess(
                           value: {
                             sheets: found.value.sheets ?? [],
                             framingSheets: found.value.framingSheets ?? found.value.sheets ?? [],
+                            plan: found.value.sheetFraming
+                              ? buildSheetFramingPlan(found.value.sheetFraming, [])
+                              : undefined,
                           },
                         }
                       : found;
@@ -6062,29 +6134,36 @@ export function createAgentAccess(
             const buildPart = (
               partSheets: string[],
               sheetsNext: number | undefined,
-            ): AgentCheckTask => ({
-              mindId: mind.id,
-              title: mindName(mind),
-              task: activeTask ?? heldTask ?? lastDirectTask ?? "",
-              sentences: [],
-              how:
+            ): AgentCheckTask => {
+              const omitted =
+                sheetsNext === undefined &&
+                loaded.value.plan &&
+                sheetsFrom < loaded.value.plan.autoEnd
+                  ? omittedSheetLines(loaded.value.plan)
+                  : [];
+              const baseHow =
                 sheetsNext !== undefined
                   ? t("agents.check.sheetsMore", { from: sheetsNext })
-                  : t("agents.check.sheetsDone"),
-              ...(partSheets.length > 0 && { sheets: partSheets }),
-              ...(sheetsNext !== undefined && { sheetsNext }),
-            });
+                  : t("agents.check.sheetsDone");
+              return {
+                mindId: mind.id,
+                title: mindName(mind),
+                task: activeTask ?? heldTask ?? lastDirectTask ?? "",
+                sentences: [],
+                how: omitted.length > 0 ? `${baseHow}\n${omitted.join("\n")}` : baseHow,
+                ...(partSheets.length > 0 && { sheets: partSheets }),
+                ...(sheetsNext !== undefined && { sheetsNext }),
+              };
+            };
             const packed = packWorkbookSheets({
               sheets: loaded.value.sheets,
               framingSheets: loaded.value.framingSheets,
+              plan: loaded.value.plan,
               from: sheetsFrom,
               buildResult: buildPart,
             });
-            if (activeDelivery && sheetsFrom <= activeDelivery.nextUnread) {
-              activeDelivery.nextUnread = Math.max(
-                activeDelivery.nextUnread,
-                packed.sheetsNext ?? activeDelivery.totalEntries,
-              );
+            if (activeDelivery && packed.deliveredEnd > sheetsFrom) {
+              addCoveredRange(activeDelivery.covered, sheetsFrom, packed.deliveredEnd);
             }
             return {
               result: buildPart(packed.sheets, packed.sheetsNext),
@@ -6114,30 +6193,41 @@ export function createAgentAccess(
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
             workOut.checks(pairing.id, mind.id);
-            const { task, sentences, passages, sheets, framingSheets } = drawn.value;
+            const { task, sentences, passages, sheets, framingSheets, sheetFraming } = drawn.value;
             // A Note with nothing to check is answered from its marks, below, as by the link.
             if (sentences.length > 0 || share.all.size > 0) {
+              const plan =
+                sentences.length > 0 && sheetFraming && sheetFraming.length > 0
+                  ? buildSheetFramingPlan(sheetFraming, prioritySheetsFor(sentences))
+                  : undefined;
+              const omitted = omittedSheetLines(plan);
               const buildShared = (
                 partSheets: string[] | undefined,
                 sheetsNext: number | undefined,
-              ): AgentCheckTask => ({
-                mindId: mind.id,
-                title: mindName(mind),
-                task,
-                sentences,
-                ...(sentences.length > 0
-                  ? {
-                      passages,
-                      left: share.left,
-                      how:
-                        sheetsNext !== undefined
-                          ? `${t("agents.check.sheetsMore", { from: sheetsNext })}\n\n${how}`
-                          : how,
-                      ...(partSheets && partSheets.length > 0 && { sheets: partSheets }),
-                      ...(sheetsNext !== undefined && { sheetsNext }),
-                    }
-                  : { how: t("agents.check.allGiven") }),
-              });
+                partSentences: AgentCheckSentence[] = sentences,
+              ): AgentCheckTask => {
+                const prefixes = [
+                  ...(sheetsNext !== undefined
+                    ? [t("agents.check.sheetsMore", { from: sheetsNext })]
+                    : []),
+                  ...omitted,
+                ];
+                return {
+                  mindId: mind.id,
+                  title: mindName(mind),
+                  task,
+                  sentences: partSentences,
+                  ...(sentences.length > 0
+                    ? {
+                        passages,
+                        left: share.left,
+                        how: prefixes.length > 0 ? `${prefixes.join("\n")}\n\n${how}` : how,
+                        ...(partSheets && partSheets.length > 0 && { sheets: partSheets }),
+                        ...(sheetsNext !== undefined && { sheetsNext }),
+                      }
+                    : { how: t("agents.check.allGiven") }),
+                };
+              };
               const result =
                 sentences.length > 0 && sheets && sheets.length > 0
                   ? (() => {
@@ -6148,6 +6238,7 @@ export function createAgentAccess(
                       const packed = packWorkbookSheets({
                         sheets,
                         framingSheets: orderedFraming,
+                        plan,
                         from: undefined,
                         buildResult: (partSheets, sheetsNext) =>
                           buildShared(partSheets, sheetsNext),
@@ -6156,12 +6247,19 @@ export function createAgentAccess(
                         mind.id,
                         task,
                         orderedFraming,
+                        plan,
                         packed.totalEntries,
+                        packed.deliveredEnd,
                         packed.sheetsNext,
+                        sentences,
                       );
-                      return buildShared(packed.sheets, packed.sheetsNext);
+                      return buildShared(
+                        packed.sheets,
+                        packed.sheetsNext,
+                        packed.usedFraming ? sentences : withoutRowText(sentences),
+                      );
                     })()
-                  : buildShared(sheets, undefined);
+                  : buildShared(sheets, undefined, withoutRowText(sentences));
               return {
                 result,
                 count: sentences.length,
@@ -6178,7 +6276,7 @@ export function createAgentAccess(
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
-          const { task, sentences, sheets, framingSheets } = found.value;
+          const { task, sentences, sheets, framingSheets, sheetFraming } = found.value;
           const baseHow = howToJudge(mind.folderId);
           const buildDirect = (
             howText: string,
@@ -6206,19 +6304,29 @@ export function createAgentAccess(
             trackDelivery = false,
           ): AgentCheckTask => {
             if (!sheets || sheets.length === 0) {
+              if (trackDelivery) activeSheetDeliveryByMind.delete(mind.id);
               return buildDirect(howBase, partSentences, sheets, undefined, left, checked);
             }
-            const orderedFraming = orderFramingSheets(
-              framingSheets ?? sheets,
-              prioritySheetsFor(partSentences),
-            );
-            const withSheetsNotice = (sheetsNext: number | undefined) =>
-              sheetsNext !== undefined
-                ? `${t("agents.check.sheetsMore", { from: sheetsNext })}\n\n${howBase}`
-                : howBase;
+            const priorities = prioritySheetsFor(partSentences);
+            const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+            const plan =
+              sheetFraming && sheetFraming.length > 0
+                ? buildSheetFramingPlan(sheetFraming, priorities)
+                : undefined;
+            const omitted = omittedSheetLines(plan);
+            const withSheetsNotice = (sheetsNext: number | undefined) => {
+              const prefixes = [
+                ...(sheetsNext !== undefined
+                  ? [t("agents.check.sheetsMore", { from: sheetsNext })]
+                  : []),
+                ...omitted,
+              ];
+              return prefixes.length > 0 ? `${prefixes.join("\n")}\n\n${howBase}` : howBase;
+            };
             const packed = packWorkbookSheets({
               sheets,
               framingSheets: orderedFraming,
+              plan,
               from: undefined,
               buildResult: (partSheets, sheetsNext) =>
                 buildDirect(
@@ -6235,13 +6343,16 @@ export function createAgentAccess(
                 mind.id,
                 task,
                 orderedFraming,
+                plan,
                 packed.totalEntries,
+                packed.deliveredEnd,
                 packed.sheetsNext,
+                partSentences,
               );
             }
             return buildDirect(
               withSheetsNotice(packed.sheetsNext),
-              partSentences,
+              packed.usedFraming ? partSentences : withoutRowText(partSentences),
               packed.sheets,
               packed.sheetsNext,
               left,
@@ -6434,19 +6545,24 @@ export function createAgentAccess(
             judged.map((each) => each.n),
           );
         const pendingSheets = sheetDeliveryByTask.get(task);
-        if (pendingSheets && pendingSheets.nextUnread < pendingSheets.totalEntries) {
-          return {
-            result: {
+        if (pendingSheets && pendingSheets.mindId === mind.id) {
+          const uncovered = unreadSheetOffset(pendingSheets, judged);
+          if (uncovered !== null) {
+            const blocked: AgentReported = {
               mindId: mind.id,
               title: mindName(mind),
               marked: 0,
               unconfirmed: [],
               unreported: judged.map((each) => each.n),
-              next: t("agents.check.readSheetPartsFirst", { from: pendingSheets.nextUnread }),
-            },
-            count: 0,
-            documentIds: [],
-          };
+              next: t("agents.check.readSheetPartsFirst", { from: uncovered }),
+            };
+            return {
+              result: blocked,
+              count: 0,
+              documentIds: [],
+              summary: "unread-sheet-parts",
+            };
+          }
         }
         const scopeMindId =
           grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
@@ -6471,7 +6587,8 @@ export function createAgentAccess(
         const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
         // Told to report again what didn't land, the agent keeps the ask until nothing is left.
         const again = unconfirmed.length > 0 || unreported.length > 0;
-        if (!again && explainIn === null) deps.askedChecks.end(pairing.id, mind.id);
+        const moreDirect = !share && !again && trimmedDirectTasks.has(task);
+        if (!again && !moreDirect && explainIn === null) deps.askedChecks.end(pairing.id, mind.id);
         const lines = [
           ...(again
             ? [
@@ -6538,14 +6655,22 @@ export function createAgentAccess(
         notStopped(hears);
         const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
         if (next) lines.push(t("agents.check.more"));
+        const nextPlan =
+          next && share && next.sheetFraming && next.sheetFraming.length > 0
+            ? buildSheetFramingPlan(next.sheetFraming, prioritySheetsFor(next.sentences))
+            : undefined;
+        const nextOmitted = omittedSheetLines(nextPlan);
         const buildReported = (
           partSheets: string[] | undefined,
           sheetsNext: number | undefined,
         ): AgentReported => {
-          const nextLines =
-            sheetsNext !== undefined
-              ? [...lines, t("agents.check.sheetsMore", { from: sheetsNext })]
-              : lines;
+          const nextLines = [
+            ...lines,
+            ...(sheetsNext !== undefined
+              ? [t("agents.check.sheetsMore", { from: sheetsNext })]
+              : []),
+            ...nextOmitted,
+          ];
           const nextPayload =
             next && share
               ? {
@@ -6577,6 +6702,7 @@ export function createAgentAccess(
                 const packed = packWorkbookSheets({
                   sheets: next.sheets,
                   framingSheets: orderedFraming,
+                  plan: nextPlan,
                   from: undefined,
                   buildResult: (partSheets, sheetsNext) => buildReported(partSheets, sheetsNext),
                 });
@@ -6584,8 +6710,11 @@ export function createAgentAccess(
                   mind.id,
                   next.task,
                   orderedFraming,
+                  nextPlan,
                   packed.totalEntries,
+                  packed.deliveredEnd,
                   packed.sheetsNext,
+                  next.sentences,
                 );
                 return buildReported(packed.sheets, packed.sheetsNext);
               })()

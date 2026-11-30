@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { packWorkbookSheets } from "../../src/core/agents/sheetParts";
+import { buildSheetFramingPlan, packWorkbookSheets } from "../../src/core/agents/sheetParts";
 import { targetHash } from "../../src/shared/proposals";
 import {
   formatWorkbookColumnHeading,
@@ -1987,5 +1987,203 @@ describe("workbookTable shared rules (#3920)", () => {
       liveWorkbookSheets(twoTableSheet, alreadyHeadedStored, new Set(["1"]))?.["1"] ?? "";
     expect(noDupLive.split(WORKBOOK_FRAMING_HEADING)).toHaveLength(2);
     expect(noDupLive).toContain("Row 11: Units | All figures in £ thousands");
+  });
+
+  test("O(1) per-item memory and time on 5,000-row × 4,000-item sheet (#3974)", () => {
+    const rows: WorkbookRowInput[] = [
+      {
+        excelRow: 1,
+        sheetPage: 1,
+        isHeader: true,
+        cells: [mkCell("h1", "Item"), mkCell("h2", "FY25")],
+      },
+    ];
+    for (let r = 2; r <= 4001; r++) {
+      rows.push({
+        excelRow: r,
+        sheetPage: 1,
+        isHeader: false,
+        cells: [mkCell(`a${r}`, `Metric ${r}`), mkCell(`b${r}`, String(10_000 + r), true)],
+      });
+    }
+    for (let r = 4002; r <= 5000; r++) {
+      rows.push({
+        excelRow: r,
+        sheetPage: 1,
+        isHeader: false,
+        cells: [mkCell(`a${r}`, `Commentary ${r}`), mkCell(`b${r}`, `Note text ${"x".repeat(70)}`)],
+      });
+    }
+    const tables: WorkbookTableInput[] = [{ caption: "Big", headings: ["Item", "FY25"], rows }];
+    const stored = { "1": 'Sheet "Big":\nRow 1: Item | FY25\n… (4999 more rows omitted)' };
+
+    const heapBefore = process.memoryUsage().heapUsed;
+    const t0 = performance.now();
+    const basis = resolveWorkbookBasis(tables, stored, new Set(), new Set(["1"]));
+    const sheets = resolveWorkbookSheets(tables, stored, new Set(["1"]));
+    const elapsedMs = performance.now() - t0;
+    const heapDeltaMb = (process.memoryUsage().heapUsed - heapBefore) / (1024 * 1024);
+
+    expect(basis.items.size).toBeGreaterThanOrEqual(4_000);
+    expect(sheets?.["1"]?.class2Lines.length).toBe(999);
+    // CI-safe ceilings: O(N) stays well under 5,000 ms and 150 MB (vs OOM at >2 GB previously).
+    expect(elapsedMs).toBeLessThan(5_000);
+    expect(heapDeltaMb).toBeLessThan(150);
+  });
+
+  test("strict basis-vs-delivered invariant across full previews, fallback, parts, and capped modes × {50, 500, 5000} rows + second table (#3974)", () => {
+    for (const count of [50, 500, 5_000]) {
+      const notesRows: WorkbookRowInput[] = [
+        {
+          excelRow: 1,
+          sheetPage: 1,
+          isHeader: true,
+          cells: [mkCell(`n-${count}-h1`, "Note"), mkCell(`n-${count}-h2`, "Detail")],
+        },
+        ...Array.from({ length: count }, (_, idx) => ({
+          excelRow: idx + 2,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            mkCell(`n-${count}-a${idx}`, `Note ${idx + 1}`),
+            mkCell(`n-${count}-b${idx}`, `Detail ${idx + 1} ${"d".repeat(75)}`),
+          ],
+        })),
+        {
+          excelRow: count + 2,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [mkCell(`n-${count}-ua`, "Units"), mkCell(`n-${count}-ub`, "£ thousands")],
+        },
+      ];
+      const plTables: WorkbookTableInput[] = [
+        { caption: "Notes", headings: ["Note", "Detail"], rows: notesRows },
+        {
+          caption: "PL",
+          headings: ["Item", "Unit", "FY25"],
+          rows: [
+            {
+              excelRow: 1,
+              sheetPage: 2,
+              isHeader: true,
+              cells: [
+                mkCell(`p-${count}-h1`, "Item"),
+                mkCell(`p-${count}-h2`, "Unit"),
+                mkCell(`p-${count}-h3`, "FY25"),
+              ],
+            },
+            {
+              excelRow: 2,
+              sheetPage: 2,
+              isHeader: false,
+              cells: [
+                mkCell(`p-${count}-a2`, "Revenue"),
+                mkCell(`p-${count}-b2`, "£k"),
+                mkCell(`p-${count}-c2`, "120", true),
+              ],
+            },
+          ],
+        },
+        {
+          caption: "PL Footnotes",
+          headings: ["Key", "Value"],
+          rows: [
+            {
+              excelRow: 10,
+              sheetPage: 2,
+              isHeader: true,
+              cells: [mkCell(`f-${count}-h1`, "Key"), mkCell(`f-${count}-h2`, "Value")],
+            },
+            {
+              excelRow: 11,
+              sheetPage: 2,
+              isHeader: false,
+              cells: [mkCell(`f-${count}-a11`, "Basis"), mkCell(`f-${count}-b11`, "Audited IFRS")],
+            },
+          ],
+        },
+      ];
+      const stored = {
+        "1": `Sheet "Notes":\nRow 1: Note | Detail\n… (${count + 1} more rows omitted)`,
+        "2": 'Sheet "PL":\nRow 1: Item | Unit | FY25\nRow 2: Revenue | £k | 120\n… (2 more rows omitted)',
+      };
+      const imported = new Set(["1", "2"]);
+      const basis = resolveWorkbookBasis(plTables, stored, new Set(), imported);
+      const resolved = resolveWorkbookSheets(plTables, stored, imported);
+      if (!resolved) throw new Error("Missing resolved sheets.");
+
+      const sheets = [resolved["1"]?.text ?? "", resolved["2"]?.text ?? ""];
+      const framingSheets = [resolved["1"]?.framingText ?? "", resolved["2"]?.framingText ?? ""];
+      const plan = buildSheetFramingPlan(
+        [resolved["1"], resolved["2"]].flatMap((s) =>
+          s
+            ? [{ headerLine: s.headerLine, class1Lines: s.class1Lines, class2Lines: s.class2Lines }]
+            : [],
+        ),
+        ["PL"],
+      );
+
+      // Collect everything automatically delivered across parts (stops at plan.autoEnd).
+      const deliveredParts: string[] = [];
+      let cursor: number | undefined;
+      for (let step = 0; step < 20; step++) {
+        const packed = packWorkbookSheets({
+          sheets,
+          framingSheets,
+          plan,
+          from: cursor,
+          buildResult: (partSheets, sheetsNext) => ({
+            sheets: partSheets,
+            ...(sheetsNext !== undefined && { sheetsNext }),
+          }),
+        });
+        deliveredParts.push(...packed.sheets);
+        cursor = packed.sheetsNext;
+        if (cursor === undefined) break;
+      }
+      const deliveredText = deliveredParts.join("\n");
+
+      const revItem = basis.items.get(workbookItemKey(`p-${count}-c2`, 0, "120"));
+      expect(revItem?.rowText).toBe("Row 2: Item: Revenue | Unit: £k | FY25: 120");
+      const basisContext = revItem?.context ?? "";
+
+      // Every Class 1 line + second table framing on PL is in BOTH basis and delivered output.
+      expect(basisContext).toContain(`Row ${count + 2}: Units | £ thousands`);
+      expect(deliveredText).toContain(`Row ${count + 2}: Units | £ thousands`);
+      expect(basisContext).toContain("Row 11: Basis | Audited IFRS");
+      expect(deliveredText).toContain("Row 11: Basis | Audited IFRS");
+
+      if (count === 5_000) {
+        // Capped mode: last Notes commentary row (past 4-part cap) is in NEITHER delivered NOR basis!
+        const omittedLine = `Row ${count + 1}: Note ${count} | Detail ${count} ${"d".repeat(75)}`;
+        expect(plan.omittedCrossSheet).toHaveLength(1);
+        expect(deliveredText).not.toContain(omittedLine);
+        expect(basisContext).not.toContain(omittedLine);
+
+        // Editing an omitted cross-sheet Class 2 row invalidates 0 marks on PL!
+        const editedNotesRows = notesRows.map((row) =>
+          row.excelRow === count + 1
+            ? {
+                ...row,
+                cells: [
+                  mkCell(`n-${count}-a${count - 1}`, `Note ${count}`),
+                  mkCell(`n-${count}-b${count - 1}`, `EDITED ${count} ${"e".repeat(75)}`),
+                ],
+              }
+            : row,
+        );
+        const [notesTable, ...restTables] = plTables;
+        if (!notesTable) throw new Error("Missing Notes table.");
+        const editedBasis = resolveWorkbookBasis(
+          [{ ...notesTable, rows: editedNotesRows }, ...restTables],
+          stored,
+          new Set(),
+          imported,
+        );
+        expect(editedBasis.items.get(workbookItemKey(`p-${count}-c2`, 0, "120"))?.basisHash).toBe(
+          revItem?.basisHash,
+        );
+      }
+    }
   });
 });

@@ -29,6 +29,7 @@ import {
   resolveWorkbookBasisWithActiveSkips,
   resolveWorkbookSheets,
   unmarkedRowAboveChanged,
+  type WorkbookSheetFraming,
   type WorkbookTableInput,
   workbookItemKey,
 } from "../../../shared/workbookTable";
@@ -144,6 +145,8 @@ export interface CheckTask {
   sheets?: string[];
   /** Framing-row-only sheet text from the same resolved rows, used when full previews pass the Tool result bound (#3974). */
   framingSheets?: string[];
+  /** Two-class framing inputs (Class 1 units/headers/preamble, Class 2 commentary) per sheet (#3974). */
+  sheetFraming?: WorkbookSheetFraming[];
   /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
   drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
 }
@@ -355,8 +358,8 @@ function workbookSheetsOf(
   blocks: Y.XmlFragment,
   verification: Verification | null,
   handoutTables?: readonly WorkbookTableInput[],
-): { sheets: string[]; framingSheets: string[] } {
-  if (!verification) return { sheets: [], framingSheets: [] };
+): { sheets: string[]; framingSheets: string[]; sheetFraming: WorkbookSheetFraming[] } {
+  if (!verification) return { sheets: [], framingSheets: [], sheetFraming: [] };
   const resolvedSheets =
     handoutTables && verification.sheets
       ? resolveWorkbookSheets(
@@ -368,7 +371,7 @@ function workbookSheetsOf(
   const liveSheets = resolvedSheets
     ? Object.fromEntries(Object.entries(resolvedSheets).map(([page, each]) => [page, each.text]))
     : liveSheetText(blocks, verification);
-  if (!liveSheets) return { sheets: [], framingSheets: [] };
+  if (!liveSheets) return { sheets: [], framingSheets: [], sheetFraming: [] };
   const sortedPages = Object.keys(liveSheets).sort((a, b) => Number(a) - Number(b));
   const sheets = sortedPages.flatMap((page) => {
     const text = liveSheets[page];
@@ -380,7 +383,21 @@ function workbookSheetsOf(
         return text !== undefined && text !== "" ? [text] : [];
       })
     : sheets;
-  return { sheets, framingSheets };
+  const sheetFraming: WorkbookSheetFraming[] = resolvedSheets
+    ? sortedPages.flatMap((page) => {
+        const entry = resolvedSheets[page];
+        return entry && (entry.class1Lines.length > 0 || entry.class2Lines.length > 0)
+          ? [
+              {
+                headerLine: entry.headerLine,
+                class1Lines: entry.class1Lines,
+                class2Lines: entry.class2Lines,
+              },
+            ]
+          : [];
+      })
+    : [];
+  return { sheets, framingSheets, sheetFraming };
 }
 
 export interface HandoutWorkbook {
@@ -813,7 +830,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : undefined,
         );
         const workbookCells = workbookCellsOf(verification, tableCache);
-        const { sheets, framingSheets } = workbookSheetsOf(blocks, verification, handoutTables);
+        const { sheets, framingSheets, sheetFraming } = workbookSheetsOf(
+          blocks,
+          verification,
+          handoutTables,
+        );
         return {
           ok: true,
           value: {
@@ -835,6 +856,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),
+            ...(sheetFraming.length > 0 && { sheetFraming }),
             ...(draw && {
               drawn: {
                 cited: sentences.map((sentence) => sentence.cited),
@@ -851,7 +873,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       mindId: string,
       reach: ReadonlySet<string>,
       agentLibraryVersion?: string | null,
-    ): Judged<{ sheets: string[]; framingSheets: string[] }> {
+    ): Judged<{
+      sheets: string[];
+      framingSheets: string[];
+      sheetFraming: WorkbookSheetFraming[];
+    }> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
       if (!scope.ok) return scope;

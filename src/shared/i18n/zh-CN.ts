@@ -8267,12 +8267,14 @@ export const zhCN = {
     "工作簿内容还有后续部分：请先用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完剩余部分后再做判断。",
   "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
   "agents.check.moreSentences":
-    "这些之后还有 {left} 句待核对：对此 task 调用 report_check 后，请再次调用 check_mind_yourself 核对其余句子。",
+    "这些之后还有 {left} 句未核对：对此 task 调用 report_check 后，请再次调用 check_mind_yourself 核对其余句子。",
   "agents.check.moreDirect":
     "这篇笔记里还有未核对的句子，请再次调用 check_mind_yourself 继续核对。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",
   "agents.check.readSheetPartsFirst":
     "提交判断前请先读完工作簿的其余部分：请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完后再调用 report_check。",
+  "agents.check.sheetsOmitted":
+    "工作表“{sheet}”：说明行 {rows} 未给出（已达 4 部分上限）；如需阅读，请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself。",
   "agents.check.changeTakesNone":
     "第 {sentences} 句的修改没有保留：这个结论的句子不需要修改。这句无需再做什么。",
   "agents.check.changeSame":

@@ -8850,6 +8850,8 @@ export const en = {
   "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
   "agents.check.readSheetPartsFirst":
     "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
+  "agents.check.sheetsOmitted":
+    'Sheet "{sheet}": commentary rows {rows} not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} to read them.',
   // Why a change given with a sentence wasn't kept (#3715). One that its verdict takes none of asks
   // for nothing more, so that the line never reads as a reason to report a sentence otherwise.
   "agents.check.changeTakesNone":
