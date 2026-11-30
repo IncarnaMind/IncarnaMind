@@ -245,7 +245,8 @@ export function documentTableInput(
     };
   }
   const shown = [...new Set(rows.map((row) => row.unit))];
-  const [from, to] = [shown[0] ?? first.unit, shown.at(-1) ?? first.unit];
+  const from = shown.length > 0 ? Math.min(...shown) : first.unit;
+  const to = shown.length > 0 ? Math.max(...shown) : first.unit;
   const unit = units.find((each) => each.page === first.unit);
   const location = unit ? unitLocation(unit) : null;
   const citation: Citation = {

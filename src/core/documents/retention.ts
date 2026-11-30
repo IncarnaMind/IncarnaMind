@@ -85,7 +85,7 @@ interface Row {
 }
 
 const isUnit = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 1;
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 
 function parseKind(kind: unknown): RetentionKind {
   const known = RETENTION_KINDS.find((each) => each === kind);
@@ -125,6 +125,31 @@ function parseVersion(input: unknown): RetainedVersion {
   return { documentId, contentHash, pageFrom, pageTo, location };
 }
 
+/** Why `input` can't be retained, or null when `retain` accepts it (#3961). */
+export function retainedVersionProblem(input: unknown): string | null {
+  try {
+    parseVersion(input);
+    return null;
+  } catch (error) {
+    return error instanceof InvalidInputError ? error.message : String(error);
+  }
+}
+
+/** Normalizes a stored row's Unit range so reversed or half-missing ranges from earlier versions still read (#3961). */
+function normalizedStoredUnits(
+  pageFrom: number | null,
+  pageTo: number | null,
+): { pageFrom: number | null; pageTo: number | null } {
+  if (isUnit(pageFrom) && isUnit(pageTo)) {
+    return { pageFrom: Math.min(pageFrom, pageTo), pageTo: Math.max(pageFrom, pageTo) };
+  }
+  return { pageFrom: null, pageTo: null };
+}
+
+/** Reads a stored Unit, as none when an earlier version stored one too large to read as a number (#3961). */
+const storedUnit = (column: "page_from" | "page_to") =>
+  `CASE WHEN ${column} BETWEEN 1 AND ${Number.MAX_SAFE_INTEGER} THEN ${column} END AS ${column}`;
+
 /**
  * A row as a version. A Location of a kind a newer version wrote reads as
  * none, so retaining the same version without a Location keeps that row, and
@@ -133,8 +158,7 @@ function parseVersion(input: unknown): RetainedVersion {
 const toVersion = (row: Row): RetainedVersion => ({
   documentId: row.document_id,
   contentHash: row.content_hash,
-  pageFrom: row.page_from,
-  pageTo: row.page_to,
+  ...normalizedStoredUnits(row.page_from, row.page_to),
   location: parseLocation(row.location),
 });
 
@@ -151,7 +175,8 @@ const keyOf = (version: RetainedVersion) =>
 export function createVersionRetention(db: Database, now: () => string) {
   const ownRows = (kind: RetentionKind, ownerId: string) =>
     db.all<Row>(
-      `SELECT id, document_id, content_hash, page_from, page_to, location FROM retained_versions
+      `SELECT id, document_id, content_hash, ${storedUnit("page_from")}, ${storedUnit("page_to")}, location
+       FROM retained_versions
        WHERE kind = ? AND owner_id = ? AND deleted_at IS NULL ORDER BY rowid`,
       [kind, ownerId],
     );
@@ -262,7 +287,8 @@ export function createVersionRetention(db: Database, now: () => string) {
       kinds?: readonly RetentionKind[],
     ): void {
       const rows = db.all<Omit<Row, "id" | "location">>(
-        `SELECT document_id, content_hash, page_from, page_to FROM retained_versions
+        `SELECT document_id, content_hash, ${storedUnit("page_from")}, ${storedUnit("page_to")}
+         FROM retained_versions
          WHERE deleted_at IS NULL AND document_id IN (SELECT value FROM json_each(?1))
            AND (?2 IS NULL OR kind IN (SELECT value FROM json_each(?2)))`,
         [JSON.stringify([...documentIds]), kinds ? JSON.stringify(kinds) : null],
@@ -271,8 +297,7 @@ export function createVersionRetention(db: Database, now: () => string) {
         const units = {
           documentId: row.document_id,
           contentHash: row.content_hash,
-          pageFrom: row.page_from,
-          pageTo: row.page_to,
+          ...normalizedStoredUnits(row.page_from, row.page_to),
         };
         addCitedUnit(units, documentIds, cited);
       }

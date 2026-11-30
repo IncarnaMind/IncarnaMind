@@ -47,6 +47,12 @@ function onReplyCheckEnd(end: ReplyCheckEnd): void {
         problem: end.problem ?? "failed",
         ...(end.marked && { marked: true }),
       };
+    } else if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
+      next[end.turnId] = {
+        ...current,
+        state: "failed",
+        problem: "evidence-unkept",
+      };
     } else {
       delete next[end.turnId];
     }

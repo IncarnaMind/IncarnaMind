@@ -377,7 +377,15 @@ function directAccess({
     }),
     landJudged: () => ({
       ok: true,
-      value: { marked: 1, unconfirmed: [], unreported: [], changesNotKept: [], explainIn: null },
+      value: {
+        marked: 1,
+        unconfirmed: [],
+        unreported: [],
+        unknown: [],
+        changesNotKept: [],
+        explainIn: null,
+        evidenceUnkept: [],
+      },
     }),
     giveBack: () => undefined,
     trim: () => undefined,

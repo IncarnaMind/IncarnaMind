@@ -211,6 +211,17 @@ export function defaultCutNotice(
   return `Shortened ${list} to fit the result size limit. ${where}`;
 }
 
+/**
+ * The field a cut notice joins: a check's `more` or a report's `next`, whose `left` is a count and
+ * not text (#3974), else `left`.
+ */
+function noticeSlotOf(rec: Record<string, unknown>): string {
+  if (typeof rec.left === "number" || "sentences" in rec || "marked" in rec) {
+    return "next" in rec ? "next" : "more";
+  }
+  return "left";
+}
+
 function withCutNotice<R extends object>(
   shaped: R,
   cutFields: ReadonlySet<string>,
@@ -219,7 +230,7 @@ function withCutNotice<R extends object>(
   if (cutFields.size === 0) return shaped;
   const rec = shaped as Record<string, unknown>;
   const notice = describeCut([...cutFields], rec);
-  const slot = typeof rec.left === "number" ? ("next" in rec ? "next" : "more") : "left";
+  const slot = noticeSlotOf(rec);
   const prior = typeof rec[slot] === "string" && rec[slot] !== "" ? (rec[slot] as string) : null;
   return { ...rec, [slot]: prior ? `${prior} ${notice}` : notice } as R;
 }
@@ -236,6 +247,7 @@ const ACK_KEYS = [
   "version",
   "marked",
   "task",
+  "sheetsNext",
   "title",
   "folder",
   "path",
@@ -292,7 +304,7 @@ export function ensureResultFits<R extends object>(
   }
   // Preserve resource identity and write status so committed writes are never retried (#3941).
   const rec = result as Record<string, unknown>;
-  const noticeSlot = typeof rec.left === "number" ? ("next" in rec ? "next" : "more") : "left";
+  const noticeSlot = noticeSlotOf(rec);
   const allKeys = Object.keys(rec);
   const rawNotice = describeCut(allKeys.length > 0 ? allKeys : ["result"], rec);
   const ack: Record<string, unknown> = {};

@@ -7,7 +7,12 @@
  * all, leaves the check to the link.
  */
 import type { Logger, OwnAiClient, OwnAiEnd, OwnAiFailure, OwnAiRunner } from "../adapters";
-import { type CheckShare, newCheckShare, releaseUnlanded } from "../answers/checks/judgedOutside";
+import {
+  type CheckShare,
+  markRefused,
+  newCheckShare,
+  releaseUnlanded,
+} from "../answers/checks/judgedOutside";
 import type {
   AgentLaunch,
   AgentPairing,
@@ -19,7 +24,13 @@ import type {
   ReplyCheckEnd,
 } from "../api";
 import { TranslatableError } from "../errors";
-import { CHECK_RUN_TOOLS, type RunCall, replyTargetId } from "./askedChecks";
+import {
+  CHECK_RUN_TOOLS,
+  type CheckRefusalCause,
+  type CheckRun,
+  type RunCall,
+  replyTargetId,
+} from "./askedChecks";
 
 /** IncarnaMind's instructions for the run; the Note's text reaches the agent only through the Tools. */
 const INSTRUCTIONS = [
@@ -84,6 +95,7 @@ export interface OwnAiChecksOptions {
     stopped?: () => boolean,
     share?: CheckShare,
     called?: (call: RunCall) => void,
+    onRepeated?: CheckRun["onRepeated"],
     withdrawAsk?: boolean,
   ): {
     launch: AgentLaunch;
@@ -96,6 +108,7 @@ export interface OwnAiChecksOptions {
     scopeMindId: string,
     stopped?: () => boolean,
     called?: (call: RunCall) => void,
+    onRepeated?: CheckRun["onRepeated"],
   ): {
     launch: AgentLaunch;
     waitForToolsListed?(signal: AbortSignal): Promise<void>;
@@ -116,6 +129,8 @@ export interface OwnAiChecksOptions {
   toJudge?(mindId: string): number;
   /** Of the sentences a Note's check is to judge and the Note still holds, how many carry a result. */
   progress(mindId: string, share: CheckShare): { done: number; total: number };
+  /** Marks any unrepaired sentences from unretainable evidence as not checked and returns the count (#3961). */
+  finalizeUnkept?(mindId: string, share?: CheckShare): number;
   /** How long a Note's check may take, all its runs together: 15 minutes unless a test says. */
   checkMs?: number;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
@@ -282,8 +297,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     };
     running.set(target.targetId, active);
     const share = target.kind === "note" ? newCheckShare() : undefined;
+    const runGrants = new Set<{ end(): Promise<void> }>();
     let landed = false;
     let marks = false;
+    let anyRefused = false;
+    let refusedProblem: CheckRefusalCause | null = null;
     let lost: OwnAiCheckProblem | null = null;
     let begun = false;
     let told: (start: OwnAiCheckStart) => void = () => undefined;
@@ -314,7 +332,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     // Only the check's own calls count for it: the agent's other connections, the User's own
     // session among them, may check the same Note meanwhile (#3955).
     const called = (call: RunCall) => {
-      if (call.tool === "report_check" && call.outcome === "done") {
+      if (
+        call.tool === "report_check" &&
+        call.outcome === "done" &&
+        call.summary !== "unread-sheet-parts"
+      ) {
         landed = true;
         // A report's count is the marks it made.
         if ((call.count ?? 0) > 0) marks = true;
@@ -339,14 +361,6 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         }
       }
     };
-    const makeGrant = (withdrawAsk: boolean) =>
-      target.kind === "reply" && options.replyCheckGrant
-        ? options.replyCheckGrant(pairing.id, target.turnId, target.scopeMindId, stopped, called)
-        : options.checkGrant(pairing.id, target.scopeMindId, stopped, share, called, withdrawAsk);
-    // OpenCode waits on its own MCP shim's tools/list before prompting: each parallel run gets its
-    // own grant (all sharing `share`) so siblings never race on one readiness signal (#3967).
-    const sharedGrant = client === "opencode" ? null : makeGrant(true);
-    const openGrants = new Set<ReturnType<typeof makeGrant>>(sharedGrant ? [sharedGrant] : []);
     const offReach = options.onReachChange(() => {
       lost ??= options.heldBack(pairing, target.scopeMindId);
       if (lost) stop.abort();
@@ -386,25 +400,39 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     async function finish(): Promise<void> {
       over = true;
       offReach();
-      await Promise.all([...openGrants].map((each) => each.end()));
-      openGrants.clear();
+      await Promise.all([...runGrants].map((grant) => grant.end()));
+      runGrants.clear();
       running.delete(target.targetId);
+      const unkept =
+        !signal.aborted && !lost ? (options.finalizeUnkept?.(target.targetId, share) ?? 0) : 0;
+      if (unkept > 0) landed = true;
+      const now = progressOf();
+      const remaining = now ? Math.max(0, now.total - now.done) : 0;
+      const notChecked = remaining + unkept;
       // A check that judged every sentence is done whatever limit ended its runs, its own clock
       // too; one stopped part way keeps the marks that landed, and its line says so (#3955).
       const marked = marks ? { marked: true as const } : {};
-      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "marked"> = lost
+      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked"> = lost
         ? { outcome: "failed", problem: lost }
         : signal.aborted && !outOfTime()
           ? { outcome: "stopped", problem: null }
           : landed && judgedAll()
-            ? { outcome: "landed", problem: null }
+            ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
             : outOfTime()
               ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
               : failed
                 ? { outcome: "failed", problem: PROBLEM_OF[failed], ...marked }
-                : landed
-                  ? { outcome: "landed", problem: null }
-                  : { outcome: "failed", problem: "no-marks" };
+                : landed && anyRefused
+                  ? {
+                      outcome: "failed",
+                      problem: "partly-checked",
+                      ...(notChecked > 0 && { unkept: notChecked }),
+                    }
+                  : landed
+                    ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+                    : anyRefused
+                      ? { outcome: "failed", problem: refusedProblem ?? "failed" }
+                      : { outcome: "failed", problem: "no-marks" };
       if (!begun) {
         // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
         // is leaves the check to the link with nothing said; any other says why in the press's line.
@@ -440,8 +468,41 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       runs += 1;
       live += 1;
       const first = runs === 1;
-      const runGrant = sharedGrant ?? makeGrant(first);
-      if (!sharedGrant) openGrants.add(runGrant);
+      const runStop = new AbortController();
+      const runStopped = () => stopped() || runStop.signal.aborted;
+      // Each run gets its own grant so a late repeated refusal aborts ONLY that run (#3961), and an
+      // OpenCode run waits for its own Tools to be listed, never a sibling's (#3967).
+      const onRunRepeated: NonNullable<CheckRun["onRepeated"]> = (detail) => {
+        anyRefused = true;
+        refusedProblem ??= detail?.cause ?? "failed";
+        if (share && detail) markRefused(share, detail.tasks, detail.numbers);
+        runStop.abort();
+      };
+      const runGrant =
+        target.kind === "reply" && options.replyCheckGrant
+          ? options.replyCheckGrant(
+              pairing.id,
+              target.turnId,
+              target.scopeMindId,
+              runStopped,
+              called,
+              onRunRepeated,
+            )
+          : options.checkGrant(
+              pairing.id,
+              target.scopeMindId,
+              runStopped,
+              share,
+              called,
+              onRunRepeated,
+              first,
+            );
+      runGrants.add(runGrant);
+      const endRunGrant = async (): Promise<void> => {
+        if (!runGrants.delete(runGrant)) return;
+        await runGrant.end();
+      };
+      const runSignal = AbortSignal.any([signal, runStop.signal]);
       void runner
         .run({
           client,
@@ -450,7 +511,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           tools: CHECK_RUN_TOOLS,
           instructions: share ? NOTE_INSTRUCTIONS : INSTRUCTIONS,
           prompt,
-          signal,
+          signal: runSignal,
           started() {
             if (!first) return;
             begun = true;
@@ -465,7 +526,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           },
         })
         .catch((error: unknown): OwnAiEnd => {
-          if (!signal.aborted) {
+          if (!runSignal.aborted) {
             options.log.warn("agents.ownCheckFailed", {
               error: error instanceof Error ? error.name : "unknown",
             });
@@ -473,17 +534,27 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           return { kind: "failed", reason: "other" };
         })
         .then(async (end) => {
-          if (!sharedGrant) {
-            openGrants.delete(runGrant);
-            await runGrant.end();
-          }
+          // End this run's grant as soon as it settles so its token never outlives its run (#3961).
+          await endRunGrant();
           live -= 1;
           if (first) firstEnd = end;
-          if (end.kind === "failed" && (failed === null || rank(end.reason) < rank(failed))) {
+          if (
+            !runStop.signal.aborted &&
+            end.kind === "failed" &&
+            (failed === null || rank(end.reason) < rank(failed))
+          ) {
             failed = end.reason;
           }
-          if (live === 0 && end.kind === "finished" && orphansLeft()) runOne();
-          else if (live === 0) void finish();
+          if (
+            live === 0 &&
+            failed === null &&
+            (end.kind === "finished" || runStop.signal.aborted) &&
+            orphansLeft()
+          ) {
+            runOne();
+          } else if (live === 0) {
+            void finish();
+          }
         });
     }
 
