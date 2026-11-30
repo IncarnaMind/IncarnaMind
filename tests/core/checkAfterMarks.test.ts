@@ -2197,11 +2197,13 @@ describe("Check integrity after marks (#3961)", () => {
       );
       const db = openDatabase(join(dataDir, DATABASE_FILE));
       try {
-        const kept = db.all<{ pages: string }>(
-          "SELECT CAST(page_from AS TEXT) AS pages FROM retained_versions WHERE owner_id = ? AND deleted_at IS NULL",
-          [mind.id],
-        );
-        expect(kept.map(({ pages }) => pages)).not.toContain(String(unit));
+        const rows = (where: string) =>
+          db.all<{ id: string }>(
+            `SELECT id FROM retained_versions WHERE owner_id = ? AND deleted_at IS NULL AND ${where}`,
+            [mind.id, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
+          );
+        expect(rows("(page_from > ? OR page_to > ?)")).toEqual([]);
+        expect(rows("(page_from <= ? AND page_to <= ? OR page_from IS NULL)")).not.toEqual([]);
       } finally {
         db.close();
       }
