@@ -9201,7 +9201,37 @@ export const en = {
   "agents.propose.formula":
     "In {name}, a Citation sits between two dollar signs, which read as a formula: write it outside them.",
   "agents.propose.table":
-    "The text for {name} has lines that read as a table’s rows but make no table.",
+    "The text for {name} has lines that read as a table’s rows but make no table: send a table with its heading row and a | --- | row under it, or rows alone after one of a table’s cells.",
+  "agents.propose.tableTwice":
+    "{name} changes a table another change in this call changes too: send the table once, whole, to its name.",
+  "agents.propose.tableAndText":
+    "{name} is in a table: send one table alone, which replaces it there, and other text as a change of its own after the table.",
+  "agents.propose.tableWidth":
+    "In {name}, a row has {sent} cells and the table has {expected} columns: send each row with {expected} cells, an empty one as | |.",
+  "agents.propose.tableHandle":
+    "In {name}, {handle} isn’t a footnote or Citation this table or cell holds, or comes twice: keep each footnote’s and Citation’s handle once, in its cell, as read_mind gave it. To move one to another cell, send the table whole to its name.",
+  "agents.propose.tableParagraphs":
+    "{names} are one cell’s paragraphs: send that cell with each paragraph’s name before its words, as read_mind gave them, or change each paragraph by its name.",
+  "agents.propose.tableLarge":
+    "So many rows of the table {name} is in change at once that they can’t be told apart: change its rows or cells by their names, or send new rows after a cell.",
+  "agents.propose.figureHandle":
+    "In {name}, {handle} isn’t a calculated figure this paragraph or table holds, or comes twice: keep each [figure:n] once, where read_mind gave it, or leave it out to take the figure out.",
+  "agents.propose.tableFigureHandle":
+    "In {name}, {handle} isn’t a calculated figure this table or cell holds, or comes twice: keep each [figure:n] once, in its cell, as read_mind gave it, or leave it out to take the figure out. To move one to another cell, send the table whole to its name.",
+  "agents.propose.figureShown":
+    "In {name}, {handle} shows another figure than the calculated figure it names: keep it as {kept}, as read_mind gave it, or leave it out to take the figure out.",
+  "agents.propose.figureWords":
+    "In {name}, {figure} is a calculated figure: keep its {handle} where read_mind gave it, or leave both out to take it out. Written as words, it would no longer be calculated.",
+  "agents.propose.tableAlign":
+    "In {name}, only the table’s alignment differs from what read_mind gave, and propose_changes doesn’t write alignment: the User sets it in the table. Send --- under each heading, as read_mind gave it.",
+  "agents.propose.tableGone":
+    "{name} is in a table, row or column you took out, so it is gone: read the note again with named before you change that table.",
+  "agents.propose.tableHeading":
+    "{name} is in the table’s heading row, which a table keeps: change its cells’ words by their names, or send the table whole to its name with the heading row it should have.",
+  "agents.propose.tableRowTwice":
+    "{name} is a cell of a table’s row, and the rows sent to it take that row’s place, yet one of them is a row the table has already: send only the rows that take that row’s place, or the table whole to its name.",
+  "agents.propose.tableMerged":
+    "The table {name} is in has merged cells, so its rows and columns stay as they are: change its cells’ words by their names.",
   "agents.propose.lost":
     "In {name}, a Citation sits where it can’t stay one, such as in a formula or a link’s address: write it after the words it cites.",
   "agents.propose.visualAdded":
