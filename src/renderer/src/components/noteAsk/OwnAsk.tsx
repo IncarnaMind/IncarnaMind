@@ -188,8 +188,14 @@ function useFit(
   const [fit, setFit] = useState<{ room: number | null; tight: Tight }>({ room: null, tight: 0 });
   const [seen, setSeen] = useState({ shown: true, reachable: true });
   const [view, setView] = useState(0);
-  // What the card needs at each step it has been measured at, while its width and contents hold.
-  const needs = useRef<{ key: string; at: Partial<Record<Tight, number>> }>({ key: "", at: {} });
+  // One fitting: what the card needs at each step it has been measured at, while it asks the same
+  // and the box it is in keeps its width; and the room it had when it last took a step.
+  const fitting = useRef<{
+    key: string;
+    width: number;
+    at: Partial<Record<Tight, number>>;
+    took: number | null;
+  }>({ key: "", width: 0, at: {}, took: null });
   const measure = useRef(() => {});
   measure.current = () => {
     const element = card.current;
@@ -218,15 +224,21 @@ function useFit(
       setStyle(scroller, "--own-ask-least", `${Math.ceil(need)}px`);
       setStyle(scroller, "--own-ask-limit", `${Math.floor(most)}px`);
     }
-    const measured = `${key}\u0000${Math.round(at.width)}`;
-    if (needs.current.key !== measured) {
-      needs.current = { key: measured, at: {} };
+    // It starts over only for a new question or a box made wider or narrower from outside: the
+    // card's own width can change with its steps (a scrollbar that comes and goes, #3942), and
+    // starting over on that would never end. A step given back needs more room than it had when
+    // it took the last one, which its own steps can't make.
+    const width = scroller.getBoundingClientRect().width;
+    if (fitting.current.key !== key || Math.abs(fitting.current.width - width) > 1) {
+      fitting.current = { key, width, at: {}, took: null };
       if (fit.tight !== 0) {
         setFit((was) => ({ ...was, tight: 0 }));
         return;
       }
     }
-    needs.current.at[fit.tight] = need;
+    const now = fitting.current;
+    now.at[fit.tight] = need;
+    now.took ??= fit.tight === 0 ? null : most;
     const levels = command ? COMMAND_STEPS : open ? BOX_STEPS : NO_STEPS;
     const step = levels.indexOf(fit.tight);
     const looser = levels[step - 1];
@@ -234,9 +246,12 @@ function useFit(
     const tight =
       need > most + 0.5 && tighter !== undefined
         ? tighter
-        : looser !== undefined && (needs.current.at[looser] ?? Number.POSITIVE_INFINITY) <= most
+        : looser !== undefined &&
+            most > (now.took ?? Number.NEGATIVE_INFINITY) + 1 &&
+            (now.at[looser] ?? Number.POSITIVE_INFINITY) <= most
           ? looser
           : fit.tight;
+    if (tight > fit.tight) now.took = null;
     const cap = Number.parseFloat(getComputedStyle(scroller).maxHeight);
     const view = Number.isFinite(cap) ? cap : scroller.clientHeight;
     const room = shown
@@ -409,7 +424,7 @@ export function QuestionCard({
     shownBox,
     namedLine,
     actions,
-    `${question.id}\u0000${open}\u0000${change}\u0000${stackedAt.whole}\u0000${stackedAt.short}\u0000${language}`,
+    `${question.id}\u0000${open}\u0000${change}\u0000${language}`,
   );
   const lastingGone = fit.tight >= 4;
   const isLasting = (kind: NoteAnswer) => kind === "suggested" || kind === "request";

@@ -47,8 +47,22 @@ test.beforeEach(async () => {
   await chmod(join(bin, "claude"), 0o755);
 });
 test.afterEach(async () => {
-  for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
+  try {
+    expect(await panelsFailed(" panel=card")).toEqual([]);
+  } finally {
+    for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
+  }
 });
+
+/** The lines of the app's log that say a panel of the window failed: `which` names one. */
+async function panelsFailed(which = ""): Promise<string[]> {
+  const folder = join(dataDir, "logs");
+  const names = await readdir(folder).catch(() => []);
+  const logs = await Promise.all(names.map((name) => readFile(join(folder, name), "utf8")));
+  return logs
+    .flatMap((log) => log.split("\n"))
+    .filter((line) => line.includes(`window.panel-failed${which}`));
+}
 
 const nextRun = (mode: string) => writeFile(join(bin, "mode"), mode);
 
@@ -1356,6 +1370,91 @@ test("each question waiting is a card of its own: a second command opens at its 
   }
 });
 
+/** The answers drawn on the card, each marked where its label is cut. */
+const answersDrawn = (card: Locator) =>
+  card
+    .getByTestId("own-ask-answers")
+    .evaluate((toolbar) =>
+      [...toolbar.querySelectorAll("button")]
+        .filter((each) => each.getClientRects().length > 0)
+        .map((each) => `${each.textContent}${each.scrollWidth > each.clientWidth ? " (cut)" : ""}`),
+    );
+
+/** What the stand-in for Claude Code heard last: "allow" or "deny". */
+const lastAnswer = async () =>
+  (
+    JSON.parse(
+      (await readFile(join(bin, "mode.answers"), "utf8")).trim().split("\n").at(-1) ?? "{}",
+    ) as { behavior?: string }
+  ).behavior;
+
+/** Scrolls the box the card is in to where the command's first two lines and its answers show. */
+async function toAnswerable(card: Locator) {
+  const [first] = await answerableAt(card);
+  expect(first).toBeDefined();
+  await card.evaluate((node, top) => {
+    let view = node.parentElement;
+    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
+    if (view) view.scrollTop = top ?? 0;
+  }, first);
+}
+
+for (const by of [8, 0.6]) {
+  test(`a card whose width changes by ${by} px with each step it gives up, as where a scrollbar comes and goes, still settles at 900 × 560 and 125%: it is drawn, its steps stop within a second, Deny and Allow once each take a press, and no panel fails`, async () => {
+    const { app, window } = await launched();
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      const { mindId } = await harbourNotes(window);
+      await setWindowSize(app, window, 900, 560);
+      await app.evaluate(({ BrowserWindow }) => {
+        for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1.25);
+      });
+      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.25));
+      // Its width a fraction past a whole pixel at every other step, so a rounded width differs too.
+      await window.evaluate((px) => {
+        const style = document.createElement("style");
+        style.textContent = `[data-testid="own-ask-card"] { width: 320.2px !important; }
+          [data-testid="own-ask-card"]:is([data-tight="1"], [data-tight="3"]) {
+            width: ${320.2 + px}px !important;
+          }`;
+        document.head.append(style);
+        const changes: number[] = [];
+        (globalThis as unknown as { stepChanges: number[] }).stepChanges = changes;
+        new MutationObserver((records) => {
+          for (const _ of records) changes.push(performance.now());
+        }).observe(document.body, { subtree: true, attributeFilter: ["data-tight"] });
+      }, by);
+      for (const [answer, heard] of [
+        ["deny", "deny"],
+        ["once", "allow"],
+      ] as const) {
+        const before = (await outcomesOf(window, mindId)).length;
+        const card = await ask(window, "ask-thirty", "Print the board");
+        const shown = await window.evaluate(() => performance.now());
+        const late = await window.evaluate(
+          (at) =>
+            new Promise<number>((done) =>
+              setTimeout(() => {
+                const { stepChanges } = globalThis as unknown as { stepChanges: number[] };
+                done(stepChanges.filter((time) => time > at + 1000).length);
+              }, 1500),
+            ),
+          shown,
+        );
+        expect([answer, "steps after a second", late]).toEqual([answer, "steps after a second", 0]);
+        expect(await answersDrawn(card)).toEqual(["Deny", "Allow once"]);
+        await toAnswerable(card);
+        await pointAndClick(window, card.getByTestId(`own-ask-${answer}`));
+        await ended(window, mindId, before);
+        expect([answer, await lastAnswer()]).toEqual([answer, heard]);
+      }
+    } finally {
+      await app.close();
+    }
+    expect(await panelsFailed()).toEqual([]);
+  });
+}
+
 test("a command's card can be answered in the smallest window at 125% and 150%, folded and open: where the row can't hold a lasting answer whole it isn't offered, Deny and Allow once whole and taking a press, and it comes back as the window grows; at a group's least width who asks stays whole, only the purpose is cut, and the whole purpose is a focus away", async () => {
   test.setTimeout(300_000);
   const { app, window } = await launched();
@@ -1363,34 +1462,6 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     app.evaluate(({ BrowserWindow }, by) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(by);
     }, factor);
-  /** The answers drawn on the card, each marked where its label is cut. */
-  const answersDrawn = (card: Locator) =>
-    card
-      .getByTestId("own-ask-answers")
-      .evaluate((toolbar) =>
-        [...toolbar.querySelectorAll("button")]
-          .filter((each) => each.getClientRects().length > 0)
-          .map(
-            (each) => `${each.textContent}${each.scrollWidth > each.clientWidth ? " (cut)" : ""}`,
-          ),
-      );
-  const lastAnswer = async () =>
-    (
-      JSON.parse(
-        (await readFile(join(bin, "mode.answers"), "utf8")).trim().split("\n").at(-1) ?? "{}",
-      ) as { behavior?: string }
-    ).behavior;
-  /** Scrolls the box the card is in to where the command's first two lines and its answers show. */
-  const toAnswerable = async (card: Locator) => {
-    const [first] = await answerableAt(card);
-    expect(first).toBeDefined();
-    await card.evaluate((node, top) => {
-      let view = node.parentElement;
-      while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY))
-        view = view.parentElement;
-      if (view) view.scrollTop = top ?? 0;
-    }, first);
-  };
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
