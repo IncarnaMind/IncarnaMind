@@ -8554,7 +8554,38 @@ export const zhCN = {
   "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",
   "agents.propose.formula":
     "{name} 中有引用位于两个美元符号之间，会被当作公式：把它写在美元符号之外。",
-  "agents.propose.table": "{name} 的文字中有几行像表格行，却组不成表格。",
+  "agents.propose.table":
+    "{name} 的文字中有几行像表格行，却组不成表格：发送带表头行、下方有 | --- | 行的表格，或在表格的某个单元格之后只发送这些行。",
+  "agents.propose.tableTwice":
+    "{name} 与这次调用中的另一处修改改动了同一张表格：把整张表格发送一次，发给表格的名称。",
+  "agents.propose.tableAndText":
+    "{name} 在表格中：只发送一张表格即可在原处替换它，其他文字请在表格之后另作一处修改。",
+  "agents.propose.tableWidth":
+    "{name} 中有一行是 {sent} 个单元格，而表格有 {expected} 列：每行都发送 {expected} 个单元格，空单元格写作 | |。",
+  "agents.propose.tableHandle":
+    "{name} 中的 {handle} 不是这张表格或这个单元格里的脚注或引用，或者出现了两次：每个脚注和引用的标记只保留一次，按 read_mind 给出的样子留在它的单元格里。要把它移到另一个单元格，请把整张表格发给表格的名称。",
+  "agents.propose.tableParagraphs":
+    "{names} 是同一个单元格中的几个段落：发送这个单元格时，在每段文字前保留 read_mind 给出的段落名称，或按名称逐段修改。",
+  "agents.propose.tableLarge":
+    "{name} 所在的表格一次改动的行太多，无法分辨对应关系：请按名称修改行或单元格，或在某个单元格之后发送新行。",
+  "agents.propose.figureHandle":
+    "{name} 中的 {handle} 不是这个段落或这张表格里的计算得出的数字，或者出现了两次：每个 [figure:n] 只保留一次，留在 read_mind 给出的位置；要去掉这个数字，就不写这个 [figure:n]。",
+  "agents.propose.tableFigureHandle":
+    "{name} 中的 {handle} 不是这张表格或这个单元格里的计算得出的数字，或者出现了两次：每个 [figure:n] 只保留一次，按 read_mind 给出的样子留在它的单元格里；要去掉这个数字，就不写这个 [figure:n]。要把它移到另一个单元格，请把整张表格发给表格的名称。",
+  "agents.propose.figureShown":
+    "{name} 中的 {handle} 显示的数值与它所指的计算得出的数字不符：请按 read_mind 给出的样子写成 {kept}；要去掉这个数字，就不写它。",
+  "agents.propose.figureWords":
+    "{name} 中的 {figure} 是计算得出的数字：请把它的 {handle} 留在 read_mind 给出的位置；要去掉它，就两者都不写。写成文字后，它就不再是计算得出的数字。",
+  "agents.propose.tableAlign":
+    "{name} 中只有表格的对齐方式与 read_mind 给出的不同，而 propose_changes 不修改对齐方式：对齐方式由用户在表格中设置。请像 read_mind 给出的那样，在每个标题下写 ---。",
+  "agents.propose.tableGone":
+    "{name} 在你删掉的表格、行或列里，已经不在了：改这张表格前，请用 named 重新读取这篇笔记。",
+  "agents.propose.tableHeading":
+    "{name} 在表格的表头行中，表格会保留这一行：按名称修改其中单元格的文字，或把整张表格连同应有的表头行发给表格的名称。",
+  "agents.propose.tableRowTwice":
+    "{name} 是表格某一行中的单元格，发给它的行会替换这一行，但其中一行是表格里已有的行：只发送替换这一行的行，或把整张表格发给表格的名称。",
+  "agents.propose.tableMerged":
+    "{name} 所在的表格有合并的单元格，行和列保持不变：按名称修改单元格中的文字。",
   "agents.propose.lost":
     "{name} 中有引用放在了公式或链接地址这类无法保留引用的地方：把它写在所引用的文字之后。",
   "agents.propose.visualAdded":

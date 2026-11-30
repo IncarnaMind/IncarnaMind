@@ -558,7 +558,7 @@ export function createAgentServer(
     {
       title: "Read a Note",
       description:
-        "Read a Note as Markdown; each Citation's footnote starts with a ready [cite:…]. A picture comes without its data: the User sees it. With `named`, each paragraph comes after its name (¶0 a title, ¶1, ¶2…; table rows as pipe tables with a name per cell), its Citations as [cite:…] or [kept:n] and the User's footnotes as [note:n] (keep these where they are to keep them), and a `version` for propose_changes. A (…) after a name is a status; ✓ on a name marks your change, made, ✗ one you took out; text starting with ( comes as \\(. Long Notes come in parts: pass `nextOffset` back as `offset`.",
+        "Read a Note as Markdown; each Citation's footnote starts with a ready [cite:…]. A picture comes without its data: the User sees it. With `named`, each paragraph comes after its name (¶0 a title, ¶1, ¶2…; a table's name on the line before its pipe rows, which have a name per cell), its Citations as [cite:…] or [kept:n], the User's footnotes as [note:n] and calculated figures as [figure:n 12%] (keep these where they are to keep them), and a `version` for propose_changes. A (…) after a name is a status; ✓ on a name marks your change, made, ✗ one you took out; text starting with ( comes as \\(. Long Notes come in parts: pass `nextOffset` back as `offset`.",
       inputSchema: z.object({
         mindId: z.string(),
         offset: z.number().optional(),
@@ -606,7 +606,7 @@ export function createAgentServer(
     tool("propose_changes"),
     {
       title: "Change a Note",
-      description: `Write/change Note after read_mind (named). ¶3 rewrites/removes, ¶3+ after, ¶+ continues, ¶0+ top/empty. Up to ${MAX_CHANGES} changes/call, ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/change. Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version and lastParagraph (use it with + to append), read_mind reads it back.`,
+      description: `Write/change Note after read_mind (named). ¶3 rewrites/removes, ¶3+ after, ¶+ continues, ¶0+ top/empty. Send a table whole to its name; rows after a cell join its table. Up to ${MAX_CHANGES} changes/call, ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/change. Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version and lastParagraph (use it with + to append), read_mind reads it back.`,
       inputSchema: z.object({
         mindId: z.string(),
         version: z.string().describe("version from read_mind (named) or propose_changes."),

@@ -84,7 +84,10 @@ test("the shared Note schema retains a calculated figure as one inline atom", ()
   expect(node.isInline).toBe(true);
   expect(node.isAtom).toBe(true);
   expect(node.type.spec.selectable).toBe(true);
-  expect(node.toJSON()).toEqual({ ...json, attrs: { ...json.attrs, claimCheck: null } });
+  expect(node.toJSON()).toEqual({
+    ...json,
+    attrs: { ...json.attrs, claimCheck: null, proposal: null },
+  });
 });
 
 function serialized(value: CalculatedFigure, analysisId: string | null = null) {
@@ -195,6 +198,7 @@ test("clipboard drops extra claimed verdict fields", () => {
     figure: value,
     analysisId: null,
     claimCheck: null,
+    proposal: null,
   });
 });
 
