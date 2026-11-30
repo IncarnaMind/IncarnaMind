@@ -294,4 +294,54 @@ describe("workbook sheet result bound and paging (#3974)", () => {
     });
     expect(served2.sheets.join("\n")).toContain("Short trailing note on sheet 2");
   });
+
+  test("exact part boundary falling on a sheet's last commentary row delivers clean sheetsNext without dropping or duplicating (#3974)", () => {
+    // 2 sheets: Sheet 1 has 10 commentary rows, Sheet 2 has 5 commentary rows. Pick a tight
+    // maxBytes so Part 1 lands on the exact last commentary row of Sheet 1.
+    const sheet1Lines = Array.from({ length: 10 }, (_, i) => `Row ${i + 2}: S1 note ${i + 1}`);
+    const sheet2Lines = Array.from({ length: 5 }, (_, i) => `Row ${i + 2}: S2 note ${i + 1}`);
+    const plan = buildSheetFramingPlan(
+      [
+        { headerLine: 'Sheet "S1":', class1Lines: ["Row 1: H1"], class2Lines: sheet1Lines },
+        { headerLine: 'Sheet "S2":', class1Lines: ["Row 1: H2"], class2Lines: sheet2Lines },
+      ],
+      ["S1"],
+    );
+    // Measure exact bytes of Part 1 holding entries 0..11 (2 Class 1 + all 10 S1 Class 2 rows).
+    const s1End = 2 + sheet1Lines.length;
+    const exactBoundarySample = {
+      sheets: [
+        ['Sheet "S1":', "Row 1: H1"].join("\n"),
+        ['Sheet "S2":', "Row 1: H2"].join("\n"),
+        ['Sheet "S1":', ...sheet1Lines].join("\n"),
+      ],
+      sheetsNext: s1End,
+    };
+    const exactBytes = jsonResultSize(exactBoundarySample).bytes;
+    const part1 = packWorkbookSheets({
+      sheets: ["x".repeat(exactBytes + 50)],
+      framingSheets: [],
+      plan,
+      from: undefined,
+      maxBytes: exactBytes,
+      buildResult: (sh, nxt) => ({ sheets: sh, ...(nxt !== undefined && { sheetsNext: nxt }) }),
+    });
+    expect(part1.deliveredEnd).toBe(s1End);
+    expect(part1.sheetsNext).toBe(s1End);
+    expect(part1.sheets.join("\n")).toContain("Row 11: S1 note 10");
+    expect(part1.sheets.join("\n")).not.toContain("Row 2: S2 note 1");
+
+    const part2 = packWorkbookSheets({
+      sheets: [],
+      framingSheets: [],
+      plan,
+      from: part1.sheetsNext,
+      maxBytes: exactBytes,
+      buildResult: (sh, nxt) => ({ sheets: sh, ...(nxt !== undefined && { sheetsNext: nxt }) }),
+    });
+    expect(part2.sheetsNext).toBeUndefined();
+    expect(part2.deliveredEnd).toBe(plan.autoEnd);
+    expect(part2.sheets.join("\n")).toContain("Row 2: S2 note 1");
+    expect(part2.sheets.join("\n")).toContain("Row 6: S2 note 5");
+  });
 });

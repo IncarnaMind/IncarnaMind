@@ -1971,7 +1971,7 @@ describe("workbookTable shared rules (#3920)", () => {
     const twoLive = liveWorkbookSheets(twoTableSheet, twoStored, new Set(["1"]));
     const revItem = twoBasis.items.get(workbookItemKey("t1r2c", 0, "45000"));
     expect(revItem?.context).toContain("Row 11: Units | All figures in £ thousands");
-    expect(revItem?.rowText).toBe("Row 2: Line item: Revenue | Unit: £k | FY24: 45000");
+    expect(revItem?.rowText).toBe("Summary\nRow 2: Line item: Revenue | Unit: £k | FY24: 45000");
     expect(twoLive?.["1"]).toContain("Row 11: Units | All figures in £ thousands");
 
     // Item 7.1: never emits a second WORKBOOK_FRAMING_HEADING when stored text already has one.
@@ -2145,7 +2145,7 @@ describe("workbookTable shared rules (#3920)", () => {
       const deliveredText = deliveredParts.join("\n");
 
       const revItem = basis.items.get(workbookItemKey(`p-${count}-c2`, 0, "120"));
-      expect(revItem?.rowText).toBe("Row 2: Item: Revenue | Unit: £k | FY25: 120");
+      expect(revItem?.rowText).toBe("PL\nRow 2: Item: Revenue | Unit: £k | FY25: 120");
       const basisContext = revItem?.context ?? "";
 
       // Every Class 1 line + second table framing on PL is in BOTH basis and delivered output.
@@ -2187,8 +2187,40 @@ describe("workbookTable shared rules (#3920)", () => {
       }
     }
 
-    // P1 #4: a long col-0 cell (>400 chars) is capped per cell so trailing "Unit: £k" survives in rowText!
-    const longColTable: WorkbookTableInput[] = [
+    // Item 4 + Item 5: table caption included in rowText; >400-char cell containing "excl. VAT" /
+    // "restated" survives intact inside the 4,000-byte row budget; >4,000-byte row shows visible cut mark!
+    const mediumColTable: WorkbookTableInput[] = [
+      {
+        caption: "All figures in £ thousands (unaudited)",
+        headings: ["Description", "FY25", "Unit"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("mh1", "Description"), mkCell("mh2", "FY25"), mkCell("mh3", "Unit")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("ma2", `${"a".repeat(600)} excl. VAT (restated)`),
+              mkCell("mb2", "45000", true),
+              mkCell("mc2", "£k"),
+            ],
+          },
+        ],
+      },
+    ];
+    const medBasis = resolveWorkbookBasis(mediumColTable, undefined, new Set());
+    const medItem = medBasis.items.get(workbookItemKey("mb2", 0, "45000"));
+    expect(medItem?.rowText).toContain("All figures in £ thousands (unaudited)");
+    expect(medItem?.rowText).toContain("excl. VAT (restated)");
+    expect(medItem?.rowText).toContain("Unit: £k");
+    expect(medItem?.rowText).not.toContain("… [truncated]");
+
+    const over4kTable: WorkbookTableInput[] = [
       {
         caption: "Wide",
         headings: ["Description", "FY25", "Unit"],
@@ -2204,7 +2236,7 @@ describe("workbookTable shared rules (#3920)", () => {
             sheetPage: 1,
             isHeader: false,
             cells: [
-              mkCell("wa2", `Long description ${"z".repeat(2_500)}`),
+              mkCell("wa2", `Long description ${"z".repeat(4_500)}`),
               mkCell("wb2", "45000", true),
               mkCell("wc2", "£k"),
             ],
@@ -2212,10 +2244,10 @@ describe("workbookTable shared rules (#3920)", () => {
         ],
       },
     ];
-    const wideBasis = resolveWorkbookBasis(longColTable, undefined, new Set());
+    const wideBasis = resolveWorkbookBasis(over4kTable, undefined, new Set());
     const wideItem = wideBasis.items.get(workbookItemKey("wb2", 0, "45000"));
-    expect(wideItem?.rowText).toContain("Unit: £k");
-    expect((wideItem?.rowText ?? "").length).toBeLessThan(600);
+    expect(wideItem?.rowText).toContain("… [truncated]");
+    expect(new TextEncoder().encode(wideItem?.rowText ?? "").length).toBeLessThanOrEqual(4_000);
 
     // Non-first-row header with no unit word survives workbookFramingSheets even after an earlier
     // sheet exhausts the 96,000-byte Class 2 budget (#3974).

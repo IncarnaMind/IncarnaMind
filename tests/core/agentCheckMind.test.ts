@@ -18,6 +18,7 @@ import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
   type AnswerAnalysis,
+  BLOCK_ID_ATTRIBUTE,
 } from "../../src/core/api";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
@@ -30,6 +31,7 @@ import { claimCheckShown } from "../../src/shared/claimChecks";
 import { pendingPart } from "../../src/shared/claimParts";
 import { installFigureRuns, keptBinding, retainFigureAnalysis } from "../../src/shared/figureRuns";
 import { versionsWithLibrary } from "../../src/shared/libraryFacts";
+import { verificationOf } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
 import { sortReply } from "../helpers/claimSentences";
@@ -2479,10 +2481,34 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect((pastCapPart.sheets ?? []).length).toBeGreaterThan(0);
     expect((pastCapPart.sheets ?? []).join("\n")).toContain('Sheet "Notes"');
 
-    // Supported on PL!B2 LANDS immediately (PL's Class 1 + own Class 2 are already covered,
-    // even though Notes's remaining cross-sheet Class 2 parts were NOT fetched!).
+    // Under ONE RULE, in-cap Notes parts (sheetsNext) MUST be read before PL!B2 lands;
+    // past-cap omitted Notes rows (omittedFrom..) are NOT required!
     const plCell = part1.sentences.find((s) => s.cell === "PL!B2");
     if (!plCell) throw new Error("Missing PL!B2.");
+    if (part1.sheetsNext !== undefined) {
+      const prematurePl = structured<{ marked: number; next: string | null }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: cappedHanded.mindId,
+            task: part1.task,
+            results: [{ n: plCell.n, verdict: "supported", cites: [citeId] }],
+          },
+        }),
+      );
+      expect(prematurePl.marked).toBe(0);
+      expect(prematurePl.next).toContain(`sheetsFrom: ${part1.sheetsNext}`);
+      let capCursor: number | undefined = part1.sheetsNext;
+      while (capCursor !== undefined) {
+        const nextPart: TaskOut = structured<TaskOut>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: cappedHanded.mindId, sheetsFrom: capCursor },
+          }),
+        );
+        capCursor = nextPart.sheetsNext;
+      }
+    }
     const plLanded = structured<{ marked: number; next: string | null }>(
       await agent.callTool({
         name: "report_check",
@@ -2585,7 +2611,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
           name: "PL",
           rows: [
             ["Line item", "Unit", "FY25"],
-            ...Array.from({ length: 128 }, (_, i) => [
+            ...Array.from({ length: 145 }, (_, i) => [
               `Row item ${i + 1} ${"r".repeat(75)}`,
               "",
               10_000 + i,
@@ -2612,7 +2638,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
           arguments: { mindId: fullHanded.mindId },
         }),
       );
-      const rev130 = t.sentences.find((s) => s.cell === "PL!C130");
+      const rev130 = t.sentences.find((s) => s.cell === "PL!C147");
       if (rev130) {
         expect(t.sheetsNext).toBeUndefined();
         expect((t.sheets ?? []).join("\n")).toContain("more rows omitted");
@@ -2673,5 +2699,259 @@ describe("an outside agent has its Note checked (#3317)", () => {
     const prevRowNum = Number(lastPrefixCell?.replace(/^PL![A-Z]+/, "") ?? "0");
     const nextRowNum = Number(nextAgain.sentences[0]?.cell?.replace(/^PL![A-Z]+/, "") ?? "0");
     expect(nextRowNum).toBeLessThanOrEqual(prevRowNum + 1);
+  });
+
+  it("ONE RULE gate closes Holes 1, 2, 3 + shared two-run coverage + combined #3979 notRead with #3974 framing (#3974)", async () => {
+    const sources = await createSourceFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      canvasFiles: createCanvasFiles(join(sources, "canvases")),
+    });
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "RevRef.md", "# Ref\n\nRevenue is 45000 in £k.\n"),
+    ]);
+    if (!doc) throw new Error("Missing RevRef.md.");
+    const folder = await core.createLibraryGroup({ name: "OneRule", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const connA = await connectLegacyAgent(launch);
+    const connB = await connectLegacyAgent(launch);
+
+    const searched = structured<{ passages: { passageId: string }[] }>(
+      await connA.callTool({ name: "search", arguments: { query: "Revenue is 45000" } }),
+    );
+    const passageId = searched.passages[0]?.passageId;
+    if (!passageId) throw new Error("Missing passageId.");
+    const cited = structured<{ citations: { cite: string | null }[] }>(
+      await connA.callTool({
+        name: "cite",
+        arguments: { citations: [{ passageId, quote: "Revenue is 45000 in £k." }] },
+      }),
+    );
+    const citeId = cited.citations[0]?.cite;
+    if (!citeId) throw new Error("Missing citeId.");
+
+    type TaskOut = {
+      task: string;
+      how: string;
+      sentences: { n: number; cell?: string; rowText?: string }[];
+      sheets?: string[];
+      sheetsNext?: number;
+      notRead?: string;
+    };
+
+    // Hole 1 exact repro: PL (2 rows) + Notes (500 text rows ~66 KB < 96 KB cap + row 502
+    // "PL figures are stated in £ thousands.") -> immediate report_check REFUSED, lands only after
+    // row 502 is handed out!
+    const hole1Path = join(sources, "hole1-notes-500.xlsx");
+    writeFileSync(
+      hole1Path,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Line item", "FY24"],
+            ["Revenue", 45000],
+          ],
+        },
+        {
+          name: "Notes",
+          rows: [
+            ["Notes to the Accounts"],
+            ...Array.from({ length: 500 }, (_, i) => [
+              `Note ${i + 1}: General disclosure item ${i + 1} ${"d".repeat(95)}`,
+            ]),
+            ["PL figures are stated in £ thousands."],
+          ],
+        },
+      ]),
+    );
+    const h1Handed = structured<{ mindId: string }>(
+      await connA.callTool({ name: "hand_over_file", arguments: { path: hole1Path } }),
+    );
+    const h1Part1 = structured<TaskOut>(
+      await connA.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: h1Handed.mindId },
+      }),
+    );
+    expect(h1Part1.sheetsNext).toBeDefined();
+    const h1Rev = h1Part1.sentences.find((s) => s.cell === "PL!B2");
+    if (!h1Rev) throw new Error("Missing PL!B2.");
+
+    // Hole 1: immediate report_check on connA REFUSED!
+    const h1Refused = structured<{ marked: number; next: string | null }>(
+      await connA.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: h1Handed.mindId,
+          task: h1Part1.task,
+          results: [{ n: h1Rev.n, verdict: "supported", cites: [citeId] }],
+        },
+      }),
+    );
+    expect(h1Refused.marked).toBe(0);
+    expect(h1Refused.next).toContain(`sheetsFrom: ${h1Part1.sheetsNext}`);
+
+    // Hole 3: Connection B on the SAME pairing reporting Connection A's task is ALSO REFUSED!
+    const h3Refused = structured<{ marked: number; next: string | null }>(
+      await connB.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: h1Handed.mindId,
+          task: h1Part1.task,
+          results: [{ n: h1Rev.n, verdict: "supported", cites: [citeId] }],
+        },
+      }),
+    );
+    expect(h3Refused.marked).toBe(0);
+    expect(h3Refused.next).toContain(`sheetsFrom: ${h1Part1.sheetsNext}`);
+
+    // Connection B reads remaining parts (including row 502) -> Connection A's report now LANDS!
+    // (Also proves two-connection / shared-run helper reads count toward the same core task record!)
+    let cursor: number | undefined = h1Part1.sheetsNext;
+    const seenParts: string[] = [...(h1Part1.sheets ?? [])];
+    while (cursor !== undefined) {
+      const part: TaskOut = structured<TaskOut>(
+        await connB.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: h1Handed.mindId, sheetsFrom: cursor },
+        }),
+      );
+      seenParts.push(...(part.sheets ?? []));
+      cursor = part.sheetsNext;
+    }
+    expect(seenParts.join("\n")).toContain("PL figures are stated in £ thousands.");
+    const h1Landed = structured<{ marked: number }>(
+      await connA.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: h1Handed.mindId,
+          task: h1Part1.task,
+          results: [{ n: h1Rev.n, verdict: "supported", cites: [citeId] }],
+        },
+      }),
+    );
+    expect(h1Landed.marked).toBe(1);
+
+    // Hole 2 exact repro: refusal -> edit workbook -> sheetsFrom answers "changed" -> retry
+    // report_check on OLD task is STILL refused as "changed" (never lands!) -> fresh draw + reading
+    // parts lands!
+    const h2Part1 = structured<TaskOut>(
+      await connA.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: h1Handed.mindId, again: true },
+      }),
+    );
+    expect(h2Part1.sheetsNext).toBeDefined();
+    const h2Rev = h2Part1.sentences.find((s) => s.cell === "PL!B2");
+    if (!h2Rev) throw new Error("Missing PL!B2 on again.");
+    const h2Blocked = structured<{ marked: number }>(
+      await connA.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: h1Handed.mindId,
+          task: h2Part1.task,
+          results: [{ n: h2Rev.n, verdict: "supported", cites: [citeId] }],
+        },
+      }),
+    );
+    expect(h2Blocked.marked).toBe(0);
+
+    // Edit PL!B2 in Yjs so the live workbook changes!
+    const client = await connectToMind(core, h1Handed.mindId);
+    await client.settled();
+    const blocks = client.doc.getXmlFragment("blocks");
+    const cellsMap = verificationOf(client.doc)?.workbook?.cells ?? {};
+    const revBlockId = Object.entries(cellsMap).find(([, ref]) => ref === "PL!B2")?.[0];
+    if (!revBlockId) throw new Error("Missing PL!B2 blockId.");
+    client.doc.transact(() => {
+      for (const node of blocks.createTreeWalker(() => true)) {
+        if (node instanceof Y.XmlElement && node.getAttribute(BLOCK_ID_ATTRIBUTE) === revBlockId) {
+          const textNode = node.toArray()[0];
+          if (textNode instanceof Y.XmlText) {
+            textNode.delete(0, textNode.length);
+            textNode.insert(0, "46000");
+          }
+        }
+      }
+    });
+    await client.settled();
+
+    // sheetsFrom on the old task returns "changed" (error refusal)!
+    const staleCont = (await connA.callTool({
+      name: "check_mind_yourself",
+      arguments: { mindId: h1Handed.mindId, sheetsFrom: h2Part1.sheetsNext },
+    })) as { isError?: boolean; content?: { text?: string }[] };
+    expect(staleCont.isError).toBe(true);
+    expect(staleCont.content?.[0]?.text).toContain("changed");
+
+    // Retrying report_check on the OLD task MUST STILL be refused as "changed" (never lands)!
+    const staleReport = (await connA.callTool({
+      name: "report_check",
+      arguments: {
+        mindId: h1Handed.mindId,
+        task: h2Part1.task,
+        results: [{ n: h2Rev.n, verdict: "supported", cites: [citeId] }],
+      },
+    })) as { isError?: boolean; content?: { text?: string }[] };
+    expect(staleReport.isError).toBe(true);
+    expect(staleReport.content?.[0]?.text).toContain("changed");
+
+    // Fresh draw + reading parts lands cleanly!
+    const freshPart1 = structured<TaskOut>(
+      await connA.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: h1Handed.mindId, again: true },
+      }),
+    );
+    const freshRev = freshPart1.sentences.find((s) => s.cell === "PL!B2");
+    if (!freshRev) throw new Error("Missing fresh PL!B2.");
+    let freshCursor: number | undefined = freshPart1.sheetsNext;
+    while (freshCursor !== undefined) {
+      const p: TaskOut = structured<TaskOut>(
+        await connA.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: h1Handed.mindId, sheetsFrom: freshCursor },
+        }),
+      );
+      freshCursor = p.sheetsNext;
+    }
+    const freshLanded = structured<{ marked: number }>(
+      await connA.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: h1Handed.mindId,
+          task: freshPart1.task,
+          results: [{ n: freshRev.n, verdict: "not found", explanation: "46000 not in ref." }],
+        },
+      }),
+    );
+    expect(freshLanded.marked).toBe(1);
+
+    // Item 8 (combined #3979 + #3974): when a Document in the Note's scope is a workbook past the
+    // 20,000-row index limit, check_mind_yourself surfaces BOTH `#3979` `notRead` AND `#3974`
+    // workbook framing!
+    const hugeCsvLines = ["Item,Amount"];
+    for (let r = 1; r <= 20_050; r++) hugeCsvLines.push(`Row ${r},${r}`);
+    const [hugeDoc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "HugeLedger.csv", hugeCsvLines.join("\n")),
+    ]);
+    if (!hugeDoc) throw new Error("Missing HugeLedger.csv.");
+    await core.assignDocumentGroup(hugeDoc.id, folder.id);
+    const combinedTask = structured<TaskOut>(
+      await connA.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: h1Handed.mindId, again: true },
+      }),
+    );
+    expect(combinedTask.notRead).toContain('"HugeLedger"');
+    expect(combinedTask.notRead).toContain("Rows from 20,001 not read");
+    expect((combinedTask.sheets ?? []).join("\n")).toContain('Sheet "PL"');
   });
 });

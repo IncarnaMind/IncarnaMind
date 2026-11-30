@@ -340,6 +340,27 @@ const inAnswerBlock = (element: Y.XmlElement): boolean => {
 const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">): string =>
   `${sentence.blockId}\u0000${sentence.occurrence}\u0000${sentence.text}\u0000${sentence.said}`;
 
+export interface SheetDeliveryRecord<P = unknown> {
+  mindId: string;
+  task: string;
+  framingSheets: readonly string[];
+  plan?: P;
+  sheetsKey: string;
+  requiredEnd: number;
+  totalEntries: number;
+  covered: [number, number][];
+  stale: boolean;
+}
+
+export interface SheetDeliveryStore<P = unknown> {
+  isWorkbookTask(task: string): boolean;
+  record(entry: SheetDeliveryRecord<P>): void;
+  forTask(task: string): SheetDeliveryRecord<P> | undefined;
+  activeForMind(mindId: string): SheetDeliveryRecord<P> | undefined;
+  markStale(task: string): void;
+  clearActive(mindId: string): void;
+}
+
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
 const TASKS_KEPT = 200;
 /** Distinct hand-out table snapshots kept across tasks: bounds snapshot memory while sharing unchanged sheets (#3920). */
@@ -677,6 +698,38 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   // A report lands on the sentences its task gave, not on those still without a result: the
   // agent's own earlier report on the task changes which those are, never the task (#3432).
   const given = new Map<string, GivenTask>();
+  const workbookTasks = new Set<string>();
+  const sheetDeliveries = new Map<string, SheetDeliveryRecord>();
+  const activeSheetTaskByMind = new Map<string, string>();
+  const sheetDelivery: SheetDeliveryStore = {
+    isWorkbookTask: (task) => workbookTasks.has(task),
+    record: (entry) => {
+      sheetDeliveries.set(entry.task, entry);
+      activeSheetTaskByMind.set(entry.mindId, entry.task);
+      while (sheetDeliveries.size > TASKS_KEPT) {
+        const oldest = sheetDeliveries.keys().next().value;
+        if (oldest === undefined) break;
+        sheetDeliveries.delete(oldest);
+      }
+    },
+    forTask: (task) => sheetDeliveries.get(task),
+    activeForMind: (mindId) => {
+      const task = activeSheetTaskByMind.get(mindId);
+      return task ? sheetDeliveries.get(task) : undefined;
+    },
+    markStale: (task) => {
+      const existing = sheetDeliveries.get(task);
+      if (existing) {
+        existing.stale = true;
+        if (activeSheetTaskByMind.get(existing.mindId) === task) {
+          activeSheetTaskByMind.delete(existing.mindId);
+        }
+      }
+    },
+    clearActive: (mindId) => {
+      activeSheetTaskByMind.delete(mindId);
+    },
+  };
   const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
     task: string,
@@ -775,6 +828,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     new Set(content.readSettings(mindId, readMindCheck)?.skipped ?? []);
 
   return {
+    sheetDelivery,
     /** The sentences with no result that stands, or with `every` all it judges, to judge again (#3541). */
     task(
       mindId: string,
@@ -855,6 +909,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           verification,
           handoutTables,
         );
+        if (sheets.length > 0 && sentences.length > 0) workbookTasks.add(task);
         return {
           ok: true,
           value: {
