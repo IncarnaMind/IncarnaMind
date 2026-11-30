@@ -1137,11 +1137,13 @@ export class ChangeRefused extends Error {
       | "agents.propose.tableMerged"
       | "agents.propose.tableWidth"
       | "agents.propose.tableHandle"
+      | "agents.propose.tableFigureHandle"
       | "agents.propose.tableParagraphs"
       | "agents.propose.tableLarge"
       | "agents.propose.tableGone"
       | "agents.propose.figureHandle"
       | "agents.propose.figureWords"
+      | "agents.propose.figureShown"
       | "agents.propose.tableAlign"
       | (typeof REFUSAL_WORDS)[keyof typeof REFUSAL_WORDS]["agent"],
     readonly paragraph: string,
@@ -1307,6 +1309,7 @@ function rewriteText(
   const sentHandles = [...written.matchAll(HANDLE)].map((match) =>
     handleKey(match[1] ?? "", Number(match[2])),
   );
+  refuseFigureShown(name, selection.figures, written);
   refuseFigureAsWords(name, figuresLeft(selection.figures, sentHandles), selection.text, written);
   let rewrite = attempt(inertBeforeNumbers);
   if (!sameMarkers(markersRead(rewrite.text), rewrite.placed)) rewrite = attempt(inertBrackets);
@@ -2301,7 +2304,28 @@ function handlesOf(text: string, ids: TableIds, name: string): string[] {
 }
 
 function refuseHandle(name: string, handle: string): never {
-  throw new ChangeRefused("agents.propose.tableHandle", name, null, { handle });
+  const key = handle.startsWith("[figure:")
+    ? "agents.propose.tableFigureHandle"
+    : "agents.propose.tableHandle";
+  throw new ChangeRefused(key, name, null, { handle });
+}
+
+/**
+ * Refuses a figure's handle that shows another figure than the one its number names: kept by
+ * it, the figure would stand where words were sent that say it is something else (#3958).
+ */
+function refuseFigureShown(name: string, figures: readonly Y.XmlElement[], written: string): void {
+  for (const match of written.matchAll(HANDLE)) {
+    if (match[1] !== "figure") continue;
+    const n = Number(match[2]);
+    const node = figures[n - 1];
+    const sent = /^\[figure:\d+ ([^\]\n]*)\]$/.exec(match[0])?.[1]?.trim() ?? "";
+    if (!node || sent === "" || sent === figureShown(node)) continue;
+    throw new ChangeRefused("agents.propose.figureShown", name, null, {
+      handle: match[0],
+      kept: handle("figure", n, figureShown(node)),
+    });
+  }
 }
 
 function refuseFigure(name: string, handle: string): never {
@@ -2497,6 +2521,7 @@ function tableChangesIn(
       continue;
     }
     const text = withoutName(change.text);
+    if (table) refuseFigureShown(name, tableHeldNodes(table).figures, text);
     const sent = tableTextOf(text);
     if (change.kind === "add") {
       // A table sent after one of its own cells under the same heading row is more of its rows.
@@ -2525,6 +2550,23 @@ function tableChangesIn(
       read.rows[0]?.cells.length ?? 0,
       (cells) => heading(cells, read.labels) === readHeading,
     );
+    // Sent without its heading row, its first row would become the heading (#3958).
+    const headless = (rows: readonly (readonly string[])[]) => {
+      const first = heading(rows[0], read.labels);
+      return (
+        first !== readHeading &&
+        read.rows.slice(1).some(
+          (each) =>
+            heading(
+              each.cells.map((cell) => cell.shown),
+              read.labels,
+            ) === first,
+        )
+      );
+    };
+    if ((sent?.kind === "table" && headless(sent.rows)) || (found && headless(found.rows))) {
+      throw new ChangeRefused("agents.propose.table", name);
+    }
     if (sent?.kind === "table") {
       entry.asks.push({ kind: "table", name, rows: sent.rows, align: sent.align });
     } else if (paragraph.table) {

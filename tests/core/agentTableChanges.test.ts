@@ -36,6 +36,7 @@ import { chartFromTable, gridOfTable, readChart, redrawnData } from "../../src/s
 import { hasMarkIn } from "../../src/shared/markKeys";
 import {
   decideProposals,
+  outOfDateProposals,
   pendingProposals,
   readProposalAttribute,
 } from "../../src/shared/proposals";
@@ -1406,17 +1407,17 @@ describe("calculated figures an outside agent's change reads and keeps (#3958)",
     expect(result.blocks.toJSON()).toBe(result.before);
   });
 
-  // protects=a figure's handle the table or paragraph doesn't number, or sent twice, is refused with nothing written; fails_when=it is written as words or the figure is doubled
+  // protects=a figure's handle the table or paragraph doesn't number, or sent twice, is refused with nothing written, in words that name a calculated figure; fails_when=it is written as words or the figure is doubled, or the words call it a footnote or Citation
   it.each([
     [
       "twice in a table",
       table(pipe(["Item", "Share"], ["Licence", F1], ["Payback", F1])),
-      "tableHandle",
+      "tableFigureHandle",
     ],
     [
       "unknown in a table",
       table(pipe(["Item", "Share"], ["Licence", F1], ["Payback", "[figure:9 3%]"])),
-      "tableHandle",
+      "tableFigureHandle",
     ],
     [
       "twice in a paragraph",
@@ -1436,6 +1437,43 @@ describe("calculated figures an outside agent's change reads and keeps (#3958)",
     const result = proposed(SHARES, changes);
     expect(result.refused).toMatchObject({ key: `agents.propose.${key}` });
     expect(result.blocks.toJSON()).toBe(result.before);
+  });
+
+  // protects=a figure's handle that shows another figure than the one its number names is refused with nothing written, in words that give the handle as read_mind gave it, in a table sent whole, a cell and a paragraph; fails_when=the figure is kept under a handle whose words say it is something else, answered applied
+  it.each([
+    [
+      "a table sent whole",
+      table(pipe(["Item", "Share"], ["Licence", "[figure:1 20%]"], ["Payback", F2])),
+      { handle: "[figure:1 20%]", kept: F1 },
+    ],
+    [
+      "a cell",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶5"), text: "[figure:1 20%]" },
+      ],
+      { handle: "[figure:1 20%]", kept: F1 },
+    ],
+    [
+      "a paragraph",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶8"), text: "Their range is [figure:1 9 m] at most." },
+      ],
+      { handle: "[figure:1 9 m]", kept: "[figure:1 7 m]" },
+    ],
+  ])("refuses a figure's handle showing another figure in %s", (_, changes, values) => {
+    const result = proposed(SHARES, changes);
+    expect(result.refused).toMatchObject({ key: "agents.propose.figureShown", values });
+    expect(result.blocks.toJSON()).toBe(result.before);
+  });
+
+  // protects=a figure's handle sent with the figure it shows, or with its number alone, keeps the figure; fails_when=a handle as read_mind gave it, or without its figure, is refused
+  it.each([
+    ["as read", "Their range is [figure:1 7 m] at most."],
+    ["by its number alone", "Their range is [figure:1] at most."],
+  ])("keeps a paragraph's figure by its handle %s", (_, text) => {
+    const result = proposed(SHARES, (named) => [{ kind: "rewrite", at: named("¶8"), text }]);
+    expect(result.refused).toBeNull();
+    expect(figuresIn(result.blocks).get("f3")).toHaveLength(1);
   });
 });
 
@@ -1667,6 +1705,10 @@ describe("a table sent to its name in any shape is that table (#3958)", () => {
   it.each([
     ["with outer pipes", "| 2026 | 160 |\n| 2027 | 180 |"],
     ["but its heading row alone", "| Year | Tonnes |"],
+    [
+      "with its alignment row but not its heading row",
+      "| 2024 | 120 |\n| --- | --- |\n| 2025 | 140 |\n| 2026 | 160 |",
+    ],
     ["without outer pipes, after words", "Next years:\n\n2026 | 160\n2027 | 180"],
   ])("refuses rows sent to the table's name without its heading row %s", (_, text) => {
     const { blocks, refused } = tonnesWith(text);
@@ -1728,39 +1770,129 @@ describe("a row the User adds while a column's change waits (#3958)", () => {
       content: words.map((each) => ({
         type: "tableCell",
         attrs: { colspan: 1, rowspan: 1 },
-        content: [{ type: "paragraph", content: [{ type: "text", text: each }] }],
+        content: [
+          each === ""
+            ? { type: "paragraph" }
+            : { type: "paragraph", content: [{ type: "text", text: each }] },
+        ],
       })),
     });
   const rowsOf = (blocks: Y.XmlFragment) =>
     ((tableOf(blocks)?.toArray() ?? []) as Y.XmlElement[]).map((row) =>
       (row.toArray() as Y.XmlElement[]).map((cell) => plainText(cell)),
     );
-  // protects=deciding a column's change in a Note that isn't open takes the cell in its place out of a row the User added while it waited, as the editor does, so no row is left a cell wider and the User's words stay under their headings; fails_when=the User's row keeps its cell and its words shift under another heading
+  const TAKEN_OUT = "| Year |\n| --- |\n| 2024 |\n| 2025 |";
+  const PUT_IN =
+    "| Year | Tonnes | Note |\n| --- | --- | --- |\n| 2024 | 120 | a |\n| 2025 | 140 | b |";
+  const MOVED = "| Tonnes | Year |\n| --- | --- |\n| 120 | 2024 |\n| 140 | 2025 |";
+  const TOGETHER = "| Year |\n| --- |\n| 2024 |\n| 2025 |\n| 2026 |";
+  const WAITING = [
+    ["Year", "Tonnes"],
+    ["2024", "120"],
+    ["2025", "140"],
+  ];
+  const MOVING = [
+    ["Year", "Tonnes", "Year"],
+    ["2024", "120", "2024"],
+    ["2025", "140", "2025"],
+  ];
+  // protects=deciding a column's change in a Note that isn't open treats a row the User added as the editor does: an Accept that would take out a cell the User filled is refused as out of date and a Reject keeps every typed value; an empty cell in the column's place goes with the column; a Reject of a column put in takes the User's cell in it with the column, as the editor draws it; every row stays as wide as the others; fails_when=an Accept deletes a value the User typed, or the User's row is left a cell wider with its values under other headings
   it.each([
     [
-      "a column put in, rejected",
-      "| Year | Tonnes | Note |\n| --- | --- | --- |\n| 2024 | 120 | a |\n| 2025 | 140 | b |",
-      ["2026", "160", "c"],
-      "reject",
-      [
-        ["Year", "Tonnes"],
-        ["2024", "120"],
-        ["2025", "140"],
-        ["2026", "160"],
-      ],
+      "a column taken out, a filled cell in its place",
+      TAKEN_OUT,
+      ["u0", "u1"],
+      [...WAITING, ["u0", "u1"]],
+      [...WAITING, ["u0", "u1"]],
+      true,
     ],
     [
-      "a column taken out, accepted",
-      "| Year |\n| --- |\n| 2024 |\n| 2025 |",
-      ["2026", "160"],
-      "accept",
-      [["Year"], ["2024"], ["2025"], ["2026"]],
+      "a column taken out, an empty cell in its place",
+      TAKEN_OUT,
+      ["u0", ""],
+      [["Year"], ["2024"], ["2025"], ["u0"]],
+      [...WAITING, ["u0", ""]],
+      false,
     ],
-  ] as const)("refits the User's row for %s", (_, sent, words, outcome, rows) => {
-    const { doc, blocks, refused } = tonnesWith(sent);
-    expect(refused).toBeNull();
-    doc.transact(() => tableOf(blocks)?.push([userRow(...words)]));
-    doc.transact(() => decideProposals(blocks, () => true, outcome));
-    expect(rowsOf(blocks)).toEqual(rows);
+    [
+      "a row and a column taken out, a filled cell in its place",
+      TOGETHER,
+      ["u0", "u1"],
+      [...WAITING, ["2026", ""], ["u0", "u1"]],
+      [...WAITING, ["u0", "u1"]],
+      true,
+    ],
+    [
+      "a row and a column taken out, an empty cell in its place",
+      TOGETHER,
+      ["u0", ""],
+      [["Year"], ["2024"], ["2025"], ["2026"], ["u0"]],
+      [...WAITING, ["u0", ""]],
+      false,
+    ],
+    [
+      "a column moved, filled cells in both its places",
+      MOVED,
+      ["u0", "u1", "u2"],
+      [...MOVING, ["u0", "u1", "u2"]],
+      [...WAITING, ["u0", "u1"]],
+      true,
+    ],
+    [
+      "a column moved, empty cells in its places",
+      MOVED,
+      ["", "u1", ""],
+      [
+        ["Tonnes", "Year"],
+        ["120", "2024"],
+        ["140", "2025"],
+        ["u1", ""],
+      ],
+      [...WAITING, ["", "u1"]],
+      false,
+    ],
+    [
+      "a column put in, a filled cell in its place",
+      PUT_IN,
+      ["u0", "u1", "u2"],
+      [
+        ["Year", "Tonnes", "Note"],
+        ["2024", "120", "a"],
+        ["2025", "140", "b"],
+        ["u0", "u1", "u2"],
+      ],
+      [...WAITING, ["u0", "u1"]],
+      false,
+    ],
+    [
+      "a column put in, an empty cell in its place",
+      PUT_IN,
+      ["u0", "u1", ""],
+      [
+        ["Year", "Tonnes", "Note"],
+        ["2024", "120", "a"],
+        ["2025", "140", "b"],
+        ["u0", "u1", ""],
+      ],
+      [...WAITING, ["u0", "u1"]],
+      false,
+    ],
+  ] as const)("decides %s", (_, sent, words, accepted, rejected, refused) => {
+    for (const [outcome, rows] of [
+      ["accept", accepted],
+      ["reject", rejected],
+    ] as const) {
+      const { doc, blocks, refused: notWritten } = tonnesWith(sent);
+      expect(notWritten).toBeNull();
+      doc.transact(() => tableOf(blocks)?.push([userRow(...words)]));
+      const stale = outOfDateProposals(blocks);
+      let decided: ReturnType<typeof decideProposals> = [];
+      doc.transact(() => {
+        decided = decideProposals(blocks, () => true, outcome);
+      });
+      expect(stale.size > 0, outcome).toBe(refused);
+      expect(decided.length === 0, outcome).toBe(refused && outcome === "accept");
+      expect(rowsOf(blocks), outcome).toEqual(rows);
+    }
   });
 });

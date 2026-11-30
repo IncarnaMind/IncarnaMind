@@ -30,6 +30,7 @@ import { originMaps } from "../../../shared/blockOrigins";
 import { citationState } from "../../../shared/citations";
 import { type MessageKey, type MessageParams, translate } from "../../../shared/i18n";
 import {
+  cellsInColumnsOf,
   decideProposals,
   INLINE_NODES,
   NODE_CHARACTER,
@@ -38,6 +39,7 @@ import {
   readProposalAttribute,
   readProposalRef,
   TABLE_PARTS,
+  type TableGrid,
   targetHash,
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
@@ -265,8 +267,10 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
     });
   };
 
+  const tables: number[] = [];
   doc.descendants((node, pos) => {
     const attribute = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
+    if (!attribute && node.type.name === "table") tables.push(pos);
     if (attribute) {
       const proposal = entry(attribute);
       extend(proposal, pos, pos + node.nodeSize, attribute.kind);
@@ -315,6 +319,7 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
     const proposal = found.get(id);
     if (proposal) proposal.outOfDate = apart || targetHash(text) !== target;
   }
+  for (const pos of tables) columnPlacesIn(doc, pos, found, targets);
 
   for (const proposal of found.values()) {
     const added = addedCitations.get(proposal.request);
@@ -323,6 +328,57 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
     ).length;
   }
   return [...found.values()].sort((a, b) => a.from - b.from);
+}
+
+/**
+ * The User's own cells in the place of a column a change takes out or puts in, by the rule the
+ * core decides with (`cellsInColumnsOf`): one an Accept would take out that the User filled puts
+ * the change out of date, and every other one is drawn with the column's cells it goes with.
+ */
+function columnPlacesIn(
+  doc: ProseMirrorNode,
+  tablePos: number,
+  found: ReadonlyMap<string, PendingProposal>,
+  targets: ReadonlyMap<string, { target: string | null }>,
+): void {
+  const table = doc.nodeAt(tablePos);
+  if (!table) return;
+  const cellsAt: number[][] = [];
+  const grid: TableGrid[number][] = [];
+  table.forEach((row, rowOffset) => {
+    const rowPos = tablePos + 1 + rowOffset;
+    const at: number[] = [];
+    const cells: TableGrid[number]["cells"][number][] = [];
+    row.forEach((cell, cellOffset) => {
+      at.push(rowPos + 1 + cellOffset);
+      cells.push({
+        ref: readProposalAttribute(cell.attrs[PROPOSAL_ATTRIBUTE]),
+        filled: targetTextOf(cell) !== "",
+      });
+    });
+    cellsAt.push(at);
+    grid.push({ ref: readProposalAttribute(row.attrs[PROPOSAL_ATTRIBUTE]), cells });
+  });
+  const { places, outOfDate } = cellsInColumnsOf(grid);
+  for (const place of places) {
+    const proposal = found.get(place.ref.id);
+    const from = cellsAt[place.row]?.[place.cell];
+    const cell = from === undefined ? null : doc.nodeAt(from);
+    if (!proposal || from === undefined || !cell || (place.on === "accept" && place.filled))
+      continue;
+    const range = {
+      from,
+      to: from + cell.nodeSize,
+      node: place.on === "accept" ? ("delete" as const) : ("insert" as const),
+    };
+    proposal.ranges.push(range);
+    proposal.from = Math.min(proposal.from, range.from);
+    proposal.to = Math.max(proposal.to, range.to);
+  }
+  for (const id of outOfDate) {
+    const proposal = found.get(id);
+    if (proposal && targets.get(id)?.target !== null) proposal.outOfDate = true;
+  }
 }
 
 /**

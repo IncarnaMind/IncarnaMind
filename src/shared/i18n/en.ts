@@ -9006,6 +9006,10 @@ export const en = {
     "So many rows of the table {name} is in change at once that they can’t be told apart: change its rows or cells by their names, or send new rows after a cell.",
   "agents.propose.figureHandle":
     "In {name}, {handle} isn’t a calculated figure this paragraph or table holds, or comes twice: keep each [figure:n] once, where read_mind gave it, or leave it out to take the figure out.",
+  "agents.propose.tableFigureHandle":
+    "In {name}, {handle} isn’t a calculated figure this table or cell holds, or comes twice: keep each [figure:n] once, in its cell, as read_mind gave it, or leave it out to take the figure out. To move one to another cell, send the table whole to its name.",
+  "agents.propose.figureShown":
+    "In {name}, {handle} shows another figure than the calculated figure it names: keep it as {kept}, as read_mind gave it, or leave it out to take the figure out.",
   "agents.propose.figureWords":
     "In {name}, {figure} is a calculated figure: keep its {handle} where read_mind gave it, or leave both out to take it out. Written as words, it would no longer be calculated.",
   "agents.propose.tableAlign":

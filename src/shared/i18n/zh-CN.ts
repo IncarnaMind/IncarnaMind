@@ -8386,6 +8386,10 @@ export const zhCN = {
     "{name} 所在的表格一次改动的行太多，无法分辨对应关系：请按名称修改行或单元格，或在某个单元格之后发送新行。",
   "agents.propose.figureHandle":
     "{name} 中的 {handle} 不是这个段落或这张表格里的计算得出的数字，或者出现了两次：每个 [figure:n] 只保留一次，留在 read_mind 给出的位置；要去掉这个数字，就不写这个 [figure:n]。",
+  "agents.propose.tableFigureHandle":
+    "{name} 中的 {handle} 不是这张表格或这个单元格里的计算得出的数字，或者出现了两次：每个 [figure:n] 只保留一次，按 read_mind 给出的样子留在它的单元格里；要去掉这个数字，就不写这个 [figure:n]。要把它移到另一个单元格，请把整张表格发给表格的名称。",
+  "agents.propose.figureShown":
+    "{name} 中的 {handle} 显示的数值与它所指的计算得出的数字不符：请按 read_mind 给出的样子写成 {kept}；要去掉这个数字，就不写它。",
   "agents.propose.figureWords":
     "{name} 中的 {figure} 是计算得出的数字：请把它的 {handle} 留在 read_mind 给出的位置；要去掉它，就两者都不写。写成文字后，它就不再是计算得出的数字。",
   "agents.propose.tableAlign":

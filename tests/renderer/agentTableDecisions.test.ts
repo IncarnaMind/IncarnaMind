@@ -456,3 +456,145 @@ describe("the User's own edits to a table while an outside agent's change to it 
     }
   });
 });
+
+/** The cells in the place of a column a change takes out or puts in: those whose heading cell is the change's. */
+function columnPlaces(editor: Editor): Set<number> {
+  const places = new Set<number>();
+  editor.state.doc.descendants((node) => {
+    if (node.type.name !== "table") return true;
+    node.firstChild?.forEach((cell, _, at) => {
+      if (cell.attrs.proposal) places.add(at);
+    });
+    return false;
+  });
+  return places;
+}
+
+/** A row of the User's own after the "Licence" row, typed or pasted, with its cells in a column's place left empty or not. */
+const PLACED_ROWS: [string, (editor: Editor, empty: ReadonlySet<number>) => void][] = [
+  [
+    "a typed row",
+    (editor, empty) => {
+      cursorIn(editor, "Licence");
+      editor.commands.addRowAfter();
+      const places: number[] = [];
+      editor.state.doc.descendants((node, pos) => {
+        if (places.length > 0 || node.type.name !== "tableRow" || node.textContent !== "")
+          return true;
+        node.forEach((_, offset) => {
+          places.push(pos + 1 + offset + 2);
+        });
+        return false;
+      });
+      let tr = editor.state.tr;
+      for (const [column, at] of [...places.entries()].reverse()) {
+        if (!empty.has(column)) tr = tr.insertText(`u${column}`, at);
+      }
+      editor.view.dispatch(tr);
+    },
+  ],
+  [
+    "a pasted wider row",
+    (editor, empty) => {
+      const width = (rowsIn(editor.state.doc)[0]?.length ?? 0) + 1;
+      const { tableRow, tableCell, paragraph } = editor.schema.nodes;
+      if (!tableRow || !tableCell || !paragraph) throw new Error("The note has no tables.");
+      const row = tableRow.create(
+        null,
+        Array.from({ length: width }, (_, column) =>
+          tableCell.create(
+            null,
+            empty.has(column)
+              ? paragraph.create()
+              : paragraph.create(null, editor.schema.text(`p${column}`)),
+          ),
+        ),
+      );
+      editor.view.dispatch(editor.state.tr.insert(afterRowOf(editor, "Licence"), row));
+    },
+  ],
+];
+
+/** Where each of the User's values is, and the heading it is under. */
+function typedIn(editor: Editor): Map<string, { pos: number; heading: string }> {
+  const found = new Map<string, { pos: number; heading: string }>();
+  const rows = rowsIn(editor.state.doc);
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name !== "tableCell" || !/^[up]\d+$/.test(node.textContent)) return true;
+    const $cell = editor.state.doc.resolve(pos);
+    found.set(node.textContent, { pos, heading: rows[0]?.[$cell.index()] ?? "" });
+    return false;
+  });
+  return found;
+}
+
+const COLUMN_KINDS = new Map<string, "out" | "in" | "moved">([
+  ["a column taken out", "out"],
+  ["a row and a column taken out", "out"],
+  ["a column moved", "moved"],
+  ["a column put in", "in"],
+  ["a row and a column put in", "in"],
+]);
+
+describe("the User's values in a column's place while its change waits (#3958)", () => {
+  // protects=a row the User types or pastes while a column is taken out, put in or moved, with its cell in the column's place filled or left empty: an Accept that would take out a value the User typed is refused as out of date and a Reject keeps it; a value a Reject takes out with a column put in is drawn with that column before the press; every other typed value is in the Note after every decision, under the heading it was typed under, every row as wide, and Undo gives back the table as the User left it; fails_when=a decision deletes a value the User typed that wasn't drawn as going, or an Accept that would delete one goes through
+  it.each(
+    CASES.flatMap(([kind, sent, , renamed]) => {
+      const column = COLUMN_KINDS.get(kind);
+      if (!column) return [];
+      return PLACED_ROWS.flatMap(([edit, apply]) =>
+        [true, false].map(
+          (filled) =>
+            [
+              `${edit} while ${kind} waits, ${filled ? "filled" : "empty"} in its place`,
+              sent,
+              apply,
+              filled,
+              column,
+              renamed,
+            ] as const,
+        ),
+      );
+    }),
+  )("keeps or shows the User's values for %s", (_, sent, apply, filled, column, renamed) => {
+    const editor = editorOf(noteWith(sent));
+    apply(editor, filled ? new Set() : columnPlaces(editor));
+    const edited = editor.state.doc.toJSON();
+    const typed = typedIn(editor);
+    const pending = pendingIn(editor.state);
+    const drawn = (pos: number, node: "insert" | "delete") =>
+      pending.some((each) =>
+        each.ranges.some((range) => range.node === node && range.from <= pos && pos < range.to),
+      );
+    const goes = {
+      accept: [...typed].filter(([, { pos }]) => drawn(pos, "delete")).map(([value]) => value),
+      reject: [...typed].filter(([, { pos }]) => drawn(pos, "insert")).map(([value]) => value),
+    };
+    const stale = pending.filter((each) => each.outOfDate).map((each) => each.id);
+    expect(goes.accept, "a typed value drawn as going on Accept").toEqual([]);
+    expect(stale.length > 0, "out of date").toBe(filled && column !== "in");
+    expect(goes.reject.length > 0, "drawn as going on Reject").toBe(filled && column !== "out");
+    const undo = () => yUndoPluginKey.getState(editor.state)?.undoManager.undo();
+    for (const outcome of ["accept", "reject"] as const) {
+      const decided = resolveInEditor(editor, "all", outcome);
+      if (outcome === "accept") {
+        for (const id of stale) expect(decided.map((each) => each.id)).not.toContain(id);
+      }
+      const rows = rowsIn(editor.state.doc);
+      const what = `${outcome} ${JSON.stringify(rows)}`;
+      for (const row of rows) expect(row, what).toHaveLength(rows[0]?.length ?? 0);
+      const now = typedIn(editor);
+      for (const [value, { heading }] of typed) {
+        if (goes[outcome].includes(value)) continue;
+        expect(now.has(value), `${value}: ${what}`).toBe(true);
+        const under = now.get(value)?.heading ?? "";
+        expect(
+          under === heading || renamed?.[heading] === under || renamed?.[under] === heading,
+          `${value}: ${what}`,
+        ).toBe(true);
+      }
+      if (decided.length > 0) undo();
+      expect(editor.state.doc.toJSON()).toEqual(edited);
+    }
+  });
+});
