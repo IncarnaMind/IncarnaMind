@@ -165,7 +165,7 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (step.kind === "own") {
     if (step.action.kind === "command") return commandStepLabel(step, going, t);
     if (step.action.kind !== "other" || step.by !== undefined) return step.action.value;
-    return ownToolText(going, step.failed === true, t);
+    return ownToolText(step.action.value, going, step.failed === true, t);
   }
   if (!going && step.done === false) {
     return failedCallText(step.tool, step.summary, t);

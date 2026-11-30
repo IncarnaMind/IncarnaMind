@@ -9799,6 +9799,8 @@ export const en = {
   "noteColumn.failed.named": "Couldn’t finish “{summary}”",
   "noteColumn.failed.step": "Couldn’t complete a step",
   "noteColumn.done.ownTool": "Used one of its own tools",
+  "noteColumn.done.helper": "Had a helper do part of the work",
+  "noteColumn.done.toolSearch": "Looked up the tools it needed",
   "noteColumn.step.failed": "couldn’t finish",
   "noteColumn.command.ran": "Ran a command",
   "noteColumn.command.denied": "Didn’t run a command: you denied it",

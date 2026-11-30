@@ -394,8 +394,14 @@ describe("a done step with no name", () => {
     const t: Parameters<typeof doneCallText>[2] = (key, params) => translate(language, key, params);
     for (const tool of AGENT_TOOLS) expect(doneCallText(tool, "", t), tool).not.toMatch(/“”/);
     expect(doneCallText("read_mind", "Fleet summary", t)).toContain("Fleet summary");
-    expect(ownToolText(true, false, t)).toBe(t("noteAsk.pill.working"));
-    expect(ownToolText(false, false, t)).toBe(t("noteColumn.done.ownTool"));
-    expect(ownToolText(false, true, t)).toBe(t("noteColumn.failed.step"));
+    expect(ownToolText("ToolSearch", true, false, t)).toBe(t("noteAsk.pill.working"));
+    expect(ownToolText("ToolSearch", false, false, t)).toBe(t("noteColumn.done.toolSearch"));
+    expect(ownToolText("Agent", false, false, t)).toBe(t("noteColumn.done.helper"));
+    expect(ownToolText("Task", false, false, t)).toBe(t("noteColumn.done.helper"));
+    expect(ownToolText("TodoWrite", false, false, t)).toBe(t("noteColumn.done.ownTool"));
+    expect(ownToolText("Agent", false, true, t)).toBe(t("noteColumn.failed.step"));
+    for (const name of ["ToolSearch", "Agent", "TodoWrite"]) {
+      expect(ownToolText(name, false, false, t)).not.toBe(t("noteAsk.pill.working"));
+    }
   });
 });

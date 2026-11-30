@@ -9146,6 +9146,8 @@ export const zhCN = {
   "noteColumn.failed.named": "未能完成“{summary}”",
   "noteColumn.failed.step": "未能完成这一步",
   "noteColumn.done.ownTool": "用了它自己的一个工具",
+  "noteColumn.done.helper": "让一个子智能体做了其中一部分",
+  "noteColumn.done.toolSearch": "查找了要用的工具",
   "noteColumn.step.failed": "未能完成",
   "noteColumn.command.ran": "运行了命令",
   "noteColumn.command.denied": "未运行命令：你已拒绝",
