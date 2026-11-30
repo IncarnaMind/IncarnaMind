@@ -211,4 +211,24 @@ describe("where the card says the Note's check stands", () => {
     expect(stage).toEqual({ kind: "done", at: CHECKED_AT });
     expect(rowShownAt(stage, "toCheck")).toBe(false);
   });
+
+  // protects=#3961: when a check ends in a problem with sentences still not checked, the card shows the not-checked row even if an earlier whole check stood; fails_when=a failed check hides what was not checked
+  test("a failed check with unchecked sentences shows the not-checked row", () => {
+    const edited = health({
+      checkable: 3,
+      supported: 2,
+      supportedAt: [1, 5],
+      toCheck: [9],
+      checkedAt: CHECKED_AT,
+    });
+    const stage = cardStageOf({
+      progress: null,
+      state: noteStateOf(edited, 0),
+      wholeCheck: wholeCheckStands(run(), edited),
+      health: edited,
+      problem: true,
+    });
+    expect(stage).toEqual({ kind: "not-checked", sentences: 1, inRow: true });
+    expect(rowShownAt(stage, "toCheck")).toBe(true);
+  });
 });

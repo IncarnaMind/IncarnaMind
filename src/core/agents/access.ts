@@ -136,6 +136,7 @@ import { type Looking, lookingParts } from "./ask";
 import {
   type AskedChecks,
   type CallHears,
+  type CheckRefusalCause,
   type RunGrant,
   replyTurnIdOf,
   type SelectedInBlock,
@@ -1174,7 +1175,8 @@ export interface AgentAccessDeps {
   ): Promise<OutsideCheck>;
   /**
    * A Note's sentences that hold no result yet, or with `every` all it judges, results or not, when
-   * its Check searches none but `documentIds`.
+   * its Check searches none but `documentIds`; with `runKey`, none that run ended with evidence it
+   * couldn't keep.
    */
   checkTask(
     mindId: string,
@@ -1183,6 +1185,7 @@ export interface AgentAccessDeps {
     libraryVersion?: string | null,
     draw?: { share: CheckShare; most: number },
     peek?: boolean,
+    runKey?: string,
   ): Judged<CheckTask>;
   /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
   checkSheets?(
@@ -1205,7 +1208,12 @@ export interface AgentAccessDeps {
     judged: readonly JudgedSentence[],
     libraryVersion?: string | null,
     share?: CheckShare,
+    runKey?: string,
   ): Judged<LandedCheck>;
+  /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
+  finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
+  /** Clears per-run refusal history when a new check starts on the same connection (#3961). */
+  clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
@@ -1250,7 +1258,8 @@ export interface AgentAccessDeps {
   requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind"> &
     Partial<Pick<AgentRequests, "byId">>;
   /** The checks the User asked of an agent, for a Note it may not have written (./askedChecks). */
-  askedChecks: Pick<AskedChecks, "holds" | "end">;
+  askedChecks: Pick<AskedChecks, "holds" | "end" | "recordReportRefusal" | "clearReportRefusals"> &
+    Partial<Pick<AskedChecks, "runId">>;
   /** Keeps a call for the pairing's activity list, with the request it read. */
   record(activity: Omit<AgentActivity, "id" | "at" | "request">, requestId?: string): void;
   /** A message in the interface language. */
@@ -4175,6 +4184,137 @@ export function createAgentAccess(
         return new AgentRefusedError("changed", t("agents.check.taskChanged"));
     }
   };
+
+  const checkRunIds = new Map<string, string>();
+  const checkRunIdFor = (targetId: string): string => {
+    const existing = checkRunIds.get(targetId);
+    if (existing) return existing;
+    const created = deps.newId();
+    if (checkRunIds.size >= 200) {
+      const oldest = checkRunIds.keys().next().value;
+      if (oldest !== undefined) checkRunIds.delete(oldest);
+    }
+    checkRunIds.set(targetId, created);
+    return created;
+  };
+  const rotateCheckRunId = (targetId: string): void => {
+    checkRunIds.delete(targetId);
+    checkRunIdFor(targetId);
+  };
+  const reportRunScopeFor = (pairingId: string, targetId: string): string => {
+    const runId = checkRunIdFor(targetId);
+    return grant?.kind === "check"
+      ? runId
+      : `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${runId}`;
+  };
+  /**
+   * By Note, this connection's check run that hasn't ended, by its scope, and whether its last
+   * report left it going.
+   */
+  const checkRuns = new Map<string, { scope: string; going: boolean }>();
+  /**
+   * The run a `check_mind_yourself` call hands its part out in (#3961). A check the User asked for
+   * is one run for as long as the ask holds; a check nobody asked for goes on in its run after a
+   * report that didn't end it. Any other call begins a new run, in which refusals and kept-evidence
+   * failures of an earlier one never count.
+   */
+  const checkRunOf = (pairingId: string, targetId: string): string => {
+    const scope = reportRunScopeFor(pairingId, targetId);
+    const run = checkRuns.get(targetId);
+    if (run?.scope === scope && (run.going || deps.askedChecks.holds(pairingId, targetId))) {
+      return scope;
+    }
+    for (const earlier of new Set([scope, ...(run ? [run.scope] : [])])) {
+      deps.clearOutsideRun?.(earlier);
+      deps.askedChecks.clearReportRefusals(pairingId, targetId, earlier);
+    }
+    rotateCheckRunId(targetId);
+    const started = reportRunScopeFor(pairingId, targetId);
+    checkRuns.set(targetId, { scope: started, going: false });
+    return started;
+  };
+
+  /**
+   * Stops a whole-call `report_check` loop once the same refusal repeats twice back-to-back within
+   * one check run (#3961). "Still being read" never counts; a different reason, different sentences,
+   * or success resets it.
+   */
+  const withReportRefusal =
+    <T>(
+      targetId: string,
+      taskInput: unknown,
+      resultsInput: unknown,
+      run: (
+        pairing: AdmittedPairing,
+        hears: CallHears | null,
+        runScope: string,
+      ) => Promise<Done<T>> | Done<T>,
+    ) =>
+    async (pairing: AdmittedPairing, hears: CallHears | null): Promise<Done<T>> => {
+      const runScope = reportRunScopeFor(pairing.id, targetId);
+      try {
+        return await run(pairing, hears, runScope);
+      } catch (error) {
+        if (error instanceof StoppedCall) throw error;
+        const refused = error instanceof AgentRefusedError;
+        if (!refused) deps.reportError(error);
+        const problem = refused ? error.problem : "failed";
+        // "Still being read" never counts toward a repeated refusal (#3961).
+        if (refused && error.message === t("agents.check.reading")) throw error;
+        const message = refused ? error.message : t("agents.problem.failed");
+        const taskKey = typeof taskInput === "string" ? taskInput.trim() : "";
+        const numericSentenceNumbers = Array.isArray(resultsInput)
+          ? [
+              ...new Set(
+                resultsInput
+                  .filter(
+                    (each): each is { n: number } =>
+                      isRecord(each) && typeof each.n === "number" && Number.isInteger(each.n),
+                  )
+                  .map((each) => each.n),
+              ),
+            ].sort((a, b) => a - b)
+          : [];
+        const sentenceNumbers = numericSentenceNumbers.join(",");
+        const reasonKey =
+          problem === "changed"
+            ? `${problem}\0${taskKey}\0${sentenceNumbers}\0${message}`
+            : `${problem}\0${sentenceNumbers}\0${message}`;
+        if (targetId !== "") {
+          const count = deps.askedChecks.recordReportRefusal(
+            pairing.id,
+            targetId,
+            reasonKey,
+            runScope,
+          );
+          if (count >= 2) {
+            const cause: CheckRefusalCause =
+              problem === "changed"
+                ? "changed"
+                : problem === "outside-scope"
+                  ? "beyond-reach"
+                  : "failed";
+            const unkept = deps.finalizeUnkept?.(targetId, undefined, runScope) ?? 0;
+            checkRuns.delete(targetId);
+            deps.askedChecks.end(pairing.id, targetId, {
+              reason: "refused",
+              cause,
+              ...(unkept > 0 && { unkept }),
+            });
+            if (grant?.kind === "check") {
+              grant.onRepeated?.({
+                cause,
+                tasks: [...tasksGiven],
+                numbers: numericSentenceNumbers,
+              });
+            }
+            throw new AgentRefusedError("repeated", `${message} ${t("agents.problem.repeated")}`);
+          }
+        }
+        if (refused) throw error;
+        throw new AgentRefusedError("failed", message);
+      }
+    };
 
   /**
    * Where a new Note goes: the Folder named, of those the pairing reaches, the Folders inside its
@@ -7877,6 +8017,9 @@ export function createAgentAccess(
             checkReach(pairing),
             every,
             libraryVersionOf(pairing, scopeMindId),
+            undefined,
+            false,
+            checkRunOf(pairing.id, mind.id),
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
@@ -8172,155 +8315,129 @@ export function createAgentAccess(
         READ_DOCUMENTS,
         { action: "write", scope: { kind: "mind", mindId } },
       ];
-      return call("report_check", known ? mindName(known) : "", effects, async (pairing, hears) => {
-        notStopped(hears);
-        const mind = noteToCheck(pairing, input?.mindId);
-        const share = grant?.kind === "check" ? grant.share : undefined;
-        const task = text(input?.task, "task", 200);
-        if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
-          throw new AgentRefusedError(
-            "invalid",
-            t("agents.check.results", { max: MAX_REPORTED_SENTENCES }),
-          );
-        }
-        const reach = reachOf(pairing);
-        const inScope = reach.documentIds;
-        const worked = new Set<string>();
-        const workings: string[] = [];
-        const confirmed = new Map<string, Citation | null>();
-        const citationOfToken = (given: string): Citation | null => {
-          const trimmed = given.trim();
-          const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
-          if (sentence?.[1] && sentence[2]) {
-            if (!confirmed.has(trimmed)) {
-              const resolved = resolveLiveSentenceHandle(
-                pairing,
-                inScope,
-                sentence[1],
-                Number(sentence[2]),
-              );
-              confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
+      const targetId = grant?.kind === "check" ? grant.mindId : mindId;
+      const run = withReportRefusal(
+        targetId,
+        input?.task,
+        input?.results,
+        async (pairing, hears, reportRunKey) => {
+          notStopped(hears);
+          const mind = noteToCheck(pairing, input?.mindId);
+          const share = grant?.kind === "check" ? grant.share : undefined;
+          const task = text(input?.task, "task", 200);
+          if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
+            throw new AgentRefusedError(
+              "invalid",
+              t("agents.check.results", { max: MAX_REPORTED_SENTENCES }),
+            );
+          }
+          const reach = reachOf(pairing);
+          const inScope = reach.documentIds;
+          const worked = new Set<string>();
+          const workings: string[] = [];
+          const confirmed = new Map<string, Citation | null>();
+          const citationOfToken = (given: string): Citation | null => {
+            const trimmed = given.trim();
+            const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
+            if (sentence?.[1] && sentence[2]) {
+              if (!confirmed.has(trimmed)) {
+                const resolved = resolveLiveSentenceHandle(
+                  pairing,
+                  inScope,
+                  sentence[1],
+                  Number(sentence[2]),
+                );
+                confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
+              }
+              return confirmed.get(trimmed) ?? null;
             }
-            return confirmed.get(trimmed) ?? null;
-          }
-          const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
-          if (!confirmed.has(token)) {
-            const kept = deps.citations.find(pairing.id, token);
-            confirmed.set(
-              token,
-              kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
-                ? foundNow(kept, recheckKept(kept))
-                : null,
-            );
-          }
-          return confirmed.get(token) ?? null;
-        };
-        const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
-          if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n)) return [];
-          const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
-          if (verdict === undefined) return [];
-          const tokens = (given: unknown): Citation[] =>
-            (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
-              typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
-            );
-          const otherwise = tokens(each.otherwise);
-          const named = tokens(each.cites);
-          const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
-          const change = givenChange(each.change);
-          const working = isRecord(each.working)
-            ? workedFrom(each.working, citationOfToken, cited)
-            : undefined;
-          if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
-          const run = working
-            ? working.ok
-              ? working.worked
-              : null
-            : typeof each.run === "string" && each.run.trim() !== ""
-              ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
-              : undefined;
-          if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
-          // The run's report named it too; told here beside the sentence, the agent can cite its quote.
-          if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
-            workings.push(
-              `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
-            );
-          }
-          return [
-            {
-              n: each.n,
-              verdict,
-              evidence: cited,
-              ...(run !== undefined && { worked: run }),
-              explanation:
-                typeof each.explanation === "string" && each.explanation.trim() !== ""
-                  ? clip(each.explanation.trim(), EXPLANATION_CHARS)
+            const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
+            if (!confirmed.has(token)) {
+              const kept = deps.citations.find(pairing.id, token);
+              confirmed.set(
+                token,
+                kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
+                  ? foundNow(kept, recheckKept(kept))
                   : null,
-              otherwise,
-              change,
-            },
-          ];
-        });
-        if (share)
-          inItsTask(
-            share,
-            task,
-            judged.map((each) => each.n),
-          );
-        const scopeMindId =
-          grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
-        // A report that can land no verdict, as on the task of a Note with nothing left, has no
-        // sheets to read first (#3974).
-        const landsNone = judged.length === 0 || task === NOTHING_LEFT_TASK;
-        const pendingSheets = landsNone
-          ? undefined
-          : sheetDelivery.forTask(connection, task, pairing.id);
-        if (pendingSheets?.stale) {
-          if (share) {
-            deps.giveBack(task, share);
-            if (heldTask === task) heldTask = null;
+              );
+            }
+            return confirmed.get(token) ?? null;
+          };
+          const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
+            if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
+              return [];
+            const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
+            if (verdict === undefined) return [];
+            const tokens = (given: unknown): Citation[] =>
+              (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
+                typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
+              );
+            const otherwise = tokens(each.otherwise);
+            const named = tokens(each.cites);
+            const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
+            const change = givenChange(each.change);
+            const working = isRecord(each.working)
+              ? workedFrom(each.working, citationOfToken, cited)
+              : undefined;
+            if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
+            const run = working
+              ? working.ok
+                ? working.worked
+                : null
+              : typeof each.run === "string" && each.run.trim() !== ""
+                ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
+                : undefined;
+            if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
+            // The run's report named it too; told here beside the sentence, the agent can cite its quote.
+            if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
+              workings.push(
+                `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
+              );
+            }
+            return [
+              {
+                n: each.n,
+                verdict,
+                evidence: cited,
+                ...(run !== undefined && { worked: run }),
+                explanation:
+                  typeof each.explanation === "string" && each.explanation.trim() !== ""
+                    ? clip(each.explanation.trim(), EXPLANATION_CHARS)
+                    : null,
+                otherwise,
+                change,
+              },
+            ];
+          });
+          if (share)
+            inItsTask(
+              share,
+              task,
+              judged.map((each) => each.n),
+            );
+          const scopeMindId =
+            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          // A report that can land no verdict, as on the task of a Note with nothing left, has no
+          // sheets to read first (#3974).
+          const landsNone = judged.length === 0 || task === NOTHING_LEFT_TASK;
+          const pendingSheets = landsNone
+            ? undefined
+            : sheetDelivery.forTask(connection, task, pairing.id);
+          if (pendingSheets?.stale) {
+            if (share) {
+              deps.giveBack(task, share);
+              if (heldTask === task) heldTask = null;
+            }
+            throw notJudged("changed", mind);
           }
-          throw notJudged("changed", mind);
-        }
-        if (!landsNone && !pendingSheets && sheetDelivery.isWorkbookTask(task)) {
-          const blocked: AgentReported = {
-            mindId: mind.id,
-            title: mindName(mind),
-            marked: 0,
-            unconfirmed: [],
-            unreported: judged.map((each) => each.n),
-            next: t("agents.check.readSheetPartsFirst", { from: 0 }),
-          };
-          return {
-            result: blocked,
-            count: 0,
-            documentIds: [],
-            summary: "unread-sheet-parts",
-          };
-        }
-        if (!landsNone && !pendingSheets && deps.checkSheets) {
-          const live = deps.checkSheets(
-            mind.id,
-            checkReach(pairing),
-            libraryVersionOf(pairing, scopeMindId),
-          );
-          if (!live.ok) throw notJudged(live.reason, mind);
-          if (live.value.sheets.length > 0) throw notJudged("changed", mind);
-        }
-        if (pendingSheets && pendingSheets.mindId !== mind.id) {
-          throw new AgentRefusedError("invalid", t("agents.check.sheetsTaskMismatch", { task }));
-        }
-        if (pendingSheets) {
-          const uncovered = firstUncoveredOffset(pendingSheets.covered, [
-            [0, pendingSheets.requiredEnd],
-          ]);
-          if (uncovered !== null) {
+          if (!landsNone && !pendingSheets && sheetDelivery.isWorkbookTask(task)) {
             const blocked: AgentReported = {
               mindId: mind.id,
               title: mindName(mind),
               marked: 0,
               unconfirmed: [],
               unreported: judged.map((each) => each.n),
-              next: t("agents.check.readSheetPartsFirst", { from: uncovered }),
+              next: t("agents.check.readSheetPartsFirst", { from: 0 }),
             };
             return {
               result: blocked,
@@ -8329,201 +8446,315 @@ export function createAgentAccess(
               summary: "unread-sheet-parts",
             };
           }
-        }
-        const landed = deps.landJudged(
-          mind.id,
-          inScope,
-          pairing.name,
-          task,
-          judged,
-          libraryVersionOf(pairing, scopeMindId),
-          share,
-        );
-        // A report on sentences that changed since is refused, and the ask stands, as the refusal
-        // tells the agent to take them again: the User may go on writing while their AI checks.
-        if (!landed.ok) {
-          if (share && landed.reason === "changed") {
-            deps.giveBack(task, share);
-            if (heldTask === task) heldTask = null;
-          }
-          throw notJudged(landed.reason, mind);
-        }
-        const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
-        const trackedAgain = recheckDone.get(mind.id);
-        let moreAgainPending = false;
-        if (trackedAgain) {
-          const byN = trackedAgain.byTask.get(task);
-          const unconfirmedSet = new Set(unconfirmed);
-          for (const each of judged) {
-            if (unconfirmedSet.has(each.n)) continue;
-            const id = byN?.get(each.n);
-            if (id !== undefined) trackedAgain.ids.add(id);
-          }
-          if (unconfirmed.length === 0 && unreported.length === 0) {
-            trackedAgain.byTask.delete(task);
-            const leftAgain = deps.checkTask(
+          if (!landsNone && !pendingSheets && deps.checkSheets) {
+            const live = deps.checkSheets(
               mind.id,
-              inScope,
-              true,
+              checkReach(pairing),
               libraryVersionOf(pairing, scopeMindId),
-              undefined,
-              true,
             );
-            moreAgainPending =
-              leftAgain.ok &&
-              leftAgain.value.sentences.some((each) => !trackedAgain.ids.has(sentenceIdOf(each)));
-            if (!moreAgainPending) recheckDone.delete(mind.id);
-          } else {
-            moreAgainPending = true;
+            if (!live.ok) throw notJudged(live.reason, mind);
+            if (live.value.sheets.length > 0) throw notJudged("changed", mind);
           }
-        }
-        // Told to report again what didn't land, or with more bounded pages to judge, keep the ask.
-        const again = unconfirmed.length > 0 || unreported.length > 0;
-        const morePending =
-          !share &&
-          deps.askedChecks.holds(pairing.id, mind.id) &&
-          (moreAgainPending ||
-            (() => {
-              const leftNow = deps.checkTask(
+          if (pendingSheets && pendingSheets.mindId !== mind.id) {
+            throw new AgentRefusedError("invalid", t("agents.check.sheetsTaskMismatch", { task }));
+          }
+          if (pendingSheets) {
+            const uncovered = firstUncoveredOffset(pendingSheets.covered, [
+              [0, pendingSheets.requiredEnd],
+            ]);
+            if (uncovered !== null) {
+              const blocked: AgentReported = {
+                mindId: mind.id,
+                title: mindName(mind),
+                marked: 0,
+                unconfirmed: [],
+                unreported: judged.map((each) => each.n),
+                next: t("agents.check.readSheetPartsFirst", { from: uncovered }),
+              };
+              return {
+                result: blocked,
+                count: 0,
+                documentIds: [],
+                summary: "unread-sheet-parts",
+              };
+            }
+          }
+          const landed = deps.landJudged(
+            mind.id,
+            inScope,
+            pairing.name,
+            task,
+            judged,
+            libraryVersionOf(pairing, scopeMindId),
+            share,
+            reportRunKey,
+          );
+          // A report on sentences that changed since is refused, and the ask stands, as the refusal
+          // tells the agent to take them again: the User may go on writing while their AI checks.
+          if (!landed.ok) {
+            if (share && landed.reason === "changed") {
+              deps.giveBack(task, share);
+              if (heldTask === task) heldTask = null;
+            }
+            throw notJudged(landed.reason, mind);
+          }
+          deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
+          const {
+            marked,
+            unconfirmed,
+            unreported,
+            unknown,
+            changesNotKept,
+            explainIn,
+            evidenceUnkept,
+          } = landed.value;
+          const trackedAgain = recheckDone.get(mind.id);
+          let moreAgainPending = false;
+          if (trackedAgain) {
+            const byN = trackedAgain.byTask.get(task);
+            const unconfirmedSet = new Set(unconfirmed);
+            for (const each of judged) {
+              if (unconfirmedSet.has(each.n)) continue;
+              const id = byN?.get(each.n);
+              if (id !== undefined) trackedAgain.ids.add(id);
+            }
+            if (unconfirmed.length === 0 && unreported.length === 0) {
+              trackedAgain.byTask.delete(task);
+              const leftAgain = deps.checkTask(
                 mind.id,
                 inScope,
-                false,
+                true,
                 libraryVersionOf(pairing, scopeMindId),
                 undefined,
                 true,
+                reportRunKey,
               );
-              return leftNow.ok && leftNow.value.sentences.length > 0;
-            })());
-        if (!again && explainIn === null && !morePending) deps.askedChecks.end(pairing.id, mind.id);
-        const lines = [
-          ...(again
-            ? [
-                share
-                  ? t("agents.check.reportAgain.shared", { task })
-                  : t("agents.check.reportAgain"),
-                ...workings,
-              ]
-            : []),
-          ...(explainIn
-            ? [
-                t(
-                  EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
-                    explainIn.language
-                  ],
-                  {
-                    sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
-                  },
-                ),
-              ]
-            : []),
-          ...NOT_KEPT_LINES.flatMap(([why, key]) => {
-            const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
-            return sentences.length > 0
+              moreAgainPending =
+                leftAgain.ok &&
+                leftAgain.value.sentences.some((each) => !trackedAgain.ids.has(sentenceIdOf(each)));
+              if (!moreAgainPending) recheckDone.delete(mind.id);
+            } else {
+              moreAgainPending = true;
+            }
+          }
+          // Told to report again what didn't land, or with more bounded pages to judge, keep the ask
+          // and the run: what the run ended with evidence it couldn't keep is no page left (#3961).
+          const again = unconfirmed.length > 0 || unreported.length > 0;
+          const morePending =
+            !share &&
+            (moreAgainPending ||
+              (() => {
+                const leftNow = deps.checkTask(
+                  mind.id,
+                  inScope,
+                  false,
+                  libraryVersionOf(pairing, scopeMindId),
+                  undefined,
+                  true,
+                  reportRunKey,
+                );
+                return leftNow.ok && leftNow.value.sentences.length > 0;
+              })());
+          if (!again && explainIn === null && !morePending) {
+            const unkept = share
+              ? 0
+              : (deps.finalizeUnkept?.(mind.id, undefined, reportRunKey) ?? 0);
+            checkRuns.delete(mind.id);
+            deps.askedChecks.end(pairing.id, mind.id, unkept > 0 ? { unkept } : undefined);
+          } else if (!share) {
+            checkRuns.set(mind.id, { scope: reportRunKey, going: true });
+          }
+          const evidenceLines = evidenceUnkept.map(({ n, cite, ended }) => {
+            const citeText =
+              cite.pageFrom !== null && cite.pageTo !== null
+                ? cite.pageFrom === cite.pageTo
+                  ? t("agents.check.evidenceCite.unit", {
+                      document: cite.document,
+                      from: String(cite.pageFrom),
+                    })
+                  : t("agents.check.evidenceCite.units", {
+                      document: cite.document,
+                      from: String(cite.pageFrom),
+                      to: String(cite.pageTo),
+                    })
+                : cite.pageFrom !== null || cite.pageTo !== null
+                  ? t("agents.check.evidenceCite.incomplete", { document: cite.document })
+                  : t("agents.check.evidenceCite.plain", { document: cite.document });
+            return t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
+              n: String(n),
+              cite: citeText,
+            });
+          });
+          const lines = [
+            ...evidenceLines,
+            // On a Note with nothing left, every sentence named is outside the check: the report
+            // says nothing is left instead (#3974).
+            ...(unknown.length > 0 && task !== NOTHING_LEFT_TASK
               ? [
-                  t(key, {
-                    sentences: unitsOf(sentences.map(String), deps.language()),
-                    max: CHANGE_CHARS,
-                  }),
+                  t(
+                    unknown.length === 1
+                      ? "agents.check.unknownSentence.one"
+                      : "agents.check.unknownSentence",
+                    { sentences: unitsOf(unknown.map(String), deps.language()) },
+                  ),
                 ]
-              : [];
-          }),
-        ];
-        if (task === NOTHING_LEFT_TASK && lines.length === 0) {
-          lines.push(t("agents.check.reportNothingLeft"));
-        }
-        if (!share && !again && explainIn === null && lastDirectTaskByMind.get(mind.id) === task) {
-          lastDirectTaskByMind.delete(mind.id);
-        }
-        const title = mindName(mind);
-        const fullNext = lines.length > 0 ? lines.join("\n") : null;
-        const fullReport: AgentReported = {
-          mindId: mind.id,
-          title,
-          marked,
-          unconfirmed,
-          unreported,
-          next: fullNext,
-        };
-        let baseReport = fullReport;
-        if (!resultFits(fullReport)) {
-          const buildReported = (
-            uCount: number,
-            rCount: number,
-            nextChars: number,
-          ): AgentReported => {
-            const omitted =
-              unconfirmed.length -
-              uCount +
-              (unreported.length - rCount) +
-              (fullNext !== null && nextChars < fullNext.length ? 1 : 0);
-            const baseNext =
-              fullNext === null
-                ? undefined
-                : nextChars >= fullNext.length
-                  ? fullNext
-                  : `${safeSlice(fullNext, nextChars)}…`;
-            const nextText =
-              joinLeft(
-                baseNext,
-                omitted > 0 ? t("agents.check.reportLeft", { count: omitted }) : undefined,
-              ) ?? null;
-            return {
+              : []),
+            ...(again
+              ? [
+                  share
+                    ? t("agents.check.reportAgain.shared", { task })
+                    : t("agents.check.reportAgain"),
+                  ...workings,
+                ]
+              : []),
+            ...(explainIn
+              ? [
+                  t(
+                    EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
+                      explainIn.language
+                    ],
+                    {
+                      sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
+                    },
+                  ),
+                ]
+              : []),
+            ...NOT_KEPT_LINES.flatMap(([why, key]) => {
+              const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
+              return sentences.length > 0
+                ? [
+                    t(key, {
+                      sentences: unitsOf(sentences.map(String), deps.language()),
+                      max: CHANGE_CHARS,
+                    }),
+                  ]
+                : [];
+            }),
+          ];
+          if (task === NOTHING_LEFT_TASK && lines.length === 0) {
+            lines.push(t("agents.check.reportNothingLeft"));
+          }
+          if (
+            !share &&
+            !again &&
+            explainIn === null &&
+            lastDirectTaskByMind.get(mind.id) === task
+          ) {
+            lastDirectTaskByMind.delete(mind.id);
+          }
+          const title = mindName(mind);
+          const reportOf = (said: readonly string[]): AgentReported => {
+            const fullNext = said.length > 0 ? said.join("\n") : null;
+            const fullReport: AgentReported = {
               mindId: mind.id,
               title,
               marked,
-              unconfirmed: unconfirmed.slice(0, uCount),
-              unreported: unreported.slice(0, rCount),
-              next: nextText,
+              unconfirmed,
+              unreported,
+              next: fullNext,
             };
+            if (resultFits(fullReport)) return fullReport;
+            const buildReported = (
+              uCount: number,
+              rCount: number,
+              nextChars: number,
+            ): AgentReported => {
+              const omitted =
+                unconfirmed.length -
+                uCount +
+                (unreported.length - rCount) +
+                (fullNext !== null && nextChars < fullNext.length ? 1 : 0);
+              const baseNext =
+                fullNext === null
+                  ? undefined
+                  : nextChars >= fullNext.length
+                    ? fullNext
+                    : `${safeSlice(fullNext, nextChars)}…`;
+              const nextText =
+                joinLeft(
+                  baseNext,
+                  omitted > 0 ? t("agents.check.reportLeft", { count: omitted }) : undefined,
+                ) ?? null;
+              return {
+                mindId: mind.id,
+                title,
+                marked,
+                unconfirmed: unconfirmed.slice(0, uCount),
+                unreported: unreported.slice(0, rCount),
+                next: nextText,
+              };
+            };
+            const nextMax = fullNext?.length ?? 0;
+            const uKept = fitWhile(unconfirmed.length, (u) =>
+              buildReported(u, 0, Math.min(nextMax, 2000)),
+            ).count;
+            const rKept = fitWhile(unreported.length, (r) =>
+              buildReported(uKept, r, Math.min(nextMax, 2000)),
+            ).count;
+            return fitWhile(nextMax, (n) => buildReported(uKept, rKept, n)).result;
           };
-          const nextMax = fullNext?.length ?? 0;
-          const uKept = fitWhile(unconfirmed.length, (u) =>
-            buildReported(u, 0, Math.min(nextMax, 2000)),
-          ).count;
-          const rKept = fitWhile(unreported.length, (r) =>
-            buildReported(uKept, r, Math.min(nextMax, 2000)),
-          ).count;
-          baseReport = fitWhile(nextMax, (n) => buildReported(uKept, rKept, n)).result;
-        }
-        const withDraw = (part: DrawnPart): AgentReported => ({
-          ...baseReport,
-          next:
-            joinLeft(
-              baseReport.next ?? undefined,
-              t("agents.check.more"),
-              part.sheetsNext !== undefined
-                ? t("agents.check.sheetsMore", { from: part.sheetsNext })
-                : undefined,
-              ...(part.sheetNotes ?? []),
-            ) ?? null,
-          task: part.task,
-          sentences: part.sentences,
-          passages: part.passages,
-          left: part.left,
-          ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
-          ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
-        });
-        // Only the task held now draws more, not a report again on an earlier one (#3946).
-        const more =
-          share && task === heldTask
-            ? await drawShared(pairing, mind.id, share, false, withDraw, true)
-            : null;
-        notStopped(hears);
-        const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
-        if (share && !again && !next && task === heldTask) heldTask = null;
-        return {
-          result:
-            next && share ? packDrawn(mind.id, pairing.id, next, share.left, withDraw) : baseReport,
-          count: marked,
-          documentIds: [
-            ...new Set([
-              ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
-              ...worked,
-              ...(next?.passages.map((each) => each.documentId) ?? []),
-            ]),
-          ],
-        };
-      });
+          const baseReport = reportOf(lines);
+          const withDraw = (part: DrawnPart): AgentReported => ({
+            ...baseReport,
+            next:
+              joinLeft(
+                baseReport.next ?? undefined,
+                t("agents.check.more"),
+                part.sheetsNext !== undefined
+                  ? t("agents.check.sheetsMore", { from: part.sheetsNext })
+                  : undefined,
+                ...(part.sheetNotes ?? []),
+              ) ?? null,
+            task: part.task,
+            sentences: part.sentences,
+            passages: part.passages,
+            left: part.left,
+            ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
+            ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
+          });
+          // Only the task held now draws more, not a report again on an earlier one (#3946).
+          // Marks already landed: a search failure while drawing the next batch must never turn
+          // this report into a refusal or count toward the repeat rule (#3961).
+          let more: Awaited<ReturnType<typeof drawShared>> | null = null;
+          let drawError: string | null = null;
+          if (share && task === heldTask) {
+            try {
+              more = await drawShared(pairing, mind.id, share, false, withDraw, true);
+            } catch (error) {
+              if (error instanceof StoppedCall) throw error;
+              if (error instanceof AgentRefusedError) {
+                drawError = error.message;
+              } else {
+                deps.reportError(error);
+                drawError = t("agents.check.nextDrawFailed");
+              }
+            }
+          }
+          notStopped(hears);
+          const drawProblem =
+            drawError ?? (more !== null && !more.ok ? notJudged(more.reason, mind).message : null);
+          const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
+          if (share && !again && !next && task === heldTask) heldTask = null;
+          const endedUnkept = evidenceUnkept.filter((each) => each.ended).length;
+          return {
+            result:
+              next && share
+                ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
+                : drawProblem !== null
+                  ? reportOf([...lines, drawProblem])
+                  : baseReport,
+            count: Math.max(0, marked - endedUnkept),
+            documentIds: [
+              ...new Set([
+                ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
+                ...worked,
+                ...(next?.passages.map((each) => each.documentId) ?? []),
+              ]),
+            ],
+          };
+        },
+      );
+      return call("report_check", known ? mindName(known) : "", effects, run);
     },
 
     runAnalysis(input, signal) {

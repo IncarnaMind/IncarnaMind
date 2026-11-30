@@ -10,6 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { beforeAll, describe, expect, it } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { createAgentServer } from "../../src/core/agents/mcp";
 import {
@@ -33,6 +34,7 @@ import {
   NOT_IN_A_FOLDER_ID,
 } from "../../src/core/api";
 import { createNodeDeckFiles } from "../../src/core/decks/places";
+import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
@@ -3939,5 +3941,116 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     for (const id of expectedIds) expect(folderPagedRes.seenCanvases.has(id)).toBe(true);
 
     await reader.close();
+  });
+
+  // protects=#3961's report lines (each sentence whose evidence couldn't be kept, the numbers not in the check) stay within the bound at report_check's largest input; fails_when=a report of 2,000 results, a page of 100 or more with unkept evidence on a long-named Document, sends more than the bound
+  it("keeps report_check within the bound when every result's evidence can't be kept and most numbers aren't in the check (EN & ZH)", {
+    timeout: 180_000,
+  }, async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const sources = await createSourceFolder();
+      const fileName =
+        language === "en"
+          ? `${"Northern depot quarterly freight and cold-store audit ledger ".repeat(3).trim()}.md`
+          : `${"北区仓库季度货运与冷库审计台账".repeat(4)}.md`;
+      const fact =
+        language === "en"
+          ? "The northern depot shipped 4,812 cartons in the third quarter."
+          : "北区仓库第三季度发出四千八百一十二箱货物。";
+      const docPath = await writeSourceFile(sources, fileName, fact);
+      const { core, dataDir } = await startAgentsCore(
+        checkingModel({}, []),
+        {},
+        { modelSetUp: false },
+      );
+      try {
+        if (language !== "en") await core.updateSettings({ user: { language } });
+        const [doc] = await addAndProcess(core, [docPath]);
+        if (!doc) throw new Error("Document missing.");
+        const folder = await core.createLibraryGroup({ name: "Audit", description: "" });
+        await core.assignDocumentGroup(doc.id, folder.id);
+        await core.setAgentsEnabled(true);
+        const { launch } = await core.connectAgent({
+          name: "Claude Code",
+          folderIds: [folder.id],
+          propose: true,
+        });
+        // Every result's evidence is refused where it is kept, so each lands Not checked with a line.
+        const db = openDatabase(join(dataDir, DATABASE_FILE));
+        try {
+          db.run(
+            `CREATE TRIGGER refuse_kept_evidence BEFORE INSERT ON retained_versions
+             WHEN NEW.document_id = '${doc.id}'
+             BEGIN
+               SELECT RAISE(ABORT, 'refused');
+             END`,
+          );
+        } finally {
+          db.close();
+        }
+        const agent = await connectLegacyAgent(launch);
+        try {
+          const lines = Array.from({ length: 150 }, (_, i) =>
+            language === "en"
+              ? `Finding ${i + 1}: the northern depot shipped 4,812 cartons in the third quarter.`
+              : `第${i + 1}条发现：北区仓库第三季度发出四千八百一十二箱货物。`,
+          );
+          const made = structured<{ mindId: string }>(
+            await agent.callTool({
+              name: "create_mind",
+              arguments: { title: "Audit", markdown: lines.join("\n\n"), folderId: folder.id },
+            }),
+          );
+          const given = structured<{ task: string; sentences: { n: number }[]; more?: string }>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: made.mindId },
+            }),
+          );
+          expect(given.sentences.length).toBeGreaterThanOrEqual(100);
+          const { passages } = structured<{ passages: { passageId: string }[] }>(
+            await agent.callTool({ name: "search", arguments: { query: fact } }),
+          );
+          const { citations } = structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: { citations: [{ passageId: passages[0]?.passageId ?? "", quote: fact }] },
+            }),
+          );
+          const cite = citations[0]?.cite;
+          if (!cite) throw new Error("Citation missing.");
+          const results = [
+            ...given.sentences.map(({ n }) => n),
+            ...Array.from({ length: 2_000 - given.sentences.length }, (_, i) => 10_001 + i),
+          ].map((n) => ({ n, verdict: "supported", cites: [cite] }));
+          const res = await agent.callTool({
+            name: "report_check",
+            arguments: { mindId: made.mindId, task: given.task, results },
+          });
+          expectWithinBound(res, `${language}:report_check:evidence-unkept`);
+          const rep = structured<{ marked: number; next: string | null }>(res);
+          expect(rep.marked).toBe(given.sentences.length);
+          const said = rep.next ?? "";
+          const wordsBefore = (
+            key: Parameters<typeof translate>[1],
+            params: Record<string, string>,
+          ) => translate(language, key, params).split("\u0000")[0] ?? "";
+          expect(
+            said.startsWith(
+              wordsBefore("agents.check.evidenceUnkept.ended", {
+                n: String(given.sentences[0]?.n),
+                cite: "\u0000",
+              }),
+            ),
+            said.slice(0, 400),
+          ).toBe(true);
+          expect(said).toContain(wordsBefore("agents.check.reportLeft", { count: "\u0000" }));
+        } finally {
+          await agent.close();
+        }
+      } finally {
+        await core.close();
+      }
+    }
   });
 });

@@ -8,10 +8,12 @@
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { type ChangeProblem, changeProblem, givenChange } from "../../../shared/claimChange";
+import { restsOn } from "../../../shared/claimChecks";
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
 import {
   GRANT_LIBRARY_FACTS,
+  isLibraryCitation,
   LIBRARY_FACTS,
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
@@ -45,9 +47,11 @@ import {
   type ClaimCheckAttributes,
   type ClaimCheckFailure,
   type ClaimCheckResult,
+  type ClaimCheckScope,
   type UnsupportedReason,
 } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
+import { type RetainVersion, retainedVersionProblem } from "../../documents/retention";
 import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
@@ -169,33 +173,74 @@ export interface CheckShare {
   readonly held: Map<string, string>;
   /** Each sentence a result landed for in this check, by its line. */
   readonly landed: Set<string>;
+  /** Each sentence whose evidence couldn't be kept in this check, by its line (#3961). */
+  readonly unkept: Set<string>;
+  /** Each sentence whose report hit a repeated whole-call refusal in this check, by its line (#3961). */
+  readonly refused: Set<string>;
   /** Each sentence given out again once its landed result needed a re-check, by its line. */
   readonly rechecked: Set<string>;
-  /** Each task drawn, with its sentences' numbers, and whether it was given back. */
-  readonly tasks: Map<string, { numbers: number[]; givenBack: boolean }>;
+  /** Each task drawn, with its sentences' numbers, lines, and whether it was given back. */
+  readonly tasks: Map<string, { numbers: number[]; lines: string[]; givenBack: boolean }>;
   /** How many sentences no task holds, as the last draw counted them and give-backs since. */
   left: number;
   /** The number the next sentence drawn takes. */
   next: number;
+  /** True once a draw in this check asked for `again: true`, so follow-up draws reach past batch 1 (#3961). */
+  every: boolean;
 }
 
 export const newCheckShare = (): CheckShare => ({
   all: new Set(),
   held: new Map(),
   landed: new Set(),
+  unkept: new Set(),
+  refused: new Set(),
   rechecked: new Set(),
   tasks: new Map(),
   left: 0,
   next: 1,
+  every: false,
 });
 
 /**
+ * Records the sentences belonging to a run's repeated refusal so orphan recovery never loops on
+ * them while still recovering unrelated leftovers from other runs (#3961).
+ */
+export function markRefused(
+  share: CheckShare,
+  tasks: readonly string[],
+  numbers: readonly number[],
+): void {
+  const matched = new Set<string>();
+  const want = new Set(numbers);
+  for (const task of tasks) {
+    const entry = share.tasks.get(task);
+    if (!entry) continue;
+    for (let i = 0; i < entry.lines.length; i++) {
+      const line = entry.lines[i];
+      const n = entry.numbers[i];
+      if (line === undefined || share.landed.has(line)) continue;
+      // Scope refusal to this run's held sentences (and any sentence numbers it named even if
+      // already given back), leaving every other run's leftovers recoverable (#3961).
+      if (share.held.get(line) === task || (n !== undefined && want.has(n))) {
+        matched.add(line);
+      }
+    }
+  }
+  for (const line of matched) {
+    if (share.refused.has(line)) continue;
+    share.refused.add(line);
+    if (!share.held.has(line) && share.left > 0) share.left -= 1;
+  }
+}
+
+/**
  * Gives back every sentence a task holds with no result yet, as when every run has ended: true when
- * any is left to draw.
+ * any is left to draw. Sentences already refused repeatedly stay out so recovery never loops (#3961).
  */
 export function releaseUnlanded(share: CheckShare): boolean {
   for (const [line, task] of share.held) {
-    if (share.landed.has(line)) continue;
+    if (share.landed.has(line) || share.refused.has(line)) continue;
     share.held.delete(line);
     share.left += 1;
     const entry = share.tasks.get(task);
@@ -215,11 +260,109 @@ export type NotJudgedReason =
 
 export type Judged<T> = { ok: true; value: T } | { ok: false; reason: NotJudgedReason };
 
+const isPositiveUnit = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+
+/**
+ * Document versions a check mark's evidence retains, shared with `retainEvidenceOn` (#3961).
+ * Reversed positive Unit ranges left by earlier versions normalize to `min..max`, and a
+ * half-missing range falls back to the whole version so damaged Notes open, check and heal;
+ * non-positive ranges stay untouched so retention rejects them (#3889).
+ */
+export function retainedEvidenceOf(check: ClaimCheckAttributes): RetainVersion[] {
+  return restsOn(check).flatMap((evidence) => {
+    // The Library's facts an earlier check quoted are no Document's text to keep (#2525).
+    if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) return [];
+    const from = evidence.pageFrom ?? null;
+    const to = evidence.pageTo ?? null;
+    let pageFrom = from;
+    let pageTo = to;
+    if (isPositiveUnit(from) && isPositiveUnit(to) && from > to) {
+      pageFrom = to;
+      pageTo = from;
+    } else if ((from === null && isPositiveUnit(to)) || (isPositiveUnit(from) && to === null)) {
+      pageFrom = null;
+      pageTo = null;
+    }
+    return [
+      {
+        documentId: evidence.documentId,
+        contentHash: evidence.contentHash,
+        pageFrom,
+        pageTo,
+        location: evidence.location,
+      },
+    ];
+  });
+}
+
+/** A sentence in a report whose evidence couldn't be kept by retention (#3961). */
+export interface EvidenceUnkeptResult {
+  n: number;
+  cite: { document: string; pageFrom: number | null; pageTo: number | null };
+  reason: string;
+  /** True when the same sentence failed for the same reason twice back-to-back and was marked not checked. */
+  ended: boolean;
+}
+
+/** Checks a newly built mark's raw evidence before writing it; null when retention accepts every cite. */
+function rawEvidenceProblem(check: ClaimCheckAttributes): {
+  cite: { document: string; pageFrom: number | null; pageTo: number | null };
+  reason: string;
+} | null {
+  for (const evidence of restsOn(check)) {
+    if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) continue;
+    const problem = retainedVersionProblem({
+      documentId: evidence.documentId,
+      contentHash: evidence.contentHash,
+      pageFrom: evidence.pageFrom,
+      pageTo: evidence.pageTo,
+      location: evidence.location,
+    });
+    if (problem) {
+      const from = evidence.pageFrom;
+      const to = evidence.pageTo;
+      const reason =
+        isPositiveUnit(from) && isPositiveUnit(to) && from > to
+          ? "reversed-units"
+          : (from === null) !== (to === null)
+            ? "incomplete-units"
+            : from !== null && to !== null && (!isPositiveUnit(from) || !isPositiveUnit(to))
+              ? "invalid-units"
+              : problem;
+      return {
+        cite: {
+          document: evidence.documentName || evidence.documentId,
+          pageFrom: evidence.pageFrom,
+          pageTo: evidence.pageTo,
+        },
+        reason,
+      };
+    }
+  }
+  return null;
+}
+
+/** First non-library citation on a mark, for naming which cite failed retention (#3961). */
+function firstCiteOf(check: ClaimCheckAttributes): EvidenceUnkeptResult["cite"] {
+  for (const evidence of restsOn(check)) {
+    if (!evidence.documentId || !evidence.contentHash || isLibraryCitation(evidence)) continue;
+    return {
+      document: evidence.documentName || evidence.documentId,
+      pageFrom: evidence.pageFrom,
+      pageTo: evidence.pageTo,
+    };
+  }
+  return { document: "", pageFrom: null, pageTo: null };
+}
+
 export interface LandedCheck {
   marked: number;
   /** Supported or contradicted on no Citation IncarnaMind could confirm: marked Not checked. */
   unconfirmed: number[];
   unreported: number[];
+  /** Sentence numbers reported that are not in this check (#3961). */
+  unknown: number[];
   /** Each change given that wasn't kept, and why. */
   changesNotKept: { n: number; why: ChangeNotKept }[];
   /**
@@ -227,6 +370,8 @@ export interface LandedCheck {
    * this check a sentence's is, with the Note's language to report them again in (#3886).
    */
   explainIn: { language: Language; sentences: number[] } | null;
+  /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
+  evidenceUnkept: EvidenceUnkeptResult[];
 }
 
 /**
@@ -300,7 +445,17 @@ export interface JudgedOutsideOptions {
     mindId: string,
     sourceText?: string,
   ): ClaimCheckAttributes;
+  /**
+   * Persists `versions` for `mindId` before any mark referencing them is written (#3961).
+   * Must never throw; returns `{ ok: false, reason }` when retention rejects or fails.
+   */
+  keepEvidence?(
+    mindId: string,
+    versions: readonly RetainVersion[],
+  ): { ok: true } | { ok: false; reason: string };
   retainEvidence(mindId: string): void;
+  /** Logs a post-edit retention prune failure without throwing after marks were already written (#3961). */
+  onRetainError?(mindId: string, error: unknown): void;
   now(): Date;
 }
 
@@ -761,6 +916,46 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   const given = new Map<string, GivenTask>();
   const workbookTasks = new Set<string>();
   const sheetDelivery = createSheetDeliveryStore(workbookTasks);
+  /** Per-run back-to-back invalid-evidence refusal tracking: runKey -> (sentenceId -> reason) (#3961). */
+  const prevInvalidByRun = new Map<string, Map<string, string>>();
+  interface PendingUnkept {
+    mindId: string;
+    sentence: GivenSentence;
+    agent: string;
+    scope: ClaimCheckScope;
+    /**
+     * Each mark already on this sentence when the evidence failure occurred, by id, with its
+     * revision then, so a verdict written later, or settled since in a mark that was there, is
+     * never overwritten.
+     */
+    priorMarks: ReadonlyMap<string, string>;
+  }
+  const unrepairedByRun = new Map<string, Map<string, PendingUnkept>>();
+  const revisionOf = (check: Pick<ClaimCheckAttributes, "state" | "checkedAt">) =>
+    `${check.state}\u0000${check.checkedAt}`;
+  /** Whether `marks` hold a verdict on `sentence` that isn't one of `priorMarks` as they were then. */
+  const hasNewerSettledMark = (
+    marks: readonly ReturnType<typeof markedSentences>[number][],
+    sentence: Pick<Line, "element" | "from" | "to" | "text">,
+    priorMarks: ReadonlyMap<string, string>,
+  ): boolean =>
+    marks.some(
+      ({ element, from, to, check }) =>
+        element === sentence.element &&
+        from < sentence.to &&
+        to > sentence.from &&
+        check.text === sentence.text &&
+        isSettled(check) &&
+        priorMarks.get(check.id) !== revisionOf(check),
+    );
+  const unkeptByRun = new Map<string, { mindId: string; ids: Set<string> }>();
+  const capMap = <V>(map: Map<string, V>) => {
+    while (map.size > TASKS_KEPT) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  };
   const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
     task: string,
@@ -871,9 +1066,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       agentLibraryVersion?: string | null,
       draw?: { share: CheckShare; most: number },
       peek = false,
+      runKey?: string,
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      // A sentence whose evidence couldn't be kept is done for the rest of its run; a later run
+      // retries it (#3961).
+      const endedInRun = runKey !== undefined ? unkeptByRun.get(runKey) : undefined;
+      const unkeptInRun = endedInRun?.mindId === mindId ? endedInRun.ids : null;
       if (!scope.ok) return scope;
       const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
@@ -893,11 +1093,22 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 importedSheetPages(verification.pages),
               )
             : undefined;
-        const open = every
-          ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
-          : pending(blocks, lines, skipped, scope.reader, resolvedBasis);
+        if (draw && every) draw.share.every = true;
+        const allAgain = every || draw?.share.every === true;
+        const open = (
+          allAgain
+            ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
+            : pending(blocks, lines, skipped, scope.reader, resolvedBasis)
+        ).filter((sentence) => !unkeptInRun?.has(lineId(sentence)));
         if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader, resolvedBasis);
-        const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
+        const notHeld = draw
+          ? open.filter(
+              (each) =>
+                !draw.share.held.has(lineId(each)) &&
+                !draw.share.landed.has(lineId(each)) &&
+                !draw.share.refused.has(lineId(each)),
+            )
+          : open;
         const sentences = draw ? notHeld.slice(0, draw.most) : open;
         let task = nameOf(sentences, resolvedBasis);
         let numbers = sentences.map((_, index) => index + 1);
@@ -909,7 +1120,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (sentences.length > 0) {
             // The same sentences drawn again, after a run gave them back, are another run's task (#3946).
             task = `${task}.${share.tasks.size + 1}`;
-            share.tasks.set(task, { numbers, givenBack: false });
+            share.tasks.set(task, { numbers, lines: sentences.map(lineId), givenBack: false });
             for (const each of sentences) share.held.set(lineId(each), task);
           }
           share.left = notHeld.length - sentences.length;
@@ -921,7 +1132,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             mindId,
             sentences,
             numbers,
-            every,
+            allAgain,
             handoutTables && resolvedBasis
               ? { tables: handoutTables, activeSkippedItems: resolvedBasis.activeSkippedItems }
               : undefined,
@@ -1018,7 +1229,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       if (!entry || entry.givenBack) return;
       entry.givenBack = true;
       for (const [line, holder] of share.held) {
-        if (holder !== task || share.landed.has(line)) continue;
+        if (holder !== task || share.landed.has(line) || share.refused.has(line)) continue;
         share.held.delete(line);
         share.left += 1;
       }
@@ -1036,6 +1247,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         share.left += 1;
       }
       entry.numbers = entry.numbers.slice(0, kept);
+      entry.lines = entry.lines.slice(0, kept);
       given.set(task, {
         ...known,
         sentences: known.sentences.slice(0, kept),
@@ -1197,10 +1409,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       judged: readonly JudgedSentence[],
       agentLibraryVersion?: string | null,
       share?: CheckShare,
+      runKey?: string,
     ): Judged<LandedCheck> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
       if (!scope.ok) return scope;
+      const effectiveRunKey = runKey ?? mindId;
       const userLibraryVersion = options.libraryLists
         ? libraryVersion(options.libraryLists(mindId))
         : null;
@@ -1326,46 +1540,138 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // its mark; an explanation in another language is asked for again once in a check (#3886).
         const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
         const unconfirmed: number[] = [];
+        const unknownSet = new Set<number>();
         const explainAgain: number[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
+        const evidenceUnkept: EvidenceUnkeptResult[] = [];
         const reported = new Set<number>();
         const landedResult = new Set<number>();
+        let runPrevInvalid = prevInvalidByRun.get(effectiveRunKey);
+        let unrepaired = unrepairedByRun.get(effectiveRunKey);
+        let unkeptRun = unkeptByRun.get(effectiveRunKey);
+        let marksBefore: ReturnType<typeof markedSentences> | null = null;
+        const priorMarksOf = (sentence: Line): ReadonlyMap<string, string> => {
+          marksBefore ??= markedSentences(blocks);
+          return new Map(
+            marksBefore
+              .filter(
+                ({ element, from, to }) =>
+                  element === sentence.element && from < sentence.to && to > sentence.from,
+              )
+              .map(({ check }) => [check.id, revisionOf(check)]),
+          );
+        };
+        // A sentence one run repaired is a first refusal again in every other run: its count
+        // goes with the marks it was counted against (#3961).
+        const clearUnrepaired = (sentenceId: string) => {
+          for (const [key, map] of unrepairedByRun) {
+            if (map.get(sentenceId)?.mindId === mindId) {
+              map.delete(sentenceId);
+              if (map.size === 0) unrepairedByRun.delete(key);
+              prevInvalidByRun.get(key)?.delete(sentenceId);
+            }
+          }
+          unrepaired = unrepairedByRun.get(effectiveRunKey);
+        };
         let marked = 0;
+        const writeUnkeptMark = (
+          n: number,
+          sentence: Line,
+          id: string,
+          mark: ClaimCheckAttributes,
+          workbookItem: { sentenceIndex: number } | undefined,
+          cite: EvidenceUnkeptResult["cite"],
+          reason: string,
+        ) => {
+          const notCheckedMark = options.withResult(
+            mark,
+            {
+              verdict: "not-checked",
+              reason: "evidence-unkept",
+              detail: null,
+              versions: [],
+              excluded: [],
+            },
+            at,
+            blocks,
+            mindId,
+            sentence.said,
+          );
+          if (workbookItem) deleteCellSkips(sentence.blockId, workbookItem.sentenceIndex);
+          markSentence(sentence.element, sentence.from, sentence.to, notCheckedMark);
+          marked++;
+          landedResult.add(n);
+          clearUnrepaired(id);
+          runPrevInvalid?.delete(id);
+          share?.unkept.add(id);
+          if (!unkeptRun) {
+            unkeptRun = { mindId, ids: new Set() };
+            unkeptByRun.set(effectiveRunKey, unkeptRun);
+            capMap(unkeptByRun);
+          }
+          unkeptRun.ids.add(id);
+          evidenceUnkept.push({ n, cite, reason, ended: true });
+        };
+
+        type PlannedAction =
+          | {
+              kind: "unmark";
+              each: JudgedSentence;
+              sentence: Line;
+              id: string;
+            }
+          | {
+              kind: "unkept";
+              each: JudgedSentence;
+              sentence: Line;
+              id: string;
+              mark: ClaimCheckAttributes;
+              workbookItem: { sentenceIndex: number } | undefined;
+              cite: EvidenceUnkeptResult["cite"];
+              reason: string;
+            }
+          | {
+              kind: "mark";
+              each: JudgedSentence;
+              sentence: Line;
+              id: string;
+              mark: ClaimCheckAttributes;
+              fullMark: ClaimCheckAttributes;
+              result: ClaimCheckResult;
+              workbookItem: { sentenceIndex: number } | undefined;
+              givenChangeVal: ReturnType<typeof changeOf>;
+              versions: RetainVersion[];
+            };
+        const planned: PlannedAction[] = [];
+
         for (const each of judged) {
-          const sentence = sentences[numbers.indexOf(each.n)];
-          if (!sentence || reported.has(each.n)) continue;
+          const index = numbers.indexOf(each.n);
+          const sentence = index >= 0 ? sentences[index] : undefined;
+          if (!sentence) {
+            unknownSet.add(each.n);
+            continue;
+          }
+          if (reported.has(each.n)) continue;
           // In a shared check a sentence lands from the one task that holds it (#3946).
           if (share && share.held.get(lineId(sentence)) !== task) continue;
           reported.add(each.n);
+          const id = lineId(sentence);
           const { worked } = each;
           if (
             worked === null ||
-            (worked?.ok && !worked.backing.documentIds.every((id) => scope.documentIds.has(id)))
+            (worked?.ok &&
+              !worked.backing.documentIds.every((docId) => scope.documentIds.has(docId)))
           ) {
             unconfirmed.push(each.n);
+            runPrevInvalid?.delete(id);
             continue;
           }
           if (each.verdict === "nothing-to-check") {
-            if (sentence.always) unconfirmed.push(each.n);
-            else {
-              if (sentence.inWorkbookCell && handoutEval) {
-                const basis = handoutEval.items.get(
-                  workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
-                );
-                if (basis) {
-                  deleteCellSkips(sentence.blockId, basis.sentenceIndex);
-                  skipped.add(basis.skipKey);
-                }
-              } else {
-                skipped.add(sentence.key);
-              }
-              unmarkSentence(
-                sentence.element,
-                sentence.from,
-                sentence.to,
-                "check-against-documents",
-              );
-              landedResult.add(each.n);
+            if (sentence.always) {
+              unconfirmed.push(each.n);
+              runPrevInvalid?.delete(id);
+            } else {
+              planned.push({ kind: "unmark", each, sentence, id });
             }
             continue;
           }
@@ -1380,30 +1686,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const result = worked
             ? workedResult(each, worked, evidence, sentence.said.length, values, libraryVersions)
             : reportedResult(each, evidence, sentence.said.length, values, libraryVersions);
-          if (
-            result.verdict === "not-checked" &&
-            result.reason !== "library-unsettled" &&
-            result.reason !== "rows-cut"
-          ) {
-            unconfirmed.push(each.n);
-          }
-          const id = lineId(sentence);
-          if (
-            explainAsked &&
-            !explainAsked.has(id) &&
-            result.verdict !== "not-checked" &&
-            inOtherLanguage(each.explanation, language)
-          ) {
-            explainAsked.add(id);
-            explainAgain.push(each.n);
-          }
           const workbookItem =
             sentence.inWorkbookCell && handoutEval
               ? handoutEval.items.get(
                   workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
                 )
               : undefined;
-          if (workbookItem) deleteCellSkips(sentence.blockId, workbookItem.sentenceIndex);
           const workbookBasisHash = workbookItem?.basisHash;
           const mark: ClaimCheckAttributes = {
             id: randomUUID(),
@@ -1432,11 +1720,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
             }),
           };
-          const givenChange = changeOf(each, result, sentence.text, values !== null);
-          if (givenChange && "notKept" in givenChange) {
-            changesNotKept.push({ n: each.n, why: givenChange.notKept });
-          }
-          const change = givenChange && "change" in givenChange ? givenChange.change : null;
+          const givenChangeVal = changeOf(each, result, sentence.text, values !== null);
+          const change =
+            givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
           const otherwise =
             result.verdict === "not-checked"
               ? []
@@ -1447,15 +1733,178 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                       .map((citation) => boundedQuote(citation.quote)),
                   ),
                 ];
-          const landedMark: ClaimCheckAttributes = {
+          const fullMark: ClaimCheckAttributes = {
             ...options.withResult(mark, result, at, blocks, mindId, sentence.said),
             ...(change && { change }),
             ...(otherwise.length > 0 && { otherwise }),
           };
-          markSentence(sentence.element, sentence.from, sentence.to, landedMark);
-          marked++;
-          landedResult.add(each.n);
+          // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
+          const badEvidence = rawEvidenceProblem(fullMark);
+          if (badEvidence) {
+            if (runPrevInvalid?.get(id) === badEvidence.reason) {
+              const prior = unrepaired?.get(id);
+              if (prior) {
+                marksBefore ??= markedSentences(blocks);
+                if (hasNewerSettledMark(marksBefore, sentence, prior.priorMarks)) {
+                  clearUnrepaired(id);
+                  runPrevInvalid.delete(id);
+                  landedResult.add(each.n);
+                  continue;
+                }
+              }
+              planned.push({
+                kind: "unkept",
+                each,
+                sentence,
+                id,
+                mark,
+                workbookItem,
+                cite: badEvidence.cite,
+                reason: badEvidence.reason,
+              });
+            } else {
+              if (!runPrevInvalid) {
+                runPrevInvalid = new Map();
+                prevInvalidByRun.set(effectiveRunKey, runPrevInvalid);
+                capMap(prevInvalidByRun);
+              }
+              runPrevInvalid.set(id, badEvidence.reason);
+              if (!unrepaired) {
+                unrepaired = new Map();
+                unrepairedByRun.set(effectiveRunKey, unrepaired);
+                capMap(unrepairedByRun);
+              }
+              // A new reason restarts the count, not the marks a newer verdict is measured
+              // against: those are the first unrepaired refusal's (#3961).
+              unrepaired.set(id, {
+                mindId,
+                sentence: {
+                  blockId: sentence.blockId,
+                  occurrence: sentence.occurrence,
+                  text: sentence.text,
+                  said: sentence.said,
+                },
+                agent,
+                scope: scope.check.marked,
+                priorMarks: unrepaired.get(id)?.priorMarks ?? priorMarksOf(sentence),
+              });
+              unconfirmed.push(each.n);
+              evidenceUnkept.push({
+                n: each.n,
+                cite: badEvidence.cite,
+                reason: badEvidence.reason,
+                ended: false,
+              });
+            }
+            continue;
+          }
+          planned.push({
+            kind: "mark",
+            each,
+            sentence,
+            id,
+            mark,
+            fullMark,
+            result,
+            workbookItem,
+            givenChangeVal,
+            versions: retainedEvidenceOf(fullMark),
+          });
         }
+
+        // Keep evidence BEFORE writing any mark referencing it; if the combined retain fails,
+        // keep per result so one failure lands only that sentence not-checked (#3961).
+        const allVersions = planned.flatMap((item) => (item.kind === "mark" ? item.versions : []));
+        const batchKept =
+          !options.keepEvidence || allVersions.length === 0
+            ? true
+            : options.keepEvidence(mindId, allVersions).ok;
+
+        for (const item of planned) {
+          if (item.kind === "unmark") {
+            if (item.sentence.inWorkbookCell && handoutEval) {
+              const basis = handoutEval.items.get(
+                workbookItemKey(
+                  item.sentence.blockId,
+                  item.sentence.occurrence,
+                  item.sentence.text,
+                ),
+              );
+              if (basis) {
+                deleteCellSkips(item.sentence.blockId, basis.sentenceIndex);
+                skipped.add(basis.skipKey);
+              }
+            } else {
+              skipped.add(item.sentence.key);
+            }
+            unmarkSentence(
+              item.sentence.element,
+              item.sentence.from,
+              item.sentence.to,
+              "check-against-documents",
+            );
+            clearUnrepaired(item.id);
+            runPrevInvalid?.delete(item.id);
+            landedResult.add(item.each.n);
+            continue;
+          }
+          if (item.kind === "unkept") {
+            writeUnkeptMark(
+              item.each.n,
+              item.sentence,
+              item.id,
+              item.mark,
+              item.workbookItem,
+              item.cite,
+              item.reason,
+            );
+            continue;
+          }
+          if (!batchKept && options.keepEvidence && item.versions.length > 0) {
+            const keptOne = options.keepEvidence(mindId, item.versions);
+            if (!keptOne.ok) {
+              writeUnkeptMark(
+                item.each.n,
+                item.sentence,
+                item.id,
+                item.mark,
+                item.workbookItem,
+                firstCiteOf(item.fullMark),
+                keptOne.reason,
+              );
+              continue;
+            }
+          }
+          if (
+            item.result.verdict === "not-checked" &&
+            item.result.reason !== "library-unsettled" &&
+            item.result.reason !== "rows-cut"
+          ) {
+            unconfirmed.push(item.each.n);
+          }
+          if (
+            explainAsked &&
+            !explainAsked.has(item.id) &&
+            item.result.verdict !== "not-checked" &&
+            inOtherLanguage(item.each.explanation, language)
+          ) {
+            explainAsked.add(item.id);
+            explainAgain.push(item.each.n);
+          }
+          if (item.givenChangeVal && "notKept" in item.givenChangeVal) {
+            changesNotKept.push({ n: item.each.n, why: item.givenChangeVal.notKept });
+          }
+          if (item.workbookItem)
+            deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
+          markSentence(item.sentence.element, item.sentence.from, item.sentence.to, item.fullMark);
+          marked++;
+          landedResult.add(item.each.n);
+          clearUnrepaired(item.id);
+          runPrevInvalid?.delete(item.id);
+        }
+
+        if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);
+        if (unrepaired && unrepaired.size === 0) unrepairedByRun.delete(effectiveRunKey);
         if (kept?.mindId === mindId) {
           for (const n of landedResult) kept.landedNs.add(n);
         }
@@ -1468,6 +1917,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           }
           return openAfterKeys.has(lineId(sentence)) ? [n] : [];
         });
+        const unknown = [...unknownSet].sort((a, b) => a - b);
         for (const [index, sentence] of sentences.entries()) {
           if (share && landedResult.has(numberOf(index))) share.landed.add(lineId(sentence));
         }
@@ -1498,16 +1948,23 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             marked,
             unconfirmed,
             unreported,
+            unknown,
             changesNotKept,
             explainIn:
               language !== null && explainAgain.length > 0
                 ? { language, sentences: explainAgain }
                 : null,
+            evidenceUnkept,
           },
         };
       });
       if (!landed.ok) return landed;
-      options.retainEvidence(mindId);
+      // Evidence for newly written marks was already kept above; pruning released rows must never throw.
+      try {
+        options.retainEvidence(mindId);
+      } catch (error) {
+        options.onRetainError?.(mindId, error);
+      }
       const {
         keys,
         sentences,
@@ -1610,6 +2067,133 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         });
       });
       return landed;
+    },
+
+    /**
+     * Marks any sentences still awaiting repair from unretainable evidence as not checked when a
+     * check ends, and returns how many sentences ended with unkept evidence in this check (#3961).
+     */
+    finalizeUnkept(mindId: string, share?: CheckShare, runKey?: string): number {
+      const isPrefix = runKey?.endsWith(":") ?? false;
+      const allRunKeys = () => [
+        ...new Set([...unrepairedByRun.keys(), ...unkeptByRun.keys(), ...prevInvalidByRun.keys()]),
+      ];
+      const keys =
+        runKey === undefined
+          ? allRunKeys()
+          : isPrefix
+            ? allRunKeys().filter((key) => key.startsWith(runKey))
+            : [runKey];
+      const pendingEntries: PendingUnkept[] = [];
+      const seenIds = new Set<string>();
+      for (const key of keys) {
+        const entries = unrepairedByRun.get(key);
+        let touched = false;
+        if (entries) {
+          for (const [id, entry] of entries) {
+            if (entry.mindId !== mindId) continue;
+            touched = true;
+            entries.delete(id);
+            if (!seenIds.has(id) && !share?.landed.has(id)) {
+              seenIds.add(id);
+              pendingEntries.push(entry);
+            }
+          }
+          if (entries.size === 0) unrepairedByRun.delete(key);
+        }
+        if (touched || runKey !== undefined) prevInvalidByRun.delete(key);
+      }
+      let unkeptCount = share ? share.unkept.size : 0;
+      for (const key of keys) {
+        const ended = unkeptByRun.get(key);
+        if (!ended || ended.mindId !== mindId) continue;
+        if (!share) unkeptCount += ended.ids.size;
+        unkeptByRun.delete(key);
+      }
+      if (pendingEntries.length === 0) return unkeptCount;
+      const at = options.now().toISOString();
+      const request = randomUUID();
+      let newlyMarked = 0;
+      const skipped = skippedOf(mindId);
+      content.edit(mindId, (blocks) => {
+        const tableCache = createTableCache();
+        const { verification, lines } = linesOf(blocks, tableCache);
+        const existingMarks = markedSentences(blocks);
+        const resolvedBasis =
+          verification && isPerCellWorkbook(verification)
+            ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
+            : undefined;
+        for (const entry of pendingEntries) {
+          const sentence = lines.find(
+            (candidate) =>
+              candidate.blockId === entry.sentence.blockId &&
+              candidate.occurrence === entry.sentence.occurrence &&
+              candidate.text === entry.sentence.text &&
+              candidate.said === entry.sentence.said,
+          );
+          if (!sentence) continue;
+          if (hasNewerSettledMark(existingMarks, sentence, entry.priorMarks)) continue;
+          const id = lineId(sentence);
+          const mark: ClaimCheckAttributes = {
+            id: randomUUID(),
+            request,
+            action: "check-against-documents",
+            state: "checking",
+            reason: null,
+            detail: null,
+            providerId: null,
+            modelId: entry.agent,
+            text: sentence.text,
+            evidence: null,
+            says: null,
+            unsupported: null,
+            calculation: null,
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+            scope: entry.scope,
+            versions: [],
+            excluded: [],
+            checkedAt: at,
+            outside: true,
+            ...(verification && {
+              judgedWith: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+            }),
+          };
+          const full = options.withResult(
+            mark,
+            {
+              verdict: "not-checked",
+              reason: "evidence-unkept",
+              detail: null,
+              versions: [],
+              excluded: [],
+            },
+            at,
+            blocks,
+            mindId,
+            sentence.said,
+          );
+          markSentence(sentence.element, sentence.from, sentence.to, full);
+          share?.landed.add(id);
+          share?.unkept.add(id);
+          newlyMarked++;
+        }
+      });
+      if (newlyMarked > 0) {
+        try {
+          options.retainEvidence(mindId);
+        } catch (error) {
+          options.onRetainError?.(mindId, error);
+        }
+      }
+      return share ? share.unkept.size : unkeptCount + newlyMarked;
+    },
+
+    /** Clears refusal history for an ended or abandoned run so it never counts against a later one. */
+    clearRun(runKey: string): void {
+      prevInvalidByRun.delete(runKey);
+      unrepairedByRun.delete(runKey);
+      unkeptByRun.delete(runKey);
     },
   };
 }

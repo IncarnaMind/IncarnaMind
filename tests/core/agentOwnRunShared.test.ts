@@ -65,7 +65,10 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
     const given = log.drawn.flat();
     expect([...given].sort()).toEqual([...STATIONS].sort());
     expect(run.runs).toHaveLength(wanted);
-    expect(new Set(run.runs.map((each) => each.server.env.INCARNAMIND_AGENT_TOKEN)).size).toBe(1);
+    // Each run gets its own ephemeral grant token so a repeated refusal aborts only that run (#3961).
+    expect(new Set(run.runs.map((each) => each.server.env.INCARNAMIND_AGENT_TOKEN)).size).toBe(
+      wanted,
+    );
     expect(progress.at(-1)).toEqual(
       expect.objectContaining({ mindId, done: STATIONS.length, total: STATIONS.length }),
     );

@@ -787,7 +787,9 @@ export function createAgentServer(
       outputSchema: z.object({
         mindId: z.string(),
         title: z.string(),
-        marked: z.number(),
+        marked: z
+          .number()
+          .describe("Sentences marked in this report, including any marked Not checked."),
         unconfirmed: z
           .array(z.number())
           .describe("Supported or contradicted on no Citation or run IncarnaMind could confirm."),

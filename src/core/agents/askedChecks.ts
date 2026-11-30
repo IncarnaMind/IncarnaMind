@@ -13,9 +13,23 @@ import {
   type AgentActivity,
   type AgentSavedFile,
   type AgentToolName,
+  ASKED_CHECK_MS,
+  type AskedCheckEnd,
   type NoteChangeApplied,
   type NoteSelectionBlock,
 } from "../api";
+
+export { ASKED_CHECK_MS };
+
+/** Why a repeated whole-call `report_check` refusal stopped a check (#3961). */
+export type CheckRefusalCause = NonNullable<AskedCheckEnd["cause"]>;
+
+/** Detail reported when a check run stops on a repeated whole-call refusal (#3961). */
+export interface RepeatedRefusalDetail {
+  cause: CheckRefusalCause;
+  tasks: readonly string[];
+  numbers: readonly number[];
+}
 
 /**
  * The Tools a check the User asked may use when IncarnaMind starts the agent for it (ADR-0032):
@@ -62,6 +76,8 @@ export interface CheckRun {
    * the agent's other connections, which may check the same Note meanwhile (#3955).
    */
   called?(call: RunCall): void;
+  /** Called when this run hits a repeated whole-call refusal so only this run stops (#3961). */
+  onRepeated?: (detail?: RepeatedRefusalDetail) => void;
 }
 
 /**
@@ -143,37 +159,130 @@ export type AskedInFront = NoteChangeApplied;
 
 export type RunGrant = CheckRun | ConversationRun;
 
-/**
- * How long an ask stands. #3587's six real checks took 30 to 97 seconds from the press to the
- * marks; this leaves room for a Note many times longer, and for a User who sends the request a
- * while after pressing Check.
- */
-export const ASKED_CHECK_MS = 30 * 60_000;
-
-export function createAskedChecks(now: () => string) {
-  const asked = new Map<string, { pairingId: string; at: number }>();
+export function createAskedChecks(
+  now: () => string,
+  onEnd?: (end: AskedCheckEnd) => void,
+  onExpire?: (mindId: string, runPrefix: string) => number,
+) {
+  let askSeq = 0;
+  const asked = new Map<
+    string,
+    { pairingId: string; at: number; runId: string; timer: ReturnType<typeof setTimeout> }
+  >();
+  /** Back-to-back whole-call refusal tracking per (pairing, target, runScope): a different reason resets it (#3961). */
+  const refusals = new Map<string, { reason: string; count: number }>();
+  const scopeOf = (pairingId: string, mindId: string, runScope?: string) =>
+    runScope ? `${pairingId}\u0000${mindId}\u0000${runScope}` : `${pairingId}\u0000${mindId}`;
+  const clearAskRefusals = (mindId: string, askRunId: string) => {
+    const prefix = `${askRunId}:`;
+    for (const key of refusals.keys()) {
+      const parts = key.split("\u0000");
+      if (parts[1] === mindId && (!parts[2] || parts[2].startsWith(prefix))) {
+        refusals.delete(key);
+      }
+    }
+  };
+  const expire = (mindId: string, runId: string) => {
+    const current = asked.get(mindId);
+    if (!current || current.runId !== runId) return;
+    clearTimeout(current.timer);
+    asked.delete(mindId);
+    clearAskRefusals(mindId, current.runId);
+    const unkept = onExpire?.(mindId, `${current.runId}:`) ?? 0;
+    onEnd?.({
+      pairingId: current.pairingId,
+      mindId,
+      reason: "timeout",
+      ...(unkept > 0 && { unkept }),
+    });
+  };
   return {
     /** The User asked `pairingId` to check the Note: the agent asked before it no longer may. */
     asked(pairingId: string, mindId: string): void {
-      asked.set(mindId, { pairingId, at: Date.parse(now()) });
+      const previous = asked.get(mindId);
+      if (previous) {
+        clearTimeout(previous.timer);
+        clearAskRefusals(mindId, previous.runId);
+      }
+      const runId = `ask-${++askSeq}`;
+      const timer = setTimeout(() => expire(mindId, runId), ASKED_CHECK_MS);
+      timer.unref?.();
+      asked.set(mindId, { pairingId, at: Date.parse(now()), runId, timer });
+    },
+    /** The current ask's run id for `pairingId` on `mindId`, or null when none stands (#3961). */
+    runId(pairingId: string, mindId: string): string | null {
+      const ask = asked.get(mindId);
+      if (!ask || ask.pairingId !== pairingId) return null;
+      if (Date.parse(now()) - ask.at > ASKED_CHECK_MS) {
+        expire(mindId, ask.runId);
+        return null;
+      }
+      return ask.runId;
     },
     /** Whether the User asked `pairingId` to check the Note, and the ask still stands. */
     holds(pairingId: string, mindId: string): boolean {
       const ask = asked.get(mindId);
       if (!ask) return false;
       if (Date.parse(now()) - ask.at > ASKED_CHECK_MS) {
-        asked.delete(mindId);
+        expire(mindId, ask.runId);
         return false;
       }
       return ask.pairingId === pairingId;
     },
-    /** The check landed whole: the ask is over. */
-    end(pairingId: string, mindId: string): void {
-      if (asked.get(mindId)?.pairingId === pairingId) asked.delete(mindId);
+    /** The check ended: the ask is over, and listeners are told so the UI stops showing working (#3961). */
+    end(
+      pairingId: string,
+      mindId: string,
+      detail?: Pick<AskedCheckEnd, "reason" | "cause" | "unkept">,
+    ): void {
+      const existing = asked.get(mindId);
+      if (existing?.pairingId === pairingId) {
+        clearTimeout(existing.timer);
+        asked.delete(mindId);
+        clearAskRefusals(mindId, existing.runId);
+        onEnd?.({
+          pairingId,
+          mindId,
+          ...(detail?.reason && { reason: detail.reason }),
+          ...(detail?.cause && { cause: detail.cause }),
+          ...(detail?.unkept !== undefined && detail.unkept > 0 && { unkept: detail.unkept }),
+        });
+      }
     },
     /** IncarnaMind started an agent for the Note's check (./ownRun): an agent asked before no longer may. */
     withdraw(mindId: string): void {
+      const existing = asked.get(mindId);
+      if (!existing) return;
+      clearTimeout(existing.timer);
       asked.delete(mindId);
+      clearAskRefusals(mindId, existing.runId);
+    },
+    /** Clears active ask timers on shutdown so no timer outlives the core. */
+    close(): void {
+      for (const ask of asked.values()) clearTimeout(ask.timer);
+      asked.clear();
+      refusals.clear();
+    },
+    /** Records a back-to-back `report_check` refusal for `reason` and returns how many times it occurred in a row. */
+    recordReportRefusal(
+      pairingId: string,
+      mindId: string,
+      reason: string,
+      runScope?: string,
+    ): number {
+      const key = scopeOf(pairingId, mindId, runScope);
+      const prev = refusals.get(key);
+      const next = prev?.reason === reason ? prev.count + 1 : 1;
+      refusals.set(key, { reason, count: next });
+      if (refusals.size > 200) {
+        const oldest = refusals.keys().next().value;
+        if (oldest !== undefined) refusals.delete(oldest);
+      }
+      return next;
+    },
+    /** Clears tracked refusals once a `report_check` succeeds on this Note. */
+    clearReportRefusals(pairingId: string, mindId: string, runScope?: string): void {
+      refusals.delete(scopeOf(pairingId, mindId, runScope));
     },
   };
 }
