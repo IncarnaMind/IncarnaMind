@@ -1103,28 +1103,30 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
   }
 });
 
-test("an answer is drawn, and Tab reaches it, only with what the card would do in view: each kind of card at 900 × 560 with the conversation open upward, and where even the Note's height is too little, the card giving up its purpose's lines, then a line of its heading, then a line of its box, then its lasting answers, then scrolling as one piece from its top", async () => {
+/** A question of each kind the fake Claude Code asks: a long command first. */
+const everyKind = [
+  "ask-twenty",
+  "ask-command",
+  "ask-write",
+  "ask-change",
+  "ask-read",
+  "ask-web",
+  "ask-search",
+  "ask-tool",
+];
+
+test("an answer is drawn, and Tab reaches it, only with what the card would do in view: each kind of card at 900 × 560 with the conversation open upward, and where even the Note's height is too little; a height held by the pointer yields while a card asks", async () => {
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
     await setWindowSize(app, window, 900, 560);
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
-    const kinds = [
-      "ask-twenty",
-      "ask-command",
-      "ask-write",
-      "ask-change",
-      "ask-read",
-      "ask-web",
-      "ask-search",
-      "ask-tool",
-    ];
 
     // In the conversation open upward: what it would do is in view whenever an answer is, at 900 ×
     // 560 and where even the Note's height is too little.
     const panel = group(window).getByTestId("note-ask-panel");
-    for (const mode of kinds) {
+    for (const mode of everyKind) {
       const before = (await outcomesOf(window, mindId)).length;
       await ask(window, mode, "Work out the weekday delays");
       await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
@@ -1174,12 +1176,12 @@ test("an answer is drawn, and Tab reaches it, only with what the card would do i
     await panel.getByTestId("note-ask-panel-head").hover();
     await expect(panel).toHaveAttribute("data-held", "");
     const held = await heightOf();
-    let before = (await outcomesOf(window, mindId)).length;
+    const before = (await outcomesOf(window, mindId)).length;
     await nextRun("ask-twenty");
     await inNote(window, "note-ask-input").focus();
     await window.keyboard.type("Work out the weekday delays");
     await window.keyboard.press("Enter");
-    let card = panel.getByTestId("own-ask-card");
+    const card = panel.getByTestId("own-ask-card");
     await expect(card).toBeVisible({ timeout: 20_000 });
     await expect(panel).toHaveAttribute("data-held", "");
     await expect.poll(() => unseenOf(card)).toEqual([]);
@@ -1193,13 +1195,25 @@ test("an answer is drawn, and Tab reaches it, only with what the card would do i
     await expect(panel).toHaveAttribute("data-held", "");
     await expect.poll(heightOf).toBeCloseTo(held, 0);
     await fromConversationMenu(window, group(window), "note-ask-fold");
+  } finally {
+    await app.close();
+  }
+});
+
+test("where even the Note's height is too little for a card, it gives up its purpose's lines, then a line of its heading, then a line of its box, then its lasting answers, then scrolls as one piece from its top; an answer is drawn, and Tab reaches it, only with what the card would do in view, for each kind of card", async () => {
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    await setWindowSize(app, window, 900, 560);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
 
     // A window too short for the card even over the whole Note: as the Note's top comes down, the
     // twenty-line command's card gives up the purpose's second line, then the heading's own line,
     // then a line of its box, then its lasting answers, and then scrolls as one piece; its answers
     // never show without it.
-    before = (await outcomesOf(window, mindId)).length;
-    card = await ask(window, "ask-twenty", "Work out the weekday delays");
+    let before = (await outcomesOf(window, mindId)).length;
+    let card = await ask(window, "ask-twenty", "Work out the weekday delays");
     const tightOf = async () => Number((await card.getAttribute("data-tight")) ?? "0");
     let was = 0;
     for (const by of [0, 60, 90, 110, 130, 150, 250]) {
@@ -1220,7 +1234,7 @@ test("an answer is drawn, and Tab reaches it, only with what the card would do i
     await ended(window, mindId, before);
 
     // Each kind of card in that window.
-    for (const mode of kinds) {
+    for (const mode of everyKind) {
       before = (await outcomesOf(window, mindId)).length;
       await pushNoteTop(window, 250);
       card = await ask(window, mode, "Work out the weekday delays");
@@ -1473,19 +1487,22 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     await zoom(1);
     await setWindowSize(app, window, 1440, 900);
 
-    // At a group's least width: who asks whole at every step; the purpose the one part cut.
+    // At a group's least width: who asks whole at every step; the purpose the one part cut. The
+    // second group's, which has no lead before its tabs on any system.
     const groups = window.getByTestId("tab-group");
     await pointAndClick(window, groups.first().getByTestId("mind-tab"));
     await window.keyboard.press("ControlOrMeta+Alt+Backslash");
     await expect(groups).toHaveCount(2);
     const divider = window.getByTestId("group-divider").first();
     await divider.focus();
-    for (let press = 0; press < 40; press++) await window.keyboard.press("Shift+ArrowLeft");
-    const least = await divider.getAttribute("aria-valuemin");
-    expect(Number(least)).toBe(GROUP_MIN_WIDTH);
-    await expect.poll(() => divider.getAttribute("aria-valuenow")).toBe(least);
-    await pointAndClick(window, groups.first().getByTestId("mind-tab"));
-    await expect(groups.first()).toHaveAttribute("data-focused");
+    for (let press = 0; press < 40; press++) await window.keyboard.press("Shift+ArrowRight");
+    const most = await divider.getAttribute("aria-valuemax");
+    await expect.poll(() => divider.getAttribute("aria-valuenow")).toBe(most);
+    await expect
+      .poll(async () => Math.round((await groups.nth(1).boundingBox())?.width ?? 0))
+      .toBe(GROUP_MIN_WIDTH);
+    await pointAndClick(window, groups.nth(1).getByTestId("mind-tab"));
+    await expect(groups.nth(1)).toHaveAttribute("data-focused");
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-twenty", "Work out the weekday delays");
     const cutOf = (part: Locator) =>
