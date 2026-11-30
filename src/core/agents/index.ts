@@ -72,6 +72,7 @@ import {
   type ConversationHears,
   type ConversationRun,
   createAskedChecks,
+  type RunCall,
   type RunGrant,
   replyTargetId,
 } from "./askedChecks";
@@ -1296,6 +1297,7 @@ export function createAgents(options: AgentsOptions) {
       mindId: string,
       stopped?: () => boolean,
       share?: CheckShare,
+      called?: (call: RunCall) => void,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
@@ -1304,6 +1306,7 @@ export function createAgents(options: AgentsOptions) {
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
         ...(share && { share }),
+        ...(called && { called }),
       });
     },
 
@@ -1316,6 +1319,7 @@ export function createAgents(options: AgentsOptions) {
       turnId: string,
       scopeMindId: string,
       stopped?: () => boolean,
+      called?: (call: RunCall) => void,
     ): { launch: AgentLaunch; end(): Promise<void> } {
       return grantFor(pairingId, {
         kind: "check",
@@ -1323,6 +1327,7 @@ export function createAgents(options: AgentsOptions) {
         reply: { turnId, scopeMindId },
         tools: CHECK_RUN_TOOLS,
         ...(stopped && { stopped }),
+        ...(called && { called }),
       });
     },
 

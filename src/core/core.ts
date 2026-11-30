@@ -7766,10 +7766,10 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share) =>
-      agents.checkGrant(pairingId, mindId, stopped, share),
-    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped) =>
-      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped),
+    checkGrant: (pairingId, mindId, stopped, share, called) =>
+      agents.checkGrant(pairingId, mindId, stopped, share, called),
+    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called) =>
+      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped, called),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
@@ -7778,7 +7778,6 @@ export function createCore(adapters: CoreAdapters): Core {
     progress: (mindId, share) => checks.progressOutside(mindId, share),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
-    onActivity: (listener) => events.on("agents.activity", listener),
     started: (event) => events.emit("agents.ownCheckStarted", event),
     ended: (end) => events.emit("agents.ownCheck", end),
     progressed: (progress) => events.emit("agents.ownCheckProgress", progress),

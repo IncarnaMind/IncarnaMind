@@ -564,6 +564,66 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     expect(ended).not.toHaveProperty("marked");
   });
 
+  // protects=a check cut by a limit before its own runs judged anything is told why it stopped, with no word of marks, while the User's own session of the same AI checks part of the Note meanwhile; fails_when=another connection's report makes the check read done, or says its marks stay (#3955)
+  it("counts no other connection's report for a check cut before it judged anything", async () => {
+    const holder: { outside: Agent | null } = { outside: null };
+    const run = runner(async (_agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const outside = holder.outside;
+      if (!outside) throw new Error("no outside connection");
+      const given = await sentencesOf(outside, mindId);
+      const { passages } = structured<{ passages: { passageId: string }[] }>(
+        await outside.callTool({ name: "search", arguments: { query: "spring tides" } }),
+      );
+      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+        await outside.callTool({
+          name: "cite",
+          arguments: {
+            citations: passages.map(({ passageId }) => ({
+              passageId,
+              quote: "Spring tides happen twice a month",
+            })),
+          },
+        }),
+      );
+      structured(
+        await outside.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: [
+              {
+                n: given.sentences.find((each) => each.text === SPRING)?.n,
+                verdict: "supported",
+                cites: [citations.find((each) => each.cite !== null)?.cite ?? ""],
+              },
+            ],
+          },
+        }),
+      );
+      return { kind: "failed", reason: "too-much" };
+    });
+    const ctx = await written(run.adapter);
+    await ctx.core.updateAgent(ctx.claude.pairing.id, { propose: true });
+    const outside = await connectLegacyAgent(ctx.claude.launch);
+    const made = structured<{ mindId: string }>(
+      await outside.callTool({
+        name: "create_mind",
+        arguments: { title: "Tide notes, by Claude", markdown: `${SPRING}\n\n${NEAP}` },
+      }),
+    );
+    holder.outside = outside;
+    await ctx.core.checkWithOwnAi(made.mindId);
+    const end = await ctx.ended();
+    expect(end).toMatchObject({ outcome: "failed", problem: "too-much" });
+    expect(end).not.toHaveProperty("marked");
+    const left = structured<{ sentences: { n: number; text: string }[] }>(
+      await outside.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
+    );
+    expect(left.sentences.map((each) => each.text)).toContain(NEAP);
+  }, 60_000);
+
   // protects=a check run reads only the pairing's Folders: it cites no file by its path, so nothing on the computer is opened or added, and a Citation the agent got for a file by its path on its own connection marks nothing in the run; fails_when=a check run opens any file the User's account can read, or rests a mark on one outside the Folders
   it("cites no file by its path, and rests no mark on a file cited elsewhere", async () => {
     const elsewhere = await createSourceFolder();
