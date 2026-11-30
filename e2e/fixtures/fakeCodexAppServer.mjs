@@ -12,9 +12,11 @@
 // in a form the card can't show; "conv-wait" starts a process of its own, notes its id, then asks
 // and waits; "conv-steer" answers once a request is steered into its turn; "conv-subagent" runs a
 // subagent whose thread's turn starts and ends on the same connection; "conv-never" is set never
-// to ask; "conv-full" has full access; "conv-limit" ends as a plan's limit does; "resume-broken"
-// fails to resume with an error of its own; "delete-unsupported" knows no `thread/delete`. Anything
-// else replies "Done.".
+// to ask; "conv-full" has full access; "conv-limit" ends as a plan's limit does;
+// "conv-helper-then-bytes", "-silent", "-slow" and "-limit" say they wait on a subagent whose turn
+// then ends, and go on to keep too much, fall silent, run long or end as a plan's limit does;
+// "resume-broken" fails to resume with an error of its own; "delete-unsupported" knows no
+// `thread/delete`. Anything else replies "Done.".
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -490,6 +492,38 @@ async function act(mode, prompt) {
       codexErrorInfo: "usageLimitExceeded",
     });
     return false;
+  } else if (mode.startsWith("conv-helper-then-")) {
+    item(false, {
+      type: "agentMessage",
+      id: "msg-waiting",
+      text: "I'll wait for the subagent.",
+      phase: "commentary",
+    });
+    const sub = { threadId: "thread-of-a-subagent", turn: { id: "turn-of-a-subagent" } };
+    notify("turn/started", { ...sub, turn: { ...sub.turn, status: "inProgress" } });
+    notify("turn/completed", {
+      ...sub,
+      turn: { ...sub.turn, status: "completed", error: null, items: [] },
+    });
+    const limit = mode.slice("conv-helper-then-".length);
+    if (limit === "bytes")
+      for (let n = 0; n < 200; n++)
+        notify("item/agentMessage/delta", {
+          threadId: thread,
+          turnId: turn,
+          itemId: `said-${n}`,
+          delta: `${n} `.padEnd(1_000, "w"),
+        });
+    if (limit === "silent") await new Promise(() => {});
+    if (limit === "slow") await new Promise((resolve) => setTimeout(resolve, 1_600));
+    if (limit === "limit") {
+      ended("failed", {
+        message: "You've hit your usage limit.",
+        codexErrorInfo: "usageLimitExceeded",
+      });
+      return false;
+    }
+    reply("Done after the subagent.");
   } else if (prompt.startsWith("slow:")) {
     await new Promise((resolve) => setTimeout(resolve, Number(prompt.slice(5))));
     reply(`Answered: ${prompt}`);

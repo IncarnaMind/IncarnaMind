@@ -114,6 +114,7 @@ function converse({
   meanwhile,
   runMs,
   maxRunBytes,
+  stallMs,
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
   resume?: boolean;
@@ -121,6 +122,7 @@ function converse({
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
   maxRunBytes?: number;
+  stallMs?: number;
 } = {}) {
   const steps: OwnAiProgress[] = [];
   const asked: OwnAiAsk[] = [];
@@ -131,6 +133,7 @@ function converse({
     conversations,
     ...(runMs !== undefined && { runMs }),
     ...(maxRunBytes !== undefined && { maxRunBytes }),
+    ...(stallMs !== undefined && { stallMs }),
   });
   const ended = own.run({
     client: "codex",
@@ -742,6 +745,19 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       kind: "failed",
       reason: "too-much",
     });
+  }, 20_000);
+
+  // protects=once a subagent's turn has ended and the request's own turn goes on, a limit that ends it (what it keeps, a stall, its time, the plan's limit) ends the request with that limit's own problem, never with the words said before, such as that it waits on the subagent (#3955); fails_when=the request is shown as finished with those words and nothing it was to do
+  it("ends at a limit hit after a subagent ended, never with the words said before", async () => {
+    for (const [limit, reason, options] of [
+      ["bytes", "too-much", { maxRunBytes: 100_000 }],
+      ["silent", "stalled", { stallMs: 1_000 }],
+      ["slow", "timeout", { runMs: 1_000 }],
+      ["limit", "plan-limit", {}],
+    ] as const) {
+      await mode(`conv-helper-then-${limit}`);
+      expect(await converse(options).ended).toEqual({ kind: "failed", reason });
+    }
   }, 20_000);
 
   // protects=pressing Stop after a late message has reset the request's limit still ends the Codex run at once (#3815); fails_when=a reset stops Stop from aborting immediately

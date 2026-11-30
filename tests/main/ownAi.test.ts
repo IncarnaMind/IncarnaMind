@@ -3923,11 +3923,13 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     later = false,
     laterMs = 0,
     runMs,
+    maxRunBytes,
     signal = new AbortController().signal,
   }: {
     stallMs?: number;
     settleMs?: number;
     runMs?: number;
+    maxRunBytes?: number;
     later?: boolean;
     laterMs?: number;
     signal?: AbortSignal;
@@ -3940,6 +3942,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
         stallMs,
         settleMs,
         ...(runMs !== undefined && { runMs }),
+        ...(maxRunBytes !== undefined && { maxRunBytes }),
       }).run({
         client: "claude-code",
         server: SERVER,
@@ -4108,6 +4111,48 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     const [first] = await resultsOf("asked-meanwhile");
     expect(run.end).toEqual({ kind: "finished", reply: first });
   });
+
+  // protects=once the work in the background has ended and Claude Code has taken its turn up again, a limit that ends the run (its size, its time, a stall, the plan's limit) is the request's end, with that limit's own problem: the words it said before the work ended, such as that it waits on it, are never the answer (#3955); fails_when=the request is shown as finished with the interim words, and nothing it was to write, as a run on 20 Documents was
+  it("ends at a limit hit after the work in the background ended, never with the words said before", async () => {
+    const resumed = (await recorded("asked-meanwhile"))[15].message;
+    const resumedWith = async (more: Record<string, unknown>[]) =>
+      background([...COMMAND_ENDED, resumed, ...more]);
+    const words = Array.from({ length: 300 }, (_, n) => [
+      {
+        type: "stream_event",
+        event: { type: "content_block_start", index: n, content_block: { type: "text", text: "" } },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: n,
+          delta: { type: "text_delta", text: `${n} `.padEnd(1_000, "w") },
+        },
+      },
+    ]).flat();
+    useClaude({ run: replaying(await resumedWith(words)) });
+    expect((await converse({ maxRunBytes: 100_000 })).end).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
+    useClaude({ run: replaying(await resumedWith([])) });
+    expect((await converse({ stallMs: 1_000 })).end).toEqual({ kind: "failed", reason: "stalled" });
+    useClaude({ run: replaying(await resumedWith([])) });
+    expect((await converse({ runMs: 1_500 })).end).toEqual({ kind: "failed", reason: "timeout" });
+    useClaude({
+      run: replaying(
+        await resumedWith([
+          { type: "system", subtype: "api_retry", attempt: 1, error: "rate_limit" },
+          resultOf("API Error: Rate limit reached", { is_error: true }),
+        ]),
+      ),
+    });
+    expect((await converse({ settleMs: 300 })).end).toEqual({
+      kind: "failed",
+      reason: "plan-limit",
+    });
+  }, 30_000);
 
   // protects=a result read on past that is an error isn't part of the reply: the words of the results around it are; fails_when=the reply reads "API Error: …" among the AI's own words
   it("keeps an error's words out of the reply it reads on to", async () => {
@@ -4373,7 +4418,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
   });
 
   /** A request in a Note's conversation whose Claude Code prints the lines `printing` makes, then its result. */
-  const asked = async (printing: string) => {
+  const asked = async (printing: string, maxRunBytes = CAP) => {
     useClaude({
       run: `
         const lines = require("node:readline").createInterface({ input: process.stdin });
@@ -4397,7 +4442,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     });
     const conversations = await mkdtemp(join(tmpdir(), "own-ai-kept-"));
     onTestFinished(() => rm(conversations, { recursive: true, force: true }));
-    return createOwnAi({ conversations, maxRunBytes: CAP }).run({
+    return createOwnAi({ conversations, maxRunBytes }).run({
       client: "claude-code",
       server: SERVER,
       tools: "all",
@@ -4412,6 +4457,152 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       signal: new AbortController().signal,
     });
   };
+
+  /**
+   * The lines of a summary of 20 Documents on Claude Code 2.1.332 that the old count cut off at
+   * 383 s, by kind, at that run's counts and average sizes, with test data in place of its words.
+   */
+  const summaryOfTwenty = () => {
+    const lines: string[] = [];
+    const sized = (value: Record<string, unknown>, size: number) => {
+      const bare = JSON.stringify({ ...value, pad: "" });
+      lines.push(JSON.stringify({ ...value, pad: "p".repeat(Math.max(0, size - bare.length)) }));
+    };
+    const part = (event: Record<string, unknown>, size: number) =>
+      sized({ type: "stream_event", event }, size);
+    for (let call = 0; call < 95; call++) {
+      part({ type: "message_start", message: {} }, 590);
+      part(
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        },
+        358,
+      );
+      for (let tick = 0; tick < 254; tick++) {
+        part(
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "t".repeat(200) },
+          },
+          335,
+        );
+        sized({ type: "system", subtype: "thinking_tokens", tokens: tick }, 193);
+      }
+      if (call < 46)
+        sized(
+          {
+            type: "assistant",
+            message: { content: [{ type: "thinking", thinking: "t".repeat(10_000) }] },
+          },
+          10_657,
+        );
+      part({ type: "content_block_stop", index: 0 }, 251);
+      if (call < 10) {
+        part(
+          { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+          358,
+        );
+        let text = "";
+        for (let piece = 0; piece < 25; piece++) {
+          text += "w".repeat(200);
+          part(
+            {
+              type: "content_block_delta",
+              index: 1,
+              delta: { type: "text_delta", text: "w".repeat(200) },
+            },
+            297,
+          );
+        }
+        sized({ type: "assistant", message: { content: [{ type: "text", text }] } }, 9_489);
+        part({ type: "content_block_stop", index: 1 }, 251);
+      }
+      const id = `toolu_${call}`;
+      part(
+        {
+          type: "content_block_start",
+          index: 2,
+          content_block: { type: "tool_use", id, name: "mcp__incarnamind__search", input: {} },
+        },
+        358,
+      );
+      const query = "q".repeat(40 * 50);
+      const json = JSON.stringify({ query });
+      for (let at = 0; at < json.length; at += 40)
+        part(
+          {
+            type: "content_block_delta",
+            index: 2,
+            delta: { type: "input_json_delta", partial_json: json.slice(at, at + 40) },
+          },
+          310,
+        );
+      sized(
+        {
+          type: "assistant",
+          message: {
+            content: [{ type: "tool_use", id, name: "mcp__incarnamind__search", input: { query } }],
+          },
+        },
+        3_014,
+      );
+      part({ type: "content_block_stop", index: 2 }, 251);
+      sized(
+        {
+          type: "user",
+          message: {
+            content: [{ type: "tool_result", tool_use_id: id, content: "r".repeat(26_500) }],
+          },
+        },
+        26_868,
+      );
+      part({ type: "message_stop" }, 235);
+    }
+    for (let helper = 0; helper < 16; helper++)
+      sized(
+        {
+          type: "assistant",
+          parent_tool_use_id: `toolu_${helper}`,
+          message: { content: [{ type: "text", text: "h".repeat(9_000) }] },
+        },
+        9_489,
+      );
+    for (let task = 0; task < 6; task++)
+      sized(
+        {
+          type: "system",
+          subtype: "task_notification",
+          task_id: `elsewhere-${task}`,
+          run_id: `run-${task}`,
+          status: "completed",
+          summary: "s".repeat(38_000),
+        },
+        38_622,
+      );
+    for (let tick = 0; tick < 30; tick++)
+      sized({ type: "system", subtype: "task_progress", task_id: "elsewhere-0" }, 439);
+    return lines;
+  };
+
+  // protects=a run with the shape of a summary of 20 Documents that the old count cut off (25% of what it printed was Claude Code's thinking ticks, 14% its Tools' results) finishes under the run's limit, which counts only what IncarnaMind keeps of it (#3955); fails_when=the thinking ticks, the thinking, or the Tools' results count again, and such a run is stopped before it writes its Note
+  it("finishes a run with the shape of a summary of 20 Documents the old count cut off", async () => {
+    const lines = summaryOfTwenty();
+    const counted = (line: string) => JSON.parse(line).type !== "stream_event";
+    const oldCount = lines.filter(counted).reduce((sum, line) => sum + Buffer.byteLength(line), 0);
+    expect(oldCount).toBeGreaterThan(8 * 1024 * 1024);
+    const file = join(await mkdtemp(join(tmpdir(), "own-ai-shape-")), "stream.jsonl");
+    onTestFinished(() => rm(dirname(file), { recursive: true, force: true }));
+    await writeFile(file, `${lines.join("\n")}\n`);
+    expect(
+      await asked(
+        `for (const line of require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8").split("\\n")) if (line !== "") console.log(line);`,
+        8 * 1024 * 1024,
+      ),
+    ).toEqual({ kind: "finished", reply: "Done." });
+  }, 60_000);
 
   // protects=what Claude Code says of its background work and its hook and cancel messages, which IncarnaMind answers or reads and keeps nothing of, never counts, however much of it comes, while each id of work it put in the background, which it keeps, counts as it is kept (#3897, #3955); fails_when=those messages cut a long run off, or a stream of task ids grows what IncarnaMind holds without bound
   it("counts the ids of background work it keeps, and nothing of what it answers or reads", async () => {

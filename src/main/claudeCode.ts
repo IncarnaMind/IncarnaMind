@@ -637,12 +637,14 @@ function readOwnTurn(
         if (!promptTaken) return msg;
         background.answered(origin);
         // An error's words ("API Error: …") are no reply; after one read on past, the turn ends
-        // with the words read so far.
+        // with the words read so far, marked as having failed after them (#3955).
         const failed = msg.subtype !== "success" || msg.is_error === true;
         const words = !failed && typeof msg.result === "string" ? msg.result.trim() : "";
         const replies = [...replied, words].filter(Boolean);
         const whole =
-          failed && kept !== null ? kept : { ...msg, result: replies.join("\n\n"), replies };
+          failed && kept !== null
+            ? { ...kept, failedAfter: true }
+            : { ...msg, result: replies.join("\n\n"), replies };
         // With a request still to be taken, a non-notification result ends the one before once so
         // Claude Code runs it next; a task-notification result or a later result after a missed echo
         // never re-answers or resets limits (#3815).

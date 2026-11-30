@@ -163,6 +163,7 @@ function converse({
   opencodeToolsSettleMs = 0,
   opencodeScratchRoot,
   maxRunBytes,
+  stallMs,
   prompt = "In their note “Tides”, the User asks: count the late crossings",
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
@@ -176,6 +177,7 @@ function converse({
   opencodeToolsSettleMs?: number;
   opencodeScratchRoot?: string;
   maxRunBytes?: number;
+  stallMs?: number;
   prompt?: string;
 } = {}) {
   const steps: OwnAiProgress[] = [];
@@ -191,6 +193,7 @@ function converse({
     opencodeToolsSettleMs,
     ...(opencodeScratchRoot !== undefined && { opencodeScratchRoot }),
     ...(maxRunBytes !== undefined && { maxRunBytes }),
+    ...(stallMs !== undefined && { stallMs }),
   });
   const ended = own.run({
     client: "opencode",
@@ -762,6 +765,19 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       reply: "Searched.",
     });
   });
+
+  // protects=once a helper's call has ended and the request's own turn goes on, a limit that ends it (what it keeps, a stall, its time, the plan's limit) ends the request with that limit's own problem, never with the words said before, such as that it waits on the helper (#3955); fails_when=the request is shown as finished with those words and nothing it was to do
+  it("ends at a limit hit after a helper ended, never with the words said before", async () => {
+    for (const [limit, reason, options] of [
+      ["bytes", "too-much", { maxRunBytes: 100_000 }],
+      ["silent", "stalled", { stallMs: 1_000 }],
+      ["slow", "timeout", { runMs: 1_000 }],
+      ["limit", "plan-limit", {}],
+    ] as const) {
+      await mode(`conv-helper-then-${limit}`);
+      expect(await converse(options).ended).toEqual({ kind: "failed", reason });
+    }
+  }, 20_000);
 
   // protects=OpenCode sends session/prompt straight through without an extra model-consent gate whether using opencode/*, a user provider, an unnamed model, or switching to opencode/big-pickle (#3653, ADR-0034); fails_when=session/prompt is held or blocked on opencode/* or unnamed models
   it("sends session/prompt directly for opencode/*, user providers, and unnamed models without an extra gate", async () => {

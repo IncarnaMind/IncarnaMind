@@ -997,6 +997,18 @@ export function createOwnAi({
       let failure: OwnAiFailure | null = null;
       let begun = false;
       let written = "";
+      /** The limit that ended the run with `error`, or null for an error that is no limit. */
+      const limitOf = (error: unknown): OwnAiFailure | null =>
+        // Stuck retrying a limit Claude Code named, the User reads that limit.
+        error instanceof StalledError
+          ? (failure ?? "stalled")
+          : compactionStuck
+            ? (failure ?? "compaction")
+            : signal.aborted
+              ? "timeout"
+              : error instanceof OutputTooLargeError
+                ? "too-much"
+                : null;
       const endOf = (result: Record<string, unknown>): OwnAiEnd =>
         result.subtype === "success" && result.is_error === false
           ? { kind: "finished", reply: replyOf(result), ...newestOf(result) }
@@ -1356,8 +1368,18 @@ export function createOwnAi({
           const lost = conversation?.resume && result.subtype === "error_during_execution";
           return { kind: "failed", reason: lost ? "lost-conversation" : "other" };
         }
+        // A later turn that failed for a reason Claude Code named, its plan's limit among them, ends
+        // the request with that reason, not with the words read on past before it (#3955).
+        if (result.failedAfter === true && failure !== null)
+          return { kind: "failed", reason: failure };
         return endOf(result);
       } catch (error) {
+        // A limit that ends the run once its background work is over is the request's end: the
+        // words read on past before that work ended aren't its answer (#3955).
+        if (error instanceof ClaudeCodeReadOnError && !error.running && !request.signal.aborted) {
+          const limited = limitOf(error.cause);
+          if (limited !== null) return { kind: "failed", reason: limited };
+        }
         // Stopped once it had answered, the request keeps its words as the time bound does: what
         // the User stopped is the work after them (#3903).
         if (error instanceof ClaudeCodeReadOnError) {
@@ -1370,11 +1392,8 @@ export function createOwnAi({
         if (error instanceof ClaudeCodeIsolationError)
           return { kind: "failed", reason: "isolation" };
         if (error instanceof ClaudeCodeHookError) return { kind: "failed", reason: "update" };
-        // Stuck retrying a limit Claude Code named, the User reads that limit.
-        if (error instanceof StalledError) return { kind: "failed", reason: failure ?? "stalled" };
-        if (compactionStuck) return { kind: "failed", reason: failure ?? "compaction" };
-        if (signal.aborted) return { kind: "failed", reason: "timeout" };
-        if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+        const limited = limitOf(error);
+        if (limited !== null) return { kind: "failed", reason: limited };
         console.warn(
           "A run of the User's own AI failed:",
           error instanceof Error ? error.message : "unknown",
