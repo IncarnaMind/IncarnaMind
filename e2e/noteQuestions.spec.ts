@@ -1847,7 +1847,8 @@ test("a command of one line longer than its box breaks only at its spaces, but i
         expect(await shown.evaluate((box) => box.scrollHeight > box.clientHeight + 1)).toBe(true);
         await expect(card.getByTestId("own-ask-lines")).toHaveCount(0);
         await expect(shown).toHaveAttribute("tabindex", "0");
-        for (const by of [0, 6, 13, 20, 0]) {
+        // Every two pixels down a whole line of the Note, so the box grows past its fade too.
+        for (const by of [...Array.from({ length: 16 }, (_, step) => step * 2), 0]) {
           await pushNoteTop(window, by);
           expect([...at, by, await noteLinesCut(window)]).toEqual([...at, by, []]);
         }
@@ -1871,7 +1872,6 @@ test("a lasting answer's Details open in a small window at 125%, folded and open
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
-    await setWindowSize(app, window, 900, 560);
     for (const [language, place, pressed] of [
       ["en", "folded", "deny"],
       ["en", "open", "once"],
@@ -1880,6 +1880,8 @@ test("a lasting answer's Details open in a small window at 125%, folded and open
     ] as const) {
       await setLanguage(window, language);
       await zoom(1);
+      // A zoom given back can leave the window a little smaller on Linux: sized again each round.
+      await setWindowSize(app, window, 900, 560);
       await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
       const before = (await outcomesOf(window, mindId)).length;
       let card = await ask(window, "ask-command", "Count the late crossings");
