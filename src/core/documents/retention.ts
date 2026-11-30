@@ -85,7 +85,7 @@ interface Row {
 }
 
 const isUnit = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 1;
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 
 function parseKind(kind: unknown): RetentionKind {
   const known = RETENTION_KINDS.find((each) => each === kind);

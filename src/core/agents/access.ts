@@ -3882,25 +3882,31 @@ export function createAgentAccess(
       ? runId
       : `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${runId}`;
   };
-  /** By Note, the run scope of this connection's check whose last report left parts to hand out. */
-  const runsAwaitingPart = new Map<string, string>();
   /**
-   * The run a `check_mind_yourself` call hands its part out in (#3961): the run whose report asked
-   * for the next part, under the same ask; any other call, such as an agent starting over in the
-   * middle of a part, begins a new run, in which refusals and kept-evidence failures of an earlier
-   * one never count.
+   * By Note, this connection's check run that hasn't ended, by its scope, and whether its last
+   * report left it going.
+   */
+  const checkRuns = new Map<string, { scope: string; going: boolean }>();
+  /**
+   * The run a `check_mind_yourself` call hands its part out in (#3961). A check the User asked for
+   * is one run for as long as the ask holds; a check nobody asked for goes on in its run after a
+   * report that didn't end it. Any other call begins a new run, in which refusals and kept-evidence
+   * failures of an earlier one never count.
    */
   const checkRunOf = (pairingId: string, targetId: string): string => {
     const scope = reportRunScopeFor(pairingId, targetId);
-    const awaiting = runsAwaitingPart.get(targetId);
-    runsAwaitingPart.delete(targetId);
-    if (awaiting === scope) return scope;
-    for (const earlier of new Set([scope, ...(awaiting !== undefined ? [awaiting] : [])])) {
+    const run = checkRuns.get(targetId);
+    if (run?.scope === scope && (run.going || deps.askedChecks.holds(pairingId, targetId))) {
+      return scope;
+    }
+    for (const earlier of new Set([scope, ...(run ? [run.scope] : [])])) {
       deps.clearOutsideRun?.(earlier);
       deps.askedChecks.clearReportRefusals(pairingId, targetId, earlier);
     }
     rotateCheckRunId(targetId);
-    return reportRunScopeFor(pairingId, targetId);
+    const started = reportRunScopeFor(pairingId, targetId);
+    checkRuns.set(targetId, { scope: started, going: false });
+    return started;
   };
 
   /**
@@ -3964,7 +3970,7 @@ export function createAgentAccess(
                   ? "beyond-reach"
                   : "failed";
             const unkept = deps.finalizeUnkept?.(targetId, undefined, runScope) ?? 0;
-            runsAwaitingPart.delete(targetId);
+            checkRuns.delete(targetId);
             deps.askedChecks.end(pairing.id, targetId, {
               reason: "refused",
               cause,
@@ -8014,10 +8020,10 @@ export function createAgentAccess(
             const unkept = share
               ? 0
               : (deps.finalizeUnkept?.(mind.id, undefined, reportRunKey) ?? 0);
-            runsAwaitingPart.delete(mind.id);
+            checkRuns.delete(mind.id);
             deps.askedChecks.end(pairing.id, mind.id, unkept > 0 ? { unkept } : undefined);
-          } else if (!again && explainIn === null) {
-            runsAwaitingPart.set(mind.id, reportRunKey);
+          } else if (!share) {
+            checkRuns.set(mind.id, { scope: reportRunKey, going: true });
           }
           const evidenceLines = evidenceUnkept.map(({ n, cite, ended }) => {
             const citeText =

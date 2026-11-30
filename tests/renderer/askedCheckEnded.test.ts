@@ -167,16 +167,21 @@ const ROUTES = Array.from(
 );
 const KEPT_QUOTE = "The ferry carried 212,000 passengers in 2025.";
 const LOST_QUOTE = "The second ramp opens in 2027.";
+const REFUSED_QUOTE = "The night crossing ended in 2024.";
 
-/** A Note of `ROUTES`, a Document to cite, and one whose evidence IncarnaMind can't keep. */
+/**
+ * A Note of `ROUTES`, a Document to cite, one whose evidence IncarnaMind can't keep, and a cite
+ * whose Units a report is refused for.
+ */
 async function setupParts() {
   const ctx = await setup(ROUTES);
   const sources = await createSourceFolder();
-  const [kept, lost] = await addAndProcess(ctx.core, [
+  const [kept, lost, refused] = await addAndProcess(ctx.core, [
     await writeSourceFile(sources, "kept.md", KEPT_QUOTE),
     await writeSourceFile(sources, "lost.md", LOST_QUOTE),
+    await writeSourceFile(sources, "refused.md", REFUSED_QUOTE),
   ]);
-  if (!kept || !lost) throw new Error("Documents missing.");
+  if (!kept || !lost || !refused) throw new Error("Documents missing.");
   const db = openDatabase(join(ctx.dataDir, DATABASE_FILE));
   try {
     db.run(
@@ -201,9 +206,17 @@ async function setupParts() {
   const cites = {
     kept: await citeOf("ferry passengers 2025", KEPT_QUOTE),
     lost: await citeOf("second ramp 2027", LOST_QUOTE),
+    refused: await citeOf("night crossing 2024", REFUSED_QUOTE),
   };
-  expect(cites.kept).not.toBe("");
-  expect(cites.lost).not.toBe("");
+  expect(Object.values(cites)).not.toContain("");
+  const damage = openDatabase(join(ctx.dataDir, DATABASE_FILE));
+  try {
+    damage.run("UPDATE agent_citations SET page_from = 3, page_to = NULL WHERE token = ?", [
+      /^\[cite:([a-z0-9]+)\]$/.exec(cites.refused)?.[1] ?? cites.refused,
+    ]);
+  } finally {
+    damage.close();
+  }
   return { ...ctx, cites };
 }
 
@@ -694,25 +707,59 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
     expect(host.querySelector('[data-testid="checks-asked"]')).toBeNull();
   }, 120_000);
 
-  // protects=#3961: an agent that starts over with check_mind_yourself in the middle of a part begins a new run of the same check: the new run hands out what is still to judge, the earlier run's unkept sentence again, and still ends, counting its own unkept sentences, so the asked line leaves working; fails_when=the check never ends, stays working, or the new run hands a sentence out twice
-  test("ends the check when the agent starts over in the middle of a part, in a new run", async () => {
+  // protects=#3961: an agent that starts over with check_mind_yourself in the middle of a part, while the asked check holds, goes on in the same run: earlier marks stand, the run's unkept sentence isn't handed out again, and the check ends counting every unkept sentence of the run, so the asked line leaves working; fails_when=the check never ends, stays working, hands out a sentence already marked or the unkept one again, or the count leaves one out
+  test("ends the check when the agent starts over in the middle of a part, in the same run", async () => {
     const { core, pairing, mind, agent, host, cites } = await setupParts();
     await askCheck(core, pairing, mind.id);
     const first = await partOf(agent, mind.id);
     const firstLost = first.sentences[0];
     await reportPart(agent, mind.id, first, new Set([firstLost?.n ?? 0]), cites);
     const second = await partOf(agent, mind.id);
+    const firstTexts = first.sentences.map(({ text }) => text);
     expect(second.sentences.map(({ text }) => text)).not.toContain(firstLost?.text);
 
     const restarted = await partOf(agent, mind.id);
-    expect(restarted.sentences[0]?.text).toBe(firstLost?.text);
-    expect(restarted.sentences.map(({ text }) => text)).toContain(second.sentences[0]?.text);
+    expect(restarted.sentences[0]?.text).toBe(second.sentences[0]?.text);
+    expect(restarted.sentences.filter(({ text }) => firstTexts.includes(text))).toEqual([]);
     const parts = await checkInParts(agent, mind.id, cites, host, restarted);
 
     const times = timesHanded(parts);
     expect([...times.values()].every((each) => each === 1)).toBe(true);
-    expect(times.size).toBe(ROUTES.length - first.sentences.length + 1);
+    expect(times.size).toBe(ROUTES.length - first.sentences.length);
     expect(stateOf(host)).toBe("failed");
-    expect(host.querySelector('[data-testid="checks-asked"]')?.textContent).toBe(unkeptWords(2));
+    expect(host.querySelector('[data-testid="checks-asked"]')?.textContent).toBe(unkeptWords(3));
+  }, 120_000);
+  // protects=#3961: when a report is refused for every sentence of its part and the agent draws again as the report tells it to, the asked check stays one run: each sentence is handed out at most twice, its second identical refusal ends it Not checked, and the check ends counting all of them, so the asked line leaves working; fails_when=each draw starts a new run that hands the same sentences out again until the time limit
+  test("ends a check whose every report is refused, handing each sentence out at most twice", async () => {
+    const { core, pairing, mind, agent, host, cites } = await setupParts();
+    await askCheck(core, pairing, mind.id);
+    const parts: Part[] = [];
+    while (parts.length < 4 * ROUTES.length) {
+      const part = await partOf(agent, mind.id);
+      parts.push(part);
+      await act(async () => {
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: mind.id,
+            task: part.task,
+            results: part.sentences.map(({ n }) => ({
+              n,
+              verdict: "supported",
+              cites: [cites.refused],
+            })),
+          },
+        });
+      });
+      if (stateOf(host) !== "working") break;
+    }
+
+    const times = timesHanded(parts);
+    expect(times.size).toBe(ROUTES.length);
+    expect(Math.max(...times.values())).toBe(2);
+    expect(stateOf(host)).toBe("failed");
+    expect(host.querySelector('[data-testid="checks-asked"]')?.textContent).toBe(
+      unkeptWords(ROUTES.length),
+    );
   }, 120_000);
 });

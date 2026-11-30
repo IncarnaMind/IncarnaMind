@@ -314,7 +314,8 @@ function citationOf(value: unknown): CitationAttributes | null {
   if (nullable.some((key) => value[key] !== null && typeof value[key] !== "string")) return null;
   if (
     [value.pageFrom, value.pageTo].some(
-      (page) => page !== null && (typeof page !== "number" || !Number.isInteger(page) || page < 1),
+      (page) =>
+        page !== null && (typeof page !== "number" || !Number.isSafeInteger(page) || page < 1),
     )
   )
     return null;

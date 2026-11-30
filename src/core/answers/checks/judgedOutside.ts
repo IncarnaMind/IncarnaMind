@@ -254,7 +254,7 @@ export type NotJudgedReason =
 export type Judged<T> = { ok: true; value: T } | { ok: false; reason: NotJudgedReason };
 
 const isPositiveUnit = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 1;
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 
 /**
  * Document versions a check mark's evidence retains, shared with `retainEvidenceOn` (#3961).
@@ -1610,6 +1610,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 unrepairedByRun.set(effectiveRunKey, unrepaired);
                 capMap(unrepairedByRun);
               }
+              // A new reason restarts the count, not the marks a newer verdict is measured
+              // against: those are the first unrepaired refusal's (#3961).
               unrepaired.set(id, {
                 mindId,
                 sentence: {
@@ -1620,7 +1622,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 },
                 agent,
                 scope: scope.check.marked,
-                priorMarks: priorMarksOf(sentence),
+                priorMarks: unrepaired.get(id)?.priorMarks ?? priorMarksOf(sentence),
               });
               unconfirmed.push(each.n);
               evidenceUnkept.push({
