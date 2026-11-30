@@ -6,7 +6,21 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task1>",
-      "how": "#9c986aae27f607c0 (16867)",
+      "how": "#b8f6a4a5cdec6bf2 (17160)",
+      "frames": [
+        {
+          "id": 1,
+          "table": "Spring tides happen twice a month.",
+          "headers": "| Tide | Times a month | Rise (m) |",
+          "rowLine": "| Spring | 2 | 3 |"
+        },
+        {
+          "id": 2,
+          "table": "Spring tides happen twice a month.",
+          "headers": "| Tide | Times a month | Rise (m) |",
+          "rowLine": "| Neap | 2 | 2 |"
+        }
+      ],
       "sentences": [
         {
           "n": 1,
@@ -14,33 +28,39 @@
         },
         {
           "n": 2,
-          "text": "Spring"
+          "text": "Spring",
+          "frame": 1
         },
         {
           "n": 3,
           "text": "2",
+          "frame": 1,
           "row": "Spring",
           "column": "Times a month"
         },
         {
           "n": 4,
           "text": "3",
+          "frame": 1,
           "row": "Spring",
           "column": "Rise (m)"
         },
         {
           "n": 5,
-          "text": "Neap"
+          "text": "Neap",
+          "frame": 2
         },
         {
           "n": 6,
           "text": "2",
+          "frame": 2,
           "row": "Neap",
           "column": "Times a month"
         },
         {
           "n": 7,
           "text": "2",
+          "frame": 2,
           "row": "Neap",
           "column": "Rise (m)"
         }
@@ -463,11 +483,20 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task2>",
-      "how": "#9c986aae27f607c0 (16867)",
+      "how": "#b8f6a4a5cdec6bf2 (17160)",
+      "frames": [
+        {
+          "id": 1,
+          "table": "Spring tides happen twice a month.",
+          "headers": "| Tide | Times a month | Rise (m) |",
+          "rowLine": "| Spring | 2 | 3 |"
+        }
+      ],
       "sentences": [
         {
           "n": 1,
           "text": "3",
+          "frame": 1,
           "row": "Spring",
           "column": "Rise (m)"
         }
