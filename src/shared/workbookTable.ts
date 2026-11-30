@@ -1164,11 +1164,13 @@ function computeItemBasis(
   const occLine = item.sentenceIndex > 0 ? `#${item.sentenceIndex}` : "";
   const neighbours = rowNeighboursFor(item);
   const localContext = [cellLine, occLine, item.frame, neighbours].filter(Boolean).join("\n\n");
+  // The row as the agent is given it: each is cut to the row budget at its own place (#3974).
+  const rowText = rowTextFor(item);
   const basisHash = workbookFingerprint(
     claim,
-    [localContext, ownFramingHash, coverHash].filter(Boolean).join("\n\n"),
+    [localContext, rowText, ownFramingHash, coverHash].filter(Boolean).join("\n\n"),
   );
-  return { claim, localContext, basisHash, rowText: rowTextFor(item) };
+  return { claim, localContext, basisHash, rowText };
 }
 
 type SkipMatcher = (item: IndexedItem, basisHash: string) => boolean;

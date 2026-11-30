@@ -1897,6 +1897,7 @@ describe("an example the User asks their AI in (#3791)", () => {
         {
           mindId: "note-a",
           task: "task-a",
+          connection: "connection",
           pairingId: "pairing",
           framingSheets: ['Sheet "PL":\nRow 1: Item | Amount'],
           sheetsKey: "k",
@@ -1915,11 +1916,7 @@ describe("an example the User asks their AI in (#3791)", () => {
         record: (entry) => {
           deliveries.set(entry.task, entry);
         },
-        forTask: (task) => deliveries.get(task),
-        markStale: (task) => {
-          const d = deliveries.get(task);
-          if (d) d.stale = true;
-        },
+        forTask: (_connection, task) => deliveries.get(task),
       },
     });
     await expect(
@@ -1967,7 +1964,6 @@ describe("an example the User asks their AI in (#3791)", () => {
       isWorkbookTask: () => false,
       record: () => undefined,
       forTask: () => undefined,
-      markStale: () => undefined,
     };
     const restartWorkbook = accessChecking(vi.fn(), undefined, {
       landJudged,
@@ -2045,6 +2041,7 @@ describe("an example the User asks their AI in (#3791)", () => {
       store.record({
         mindId: "note",
         task: `other-${i}`,
+        connection: "other",
         pairingId: "other",
         framingSheets: [],
         sheetsKey: "",
@@ -2054,7 +2051,7 @@ describe("an example the User asks their AI in (#3791)", () => {
         stale: false,
       });
     }
-    expect(store.forTask("other-0")).toBeUndefined();
+    expect(store.forTask("other", "other-0")).toBeUndefined();
 
     let cursor = held.sheetsNext;
     while (cursor !== undefined) {

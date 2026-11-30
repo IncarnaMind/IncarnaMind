@@ -533,4 +533,48 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       expect(planAutoRows).not.toContain(key);
     }
   });
+
+  // protects=a figure's mark rests on the row it was given: a change to a peer the agent read in rowText reads as a change, even when the raw row passes the row budget before that peer (#3974); fails_when=rowText's unit changes while basisHash stays the same
+  test("changes a cell's basis when its row as given changes, past a long heading", () => {
+    const tableWithUnit = (unit: string): WorkbookTableInput => {
+      const cell = (blockId: string, text: string, cellRef: string, isTyped = false) => ({
+        blockId,
+        text,
+        isFormula: false,
+        isTyped,
+        cellRef,
+        sentences: [{ blockId, occurrence: 0, text }],
+      });
+      return {
+        caption: "PL",
+        headings: ["Item", "FY24", `Descriptor\n${" ".repeat(4_100)}detail`, "Unit"],
+        sheetPage: 1,
+        rows: [
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              cell("a2", "Revenue", "PL!A2"),
+              cell("b2", "45000", "PL!B2", true),
+              cell("c2", "Group revenue", "PL!C2"),
+              cell("d2", unit, "PL!D2"),
+            ],
+          },
+        ],
+      };
+    };
+    const figure = (unit: string) => {
+      const item = resolveWorkbookBasis([tableWithUnit(unit)], undefined, new Set()).items.get(
+        workbookItemKey("b2", 0, "45000"),
+      );
+      if (!item) throw new Error("Missing PL!B2 basis item.");
+      return item;
+    };
+    const pounds = figure("£k");
+    const dollars = figure("$k");
+    expect(pounds.rowText).toContain("£k");
+    expect(dollars.rowText).toContain("$k");
+    expect(dollars.basisHash).not.toBe(pounds.basisHash);
+  });
 });

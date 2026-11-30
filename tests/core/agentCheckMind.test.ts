@@ -2387,6 +2387,88 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(landed.marked).toBe(1);
   });
 
+  // protects=a report waits on the sheet parts its own connection read, never on parts another connection drawing the same task read (#3974); fails_when=a second connection's reads let the first land verdicts it judged without the framing rows
+  it("lands a workbook report only on the sheet parts its own connection read (#3974)", async () => {
+    const sources = await createSourceFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      canvasFiles: createCanvasFiles(join(sources, "canvases")),
+    });
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Rev.md", "# Ref\n\nRevenue was £45,000,000 in FY24.\n"),
+    ]);
+    if (!doc) throw new Error("Missing Rev.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "Parts", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const first = await connectLegacyAgent(launch);
+    const second = await connectLegacyAgent(launch);
+    const path = join(sources, "two-connections.xlsx");
+    writeFileSync(
+      path,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Line item", "Amount"],
+            ["Revenue", 45000],
+            ...Array.from({ length: 300 }, (_, r) => [
+              `Commentary row ${r + 1}: ${"c".repeat(80)}`,
+              "",
+            ]),
+            ["Units", "£ thousands"],
+          ],
+        },
+      ]),
+    );
+    const { mindId } = structured<{ mindId: string }>(
+      await first.callTool({ name: "hand_over_file", arguments: { path } }),
+    );
+    interface TaskOut {
+      task: string;
+      sentences: { n: number; cell?: string }[];
+      sheetsNext?: number;
+    }
+    const drawn = structured<TaskOut>(
+      await first.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+    const again = structured<TaskOut>(
+      await second.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+    expect(drawn.sheetsNext).toBeDefined();
+    expect(again.task).toBe(drawn.task);
+    let cursor = again.sheetsNext;
+    while (cursor !== undefined) {
+      cursor = structured<TaskOut>(
+        await second.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId, sheetsFrom: cursor },
+        }),
+      ).sheetsNext;
+    }
+    const revenue = drawn.sentences.find((each) => each.cell === "PL!B2");
+    if (!revenue) throw new Error("Missing PL!B2.");
+    const report = (agent: typeof first) =>
+      agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId,
+          task: drawn.task,
+          results: [{ n: revenue.n, verdict: "not found", explanation: "Judged." }],
+        },
+      });
+
+    const unread = structured<{ marked: number; next: string | null }>(await report(first));
+    expect(unread.marked).toBe(0);
+    expect(unread.next).toContain(`sheetsFrom: ${drawn.sheetsNext}`);
+    expect(structured<{ marked: number }>(await report(second)).marked).toBe(1);
+  });
+
   it("CEO Item 3: 5,000-row Notes + PL caps cross-sheet Class 2 with reachable sheetsFrom, lands Supported on PL, and gates own-sheet unread commentary + skips (#3974)", async () => {
     const sources = await createSourceFolder();
     const { core } = await startAgentsCore(checkingModel({}), {

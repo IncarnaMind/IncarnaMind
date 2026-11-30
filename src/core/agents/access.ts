@@ -3082,6 +3082,8 @@ export function createAgentAccess(
   let heldTask: string | null = null;
   /** Direct (non-shared) check task this connection last received per Note, for `sheetsFrom` continuations (#3974). */
   const lastDirectTaskByMind = new Map<string, string>();
+  /** This connection, in the record of each task's sheet parts it was given (#3974). */
+  const connection = deps.newId();
   const fallbackSheetDeliveries = new Map<string, SheetDeliveryRecord>();
   const fallbackNonWorkbookTasks = new Set<string>();
   const sheetDelivery: SheetDeliveryStore = deps.sheetDelivery ?? {
@@ -3089,11 +3091,7 @@ export function createAgentAccess(
     record: (entry) => {
       fallbackSheetDeliveries.set(entry.task, entry);
     },
-    forTask: (task) => fallbackSheetDeliveries.get(task),
-    markStale: (task) => {
-      const existing = fallbackSheetDeliveries.get(task);
-      if (existing) existing.stale = true;
-    },
+    forTask: (_connection, task) => fallbackSheetDeliveries.get(task),
   };
   /** Framing entry keys already delivered to this connection under `lastSheetsKey` (#3974). */
   let deliveredEntryKeys = new Set<string>();
@@ -3185,6 +3183,7 @@ export function createAgentAccess(
     sheetDelivery.record({
       mindId,
       task,
+      connection,
       pairingId,
       framingSheets,
       plan,
@@ -3480,6 +3479,7 @@ export function createAgentAccess(
       sheetDelivery.record({
         mindId,
         task,
+        connection,
         pairingId,
         framingSheets: inheritedSheets.framingSheets,
         plan: inheritedSheets.plan,
@@ -7736,7 +7736,7 @@ export function createAgentAccess(
               if (!entry || entry.givenBack) {
                 throw new AgentRefusedError("changed", t("agents.check.taskChanged"));
               }
-              const found = sheetDelivery.forTask(targetTask);
+              const found = sheetDelivery.forTask(connection, targetTask);
               if (!found || found.mindId !== mind.id) {
                 throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
               }
@@ -7746,12 +7746,8 @@ export function createAgentAccess(
               if (!targetTask) {
                 throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
               }
-              const found = sheetDelivery.forTask(targetTask);
-              if (
-                !found ||
-                found.mindId !== mind.id ||
-                (requestedTask !== undefined && found.pairingId !== pairing.id)
-              ) {
+              const found = sheetDelivery.forTask(connection, targetTask, pairing.id);
+              if (!found || found.mindId !== mind.id) {
                 throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
               }
               activeDelivery = found;
@@ -7767,7 +7763,7 @@ export function createAgentAccess(
               );
               if (!live.ok) throw notJudged(live.reason, mind);
               if (JSON.stringify(live.value.sheets) !== activeDelivery.sheetsKey) {
-                sheetDelivery.markStale(activeDelivery.task);
+                activeDelivery.stale = true;
                 throw notJudged("changed", mind);
               }
             }
@@ -8275,7 +8271,9 @@ export function createAgentAccess(
         // A report that can land no verdict, as on the task of a Note with nothing left, has no
         // sheets to read first (#3974).
         const landsNone = judged.length === 0 || task === NOTHING_LEFT_TASK;
-        const pendingSheets = landsNone ? undefined : sheetDelivery.forTask(task);
+        const pendingSheets = landsNone
+          ? undefined
+          : sheetDelivery.forTask(connection, task, pairing.id);
         if (pendingSheets?.stale) {
           if (share) {
             deps.giveBack(task, share);

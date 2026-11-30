@@ -346,6 +346,8 @@ const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">
 export interface SheetDeliveryRecord<P = unknown> {
   mindId: string;
   task: string;
+  /** The connection that drew the task: its own reads count toward its report (#3974). */
+  connection: string;
   pairingId?: string;
   framingSheets: readonly string[];
   plan?: P;
@@ -359,8 +361,11 @@ export interface SheetDeliveryRecord<P = unknown> {
 export interface SheetDeliveryStore<P = unknown> {
   isWorkbookTask(task: string): boolean;
   record(entry: SheetDeliveryRecord<P>): void;
-  forTask(task: string): SheetDeliveryRecord<P> | undefined;
-  markStale(task: string): void;
+  /**
+   * The connection's own record of the task; for a task it didn't draw, the newest record of it
+   * on `pairingId`, which a connection of the same pairing goes on with by naming the task.
+   */
+  forTask(connection: string, task: string, pairingId?: string): SheetDeliveryRecord<P> | undefined;
 }
 
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
@@ -611,35 +616,42 @@ const isLineSkipped = (
 /**
  * The sheet parts each workbook task's connection was given, which its report waits on (#3974):
  * the newest {@link TASKS_KEPT}, never dropping the task a connection holds while it can be kept.
+ * A task's name is its sentences', so two connections drawing the same one each keep their own.
  */
 export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): SheetDeliveryStore {
   const sheetDeliveries = new Map<string, SheetDeliveryRecord>();
+  const keyOf = (connection: string, task: string) => `${connection}\u0000${task}`;
   return {
     isWorkbookTask: (task) => workbookTasks.has(task),
     record: (entry) => {
-      sheetDeliveries.delete(entry.task);
-      sheetDeliveries.set(entry.task, entry);
+      const key = keyOf(entry.connection, entry.task);
+      sheetDeliveries.delete(key);
+      sheetDeliveries.set(key, entry);
       if (sheetDeliveries.size <= TASKS_KEPT) return;
       // Each connection's newest record is the task it holds: losing it would leave its report
       // nothing to read the sheets from (#3974).
       const newestByHolder = new Map<string, string>();
-      for (const [task, each] of sheetDeliveries) {
-        newestByHolder.set(`${each.pairingId ?? ""}\u0000${each.mindId}`, task);
+      for (const [key, each] of sheetDeliveries) {
+        newestByHolder.set(`${each.connection}\u0000${each.mindId}`, key);
       }
       const held = new Set(newestByHolder.values());
-      for (const task of [...sheetDeliveries.keys()]) {
+      for (const key of [...sheetDeliveries.keys()]) {
         if (sheetDeliveries.size <= TASKS_KEPT) return;
-        if (!held.has(task)) sheetDeliveries.delete(task);
+        if (!held.has(key)) sheetDeliveries.delete(key);
       }
-      for (const task of [...sheetDeliveries.keys()]) {
+      for (const key of [...sheetDeliveries.keys()]) {
         if (sheetDeliveries.size <= TASKS_KEPT) return;
-        sheetDeliveries.delete(task);
+        sheetDeliveries.delete(key);
       }
     },
-    forTask: (task) => sheetDeliveries.get(task),
-    markStale: (task) => {
-      const existing = sheetDeliveries.get(task);
-      if (existing) existing.stale = true;
+    forTask: (connection, task, pairingId) => {
+      const own = sheetDeliveries.get(keyOf(connection, task));
+      if (own || pairingId === undefined) return own;
+      let named: SheetDeliveryRecord | undefined;
+      for (const each of sheetDeliveries.values()) {
+        if (each.task === task && each.pairingId === pairingId) named = each;
+      }
+      return named;
     },
   };
 }
