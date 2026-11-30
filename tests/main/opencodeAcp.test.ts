@@ -1159,7 +1159,9 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       opencodeToolsReadyMs: 60_000,
       waitForToolsListed: neverReady,
     });
-    await expect.poll(async () => (await sent("session/new")).length, { timeout: 10_000 }).toBe(1);
+    await expect
+      .poll(() => stoppedRun.steps.some((step) => step.kind === "models"), { timeout: 10_000 })
+      .toBe(true);
     stopDuringWait.abort();
     await expect(stoppedRun.ended).rejects.toThrow();
     expect(await sent("session/prompt")).toEqual([]);
@@ -1446,15 +1448,11 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     });
   });
 
-  // protects=when helpers close and the parent never replies after them, the run settles with backgroundNoReply:true (#3976); fails_when=an unanswered background wait looks like a normal completed reply
-  it("marks backgroundNoReply when helpers close and no parent reply follows", async () => {
+  // protects=when helpers close with completed and the parent never wakes, the run waits stallMs (never cutting early at settleMs) and ends as stalled (#3976); fails_when=a slow parent wake is cut at settleMs
+  it("waits stallMs rather than settleMs when helpers complete and no parent wake arrives", async () => {
     await mode("conv-helper-silent-end");
-    const run = converse({ settleMs: 120 });
-    expect(await run.ended).toEqual({
-      kind: "finished",
-      reply: "I'm reading through the documents now.",
-      backgroundNoReply: true,
-    });
+    const run = converse({ settleMs: 60, stallMs: 300 });
+    expect(await run.ended).toEqual({ kind: "failed", reason: "stalled" });
   });
 
   // protects=a silent stuck helper ends as stalled after stallMs rather than waiting endlessly (#3976); fails_when=helpers.open()>0 makes busy() true and turns a stuck helper into a 15-minute wait
@@ -1528,5 +1526,95 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       endedAtAsk: true,
     });
     expect(performance.now() - started).toBeLessThan(1_500);
+  });
+
+  // protects=slow gaps (> settleMs) after helper close, tool result, and streaming tool input all survive and land the write (#3976); fails_when=settleMs cuts a slow post-helper wake or write
+  it("survives slow gaps after helper close, tool result, and streaming tool input", async () => {
+    await mode("conv-helper-slow-gaps");
+    const run = converse({ settleMs: 60, stallMs: 5_000 });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Reading docs.\n\nFinished after slow gaps.",
+      newest: "Finished after slow gaps.",
+    });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "propose_changes",
+      input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Slow write." }] },
+    });
+  });
+
+  // protects=hitting the run time limit while waiting on a subagent helper ends as timeout (not finished with backgroundStopped) (#3976); fails_when=timeout during helper wait is masked as finished
+  it("ends with timeout when runMs expires while waiting on a subagent helper", async () => {
+    await mode("conv-helper-stall");
+    const run = converse({ runMs: 400, stallMs: 5_000, settleMs: 100 });
+    expect(await run.ended).toEqual({ kind: "failed", reason: "timeout" });
+  });
+
+  // protects=an open background shell left running after the answer is busy (never hits 3-minute stall) and ends at the run time bound with its answer and backgroundStopped:true matching Claude Code #3903 (#3976); fails_when=a background server stalls at stallMs or loses its answer at runMs
+  it("keeps an open background shell from stalling and ends at runMs with backgroundStopped like Claude Code", async () => {
+    await mode("conv-bg-shell-never-exits");
+    const started = performance.now();
+    const run = converse({ stallMs: 250, runMs: 700, settleMs: 100 });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Server running at http://localhost:8761.",
+      backgroundStopped: true,
+    });
+    expect(performance.now() - started).toBeGreaterThanOrEqual(650);
+  });
+
+  // protects=Stop during the post-reply settle wait (with no helper or shell still open) is a plain stop without backgroundStopped (#3976); fails_when=Stop during settle falsely claims background work was stopped
+  it("returns a plain stop without backgroundStopped when stopped during settle wait", async () => {
+    await mode("conv-helper-late");
+    const stop = new AbortController();
+    const run = converse({ signal: stop.signal, settleMs: 2_000 });
+    await expect
+      .poll(
+        () =>
+          run.steps.some(
+            (step) => step.kind === "said" && step.text.includes("Summary written to your note."),
+          ),
+        { timeout: 10_000 },
+      )
+      .toBe(true);
+    stop.abort();
+    await expect(run.ended).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  // protects=a follow-up User message sent while helpers are running in background mode is taken and answered instead of stranded (#3976); fails_when=send() during helpers.isLive() leaves the message stuck in queued
+  it("takes a follow-up message sent while helpers are running in background mode", async () => {
+    await mode("conv-helper-stop");
+    const sender = Promise.withResolvers<(id: string, prompt: string) => void>();
+    const run = converse({
+      settleMs: 120,
+      meanwhile: (send) => {
+        sender.resolve(send);
+      },
+    });
+    await expect
+      .poll(() => run.steps.some((step) => step.kind === "background"), { timeout: 10_000 })
+      .toBe(true);
+    (await sender.promise)("turn-follow", "follow-up check");
+    await expect
+      .poll(() => run.steps.some((step) => step.kind === "taken" && step.id === "turn-follow"), {
+        timeout: 10_000,
+      })
+      .toBe(true);
+    expect(run.steps).toContainEqual({
+      kind: "answered",
+      end: { kind: "finished", reply: "Starting helper." },
+    });
+  });
+
+  // protects=Stop landing before session/new's RPC reply is read still captures a late reply and deletes the untracked session (#3976); fails_when=Stop during session/new leaks an untracked session
+  it("deletes an untracked session when Stop lands before session/new replies", async () => {
+    await mode("slow-session-new");
+    const stop = new AbortController();
+    const run = converse({ signal: stop.signal });
+    await expect.poll(async () => (await sent("session/new")).length, { timeout: 10_000 }).toBe(1);
+    stop.abort();
+    await expect(run.ended).rejects.toThrow();
+    expect(await sent("session/delete")).toHaveLength(1);
   });
 });

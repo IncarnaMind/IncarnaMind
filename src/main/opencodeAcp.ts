@@ -157,10 +157,11 @@ function acpWriter<T>(stdin: Writable) {
       method: string,
       params: Record<string, unknown>,
       then: (message: Record<string, unknown>) => T | undefined,
-    ): void {
+    ): number {
       const id = ++last;
       waiting.set(id, then);
       write({ id, method, params });
+      return id;
     },
     notify(method: string, params?: Record<string, unknown>): void {
       write({ method, ...(params && { params }) });
@@ -297,6 +298,8 @@ export interface OpenCodeConversation {
   progress?(step: OwnAiProgress): void;
   started?(): void;
   signal: AbortSignal;
+  /** User-initiated Stop signal, distinct from the run's working-time timeout signal (#3976). */
+  stopSignal?: AbortSignal;
   maxBytes: number;
   maxReplyChars: number;
   stallMs: number;
@@ -348,6 +351,8 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
   // before keeping it (Stop or OpenCode quitting while it waits for the Tools), so no session is left
   // in OpenCode's history that nothing tracks.
   let pendingNewSession: string | null = null;
+  let sessionNewRequestId: number | null = null;
+  let stopListeningNewSession: (() => void) | null = null;
 
   try {
     await writeFile(join(scratch, RUN_MARK), "", { mode: 0o600 });
@@ -415,6 +420,35 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         resolve([code, sig]);
       }),
     );
+    if (run.session === null && child.stdout) {
+      let leftover = "";
+      const onData = (chunk: Buffer | string) => {
+        if (pendingNewSession !== null || sessionNewRequestId === null) return;
+        leftover += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+        const lines = leftover.split("\n");
+        leftover = lines.pop() ?? "";
+        for (const line of lines) {
+          if (line.trim() === "") continue;
+          try {
+            const parsed = object(JSON.parse(line));
+            if (parsed.id === sessionNewRequestId && parsed.error === undefined) {
+              const id = text(object(parsed.result).sessionId);
+              if (id !== "") {
+                pendingNewSession = id;
+                stopListeningNewSession?.();
+              }
+            }
+          } catch {
+            // Ignore partial or non-JSON lines; `readJsonLines` handles framing errors.
+          }
+        }
+      };
+      child.stdout.on("data", onData);
+      stopListeningNewSession = () => {
+        child.stdout?.off("data", onData);
+        stopListeningNewSession = null;
+      };
+    }
     const tree = wholeTree(child, closed, run.processes);
 
     let rpc: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
@@ -572,6 +606,19 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     };
 
     const send = (id: string, prompt: string) => {
+      if (!turning && helpers.isLive() && rpc && sessionId !== null && !run.signal.aborted) {
+        const parts = joinedParts();
+        progress?.({
+          kind: "answered",
+          end: {
+            kind: "finished",
+            reply: joinReply(parts),
+            ...newestPart(parts),
+          },
+        });
+        sendPrompt(prompt, id);
+        return;
+      }
       queued.push({ id, prompt });
     };
 
@@ -722,6 +769,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       const id = text(result.sessionId) || run.session || "";
       if (id === "") return { kind: "failed", reason: "other" };
       sessionId = id;
+      stopListeningNewSession?.();
       if (run.session === null) pendingNewSession = id;
       const parsed = configOf(result);
       if (run.listModels && parsed.models.length > 0) {
@@ -773,7 +821,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           },
           state: "refused",
         });
-        if (helpers.isLive()) helpers.armSettle();
+        if (helpers.isLive()) helpers.onAskDenied();
         return;
       }
 
@@ -794,6 +842,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             if (given === "deny") {
               denied = true;
               if (callId !== "") going.delete(callId);
+              if (helpers.isLive()) helpers.onAskDenied();
             } else if (given === "once" && callId !== "") {
               going.set(callId, performance.now());
               helpers.cancelSettle();
@@ -808,6 +857,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             );
             denied = true;
             if (callId !== "") going.delete(callId);
+            if (helpers.isLive()) helpers.onAskDenied();
             writer.respond(id, answer("deny"));
           },
         )
@@ -854,7 +904,8 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             });
           }
         }
-        if (helpers.isLive()) helpers.armSettle();
+        if (!isChild && bg === null) helpers.onParentToolCompleted();
+        else if (helpers.isLive()) helpers.armSettle();
         return;
       }
 
@@ -1011,7 +1062,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       },
       stallMs: run.stallMs,
       busy: () => {
-        if (waitingForTools || questions.size > 0) return true;
+        if (waitingForTools || questions.size > 0 || helpers.hasOpenShell()) return true;
         const since = performance.now() - STEP_MS;
         return [...going.values()].some((at) => at > since);
       },
@@ -1044,7 +1095,11 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             // true when a server is passed here, so `incarnamind_note` comes solely from
             // `OPENCODE_CONFIG_CONTENT` (#3966).
             if (run.session === null) {
-              writer.request("session/new", { cwd: run.cwd, mcpServers: [] }, onSessionOpened);
+              sessionNewRequestId = writer.request(
+                "session/new",
+                { cwd: run.cwd, mcpServers: [] },
+                onSessionOpened,
+              );
             } else {
               writer.request(
                 "session/resume",
@@ -1092,7 +1147,17 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             !helpers.repliedAfterBackground() && { backgroundNoReply: true }),
         };
       }
-      if (run.signal.aborted && helpers.isLive()) {
+      const userStopped = (run.stopSignal ?? run.signal).aborted;
+      if (userStopped && helpers.isLive() && helpers.open() > 0) {
+        const parts = joinedParts();
+        return {
+          kind: "finished",
+          reply: joinReply(parts),
+          ...newestPart(parts),
+          backgroundStopped: true,
+        };
+      }
+      if (!userStopped && run.signal.aborted && helpers.isLive() && helpers.hasOpenShell()) {
         const parts = joinedParts();
         return {
           kind: "finished",
@@ -1110,6 +1175,15 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();
     if (thoughtLater !== null) clearTimeout(thoughtLater);
+    if (
+      run.session === null &&
+      pendingNewSession === null &&
+      sessionNewRequestId !== null &&
+      !childGone.signal.aborted
+    ) {
+      await waitSettle(150, childGone.signal);
+    }
+    stopListeningNewSession?.();
     if (pendingNewSession !== null) await forgetUnkeptSession(run, pendingNewSession);
     await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() =>
       console.warn("Could not remove the temporary folder of an OpenCode run."),

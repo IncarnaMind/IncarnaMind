@@ -1025,8 +1025,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await looked.ended()).toMatchObject({ state: "failed", problem: "no-reply" });
   });
 
-  // protects=a request that ended at the run's limit with work still in the background lands with what its AI had said, and the line says that work was stopped, kept with the conversation (#3897); fails_when=its words are lost, or it reads as a plain landed reply as though everything finished
-  it("lands with what was said when work in the background was stopped", async () => {
+  // protects=a request whose background work was stopped with nothing changed fails with problem "background-stopped" (keeping its interim reply and offering Try again), while one that did change something lands with the background-stopped notice (#3897, #3976); fails_when=a no-write background stop looks cleanly finished, or its words are lost
+  it("fails with background-stopped when background work was stopped with nothing changed, and lands when something changed", async () => {
     const run = runner(async () => ({
       kind: "finished",
       reply: "Reading the interviews in parallel now.",
@@ -1035,22 +1035,75 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, ended } = await written(run.adapter);
     const convId = convOf(await core.askInNote({ mindId, words: "summarise the interviews" }));
     expect(await ended()).toMatchObject({
-      state: "landed",
+      state: "failed",
       problem: "background-stopped",
       reply: "Reading the interviews in parallel now.",
     });
     expect(await core.noteConversation(convId)).toMatchObject([
+      { outcome: "failed", problem: "background-stopped" },
+    ]);
+
+    // When the run DID change the Note (e.g. applied a proposal before background stopped), it lands with the notice.
+    const changed = runner(async (agent) => {
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: changedEnv.mindId, named: true },
+        }),
+      );
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: changedEnv.mindId,
+          version: read.version,
+          changes: [{ paragraph: "¶2", text: "Partial summary written." }],
+        },
+      });
+      return {
+        kind: "finished",
+        reply: "Wrote partial summary; one helper was still running.",
+        backgroundStopped: true,
+      };
+    });
+    const changedEnv = await written(changed.adapter);
+    const changedConv = convOf(
+      await changedEnv.core.askInNote({ mindId: changedEnv.mindId, words: "summarise" }),
+    );
+    expect(await changedEnv.ended()).toMatchObject({
+      state: "landed",
+      problem: "background-stopped",
+    });
+    expect(await changedEnv.core.noteConversation(changedConv)).toMatchObject([
       { outcome: "landed", problem: "background-stopped" },
     ]);
   });
 
-  // protects=when helpers were waited for and the run ends with no follow-up reply and nothing changed, it fails with problem "background-stopped" while keeping the interim reply visible (#3976); if it changed the Note, ended at an ask, or had no helpers, it lands normally without phrase matching; fails_when=an unanswered helper run looks cleanly finished or a normal no-write reply is falsely failed
-  it("fails with background-stopped when helpers closed with no reply and nothing changed, and lands otherwise", async () => {
-    const interim = "I'm reading through the documents now.";
-    // 4(b): backgroundNoReply + changedNothing -> failed + background-stopped, keeping interim reply.
-    const silent = runner(async () => ({
+  // protects=backgroundNoReply fails a run ONLY when it said nothing at all and changed nothing; an honest read-only answer given before helpers closed lands normally, and a queued follow-up message sent while helpers run is never lost when a turn fails (#3976); fails_when=an honest read-only answer is marked failed or a follow-up message is dropped on failure
+  it("fails on backgroundNoReply only when the run said nothing at all, and preserves queued messages on failure", async () => {
+    const interim = "Here is the read-only summary from the documents.";
+    // Honest read-only answer before helpers closed + empty post-helper wake -> LANDS cleanly.
+    const honest = runner(async () => ({
       kind: "finished",
       reply: interim,
+      backgroundNoReply: true,
+    }));
+    const honestEnv = await written(honest.adapter);
+    const honestConv = convOf(
+      await honestEnv.core.askInNote({ mindId: honestEnv.mindId, words: "summarise" }),
+    );
+    expect(await honestEnv.ended()).toMatchObject({
+      state: "landed",
+      problem: null,
+      reply: interim,
+    });
+    expect(await honestEnv.core.noteConversation(honestConv)).toMatchObject([
+      { outcome: "landed", problem: null, reply: interim },
+    ]);
+
+    // Zero reply anywhere in the run + backgroundNoReply + changedNothing -> FAILED + background-stopped.
+    const silent = runner(async () => ({
+      kind: "finished",
+      reply: "",
       backgroundNoReply: true,
     }));
     const silentEnv = await written(silent.adapter);
@@ -1060,57 +1113,27 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await silentEnv.ended()).toMatchObject({
       state: "failed",
       problem: "background-stopped",
-      reply: interim,
+      reply: "",
     });
     expect(await silentEnv.core.noteConversation(silentConv)).toMatchObject([
-      { outcome: "failed", problem: "background-stopped", reply: interim },
+      { outcome: "failed", problem: "background-stopped" },
     ]);
 
-    // When the run DID change the Note, backgroundNoReply still lands cleanly.
-    const wrote = runner(async (agent) => {
-      const read = structured<{ version: string }>(
-        await agent.callTool({
-          name: "read_mind",
-          arguments: { mindId: wroteEnv.mindId, named: true },
-        }),
-      );
-      await agent.callTool({
-        name: "propose_changes",
-        arguments: {
-          mindId: wroteEnv.mindId,
-          version: read.version,
-          changes: [{ paragraph: "¶2", text: "Written by helper." }],
-        },
-      });
-      return { kind: "finished", reply: interim, backgroundNoReply: true };
-    });
-    const wroteEnv = await written(wrote.adapter);
-    await wroteEnv.core.askInNote({ mindId: wroteEnv.mindId, words: "summarise" });
-    expect(await wroteEnv.ended()).toMatchObject({ state: "landed", problem: null });
-
-    // When endedAtAsk is true (e.g. helper ask denied -> interrupted), it lands with endedAtAsk.
-    const asked = runner(async () => ({
-      kind: "finished",
-      reply: interim,
-      endedAtAsk: true,
-      backgroundNoReply: true,
-    }));
-    const askedEnv = await written(asked.adapter);
-    await askedEnv.core.askInNote({ mindId: askedEnv.mindId, words: "summarise" });
-    expect(await askedEnv.ended()).toMatchObject({
-      state: "landed",
-      problem: null,
-      endedAtAsk: true,
-    });
-
-    // Ordinary no-helper reply with 0 writes remains landed with problem: null (no phrase matching).
-    const plain = runner(async () => ({
-      kind: "finished",
-      reply: "I will write the summary into this note once you confirm.",
-    }));
-    const plainEnv = await written(plain.adapter);
-    await plainEnv.core.askInNote({ mindId: plainEnv.mindId, words: "summarise" });
-    expect(await plainEnv.ended()).toMatchObject({ state: "landed", problem: null });
+    // A User message sent while helpers are running is NEVER dropped when the turn fails with timeout.
+    const firstTurn = Promise.withResolvers<{ kind: "failed"; reason: "timeout" }>();
+    const queuedRun = runner(async () => await firstTurn.promise);
+    const queuedEnv = await written(queuedRun.adapter);
+    const convId = convOf(
+      await queuedEnv.core.askInNote({ mindId: queuedEnv.mindId, words: "first request" }),
+    );
+    await queuedEnv.core.askInNote({ mindId: queuedEnv.mindId, words: "second while waiting" });
+    firstTurn.resolve({ kind: "failed", reason: "timeout" });
+    expect(await queuedEnv.ended()).toMatchObject({ state: "failed", problem: "timeout" });
+    const turns = await queuedEnv.core.noteConversation(convId);
+    expect(turns).toMatchObject([
+      { request: "first request", outcome: "failed", problem: "timeout" },
+      { request: "second while waiting", outcome: "unsent" },
+    ]);
   });
 
   // protects=a request whose AI has answered while a command it started runs on in the background tells its words at once, and that it waits on that command, never going quiet as an AI that says nothing would; Stop then lands it with those words and the line that the work was stopped, as the time bound does (#3903); fails_when=the User sees "Still waiting" with no words for up to 15 minutes, or Stop loses the answer

@@ -20,10 +20,12 @@ export interface OpenCodeHelpers {
   markChildUpdatesSupported(): void;
   startRequest(): void;
   onToolCompleted(toolCall: Record<string, unknown>): "helper" | "shell" | null;
+  onParentToolCompleted(): void;
   onChildStatus(childSessionId: string, status: string): "opened" | "closed" | null;
   onEndTurn(): OpenCodeEndTurnAction;
   onParentEvent(messageId?: string): boolean;
   onParentReply(): void;
+  onAskDenied(): void;
   armSettle(): void;
   cancelSettle(): void;
   dispose(): void;
@@ -36,7 +38,6 @@ export interface OpenCodeHelpers {
   repliedAfterBackground(): boolean;
 }
 
-/** Creates a per-run tracker for OpenCode background helpers, background shells, and settle timing. */
 export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCodeHelpers {
   const settleMs = options.settleMs ?? OPENCODE_SETTLE_MS;
   const openHelpers = new Set<string>();
@@ -46,6 +47,7 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
   let waiting = false;
   let waitedOnBackground = false;
   let repliedAfterBackground = false;
+  let awaitingModel = false;
   let childUpdatesSupported = false;
   let helperClosedSinceWake = false;
   let parentAwake = false;
@@ -63,10 +65,10 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
 
   const armSettle = () => {
     cancelSettle();
-    if (!waiting || open() > 0 || !options.canSettle()) return;
+    if (!waiting || open() > 0 || awaitingModel || !options.canSettle()) return;
     settleTimer = setTimeout(() => {
       settleTimer = null;
-      if (waiting && open() === 0 && options.canSettle()) options.onSettle();
+      if (waiting && open() === 0 && !awaitingModel && options.canSettle()) options.onSettle();
     }, settleMs);
     settleTimer.unref?.();
   };
@@ -81,6 +83,7 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
       waiting = false;
       waitedOnBackground = false;
       repliedAfterBackground = false;
+      awaitingModel = false;
       helperClosedSinceWake = false;
       parentAwake = false;
       lastParentMessageId = "";
@@ -110,6 +113,11 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
       }
       return null;
     },
+    onParentToolCompleted() {
+      if (!waiting) return;
+      awaitingModel = true;
+      cancelSettle();
+    },
     onChildStatus(childSessionId, status) {
       if (childSessionId === "") return null;
       childUpdatesSupported = true;
@@ -119,6 +127,7 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
         const wasOpen = openHelpers.has(childSessionId);
         openHelpers.add(childSessionId);
         repliedAfterBackground = false;
+        awaitingModel = false;
         if (waiting) waitedOnBackground = true;
         cancelSettle();
         return wasOpen ? null : "opened";
@@ -128,7 +137,15 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
         closedHelpers.add(childSessionId);
         helperClosedSinceWake = true;
         parentAwake = false;
-        if (waiting && open() === 0) armSettle();
+        // `completed`/`failed` injects `<background-result>` and wakes the parent (wait stallMs);
+        // `interrupted` never wakes the parent, so settle promptly.
+        if (status === "interrupted") {
+          awaitingModel = false;
+          if (waiting && open() === 0) armSettle();
+        } else {
+          awaitingModel = true;
+          cancelSettle();
+        }
         return "closed";
       }
       return null;
@@ -141,9 +158,11 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
       if (open() > 0) {
         waitedOnBackground = true;
         repliedAfterBackground = false;
+        awaitingModel = false;
         cancelSettle();
         return "background";
       }
+      awaitingModel = false;
       armSettle();
       return "settle";
     },
@@ -170,12 +189,20 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
         }
       }
       if (messageId !== "") lastParentMessageId = messageId;
+      awaitingModel = true;
       cancelSettle();
-      if (open() === 0) armSettle();
       return newWake;
     },
     onParentReply() {
-      if (waiting && open() === 0) repliedAfterBackground = true;
+      if (!waiting || open() > 0) return;
+      repliedAfterBackground = true;
+      awaitingModel = false;
+      armSettle();
+    },
+    onAskDenied() {
+      if (!waiting || open() > 0) return;
+      awaitingModel = false;
+      armSettle();
     },
     armSettle,
     cancelSettle,

@@ -1677,6 +1677,113 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-helper-slow-gaps") {
+    const childId = "ses_child_slow_gaps";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-slow",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Reading docs.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+      // Gap 1 (> settleMs): helper closes -> 250ms silence before first wake event.
+      setTimeout(() => {
+        sendUpdate(
+          {
+            sessionUpdate: "tool_call",
+            messageId: "msg_wake_slow",
+            toolCallId: "call-read-slow",
+            title: "incarnamind_note_read_passages",
+            kind: "other",
+            status: "in_progress",
+            name: "incarnamind_note_read_passages",
+            rawInput: { documentId: "doc-1" },
+          },
+          root,
+        );
+        sendUpdate(
+          {
+            sessionUpdate: "tool_call_update",
+            messageId: "msg_wake_slow",
+            toolCallId: "call-read-slow",
+            status: "completed",
+            rawOutput: { output: "ok" },
+          },
+          root,
+        );
+        // Gap 2 (> settleMs): tool result -> 250ms silence before propose_changes.
+        setTimeout(() => {
+          sendUpdate(
+            {
+              sessionUpdate: "tool_call",
+              messageId: "msg_wake_slow",
+              toolCallId: "call-propose-slow",
+              title: "incarnamind_note_propose_changes",
+              kind: "other",
+              status: "pending",
+              name: "incarnamind_note_propose_changes",
+              rawInput: {},
+            },
+            root,
+          );
+          // Gap 3 (> settleMs): long tool input streaming while pending -> completed.
+          setTimeout(() => {
+            sendUpdate(
+              {
+                sessionUpdate: "tool_call_update",
+                messageId: "msg_wake_slow",
+                toolCallId: "call-propose-slow",
+                status: "in_progress",
+                rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Slow write." }] },
+              },
+              root,
+            );
+            sendUpdate(
+              {
+                sessionUpdate: "tool_call_update",
+                messageId: "msg_wake_slow",
+                toolCallId: "call-propose-slow",
+                status: "completed",
+                rawOutput: { output: "ok" },
+              },
+              root,
+            );
+            sendText("Finished after slow gaps.", root, "msg_wake_slow");
+          }, 220);
+        }, 220);
+      }, 220);
+    }, 20);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-bg-shell-never-exits") {
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-bg-server",
+      title: "python3 -m http.server 8761",
+      kind: "execute",
+      status: "in_progress",
+      name: "shell",
+      rawInput: { command: "python3 -m http.server 8761", background: true },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-bg-server",
+      status: "completed",
+      rawOutput: { metadata: { status: "running", shellID: "sh_srv", pid: 22222 } },
+    });
+    sendText("Server running at http://localhost:8761.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-bg-shell") {
     sendUpdate({
       sessionUpdate: "tool_call",
@@ -1778,6 +1885,19 @@ lines.on("line", async (line) => {
   if (message.method === "session/new") {
     if (liveMode === "no-models") {
       fail("CatalogNotReady: no models are available", -32603);
+      return;
+    }
+    if (liveMode === "slow-session-new") {
+      currentSession = `ses_${randomUUID().replaceAll("-", "")}`;
+      currentCwd = params.cwd || currentCwd;
+      currentModel = modelSetupFor(liveMode).initial;
+      saveSessions([...readSessions(), currentSession]);
+      const flushLate = () => {
+        answer({ sessionId: currentSession, configOptions: configOptionsFor(liveMode) });
+        process.exit(0);
+      };
+      process.once("SIGTERM", flushLate);
+      setTimeout(flushLate, 5_000).unref();
       return;
     }
     currentSession = `ses_${randomUUID().replaceAll("-", "")}`;

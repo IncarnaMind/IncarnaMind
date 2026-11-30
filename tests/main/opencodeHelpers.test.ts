@@ -15,11 +15,11 @@ describe("opencodeHelpers", () => {
     expect(onSettle).not.toHaveBeenCalled();
   });
 
-  it("tracks subagent and child_update lifecycle, waits in background, and settles after reply", () => {
+  it("does not fire settle during 45s gaps after helper close, tool result, or streaming tool input", () => {
     vi.useFakeTimers();
     const onSettle = vi.fn();
     let busy = false;
-    const helpers = createOpenCodeHelpers({ settleMs: 200, canSettle: () => !busy, onSettle });
+    const helpers = createOpenCodeHelpers({ settleMs: 10_000, canSettle: () => !busy, onSettle });
     helpers.markChildUpdatesSupported();
 
     expect(
@@ -28,38 +28,46 @@ describe("opencodeHelpers", () => {
         rawOutput: { metadata: { status: "running", sessionID: "ses_c1" } },
       }),
     ).toBe("helper");
-    expect(helpers.open()).toBe(1);
-    expect(helpers.hasOpenHelper()).toBe(true);
-    expect(helpers.startedThisRequest()).toBe(true);
-
     expect(helpers.onEndTurn()).toBe("background");
-    expect(helpers.isLive()).toBe(true);
-    expect(helpers.waitedOnBackground()).toBe(true);
-    expect(helpers.repliedAfterBackground()).toBe(false);
 
-    vi.advanceTimersByTime(500);
-    expect(onSettle).not.toHaveBeenCalled();
-
+    // 1. Helper closes -> 45s gap before parent wakes: settle must NOT fire.
     expect(helpers.onChildStatus("ses_c1", "completed")).toBe("closed");
     expect(helpers.open()).toBe(0);
+    vi.advanceTimersByTime(45_000);
+    expect(onSettle).not.toHaveBeenCalled();
 
-    // Parent wakes, runs a tool (busy = true), then replies after all helpers closed.
+    // 2. Parent wakes, runs a tool, tool completes -> 45s gap before next step: settle must NOT fire.
     busy = true;
     expect(helpers.onParentEvent("msg_2")).toBe(true);
-    vi.advanceTimersByTime(500);
+    busy = false;
+    helpers.onParentToolCompleted();
+    vi.advanceTimersByTime(45_000);
+    expect(onSettle).not.toHaveBeenCalled();
+
+    // 3. Parent says interim words, then immediately starts a long tool_call (tool-input-start -> busy = true)
+    //    for 45s, completes it, and emits final words -> settles 10s after final words.
+    helpers.onParentReply();
+    vi.advanceTimersByTime(5_000);
+    expect(onSettle).not.toHaveBeenCalled();
+    busy = true;
+    helpers.onParentEvent("msg_2");
+    vi.advanceTimersByTime(45_000);
     expect(onSettle).not.toHaveBeenCalled();
 
     busy = false;
+    helpers.onParentToolCompleted();
+    vi.advanceTimersByTime(45_000);
+    expect(onSettle).not.toHaveBeenCalled();
+
     helpers.onParentReply();
     expect(helpers.repliedAfterBackground()).toBe(true);
-    helpers.armSettle();
-    vi.advanceTimersByTime(199);
+    vi.advanceTimersByTime(9_999);
     expect(onSettle).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(onSettle).toHaveBeenCalledTimes(1);
   });
 
-  it("tracks repliedAfterBackground as false when parent only replied while another helper was still open", () => {
+  it("settles promptly when a helper is interrupted (denied ask) without waking the parent", () => {
     vi.useFakeTimers();
     const onSettle = vi.fn();
     const helpers = createOpenCodeHelpers({ settleMs: 100, canSettle: () => true, onSettle });
@@ -70,13 +78,11 @@ describe("opencodeHelpers", () => {
     expect(helpers.onEndTurn()).toBe("background");
 
     helpers.onChildStatus("ses_c1", "completed");
-    expect(helpers.open()).toBe(1);
     helpers.onParentEvent("msg_wake_1");
     helpers.onParentReply();
-    // Still one helper open, so this interim wake does not count as replying after background.
     expect(helpers.repliedAfterBackground()).toBe(false);
 
-    helpers.onChildStatus("ses_c2", "completed");
+    helpers.onChildStatus("ses_c2", "interrupted");
     expect(helpers.open()).toBe(0);
     vi.advanceTimersByTime(100);
     expect(onSettle).toHaveBeenCalledTimes(1);
@@ -116,16 +122,15 @@ describe("opencodeHelpers", () => {
     expect(helpers.open()).toBe(2);
     expect(helpers.onEndTurn()).toBe("background");
 
-    // Helper closes -> next parent wake is for the helper, so the shell stays open.
     helpers.onChildStatus("ses_c1", "completed");
     helpers.onParentEvent("msg_helper_wake");
     expect(helpers.hasOpenShell()).toBe(true);
     expect(helpers.open()).toBe(1);
 
-    // Next distinct parent wake (new messageId, no helper closure in between) closes the shell.
     helpers.onParentEvent("msg_shell_wake");
     expect(helpers.hasOpenShell()).toBe(false);
     expect(helpers.open()).toBe(0);
+    helpers.onParentReply();
 
     vi.advanceTimersByTime(100);
     expect(onSettle).toHaveBeenCalledTimes(1);
