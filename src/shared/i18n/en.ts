@@ -8744,28 +8744,28 @@ export const en = {
   "agents.check.left.other":
     "{count} more Citations aren’t listed, to keep this answer short: call check_citations again with the same text and from {from}.",
   "agents.mind.left":
-    "Not the whole Note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+    "Not the whole note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
   "agents.canvas.left":
     "Not the whole Canvas: {count} of its {total} characters are still to read. Read on with offset {offset}.",
   "agents.request.clipped":
     "The request’s last {count} characters aren’t here, to keep this answer short: {rest}",
   "agents.request.restInNote":
-    "they are words of the Note it is about: read_mind with mindId “{mindId}” reads them.",
+    "they are words of the note it is about: read_mind with mindId “{mindId}” reads them.",
   "agents.request.restInDocument":
     "they are words of the Document in front: read_passages with documentId “{documentId}” reads them.",
   "agents.request.restNowhere": "ask the User for the rest of what they asked.",
   "agents.mind.listLeft.one":
-    "One older Note isn’t listed, to keep this answer short: list_minds with after “{after}” lists it.",
+    "One older note isn’t listed, to keep this answer short: list_minds with after “{after}” lists it.",
   "agents.mind.listLeft.other":
-    "{count} older Notes aren’t listed, to keep this answer short: list_minds with after “{after}” lists them.",
+    "{count} older notes aren’t listed, to keep this answer short: list_minds with after “{after}” lists them.",
   "agents.mind.afterUnknown":
-    "No Note in this list has that id: call list_minds without after, then pass the id its left line names.",
+    "No note in this list has that id: call list_minds without after, then pass the id its left line names.",
   "agents.create.tooLong":
     "The markdown is longer than {max} characters. Write the first {max} with create_mind, then add the rest with propose_changes (¶+), {change} characters a change.",
   "agents.handOver.left.one":
-    "One more item from the check isn’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check Note.",
+    "One more item from the check isn’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check note.",
   "agents.handOver.left.other":
-    "{count} more items from the check aren’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check Note.",
+    "{count} more items from the check aren’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check note.",
   "agents.handOver.leftNoNote.one":
     "One more item from the check isn’t listed, to keep this answer short.",
   "agents.handOver.leftNoNote.other":
@@ -8800,9 +8800,9 @@ export const en = {
   "agents.mind.listFoldersLeft.one": "1 more Folder didn’t fit in this list.",
   "agents.mind.listFoldersLeft.other": "{count} more Folders didn’t fit in this list.",
   "agents.check.claimsLeft.one":
-    "1 more checked claim didn’t fit here: read_mind reads the Note’s marks.",
+    "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.claimsLeft.other":
-    "{count} more checked claims didn’t fit here: read_mind reads the Note’s marks.",
+    "{count} more checked claims didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.sentencesLeft.one":
     "1 of {total} sentences remains: call check_mind_yourself with from {from}.",
   "agents.check.sentencesLeft.other":
