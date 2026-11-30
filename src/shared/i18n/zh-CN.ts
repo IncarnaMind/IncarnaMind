@@ -8389,6 +8389,14 @@ export const zhCN = {
   "agents.check.stopped.plan-limit": "核对因达到 AI 模型套餐的限额而停止。",
   "agents.check.taskChanged":
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
+  "agents.check.framingChanged":
+    "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留。请重新调用 check_mind_yourself 核对。",
+  "agents.check.framingChanged.one":
+    "第 {sentences} 句上方的上下文在交回前已变动，这条结果未保留。请重新调用 check_mind_yourself 核对。",
+  "agents.check.framingChanged.shared":
+    "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留，请重新抽取核对。",
+  "agents.check.framingChanged.shared.one":
+    "第 {sentences} 句上方的上下文在交回前已变动，这条结果未保留，请重新抽取核对。",
   "agents.check.evidenceCite.unit": "“{document}”上的引用（第 {from} 单元）",
   "agents.check.evidenceCite.units": "“{document}”上的引用（第 {from}–{to} 单元）",
   "agents.check.evidenceCite.incomplete": "“{document}”上的引用（范围不完整）",

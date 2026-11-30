@@ -3517,6 +3517,7 @@ export function createCore(adapters: CoreAdapters): Core {
       sortTimeLimit: adapters.contradictionWatch.sortTimeLimit,
     }),
     mindFolder: (mindId) => minds.get(mindId).folderId,
+    mindTitle: (mindId) => mindName(minds.get(mindId)),
     walledFolder,
     walledDocument,
     walledFolderName,
