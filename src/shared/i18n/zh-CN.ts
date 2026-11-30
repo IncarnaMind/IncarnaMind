@@ -9032,9 +9032,10 @@ export const zhCN = {
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",
   "agents.ownCheck.problem.too-much":
     "{agent} 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。",
-  "agents.ownCheck.problem.sign-in-unlinked": "{agent} 无法在这个磁盘上使用它的登录信息。",
-  "agents.ownCheck.problem.sign-in-unlinked.windows":
-    "{agent} 无法在这里使用它的登录信息。在 Windows 中打开“开发人员模式”，再点“再次核对”。",
+  "agents.ownCheck.problem.sign-in-unshared":
+    "{agent} 未能把登录信息交给这次核对，核对没有开始。再试一次。",
+  "agents.ownCheck.problem.sign-in-oauth":
+    "{agent} 登录 {provider} 的方式无法用于后台核对。先在 {agent} 中为 {provider} 添加 API 密钥，再点“再次核对”。",
   "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).

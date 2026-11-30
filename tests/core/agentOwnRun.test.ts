@@ -1349,7 +1349,7 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     expect((await own.listTools()).tools.length).toBeGreaterThan(listed.length);
   });
 
-  // protects=an OpenCode check with no sign-in it can read comes back as signed out, and one that ends without a report says nothing was marked, never that it checked (#3967); fails_when=either ends as landed
+  // protects=an OpenCode check with no sign-in it can read comes back as signed out, one whose model needs an OAuth sign-in names its provider, one whose sign-in couldn't be handed over says so, and one that ends without a report says nothing was marked, never that it checked (#3967); fails_when=any of them ends as landed, or the provider is lost on the way to the line
   it("says an OpenCode check without a sign-in isn't signed in, and never that it checked", async () => {
     const answering = (act: OwnAiRunner["run"]): OwnAiRunner => ({
       installed: async () => true,
@@ -1381,6 +1381,23 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
       problem: "signed-out",
       pairing: { client: "opencode" },
     });
+
+    // Its model needs an OAuth sign-in the check may not be given: the provider comes with the
+    // problem, for the line to name it, and the hand-over failing never reads as signed out.
+    const oauth = await openCode(
+      answering(async () => ({ kind: "failed", reason: "sign-in-oauth", provider: "OpenAI" })),
+    );
+    expect(await oauth.core.checkWithOwnAi(oauth.mindId, oauth.oc.pairing.id)).toMatchObject({
+      kind: "problem",
+      problem: "sign-in-oauth",
+      provider: "OpenAI",
+    });
+    const unshared = await openCode(
+      answering(async () => ({ kind: "failed", reason: "sign-in-unshared" })),
+    );
+    expect(
+      await unshared.core.checkWithOwnAi(unshared.mindId, unshared.oc.pairing.id),
+    ).toMatchObject({ kind: "problem", problem: "sign-in-unshared" });
 
     // It answers in words and calls nothing.
     const worded = await openCode(

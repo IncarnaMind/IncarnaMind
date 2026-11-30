@@ -124,7 +124,8 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   "unusable-path": "unusable-path",
   other: "failed",
   "too-much": "too-much",
-  "sign-in-unlinked": "failed",
+  "sign-in-unshared": "failed",
+  "sign-in-oauth": "failed",
 };
 
 /**

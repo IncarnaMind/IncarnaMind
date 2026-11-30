@@ -28,6 +28,7 @@ describe("the agent strings in a sentence", () => {
           found: "2.1.100",
           lowest: "2.1.248",
           reason: "disk full",
+          provider: "OpenAI",
         });
         expect(text).not.toContain("{");
         expect(text).not.toContain("Other agent");

@@ -31,7 +31,6 @@ import { hasListName } from "./components/agents/agentWords";
 import { core } from "./core";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
-import { onWindows } from "./platformOffers";
 import { useAppStore } from "./store";
 
 export type AskedFor =
@@ -66,6 +65,8 @@ export interface AgentAsked {
     versions?: { found: string; lowest: string };
     count?: number;
     marked?: true;
+    /** For "sign-in-oauth": the AI model's provider whose sign-in the check can't use. */
+    provider?: string;
   };
 }
 
@@ -262,6 +263,7 @@ function ended(end: OwnAiCheckEnd): void {
         problem: end.problem ?? "failed",
         ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
         ...(end.marked && { marked: true }),
+        ...(end.provider !== undefined && { provider: end.provider }),
       },
     });
     return;
@@ -377,6 +379,7 @@ export async function checkInBackground(mindId: string, pairingId?: string): Pro
       problem: {
         problem: started.problem,
         ...(started.versions && { versions: started.versions }),
+        ...(started.provider !== undefined && { provider: started.provider }),
       },
     }),
   };
@@ -425,10 +428,7 @@ export const runnerName = (asked: Pick<AgentAsked, "agent" | "background">): str
     ? "Codex"
     : asked.agent.name;
 
-/**
- * The words for how a background check ended where they differ by agent or by system: only Windows
- * refuses the check a link to the agent's sign-in until Developer Mode is on (#3967).
- */
+/** The words for how a background check ended where they differ by agent. */
 export const ownCheckProblemKey = (
   problem: OwnAiCheckProblem | "unavailable",
   client: AgentPairing["client"] | undefined,
@@ -437,9 +437,7 @@ export const ownCheckProblemKey = (
     ? "agents.ownCheck.problem.signed-out.other"
     : problem === "plan-limit" && client !== "claude-code"
       ? "agents.ownCheck.problem.plan-limit.other"
-      : problem === "sign-in-unlinked" && onWindows()
-        ? "agents.ownCheck.problem.sign-in-unlinked.windows"
-        : (`agents.ownCheck.problem.${problem}` as const);
+      : (`agents.ownCheck.problem.${problem}` as const);
 
 const WORKING = {
   check: "agents.asked.checking",
@@ -479,6 +477,7 @@ export function useAskedAgent(
           agent,
           found: now.problem?.versions?.found ?? "",
           lowest: now.problem?.versions?.lowest ?? "",
+          provider: now.problem?.provider ?? "",
           ...(count !== undefined && { count: String(count) }),
         })
       : "";

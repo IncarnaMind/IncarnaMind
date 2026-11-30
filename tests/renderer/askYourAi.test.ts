@@ -1022,37 +1022,37 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     },
   );
 
-  // protects=a check that couldn't link the agent's sign-in tells a Windows User to turn on Developer Mode, and any other User plainly that it couldn't use the sign-in on this disk, in both languages (#3967); fails_when=a Mac or Linux User is told to change a Windows setting, or a Windows User isn't told what to turn on
+  // protects=a check whose model needs an OAuth sign-in names that provider and the key to add, and one whose sign-in couldn't be handed over never says the User isn't signed in, in both languages (#3967); fails_when=the provider is missing from the words, or a failed hand-over reads as signed out
   test.each([
     [
-      "Win32",
+      "sign-in-oauth",
       "en",
-      "OpenCode couldn’t use its sign-in here. Turn on Developer Mode in Windows, then Check again.",
+      "OpenCode signs in to OpenAI in a way a background check can’t use. Add an API key for OpenAI in OpenCode, then Check again.",
     ],
     [
-      "Win32",
+      "sign-in-oauth",
       "zh-CN",
-      "OpenCode 无法在这里使用它的登录信息。在 Windows 中打开“开发人员模式”，再点“再次核对”。",
+      "OpenCode 登录 OpenAI 的方式无法用于后台核对。先在 OpenCode 中为 OpenAI 添加 API 密钥，再点“再次核对”。",
     ],
-    ["MacIntel", "en", "OpenCode couldn’t use its sign-in on this disk."],
-    ["MacIntel", "zh-CN", "OpenCode 无法在这个磁盘上使用它的登录信息。"],
-    ["Linux x86_64", "en", "OpenCode couldn’t use its sign-in on this disk."],
-  ] as const)(
-    "a check that couldn't use the agent's sign-in on %s says so in %s",
-    async (platform, language, words) => {
-      const opencode = pairing("OpenCode", "opencode");
-      Object.assign(navigator, { platform });
-      try {
-        user(NO_MODEL, [opencode], language);
-        bridge.background = { kind: "problem", pairing: opencode, problem: "sign-in-unlinked" };
-        expect(await askToCheck(MIND)).toBe(true);
-        const { part } = await askedLine();
-        expect(part("checks-asked")?.textContent).toBe(words);
-      } finally {
-        Object.assign(navigator, { platform: undefined });
-      }
-    },
-  );
+    [
+      "sign-in-unshared",
+      "en",
+      "OpenCode couldn’t pass its sign-in to the check, so the check didn’t start. Try again.",
+    ],
+    ["sign-in-unshared", "zh-CN", "OpenCode 未能把登录信息交给这次核对，核对没有开始。再试一次。"],
+  ] as const)("a check ended by %s says so in %s", async (problem, language, words) => {
+    const opencode = pairing("OpenCode", "opencode");
+    user(NO_MODEL, [opencode], language);
+    bridge.background = {
+      kind: "problem",
+      pairing: opencode,
+      problem,
+      ...(problem === "sign-in-oauth" && { provider: "OpenAI" }),
+    };
+    expect(await askToCheck(MIND)).toBe(true);
+    const { part } = await askedLine();
+    expect(part("checks-asked")?.textContent).toBe(words);
+  });
 
   // protects=the Chinese words for an AI that never came; fails_when=Chinese gets English words
   test("says it in Chinese too", async () => {

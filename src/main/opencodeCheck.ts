@@ -3,21 +3,11 @@
  * `opencode acp --log-level none` in an empty `0o700` scratch folder using OpenCode's default
  * model, verified by offline `mcp list` + `debug agents` preflight, held to the 6 Check tools via
  * `incarnamind_check` agent permissions and a fail-closed runtime ACP guard, with isolated
- * `XDG_DATA_HOME` / `OPENCODE_DB` / `XDG_STATE_HOME` inside scratch (linking only the User's
- * existing `auth.json`), `{file:...}` `0o600` token indirection, and startup crash sweep.
+ * `XDG_DATA_HOME` / `OPENCODE_DB` / `XDG_STATE_HOME` inside scratch (given the User's keys by
+ * OpenCode's own `auth export` and `auth import`, OAuth sign-ins left out), `{file:...}` `0o600`
+ * token indirection, and startup crash sweep.
  */
-import {
-  chmod,
-  link,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readdir,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
@@ -28,11 +18,13 @@ import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./a
 import { keptBytes, told } from "./keptBytes";
 import {
   mergeOpenCodeCheckConfig,
+  OPENCODE_CHECK_SEAL_ENV,
   OPENCODE_CHECK_SERVER,
   openCodeMcpServerFor,
   preflightOpenCodeCheck,
 } from "./opencode";
 import { mergeOpenCodeToolCall, refusalOfOpenCode } from "./opencodeAsks";
+import { handOverOpenCodeSignIn, openCodeDatabaseOf, signInLeftOutFor } from "./opencodeSignIn";
 import { opencodeDataOf } from "./ownPlaces";
 
 const CHECK_RUN_FOLDER_PREFIX = "incarnamind-opencode-check-";
@@ -92,29 +84,6 @@ export async function sweepOpenCodeCheckRuns(folder = tmpdir()): Promise<void> {
       );
     }),
   );
-}
-
-/**
- * Gives a check run the User's OpenCode sign-in, never a copy of it: a symbolic link, or a hard
- * link where Windows refuses one without Developer Mode. False when neither can be made.
- */
-async function linkSignIn(userAuth: string, runAuth: string): Promise<boolean> {
-  try {
-    await symlink(userAuth, runAuth);
-    return true;
-  } catch (error) {
-    console.info(
-      "OpenCode check: no symbolic link to the sign-in, so a hard link:",
-      errorCode(error),
-    );
-  }
-  try {
-    await link(userAuth, runAuth);
-    return true;
-  } catch (error) {
-    console.warn("OpenCode check couldn't link the sign-in:", errorCode(error));
-    return false;
-  }
 }
 
 function toolNameOf(toolCall: Record<string, unknown>): string {
@@ -336,14 +305,7 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
     const userDataDir = rawUserData.startsWith("~/")
       ? join(home, rawUserData.slice(2))
       : rawUserData;
-    const userAuth = join(userDataDir, "auth.json");
-    const userAuthInfo = await stat(userAuth).catch(() => null);
-    if (
-      userAuthInfo?.isFile() &&
-      !(await linkSignIn(userAuth, join(opencodeDataDir, "auth.json")))
-    ) {
-      return { kind: "failed", reason: "sign-in-unlinked" };
-    }
+    const userStore = await openCodeDatabaseOf(environment, userDataDir);
 
     const scratchEnv: Record<string, string> = {
       XDG_DATA_HOME: dataDir,
@@ -399,6 +361,17 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
       return { kind: "failed", reason: "unsupported" };
     }
 
+    const handOver = await handOverOpenCodeSignIn({
+      path: run.path,
+      userStore,
+      sealed: { ...OPENCODE_CHECK_SEAL_ENV, OPENCODE_CONFIG_CONTENT: precheck.content },
+      scratch: scratchEnv,
+      cwd: workDir,
+      signal: run.signal,
+    });
+    run.signal.throwIfAborted();
+    if (handOver.kind !== "handed") return { kind: "failed", reason: "sign-in-unshared" };
+
     let toolsListedAt: number | null = null;
     const toolsSignal = AbortSignal.any([lifecycle.signal, toolsWait.signal]);
     const toolsReady = run.waitForToolsListed
@@ -420,12 +393,7 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
       cwd: workDir,
       env: {
         ...scratchEnv,
-        OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-        OPENCODE_DISABLE_AUTOUPDATE: "1",
-        OPENCODE_DISABLE_CLAUDE_CODE: "1",
-        OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
-        OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
-        OPENCODE_DISABLE_FILEWATCHER: "1",
+        ...OPENCODE_CHECK_SEAL_ENV,
         OPENCODE_CONFIG_CONTENT: runConfigContent,
       },
       processGroup: true,
@@ -503,19 +471,33 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
       );
     };
 
+    const signInLeftOut = (provider: string | null): OwnAiEnd | undefined => {
+      if (provider === null) return undefined;
+      console.warn("OpenCode check stopped: its model needs an OAuth sign-in a check can't use.");
+      return { kind: "failed", reason: "sign-in-oauth", provider };
+    };
+
     const onSessionOpened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
       if (message.error !== undefined) {
         console.warn(
           "OpenCode check couldn't open a session:",
           text(object(message.error).message),
         );
-        return { kind: "failed", reason: failureOf(message.error) };
+        const reason = failureOf(message.error);
+        return (
+          (reason === "signed-out" ? signInLeftOut(signInLeftOutFor("", handOver)) : undefined) ?? {
+            kind: "failed",
+            reason,
+          }
+        );
       }
       const result = object(message.result);
       const id = text(result.sessionId);
       if (id === "") return { kind: "failed", reason: "other" };
-      sessionId = id;
       const modelName = modelOfSession(result);
+      const refused = signInLeftOut(signInLeftOutFor(modelName, handOver));
+      if (refused) return refused;
+      sessionId = id;
       const setupSignal = AbortSignal.any([run.signal, lifecycle.signal, childGone.signal]);
       void (async () => {
         if (setupSignal.aborted) return;

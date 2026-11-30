@@ -874,5 +874,20 @@ describe("Put it in the Note (#3889)", () => {
       "OpenCode stopped: your plan or API key has reached its limit. Try again later.",
     );
     expect(limitText).not.toContain("Claude");
+
+    // 4. A model that needs an OAuth sign-in names its provider and the key to add (#3967).
+    checkReplyResult = {
+      kind: "problem",
+      pairing: openCodePairing,
+      problem: "sign-in-oauth",
+      provider: "GitHub Copilot",
+    };
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="reply-check-try-again"]')?.click();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-testid="reply-check-problem"]')?.textContent).toContain(
+      "OpenCode signs in to GitHub Copilot in a way a background check can’t use. Add an API key for GitHub Copilot in OpenCode, then Check again.",
+    );
   });
 });

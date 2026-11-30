@@ -625,6 +625,16 @@ export function isSealedOpenCodeCheckPermissions(
   );
 }
 
+/** What each OpenCode start of a sealed check sets beside its config (#3967). */
+export const OPENCODE_CHECK_SEAL_ENV: Readonly<Record<string, string>> = {
+  OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+  OPENCODE_DISABLE_AUTOUPDATE: "1",
+  OPENCODE_DISABLE_CLAUDE_CODE: "1",
+  OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
+  OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
+  OPENCODE_DISABLE_FILEWATCHER: "1",
+};
+
 /**
  * Free offline preflight before spawning a sealed OpenCode background Check (#3967):
  * 1. `opencode mcp list --standalone` with the sealed config (no IncarnaMind server attached) must
@@ -642,12 +652,7 @@ export async function preflightOpenCodeCheck(
 ): Promise<boolean> {
   const env: Record<string, string> = {
     ...extraEnv,
-    OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-    OPENCODE_DISABLE_AUTOUPDATE: "1",
-    OPENCODE_DISABLE_CLAUDE_CODE: "1",
-    OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
-    OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
-    OPENCODE_DISABLE_FILEWATCHER: "1",
+    ...OPENCODE_CHECK_SEAL_ENV,
     OPENCODE_CONFIG_CONTENT: preflightConfigContent,
   };
   const mcp = await short(path, ["mcp", "list", "--standalone"], {

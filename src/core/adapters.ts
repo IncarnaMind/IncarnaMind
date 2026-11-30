@@ -1821,8 +1821,13 @@ export type OwnAiFailure =
    * doesn't help.
    */
   | "unusable-path"
-  /** A sealed check couldn't be given the agent's sign-in: no link to it could be made (#3967). */
-  | "sign-in-unlinked"
+  /** A sealed check couldn't be given the agent's sign-in: handing its keys over failed (#3967). */
+  | "sign-in-unshared"
+  /**
+   * The model a sealed check would run on needs a sign-in it may not be given: an OAuth one, whose
+   * renewal in the check would leave the agent's own copy dead (#3967).
+   */
+  | "sign-in-oauth"
   | "other";
 
 /**
@@ -1900,7 +1905,12 @@ export type OwnAiEnd =
        */
       endedBy?: OwnAiFailure;
     }
-  | { kind: "failed"; reason: OwnAiFailure };
+  | {
+      kind: "failed";
+      reason: OwnAiFailure;
+      /** For "sign-in-oauth": the AI model's provider whose sign-in the check can't use. */
+      provider?: string;
+    };
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):

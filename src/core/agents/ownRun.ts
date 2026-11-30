@@ -57,7 +57,13 @@ const MOST_RUNS = 4;
 /** How long a Note's check may take, all its runs together: as long as the User is told one may. */
 const CHECK_MS = 15 * 60_000;
 /** Endings no further run gets past, and so the first the User is told of. */
-const HALTING: readonly OwnAiFailure[] = ["signed-out", "billing", "plan-limit"];
+const HALTING: readonly OwnAiFailure[] = [
+  "signed-out",
+  "sign-in-oauth",
+  "sign-in-unshared",
+  "billing",
+  "plan-limit",
+];
 
 const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   "signed-out": "signed-out",
@@ -81,7 +87,8 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   unmoved: "failed",
   other: "failed",
   "too-much": "too-much",
-  "sign-in-unlinked": "sign-in-unlinked",
+  "sign-in-unshared": "sign-in-unshared",
+  "sign-in-oauth": "sign-in-oauth",
 };
 
 export interface OwnAiChecksOptions {
@@ -312,6 +319,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     let live = 0;
     let firstEnd: OwnAiEnd | null = null;
     let failed: OwnAiFailure | null = null;
+    let failedProvider: string | undefined;
     const rank = (reason: OwnAiFailure) => {
       const at = HALTING.indexOf(reason);
       return at < 0 ? HALTING.length : at;
@@ -412,27 +420,33 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       // A check that judged every sentence is done whatever limit ended its runs, its own clock
       // too; one stopped part way keeps the marks that landed, and its line says so (#3955).
       const marked = marks ? { marked: true as const } : {};
-      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked"> = lost
-        ? { outcome: "failed", problem: lost }
-        : signal.aborted && !outOfTime()
-          ? { outcome: "stopped", problem: null }
-          : landed && judgedAll()
-            ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-            : outOfTime()
-              ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
-              : failed
-                ? { outcome: "failed", problem: PROBLEM_OF[failed], ...marked }
-                : landed && anyRefused
+      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked" | "provider"> =
+        lost
+          ? { outcome: "failed", problem: lost }
+          : signal.aborted && !outOfTime()
+            ? { outcome: "stopped", problem: null }
+            : landed && judgedAll()
+              ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+              : outOfTime()
+                ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
+                : failed
                   ? {
                       outcome: "failed",
-                      problem: "partly-checked",
-                      ...(notChecked > 0 && { unkept: notChecked }),
+                      problem: PROBLEM_OF[failed],
+                      ...marked,
+                      ...(failedProvider !== undefined && { provider: failedProvider }),
                     }
-                  : landed
-                    ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-                    : anyRefused
-                      ? { outcome: "failed", problem: refusedProblem ?? "failed" }
-                      : { outcome: "failed", problem: "no-marks" };
+                  : landed && anyRefused
+                    ? {
+                        outcome: "failed",
+                        problem: "partly-checked",
+                        ...(notChecked > 0 && { unkept: notChecked }),
+                      }
+                    : landed
+                      ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+                      : anyRefused
+                        ? { outcome: "failed", problem: refusedProblem ?? "failed" }
+                        : { outcome: "failed", problem: "no-marks" };
       if (!begun) {
         // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
         // is leaves the check to the link with nothing said; any other says why in the press's line.
@@ -441,7 +455,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           told({ kind: "link" });
         } else {
           options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
-          told({ kind: "problem", pairing, problem: outcome.problem ?? "failed" });
+          told({
+            kind: "problem",
+            pairing,
+            problem: outcome.problem ?? "failed",
+            ...(outcome.provider !== undefined && { provider: outcome.provider }),
+          });
         }
         return;
       }
@@ -544,6 +563,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             (failed === null || rank(end.reason) < rank(failed))
           ) {
             failed = end.reason;
+            failedProvider = end.provider;
           }
           if (
             live === 0 &&

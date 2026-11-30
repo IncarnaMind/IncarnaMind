@@ -1,19 +1,18 @@
 // Stands in for the User's OpenCode command line in tests of a Note's conversation (#3653,
-// ADR-0026): `--version`, `debug agents --standalone` (pinned 2.4.2 JSON shape), and `acp`
-// (newline-delimited JSON-RPC 2.0 on stdio, without `--standalone`). Keeps sessions in
+// ADR-0026): `--version`, `debug agents --standalone` (pinned 2.4.2 JSON shape), `auth export`,
+// `auth import` and `auth list` (#3967), and `acp` (newline-delimited JSON-RPC 2.0 on stdio,
+// without `--standalone`). Keeps sessions in
 // sessions.json beside INCARNAMIND_TEST_OWN_AI_MODE_FILE, logs every request in requests.jsonl,
 // every permission answer in answers.jsonl, spawn env in env.json, and debug invocations in
 // debug-args.json. Each session begun or resumed notes the folders it runs in, its program's and
 // its session's, as lines of "cwds" there (#3959).
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readFileSync,
-  readlinkSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -303,6 +302,153 @@ if (args[0] === "debug" && args[1] === "agents") {
   process.exit(0);
 }
 
+// OpenCode 2's sign-in store (#3967): its database, at OPENCODE_DB or else the data folder's
+// opencode.db, keeps the credentials (here as JSON, under "credentials"). A database opened for the
+// first time takes in the data folder's legacy auth.json, as OpenCode's one-time migration does.
+// What the fake notes beside its mode file names what came, never a key.
+const ENV_KEYS = {
+  ANTHROPIC_API_KEY: "anthropic",
+  DEEPSEEK_API_KEY: "deepseek",
+  OPENAI_API_KEY: "openai",
+};
+const signInDataDir = () =>
+  join(process.env.XDG_DATA_HOME || join(process.env.HOME || ".", ".local", "share"), "opencode");
+const credentialStore = () => process.env.OPENCODE_DB || join(signInDataDir(), "opencode.db");
+const readStore = (path) => {
+  try {
+    const value = JSON.parse(readFileSync(path, "utf8"));
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+};
+const openCredentialStore = () => {
+  const path = credentialStore();
+  if (!existsSync(path)) {
+    const legacy = join(signInDataDir(), "auth.json");
+    let credentials = [];
+    if (existsSync(legacy)) {
+      appendBeside("legacy-auth-read.jsonl", { path: legacy });
+      try {
+        credentials = Object.entries(JSON.parse(readFileSync(legacy, "utf8"))).map(
+          ([integrationID, value]) => ({
+            id: `cred_legacy_${integrationID}`,
+            integrationID,
+            label: integrationID,
+            active: true,
+            value,
+          }),
+        );
+      } catch {
+        // A legacy file OpenCode can't read imports nothing.
+      }
+    }
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ credentials }));
+  }
+  const store = readStore(path);
+  return { path, store, credentials: Array.isArray(store.credentials) ? store.credentials : [] };
+};
+const keyHash = (value) =>
+  typeof value?.key === "string" ? createHash("sha256").update(value.key).digest("hex") : null;
+const whatCame = (credentials) =>
+  credentials.map((each) => ({
+    integrationID: each.integrationID,
+    type: each.value?.type ?? null,
+    keyHash: keyHash(each.value),
+  }));
+const signInEnv = () => ({
+  OPENCODE_DB: process.env.OPENCODE_DB ?? null,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+  XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? null,
+  OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
+  OPENCODE_DISABLE_CLAUDE_CODE: process.env.OPENCODE_DISABLE_CLAUDE_CODE ?? null,
+  configContent: process.env.OPENCODE_CONFIG_CONTENT ?? null,
+});
+const hang = async () => {
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+};
+
+if (args[0] === "auth") {
+  const step = args[1];
+  appendBeside("auth-steps.jsonl", { step, args, cwd: process.cwd(), ...signInEnv() });
+  if (!args.includes("--standalone")) {
+    console.error("fakeOpenCode requires --standalone on auth so port 49374 is never touched");
+    process.exit(2);
+  }
+  if (step === "export") {
+    const target = args.slice(2).find((each) => !each.startsWith("-"));
+    if (mode === "auth-export-hang") await hang();
+    const { path, store, credentials } = openCredentialStore();
+    if (target !== undefined) {
+      // As OpenCode, which records the folder it runs in as a project to find a named service.
+      writeFileSync(path, JSON.stringify({ ...store, projects: [process.cwd()] }));
+    }
+    if (mode === "auth-export-fail") {
+      console.error(`could not read credentials: ${JSON.stringify(credentials)}`);
+      process.exit(1);
+    }
+    if (mode === "auth-export-garbage") {
+      process.stdout.write(`${credentials[0]?.value?.key ?? ""} ${JSON.stringify(credentials)}`);
+      process.exit(0);
+    }
+    process.stdout.write(`${JSON.stringify(credentials, null, 2)}\n`);
+    process.exit(0);
+  }
+  if (step === "import") {
+    const file = args.slice(2).find((each) => !each.startsWith("-"));
+    const input = file ? readFileSync(file, "utf8") : readFileSync(0, "utf8");
+    if (mode === "auth-import-hang") await hang();
+    if (mode === "auth-import-fail") {
+      console.error(`Expected a credential, got ${input}`);
+      process.exit(1);
+    }
+    const { path, store, credentials } = openCredentialStore();
+    const given = JSON.parse(input);
+    const ids = new Set(credentials.map((each) => each.id));
+    const added = given.filter((each) => !ids.has(each.id));
+    writeFileSync(path, JSON.stringify({ ...store, credentials: [...credentials, ...added] }));
+    appendBeside("auth-imported.jsonl", { fromFile: file !== undefined, came: whatCame(added) });
+    console.error(`Imported ${added.length} credentials`);
+    process.exit(0);
+  }
+  if (step === "list") {
+    if (mode === "auth-list-fail") {
+      console.error("could not list integrations");
+      process.exit(1);
+    }
+    const { credentials } = openCredentialStore();
+    const byId = new Map();
+    for (const each of credentials) {
+      const connections = byId.get(each.integrationID) ?? [];
+      connections.push({
+        type: "credential",
+        id: each.id,
+        label: each.label,
+        method: each.value?.type,
+      });
+      byId.set(each.integrationID, connections);
+    }
+    for (const [name, integrationID] of Object.entries(ENV_KEYS)) {
+      if (!process.env[name]) continue;
+      const connections = byId.get(integrationID) ?? [];
+      connections.push({ type: "env", name });
+      byId.set(integrationID, connections);
+    }
+    process.stdout.write(
+      `${JSON.stringify(
+        [...byId].map(([id, connections]) => ({ id, name: id, connections })),
+        null,
+        2,
+      )}\n`,
+    );
+    process.exit(0);
+  }
+  console.error(`Unknown command: ${args.join(" ")}`);
+  process.exit(2);
+}
+
 if (args[0] !== "acp") {
   console.error(`Unknown command: ${args.join(" ")}`);
   process.exit(2);
@@ -322,24 +468,17 @@ const projectConfigPath = join(process.cwd(), "opencode.json");
 const plantedConfigLoaded =
   process.env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1" && existsSync(projectConfigPath);
 
-const authPath = process.env.XDG_DATA_HOME
-  ? join(process.env.XDG_DATA_HOME, "opencode", "auth.json")
-  : "";
-let authSymlinkTarget = null;
-try {
-  if (authPath && lstatSync(authPath).isSymbolicLink()) {
-    authSymlinkTarget = readlinkSync(authPath);
-  }
-} catch {
-  // No auth.json symlink in this run.
-}
-// The sign-in OpenCode reads, as it reads it: null when it can't.
-let authSeen = null;
-try {
-  if (authPath) authSeen = readFileSync(authPath, "utf8");
-} catch {
-  // No readable sign-in in this run.
-}
+// A check names its run's own database; a conversation runs on the User's, which it never opens here.
+const runCredentials = process.env.OPENCODE_DB ? openCredentialStore().credentials : [];
+// The providers this run can reach: a stored sign-in, or a key in its environment.
+const signedInTo = [
+  ...new Set([
+    ...runCredentials.map((each) => each.integrationID),
+    ...Object.entries(ENV_KEYS)
+      .filter(([name]) => process.env[name])
+      .map(([, integrationID]) => integrationID),
+  ]),
+];
 writeBeside("env.json", {
   args,
   OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
@@ -353,8 +492,7 @@ writeBeside("env.json", {
   OPENCODE_DB: process.env.OPENCODE_DB ?? null,
   XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
   XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? null,
-  authSymlinkTarget,
-  authSeen,
+  credentials: whatCame(runCredentials),
   plantedConfigLoaded,
 });
 
@@ -2788,8 +2926,12 @@ lines.on("line", async (line) => {
   }
 
   if (message.method === "session/new") {
-    // As OpenCode answers with no sign-in it can read.
-    if (liveMode === "no-models" || (liveMode === "check-needs-sign-in" && authSeen === null)) {
+    // As OpenCode answers with no sign-in it can read: offline it has no model at all, online
+    // its own free ones.
+    if (
+      liveMode === "no-models" ||
+      (liveMode === "check-needs-sign-in" && signedInTo.length === 0)
+    ) {
       fail("CatalogNotReady: no models are available", -32603);
       return;
     }
@@ -2809,7 +2951,16 @@ lines.on("line", async (line) => {
     currentSession = `ses_${randomUUID().replaceAll("-", "")}`;
     currentCwd = params.cwd || currentCwd;
     if (modeFile) appendFileSync(beside("cwds"), `${process.cwd()}\n${currentCwd}\n`);
-    currentModel = modelSetupFor(liveMode).initial;
+    // As OpenCode 2.4.2 measured: set to a model whose provider has no credential, it falls back
+    // to its own free models even where another provider has a key.
+    currentModel =
+      liveMode === "check-chosen-oauth"
+        ? HOSTED_MODEL.value
+        : liveMode === "check-needs-sign-in" || liveMode === "check-free-models"
+          ? signedInTo.length > 0
+            ? `${signedInTo[0]}/model-1`
+            : HOSTED_MODEL.value
+          : modelSetupFor(liveMode).initial;
     saveSessions([...readSessions(), currentSession]);
     answer({
       sessionId: currentSession,

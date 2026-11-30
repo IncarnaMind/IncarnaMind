@@ -6,14 +6,16 @@
  *   built-ins, non-check IncarnaMind tools, other MCP servers, child sessions, permission asks)
  * - Sealed `0o700` scratch dir + `0o600` `{file:...}` token indirection + `XDG_STATE_HOME`
  *   isolation + `--log-level none` + safe symlink/PID startup crash sweep
+ * - The User's keys handed over by `auth export` and `auth import`, OAuth sign-ins left out, and
+ *   no key in a log, an error, an argument, a variable or a file outside the run's store
  * - Killed check run (Stop, external `SIGKILL`, and simulated app crash sweep) leaving 0 bytes of
  *   Note text in `opencode.db` or `opencode.log`.
  */
 import { type ChildProcess, spawn as spawnNode } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   chmod,
-  link,
   mkdir,
   mkdtemp,
   readdir,
@@ -25,7 +27,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHECK_RUN_TOOLS } from "../../src/core/agents/askedChecks";
 import {
@@ -40,6 +42,7 @@ import {
   runOpenCodeCheck,
   sweepOpenCodeCheckRuns,
 } from "../../src/main/opencodeCheck";
+import { handOverOpenCodeSignIn } from "../../src/main/opencodeSignIn";
 import { createOwnAi } from "../../src/main/ownAi";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -50,21 +53,9 @@ const shell = vi.hoisted(() => ({
   XDG_DATA_HOME: "",
   OPENCODE_CONFIG_DIR: undefined as string | undefined,
   OPENCODE_CONFIG_CONTENT: undefined as string | undefined,
+  /** More of the login shell's variables: a provider's key, say. */
+  extra: {} as Record<string, string>,
 }));
-// The links a run makes to the User's sign-in, refused where a test says, as Windows refuses a
-// symbolic link without Developer Mode and a hard link across drives.
-const refused = vi.hoisted(() => ({ symlink: false, link: false }));
-vi.mock("node:fs/promises", async (importOriginal) => {
-  const real = await importOriginal<typeof import("node:fs/promises")>();
-  const refuse = (code: string) => Promise.reject(Object.assign(new Error(code), { code }));
-  return {
-    ...real,
-    symlink: (...args: Parameters<typeof real.symlink>) =>
-      refused.symlink ? refuse("EPERM") : real.symlink(...args),
-    link: (...args: Parameters<typeof real.link>) =>
-      refused.link ? refuse("EXDEV") : real.link(...args),
-  };
-});
 vi.mock("../../src/main/processes", () => ({
   createLoginShellProcesses: () => ({
     spawn: launch,
@@ -74,6 +65,7 @@ vi.mock("../../src/main/processes", () => ({
         HOME: shell.HOME,
         XDG_CONFIG_HOME: shell.XDG_CONFIG_HOME,
         XDG_DATA_HOME: shell.XDG_DATA_HOME,
+        ...shell.extra,
       };
       if (shell.OPENCODE_CONFIG_DIR !== undefined) {
         env.OPENCODE_CONFIG_DIR = shell.OPENCODE_CONFIG_DIR;
@@ -114,8 +106,7 @@ beforeEach(async () => {
   shell.XDG_CONFIG_HOME = join(bin, "xdg-config");
   shell.XDG_DATA_HOME = join(bin, "xdg-data");
   shell.OPENCODE_CONFIG_CONTENT = undefined;
-  refused.symlink = false;
-  refused.link = false;
+  shell.extra = {};
   starts = [];
   spawnedChildren = [];
   launch.mockImplementation(
@@ -128,10 +119,14 @@ beforeEach(async () => {
       const child = spawnNode(process.execPath, [FAKE_OPENCODE, ...args], {
         cwd: options.cwd,
         env: {
-          ...process.env,
+          // No key of this computer's reaches the stand-in: a test gives the one it means.
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(([name]) => !name.endsWith("_API_KEY")),
+          ),
           HOME: shell.HOME,
           XDG_CONFIG_HOME: shell.XDG_CONFIG_HOME,
           XDG_DATA_HOME: shell.XDG_DATA_HOME,
+          ...shell.extra,
           ...options.env,
           INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
         },
@@ -175,6 +170,96 @@ const readDbText = async () => {
 const readLogText = async () => {
   const logPath = join(shell.XDG_DATA_HOME, "opencode", "log", "opencode.log");
   return existsSync(logPath) ? readFile(logPath, "utf8") : "";
+};
+
+/**
+ * A test key: no log, error, argument, variable or file of IncarnaMind's may ever hold it (#3967).
+ * Short enough that a JSON parser's message quotes the whole of it.
+ */
+const MARKER_KEY = "sk-mk3967";
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+const userStorePath = () => join(shell.XDG_DATA_HOME, "opencode", "opencode.db");
+type Credential = {
+  id: string;
+  integrationID: string;
+  label: string;
+  active: boolean;
+  value: Record<string, unknown>;
+};
+const keyFor = (integrationID: string, key = MARKER_KEY): Credential => ({
+  id: `cred_${integrationID}_key`,
+  integrationID,
+  label: integrationID,
+  active: true,
+  value: { type: "key", key },
+});
+const oauthFor = (integrationID: string, label = integrationID): Credential => ({
+  id: `cred_${integrationID}_oauth`,
+  integrationID,
+  label,
+  active: true,
+  value: {
+    type: "oauth",
+    methodID: "browser",
+    access: `access-${MARKER_KEY}`,
+    refresh: `refresh-${MARKER_KEY}`,
+    expires: 0,
+  },
+});
+/** The User's own OpenCode store, as the stand-in keeps it. */
+const seedUserStore = async (credentials: Credential[]) => {
+  await mkdir(dirname(userStorePath()), { recursive: true });
+  await writeFile(userStorePath(), JSON.stringify({ credentials }));
+};
+const userStoreNow = async () => {
+  const path = userStorePath();
+  if (!existsSync(path)) return null;
+  const info = await stat(path);
+  return {
+    bytes: await readFile(path, "utf8"),
+    size: info.size,
+    mtimeMs: info.mtimeMs,
+    beside: (await readdir(dirname(path))).sort(),
+  };
+};
+/** Every line written to the console from now on, in this test. */
+const consoleLines = () => {
+  const lines: string[] = [];
+  for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      lines.push(
+        args
+          .map((each) =>
+            each instanceof Error
+              ? `${each.message} ${each.stack ?? ""}`
+              : typeof each === "string"
+                ? each
+                : JSON.stringify(each),
+          )
+          .join(" "),
+      );
+    });
+  }
+  return lines;
+};
+/** Every file under the test's folder, the User's own store aside, that holds `secret`. */
+const filesHolding = async (secret: string): Promise<string[]> => {
+  const found: string[] = [];
+  for (const entry of await readdir(bin, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    if (path === userStorePath()) continue;
+    if ((await readFile(path)).includes(secret)) found.push(path);
+  }
+  return found;
+};
+const authSteps = async () => {
+  const file = join(bin, "auth-steps.jsonl");
+  if (!existsSync(file)) return [];
+  return (await readFile(file, "utf8"))
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
 };
 
 const makeOwnAi = () =>
@@ -305,16 +390,83 @@ describe("OpenCode sealed Check config & permission validator (#3967)", () => {
   });
 });
 
+type SignInCase = {
+  name: string;
+  store: Credential[] | null;
+  extra: Record<string, string>;
+  testMode: string;
+  end: Record<string, string>;
+  model: string | null;
+  handed: Record<string, string>[];
+};
+const SIGN_INS: SignInCase[] = [
+  {
+    name: "a key in its store",
+    store: [keyFor("deepseek")],
+    extra: {},
+    testMode: "check-needs-sign-in",
+    end: { kind: "finished", reply: "Done." },
+    model: "deepseek/model-1",
+    handed: [{ integrationID: "deepseek", type: "key", keyHash: sha256(MARKER_KEY) }],
+  },
+  {
+    name: "a key in its environment beside an OAuth sign-in",
+    store: [oauthFor("openai")],
+    extra: { OPENAI_API_KEY: "sk-test-from-the-environment" },
+    testMode: "check-free-models",
+    end: { kind: "finished", reply: "Done." },
+    model: "openai/model-1",
+    handed: [],
+  },
+  {
+    name: "an OAuth sign-in only, where OpenCode falls back to its own free model",
+    store: [oauthFor("openai", "Work account")],
+    extra: {},
+    testMode: "check-free-models",
+    end: { kind: "failed", reason: "sign-in-oauth", provider: "OpenAI" },
+    model: null,
+    handed: [],
+  },
+  {
+    name: "an OAuth sign-in only, where OpenCode has no model at all",
+    store: [oauthFor("openai")],
+    extra: {},
+    testMode: "check-needs-sign-in",
+    end: { kind: "failed", reason: "sign-in-oauth", provider: "OpenAI" },
+    model: null,
+    handed: [],
+  },
+  {
+    name: "a key for one provider, and only an OAuth sign-in for the one OpenCode is set to use",
+    store: [keyFor("deepseek"), oauthFor("anthropic", "someone@example.com")],
+    extra: {},
+    testMode: "check-chosen-oauth",
+    end: { kind: "failed", reason: "sign-in-oauth", provider: "anthropic" },
+    model: null,
+    handed: [{ integrationID: "deepseek", type: "key", keyHash: sha256(MARKER_KEY) }],
+  },
+  {
+    name: "no sign-in of any kind",
+    store: null,
+    extra: {},
+    testMode: "check-needs-sign-in",
+    end: { kind: "failed", reason: "signed-out" },
+    model: null,
+    handed: [],
+  },
+];
+
 describe("OpenCode sealed background Check runner (#3967)", () => {
-  it("isolates XDG_DATA_HOME/OPENCODE_DB in 0o700 scratch, symlinks user auth.json, leaves user opencode.db untouched, emits model, and cleans up", async () => {
-    // Seed User's own auth.json and opencode.db in User's XDG_DATA_HOME.
-    const userDataOpencode = join(shell.XDG_DATA_HOME, "opencode");
-    await mkdir(userDataOpencode, { recursive: true });
-    const userAuth = join(userDataOpencode, "auth.json");
-    const userDb = join(userDataOpencode, "opencode.db");
-    await writeFile(userAuth, JSON.stringify({ deepseek: { type: "api", key: "test-only" } }));
-    await writeFile(userDb, "USER_EXISTING_OPENCODE_DB_BYTES");
-    const userDbBefore = await stat(userDb);
+  // protects=a check runs on the User's own key, handed over in memory from the User's store to the run's own, with the User's store, log folder and legacy auth.json untouched and no copy of the key left anywhere after (#3967); fails_when=the check reads auth.json, writes the User's store, names a provider on export, passes the key by an argument, a variable, a log or a file, or leaves it behind
+  it("isolates XDG_DATA_HOME/OPENCODE_DB in 0o700 scratch, hands the User's key over in memory, leaves the User's store untouched, emits model, and cleans up", async () => {
+    await seedUserStore([keyFor("deepseek")]);
+    // A legacy sign-in OpenCode 2 would migrate once into a new database: never read for a check.
+    await writeFile(
+      join(shell.XDG_DATA_HOME, "opencode", "auth.json"),
+      JSON.stringify({ openai: { type: "api", key: "sk-test-legacy-auth-json" } }),
+    );
+    const before = await userStoreNow();
+    const lines = consoleLines();
 
     await mode("check-ok");
     const own = makeOwnAi();
@@ -344,14 +496,16 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     expect(starts.map((each) => each.args)).toEqual([
       ["mcp", "list", "--standalone"],
       ["debug", "agents", "--standalone"],
+      ["auth", "export", "--standalone"],
+      ["auth", "import", "--standalone"],
       ["acp", "--log-level", "none"],
     ]);
 
     // Default model used (zero session/set_config_option override).
     expect(await sentRequests("session/set_config_option")).toEqual([]);
 
-    // Isolated XDG_DATA_HOME + OPENCODE_DB + XDG_STATE_HOME in 0o700 scratch, symlinked auth.json,
-    // and 0o600 {file:...} token indirection with literal token absent from OPENCODE_CONFIG_CONTENT.
+    // Isolated XDG_DATA_HOME + OPENCODE_DB + XDG_STATE_HOME in 0o700 scratch, and 0o600
+    // {file:...} token indirection with literal token absent from OPENCODE_CONFIG_CONTENT.
     const env = await jsonFile<Record<string, unknown>>("env.json");
     expect(env.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
     expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
@@ -363,7 +517,29 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     expect(String(env.XDG_STATE_HOME)).toContain("incarnamind-opencode-check-");
     expect(String(env.XDG_DATA_HOME)).toContain("incarnamind-opencode-check-");
     expect(String(env.OPENCODE_DB)).toContain("incarnamind-opencode-check-");
-    expect(env.authSymlinkTarget).toBe(userAuth);
+    // The run's store holds the User's key, and only it.
+    expect(env.credentials).toEqual([
+      { integrationID: "deepseek", type: "key", keyHash: sha256(MARKER_KEY) },
+    ]);
+
+    // The export reads the User's store by its path, sealed as the check is, in the run's own
+    // folders, naming no provider; the import takes the key on its standard input.
+    const [exported, imported] = await authSteps();
+    expect(exported).toMatchObject({
+      step: "export",
+      OPENCODE_DB: userStorePath(),
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    });
+    expect(String(exported?.XDG_DATA_HOME)).toContain("incarnamind-opencode-check-");
+    expect(String(exported?.XDG_STATE_HOME)).toContain("incarnamind-opencode-check-");
+    expect(String(exported?.cwd)).toContain("incarnamind-opencode-check-");
+    expect(String(exported?.configContent)).toContain('"default_agent":"incarnamind_check"');
+    expect(imported).toMatchObject({ step: "import", OPENCODE_DB: env.OPENCODE_DB });
+    expect(await jsonFile<Record<string, unknown>>("auth-imported.jsonl")).toMatchObject({
+      fromFile: false,
+    });
+    expect(existsSync(join(bin, "legacy-auth-read.jsonl"))).toBe(false);
 
     const tokenCheck = await jsonFile<{ mode: number; dirMode: number; value: string }>(
       "token-check.json",
@@ -374,15 +550,15 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
       expect(tokenCheck.dirMode).toBe(0o700);
     }
 
-    // Scratch folder removed in finally; User's auth.json intact; User's opencode.db completely
-    // untouched (identical size, mtime, and bytes; raw SQLite freelist is proven by real-OpenCode test).
+    // Scratch folder removed in finally; the User's store and its folder exactly as they were.
     expect(await readdir(scratchRoot)).toEqual([]);
-    expect(existsSync(userAuth)).toBe(true);
-    const userDbAfter = await stat(userDb);
-    expect(userDbAfter.size).toBe(userDbBefore.size);
-    expect(userDbAfter.mtimeMs).toBe(userDbBefore.mtimeMs);
-    expect(await readFile(userDb, "utf8")).toBe("USER_EXISTING_OPENCODE_DB_BYTES");
+    expect(await userStoreNow()).toEqual(before);
     expect(await readLogText()).toBe("");
+    // The key was nowhere but in memory and the run's store, which went with the run.
+    expect(await filesHolding(MARKER_KEY)).toEqual([]);
+    expect(lines.join("\n")).not.toContain(MARKER_KEY);
+    expect(JSON.stringify(starts)).not.toContain(MARKER_KEY);
+    expect(JSON.stringify(end)).not.toContain(MARKER_KEY);
   });
 
   it.each([
@@ -623,21 +799,62 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     expect(await readdir(scratchRoot)).toEqual([]);
   });
 
-  // protects=the check gets the User's sign-in by a link and never a copy, a hard link where a symbolic one is refused, and stops in plain words where neither can be made (#3967); fails_when=a link refused crashes the run, the run goes on without the sign-in, or removing the run's folder harms the User's file
-  it.each([
-    ["a symbolic link", false, false],
-    ["a hard link where a symbolic link is refused", true, false],
-    ["neither", true, true],
-  ] as const)("gives the check the User's sign-in by %s", async (_way, noSymlink, noLink) => {
-    const userDataOpencode = join(shell.XDG_DATA_HOME, "opencode");
-    await mkdir(userDataOpencode, { recursive: true });
-    const userAuth = join(userDataOpencode, "auth.json");
-    const signIn = JSON.stringify({ deepseek: { type: "api", key: "test-only" } });
-    await writeFile(userAuth, signIn);
-    refused.symlink = noSymlink;
-    refused.link = noLink;
+  // protects=a User whose key is stored or in their environment checks as before, one signed in to the check's provider only by OAuth is told in plain words before any request, and one signed in nowhere still hears they aren't signed in; an OAuth sign-in never reaches the run (#3967); fails_when=an OAuth token is handed over, a check silently runs on OpenCode's own free model in place of the User's sign-in, or a User with a key is refused
+  it.each(SIGN_INS)(
+    "checks with $name as the User's OpenCode would, or says why not",
+    async (each) => {
+      if (each.store) await seedUserStore(each.store);
+      shell.extra = each.extra;
+      const before = await userStoreNow();
+      const lines = consoleLines();
+      await mode(each.testMode);
+      const models: string[] = [];
+      const end = await makeOwnAi().run({
+        client: "opencode",
+        server: SERVER,
+        tools: CHECK_RUN_TOOLS,
+        instructions: INSTRUCTIONS,
+        prompt: "Check note mind-1",
+        progress(step) {
+          if (step.kind === "model") models.push(step.model);
+        },
+        signal: new AbortController().signal,
+      });
 
-    await mode("check-needs-sign-in");
+      expect(end).toEqual(each.end);
+      expect(models).toEqual(each.model === null ? [] : [each.model]);
+      if (end.kind === "failed") expect(await sentRequests("session/prompt")).toEqual([]);
+      expect((await jsonFile<Record<string, unknown>>("env.json")).credentials).toEqual(
+        each.handed,
+      );
+      // A User with no store of OpenCode's gets none made by the check.
+      expect(await userStoreNow()).toEqual(before);
+      expect(starts.some((step) => step.args[1] === "export")).toBe(each.store !== null);
+      expect(await readdir(scratchRoot)).toEqual([]);
+      expect(await filesHolding(MARKER_KEY)).toEqual([]);
+      expect(lines.join("\n")).not.toContain(MARKER_KEY);
+    },
+  );
+
+  // protects=a hand-over that fails ends the check before OpenCode is asked anything, in words that never say the User isn't signed in, with the run's folder gone and the key in no log, error or file, whatever OpenCode printed (#3967); fails_when=a failed export reads as signed out, the check goes on without the sign-in, or what OpenCode printed reaches the log
+  it.each([
+    ["the export fails", "auth-export-fail", [keyFor("deepseek")]],
+    [
+      "the export prints something other than sign-ins",
+      "auth-export-garbage",
+      [keyFor("deepseek")],
+    ],
+    ["the import fails", "auth-import-fail", [keyFor("deepseek")]],
+    [
+      "the list of what the run can reach fails",
+      "auth-list-fail",
+      [keyFor("deepseek"), oauthFor("openai")],
+    ],
+  ] as const)("ends a check where %s", async (_what, testMode, store) => {
+    await seedUserStore([...store]);
+    const before = await userStoreNow();
+    const lines = consoleLines();
+    await mode(testMode);
     const end = await makeOwnAi().run({
       client: "opencode",
       server: SERVER,
@@ -647,58 +864,79 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
       signal: new AbortController().signal,
     });
 
-    if (noLink) {
-      expect(end).toEqual({ kind: "failed", reason: "sign-in-unlinked" });
-      expect(starts.some((each) => each.args[0] === "acp")).toBe(false);
-    } else {
-      expect(end).toEqual({ kind: "finished", reply: "Done." });
-      const env = await jsonFile<Record<string, unknown>>("env.json");
-      expect(env.authSeen).toBe(signIn);
-      expect(env.authSymlinkTarget).toBe(noSymlink ? null : userAuth);
-    }
-    // Removing the run's folder leaves the User's own file whole, its only name its own.
+    expect(end).toEqual({ kind: "failed", reason: "sign-in-unshared" });
+    expect(starts.some((step) => step.args[0] === "acp")).toBe(false);
     expect(await readdir(scratchRoot)).toEqual([]);
-    expect(await readFile(userAuth, "utf8")).toBe(signIn);
-    if (process.platform !== "win32") expect((await stat(userAuth)).nlink).toBe(1);
+    expect(await userStoreNow()).toEqual(before);
+    expect(await filesHolding(MARKER_KEY)).toEqual([]);
+    expect(lines.join("\n")).not.toContain(MARKER_KEY);
+    expect(JSON.stringify(starts)).not.toContain(MARKER_KEY);
   });
 
-  // protects=without a sign-in OpenCode can read, the check goes ahead only to bring OpenCode's own answer back as signed out, never a check that marked nothing (#3967); fails_when=a missing, unreadable or folder auth.json ends as a finished check
+  // protects=an export or import that never ends is stopped at its limit, with its process gone, and reads as a failed hand-over (#3967); fails_when=a hung OpenCode holds the check, outlives it, or what it read reaches the log
   it.each([
-    ["missing", async (_auth: string): Promise<void> => undefined],
-    [
-      "unreadable",
-      async (auth: string): Promise<void> => {
-        await writeFile(auth, "{}");
-        await chmod(auth, 0o000);
+    ["export", "auth-export-hang"],
+    ["import", "auth-import-hang"],
+  ] as const)("stops an %s that doesn't end in time", async (_step, testMode) => {
+    await seedUserStore([keyFor("deepseek")]);
+    const lines = consoleLines();
+    await mode(testMode);
+    const work = await mkdtemp(join(bin, "hand-over-"));
+    const handOver = await handOverOpenCodeSignIn({
+      path: join(bin, "opencode"),
+      userStore: userStorePath(),
+      sealed: {},
+      scratch: {
+        XDG_DATA_HOME: join(work, "data"),
+        XDG_STATE_HOME: join(work, "state"),
+        OPENCODE_DB: join(work, "data", "opencode", "opencode.db"),
       },
-    ],
-    [
-      "a folder",
-      async (auth: string): Promise<void> => {
-        await mkdir(auth);
-      },
-    ],
-  ] as const)("says OpenCode isn't signed in when its sign-in is %s", async (state, make) => {
-    if (state === "unreadable" && (process.platform === "win32" || process.getuid?.() === 0))
-      return;
-    const userDataOpencode = join(shell.XDG_DATA_HOME, "opencode");
-    await mkdir(userDataOpencode, { recursive: true });
-    const userAuth = join(userDataOpencode, "auth.json");
-    await make(userAuth);
+      cwd: work,
+      signal: new AbortController().signal,
+      timeoutMs: 300,
+    });
 
-    await mode("check-needs-sign-in");
-    const end = await makeOwnAi().run({
+    expect(handOver).toEqual({ kind: "failed" });
+    await vi.waitFor(() =>
+      expect(
+        spawnedChildren.every((child) => child.exitCode !== null || child.signalCode !== null),
+      ).toBe(true),
+    );
+    expect(lines.join("\n")).not.toContain(MARKER_KEY);
+  });
+
+  // protects=Stop during the hand-over ends OpenCode's command at once, starts no check, and leaves the User's store as it was and no key anywhere (#3967); fails_when=Stop waits for the hand-over, a check starts after Stop, or the run's copy of the key outlives it
+  it.each([
+    ["export", "auth-export-hang"],
+    ["import", "auth-import-hang"],
+  ] as const)("Stop during the %s ends it and starts nothing", async (step, testMode) => {
+    await seedUserStore([keyFor("deepseek")]);
+    const before = await userStoreNow();
+    const lines = consoleLines();
+    await mode(testMode);
+    const stop = new AbortController();
+    const running = makeOwnAi().run({
       client: "opencode",
       server: SERVER,
       tools: CHECK_RUN_TOOLS,
       instructions: INSTRUCTIONS,
       prompt: "Check note mind-1",
-      signal: new AbortController().signal,
+      signal: stop.signal,
     });
-    expect(end).toEqual({ kind: "failed", reason: "signed-out" });
-    expect(starts.some((each) => each.args[0] === "acp")).toBe(true);
+    await vi.waitFor(() => expect(starts.some((each) => each.args[1] === step)).toBe(true));
+    stop.abort();
+
+    await expect(running).rejects.toThrow();
+    expect(starts.some((each) => each.args[0] === "acp")).toBe(false);
+    await vi.waitFor(() =>
+      expect(
+        spawnedChildren.every((child) => child.exitCode !== null || child.signalCode !== null),
+      ).toBe(true),
+    );
     expect(await readdir(scratchRoot)).toEqual([]);
-    if (state === "unreadable") await chmod(userAuth, 0o600);
+    expect(await userStoreNow()).toEqual(before);
+    expect(await filesHolding(MARKER_KEY)).toEqual([]);
+    expect(lines.join("\n")).not.toContain(MARKER_KEY);
   });
 
   it("startup crash sweep removes dead-PID scratch dirs (including scratch opencode.db) while ignoring symlinks and live PIDs", async () => {
@@ -709,26 +947,18 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     expect(deadPid).toBeTypeOf("number");
     if (deadPid === undefined) return;
 
-    // Seed User's auth.json and opencode.db (neither may be modified by crash sweep).
-    const userDataOpencode = join(shell.XDG_DATA_HOME, "opencode");
-    await mkdir(userDataOpencode, { recursive: true });
-    const userAuth = join(userDataOpencode, "auth.json");
-    const userDb = join(userDataOpencode, "opencode.db");
-    await writeFile(userAuth, JSON.stringify({ deepseek: { type: "api", key: "keep" } }));
-    await writeFile(userDb, "USER_DB_UNTOUCHED");
-
-    // Seed dead-PID scratch dir (with its own opencode.db and auth.json symlink), live-PID scratch
-    // dir, and symlink traps.
+    // The User's store, which the sweep may never touch, and a run that crashed with its copy of
+    // the User's key in its own store (#3967).
+    await seedUserStore([keyFor("deepseek")]);
+    const userStoreBefore = await userStoreNow();
     const deadScratch = join(scratchRoot, `incarnamind-opencode-check-${deadPid}-dead`);
     await mkdir(join(deadScratch, "data", "opencode"), { recursive: true, mode: 0o700 });
     await writeFile(join(deadScratch, ".incarnamind-opencode-check-run"), "", { mode: 0o600 });
-    await writeFile(join(deadScratch, "data", "opencode", "opencode.db"), "CRASHED_SCRATCH_DB");
-    await symlink(userAuth, join(deadScratch, "data", "opencode", "auth.json"));
-    // A run that could only hard-link the sign-in: its name goes, the User's file stays whole.
-    const deadHardScratch = join(scratchRoot, `incarnamind-opencode-check-${deadPid}-hard`);
-    await mkdir(join(deadHardScratch, "data", "opencode"), { recursive: true, mode: 0o700 });
-    await writeFile(join(deadHardScratch, ".incarnamind-opencode-check-run"), "", { mode: 0o600 });
-    await link(userAuth, join(deadHardScratch, "data", "opencode", "auth.json"));
+    await writeFile(
+      join(deadScratch, "data", "opencode", "opencode.db"),
+      JSON.stringify({ credentials: [keyFor("deepseek")] }),
+    );
+    expect(await filesHolding(MARKER_KEY)).toHaveLength(1);
 
     const liveScratch = join(scratchRoot, `incarnamind-opencode-check-${process.pid}-live`);
     await mkdir(liveScratch, { recursive: true, mode: 0o700 });
@@ -750,16 +980,11 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     await sweepOpenCodeCheckRuns(scratchRoot);
 
     expect(existsSync(deadScratch)).toBe(false);
-    expect(existsSync(deadHardScratch)).toBe(false);
-    expect(await readFile(userAuth, "utf8")).toBe(
-      JSON.stringify({ deepseek: { type: "api", key: "keep" } }),
-    );
-    if (process.platform !== "win32") expect((await stat(userAuth)).nlink).toBe(1);
+    expect(await filesHolding(MARKER_KEY)).toEqual([]);
+    expect(await userStoreNow()).toEqual(userStoreBefore);
     expect(existsSync(liveScratch)).toBe(true);
     expect(existsSync(symlinkTarget)).toBe(true);
     expect(existsSync(dirLink)).toBe(true);
     expect(existsSync(markLinkDir)).toBe(true);
-    expect(existsSync(userAuth)).toBe(true);
-    expect(await readFile(userDb, "utf8")).toBe("USER_DB_UNTOUCHED");
   });
 });

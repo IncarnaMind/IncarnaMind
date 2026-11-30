@@ -9681,9 +9681,11 @@ export const en = {
   // A check that kept more than a run may, or one that stopped after some of its marks landed (#3955).
   "agents.ownCheck.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one check, so the check stopped. Try again.",
-  "agents.ownCheck.problem.sign-in-unlinked": "{agent} couldn’t use its sign-in on this disk.",
-  "agents.ownCheck.problem.sign-in-unlinked.windows":
-    "{agent} couldn’t use its sign-in here. Turn on Developer Mode in Windows, then Check again.",
+  // A sealed check gets the agent's keys only: an OAuth sign-in renewed in it would leave the agent's own dead (#3967).
+  "agents.ownCheck.problem.sign-in-unshared":
+    "{agent} couldn’t pass its sign-in to the check, so the check didn’t start. Try again.",
+  "agents.ownCheck.problem.sign-in-oauth":
+    "{agent} signs in to {provider} in a way a background check can’t use. Add an API key for {provider} in {agent}, then Check again.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
