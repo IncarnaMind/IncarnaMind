@@ -49,7 +49,8 @@
 // "ask-change-long" for a change of twenty lines, and "ask-after-read" reads the Note first, then
 // asks as "ask-command" does. For a command's card (#3942): "ask-list" a command that only reads,
 // naming the home folder as "~", as the AI writes it, "ask-bare" one with no words of the AI's,
-// "ask-twenty" a command of twenty lines, and "ask-huge" one past 4,000 characters. A skill:
+// "ask-twenty" a command of twenty lines, "ask-paths" one line of about 400 characters naming two
+// long paths, and "ask-huge" one past 4,000 characters. A skill:
 // "ask-skill" with short arguments, "ask-skill-long" long ones, "ask-skill-lines" on three lines,
 // "ask-skill-flag" "--publish", and "ask-skill-bare" with none.
 // A request sent while one runs (#3765) waits, as Claude Code holds it, and is echoed back as it is
@@ -1286,6 +1287,22 @@ const QUESTIONS = {
       description: "Work out each weekday crossing's average delay and write a table to late.md",
     },
     permission_suggestions: [],
+  },
+  paths: {
+    tool_name: "Bash",
+    input: {
+      command:
+        'pandoc ~/Documents/Kestrel\\ Bay/board/autumn-2026/ferry-review-with-weekday-delay-tables-and-harbour-log-notes.md --from markdown --to docx --reference-doc ~/Documents/Kestrel\\ Bay/templates/harbour-authority/board-paper-template-for-quarterly-service-reviews-2026.docx --toc --toc-depth=2 --number-sections --shift-heading-level-by=-1 --metadata title="Late crossings, autumn 2026" -o ferry-review.docx',
+      description: "Turn the ferry review into a Word file in the board paper template",
+    },
+    permission_suggestions: [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "pandoc:*" }],
+        behavior: "allow",
+        destination: "localSettings",
+      },
+    ],
   },
   thirty: {
     tool_name: "Bash",

@@ -15,7 +15,7 @@ import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
 import { visible, visibleExactly } from "../../visibleText";
 import { TipPopover } from "../TipPopover";
 import { useTip } from "../useTip";
-import { noteScrollerOf } from "./noteAskBox";
+import { noteLineAt, noteScrollerOf } from "./noteAskBox";
 import {
   ASKS_NOTHING,
   factsWords,
@@ -86,6 +86,74 @@ function shownOf(action: NoteAction): string | null {
   return visibleExactly(action.value).replace(/\n+$/, "");
 }
 
+/**
+ * Text with each run of what isn't space kept whole on its line where it fits (#3988): a line never
+ * ends inside one, as after its "-". A run in `wide`, wider than the box, breaks inside itself in
+ * the text's flow. By layout alone: what is read, selected or copied is the text, character for
+ * character.
+ */
+function Whole({ text, wide }: { text: string; wide: ReadonlySet<string> }) {
+  return text.split(/(\s+)/).map((part, at) =>
+    at % 2 === 1 || part === "" ? (
+      part
+    ) : (
+      // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one text, which never move.
+      <span key={at} className={wide.has(part) ? undefined : "own-ask-whole"}>
+        {part}
+      </span>
+    ),
+  );
+}
+
+/**
+ * The runs `Whole` draws in `element` that are wider than its box. Kept whole, such a run would take
+ * the whole width for its last line too, and push what follows it to a line of its own.
+ */
+function useWide(element: RefObject<HTMLElement | null>, text: string): ReadonlySet<string> {
+  const [wide, setWide] = useState<ReadonlySet<string>>(() => new Set());
+  useMeasured(
+    element,
+    () => {
+      const box = element.current;
+      if (!box?.clientWidth) return;
+      const edges = getComputedStyle(box);
+      const room =
+        box.clientWidth -
+        Number.parseFloat(edges.paddingLeft) -
+        Number.parseFloat(edges.paddingRight);
+      const range = document.createRange();
+      const next = new Set<string>();
+      for (const run of box.children) {
+        range.selectNodeContents(run);
+        const width = [...range.getClientRects()].reduce((sum, each) => sum + each.width, 0);
+        if (width > room + 0.5) next.add(run.textContent ?? "");
+      }
+      setWide((was) =>
+        was.size === next.size && [...next].every((each) => was.has(each)) ? was : next,
+      );
+    },
+    text,
+  );
+  return wide;
+}
+
+/** `text` before its last word, and its last word with what follows it. */
+function lastWord(text: string, language: string): [string, string] {
+  const words = [...new Intl.Segmenter(language, { granularity: "word" }).segment(text)].filter(
+    (each) => each.isWordLike,
+  );
+  const last = words.at(-1);
+  const before = words.at(-2);
+  // A word of one character, as the segmenter cuts 文件夹 into 文件 and 夹, keeps the one before it.
+  const joined =
+    last !== undefined &&
+    before !== undefined &&
+    [...last.segment].length === 1 &&
+    before.index + before.segment.length === last.index;
+  const at = (joined ? before?.index : last?.index) ?? 0;
+  return [text.slice(0, at), text.slice(at)];
+}
+
 const SIZE_WORDS = {
   new: "ownAsk.newFile",
   whole: "ownAsk.wholeFile",
@@ -103,8 +171,7 @@ function sizeWords(t: Translate, size: NonNullable<NoteAction["size"]>) {
 
 /**
  * Whether the answers need more than one row, all of them (`whole`) and only those that are not
- * lasting (`short`): measured as one row, whatever they show now. Then they stand one under
- * another, as Claude Code lists them.
+ * lasting (`short`): measured as one row, whatever they show now.
  */
 function useStacked(toolbar: RefObject<HTMLDivElement | null>, key: string) {
   const [stacked, setStacked] = useState({ whole: false, short: false });
@@ -119,10 +186,11 @@ function useStacked(toolbar: RefObject<HTMLDivElement | null>, key: string) {
       const row = element.cloneNode(true);
       if (!(row instanceof HTMLElement)) return;
       delete row.dataset.stacked;
+      delete row.dataset.split;
       row.style.cssText = "position: absolute; inset: 0 0 auto; visibility: hidden";
       element.parentElement.append(row);
       const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
-      const buttons = [...row.querySelectorAll("button")];
+      const buttons = [...row.querySelectorAll<HTMLButtonElement>(":scope > button")];
       for (const each of buttons) each.hidden = false;
       const needed = (some: HTMLButtonElement[]) =>
         some.reduce((sum, each) => sum + each.getBoundingClientRect().width, 0) +
@@ -164,6 +232,24 @@ const COMMAND_STEPS: readonly Tight[] = [0, 1, 2, 3, 4];
 const BOX_STEPS: readonly Tight[] = [0, 3, 4];
 const NO_STEPS: readonly Tight[] = [0, 4];
 
+/**
+ * How far above its top the box grown over the Note hides it wholly, and how far its fade reaches:
+ * its shadow in styles.css, 8px up, 24px wide and 16px soft.
+ */
+const FADE_HIDES = 16;
+const FADE_REACH = 48;
+
+/**
+ * How much more than `height` the box the card is in must take over the Note for its fade to cut no
+ * line of the Note: none half hidden, its top still showing (#3988).
+ */
+function overLine(note: HTMLElement, drawn: HTMLElement, scroller: HTMLElement, height: number) {
+  const box = drawn.getBoundingClientRect();
+  const edge = box.top + scroller.getBoundingClientRect().height - height - FADE_HIDES;
+  const line = noteLineAt(note, (box.left + box.right) / 2, edge);
+  return line ? Math.ceil(edge - line.top) : 0;
+}
+
 /** Sets a style property on `element` only when it changes: it is set again on every scroll. */
 function setStyle(element: HTMLElement, name: string, value: string) {
   if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
@@ -172,14 +258,16 @@ function setStyle(element: HTMLElement, name: string, value: string) {
 /**
  * How the card fits the box it is in (#3942). The box of the thing itself takes what the card
  * leaves, from twelve lines down to three; over the Note, where three would not fit, the box the
- * card is in grows over the Note, up to its top; then the card gives up what `Tight` says, in turn;
- * past all of that the card scrolls as one piece, from its top. Its answers show, and Tab reaches
- * them, only while two lines of what it would do show with them: a command's own first two, else
- * the line that names what it would do, the thing itself once shown, or a change once shown.
+ * card is in grows over the Note, up to its top; then the card gives up what `Tight` says, in turn,
+ * all but its lasting answers once the User has opened what one grants (`keep`, #3988); past all of
+ * that the card scrolls as one piece, from its top. Its answers show, and Tab reaches them, only
+ * while two lines of what it would do show with them: a command's own first two, else the line that
+ * names what it would do, the thing itself once shown, or a change once shown.
  */
 function useFit(
   command: boolean,
   open: boolean,
+  keep: boolean,
   card: RefObject<HTMLElement | null>,
   box: RefObject<HTMLElement | null>,
   named: RefObject<HTMLElement | null>,
@@ -222,8 +310,18 @@ function useFit(
         scroller.getBoundingClientRect().height +
         drawn.getBoundingClientRect().top -
         note.getBoundingClientRect().top;
-      setStyle(scroller, "--own-ask-least", `${Math.ceil(need)}px`);
+      // Grown past its own height, 40vh in styles.css.
+      const grown = need > window.innerHeight * 0.4;
+      const over = grown ? overLine(note, drawn, scroller, Math.min(need, most)) : 0;
+      setStyle(scroller, "--own-ask-least", `${Math.ceil(need) + over}px`);
       setStyle(scroller, "--own-ask-limit", `${Math.floor(most)}px`);
+      // Its fade ends at the Note's top, never over the tabs above it.
+      const above = drawn.getBoundingClientRect().top - note.getBoundingClientRect().top;
+      setStyle(
+        drawn,
+        "--own-ask-fade",
+        `${Math.round(Math.min(Math.max(above / FADE_REACH, 0), 1) * 100) / 100}`,
+      );
     }
     // It starts over only for a new question or a box made wider or narrower from outside: the
     // card's own width can change with its steps (a scrollbar that comes and goes, #3942), and
@@ -240,7 +338,9 @@ function useFit(
     const now = fitting.current;
     now.at[fit.tight] = need;
     now.took ??= fit.tight === 0 ? null : most;
-    const levels = command ? COMMAND_STEPS : open ? BOX_STEPS : NO_STEPS;
+    const levels = (command ? COMMAND_STEPS : open ? BOX_STEPS : NO_STEPS).filter(
+      (each) => !(keep && each === 4),
+    );
     const step = levels.indexOf(fit.tight);
     const looser = levels[step - 1];
     const tighter = levels[step + 1];
@@ -291,7 +391,24 @@ function useFit(
           Math.min(part.bottom - by, bottom) - Math.max(part.top - by, top) >=
           Math.min(part.bottom - part.top, 2 * line + 6) - 1,
       );
-    const row = answers.current?.getBoundingClientRect();
+    // The answers with what they cover, down to the last answer: not a lasting one's Details read
+    // under it (#3988).
+    const block = answers.current;
+    const last = Math.max(
+      ...[...(block?.querySelectorAll('[role="toolbar"] > button:not([hidden])') ?? [])].map(
+        (each) => each.getBoundingClientRect().bottom,
+      ),
+    );
+    const row =
+      block && Number.isFinite(last)
+        ? {
+            top: block.getBoundingClientRect().top,
+            bottom: Math.min(
+              block.getBoundingClientRect().bottom,
+              last + Number.parseFloat(getComputedStyle(block).paddingBottom),
+            ),
+          }
+        : undefined;
     // Reaching an answer by Tab scrolls it into view: what it would do must stay in view then too.
     const by = !row
       ? 0
@@ -302,7 +419,7 @@ function useFit(
           : 0;
     const next = {
       shown: shows(0),
-      reachable: shows(0) && row !== undefined && row.height <= bottom - top && shows(by),
+      reachable: shows(0) && row !== undefined && row.bottom - row.top <= bottom - top && shows(by),
     };
     setSeen((was) => (was.shown === next.shown && was.reachable === next.reachable ? was : next));
   };
@@ -324,6 +441,7 @@ function useFit(
       window.removeEventListener("resize", measureNow);
       scroller.style.removeProperty("--own-ask-least");
       scroller.style.removeProperty("--own-ask-limit");
+      scroller.closest<HTMLElement>(".note-ask-box")?.style.removeProperty("--own-ask-fade");
     };
   }, [card]);
   // Whole in view where it fits; else from its top, so what it would do is passed before its answers.
@@ -412,10 +530,15 @@ export function QuestionCard({
       : kind === "request"
         ? { id: requestGrantsId, words: untilEnd.covers ? untilEnd : null }
         : { id: grantsId, words: null };
+  const [detailed, setDetailed] = useState({ suggested: false, request: false });
+  // Once the User has opened what a lasting answer grants, the card never takes that answer away.
+  const [keep, setKeep] = useState(false);
   const card = useRef<HTMLFieldSetElement>(null);
   const actions = useRef<HTMLDivElement>(null);
   const namedLine = useRef<HTMLParagraphElement>(null);
   const shownBox = useRef<HTMLDivElement>(null);
+  const valueText = useRef<HTMLPreElement>(null);
+  const wide = useWide(valueText, shown ?? "");
   const toolbar = useRef<HTMLDivElement>(null);
   const stackedAt = useStacked(
     toolbar,
@@ -424,15 +547,23 @@ export function QuestionCard({
   const fit = useFit(
     command,
     open,
+    keep,
     card,
     shownBox,
     namedLine,
     actions,
-    `${question.id}\u0000${open}\u0000${change}\u0000${language}`,
+    `${question.id}\u0000${open}\u0000${change}\u0000${language}\u0000${keep}`,
   );
   const lastingGone = fit.tight >= 4;
   const isLasting = (kind: NoteAnswer) => kind === "suggested" || kind === "request";
-  const stacked = lastingGone ? stackedAt.short : stackedAt.whole;
+  // Too wide for one row, or a lasting answer's Details open where the card is short of room: Deny
+  // and Allow once share a row where they fit, each lasting answer under it, as wide as the card,
+  // so its Details open after every answer (#3988); else every answer stands one under another.
+  const stacked = lastingGone ? stackedAt.short : stackedAt.whole && stackedAt.short;
+  const split =
+    !lastingGone &&
+    !stackedAt.short &&
+    (stackedAt.whole || ((detailed.suggested || detailed.request) && fit.tight > 0));
   const purposeLine = useRef<HTMLParagraphElement>(null);
   const purposeTip = useTip(purposeLine);
   // Gone while it has the focus, answered or taken back, it leaves the focus in the Note's input:
@@ -447,8 +578,16 @@ export function QuestionCard({
   const isCut = open && (cut.above || cut.below);
   const linesId = useId();
   // On one row Deny comes first and Allow once last, as the app's approval cards put them; one under
-  // another, as the AI lists them: Allow once, its "for this request", its "don't ask again", Deny.
-  const answers = stacked ? [...question.answers].reverse() : question.answers;
+  // another, as the AI lists them: Allow once, its "for this request", its "don't ask again", Deny;
+  // split, the row's two, then the lasting ones as the AI lists them.
+  const answers = stacked
+    ? [...question.answers].reverse()
+    : split
+      ? [
+          ...question.answers.filter((kind) => !isLasting(kind)),
+          ...question.answers.filter(isLasting).reverse(),
+        ]
+      : question.answers;
   const drawn = answers.filter((kind) => !(lastingGone && isLasting(kind)));
   const [chosenAt, setAt] = useState<NoteAnswer>("deny");
   const at = drawn.includes(chosenAt) ? chosenAt : "deny";
@@ -480,6 +619,22 @@ export function QuestionCard({
     focusNoteAsk(mindId);
     if (conversationId) void answerInNote(conversationId, question.id, chosen);
   };
+  const coversOf = (kind: NoteAnswer) => {
+    const { id, words } = grantsOf(kind);
+    if (!words || lastingGone || (kind !== "suggested" && kind !== "request")) return null;
+    return (
+      <Covers
+        key={`${question.id}${kind}`}
+        id={id}
+        words={words}
+        open={detailed[kind]}
+        toggle={() => {
+          setDetailed((was) => ({ ...was, [kind]: !was[kind] }));
+          setKeep(true);
+        }}
+      />
+    );
+  };
   const runs = [
     ...(action.background ? [t("ownAsk.runs.background")] : []),
     ...(action.unsandboxed ? [t("ownAsk.runs.unsandboxed", { agent })] : []),
@@ -488,6 +643,7 @@ export function QuestionCard({
   const facts = factsWords(t, language, action, agent);
   const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
   const showable = shown !== null || content !== "";
+  // A command of one line says nothing of its length: one line it wraps past its box is not "1 line".
   const lineCount = command && shown !== null ? shown.split("\n").length : 0;
   const folder = command ? action.folder : undefined;
   const site = command ? action.host : undefined;
@@ -639,14 +795,18 @@ export function QuestionCard({
                 ref={shownBox}
                 id={shownId}
                 tabIndex={isCut ? 0 : undefined}
-                aria-describedby={isCut && lineCount > 0 ? linesId : undefined}
+                aria-describedby={isCut && lineCount > 1 ? linesId : undefined}
                 onScroll={cut.measure}
                 style={fit.room === null ? undefined : { maxHeight: fit.room }}
                 className="own-ask-shown"
               >
                 {shown !== null && (
-                  <pre data-testid="own-ask-value" className="own-ask-value own-ask-text">
-                    {shown}
+                  <pre
+                    ref={valueText}
+                    data-testid="own-ask-value"
+                    className="own-ask-value own-ask-text"
+                  >
+                    <Whole text={shown} wide={wide} />
                   </pre>
                 )}
                 {content !== "" && (
@@ -660,9 +820,9 @@ export function QuestionCard({
               </div>
             </div>
           )}
-          {isCut && lineCount > 0 && (
+          {isCut && lineCount > 1 && (
             <p id={linesId} data-testid="own-ask-lines" className="own-ask-lines">
-              {t(`ownAsk.lines.${lineCount === 1 ? "one" : "other"}`, { count: lineCount })}
+              {t("ownAsk.lines", { count: lineCount })}
             </p>
           )}
         </div>
@@ -674,17 +834,16 @@ export function QuestionCard({
       >
         {/* Above the row, so it is in view whenever the button is: a box that scrolls can hide what is under the row. */}
         {!stacked &&
-          (["suggested", "request"] as const).map((kind) => {
-            const { id, words } = grantsOf(kind);
-            return words && !lastingGone && question.answers.includes(kind) ? (
-              <Covers key={`${question.id}${kind}`} id={id} words={words} />
-            ) : null;
-          })}
+          !split &&
+          (["suggested", "request"] as const).map((kind) =>
+            question.answers.includes(kind) ? coversOf(kind) : null,
+          )}
         <div
           ref={toolbar}
           role="toolbar"
           aria-label={t("ownAsk.answers", { agent })}
           aria-orientation={stacked ? "vertical" : "horizontal"}
+          data-split={split || undefined}
           data-testid="own-ask-answers"
           data-stacked={stacked || undefined}
           onPointerDownCapture={() => {
@@ -738,13 +897,7 @@ export function QuestionCard({
                     ? untilEnd.label
                     : t(`ownAsk.answer.${kind}`)}
               </button>
-              {stacked &&
-                (() => {
-                  const { id, words } = grantsOf(kind);
-                  return words && !lastingGone ? (
-                    <Covers key={question.id} id={id} words={words} />
-                  ) : null;
-                })()}
+              {(stacked || split) && coversOf(kind)}
             </Fragment>
           ))}
         </div>
@@ -757,26 +910,39 @@ export function QuestionCard({
  * What a lasting answer covers, in a few words, under its button; every part of it whole, each with
  * where it is kept, one press away, and always to a screen reader, as the button's description.
  */
-function Covers({ id, words }: { id: string; words: LastingWords }) {
+function Covers({
+  id,
+  words,
+  open,
+  toggle,
+}: {
+  id: string;
+  words: LastingWords;
+  open: boolean;
+  toggle: () => void;
+}) {
   const t = useT();
-  const [open, setOpen] = useState(false);
+  const language = useLanguage();
+  // Its last word, the dot and Details wrap as one: no line ends at the dot, none holds Details alone.
+  const [head, last] = lastWord(words.covers ?? "", language);
   return (
     <div data-testid="own-ask-covers" className="own-ask-covers">
       <p className="own-ask-grants">
-        {words.covers}
+        {words.more ? head : words.covers}
         {words.more && (
-          <>
+          <span className="own-ask-whole">
+            {last}
             {" · "}
             <button
               type="button"
               data-testid="own-ask-covers-more"
               aria-expanded={open}
-              onClick={() => setOpen((was) => !was)}
+              onClick={toggle}
               className="own-ask-link"
             >
               {t(open ? "ownAsk.covers.hide" : "ownAsk.covers.details")}
             </button>
-          </>
+          </span>
         )}
       </p>
       <p id={id} data-testid="own-ask-grants" className={open ? "own-ask-grants" : "sr-only"}>

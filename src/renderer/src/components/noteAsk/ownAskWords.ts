@@ -200,6 +200,18 @@ const codeOf = (mark: string) => `⟨U+${mark.charCodeAt(0).toString(16).toUpper
 const list = (language: string, parts: string[]) =>
   new Intl.ListFormat(language, { type: "conjunction" }).format(parts);
 
+/**
+ * What a lasting answer covers, listed: in Chinese with 以及 before its last part, not 和, which
+ * reads "所有修改和访问…" as one thing done to both (#3988).
+ */
+const coveredList = (t: Translate, parts: string[]) =>
+  parts.length < 2
+    ? (parts[0] ?? "")
+    : t(parts.length === 2 ? "ownAsk.covers.two" : "ownAsk.covers.more", {
+        first: parts.slice(0, -1).join(t("ownAsk.covers.comma")),
+        last: parts.at(-1) ?? "",
+      });
+
 const capitalized = (language: string, text: string) =>
   `${text.charAt(0).toLocaleUpperCase(language)}${text.slice(1)}`;
 
@@ -401,8 +413,8 @@ export function lastingWords(
   return {
     label: t(`ownAsk.lasting.short.${widest}`),
     covers: t("ownAsk.covers", {
-      what: list(
-        language,
+      what: coveredList(
+        t,
         ordered.flatMap((each) => coveredWords(t, each, asked)),
       ),
     }),

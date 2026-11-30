@@ -43,3 +43,11 @@ export function watchDrawnNoteAskBox(page: ParentNode, changed: () => void): () 
     sizes.disconnect();
   };
 }
+
+/** The top and foot of the letters of the Note's line drawn at `y`, or null where none is. */
+export function noteLineAt(note: HTMLElement, x: number, y: number): DOMRect | null {
+  const at = document.caretPositionFromPoint?.(x, y);
+  if (!at || !note.contains(at.offsetNode)) return null;
+  const line = at.getClientRect();
+  return line && line.height > 0 && line.top <= y && y < line.bottom ? line : null;
+}

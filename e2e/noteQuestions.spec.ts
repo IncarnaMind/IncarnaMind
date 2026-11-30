@@ -219,14 +219,21 @@ async function ask(window: Page, mode: string, words: string): Promise<Locator> 
   return card;
 }
 
-/** Whether a card's answers stand one under another. */
-const stackedOf = async (card: Locator) =>
-  (await card.getByTestId("own-ask-answers").getAttribute("data-stacked")) !== null;
+/**
+ * How a card's answers are laid out: on one row; split, Deny and Allow once on one row and each
+ * lasting answer under them; or one under another.
+ */
+async function layoutOf(card: Locator): Promise<"row" | "split" | "stacked"> {
+  const answers = card.getByTestId("own-ask-answers");
+  if ((await answers.getAttribute("data-stacked")) !== null) return "stacked";
+  return (await answers.getAttribute("data-split")) !== null ? "split" : "row";
+}
 
 /**
  * The answers on a card, whole, in Claude Code's own order (Allow once, its "don't ask again",
- * Deny): checked to share one row, Deny first, or, when they don't fit, to stand one under
- * another in that order, each the card's full width.
+ * Deny): checked to share one row, Deny first; or, when they don't fit, Deny and Allow once to
+ * share one row and each lasting answer to stand under it, the card's full width; or, when even
+ * those two don't fit, to stand one under another in that order, each the card's full width.
  */
 async function answersOf(card: Locator): Promise<string[]> {
   const answers = card.getByTestId("own-ask-answers");
@@ -234,17 +241,30 @@ async function answersOf(card: Locator): Promise<string[]> {
     buttons.map((each) => {
       const box = each.getBoundingClientRect();
       const text = each instanceof HTMLElement ? each.innerText : "";
-      return { text, top: Math.round(box.top), width: Math.round(box.width) };
+      const lasting = each instanceof HTMLElement && each.dataset.lasting !== undefined;
+      return { text, lasting, top: Math.round(box.top), width: Math.round(box.width) };
     }),
   );
   const width = Math.round(
     await answers.evaluate((element) => element.getBoundingClientRect().width),
   );
   const tops = new Set(laid.map(({ top }) => top)).size;
-  if (await stackedOf(card)) {
+  const layout = await layoutOf(card);
+  if (layout === "stacked") {
     expect(tops).toBe(laid.length);
     expect(laid.map((each) => each.width)).toEqual(laid.map(() => width));
     return laid.map(({ text }) => text);
+  }
+  if (layout === "split") {
+    const [row, lasting] = [
+      laid.filter((each) => !each.lasting),
+      laid.filter((each) => each.lasting),
+    ];
+    expect(row.length).toBe(2);
+    expect(new Set(row.map(({ top }) => top)).size).toBe(1);
+    expect(tops).toBe(1 + lasting.length);
+    expect(lasting.map((each) => each.width)).toEqual(lasting.map(() => width));
+    return [row[1]?.text ?? "", ...lasting.map(({ text }) => text), row[0]?.text ?? ""];
   }
   expect(tops).toBe(1);
   return laid.map(({ text }) => text).reverse();
@@ -535,7 +555,7 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     await expect(card.getByTestId("own-ask-value")).toHaveText(COMMAND);
     await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     // Claude Code's own three choices; its "don't ask again" of three parts is a short button,
-    // what it covers in a line by it, above the row or under it once they stand one under another,
+    // what it covers in a line by it, above the row or under it once it stands under the row,
     // and every part whole a press away and in the button's description.
     expect(await answersOf(card)).toEqual([
       "Allow once",
@@ -583,7 +603,7 @@ test("what the User's own AI asks shows as a card in the folded box, with Claude
     // answers.
     await window.keyboard.press("Shift+Tab");
     await expect(card.getByTestId("own-ask-deny")).toBeFocused();
-    await window.keyboard.press((await stackedOf(card)) ? "ArrowUp" : "ArrowRight");
+    await window.keyboard.press((await layoutOf(card)) === "row" ? "ArrowRight" : "ArrowUp");
     await expect(card.getByTestId("own-ask-suggested")).toBeFocused();
     await window.keyboard.press("Escape");
     await expect(input).toBeFocused();
@@ -934,6 +954,13 @@ test("each kind of question shows as a card in the conversation's column, what i
           join("drafts", "late-crossings.md"),
         );
         await expect(card).toContainText("New file · 3 lines");
+        // Its label is the card's own word, in the font of its words; the path, in the code's.
+        const label = card.locator(".own-ask-args dt");
+        await expect(label).toHaveText("What");
+        const fontOf = (part: Locator) =>
+          part.evaluate((node) => getComputedStyle(node).fontFamily);
+        expect(await fontOf(label)).toBe(await fontOf(card.locator(".own-ask-args dd")));
+        expect(await fontOf(label)).not.toBe(await fontOf(card.getByTestId("own-ask-value")));
         // What it writes shows too, whole.
         await expect(card.getByTestId("own-ask-content")).toHaveText(
           "# Late crossings\n\n07:40 · 12 times\n",
@@ -1345,7 +1372,7 @@ test("each question waiting is a card of its own: a second command opens at its 
     await inNote(window, "note-ask-input").focus();
     await window.keyboard.press("Shift+Tab");
     await expect(card.getByTestId("own-ask-deny")).toBeFocused();
-    await window.keyboard.press((await stackedOf(card)) ? "ArrowDown" : "ArrowLeft");
+    await window.keyboard.press((await layoutOf(card)) === "row" ? "ArrowLeft" : "ArrowDown");
     await expect(card.getByTestId("own-ask-once")).toBeFocused();
     await writeFile(join(bin, "mode.withdraw"), "");
     await expect(card.getByTestId("own-ask-value")).toContainText("curl -fsSL");
@@ -1578,7 +1605,7 @@ test("a press, or a touch, that came down on a card's answer while they took non
       await inNote(window, "note-ask-input").focus();
       await window.keyboard.press("Shift+Tab");
       if (answer === "once") {
-        await window.keyboard.press((await stackedOf(card)) ? "ArrowDown" : "ArrowLeft");
+        await window.keyboard.press((await layoutOf(card)) === "row" ? "ArrowLeft" : "ArrowDown");
       }
       await expect(card.getByTestId(`own-ask-${answer}`)).toBeFocused();
       await untilAfterCard(window, 300);
@@ -1617,6 +1644,14 @@ const answersDrawn = (card: Locator) =>
         .filter((each) => each.getClientRects().length > 0)
         .map((each) => `${each.textContent}${each.scrollWidth > each.clientWidth ? " (cut)" : ""}`),
     );
+
+/** Whether what is drawn at the centre of `part` is `part` itself: nothing over it, nothing clips it. */
+const centreDrawn = (part: Locator) =>
+  part.evaluate((node) => {
+    const at = node.getBoundingClientRect();
+    const hit = document.elementFromPoint((at.left + at.right) / 2, (at.top + at.bottom) / 2);
+    return hit !== null && node.contains(hit);
+  });
 
 /** What the stand-in for Claude Code heard last: "allow" or "deny". */
 const lastAnswer = async () =>
@@ -1692,6 +1727,205 @@ for (const by of [8, 0.6]) {
     expect(await panelsFailed()).toEqual([]);
   });
 }
+
+/** One line of about 400 characters naming two long paths, as the stand-in asks for "ask-paths". */
+const PATHS =
+  'pandoc ~/Documents/Kestrel\\ Bay/board/autumn-2026/ferry-review-with-weekday-delay-tables-and-harbour-log-notes.md --from markdown --to docx --reference-doc ~/Documents/Kestrel\\ Bay/templates/harbour-authority/board-paper-template-for-quarterly-service-reviews-2026.docx --toc --toc-depth=2 --number-sections --shift-heading-level-by=-1 --metadata title="Late crossings, autumn 2026" -o ferry-review.docx';
+
+/**
+ * The lines a command's box draws, told by the top of each character; the runs of what isn't space
+ * that a line ends inside of, each with whether it alone is wider than the box; and the command as
+ * selected, as read and as stored.
+ */
+const commandLines = (card: Locator) =>
+  card.getByTestId("own-ask-value").evaluate((pre) => {
+    const style = getComputedStyle(pre);
+    const room =
+      pre.clientWidth -
+      Number.parseFloat(style.paddingLeft) -
+      Number.parseFloat(style.paddingRight);
+    const range = document.createRange();
+    const chars: { char: string; top: number; width: number }[] = [];
+    const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent ?? "";
+      for (let at = 0; at < text.length; at++) {
+        range.setStart(node, at);
+        range.setEnd(node, at + 1);
+        const rect = range.getBoundingClientRect();
+        chars.push({ char: text[at] ?? "", top: Math.round(rect.top), width: rect.width });
+      }
+    }
+    const lines: { text: string; end: number }[] = [];
+    chars.forEach(({ char, top }, at) => {
+      const last = lines.at(-1);
+      const before = chars[at - 1];
+      if (last && before && Math.abs(before.top - top) < 4) {
+        last.text += char;
+        last.end = at;
+      } else lines.push({ text: char, end: at });
+    });
+    const runs = [...(pre.textContent ?? "").matchAll(/\S+/g)].map((run) => ({
+      run: run[0],
+      from: run.index,
+      to: run.index + run[0].length - 1,
+      wide:
+        chars
+          .slice(run.index, run.index + run[0].length)
+          .reduce((sum, each) => sum + each.width, 0) >
+        room + 0.5,
+    }));
+    const endsInside = lines.flatMap(({ text, end }) => {
+      const last = end - (text.length - text.trimEnd().length);
+      const run = runs.find((each) => each.from <= last && last < each.to);
+      return run ? [{ line: text.trimEnd(), run: run.run, wide: run.wide }] : [];
+    });
+    getSelection()?.selectAllChildren(pre);
+    const selected = getSelection()?.toString() ?? "";
+    getSelection()?.removeAllRanges();
+    return {
+      lines: lines.map(({ text }) => text.trimEnd()),
+      endsInside,
+      selected,
+      read: pre instanceof HTMLElement ? pre.innerText : "",
+      stored: pre.textContent ?? "",
+    };
+  });
+
+/**
+ * The Note's lines that the edge where the box grown over it hides the Note wholly cuts across, 16
+ * px above the box's top, where its fade is whole: each told by its top and foot.
+ */
+const noteLinesCut = (window: Page) =>
+  window.evaluate(() => {
+    const box = document.querySelector(".note-ask > .note-ask-box")?.getBoundingClientRect();
+    const editor = document.querySelector(".mind-scroller .ProseMirror");
+    if (!box || !editor) return ["no box"];
+    const edge = box.top - 16;
+    const range = document.createRange();
+    return [...editor.children].flatMap((block) => {
+      range.selectNodeContents(block);
+      return [...range.getClientRects()]
+        .filter((line) => line.width > 0 && line.top < edge && line.bottom > edge)
+        .map((line) => `${Math.round(line.top)}-${Math.round(line.bottom)} at ${edge}`);
+    });
+  });
+
+test("a command of one line longer than its box breaks only at its spaces, but inside a run wider than the box itself, and reads, selects and copies exactly as it runs; it says no count of lines; at 900 × 560 the box grown over the Note cuts none of the Note's lines, in English and Chinese", async () => {
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    for (const [width, height, language] of [
+      [1440, 900, "en"],
+      [900, 560, "en"],
+      [900, 560, "zh-CN"],
+    ] as const) {
+      await setLanguage(window, language);
+      await setWindowSize(app, window, width, height);
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await ask(window, "ask-paths", "Make the ferry review a Word file");
+      const at = [width, language];
+      const drawn = await commandLines(card);
+      expect([...at, drawn.selected, drawn.read, drawn.stored]).toEqual([
+        ...at,
+        PATHS,
+        PATHS,
+        PATHS,
+      ]);
+      expect([...at, drawn.endsInside.filter((each) => !each.wide)]).toEqual([...at, []]);
+      expect([...at, drawn.lines.filter((line) => line.endsWith("-"))]).toEqual([
+        ...at,
+        drawn.endsInside.filter((each) => each.line.endsWith("-")).map((each) => each.line),
+      ]);
+      for (const flag of ["--number-sections", "--shift-heading-level-by=-1"]) {
+        expect([...at, drawn.lines.some((line) => line.includes(flag))]).toEqual([...at, true]);
+      }
+      if (height === 560) {
+        // One line wrapped past its box: no "1 line"; its fade and its scroll say there is more.
+        const shown = card.locator(".own-ask-shown");
+        expect(await shown.evaluate((box) => box.scrollHeight > box.clientHeight + 1)).toBe(true);
+        await expect(card.getByTestId("own-ask-lines")).toHaveCount(0);
+        await expect(shown).toHaveAttribute("tabindex", "0");
+        for (const by of [0, 6, 13, 20, 0]) {
+          await pushNoteTop(window, by);
+          expect([...at, by, await noteLinesCut(window)]).toEqual([...at, by, []]);
+        }
+      }
+      await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      await ended(window, mindId, before);
+    }
+    await setLanguage(window, "en");
+  } finally {
+    await app.close();
+  }
+});
+
+test("a lasting answer's Details open in a small window at 125%, folded and open, in English and Chinese: the card keeps that answer and, short of room, puts it under Deny and Allow once so its Details come after every answer; the command's first two lines, every answer and the link that hides Details are drawn together at some scroll, an answer never without the command, each answer taking a press; the command whole, as it runs", async () => {
+  test.setTimeout(300_000);
+  const { app, window } = await launched();
+  const zoom = (factor: number) =>
+    app.evaluate(({ BrowserWindow }, by) => {
+      for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(by);
+    }, factor);
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    await setWindowSize(app, window, 900, 560);
+    for (const [language, place, pressed] of [
+      ["en", "folded", "deny"],
+      ["en", "open", "once"],
+      ["zh-CN", "folded", "deny"],
+      ["zh-CN", "open", "suggested"],
+    ] as const) {
+      await setLanguage(window, language);
+      await zoom(1);
+      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+      const before = (await outcomesOf(window, mindId)).length;
+      let card = await ask(window, "ask-command", "Count the late crossings");
+      if (place === "open") {
+        await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+        card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
+        await expect(card).toBeVisible();
+      }
+      await pointAndClick(window, card.getByTestId("own-ask-covers-more"));
+      await expect(card.getByTestId("own-ask-grants")).toBeVisible();
+      await zoom(1.25);
+      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.25));
+      const at = [language, place];
+      await expect(card.getByTestId("own-ask-suggested")).toBeVisible();
+      expect([...at, ["row", "split"].includes(await layoutOf(card))]).toEqual([...at, true]);
+      const hide = language === "en" ? "Hide details" : "收起详情";
+      await expect(card.getByTestId("own-ask-covers-more")).toHaveText(hide);
+      expect([...at, await answersOf(card)]).toEqual([
+        ...at,
+        language === "en"
+          ? ["Allow once", "Don’t ask again in this conversation", "Deny"]
+          : ["允许一次", "本对话内不再询问", "拒绝"],
+      ]);
+      const drawn = await answersDrawn(card);
+      expect([...at, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([...at, []]);
+      await expect(card.getByTestId("own-ask-value")).toHaveText(COMMAND);
+      expect([...at, (await answerableAt(card)).length > 0]).toEqual([...at, true]);
+      expect([...at, await answersWithoutWhatRuns(window, card)]).toEqual([...at, []]);
+      await expect(card.getByTestId("own-ask-grants")).toBeVisible();
+      await toAnswerable(card);
+      // There, the link that hides Details is drawn with them.
+      expect([...at, await centreDrawn(card.getByTestId("own-ask-covers-more"))]).toEqual([
+        ...at,
+        true,
+      ]);
+      await pointAndClick(window, card.getByTestId(`own-ask-${pressed}`));
+      await ended(window, mindId, before);
+      expect([...at, await lastAnswer()]).toEqual([...at, pressed === "deny" ? "deny" : "allow"]);
+      if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
+    }
+    await zoom(1);
+    await setLanguage(window, "en");
+  } finally {
+    await app.close();
+  }
+});
 
 test("a command's card can be answered in the smallest window at 125% and 150%, folded and open: where the row can't hold a lasting answer whole it isn't offered, Deny and Allow once whole and taking a press, and it comes back as the window grows; at a group's least width who asks stays whole, only the purpose is cut, and the whole purpose is a focus away", async () => {
   test.setTimeout(300_000);

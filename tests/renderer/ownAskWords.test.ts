@@ -44,7 +44,7 @@ describe("the lasting answer's words", () => {
     expect(said(language, [EDITS])).toEqual({ label, covers: null, grants: null, more: false });
   });
 
-  // protects=two or three grants make a short button saying the widest place they are kept, a line under it naming what they cover, and every grant, whole and in Claude Code's order, one press away; fails_when=a grant is dropped, cut, or only in a tooltip, or the button claims a narrower place than one of its grants
+  // protects=two or three grants make a short button saying the widest place they are kept, a line under it naming what they cover, and every grant, whole and in Claude Code's order, one press away; in Chinese 以及 before the last part, which an action as 访问… can't be read as one more thing of the part before it (#3988); fails_when=a grant is dropped, cut, or only in a tooltip, the button claims a narrower place than one of its grants, or the Chinese list reads "所有修改和访问…"
   test.each([
     [
       "en",
@@ -78,8 +78,15 @@ describe("the lasting answer's words", () => {
       "zh-CN",
       [FOLDER, EDITS, COMMANDS],
       "本对话内不再询问",
-      "适用于：python3 late_crossings.py 命令、所有修改和访问这个对话的文件夹",
+      "适用于：python3 late_crossings.py 命令、所有修改，以及访问这个对话的文件夹",
       "本对话内不再询问：python3 late_crossings.py 命令；本次请求内允许所有修改；本次请求内允许访问：这个对话的文件夹",
+    ],
+    [
+      "zh-CN",
+      [EDITS, FOLDER],
+      "本次请求内不再询问",
+      "适用于：所有修改，以及访问这个对话的文件夹",
+      "本次请求内允许所有修改；本次请求内允许访问：这个对话的文件夹",
     ],
   ] as const)("several grants, %s", (language, suggested, label, covers, grants) => {
     expect(said(language, [...suggested])).toEqual({ label, covers, grants, more: true });

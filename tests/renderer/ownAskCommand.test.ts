@@ -9,7 +9,7 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, test, vi } from "vitest";
-import type { NoteAction, NoteQuestion } from "../../src/core/api";
+import type { NoteAction, NoteQuestion, NoteSuggested } from "../../src/core/api";
 import { actionOf } from "../../src/main/claudeCodeAsks";
 
 const places = { folders: ["/data/conversation"], home: "/Users/someone" };
@@ -165,6 +165,64 @@ describe("a command's card", () => {
   it("shows every character of the command", async () => {
     const shown = await card(asked("rm -rf ~\u00A0/tmp/x\u2028echo done", "Clean up"));
     expect(textOf(shown, "own-ask-value")).toBe("rm -rf ~⟨U+00A0⟩/tmp/x⟨U+2028⟩echo done");
+  });
+});
+
+describe("a command's runs", () => {
+  // protects=each run of what isn't space in a command is an element of its own, which the layout keeps whole on its line where it fits, and nothing is put into the text: what is read, selected or copied is the command, character for character (#3988); fails_when=a character is added to stop a break, a run is split, or anything but space stands between the runs
+  it("keeps each run whole, adding nothing to the command", async () => {
+    const command = "pandoc a.md --number-sections --shift-heading-level-by=-1\n  -o review.docx";
+    const value = (await card(asked(command, "Make the Word file"))).querySelector(
+      '[data-testid="own-ask-value"]',
+    );
+    expect(value?.textContent).toBe(command);
+    expect([...(value?.children ?? [])].map((run) => run.textContent)).toEqual(
+      command.split(/\s+/),
+    );
+    const between = [...(value?.childNodes ?? [])].filter((node) => node.nodeType !== 1);
+    expect(between.map((node) => node.textContent)).toEqual([" ", " ", " ", "\n  ", " "]);
+  });
+});
+
+describe("what a lasting answer covers", () => {
+  const SUGGESTED: NoteSuggested[] = [
+    {
+      kind: "rules",
+      kept: "conversation",
+      rules: [{ kind: "commands", start: "python3 late_crossings.py" }],
+    },
+    { kind: "mode", kept: "request", mode: "acceptEdits" },
+    { kind: "folders", kept: "request", folders: [""] },
+  ];
+
+  // protects=its last word, the dot and Details wrap as one, so no line ends at the dot and none holds Details alone, in English and Chinese, and Details opens every part whole (#3988); fails_when=the dot or Details can stand alone at a line's edge, or Details opens nothing
+  test.each([
+    [
+      "en",
+      "Covers python3 late_crossings.py commands, all edits, and access to this conversation’s folder · Details",
+      "folder · Details",
+    ],
+    [
+      "zh-CN",
+      "适用于：python3 late_crossings.py 命令、所有修改，以及访问这个对话的文件夹 · 详情",
+      "文件夹 · 详情",
+    ],
+  ])("%s", async (language, line, together) => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({ settings: { language } } as never);
+    const shown = await card(
+      asked("python3 late_crossings.py --crossing 07:40", "Count the late crossings"),
+      "Claude Code",
+      { answers: ["deny", "suggested", "once"], suggested: SUGGESTED },
+    );
+    const covers = shown.querySelector('[data-testid="own-ask-covers"] p');
+    expect(covers?.textContent).toBe(line);
+    expect(covers?.querySelector(".own-ask-whole")?.textContent).toBe(together);
+    const grants = shown.querySelector('[data-testid="own-ask-grants"]');
+    expect(grants?.className).toBe("sr-only");
+    const more = shown.querySelector<HTMLElement>('[data-testid="own-ask-covers-more"]');
+    await act(() => more?.click());
+    expect(grants?.className).toBe("own-ask-grants");
   });
 });
 
