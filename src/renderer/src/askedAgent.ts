@@ -31,6 +31,7 @@ import { hasListName } from "./components/agents/agentWords";
 import { core } from "./core";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
+import { onWindows } from "./platformOffers";
 import { useAppStore } from "./store";
 
 export type AskedFor =
@@ -424,6 +425,22 @@ export const runnerName = (asked: Pick<AgentAsked, "agent" | "background">): str
     ? "Codex"
     : asked.agent.name;
 
+/**
+ * The words for how a background check ended where they differ by agent or by system: only Windows
+ * refuses the check a link to the agent's sign-in until Developer Mode is on (#3967).
+ */
+export const ownCheckProblemKey = (
+  problem: OwnAiCheckProblem | "unavailable",
+  client: AgentPairing["client"] | undefined,
+) =>
+  problem === "signed-out" && client !== "claude-code"
+    ? "agents.ownCheck.problem.signed-out.other"
+    : problem === "plan-limit" && client !== "claude-code"
+      ? "agents.ownCheck.problem.plan-limit.other"
+      : problem === "sign-in-unlinked" && onWindows()
+        ? "agents.ownCheck.problem.sign-in-unlinked.windows"
+        : (`agents.ownCheck.problem.${problem}` as const);
+
 const WORKING = {
   check: "agents.asked.checking",
   organize: "agents.asked.organizing",
@@ -455,11 +472,7 @@ export function useAskedAgent(
             count !== undefined &&
             count > 1
           ? (`agents.ownCheck.problem.${problem}.many` as const)
-          : problem === "signed-out" && now.agent.client !== "claude-code"
-            ? "agents.ownCheck.problem.signed-out.other"
-            : problem === "plan-limit" && now.agent.client !== "claude-code"
-              ? "agents.ownCheck.problem.plan-limit.other"
-              : (`agents.ownCheck.problem.${problem}` as const);
+          : ownCheckProblemKey(problem, now.agent.client);
   const why =
     now.state === "failed"
       ? t(problemKey, {

@@ -1022,6 +1022,38 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     },
   );
 
+  // protects=a check that couldn't link the agent's sign-in tells a Windows User to turn on Developer Mode, and any other User plainly that it couldn't use the sign-in on this disk, in both languages (#3967); fails_when=a Mac or Linux User is told to change a Windows setting, or a Windows User isn't told what to turn on
+  test.each([
+    [
+      "Win32",
+      "en",
+      "OpenCode couldn’t use its sign-in here. Turn on Developer Mode in Windows, then Check again.",
+    ],
+    [
+      "Win32",
+      "zh-CN",
+      "OpenCode 无法在这里使用它的登录信息。在 Windows 中打开“开发人员模式”，再点“再次核对”。",
+    ],
+    ["MacIntel", "en", "OpenCode couldn’t use its sign-in on this disk."],
+    ["MacIntel", "zh-CN", "OpenCode 无法在这个磁盘上使用它的登录信息。"],
+    ["Linux x86_64", "en", "OpenCode couldn’t use its sign-in on this disk."],
+  ] as const)(
+    "a check that couldn't use the agent's sign-in on %s says so in %s",
+    async (platform, language, words) => {
+      const opencode = pairing("OpenCode", "opencode");
+      Object.assign(navigator, { platform });
+      try {
+        user(NO_MODEL, [opencode], language);
+        bridge.background = { kind: "problem", pairing: opencode, problem: "sign-in-unlinked" };
+        expect(await askToCheck(MIND)).toBe(true);
+        const { part } = await askedLine();
+        expect(part("checks-asked")?.textContent).toBe(words);
+      } finally {
+        Object.assign(navigator, { platform: undefined });
+      }
+    },
+  );
+
   // protects=the Chinese words for an AI that never came; fails_when=Chinese gets English words
   test("says it in Chinese too", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

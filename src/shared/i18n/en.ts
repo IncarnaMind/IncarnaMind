@@ -9651,7 +9651,8 @@ export const en = {
   // A check that kept more than a run may, or one that stopped after some of its marks landed (#3955).
   "agents.ownCheck.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one check, so the check stopped. Try again.",
-  "agents.ownCheck.problem.sign-in-unlinked":
+  "agents.ownCheck.problem.sign-in-unlinked": "{agent} couldn’t use its sign-in on this disk.",
+  "agents.ownCheck.problem.sign-in-unlinked.windows":
     "{agent} couldn’t use its sign-in here. Turn on Developer Mode in Windows, then Check again.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":

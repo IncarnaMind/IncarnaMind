@@ -6,7 +6,7 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 import type { AgentPairing, NoteCitation, OwnAiCheckProblem, ReplyCheckEnd } from "../../core/api";
-import { runnerName } from "./askedAgent";
+import { ownCheckProblemKey, runnerName } from "./askedAgent";
 import { core } from "./core";
 import { type CheckButtonView, checkButtonOf } from "./editor/checkButtonState";
 import { type CheckRow, checkRows } from "./editor/healthCounts";
@@ -177,12 +177,7 @@ export function useReplyCheckView({
   const working = run?.state === "working";
   const failed = run?.state === "failed";
   const problem = run?.problem ?? "failed";
-  const problemKey =
-    problem === "signed-out" && run?.pairing?.client !== "claude-code"
-      ? "agents.ownCheck.problem.signed-out.other"
-      : problem === "plan-limit" && run?.pairing?.client !== "claude-code"
-        ? "agents.ownCheck.problem.plan-limit.other"
-        : (`agents.ownCheck.problem.${problem}` as const);
+  const problemKey = ownCheckProblemKey(problem, run?.pairing?.client);
   const why =
     failed && run
       ? t(problemKey, {
