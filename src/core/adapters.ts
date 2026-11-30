@@ -1888,6 +1888,11 @@ export type OwnAiEnd =
       endedAtAsk?: true;
       /** Work it put in the background still ran at the run's end, and was stopped (#3897). */
       backgroundStopped?: true;
+      /**
+       * What ended the run early, after `reply`'s words (#3955): a turn of its own that failed after
+       * them, or a limit while work in the background still ran. The words aren't its answer.
+       */
+      endedBy?: OwnAiFailure;
     }
   | { kind: "failed"; reason: OwnAiFailure };
 

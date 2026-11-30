@@ -13,8 +13,9 @@
 // and waits; "conv-steer" answers once a request is steered into its turn; "conv-subagent" runs a
 // subagent whose thread's turn starts and ends on the same connection; "conv-never" is set never
 // to ask; "conv-full" has full access; "conv-limit" ends as a plan's limit does;
-// "conv-helper-then-bytes", "-silent", "-slow" and "-limit" say they wait on a subagent whose turn
-// then ends, and go on to keep too much, fall silent, run long or end as a plan's limit does;
+// "conv-helper-then-bytes", "-silent", "-slow", "-limit" and "-error" say they wait on a subagent
+// whose turn then ends, and go on to keep too much, fall silent, run long, end as a plan's limit
+// does or fail;
 // "resume-broken" fails to resume with an error of its own; "delete-unsupported" knows no
 // `thread/delete`. Anything else replies "Done.". Each thread started or resumed notes the folders
 // it runs in, its program's and its thread's, as lines of "cwds" there (#3959).
@@ -522,6 +523,10 @@ async function act(mode, prompt) {
         message: "You've hit your usage limit.",
         codexErrorInfo: "usageLimitExceeded",
       });
+      return false;
+    }
+    if (limit === "error") {
+      ended("failed", { message: "We're currently experiencing high demand." });
       return false;
     }
     reply("Done after the subagent.");

@@ -1591,17 +1591,22 @@ export function createOwnAi({
           const lost = conversation?.resume && result.subtype === "error_during_execution";
           return { kind: "failed", reason: lost ? "lost-conversation" : "other" };
         }
-        // A later turn that failed for a reason Claude Code named, its plan's limit among them, ends
-        // the request with that reason, not with the words read on past before it (#3955).
-        if (result.failedAfter === true && failure !== null)
-          return { kind: "failed", reason: failure };
+        // A later turn of its own that failed ends the request early: the words read on past
+        // before it aren't its answer (#3955).
+        if (result.failedAfter === true) return { ...endOf(result), endedBy: failure ?? "other" };
         return endOf(result);
       } catch (error) {
-        // A limit that ends the run once its background work is over is the request's end: the
-        // words read on past before that work ended aren't its answer (#3955).
-        if (error instanceof ClaudeCodeReadOnError && !error.running && !request.signal.aborted) {
+        // A limit that ends the run once its background work is over is the request's end, and
+        // one that ends it while that work runs is named; any other error after the words read on
+        // past ends the request early. Those words aren't its answer (#3955).
+        if (error instanceof ClaudeCodeReadOnError && !request.signal.aborted) {
           const limited = limitOf(error.cause);
-          if (limited !== null) return { kind: "failed", reason: limited };
+          if (limited !== null && !error.running) return { kind: "failed", reason: limited };
+          const end = endOf(error.result);
+          if (end.kind === "finished" && !error.running)
+            return { ...end, endedBy: failure ?? "other" };
+          if (end.kind === "finished" && limited !== null && limited !== "timeout")
+            return { ...end, backgroundStopped: true, endedBy: limited };
         }
         // Stopped once it had answered, the request keeps its words as the time bound does: what
         // the User stopped is the work after them (#3903).

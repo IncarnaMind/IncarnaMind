@@ -54,7 +54,9 @@
 // Work in the background (#3897), as Claude Code 2.1.332 says it: "summary-background" says it
 // reads the interviews in parallel, starts a helper in the background and ends its turn; once the
 // mode file's ".step" reaches 1 the helper ends, and a turn of its own writes the summary as
-// "summary" does. "silent" ends with no words and changes nothing. A command that never exits
+// "summary" does; "summary-background-failed" fails in that turn at once, as an overloaded API does,
+// and "summary-background-written-failed" fails once it has written the summary (#3955). "silent"
+// ends with no words and changes nothing. A command that never exits
 // (#3903): "cited-reply-server" starts a server in the background, then answers as "cited-reply"
 // does; "silent-server" starts one and ends with no words; neither command ever ends.
 // "write-flood" (#3955) writes a new Note as "write" does, then says more than a run may keep, in
@@ -803,7 +805,7 @@ async function run(message) {
       end("");
       return;
     }
-    if (mode === "summary-background") {
+    if (mode.startsWith("summary-background")) {
       const reading = chinese
         ? "我正在并行阅读这些访谈，读完后把总结写进你的笔记。"
         : "I'm reading the interviews in parallel and will write the summary into your note once they're done.";
@@ -816,8 +818,13 @@ async function run(message) {
       say({ type: "system", subtype: "task_notification", ...task, status: "completed" });
       say({ type: "system", subtype: "background_tasks_changed", tasks: [] });
       say(begun);
+      if (mode === "summary-background-failed") {
+        await agent.close();
+        say(OVERLOADED);
+        return;
+      }
     }
-    if (mode === "summary" || mode === "summary-gated" || mode === "summary-background") {
+    if (mode === "summary" || mode === "summary-gated" || mode.startsWith("summary-background")) {
       if (mode === "summary-gated") {
         sayText(chinese ? "正在查看你的笔记。" : "Looking at your note.");
         await gate(1);
@@ -842,6 +849,10 @@ async function run(message) {
         ],
       });
       await agent.close();
+      if (mode === "summary-background-written-failed") {
+        say(OVERLOADED);
+        return;
+      }
       say({
         type: "result",
         subtype: "success",
@@ -1336,6 +1347,14 @@ async function ownCall(given, asking = true) {
 }
 
 const end = (result) => say({ type: "result", subtype: "success", is_error: false, result });
+/** The result of a turn of its own the API failed after its retries, as Claude Code says it. */
+const OVERLOADED = {
+  type: "result",
+  subtype: "success",
+  is_error: true,
+  result: "API Error: 529 Overloaded",
+  origin: { kind: "task-notification", producer: "session-task", runId: "r1" },
+};
 
 async function askingModes() {
   if (mode === "auto") {

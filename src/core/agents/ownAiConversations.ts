@@ -1546,6 +1546,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
      */
     const answeredOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> => {
+      // Ended early after its words (#3955): what it changed lands with why, and with nothing
+      // changed it failed, its words kept, so that sending it again never writes twice.
+      if (end.kind === "finished" && end.endedBy !== undefined) {
+        const problem = end.endedBy === "lost-conversation" ? "failed" : PROBLEM_OF[end.endedBy];
+        return !end.backgroundStopped && changedNothing(of)
+          ? { state: "failed", problem }
+          : { state: "landed", problem };
+      }
       const outcome = outcomeOf(of, end);
       if (outcome.state === "landed" && end.kind === "finished" && end.backgroundStopped)
         return { state: "landed", problem: "background-stopped" };

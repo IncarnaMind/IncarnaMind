@@ -1399,9 +1399,10 @@ async function runPrompt(promptMode, promptText) {
   }
 
   if (promptMode.startsWith("conv-helper-then-")) {
-    // Says it waits on a helper whose call then ends, and goes on to keep too much, fall silent,
-    // run long or end as a plan's limit does.
-    sendText("I'll wait for the helper.");
+    // Says it waits on a helper whose call then ends, and goes on to keep too much, run long, end
+    // as a plan's limit does or fail; or, saying nothing, falls silent once the helper's call ends.
+    const limit = promptMode.slice("conv-helper-then-".length);
+    if (limit !== "silent") sendText("I'll wait for the helper.");
     sendUpdate({
       sessionUpdate: "tool_call",
       toolCallId: "call-helper",
@@ -1411,17 +1412,17 @@ async function runPrompt(promptMode, promptText) {
       name: "task",
       rawInput: { description: "Read the interviews" },
     });
-    sendUpdate({
-      sessionUpdate: "agent_message_chunk",
-      _meta: { "opencode/child-session": "ses_child_1" },
-      content: { type: "text", text: "The helper's words." },
-    });
+    if (limit !== "silent")
+      sendUpdate({
+        sessionUpdate: "agent_message_chunk",
+        _meta: { "opencode/child-session": "ses_child_1" },
+        content: { type: "text", text: "The helper's words." },
+      });
     sendUpdate({
       sessionUpdate: "tool_call_update",
       toolCallId: "call-helper",
       status: "completed",
     });
-    const limit = promptMode.slice("conv-helper-then-".length);
     if (limit === "bytes")
       for (let n = 0; n < 200; n++) {
         sendText(`${n} `.padEnd(1_000, "w"));
@@ -1435,6 +1436,8 @@ async function runPrompt(promptMode, promptText) {
     if (limit === "slow") await new Promise((resolve) => setTimeout(resolve, 1_600));
     if (limit === "limit")
       throw Object.assign(new Error("Rate limit exceeded (429)"), { code: -32603 });
+    if (limit === "error")
+      throw Object.assign(new Error("Internal server error"), { code: -32603 });
     sendText("Done after the helper.");
     return { stopReason: "end_turn" };
   }

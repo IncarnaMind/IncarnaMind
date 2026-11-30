@@ -4297,15 +4297,34 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     expect(run.background).toEqual([{ kind: "background", reply: answer }]);
   }, 20_000);
 
-  // protects=a later turn of Claude Code's own that fails after a result read on past ends the request with the words read so far, the error's own words never among them; fails_when=the request ends as a bare failure and its words are lost, or the User reads "API Error: …" as the reply
-  it("ends with the words read so far when a later turn of its own fails", async () => {
-    useClaude({ run: replaying(await background([...COMMAND_ENDED, API_ERROR])) });
-    const run = await converse({ settleMs: 300 });
+  // protects=a turn of Claude Code's own that fails after a result read on past, once its work in the background ended, ends the request early, with the error Claude Code named or none: the words read so far stay, never as its answer, the error's own words never among them (#3955); fails_when=the User reads "I'll report its output when it finishes" as the answer, or "API Error: …" as the reply
+  it("ends early with the words read so far when a later turn of its own fails", async () => {
+    const resumed = (await recorded("asked-meanwhile"))[15].message;
     const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: first });
+    useClaude({ run: replaying(await background([...COMMAND_ENDED, resumed, API_ERROR])) });
+    expect((await converse({ settleMs: 300 })).end).toEqual({
+      kind: "finished",
+      reply: first,
+      endedBy: "other",
+    });
+    useClaude({
+      run: replaying(
+        await background([
+          ...COMMAND_ENDED,
+          resumed,
+          { type: "system", subtype: "api_retry", attempt: 1, error: "rate_limit" },
+          resultOf("API Error: Rate limit reached", { is_error: true }),
+        ]),
+      ),
+    });
+    expect((await converse({ settleMs: 300 })).end).toEqual({
+      kind: "finished",
+      reply: first,
+      endedBy: "plan-limit",
+    });
   });
 
-  // protects=once the work in the background has ended and Claude Code has taken its turn up again, a limit that ends the run (its size, its time, a stall, the plan's limit) is the request's end, with that limit's own problem: the words it said before the work ended, such as that it waits on it, are never the answer (#3955); fails_when=the request is shown as finished with the interim words, and nothing it was to write, as a run on 20 Documents was
+  // protects=once the work in the background has ended and Claude Code has taken its turn up again, a limit that ends the run (its size, its time, a stall) is the request's end, with that limit's own problem: the words it said before the work ended, such as that it waits on it, are never the answer; while that work still runs, the size limit keeps those words and is named as what stopped it (#3955); fails_when=the request is shown as finished with the interim words, and nothing it was to write, as a run on 20 Documents was, or the line says the work was stopped where the run kept too much
   it("ends at a limit hit after the work in the background ended, never with the words said before", async () => {
     const resumed = (await recorded("asked-meanwhile"))[15].message;
     const resumedWith = async (more: Record<string, unknown>[]) =>
@@ -4333,17 +4352,13 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     expect((await converse({ stallMs: 1_000 })).end).toEqual({ kind: "failed", reason: "stalled" });
     useClaude({ run: replaying(await resumedWith([])) });
     expect((await converse({ runMs: 1_500 })).end).toEqual({ kind: "failed", reason: "timeout" });
-    useClaude({
-      run: replaying(
-        await resumedWith([
-          { type: "system", subtype: "api_retry", attempt: 1, error: "rate_limit" },
-          resultOf("API Error: Rate limit reached", { is_error: true }),
-        ]),
-      ),
-    });
-    expect((await converse({ settleMs: 300 })).end).toEqual({
-      kind: "failed",
-      reason: "plan-limit",
+    useClaude({ run: replaying(await background(words)) });
+    const [first] = await resultsOf("asked-meanwhile");
+    expect((await converse({ maxRunBytes: 30_000 })).end).toEqual({
+      kind: "finished",
+      reply: first,
+      backgroundStopped: true,
+      endedBy: "too-much",
     });
   }, 30_000);
 

@@ -831,13 +831,14 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     });
   });
 
-  // protects=once a helper's call has ended and the request's own turn goes on, a limit that ends it (what it keeps, a stall, its time, the plan's limit) ends the request with that limit's own problem, never with the words said before, such as that it waits on the helper (#3955); fails_when=the request is shown as finished with those words and nothing it was to do
-  it("ends at a limit hit after a helper ended, never with the words said before", async () => {
+  // protects=once a helper's call has ended and the request's own turn goes on, a limit that ends it (what it keeps, its time, the plan's limit), or an error that fails it, ends the request with its own problem, never with the words said before, such as that it waits on the helper, as the answer; one that said nothing and changed nothing, then fell silent with nothing open, stalled (#3955); fails_when=the request is shown as finished with those words and nothing it was to do, or a silent request that did nothing ends as anything but stalled
+  it("ends at a limit or an error after a helper ended, never with the words said before", async () => {
     for (const [limit, reason, options] of [
       ["bytes", "too-much", { maxRunBytes: 100_000 }],
       ["silent", "stalled", { stallMs: 1_000 }],
       ["slow", "timeout", { runMs: 1_000 }],
       ["limit", "plan-limit", {}],
+      ["error", "service", {}],
     ] as const) {
       await mode(`conv-helper-then-${limit}`);
       expect(await converse(options).ended).toEqual({ kind: "failed", reason });

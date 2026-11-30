@@ -1099,6 +1099,48 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await nothing.ended()).toMatchObject({ state: "failed", problem: "too-much" });
   });
 
+  // protects=a request whose AI said it waits on work in the background, then failed in the turn it took up once that work ended, is never a finished answer: with nothing changed it fails with its own problem, its words still shown, and Try again; with a change made it lands with why it ended early, with no Try again to make the change twice; a limit that ended it while the work still ran is named (#3955); fails_when=the User reads "I'll report its output when it finishes" as the answer, a second press writes twice, or the line says the work was stopped where the run kept too much
+  it("ends a request whose turn failed after its words early, never as their answer", async () => {
+    const WAITING = "Started in the background; I'll report its output when it finishes.";
+    const idle = runner(async () => ({ kind: "finished", reply: WAITING, endedBy: "other" }));
+    const nothing = await written(idle.adapter);
+    const convId = convOf(
+      await nothing.core.askInNote({ mindId: nothing.mindId, words: "count the late crossings" }),
+    );
+    expect(await nothing.ended()).toMatchObject({
+      state: "failed",
+      problem: "failed",
+      reply: WAITING,
+    });
+    expect(await nothing.core.noteConversation(convId)).toMatchObject([
+      { outcome: "failed", problem: "failed", reply: WAITING },
+    ]);
+
+    const changing = runner(async (agent, request) => {
+      await rewrite(agent, mindIdOf(request), [[FARES, FARES.toUpperCase()]]);
+      return { kind: "finished", reply: WAITING, endedBy: "service" };
+    });
+    const changed = await written(changing.adapter);
+    await changed.core.askInNote({ mindId: changed.mindId, words: "in capitals" });
+    const end = await changed.ended();
+    expect(end).toMatchObject({ state: "landed", problem: "service", reply: WAITING });
+    expect(end?.applied.map((each) => each.mindId)).toEqual([changed.mindId]);
+
+    const running = runner(async () => ({
+      kind: "finished",
+      reply: WAITING,
+      backgroundStopped: true,
+      endedBy: "too-much",
+    }));
+    const kept = await written(running.adapter);
+    await kept.core.askInNote({ mindId: kept.mindId, words: "count the late crossings" });
+    expect(await kept.ended()).toMatchObject({
+      state: "landed",
+      problem: "too-much",
+      reply: WAITING,
+    });
+  });
+
   // protects=a request whose AI has answered while a command it started runs on in the background tells its words at once, and that it waits on that command, never going quiet as an AI that says nothing would; Stop then lands it with those words and the line that the work was stopped, as the time bound does (#3903); fails_when=the User sees "Still waiting" with no words for up to 15 minutes, or Stop loses the answer
   it("tells the words of an answer the AI reads on past, and keeps them on Stop", async () => {
     const ANSWER = "The preview server is at http://localhost:8761.";
