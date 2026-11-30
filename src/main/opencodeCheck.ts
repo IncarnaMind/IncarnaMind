@@ -677,6 +677,11 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
         }
         if (method === "") return rpc?.answered(message)?.value;
         if (method === "session/update") return handleSessionUpdate(object(message.params));
+        // A sealed check asks for no child session's updates: one is work it can't see (#3967).
+        if (method === "opencode/session/child_update") {
+          console.warn("OpenCode check stopped: a child session worked outside the sealed check.");
+          return { kind: "failed", reason: "outside" };
+        }
         return undefined;
       },
     }).catch((error: unknown) => {

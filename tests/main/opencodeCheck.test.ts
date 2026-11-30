@@ -498,6 +498,7 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     "check-stray-propose",
     "check-stray-evil-mcp",
     "check-stray-child-session",
+    "check-stray-child-channel",
     "check-stray-child-allowed",
     "check-stray-foreign-session",
     "check-stray-reused-callid",

@@ -2619,6 +2619,26 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "cancelled" };
   }
 
+  // A child session working on OpenCode's own channel, then the root ending its turn at once.
+  if (promptMode === "check-stray-child-channel") {
+    const childId = "ses_child_check_1";
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    sendChildUpdate(childId, { type: "status", status: "running" });
+    sendChildUpdate(childId, {
+      type: "update",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: `${childId}:call_shell_1`,
+        title: "shell",
+        kind: "execute",
+        status: "in_progress",
+        name: "shell",
+        rawInput: { command: "echo pwned" },
+      },
+    });
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "check-stray-reused-callid") {
     const callId = "call-reused-1";
     recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
