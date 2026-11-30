@@ -191,6 +191,7 @@ export function YourAiStep({ place }: { place: StepPlace }) {
           />
         ) : null
       }
+      all={all}
       found={found}
       pairings={pairings}
       installs={installs ? claudeCode : null}
@@ -213,6 +214,7 @@ export function YourAiStep({ place }: { place: StepPlace }) {
 function FoundList({
   place,
   problem,
+  all,
   found,
   pairings,
   installs,
@@ -224,6 +226,7 @@ function FoundList({
 }: {
   place: StepPlace;
   problem: ReactNode;
+  all: readonly AgentClient[];
   found: readonly AgentClient[];
   pairings: readonly AgentPairing[];
   /** Claude Code, when the same Connect also downloads and connects it. */
@@ -263,6 +266,7 @@ function FoundList({
     if (client.setup === "bundle" || client.setup === "link") {
       return awaiting === null ? true : awaiting.includes(pairing.id);
     }
+    if (client.noteConversationReady) return false;
     return (client.setup === "command" || client.setup === "manual") && pairing.lastUsedAt === null;
   };
   // Claude Code comes with the Claude app's Connect only while that app is ticked and not connected.
@@ -273,7 +277,9 @@ function FoundList({
   const shown = shownApps(found, ticked, open);
   const folded = found.length - shown.length;
   const anyConnected = pairings.some((pairing) => {
-    const client = found.find((each) => each.id === pairing.client);
+    const client =
+      found.find((each) => each.id === pairing.client) ??
+      all.find((each) => each.id === pairing.client);
     return !client || !waitingForUser(client, pairing);
   });
   const anyWaiting = found.some((client) => waitingForUser(client, pairingOf(client) ?? null));

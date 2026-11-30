@@ -13331,6 +13331,15 @@ export interface AgentClient {
   setup: AgentSetupKind;
   /** Where setting it up puts the Skill that tells it when to use IncarnaMind; null if it reads none. */
   skillPath: string | null;
+  /**
+   * IncarnaMind runs this command-line AI directly for a Note's conversation (ADR-0034), so
+   * asking in a Note needs no settings file or pasted line once the command is installed (#3968).
+   */
+  noteConversation?: boolean;
+  /** True when `noteConversation` is supported and the command itself is installed on this computer. */
+  noteConversationReady?: boolean;
+  /** Where the User gets this command-line AI when it isn't installed on this computer. */
+  installUrl?: string;
 }
 
 export type ClaudeCodeInstallStage = "downloading" | "installing";
