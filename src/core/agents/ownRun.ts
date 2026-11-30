@@ -67,6 +67,9 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   "bad-config": "failed",
   "tools-unavailable": "failed",
   "unusable-path": "failed",
+  // A check works in a folder of the run's own, never a conversation's.
+  folder: "failed",
+  unmoved: "failed",
   other: "failed",
 };
 
