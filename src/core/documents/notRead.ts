@@ -7,16 +7,20 @@ const shortName = (name: string): string =>
   name.length <= MAX_NAME_CHARS ? name : `${name.slice(0, MAX_NAME_CHARS - 1)}…`;
 
 /**
- * One short line saying what parts of a Document were not read for search (#3962); null when
- * everything was read. Stays bounded to one short line regardless of how many sheets were left out.
+ * One short line saying what parts of a Document were not read (#3962); null when everything was
+ * read (or, unless `includeHidden` is set, when only hidden sheets were left out). Stays bounded
+ * to one short line regardless of how many sheets were left out.
  */
 export function notReadLineOfParts(
   parts: UnreadParts | null | undefined,
   unknown = false,
+  options?: { atWholeLimit?: boolean; includeHidden?: boolean },
 ): string | null {
+  const atWholeLimit = options?.atWholeLimit === true;
+  const includeHidden = options?.includeHidden === true;
   if (!parts) {
     return unknown
-      ? "Part of this file wasn't read for search; use run_analysis for the whole file."
+      ? "Part of this file wasn't read for search; use run_analysis to read up to 200,000 rows / 2,000,000 cells."
       : null;
   }
   const clauses: string[] = [];
@@ -38,6 +42,7 @@ export function notReadLineOfParts(
     clauses.push(`${parts.sheetsNotRead.length} other sheets`);
   }
   const hiddenOnly = clauses.length === 0;
+  if (hiddenOnly && !includeHidden) return null;
   if (parts.hiddenSheets.length === 1) {
     clauses.push(`1 hidden sheet ("${shortName(parts.hiddenSheets[0] ?? "")}")`);
   } else if (parts.hiddenSheets.length > 1) {
@@ -47,9 +52,10 @@ export function notReadLineOfParts(
   const joined =
     clauses.length === 1 ? clauses[0] : `${clauses.slice(0, -1).join(", ")} and ${clauses.at(-1)}`;
   const lead = joined ? `${joined.charAt(0).toUpperCase()}${joined.slice(1)}` : "";
-  return hiddenOnly
-    ? `${lead} not read.`
-    : `${lead} not read for search; use run_analysis for the whole file.`;
+  if (hiddenOnly) return `${lead} not read.`;
+  return atWholeLimit
+    ? `${lead} past the 200,000-row / 2,000,000-cell limit and not read.`
+    : `${lead} not read for search; use run_analysis to read up to 200,000 rows / 2,000,000 cells.`;
 }
 
 /** One short line for a Document's unread parts, or null when read whole. */

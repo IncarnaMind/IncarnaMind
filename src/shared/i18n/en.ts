@@ -237,6 +237,8 @@ export const en = {
   "unread.parts.notRead": "“{names}”: the whole sheet wasn’t read",
   "unread.parts.rowsCount.one": "1 sheet has rows that weren’t read",
   "unread.parts.rowsCount.other": "{count} sheets have rows that weren’t read",
+  "unread.parts.fileRowsCount.one": "1 file has rows that weren’t read",
+  "unread.parts.fileRowsCount.other": "{count} files have rows that weren’t read",
   "library.fix.damaged": "Damaged file: save a copy from its app, then add it",
   "library.fix.damaged.pdf": "Damaged file: save a copy from your PDF app, then add it",
   "library.fix.password": "Password-protected: remove it in its app, then add the copy",
@@ -1659,7 +1661,8 @@ export const en = {
     "Not checked: working this out from “{detail}” took longer than a minute.",
   "claim.reason.rows-unavailable":
     "Not checked: Python couldn’t run here to work this out from “{detail}”.",
-  "claim.reason.rows-cut": "Not checked: “{detail}” has rows or sheets that weren’t read.",
+  "claim.reason.rows-cut":
+    "Not checked: “{detail}” goes past the 200,000-row limit. Split it into smaller sheets or files, then check again.",
   "claim.reason.read-budget": "Stopped · {spent} spent",
   "claim.reason.read-budget.unknown": "Stopped at the most this read may spend.",
   "claim.reason.workbook-differs":

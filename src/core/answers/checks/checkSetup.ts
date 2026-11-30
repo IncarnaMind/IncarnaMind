@@ -16,6 +16,7 @@ import type {
 } from "../../api";
 import type { CitationSource } from "../../documents";
 import { type EvidenceScope, NOT_READ } from "../../documents/evidence";
+import { notReadSummary } from "../../documents/notRead";
 import type { WindowedPassage } from "../../documents/search";
 import { isLibraryList, type LibraryLists, libraryVersion } from "../../library/lists";
 import { answerLanguage, givenList } from "../calculations";
@@ -24,7 +25,7 @@ import type { AnswerTools } from "../engine";
 import { createPlainCalculator } from "../plainCalculator";
 import type { CheckResults } from "./checkResults";
 import type { CheckedCitation, ClaimCheckDependencies, ClaimCheckRequest } from "./claimCheck";
-import { CHECK_TAGS, citeReply } from "./prompt";
+import { CHECK_TAGS, citeReply, WHOLE_CLAIM_RULE } from "./prompt";
 
 /**
  * A check reads only what a Document's words say: no date beside its Passages. The one Answers see
@@ -218,6 +219,7 @@ export function setUpRun(
   const { scope } = request;
   let searches = 0;
   let citedByTool = false;
+  let lastSearchedDocIds: string[] = [];
   const decisions = caseCitations(request.claim);
   const scoped: AnswerDocuments = {
     searchableCount: () => deps.documents.searchableCount(scope.documentIds),
@@ -242,6 +244,7 @@ export function setUpRun(
       const passages = found.passages.filter(
         (passage) => decisions.length === 0 || !deps.documents.savedBySearch(passage.documentId),
       );
+      lastSearchedDocIds = [...new Set(passages.map((passage) => passage.documentId))];
       for (const passage of passages) results.readVersion(passage.documentId, passage.contentHash);
       for (const each of found.excluded) results.leftOut(each);
       return passages;
@@ -265,6 +268,8 @@ export function setUpRun(
   // The words a Citation quotes don't say where they stand: a sheet row's year is in its
   // sheet's name and heading row, which the check reads only in the Passage itself (#1459).
   const citedPassages = citedSources(request.cited ?? [], scope, deps.documents);
+  const citedDocumentIds = [...new Set(citedPassages.map((each) => each.documentId))];
+  const notedPartial = new Set<string>(citedDocumentIds);
   for (const passage of citedPassages) results.readVersion(passage.documentId, passage.contentHash);
   const citedShown = citedPassages.length > 0 ? session.show(citedPassages.map(asPassage)) : null;
   // A tool in the model's hands: it works a figure out from numbers quoted from the Passages and
@@ -327,9 +332,31 @@ export function setUpRun(
     },
     documentLanguages: deps.documents.searchableLanguages(scope.documentIds),
     // Only the model's searches count: looking up a cited court decision shows it nothing.
-    searchDocuments: (query, searchSignal, options) => {
+    searchDocuments: async (query, searchSignal, options) => {
       searches++;
-      return session.tools.searchDocuments(query, searchSignal, options);
+      lastSearchedDocIds = [];
+      const result = await session.tools.searchDocuments(query, searchSignal, options);
+      if (deps.documents.unreadPartial) {
+        const namedId = options?.document
+          ? (scoped.documentNamed?.(options.document) ?? null)
+          : null;
+        const candidateIds = [
+          ...new Set([
+            ...(result.passageCount > 0 ? lastSearchedDocIds : []),
+            ...(namedId ? [namedId] : []),
+          ]),
+        ].filter((id) => !notedPartial.has(id));
+        const partial = candidateIds.length > 0 ? deps.documents.unreadPartial(candidateIds) : [];
+        for (const entry of partial) notedPartial.add(entry.id);
+        const summary = notReadSummary(partial.map(({ name, notRead }) => ({ name, notRead })));
+        if (summary) {
+          return {
+            ...result,
+            text: `${result.text}\n\n${summary}\n${WHOLE_CLAIM_RULE}`,
+          };
+        }
+      }
+      return result;
     },
     cite: (records, options) => {
       if (!options?.structured) citedByTool = true;
@@ -349,6 +376,7 @@ export function setUpRun(
     session,
     decisions,
     citedShown,
+    citedDocumentIds,
     citedByTool: () => citedByTool,
     searches: () => searches,
     // The Passages a Citation quotes are shown from the scope, so a verdict on them has looked;

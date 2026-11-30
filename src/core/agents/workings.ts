@@ -297,7 +297,14 @@ function workedRun(
   const rows = rowsOf(run);
   const file = rows[0]?.citation.documentName ?? run.title;
   if (run.end.kind !== "done") return { ok: false, reason: endedAs(run), detail: file };
-  if (rows.some((each) => each.cut)) return { ok: false, reason: "rows-cut", detail: file };
+  if (rows.some((each) => each.cut)) {
+    return {
+      ok: false,
+      reason: "rows-cut",
+      detail: file,
+      versions: versionsOf(rows.map((each) => each.citation)),
+    };
+  }
   // A figure IncarnaMind worked out again from the cells and found different has no marker: the
   // run's report says it can't be used, and no verdict rests on it.
   const usable = new Set(run.markers.figures.map((each) => each.result));

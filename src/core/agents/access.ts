@@ -1013,6 +1013,8 @@ export interface AgentAccessDeps {
   documentsNamed(
     documentIds: readonly string[],
   ): { id: string; name: string; kind: string; notRead?: string }[];
+  /** Live non-missing Documents among `documentIds` with unread visible parts, in one query (#3962). */
+  unreadPartial?(documentIds?: readonly string[]): { id: string; name: string; notRead: string }[];
   /** The live Documents' names: what a Citation is shown with, when its Document was renamed since. */
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
@@ -2258,6 +2260,13 @@ export function createAgentAccess(
     };
   };
 
+  const partialFor = (documentIds: readonly string[]): { name: string; notRead: string }[] =>
+    deps.unreadPartial
+      ? deps.unreadPartial(documentIds).map(({ name, notRead }) => ({ name, notRead }))
+      : deps
+          .documentsNamed(documentIds)
+          .flatMap((doc) => (doc.notRead ? [{ name: doc.name, notRead: doc.notRead }] : []));
+
   /**
    * A part of a Document, from the Passage at `position` on: its Passages in reading order, each
    * without what it repeats of the one before (Passages overlap), as many as fit in
@@ -2278,7 +2287,7 @@ export function createAgentAccess(
     let size = 0;
     const leftLine = (count: number, total: number) =>
       t(count === 1 ? "agents.read.left.one" : "agents.read.left.other", { count, total });
-    const notRead = deps.documentsNamed([documentId])[0]?.notRead ?? null;
+    const notRead = partialFor([documentId])[0]?.notRead ?? null;
     for (let at = position; next === null; at += PART_BATCH) {
       const batch = deps.passagesBetween(documentId, at, at + PART_BATCH - 1);
       const first = batch[0];
@@ -4065,11 +4074,7 @@ export function createAgentAccess(
         // Told with every page: only the agent can tell whether its Passages answer the User.
         const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
         const orderedIds = [...new Set([...passages.map((each) => each.documentId), ...reach])];
-        const partial = notReadSummary(
-          deps
-            .documentsNamed(orderedIds)
-            .flatMap((doc) => (doc.notRead ? [{ name: doc.name, notRead: doc.notRead }] : [])),
-        );
+        const partial = notReadSummary(partialFor(orderedIds));
         return {
           result: {
             passages,
@@ -4129,7 +4134,7 @@ export function createAgentAccess(
           if (!first) throw new NotReachedError(t("agents.problem.not-found"));
           const previous = read.find((each) => each.position === from - 1)?.passageId ?? null;
           const next = read.find((each) => each.position === to + 1)?.passageId ?? null;
-          const notRead = deps.documentsNamed([documentId])[0]?.notRead ?? null;
+          const notRead = partialFor([documentId])[0]?.notRead ?? null;
           return {
             result: {
               documentId,
@@ -5940,9 +5945,7 @@ export function createAgentAccess(
               ? scopeOf(pairing, [mind.folderId])
               : scopeOf(pairing, undefined);
           const checkNotRead = notReadSummary(
-            deps
-              .documentsNamed(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined))
-              .flatMap((doc) => (doc.notRead ? [{ name: doc.name, notRead: doc.notRead }] : [])),
+            partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined)),
           );
           const share = grant?.kind === "check" ? grant.share : undefined;
           if (share) {

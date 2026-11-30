@@ -123,14 +123,19 @@ export function partsOf(value: unknown): UnreadParts | null {
 export const unreadOfParts = (parts: UnreadParts): boolean =>
   parts.hiddenSheets.length > 0 || parts.rowsCut.length > 0 || parts.sheetsNotRead.length > 0;
 
-/** What workbooks left unread, counted, for an export that doesn't name files (#740). */
+/** What workbooks and CSVs left unread, counted, for an export that doesn't name files (#740, #3962). */
 export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): string[] {
   let hidden = 0;
-  let cut = 0;
+  let sheetCut = 0;
+  let fileCut = 0;
   for (const file of files) {
     if (!file.parts) continue;
     hidden += file.parts.hiddenSheets.length;
-    cut += file.parts.rowsCut.length + file.parts.sheetsNotRead.length;
+    for (const each of file.parts.rowsCut) {
+      if (each.sheet === "") fileCut += 1;
+      else sheetCut += 1;
+    }
+    sheetCut += file.parts.sheetsNotRead.length;
   }
   return [
     ...(hidden > 0
@@ -140,10 +145,17 @@ export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): s
           }),
         ]
       : []),
-    ...(cut > 0
+    ...(sheetCut > 0
       ? [
-          t(cut === 1 ? "unread.parts.rowsCount.one" : "unread.parts.rowsCount.other", {
-            count: cut,
+          t(sheetCut === 1 ? "unread.parts.rowsCount.one" : "unread.parts.rowsCount.other", {
+            count: sheetCut,
+          }),
+        ]
+      : []),
+    ...(fileCut > 0
+      ? [
+          t(fileCut === 1 ? "unread.parts.fileRowsCount.one" : "unread.parts.fileRowsCount.other", {
+            count: fileCut,
           }),
         ]
       : []),

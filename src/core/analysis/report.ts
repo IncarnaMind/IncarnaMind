@@ -94,8 +94,8 @@ export function analysisReport(
       const cut = !input.cut
         ? ""
         : codeOffered && !analysis.files
-          ? ` (cut: only its first ${rowsOf(input.rows)} were read, the most run_analysis reads; run it again with run_code to read the file directly)`
-          : ` (cut: only its first ${rowsOf(input.rows)} were read, the most this Analysis can read; say so in the Answer)`;
+          ? ` (cut: only its first ${rowsOf(input.rows)} were read, the most run_analysis reads — up to 200,000 rows / 2,000,000 cells; use run_code to read the raw file in ../inputs directly, since read_table stops at the same limit)`
+          : ` (cut: only its first ${rowsOf(input.rows)} were read, the most this Analysis reads — up to 200,000 rows / 2,000,000 cells; say so in the Answer)`;
       const aside = setAsideText(input.setAside);
       const held = aside
         ? `; it holds ${aside}: drop such rows by their numbers where they are an earlier version of rows the sheet shows plainly`

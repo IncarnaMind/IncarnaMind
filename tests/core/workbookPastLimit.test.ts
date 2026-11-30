@@ -2,12 +2,20 @@ import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, test } from "vitest";
 import { howToJudge } from "../../src/core/agents/ownCheck";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
-import { WHOLE_TABLE_LIMITS, workbookToWholeTable } from "../../src/core/analysis/wholeFile";
+import { readRange, WHOLE } from "../../src/core/analysis/ranges";
+import {
+  WHOLE_TABLE_LIMITS,
+  wholeSheetRows,
+  workbookToWholeTable,
+} from "../../src/core/analysis/wholeFile";
 import { claimPrompt } from "../../src/core/answers/checks/prompt";
 import { withPassageNotes } from "../../src/core/answers/prompt";
+import { extractCsv } from "../../src/core/documents/formats/csv";
+import { extractXlsx } from "../../src/core/documents/formats/xlsx";
 import { notReadLineOfParts, notReadSummary } from "../../src/core/documents/notRead";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
+import { unreadPartsCounts } from "../../src/shared/unreadFiles";
 import { buildAgentShim, connectModernAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
@@ -60,7 +68,27 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
     expect(twoHundred).not.toContain("\n");
     expect(twoHundred).toContain("200 other sheets");
     expect(twoHundred).toContain("2 hidden sheets");
-    expect((twoHundred ?? "").length).toBeLessThan(140);
+    expect(twoHundred).toContain("200,000 rows");
+    expect((twoHundred ?? "").length).toBeLessThan(180);
+
+    // A workbook whose only unread part is a hidden sheet stays null unless includeHidden is set.
+    expect(
+      notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] }),
+    ).toBeNull();
+    expect(
+      notReadLineOfParts({ hiddenSheets: ["Secret"], rowsCut: [], sheetsNotRead: [] }, false, {
+        includeHidden: true,
+      }),
+    ).toBe('1 hidden sheet ("Secret") not read.');
+
+    // At the whole-file limit, never tell the model to use run_analysis for the whole file.
+    const pastWhole = notReadLineOfParts(
+      { hiddenSheets: [], rowsCut: [{ sheet: "", from: 200_001 }], sheetsNotRead: [] },
+      false,
+      { atWholeLimit: true },
+    );
+    expect(pastWhole).toContain("200,000-row");
+    expect(pastWhole).not.toContain("use run_analysis");
 
     const summary = notReadSummary([
       { name: "a.xlsx", notRead: twenty ?? "" },
@@ -114,7 +142,8 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
     const outside = howToJudge(null, true);
     expect(withPartial).toContain("speaking for a whole");
     expect(withoutPartial).not.toContain("speaking for a whole");
-    expect(outside).toContain("whole-file claims");
+    expect(outside).toContain("speaking for a whole");
+    expect(outside).toContain("outside the run");
     expect(outside).toContain("notRead");
   });
 
@@ -152,14 +181,107 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
     expect(wide.sheets[0]?.rows.length).toBeLessThan(200);
   });
 
-  test("updated rows-cut strings read cleanly in English and Simplified Chinese", () => {
+  test("updated rows-cut and CSV unread count strings read cleanly in English and Simplified Chinese", () => {
     expect(translate("en", "claim.reason.rows-cut", { detail: "Sales.xlsx" })).toBe(
-      "Not checked: “Sales.xlsx” has rows or sheets that weren’t read.",
+      "Not checked: “Sales.xlsx” goes past the 200,000-row limit. Split it into smaller sheets or files, then check again.",
     );
     expect(translate("zh-CN", "claim.reason.rows-cut", { detail: "Sales.xlsx" })).toBe(
-      "未核对：“Sales.xlsx”中有部分行或工作表未读取。",
+      "未核对：“Sales.xlsx”超出了 200,000 行上限。将其拆分为更小的工作表或文件后再重新核对。",
     );
+    const csvUnread = [
+      {
+        id: "1",
+        name: "huge.csv",
+        reason: "parts" as const,
+        extension: ".csv",
+        documentId: "1",
+        pages: [],
+        parts: { hiddenSheets: [], rowsCut: [{ sheet: "", from: 20_001 }], sheetsNotRead: [] },
+      },
+    ];
+    expect(unreadPartsCounts(csvUnread, (k, p) => translate("en", k, p))).toEqual([
+      "1 file has rows that weren’t read",
+    ]);
+    expect(unreadPartsCounts(csvUnread, (k, p) => translate("zh-CN", k, p))).toEqual([
+      "1 个文件有部分行未读取",
+    ]);
   });
+
+  test("exact boundary counts: 200,000 / 200,001 CSV, 20,000 / 20,001 rows, and 20 / 21 sheets", async () => {
+    const csvLines = (totalRows: number): Uint8Array => {
+      const lines = new Array<string>(totalRows);
+      lines[0] = "k,v";
+      for (let i = 1; i < totalRows; i++) lines[i] = `r${i},${i}`;
+      return new TextEncoder().encode(lines.join("\n"));
+    };
+
+    // 200,000 rows: NOT cut at whole-file limit; 200,001 rows: cut.
+    const exact200k = extractCsv(csvLines(200_000), WHOLE_TABLE_LIMITS);
+    expect(exact200k.workbook.truncated).toBe(false);
+    expect(exact200k.workbook.rowsCut).toEqual([]);
+    const exact200kWhole = workbookToWholeTable(exact200k.workbook, false);
+    const exactSheet = exact200kWhole.sheets[0];
+    if (!exactSheet) throw new Error("Expected sheet for exact 200k CSV.");
+    expect(exactSheet.cut).toBe(false);
+    const exact200kRead = readRange(
+      wholeSheetRows(exactSheet),
+      WHOLE,
+      WHOLE_TABLE_LIMITS,
+      exactSheet.cut,
+    );
+    expect(exact200kRead?.cut).toBe(false);
+    expect(exact200kRead?.rows.length).toBe(199_999);
+
+    const over200k = extractCsv(csvLines(200_001), WHOLE_TABLE_LIMITS);
+    expect(over200k.workbook.truncated).toBe(true);
+    expect(over200k.workbook.rowsCut).toEqual([{ sheet: "", from: 200_001 }]);
+    const over200kWhole = workbookToWholeTable(over200k.workbook, false);
+    const overSheet = over200kWhole.sheets[0];
+    if (!overSheet) throw new Error("Expected sheet for 200,001 CSV.");
+    expect(overSheet.cut).toBe(true);
+    const over200kRead = readRange(
+      wholeSheetRows(overSheet),
+      WHOLE,
+      WHOLE_TABLE_LIMITS,
+      overSheet.cut,
+    );
+    expect(over200kRead?.cut).toBe(true);
+
+    // 20,000 vs 20,001 rows at index limit (CSV and XLSX).
+    const exact20kCsv = extractCsv(csvLines(20_000));
+    expect(exact20kCsv.workbook.truncated).toBe(false);
+    expect(exact20kCsv.workbook.rowsCut).toEqual([]);
+    const over20kCsv = extractCsv(csvLines(20_001));
+    expect(over20kCsv.workbook.truncated).toBe(true);
+    expect(over20kCsv.workbook.rowsCut).toEqual([{ sheet: "", from: 20_001 }]);
+
+    const exact20kXlsx = await extractXlsx(
+      xlsxOf([{ name: "Data", rows: makeSheetRows("D", 19_999) }]),
+    );
+    expect(exact20kXlsx.workbook.truncated).toBe(false);
+    expect(exact20kXlsx.workbook.rowsCut).toEqual([]);
+    const over20kXlsx = await extractXlsx(
+      xlsxOf([{ name: "Data", rows: makeSheetRows("D", 20_000) }]),
+    );
+    expect(over20kXlsx.workbook.truncated).toBe(true);
+    expect(over20kXlsx.workbook.rowsCut).toEqual([{ sheet: "Data", from: 20_001 }]);
+
+    // 20 vs 21 sheets (each 1,000 rows: 20,000 fits exactly; 21st sheet is unread).
+    const makeNSheets = (n: number) =>
+      xlsxOf(
+        Array.from({ length: n }, (_, i) => ({
+          name: `S${i + 1}`,
+          rows: makeSheetRows(`S${i + 1}`, 999),
+        })),
+      );
+    const twenty = await extractXlsx(makeNSheets(20));
+    expect(twenty.workbook.truncated).toBe(false);
+    expect(twenty.workbook.sheetsNotRead).toEqual([]);
+    expect(twenty.workbook.rowsCut).toEqual([]);
+    const twentyOne = await extractXlsx(makeNSheets(21));
+    expect(twentyOne.workbook.truncated).toBe(true);
+    expect(twentyOne.workbook.sheetsNotRead).toEqual(["S21"]);
+  }, 60_000);
 });
 
 describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)", () => {
@@ -539,18 +661,33 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
         reason: "rows-cut",
         detail: csvDoc.name,
       });
+      // Item 8: rows-cut keeps the file's version so shrinking the file re-offers the sentence.
+      expect(spans[0]?.check.versions).toEqual([
+        { documentId: csvDoc.id, contentHash: csvDoc.contentHash },
+      ]);
+      await writeFile(csvPath, "Item,Amount\nAlpha0,10\nAlpha1,20\n", "utf8");
+      await addAndProcess(core, [csvPath]);
+      const retask = structured<{ sentences: { text: string }[] }>(
+        await client.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      expect(retask.sentences).toHaveLength(1);
     } finally {
       await core.close();
     }
 
     // Built-in check: even if model also cites a Passage, a Supported verdict whose run_analysis
-    // was cut is downgraded to not-checked (rows-cut).
+    // was cut is downgraded to not-checked (rows-cut); searched cut Document gets notRead on its
+    // search result while a PDF check in the same Library gets +0 bytes (Item 4).
     const checkDir = await createTempDataFolder();
     let seenPrompt = "";
+    const seenSearchTexts: string[] = [];
     let seenRunText = "";
     const model = scriptedModel((call) => {
       if (!seenPrompt) seenPrompt = call.prompt;
       const searches = call.results.filter((r) => r.tool === "search_documents");
+      for (const s of searches) {
+        if (!seenSearchTexts.includes(s.text)) seenSearchTexts.push(s.text);
+      }
       const passages = searches.flatMap((s) => shownPassages(s.text));
       if (passages.length === 0) {
         return { calls: [{ tool: "search_documents", input: { query: "Item Amount Alpha0" } }] };
@@ -617,8 +754,10 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
         claim: "The file contains 200,000 rows in total.",
         scope: { documentIds: [csvDoc.id], folderIds: [], tagIds: [] },
       });
-      expect(seenPrompt).toContain("Read in part:");
-      expect(seenPrompt).toContain(csvDoc.name);
+      const allSearchText = seenSearchTexts.join("\n");
+      expect(allSearchText).toContain("Read in part:");
+      expect(allSearchText).toContain(csvDoc.name);
+      expect(allSearchText).toContain("speaking for a whole");
       expect(seenRunText).toContain("cut:");
       expect(result).toMatchObject({
         verdict: "not-checked",
@@ -628,5 +767,267 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
     } finally {
       await builtInCore.close();
     }
+  }, 90_000);
+
+  test("Item 1a/2/3/4: empty sheets in both paths, per-run uncovered sheets, unindexed sheet citation pageFrom=null, and +0 bytes on PDF check beside cut CSV", async () => {
+    const runtime = createFakeAnalysisRuntime({
+      answer: (job) => {
+        const maxVal = job.inputs.reduce((best, input) => {
+          if (input.kind !== "table") return best;
+          for (const row of input.rows) {
+            const n = Number(row[1] ?? 0);
+            if (n > best) best = n;
+          }
+          return best;
+        }, 0);
+        return {
+          output: {
+            results: [
+              { kind: "figure", name: "max_amount", label: "Max", unit: null, value: maxVal },
+            ],
+          },
+        };
+      },
+    });
+    const { core, dataDir } = await startAgentsCore(checkingModel({}, []), {
+      analysisRuntime: runtime,
+    });
+    try {
+      const fullXlsx = xlsxOf([
+        { name: "A", rows: makeSheetRows("A", 5) },
+        { name: "Empty", rows: [] },
+        { name: "B", rows: makeSheetRows("B", 5) },
+      ]);
+      const cutXlsx = xlsxOf([
+        { name: "Data", rows: makeSheetRows("D", 19_999) },
+        { name: "Blank", rows: [] },
+        {
+          name: "Late",
+          rows: [
+            ["Item", "Amount"],
+            ...Array.from({ length: 10 }, (_, i) => [`L-${i + 1}`, i + 1]),
+            ["L-11", 50_000],
+          ],
+        },
+      ]);
+      const fullPath = await writeSourceFile(dataDir, "full.xlsx", fullXlsx);
+      const cutPath = await writeSourceFile(dataDir, "cut.xlsx", cutXlsx);
+      const [fullDoc, cutDoc] = await addAndProcess(core, [fullPath, cutPath]);
+      if (!fullDoc || !cutDoc) throw new Error("Expected full.xlsx and cut.xlsx to process.");
+
+      // cut.xlsx: Data fills the 20,000-row index; Late is unread.
+      expect(cutDoc.unreadParts?.sheetsNotRead).toContain("Late");
+      // full.xlsx: read whole; workbook facts keep Empty.
+      expect(fullDoc.unreadParts).toBeNull();
+
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "Sheets", description: "" });
+      await core.assignDocumentGroup(fullDoc.id, folder.id);
+      await core.assignDocumentGroup(cutDoc.id, folder.id);
+      const { launch } = await core.connectAgent({
+        name: "Agent",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const client = await connectModernAgent(launch);
+
+      // Item 2: indexed path lists all 3 sheets including Empty marked (empty).
+      const fullRun = structured<{ id: string | null; report: string }>(
+        await client.callTool({
+          name: "run_analysis",
+          arguments: {
+            title: "Read A",
+            inputs: [{ name: "a", documentId: fullDoc.id, sheet: "A" }],
+            code: 'result("m", 1)',
+          },
+        }),
+      );
+      expect(fullRun.report).toContain(
+        `Workbook "${fullDoc.name}" sheets (3): "A", "Empty" (empty), "B".`,
+      );
+      expect(fullRun.report).toContain(
+        'This run read sheet "A" only; not in this run: "Empty" (empty), "B".',
+      );
+
+      // Item 1a: cut.xlsx reading Data only says plainly what was NOT in this run.
+      const dataOnly = structured<{ id: string | null; report: string }>(
+        await client.callTool({
+          name: "run_analysis",
+          arguments: {
+            title: "Data max",
+            inputs: [{ name: "d", documentId: cutDoc.id, sheet: "Data" }],
+            code: 'result("max_amount", 19999)',
+          },
+        }),
+      );
+      expect(dataOnly.report).toContain(
+        `Workbook "${cutDoc.name}" sheets (3): "Data", "Blank" (empty), "Late".`,
+      );
+      expect(dataOnly.report).toContain(
+        'This run read sheet "Data" only; not in this run: "Blank" (empty), "Late".',
+      );
+
+      // Item 3: reading unindexed sheet Late lands evidence naming Late with pageFrom=null (never Data's page 1).
+      const { mindId } = structured<{ mindId: string }>(
+        await client.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Late check",
+            folderId: folder.id,
+            markdown: "The largest amount on Late is 50,000.",
+          },
+        }),
+      );
+      const task = structured<{ task: string; sentences: { n: number }[] }>(
+        await client.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const lateRun = structured<{ id: string | null; report: string }>(
+        await client.callTool({
+          name: "run_analysis",
+          arguments: {
+            title: "Late max",
+            inputs: [{ name: "l", documentId: cutDoc.id, sheet: "Late" }],
+            code: 'result("max_amount", 50000)',
+          },
+        }),
+      );
+      expect(lateRun.id).not.toBeNull();
+      expect(lateRun.report).toContain("50,000");
+
+      const lateReported = structured<{ marked: number; unconfirmed: number[] }>(
+        await client.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: task.task,
+            results: [
+              {
+                n: task.sentences[0]?.n ?? 1,
+                verdict: "supported",
+                run: lateRun.id ?? undefined,
+                explanation: "Late holds 50,000.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(lateReported.marked).toBe(1);
+      expect(lateReported.unconfirmed).toEqual([]);
+      const noteClient = await connectToMind(core, mindId);
+      await noteClient.settled();
+      const lateSpan = claimSpans(readMind(noteClient))[0];
+      expect(lateSpan?.check.state).toBe("supported");
+      expect(lateSpan?.check.evidence?.pageFrom).toBeNull();
+      expect(lateSpan?.check.evidence?.pageTo).toBeNull();
+      expect(lateSpan?.check.evidence?.location).toEqual({
+        kind: "rows",
+        sheet: "Late",
+        from: 1,
+        to: 12,
+      });
+
+      // Reading Data + Late in the same run lists both read and only Blank (empty) outside.
+      const bothRun = structured<{ id: string | null; report: string }>(
+        await client.callTool({
+          name: "run_analysis",
+          arguments: {
+            title: "All max",
+            inputs: [
+              { name: "d", documentId: cutDoc.id, sheet: "Data" },
+              { name: "l", documentId: cutDoc.id, sheet: "Late" },
+            ],
+            code: 'result("max_amount", 50000)',
+          },
+        }),
+      );
+      expect(bothRun.report).toContain(
+        'This run read sheets "Data", "Late" only; not in this run: "Blank" (empty).',
+      );
+    } finally {
+      await core.close();
+    }
+
+    // Item 4: a cut CSV in the Library adds +0 bytes to a built-in check of an unrelated prose Document.
+    const runProseCheck = async (withCutCsv: boolean) => {
+      const dir = await createTempDataFolder();
+      let prompt = "";
+      let searchText = "";
+      const model = scriptedModel((call) => {
+        if (!prompt) prompt = call.prompt;
+        const searches = call.results.filter((r) => r.tool === "search_documents");
+        if (!searchText && searches[0]) searchText = searches[0].text;
+        const passages = searches.flatMap((s) => shownPassages(s.text));
+        if (passages.length === 0) {
+          return { calls: [{ tool: "search_documents", input: { query: "harbour revenue 42" } }] };
+        }
+        if (call.results.some((r) => r.tool === "cite")) {
+          return {
+            text: [
+              "Details: $42M / $42M, same",
+              "Verdict: supported",
+              "Units: same",
+              "Sign: none",
+              "Explanation: The harbour report states revenue was $42M [^1].",
+              "Evidence: [1]",
+              "Working: none",
+            ].join("\n"),
+          };
+        }
+        return {
+          calls: [
+            {
+              tool: "cite",
+              input: {
+                citations: [
+                  {
+                    marker: 1,
+                    passage: passages[0]?.id ?? "P1",
+                    quote: "Harbour revenue reached $42M in 2025.",
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      });
+      const builtIn = startCore(dir, {
+        createChatModel: scriptedModels(model).createChatModel,
+      });
+      builtIn.on(
+        "consent.requested",
+        (asked) => void builtIn.respondToConsent(asked.requestId, true),
+      );
+      try {
+        await builtIn.saveChatProvider({
+          kind: "anthropic",
+          apiKey: "test-key",
+          modelId: "claude-haiku-5-5",
+        });
+        const files = [
+          await writeSourceFile(dir, "harbour.md", "Harbour revenue reached $42M in 2025."),
+        ];
+        if (withCutCsv) {
+          const lines = [
+            "Code,Qty",
+            ...Array.from({ length: 20_500 }, (_, i) => `sku${50_000 + i},${700_000 + i}`),
+          ];
+          files.push(await writeSourceFile(dir, "big.csv", lines.join("\n")));
+        }
+        await addAndProcess(builtIn, files);
+        const res = await builtIn.checkClaim({
+          claim: "Harbour revenue reached $42M in 2025.",
+        });
+        expect(res.verdict).toBe("supported");
+        return { prompt, searchText };
+      } finally {
+        await builtIn.close();
+      }
+    };
+    const withoutCsv = await runProseCheck(false);
+    const withCsv = await runProseCheck(true);
+    expect(withCsv.prompt).toBe(withoutCsv.prompt);
+    expect(withCsv.searchText).toBe(withoutCsv.searchText);
+    expect(withCsv.searchText).not.toContain("Read in part:");
+    expect(withCsv.searchText).not.toContain("speaking for a whole");
   }, 90_000);
 });

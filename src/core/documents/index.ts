@@ -106,6 +106,7 @@ import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
+import { notReadLineOfParts } from "./notRead";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import {
@@ -3514,7 +3515,43 @@ export function createDocuments(options: DocumentsOptions) {
     fillTextFingerprints,
     readFileText,
     readWholeTable,
+    /** Releases cached whole-file table reads once a check ends (#3962). */
+    clearWholeTables(): void {
+      wholeTables.clear();
+    },
     textCopies,
+
+    /**
+     * Live non-missing Documents among `documentIds` with unread visible parts, in one SQL query
+     * (no per-Document tag/folder/version subqueries, #3962). Preserves `documentIds` order.
+     */
+    unreadPartial(
+      documentIds?: readonly string[],
+    ): { id: string; name: string; notRead: string }[] {
+      if (documentIds && documentIds.length === 0) return [];
+      const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
+      const rows = db.all<{
+        id: string;
+        name: string;
+        unread_parts: string | null;
+      }>(
+        `SELECT id, name, unread_parts FROM documents
+         WHERE ${where} AND file_status <> 'missing' AND unread_parts IS NOT NULL`,
+        params,
+      );
+      const byId = new Map<string, { id: string; name: string; notRead: string }>();
+      for (const row of rows) {
+        const parts = parseUnreadParts(row.unread_parts);
+        const unknown = row.unread_parts !== null && parts === null;
+        const line = notReadLineOfParts(parts, unknown);
+        if (line) byId.set(row.id, { id: row.id, name: row.name, notRead: line });
+      }
+      if (!documentIds) return [...byId.values()];
+      return documentIds.flatMap((id) => {
+        const hit = byId.get(id);
+        return hit ? [hit] : [];
+      });
+    },
 
     /** The live Documents (of these, or all of them) that failed, have no text or were read in part: the few `findUnreadDocuments` looks at. */
     unread(documentIds?: readonly string[]): Document[] {

@@ -3557,6 +3557,7 @@ export function createCore(adapters: CoreAdapters): Core {
       searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds ?? undefined),
       savedBySearch: (documentId) => documents.getMany([documentId])[0]?.web?.origin === "search",
       getMany: (documentIds) => documents.getMany(documentIds),
+      unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       citationSource: (passageId) => documents.citationSource(passageId),
       pageTexts: (documentId, contentHash, from, to) =>
         documents.pageTexts(documentId, contentHash, from, to),
@@ -7371,6 +7372,7 @@ export function createCore(adapters: CoreAdapters): Core {
             ...(notRead !== null && { notRead }),
           };
         }),
+      unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       liveDocuments: () => documents.names(),
       mindBlocks: (mindId, look) => content.peek(mindId, look),
       editMind: (mindId, change) => content.edit(mindId, change),
@@ -7788,6 +7790,20 @@ export function createCore(adapters: CoreAdapters): Core {
         : { title: fallback || untitled, deleted: true };
     };
   };
+  let activeBuiltInChecks = 0;
+  const activeOwnChecks = new Set<string>();
+  const releaseWholeTablesIfIdle = () => {
+    if (activeBuiltInChecks === 0 && activeOwnChecks.size === 0) documents.clearWholeTables();
+  };
+  const withWholeTableRelease = async <T>(run: () => Promise<T>): Promise<T> => {
+    activeBuiltInChecks += 1;
+    try {
+      return await run();
+    } finally {
+      activeBuiltInChecks -= 1;
+      releaseWholeTablesIfIdle();
+    }
+  };
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
@@ -7804,10 +7820,20 @@ export function createCore(adapters: CoreAdapters): Core {
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     onActivity: (listener) => events.on("agents.activity", listener),
-    started: (event) => events.emit("agents.ownCheckStarted", event),
-    ended: (end) => events.emit("agents.ownCheck", end),
+    started: (event) => {
+      activeOwnChecks.add(event.mindId);
+      events.emit("agents.ownCheckStarted", event);
+    },
+    ended: (end) => {
+      activeOwnChecks.delete(end.mindId);
+      releaseWholeTablesIfIdle();
+      events.emit("agents.ownCheck", end);
+    },
     progressed: (progress) => events.emit("agents.ownCheckProgress", progress),
-    replyEnded: (end) => events.emit("agents.replyCheck", end),
+    replyEnded: (end) => {
+      releaseWholeTablesIfIdle();
+      events.emit("agents.replyCheck", end);
+    },
     titleOf: hostedTitleOf,
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
@@ -9057,18 +9083,23 @@ export function createCore(adapters: CoreAdapters): Core {
     checkClaim: (input) => inFlow("check-claim", () => checks.checkClaim(input)),
     chooseRecordCiteSource: (input) =>
       inFlow("check-claim", () => checks.chooseRecordCiteSource(input)),
-    verifyDocument: (input) => inFlow("verify", () => checks.verifyDocument(input)),
+    verifyDocument: (input) =>
+      inFlow("verify", () => withWholeTableRelease(() => checks.verifyDocument(input))),
     findClaims: (input) => inFlow("verify", () => checks.findClaims(input)),
-    verifyClaims: (input) => inFlow("verify", () => checks.verifyClaims(input)),
+    verifyClaims: (input) =>
+      inFlow("verify", () => withWholeTableRelease(() => checks.verifyClaims(input))),
     planContradictionCheck: (mindId) => checks.planContradictionCheck(mindId),
     checkContradictions: (input) =>
-      inFlow("contradictions", () => checks.checkContradictions(input)),
+      inFlow("contradictions", () =>
+        withWholeTableRelease(() => checks.checkContradictions(input)),
+      ),
     planMindCheck: (mindId, mode, allDocuments, figureIds, blockIds) =>
       checks.planMindCheck(mindId, mode, allDocuments, figureIds, blockIds),
     holdMindCheck: async (input) => checks.holdMindCheck(input),
     waitForCheckDocuments: (input) => checks.waitForCheckDocuments(input),
     findMindClaims: (input) => inFlow("check-mind", () => checks.findMindClaims(input)),
-    checkMind: (input) => inFlow("check-mind", () => checks.checkMind(input)),
+    checkMind: (input) =>
+      inFlow("check-mind", () => withWholeTableRelease(() => checks.checkMind(input))),
     libraryListsVersion: async (mindId) => userLibraryVersion(mindId),
     getFigureSchedule: async (mindId) => readFigureSchedule(mindId),
     getFigureScheduleChange: async (mindId, since) => figureScheduleChangeFor(mindId, since),

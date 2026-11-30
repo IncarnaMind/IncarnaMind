@@ -38,7 +38,7 @@ import type {
   ThirdPartyReason,
 } from "../../api";
 import type { Evidence, EvidenceScope } from "../../documents/evidence";
-import { notReadLineOfDocument, notReadSummary } from "../../documents/notRead";
+import { notReadSummary } from "../../documents/notRead";
 import type { Language } from "../../language";
 import type { LibraryLists } from "../../library/lists";
 import {
@@ -91,6 +91,9 @@ export interface ClaimCheckDependencies {
     searchableBySize(documentIds: readonly string[] | null): { id: string; name: string }[];
     savedBySearch(documentId: string): boolean;
     getMany?(documentIds: readonly string[]): Document[];
+    unreadPartial?(
+      documentIds?: readonly string[],
+    ): { id: string; name: string; notRead: string }[];
     names?(): readonly import("../../../shared/citations").LiveDocument[];
     /** Whether a sheet or a CSV file is among the Documents to search. */
     searchableHasSheets?(documentIds: readonly string[] | null): boolean;
@@ -295,6 +298,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
     session,
     decisions,
     citedShown,
+    citedDocumentIds,
     citedByTool,
     looked,
     searches,
@@ -396,15 +400,14 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       },
     },
   ];
-  const scopeDocIds =
-    request.scope.documentIds ?? deps.documents.searchableBySize(null).map((each) => each.id);
+  // Only Documents this check cites get notRead in the opening prompt; searched Documents carry
+  // theirs on their own search result so an unrelated cut file adds 0 bytes to other checks (#3962).
   const notRead =
-    deps.documents.getMany && scopeDocIds.length > 0
+    deps.documents.unreadPartial && citedDocumentIds.length > 0
       ? notReadSummary(
-          deps.documents.getMany(scopeDocIds).flatMap((doc) => {
-            const line = notReadLineOfDocument(doc);
-            return line ? [{ name: doc.name, notRead: line }] : [];
-          }),
+          deps.documents
+            .unreadPartial(citedDocumentIds)
+            .map(({ name, notRead: line }) => ({ name, notRead: line })),
         )
       : null;
   let reply = "";

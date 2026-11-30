@@ -242,6 +242,10 @@ function workedOut({ reading, calculated, label, analysisRecord }: CheckFigure) 
 const ID_KEYS: ReadonlySet<string> = new Set(["passageId", "documentId", "contentHash"]);
 
 /** The message a check's Run is given: the sentence, its paragraph, and what it already cites. */
+/** Rule appended only when a check cites or searches a partially read Document (#3962). */
+export const WHOLE_CLAIM_RULE =
+  "A sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: work it out over the whole file with run_analysis, and if parts remain unread or hidden, never mark it supported — state what wasn't read.";
+
 export function claimPrompt(input: {
   claim: string;
   context?: string;
@@ -291,13 +295,7 @@ export function claimPrompt(input: {
           "",
         ]
       : []),
-    ...(input.notRead
-      ? [
-          input.notRead,
-          "A sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: work it out over the whole file with run_analysis, and if parts remain unread or hidden, never mark it supported — state what wasn't read.",
-          "",
-        ]
-      : []),
+    ...(input.notRead ? [input.notRead, WHOLE_CLAIM_RULE, ""] : []),
     "The sentence to check:",
     tagged("sentence", input.claim.trim(), "", CHECK_TAGS),
     ...(worked.length > 0

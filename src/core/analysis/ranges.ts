@@ -155,7 +155,7 @@ export function readRange(
   rows: ReadonlyMap<number, readonly AnalysisCell[]>,
   bounds: RangeBounds,
   limits = { rows: MAX_ROWS, cells: MAX_CELLS },
-  sourceCut = false,
+  sourceCut?: boolean,
 ): ReadRange | null {
   const numbers = [...rows.keys()]
     .filter((row) => row >= bounds.firstRow && (bounds.lastRow === null || row <= bounds.lastRow))
@@ -190,7 +190,8 @@ export function readRange(
     (sum, row) => sum + row.filter((cell) => cell !== null).length,
     0,
   );
-  const sheetCut = sourceCut || rows.size >= limits.rows || cells >= limits.cells;
+  const sheetCut =
+    sourceCut !== undefined ? sourceCut : rows.size > limits.rows || cells > limits.cells;
   const toTheEnd = bounds.lastRow === null || bounds.lastRow > lastStored;
   const lastRead = read.at(-1) ?? headingRow;
   return {

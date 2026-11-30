@@ -121,6 +121,21 @@ const text = (value: unknown): string => (typeof value === "string" ? value.trim
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+interface WorkbookSheetEntry {
+  name: string;
+  empty?: true;
+}
+
+interface WorkbookRunMeta {
+  documentId: string;
+  documentName: string;
+  sheets: readonly WorkbookSheetEntry[];
+  sheetRead: string | null;
+  unread: UnreadParts | null;
+  unknown: boolean;
+  atWholeLimit: boolean;
+}
+
 type Read =
   | {
       ok: true;
@@ -128,8 +143,8 @@ type Read =
       /** What the Answer keeps of it; null for a list of the Library, which is no Document's. */
       record: Omit<AnalysisRangeInput, "sha256"> | Omit<AnalysisFigureInput, "sha256"> | null;
       library?: string;
-      /** One short workbook note (all sheet names / unread parts) for `analysisReport` (#3962). */
-      note?: { key: string; text: string };
+      /** Workbook sheet list and unread status for per-run coverage notes in `analysisReport` (#3962). */
+      workbook?: WorkbookRunMeta;
     }
   | { ok: false; problem: string };
 
@@ -181,19 +196,53 @@ function sheetListText(names: readonly string[]): string {
   return `${shown.join(", ")}${left > 0 ? `, …and ${left} more` : ""}`;
 }
 
+function sheetEntriesText(entries: readonly WorkbookSheetEntry[]): string {
+  const shown = entries
+    .slice(0, MAX_REPORTED_SHEETS)
+    .map((each) => (each.empty ? `"${each.name}" (empty)` : `"${each.name}"`));
+  const left = entries.length - shown.length;
+  return `${shown.join(", ")}${left > 0 ? `, …and ${left} more` : ""}`;
+}
+
+/** One sheet list for both indexed and whole-file paths, including empty sheets (#3962). */
+function indexedSheetList(
+  units: readonly UnitText[],
+  sheets: readonly (string | null)[],
+  parts: UnreadParts | null,
+): WorkbookSheetEntry[] {
+  const stored = units[0]?.label?.workbook?.sheets;
+  if (stored && stored.length > 0) return stored;
+  return [
+    ...sheets.flatMap((each) => (each ? [{ name: each }] : [])),
+    ...(parts?.sheetsNotRead ?? []).map((name) => ({ name })),
+  ];
+}
+
 function workbookNote(
   documentName: string,
-  visibleSheets: readonly string[],
+  visibleSheets: readonly WorkbookSheetEntry[],
+  sheetsRead: readonly string[],
   unread: UnreadParts | null,
   unknown = false,
+  atWholeLimit = false,
 ): string | null {
   const parts: string[] = [];
   if (visibleSheets.length > 1) {
     parts.push(
-      `Workbook "${documentName}" sheets (${visibleSheets.length}): ${sheetListText(visibleSheets)}.`,
+      `Workbook "${documentName}" sheets (${visibleSheets.length}): ${sheetEntriesText(visibleSheets)}.`,
     );
+    if (sheetsRead.length > 0) {
+      const readSet = new Set(sheetsRead);
+      const outside = visibleSheets.filter((each) => !readSet.has(each.name));
+      if (outside.length > 0) {
+        const readNames = sheetListText(sheetsRead);
+        parts.push(
+          `This run read ${sheetsRead.length === 1 ? "sheet" : "sheets"} ${readNames} only; not in this run: ${sheetEntriesText(outside)}.`,
+        );
+      }
+    }
   }
-  const notRead = notReadLineOfParts(unread, unknown);
+  const notRead = notReadLineOfParts(unread, unknown, { atWholeLimit, includeHidden: true });
   if (notRead) parts.push(notRead);
   return parts.length > 0 ? parts.join(" ") : null;
 }
@@ -227,8 +276,18 @@ export function rangeInput(
       ? [unit.page]
       : [],
   );
+  const sourceOnSheet =
+    named === null ||
+    units.some(
+      (unit) =>
+        unit.kind === "rows" &&
+        unit.page !== null &&
+        unit.page === source.pageFrom &&
+        (unit.label?.sheet ?? null) === named,
+    );
   const pageFrom =
-    heading?.page ?? (readPages.length > 0 ? Math.min(...readPages) : source.pageFrom);
+    heading?.page ??
+    (readPages.length > 0 ? Math.min(...readPages) : sourceOnSheet ? source.pageFrom : null);
   const pageTo =
     pageFrom === null
       ? null
@@ -250,7 +309,11 @@ export function rangeInput(
     },
     quote:
       heading?.text.split("\n")[headingLine] ??
-      (wholeSheet?.headerQuote ? wholeSheet.headerQuote : source.text),
+      (wholeSheet?.headerQuote
+        ? wholeSheet.headerQuote
+        : sourceOnSheet
+          ? source.text
+          : read.columns.join("\t") || named || source.documentName),
     check: "found",
     checkReason: null,
   };
@@ -372,9 +435,13 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
           problem: `the range has no rows under its headings in ${source.documentName}`,
         };
       }
-      const visibleNames = [
-        ...file.sheets.flatMap((each) => (each.name ? [each.name] : [])),
-        ...file.sheetsNotRead,
+      const visibleSheets: WorkbookSheetEntry[] = [
+        ...file.sheets.flatMap((each) =>
+          each.name
+            ? [{ name: each.name, ...(each.rows.length === 0 ? { empty: true as const } : {}) }]
+            : [],
+        ),
+        ...file.sheetsNotRead.map((name) => ({ name })),
       ];
       const remainingUnread: UnreadParts | null =
         file.hiddenSheets.length > 0 || file.rowsCut.length > 0 || file.sheetsNotRead.length > 0
@@ -384,11 +451,18 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
               sheetsNotRead: file.sheetsNotRead,
             }
           : null;
-      const noteText = workbookNote(source.documentName, visibleNames, remainingUnread, false);
       return {
         ok: true,
         ...rangeInput(name, source, units, named, read, target),
-        ...(noteText && { note: { key: source.documentId, text: noteText } }),
+        workbook: {
+          documentId: source.documentId,
+          documentName: source.documentName,
+          sheets: visibleSheets,
+          sheetRead: named,
+          unread: remainingUnread,
+          unknown: false,
+          atWholeLimit: true,
+        },
       };
     };
 
@@ -436,20 +510,24 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         problem: `the range has no rows under its headings in ${source.documentName}`,
       };
     }
-    const visibleNames = [
-      ...sheets.flatMap((each) => (each ? [each] : [])),
-      ...(parts?.sheetsNotRead ?? []),
-    ];
+    const visibleSheets = indexedSheetList(units, sheets, parts);
     const remainingParts =
       parts &&
       (parts.hiddenSheets.length > 0 || parts.sheetsNotRead.length > 0 || parts.rowsCut.length > 0)
         ? parts
         : null;
-    const noteText = workbookNote(source.documentName, visibleNames, remainingParts, unreadUnknown);
     return {
       ok: true,
       ...rangeInput(name, source, units, named, read),
-      ...(noteText && { note: { key: source.documentId, text: noteText } }),
+      workbook: {
+        documentId: source.documentId,
+        documentName: source.documentName,
+        sheets: visibleSheets,
+        sheetRead: named,
+        unread: remainingParts,
+        unknown: unreadUnknown,
+        atWholeLimit: false,
+      },
     };
   };
 
@@ -596,11 +674,36 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
             ]
           : [],
       );
-      const workbookNotes = [
-        ...new Map(
-          ok.flatMap((read) => (read.note ? [[read.note.key, read.note.text] as const] : [])),
-        ).values(),
-      ];
+      const byWorkbook = new Map<string, { meta: WorkbookRunMeta; sheetsRead: string[] }>();
+      for (const read of ok) {
+        if (!read.workbook) continue;
+        const { documentId, sheetRead } = read.workbook;
+        const existing = byWorkbook.get(documentId);
+        if (!existing) {
+          byWorkbook.set(documentId, {
+            meta: read.workbook,
+            sheetsRead: sheetRead ? [sheetRead] : [],
+          });
+        } else {
+          if (read.workbook.atWholeLimit && !existing.meta.atWholeLimit) {
+            existing.meta = read.workbook;
+          }
+          if (sheetRead && !existing.sheetsRead.includes(sheetRead)) {
+            existing.sheetsRead.push(sheetRead);
+          }
+        }
+      }
+      const workbookNotes = [...byWorkbook.values()].flatMap(({ meta, sheetsRead }) => {
+        const text = workbookNote(
+          meta.documentName,
+          meta.sheets,
+          sheetsRead,
+          meta.unread,
+          meta.unknown,
+          meta.atWholeLimit,
+        );
+        return text ? [text] : [];
+      });
       return lists.length > 0
         ? libraryRunReport(analysis, lists)
         : analysisReport(

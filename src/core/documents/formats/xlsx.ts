@@ -327,7 +327,8 @@ export async function readWorkbook(
       const cells = elements(element).filter((each) => is(each, "c"));
       if (cells.length === 0) continue;
       if (rowsLeft <= 0 || cellsLeft < cells.length) {
-        rowsCut.push({ sheet: name, from: rowNumber });
+        if (sheet.cells.length === 0) sheetsNotRead.push(name);
+        else rowsCut.push({ sheet: name, from: rowNumber });
         truncated = true;
         break;
       }
@@ -386,6 +387,11 @@ export async function readWorkbook(
       sheet.columnCount = Math.max(sheet.columnCount, end.column + 1);
     }
   }
+  const unreadSet = new Set(sheetsNotRead);
+  const sheetList = sheets.map((sheet) => ({
+    name: sheet.name,
+    ...(sheet.cells.length === 0 && !unreadSet.has(sheet.name) ? { empty: true as const } : {}),
+  }));
   const facts: WorkbookFacts = {
     ...(date1904 ? { date1904: true as const } : {}),
     ...(["1", "true"].includes(calc.iterate ?? "") ? { iterate: true as const } : {}),
@@ -394,6 +400,7 @@ export async function readWorkbook(
     ...(hiddenSheets.length + sheetsNotRead.length > 0
       ? { unread: [...hiddenSheets, ...sheetsNotRead] }
       : {}),
+    ...(sheetList.length > 0 ? { sheets: sheetList } : {}),
   };
   const names = definedNames(workbook, entries);
   if (names.length > 0) facts.names = names;
