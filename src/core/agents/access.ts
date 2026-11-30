@@ -569,6 +569,7 @@ export interface AgentMindCheck extends AgentCheckedNote {
 export interface AgentCheckSentence {
   n: number;
   text: string;
+  cell?: string;
   row?: string;
   column?: string;
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
@@ -648,6 +649,8 @@ export interface AgentReported {
   sentences?: AgentCheckSentence[];
   passages?: AgentCheckPassage[];
   left?: number;
+  /** Updated workbook sheet context when the sheets changed since the last draw (#3920). */
+  sheets?: string[];
 }
 
 /** Code to run over a sheet's or CSV file's rows, or the Library's lists, as `run_analysis` takes it. */
@@ -2473,11 +2476,15 @@ export function createAgentAccess(
     }[]
   > => {
     const scope = task.drawn?.documentIds ?? [];
+    const searchTextOf = (sentence: AgentCheckSentence) =>
+      sentence.cell
+        ? [sentence.row, sentence.column, sentence.text].filter(Boolean).join(" ")
+        : sentence.text;
     const found = await Promise.all(
       task.sentences.map((sentence) =>
         scope.length === 0
           ? []
-          : deps.search(sentence.text, scope, {
+          : deps.search(searchTextOf(sentence), scope, {
               maxPassages: SEARCHED_PASSAGES,
               maxDocuments: SEARCHED_PASSAGES,
               candidates: 30,
@@ -2512,7 +2519,7 @@ export function createAgentAccess(
       return { cited, cites };
     });
     return task.sentences.map((sentence, at) => {
-      const terms = keywordTerms(sentence.text);
+      const terms = keywordTerms(searchTextOf(sentence));
       const searched = (found[at] ?? [])
         .filter((passage) => inScope.has(passage.documentId))
         .sort((a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY))
@@ -2588,6 +2595,8 @@ export function createAgentAccess(
   const tasksGiven: string[] = [];
   /** How many draws this connection made: each run's first is small, so its first marks come soon. */
   let draws = 0;
+  /** The workbook `sheets` text this connection last received, so unchanged sheets aren't resent. */
+  let lastSheetsKey: string | null = null;
 
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
@@ -2599,6 +2608,7 @@ export function createAgentAccess(
     share: CheckShare,
     every: boolean,
     room: number,
+    includeUnchangedSheets = false,
   ): Promise<
     Judged<{
       task: string;
@@ -2620,6 +2630,9 @@ export function createAgentAccess(
     }
     draws += 1;
     const { task, sheets } = drawn.value;
+    const sheetsKey = sheets ? JSON.stringify(sheets) : null;
+    const sentSheets =
+      sheets && (includeUnchangedSheets || sheetsKey !== lastSheetsKey) ? sheets : undefined;
     heldTask = task;
     tasksGiven.push(task);
     let read: Awaited<ReturnType<typeof withPassages>>;
@@ -2631,11 +2644,12 @@ export function createAgentAccess(
       if (heldTask === task) heldTask = null;
       throw error;
     }
-    const fit = fitted(read, room);
+    const fit = fitted(read, Math.max(0, room - (sentSheets ? bytesOf(sentSheets) : 0)));
     if (fit.sentences.length < drawn.value.sentences.length) {
       deps.trim(mindId, task, share, fit.sentences.length);
     }
-    return { ok: true, value: { task, ...fit, ...(sheets && { sheets }) } };
+    if (sentSheets) lastSheetsKey = sheetsKey;
+    return { ok: true, value: { task, ...fit, ...(sentSheets && { sheets: sentSheets }) } };
   };
 
   /**
@@ -5905,6 +5919,7 @@ export function createAgentAccess(
               share,
               input?.again === true,
               DRAWN_RESULT_BYTES - bytesOf(how) - bytesOf(mindName(mind)) - 500,
+              true,
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
