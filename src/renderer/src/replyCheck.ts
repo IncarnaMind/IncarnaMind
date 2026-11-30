@@ -167,9 +167,16 @@ export function useReplyCheckView({
   const agent = run?.pairing ? runnerName({ agent: run.pairing, background: true }) : "";
   const working = run?.state === "working";
   const failed = run?.state === "failed";
+  const problem = run?.problem ?? "failed";
+  const problemKey =
+    problem === "signed-out" && run?.pairing?.client !== "claude-code"
+      ? "agents.ownCheck.problem.signed-out.other"
+      : problem === "plan-limit" && run?.pairing?.client !== "claude-code"
+        ? "agents.ownCheck.problem.plan-limit.other"
+        : (`agents.ownCheck.problem.${problem}` as const);
   const problemText =
     failed && run
-      ? t(`agents.ownCheck.problem.${run.problem ?? "failed"}`, {
+      ? t(problemKey, {
           agent,
           found: run.versions?.found ?? "",
           lowest: run.versions?.lowest ?? "",

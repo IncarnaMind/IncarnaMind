@@ -8682,7 +8682,7 @@ export const en = {
     "Downloads and installs Claude Code from Anthropic into your user folder.",
   "agents.install.short": "Install",
   "agents.install.jobs.title": "Background note checks",
-  "agents.install.jobs.detail": "Needs Claude Code or Codex on this computer.",
+  "agents.install.jobs.detail": "Needs Claude Code, Codex, or OpenCode on this computer.",
   "agents.install.progress.title": "Installing Claude Code…",
   "agents.install.progress.detail":
     "Running Anthropic’s installer into {directory}. This usually takes under a minute.",
@@ -9411,6 +9411,8 @@ export const en = {
     "{agent} didn’t answer on this computer, so the check didn’t start. Try again.",
   "agents.ownCheck.problem.plan-limit":
     "{agent} stopped: your Claude plan or API key has reached its limit. Try again later.",
+  "agents.ownCheck.problem.plan-limit.other":
+    "{agent} stopped: your plan or API key has reached its limit. Try again later.",
   "agents.ownCheck.problem.billing":
     "{agent} stopped: its account can’t be billed. Check its billing, then try again.",
   "agents.ownCheck.problem.compaction":

@@ -649,7 +649,7 @@ export function createAgentServer(
     {
       title: "Check a Note with your own model",
       description:
-        "Check a Note list_minds marks yours, or one the User asked you to check, when they ask if it's right or ask for a check, or when writing it says to: returns its sentences with no result yet and how to judge them. Hand your results to report_check.",
+        "Check a Note list_minds marks yours, the Note this conversation is in, or one the User asked you to check, when they ask if it's right or ask for a check, or when writing it says to: returns its sentences with no result yet and how to judge them. Hand your results to report_check.",
       inputSchema: z.object({
         mindId: z.string(),
         again: z.boolean().optional().describe("Every sentence, results or not, to judge again."),

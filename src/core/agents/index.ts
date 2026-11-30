@@ -743,12 +743,15 @@ export function createAgents(options: AgentsOptions) {
     const key = digest(token).toString("hex");
     const connections = new Set<ServedConnection>();
     const listedWaiters = new Set<() => void>();
+    let listed = false;
     const markToolsListed = () => {
+      listed = true;
       for (const resolve of listedWaiters) resolve();
       listedWaiters.clear();
     };
     const waitForToolsListed = (signal: AbortSignal): Promise<void> => {
       if (signal.aborted) return Promise.reject(signal.reason);
+      if (listed) return Promise.resolve();
       return new Promise<void>((resolve, reject) => {
         const onAbort = () => {
           listedWaiters.delete(onListed);
@@ -1327,8 +1330,13 @@ export function createAgents(options: AgentsOptions) {
       mindId: string,
       stopped?: () => boolean,
       share?: CheckShare,
-    ): { launch: AgentLaunch; end(): Promise<void> } {
-      askedChecks.withdraw(mindId);
+      withdrawAsk = true,
+    ): {
+      launch: AgentLaunch;
+      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      end(): Promise<void>;
+    } {
+      if (withdrawAsk) askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
         kind: "check",
         mindId,
@@ -1347,7 +1355,11 @@ export function createAgents(options: AgentsOptions) {
       turnId: string,
       scopeMindId: string,
       stopped?: () => boolean,
-    ): { launch: AgentLaunch; end(): Promise<void> } {
+    ): {
+      launch: AgentLaunch;
+      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      end(): Promise<void>;
+    } {
       return grantFor(pairingId, {
         kind: "check",
         mindId: replyTargetId(turnId),

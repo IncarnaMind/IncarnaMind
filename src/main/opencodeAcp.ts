@@ -988,12 +988,25 @@ export async function deleteOpenCodeSessions(
   if (sessions.length === 0) return true;
   const version = await opencodeVersion(path, signal);
   if (version.kind !== "ok") return false;
-  const child = await processes.spawn(path, ["acp"], {
+  const child = await processes.spawn(path, ["acp", "--log-level", "none"], {
     cwd,
     env: {
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
       OPENCODE_DISABLE_AUTOUPDATE: "1",
+      OPENCODE_DISABLE_CLAUDE_CODE: "1",
       OPENCODE_CONFIG_CONTENT: JSON.stringify({
+        policies: [
+          { action: "mcp.use", resource: "*", effect: "deny" },
+          { action: "plugin.use", resource: "*", effect: "deny" },
+        ],
+        mcp: {
+          servers: {
+            incarnamind: { type: "local", command: ["true"], disabled: true },
+          },
+        },
+        automations: false,
+        lsp: false,
+        formatter: false,
         snapshots: false,
         share: "disabled",
         update: "disable",

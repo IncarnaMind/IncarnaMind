@@ -1061,8 +1061,8 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     }
   });
 
-  // protects=background Checks exclude OpenCode (sealed to Claude Code and Codex only), so connecting OpenCode keeps the link handoff and never runs OpenCode in the background (#3653); fails_when=checkWithOwnAi starts OpenCode or asks hosted-agents consent for an OpenCode background Check
-  it("excludes OpenCode from background Checks and keeps the link", async () => {
+  // protects=background Checks now run sealed on OpenCode (asking hosted-agents consent once when not yet granted, landing marks with the 6 CHECK_RUN_TOOLS, and falling back to link when OpenCode status/preflight is unsupported) (#3967); fails_when=checkWithOwnAi skips OpenCode or fails to fall back on unsupported
+  it("runs sealed background Checks on OpenCode after hosted-agents consent and falls back to link when unsupported", async () => {
     const run = runner();
     const started = await written(run.adapter);
     const oc = await started.core.connectAgent({
@@ -1072,12 +1072,269 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
       propose: false,
     });
     const asked: string[] = [];
-    started.core.on("consent.requested", (request) => asked.push(request.flow.id));
-    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toEqual({
-      kind: "link",
+    started.core.on("consent.requested", (request) => {
+      asked.push(request.flow.id);
+      void started.core.respondToConsent(request.requestId, true);
     });
-    expect(run.runs).toEqual([]);
-    expect(run.statuses).toEqual([]);
-    expect(asked).toEqual([]);
+    const ended: OwnAiCheckEnd[] = [];
+    started.core.on("agents.ownCheck", (event) => ended.push(event));
+
+    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toEqual({
+      kind: "started",
+      pairing: expect.objectContaining({ id: oc.pairing.id, client: "opencode" }),
+    });
+    await vi.waitFor(() => expect(ended).toHaveLength(1));
+    expect(ended[0]).toMatchObject({
+      mindId: started.mindId,
+      pairingId: oc.pairing.id,
+      outcome: "landed",
+      problem: null,
+    });
+    expect(asked).toEqual(["hosted-agents"]);
+    expect(run.runs[0]?.client).toBe("opencode");
+    expect(run.runs[0]?.tools).toEqual([
+      "check_mind_yourself",
+      "search",
+      "read_passages",
+      "cite",
+      "run_analysis",
+      "report_check",
+    ]);
+
+    // When OpenCode preflight/status reports unsupported, checkWithOwnAi falls back cleanly to link.
+    const unsupportedRun = runner(checks, { kind: "unsupported" });
+    const fallbackStarted = await written(unsupportedRun.adapter);
+    const oc2 = await fallbackStarted.core.connectAgent({
+      name: "OpenCode",
+      client: "opencode",
+      folderIds: [fallbackStarted.coast.id],
+      propose: false,
+    });
+    fallbackStarted.core.on("consent.requested", (request) => {
+      void fallbackStarted.core.respondToConsent(request.requestId, true);
+    });
+    expect(
+      await fallbackStarted.core.checkWithOwnAi(fallbackStarted.mindId, oc2.pairing.id),
+    ).toEqual({ kind: "link" });
+    expect(unsupportedRun.runs).toEqual([]);
+  });
+
+  // protects=parallel OpenCode check runs each get their own grant token and independent waitForToolsListed signal (all sharing one CheckShare), so out-of-order sibling tools/list calls never cross-unblock or starve each other (#3967); fails_when=parallel OpenCode runs share one token or B's tools/list wakes A prematurely
+  it("gives parallel OpenCode check runs independent per-run grants and tools/list readiness signals", async () => {
+    const stations = Array.from(
+      { length: 22 },
+      (_, i) => `Station ${i + 1} records spring tides twice a month.`,
+    );
+    const seenTokens: string[] = [];
+    const listedOrder: number[] = [];
+    let releaseFirstShim: () => void = () => undefined;
+    const firstShimGate = new Promise<void>((resolve) => {
+      releaseFirstShim = resolve;
+    });
+    let bothStarted: () => void = () => undefined;
+    const twoRunning = new Promise<void>((resolve) => {
+      bothStarted = resolve;
+    });
+    let spawnCount = 0;
+
+    const adapter: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      choosesModes: (client) => client === "claude-code",
+      async run(request) {
+        const index = ++spawnCount;
+        seenTokens.push(request.server.env.INCARNAMIND_AGENT_TOKEN ?? "");
+        request.started?.();
+        if (spawnCount >= 2) bothStarted();
+        const ready = request.waitForToolsListed?.(request.signal);
+        let readyDone = false;
+        const trackedReady = ready?.then(() => {
+          readyDone = true;
+          listedOrder.push(index);
+        });
+        if (index === 1) {
+          // Wait until sibling 2 has connected and listed its own tools BEFORE sibling 1 connects.
+          await twoRunning;
+          await firstShimGate;
+          expect(readyDone).toBe(false);
+        }
+        const agent = await connectLegacyAgent(request.server);
+        await agent.listTools();
+        await trackedReady;
+        expect(readyDone).toBe(true);
+        if (index === 2) releaseFirstShim();
+        const mindId = started.mindId;
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "spring tides" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: passages.map(({ passageId }) => ({
+                passageId,
+                quote: "Spring tides happen twice a month",
+              })),
+            },
+          }),
+        );
+        const cite = citations.find((each) => each.cite !== null)?.cite ?? "";
+        for (;;) {
+          const drawn = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          );
+          if (drawn.sentences.length === 0) break;
+          structured(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: drawn.task,
+                results: drawn.sentences.map(({ n }) => ({
+                  n,
+                  verdict: "supported",
+                  cites: [cite],
+                })),
+              },
+            }),
+          );
+        }
+        return { kind: "finished", reply: "Checked." };
+      },
+    };
+
+    const started = await written(adapter);
+    const mindClient = await connectToMind(started.core, started.mindId);
+    writeMind(
+      mindClient,
+      stations.map((text) => note(text)),
+    );
+    await mindClient.settled();
+    const oc = await started.core.connectAgent({
+      name: "OpenCode",
+      client: "opencode",
+      folderIds: [started.coast.id],
+      propose: false,
+    });
+    started.core.on("consent.requested", (request) => {
+      void started.core.respondToConsent(request.requestId, true);
+    });
+    const ended: OwnAiCheckEnd[] = [];
+    started.core.on("agents.ownCheck", (event) => ended.push(event));
+
+    expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toEqual({
+      kind: "started",
+      pairing: expect.objectContaining({ id: oc.pairing.id, client: "opencode" }),
+    });
+    await vi.waitFor(() => expect(ended).toHaveLength(1), { timeout: 30_000 });
+    expect(ended[0]).toMatchObject({ outcome: "landed", problem: null });
+    expect(seenTokens.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(seenTokens).size).toBe(seenTokens.length);
+    // Sibling 2 listed first and woke itself without waking sibling 1 early.
+    expect(listedOrder.indexOf(2)).toBeLessThan(listedOrder.indexOf(1));
+  });
+
+  // protects=a sibling worker grant spawned during a multi-worker OpenCode Check does NOT withdraw another route's askedToCheck ask (#3967); fails_when=worker 2's checkGrant calls askedChecks.withdraw and breaks a link-route ask
+  it("does not withdraw another route's askedToCheck ask when spawning sibling OpenCode check workers", async () => {
+    const stations = Array.from(
+      { length: 22 },
+      (_, i) => `Station ${i + 1} records spring tides twice a month.`,
+    );
+    let askRecordedDuringRun = false;
+    let spawnCount = 0;
+
+    const adapter: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      choosesModes: (client) => client === "claude-code",
+      async run(request) {
+        const index = ++spawnCount;
+        if (index === 1) {
+          // Simulate another route recording a link-route check ask right before worker 1's
+          // started() triggers sibling workers 2..4.
+          await started.core.askAgent({
+            ask: { kind: "check" },
+            mindId: started.mindId,
+            pairingId: started.vscode.pairing.id,
+          });
+          askRecordedDuringRun = true;
+        }
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        const mindId = started.mindId;
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "spring tides" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: passages.map(({ passageId }) => ({
+                passageId,
+                quote: "Spring tides happen twice a month",
+              })),
+            },
+          }),
+        );
+        const cite = citations.find((each) => each.cite !== null)?.cite ?? "";
+        for (;;) {
+          const drawn = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          );
+          if (drawn.sentences.length === 0) break;
+          structured(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: drawn.task,
+                results: drawn.sentences.map(({ n }) => ({
+                  n,
+                  verdict: "supported",
+                  cites: [cite],
+                })),
+              },
+            }),
+          );
+        }
+        return { kind: "finished", reply: "Checked." };
+      },
+    };
+
+    const started = await written(adapter);
+    const mindClient = await connectToMind(started.core, started.mindId);
+    writeMind(
+      mindClient,
+      stations.map((text) => note(text)),
+    );
+    await mindClient.settled();
+    const oc = await started.core.connectAgent({
+      name: "OpenCode",
+      client: "opencode",
+      folderIds: [started.coast.id],
+      propose: false,
+    });
+    started.core.on("consent.requested", (request) => {
+      void started.core.respondToConsent(request.requestId, true);
+    });
+    const ended: OwnAiCheckEnd[] = [];
+    started.core.on("agents.ownCheck", (event) => ended.push(event));
+
+    await started.core.checkWithOwnAi(started.mindId, oc.pairing.id);
+    await vi.waitFor(() => expect(ended).toHaveLength(1), { timeout: 30_000 });
+    expect(askRecordedDuringRun).toBe(true);
+    expect(spawnCount).toBeGreaterThanOrEqual(2);
+
+    // A standalone paired agent using the link-route ask must still be allowed to call check_mind_yourself!
+    const standalone = await connectLegacyAgent(started.vscode.launch);
+    const task = structured<{ mindId: string }>(
+      await standalone.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: started.mindId, again: true },
+      }),
+    );
+    expect(task.mindId).toBe(started.mindId);
   });
 });

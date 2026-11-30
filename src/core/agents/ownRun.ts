@@ -1,7 +1,7 @@
 /**
  * A check the User pressed with no model set up, run on their own command-line AI in the background
- * (ADR-0032, #3606, #3639): one run of the agent, Claude Code or Codex, with no window opened and no
- * chat kept in its app, given IncarnaMind's server with a grant for that Note and the check's Tools
+ * (ADR-0032, #3606, #3639, #3967): one run of the agent, Claude Code, Codex, or OpenCode, with no
+ * window opened and no chat kept in its app, given IncarnaMind's server with a grant for that Note
  * alone (./askedChecks), which goes when the run ends, however it ends. Its marks land as they do
  * from the link route; the windows hear how it ended. An agent that can't run it so, or no agent at
  * all, leaves the check to the link.
@@ -62,7 +62,6 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
-  // A check's sealed run registers no hook and excludes OpenCode.
   update: "failed",
   "bad-config": "failed",
   "tools-unavailable": "failed",
@@ -82,13 +81,22 @@ export interface OwnAiChecksOptions {
     mindId: string,
     stopped?: () => boolean,
     share?: CheckShare,
-  ): { launch: AgentLaunch; end(): Promise<void> };
+    withdrawAsk?: boolean,
+  ): {
+    launch: AgentLaunch;
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    end(): Promise<void>;
+  };
   replyCheckGrant?(
     pairingId: string,
     turnId: string,
     scopeMindId: string,
     stopped?: () => boolean,
-  ): { launch: AgentLaunch; end(): Promise<void> };
+  ): {
+    launch: AgentLaunch;
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    end(): Promise<void>;
+  };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
   /**
@@ -131,7 +139,9 @@ type CheckTarget =
 
 /** The command line a pairing's agent runs on, if IncarnaMind can start it for a check. */
 export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
-  pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
+  pairing.client === "claude-code" || pairing.client === "codex" || pairing.client === "opencode"
+    ? pairing.client
+    : null;
 
 export function createOwnAiChecks(options: OwnAiChecksOptions) {
   const running = new Map<
@@ -269,10 +279,14 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     };
     running.set(target.targetId, active);
     const share = target.kind === "note" ? newCheckShare() : undefined;
-    const grant =
+    const makeGrant = (withdrawAsk: boolean) =>
       target.kind === "reply" && options.replyCheckGrant
         ? options.replyCheckGrant(pairing.id, target.turnId, target.scopeMindId, stopped)
-        : options.checkGrant(pairing.id, target.scopeMindId, stopped, share);
+        : options.checkGrant(pairing.id, target.scopeMindId, stopped, share, withdrawAsk);
+    // OpenCode waits on its own MCP shim's tools/list before prompting: each parallel run gets its
+    // own grant (all sharing `share`) so siblings never race on one readiness signal (#3967).
+    const sharedGrant = client === "opencode" ? null : makeGrant(true);
+    const openGrants = new Set<ReturnType<typeof makeGrant>>(sharedGrant ? [sharedGrant] : []);
     let landed = false;
     let lost: OwnAiCheckProblem | null = null;
     let begun = false;
@@ -369,7 +383,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       over = true;
       offActivity();
       offReach();
-      await grant.end();
+      await Promise.all([...openGrants].map((each) => each.end()));
+      openGrants.clear();
       running.delete(target.targetId);
       const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem"> = lost
         ? { outcome: "failed", problem: lost }
@@ -416,10 +431,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       runs += 1;
       live += 1;
       const first = runs === 1;
+      const runGrant = sharedGrant ?? makeGrant(first);
+      if (!sharedGrant) openGrants.add(runGrant);
       void runner
         .run({
           client,
-          server: grant.launch,
+          server: runGrant.launch,
+          ...(runGrant.waitForToolsListed && { waitForToolsListed: runGrant.waitForToolsListed }),
           tools: CHECK_RUN_TOOLS,
           instructions: share ? NOTE_INSTRUCTIONS : INSTRUCTIONS,
           prompt,
@@ -445,7 +463,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           }
           return { kind: "failed", reason: "other" };
         })
-        .then((end) => {
+        .then(async (end) => {
+          if (!sharedGrant) {
+            openGrants.delete(runGrant);
+            await runGrant.end();
+          }
           live -= 1;
           if (first) firstEnd = end;
           if (end.kind === "failed" && (failed === null || rank(end.reason) < rank(failed))) {

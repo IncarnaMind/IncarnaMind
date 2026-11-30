@@ -8130,7 +8130,7 @@ export const zhCN = {
   "agents.install.settings.detail": "从 Anthropic 下载并安装 Claude Code 到你的用户文件夹。",
   "agents.install.short": "安装",
   "agents.install.jobs.title": "后台核对笔记",
-  "agents.install.jobs.detail": "需要这台电脑上的 Claude Code 或 Codex。",
+  "agents.install.jobs.detail": "需要这台电脑上的 Claude Code、Codex 或 OpenCode。",
   "agents.install.progress.title": "正在安装 Claude Code…",
   "agents.install.progress.detail":
     "正在运行 Anthropic 安装程序并安装到 {directory}，通常不到一分钟。",
@@ -8784,6 +8784,8 @@ export const zhCN = {
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
   "agents.ownCheck.problem.plan-limit":
     "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。稍后再试。",
+  "agents.ownCheck.problem.plan-limit.other":
+    "{agent} 已停止：你的订阅或 API 密钥已达用量上限。稍后再试。",
   "agents.ownCheck.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",
   "agents.ownCheck.problem.stalled": "{agent} 没有回应了，核对已停止。再试一次。",
   "agents.ownCheck.problem.compaction": "核对已停止：{agent} 压缩对话十分钟仍未完成。再试一次。",

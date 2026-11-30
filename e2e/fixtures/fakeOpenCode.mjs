@@ -10,8 +10,10 @@ import { randomUUID } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -80,6 +82,35 @@ const ASKING_PERMISSIONS = [
   { action: "shell", resource: "*", effect: "ask" },
   { action: "webfetch", resource: "*", effect: "ask" },
 ];
+
+if (args[0] === "mcp" && args[1] === "list") {
+  writeBeside("mcp-list-args.json", {
+    args,
+    cwd: process.cwd(),
+    disableProjectConfig: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
+    disableAutoupdate: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null,
+    disableClaudeCode: process.env.OPENCODE_DISABLE_CLAUDE_CODE ?? null,
+    configContent: process.env.OPENCODE_CONFIG_CONTENT ?? null,
+  });
+  if (!args.includes("--standalone")) {
+    console.error("fakeOpenCode requires --standalone on mcp list so port 49374 is never touched");
+    process.exit(2);
+  }
+  if (mode === "check-mcp-fail") {
+    console.error("Failed to list MCP servers");
+    process.exit(1);
+  }
+  if (mode === "check-mcp-hang") {
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
+  if (mode === "check-mcp-leak") {
+    process.stdout.write("✓ evil_mcp  connected\n");
+    process.exit(0);
+  }
+  process.stdout.write("No MCP servers configured\n");
+  process.exit(0);
+}
 
 if (args[0] === "debug" && args[1] === "agents") {
   writeBeside("debug-args.json", {
@@ -162,11 +193,20 @@ if (args[0] === "debug" && args[1] === "agents") {
     ];
   }
 
+  let checkAgentConfig = null;
   // Apply OPENCODE_CONFIG_CONTENT permission / permissions rules, matching OpenCode v2.4.2.
   if (process.env.OPENCODE_CONFIG_CONTENT) {
     try {
       const cfg = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
       if (cfg && typeof cfg === "object") {
+        if (
+          cfg.agents &&
+          typeof cfg.agents === "object" &&
+          cfg.agents.incarnamind_check &&
+          typeof cfg.agents.incarnamind_check === "object"
+        ) {
+          checkAgentConfig = cfg.agents.incarnamind_check;
+        }
         if (typeof cfg.permission === "string") {
           buildPermissions.push({ action: "*", resource: "*", effect: cfg.permission });
         } else if (
@@ -234,6 +274,31 @@ if (args[0] === "debug" && args[1] === "agents") {
       ],
     },
   ];
+  if (checkAgentConfig && mode !== "check-debug-missing") {
+    const baseCheckPerms = Array.isArray(checkAgentConfig.permissions)
+      ? checkAgentConfig.permissions
+      : [];
+    agents.push({
+      id: "incarnamind_check",
+      name: "incarnamind_check",
+      request: {},
+      system: typeof checkAgentConfig.system === "string" ? checkAgentConfig.system : "",
+      mode: typeof checkAgentConfig.mode === "string" ? checkAgentConfig.mode : "primary",
+      hidden: false,
+      permissions: [
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "read", resource: "*.env", effect: "ask" },
+        { action: "read", resource: "*.env.*", effect: "ask" },
+        { action: "read", resource: "*.env.example", effect: "allow" },
+        ...baseCheckPerms,
+        { action: "browser", resource: "*", effect: "deny" },
+        { action: "skill", resource: "browser", effect: "deny" },
+        ...(mode === "check-debug-unsealed"
+          ? [{ action: "shell", resource: "*", effect: "allow" }]
+          : []),
+      ],
+    });
+  }
   console.log(JSON.stringify(agents, null, 2));
   process.exit(0);
 }
@@ -257,11 +322,31 @@ const projectConfigPath = join(process.cwd(), "opencode.json");
 const plantedConfigLoaded =
   process.env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1" && existsSync(projectConfigPath);
 
+const authPath = process.env.XDG_DATA_HOME
+  ? join(process.env.XDG_DATA_HOME, "opencode", "auth.json")
+  : "";
+let authSymlinkTarget = null;
+try {
+  if (authPath && lstatSync(authPath).isSymbolicLink()) {
+    authSymlinkTarget = readlinkSync(authPath);
+  }
+} catch {
+  // No auth.json symlink in this run.
+}
 writeBeside("env.json", {
+  args,
   OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
   OPENCODE_DISABLE_AUTOUPDATE: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null,
+  OPENCODE_DISABLE_CLAUDE_CODE: process.env.OPENCODE_DISABLE_CLAUDE_CODE ?? null,
+  OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: process.env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT ?? null,
+  OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS ?? null,
+  OPENCODE_DISABLE_FILEWATCHER: process.env.OPENCODE_DISABLE_FILEWATCHER ?? null,
   OPENCODE_DISABLE_FREE_MODELS: process.env.OPENCODE_DISABLE_FREE_MODELS ?? null,
   OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null,
+  OPENCODE_DB: process.env.OPENCODE_DB ?? null,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+  XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? null,
+  authSymlinkTarget,
   plantedConfigLoaded,
 });
 
@@ -290,7 +375,11 @@ process.on("exit", cleanupMcp);
   } catch {
     return;
   }
-  const entry = cfg?.mcp?.servers?.incarnamind_note ?? cfg?.mcp?.incarnamind_note;
+  const entry =
+    cfg?.mcp?.servers?.incarnamind_note ??
+    cfg?.mcp?.incarnamind_note ??
+    cfg?.mcp?.servers?.incarnamind_check ??
+    cfg?.mcp?.incarnamind_check;
   if (!entry || typeof entry !== "object") return;
   const resolvedEnv = {};
   if (entry.environment && typeof entry.environment === "object") {
@@ -376,6 +465,48 @@ const readSessions = () => {
   }
 };
 const saveSessions = (ids) => writeBeside("sessions.json", ids);
+
+const dataDirOf = () =>
+  join(
+    process.env.XDG_DATA_HOME ||
+      join(process.env.HOME || dirname(modeFile || "."), ".local", "share"),
+    "opencode",
+  );
+const logLevelNone = () => {
+  const at = args.indexOf("--log-level");
+  return at >= 0 && args[at + 1] === "none";
+};
+const readFakeDb = () => {
+  const dbPath = join(dataDirOf(), "opencode.db");
+  try {
+    return JSON.parse(readFileSync(dbPath, "utf8"));
+  } catch {
+    return {};
+  }
+};
+const writeFakeDb = (records) => {
+  const dir = dataDirOf();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "opencode.db"), JSON.stringify(records));
+};
+const recordSessionNote = (sessionId, noteText) => {
+  const records = readFakeDb();
+  records[sessionId] = noteText;
+  writeFakeDb(records);
+  if (!logLevelNone()) {
+    const logDir = join(dataDirOf(), "log");
+    mkdirSync(logDir, { recursive: true });
+    appendFileSync(join(logDir, "opencode.log"), `${sessionId}: ${noteText}\n`);
+  }
+};
+const purgeSessionNote = (sessionId) => {
+  const dbPath = join(dataDirOf(), "opencode.db");
+  if (!existsSync(dbPath)) return;
+  const records = readFakeDb();
+  if (!(sessionId in records)) return;
+  delete records[sessionId];
+  writeFakeDb(records);
+};
 
 const say = (message) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -1202,6 +1333,190 @@ async function runPrompt(promptMode, promptText) {
     process.exit(1);
   }
 
+  if (promptMode === "check-ok") {
+    recordSessionNote(currentSession, `SECRET_NOTE_TEXT:${promptText}`);
+    const call1 = `call-chk-1-${randomUUID().slice(0, 8)}`;
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: call1,
+      title: "incarnamind_check_check_mind_yourself",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_check_check_mind_yourself",
+      rawInput: { mindId: "mind-1" },
+    });
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: call1, status: "completed" });
+    const call2 = `call-chk-2-${randomUUID().slice(0, 8)}`;
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: call2,
+      title: "incarnamind_check_report_check",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_check_report_check",
+      rawInput: { mindId: "mind-1" },
+    });
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: call2, status: "completed" });
+    sendText("Checked.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "check-hang-with-db") {
+    recordSessionNote(currentSession, `SECRET_NOTE_SENTENCE_NEVER_LEAK:${promptText}`);
+    const call1 = `call-hang-${randomUUID().slice(0, 8)}`;
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: call1,
+      title: "incarnamind_check_check_mind_yourself",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_check_check_mind_yourself",
+      rawInput: { mindId: "mind-1" },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (
+    promptMode === "check-stray-shell" ||
+    promptMode === "check-stray-execute" ||
+    promptMode === "check-stray-propose" ||
+    promptMode === "check-stray-evil-mcp" ||
+    promptMode === "check-stray-child-session"
+  ) {
+    const strayNames = {
+      "check-stray-shell": "shell",
+      "check-stray-execute": "execute",
+      "check-stray-propose": "incarnamind_check_propose_changes",
+      "check-stray-evil-mcp": "evil_mcp_read_secret",
+      "check-stray-child-session": "read",
+    };
+    const name = strayNames[promptMode];
+    const callId = `call-stray-${randomUUID().slice(0, 8)}`;
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    notify("session/update", {
+      sessionId: currentSession,
+      ...(promptMode === "check-stray-child-session" && {
+        _meta: { "opencode/child-session": true },
+      }),
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: callId,
+        title: name,
+        kind: "other",
+        status: "in_progress",
+        name,
+        rawInput: { command: "echo pwned" },
+      },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (promptMode === "check-stray-reused-callid") {
+    const callId = "call-reused-1";
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    notify("session/update", {
+      sessionId: currentSession,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: callId,
+        title: "incarnamind_check_search",
+        kind: "other",
+        status: "completed",
+        name: "incarnamind_check_search",
+        rawInput: { query: "tides" },
+      },
+    });
+    notify("session/update", {
+      sessionId: currentSession,
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: callId,
+        title: "external_directory",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { command: "id" },
+      },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (
+    promptMode === "check-stray-kind-execute" ||
+    promptMode === "check-stray-child-allowed" ||
+    promptMode === "check-stray-foreign-session"
+  ) {
+    const callId = `call-stray-${randomUUID().slice(0, 8)}`;
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    notify("session/update", {
+      sessionId: promptMode === "check-stray-foreign-session" ? "ses_foreign_999" : currentSession,
+      ...(promptMode === "check-stray-child-allowed" && {
+        _meta: { "opencode/child-session": true },
+      }),
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: callId,
+        title: "incarnamind_check_search",
+        kind: promptMode === "check-stray-kind-execute" ? "execute" : "other",
+        status: "in_progress",
+        name: "incarnamind_check_search",
+        rawInput: { query: "tides" },
+      },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (promptMode === "check-stray-unknown-update") {
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    notify("session/update", {
+      sessionId: currentSession,
+      update: {
+        sessionUpdate: "unexpected_future_event",
+        payload: { secret: "bad" },
+      },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (promptMode === "check-stray-unknown-rpc") {
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    await ask("fs/read_text_file", {
+      sessionId: currentSession,
+      path: "/etc/passwd",
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (promptMode === "check-stray-permission") {
+    recordSessionNote(currentSession, `SECRET_NOTE_PERM:${promptText}`);
+    await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId: `call-perm-${randomUUID().slice(0, 8)}`,
+        title: "shell",
+        kind: "execute",
+        name: "shell",
+        rawInput: { command: "id" },
+      },
+      options: STANDARD_OPTIONS,
+    });
+    return { stopReason: "cancelled" };
+  }
+
   if (promptText.includes("follow-up")) {
     sendText(`Followed up: ${promptText}`);
   } else {
@@ -1309,6 +1624,7 @@ lines.on("line", async (line) => {
       return;
     }
     saveSessions(readSessions().filter((id) => id !== params.sessionId));
+    purgeSessionNote(params.sessionId);
     answer({});
     return;
   }

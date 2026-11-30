@@ -44,11 +44,16 @@ function domDocument() {
 
 const page = domDocument();
 const recordedAiUse: unknown[] = [];
+const openedClaudeSignIn: number[] = [];
 let checkReplyResult: unknown = { kind: "link" };
 const bridge = {
   on: () => () => undefined,
   recheckCitation: async () => ({ check: "found", reason: null }),
   checkReplyWithOwnAi: async () => checkReplyResult,
+  openClaudeCodeSignIn: async () => {
+    openedClaudeSignIn.push(1);
+    return { kind: "signing-in" };
+  },
   recordAiUse: async (entries: unknown[]) => {
     recordedAiUse.push(...entries);
   },
@@ -69,9 +74,21 @@ const proxy = new Proxy(bridge, {
         : () => Promise.resolve(undefined),
 });
 Object.assign(page.defaultView, { [BRIDGE_KEY]: proxy, [FILES_BRIDGE_KEY]: proxy });
-(
-  page.defaultView.HTMLElement.prototype as unknown as { scrollIntoView?: () => void }
-).scrollIntoView = () => undefined;
+const proto = page.defaultView.HTMLElement.prototype as unknown as {
+  scrollIntoView?: () => void;
+  showPopover?: () => void;
+  hidePopover?: () => void;
+  matches?: (selector: string) => boolean;
+};
+const origMatches = proto.matches;
+proto.scrollIntoView = () => undefined;
+proto.showPopover = () => undefined;
+proto.hidePopover = () => undefined;
+proto.matches = function (selector: string) {
+  if (selector === ":popover-open") return false;
+  return origMatches ? origMatches.call(this, selector) : false;
+};
+Object.assign(page.defaultView, { reportError: () => undefined });
 Object.assign(globalThis, {
   window: page.defaultView,
   document: page,
@@ -662,6 +679,8 @@ describe("Put it in the Note (#3889)", () => {
 
   test("ClaimCard keeps actions on read-only Notes outside InReplyContext and suppresses them inside InReplyContext (#3889)", async () => {
     const { useAppStore } = await import("../../src/renderer/src/store");
+    const { useConversations } = await import("../../src/renderer/src/conversations");
+    useConversations.setState({ list: [], openId: null });
     useAppStore.setState({ settings: { language: "en", user: { personId: "person" } } } as never);
     const { InReplyContext } = await import("../../src/renderer/src/editor/mindContext");
     const cardPath = "../../src/renderer/src/editor/ClaimCheckCard.tsx";
@@ -767,5 +786,93 @@ describe("Put it in the Note (#3889)", () => {
       ),
     );
     expect(host.querySelector('[data-testid="claim-check-again"]')).toBeNull();
+  });
+
+  test("ReplyCheckButton starts checks on OpenCode pairings and handles OpenCode signed-out without calling Claude Code sign-in (#3967)", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { useConversations } = await import("../../src/renderer/src/conversations");
+    useConversations.setState({ list: [], openId: null });
+    useAppStore.setState({
+      status: { kind: "ready" },
+      settings: { language: "en", user: { personId: "person" } },
+      documents: [REPORT],
+      keptCitationTexts: [],
+      minds: [{ id: "mind-oc", folderId: FOLDER_ID }],
+    } as never);
+    const { ReplyCheckButton } = await import(
+      "../../src/renderer/src/components/noteAsk/ReplyCheckButton"
+    );
+
+    const openCodePairing = {
+      id: "oc-pairing-1",
+      name: "OpenCode",
+      client: "opencode",
+      folderIds: [FOLDER_ID],
+      propose: true,
+      shareTagNames: true,
+      createdAt: "2026-11-30T10:00:00.000Z",
+      lastUsedAt: null,
+    };
+
+    // 1. Pressing Check on an OpenCode reply starts working cleanly.
+    checkReplyResult = { kind: "started", pairing: openCodePairing };
+    const started = await startReplyCheck("turn-oc-ok", openCodePairing.id);
+    expect(started).toBe(true);
+    expect(useReplyChecks.getState().byTurn["turn-oc-ok"]).toEqual({
+      state: "working",
+      pairing: openCodePairing,
+    });
+    dismissReplyCheckProblem("turn-oc-ok");
+
+    // 2. Signed-out on OpenCode renders OpenCode's signed-out.other text + Try again (never Claude Code sign-in).
+    openedClaudeSignIn.length = 0;
+    checkReplyResult = { kind: "problem", pairing: openCodePairing, problem: "signed-out" };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    onTestFinished(async () => {
+      await act(() => root.unmount());
+      host.remove();
+      dismissReplyCheckProblem("turn-oc-signed-out");
+    });
+
+    await act(() =>
+      root.render(
+        createElement(ReplyCheckButton, {
+          turnId: "turn-oc-signed-out",
+          mindId: "mind-oc",
+          pairingId: openCodePairing.id,
+          reply: "The ferry carried 212,000 passengers in 2025. [cite:abc12345]",
+          citations: [FOUND_CITATION],
+          checkDoc: null,
+          place: "reply",
+        }),
+      ),
+    );
+    const button = host.querySelector<HTMLButtonElement>("button");
+    expect(button).not.toBeNull();
+    await act(async () => {
+      button?.click();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('[data-testid="reply-check-sign-in"]')).toBeNull();
+    expect(host.querySelector('[data-testid="reply-check-try-again"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="reply-check-problem"]')?.textContent).toContain(
+      "OpenCode isn’t signed in on this computer. Sign in to OpenCode, then Check again.",
+    );
+    expect(openedClaudeSignIn).toEqual([]);
+
+    // 3. Plan-limit on OpenCode renders non-Claude limit copy (never mentions "Claude").
+    checkReplyResult = { kind: "problem", pairing: openCodePairing, problem: "plan-limit" };
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="reply-check-try-again"]')?.click();
+      await Promise.resolve();
+    });
+    const limitText = host.querySelector('[data-testid="reply-check-problem"]')?.textContent ?? "";
+    expect(limitText).toContain(
+      "OpenCode stopped: your plan or API key has reached its limit. Try again later.",
+    );
+    expect(limitText).not.toContain("Claude");
   });
 });

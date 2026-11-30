@@ -337,7 +337,9 @@ export function useAskedAgent(
   const problemKey =
     problem === "signed-out" && now.agent.client !== "claude-code"
       ? "agents.ownCheck.problem.signed-out.other"
-      : (`agents.ownCheck.problem.${problem}` as const);
+      : problem === "plan-limit" && now.agent.client !== "claude-code"
+        ? "agents.ownCheck.problem.plan-limit.other"
+        : (`agents.ownCheck.problem.${problem}` as const);
   const words =
     now.state === "failed"
       ? t(problemKey, {

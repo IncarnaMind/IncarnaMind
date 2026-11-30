@@ -31,6 +31,32 @@ export const LOWEST_OPENCODE = "2.4.2";
 /** Mode emitted when OpenCode's compiled permissions allow write, edit or shell without asking. */
 export const OPENCODE_UNASKED_MODE = "never";
 
+/** Dedicated sealed primary agent and MCP server name for OpenCode background Checks (#3967). */
+export const OPENCODE_CHECK_AGENT = "incarnamind_check";
+export const OPENCODE_CHECK_SERVER = "incarnamind_check";
+
+const NO_MCP_CONFIGURED = "No MCP servers configured";
+const CHECK_TOOL_OUTPUT = { max_lines: 10_000, max_bytes: 524_288 } as const;
+const FORBIDDEN_CHECK_ACTIONS = [
+  "shell",
+  "bash",
+  "read",
+  "write",
+  "edit",
+  "patch",
+  "apply_patch",
+  "grep",
+  "glob",
+  "webfetch",
+  "websearch",
+  "browser",
+  "subagent",
+  "question",
+  "skill",
+  "todowrite",
+  "execute",
+] as const;
+
 const PROBE_MS = 15_000;
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -198,6 +224,91 @@ export function mergeOpenCodeConfig(
   merged.snapshots = false;
   merged.share = "disabled";
   merged.update = "disable";
+  return { kind: "ok", content: JSON.stringify(merged) };
+}
+
+/**
+ * Builds the sealed `OPENCODE_CONFIG_CONTENT` for a background Check on OpenCode (#3967):
+ * preserves inherited provider/model fields so OpenCode uses the User's default model, forces the
+ * dedicated `incarnamind_check` primary agent denying every tool except `incarnamind_check_*`,
+ * disables standing `incarnamind` and all ambient features, and raises `tool_output` past the
+ * default 50 KiB cap. Returns `{ kind: "invalid" }` if inherited config is not valid JSON or if
+ * `instructions` contains an OpenCode substitution token.
+ */
+export function mergeOpenCodeCheckConfig(
+  inherited: string | undefined,
+  instructions: string,
+  server?: OpenCodeMcpServer,
+): { kind: "ok"; content: string } | { kind: "invalid" } {
+  if (hasOpenCodeSubstitution(instructions)) return { kind: "invalid" };
+  let base: Record<string, unknown> = {};
+  if (inherited !== undefined && inherited.trim() !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(inherited);
+    } catch {
+      return { kind: "invalid" };
+    }
+    if (!isPlainObject(parsed)) return { kind: "invalid" };
+    base = parsed;
+  }
+
+  const merged: Record<string, unknown> = { ...base };
+  delete merged.snapshot;
+  delete merged.permission;
+  delete merged.agent;
+  delete merged.plugins;
+  delete merged.plugin;
+  delete merged.hooks;
+  delete merged.instructions;
+
+  const sealedPermissions: OpenCodePermissionRule[] = [
+    { action: "*", resource: "*", effect: "deny" },
+    { action: `${OPENCODE_CHECK_SERVER}_*`, resource: "*", effect: "allow" },
+  ];
+
+  merged.default_agent = OPENCODE_CHECK_AGENT;
+  merged.agents = {
+    title: { disabled: true },
+    [OPENCODE_CHECK_AGENT]: {
+      mode: "primary",
+      system: instructions,
+      permissions: sealedPermissions,
+    },
+  };
+  merged.permissions = sealedPermissions;
+  merged.policies = [
+    { action: "mcp.use", resource: "*", effect: "deny" },
+    { action: "mcp.use", resource: OPENCODE_CHECK_SERVER, effect: "allow" },
+    { action: "skill.use", resource: "*", effect: "deny" },
+    { action: "plugin.use", resource: "*", effect: "deny" },
+    { action: "websearch.use", resource: "*", effect: "deny" },
+    { action: "tool.use", resource: "*", effect: "deny" },
+    { action: "tool.use", resource: `${OPENCODE_CHECK_SERVER}_*:*`, effect: "allow" },
+  ];
+  merged.mcp = {
+    servers: {
+      [SERVER_KEY]: { type: "local", command: ["true"], disabled: true },
+      ...(server !== undefined && {
+        [OPENCODE_CHECK_SERVER]: {
+          type: "local",
+          command: [...server.command],
+          environment: { ...server.environment },
+          codemode: false,
+          protocol: "legacy",
+        },
+      }),
+    },
+  };
+  merged.automations = false;
+  merged.lsp = false;
+  merged.formatter = false;
+  merged.websearch = false;
+  merged.warming = false;
+  merged.snapshots = false;
+  merged.share = "disabled";
+  merged.update = "disable";
+  merged.tool_output = { ...CHECK_TOOL_OUTPUT };
   return { kind: "ok", content: JSON.stringify(merged) };
 }
 
@@ -477,4 +588,98 @@ export async function inspectOpenCodePermissions(
   );
   if (!agent) return warn(`agent "${text(target)}" not found`);
   return opencodeAsksNothing(agent.permissions) ? OPENCODE_UNASKED_MODE : null;
+}
+
+/**
+ * Verifies that `incarnamind_check`'s compiled permissions deny every built-in and third-party
+ * action while allowing only `incarnamind_check_*` (#3967).
+ */
+export function isSealedOpenCodeCheckPermissions(
+  permissions: readonly OpenCodePermissionRule[],
+): boolean {
+  let lastDenyAll = -1;
+  for (let i = 0; i < permissions.length; i += 1) {
+    const rule = permissions[i];
+    if (rule && rule.action === "*" && rule.resource === "*" && rule.effect === "deny") {
+      lastDenyAll = i;
+    }
+  }
+  if (lastDenyAll < 0) return false;
+  let allowsCheck = false;
+  for (let i = lastDenyAll + 1; i < permissions.length; i += 1) {
+    const rule = permissions[i];
+    if (!rule) return false;
+    if (rule.effect === "deny") continue;
+    const isCheckAction =
+      rule.action === `${OPENCODE_CHECK_SERVER}_*` ||
+      rule.action.startsWith(`${OPENCODE_CHECK_SERVER}_`);
+    if (!isCheckAction) return false;
+    if (rule.effect === "allow") allowsCheck = true;
+  }
+  if (!allowsCheck) return false;
+  return (
+    effectiveActionEffect(permissions, `${OPENCODE_CHECK_SERVER}_check_mind_yourself`) ===
+      "allow" &&
+    FORBIDDEN_CHECK_ACTIONS.every((action) => effectiveActionEffect(permissions, action) === "deny")
+  );
+}
+
+/**
+ * Free offline preflight before spawning a sealed OpenCode background Check (#3967):
+ * 1. `opencode mcp list --standalone` with the sealed config (no IncarnaMind server attached) must
+ *    report zero configured MCP servers, catching user `opencode.json` `policies` overriding `mcp.use`.
+ * 2. `opencode debug agents --standalone` must report `incarnamind_check` as a primary agent whose
+ *    compiled permissions deny everything outside `incarnamind_check_*`.
+ */
+export async function preflightOpenCodeCheck(
+  path: string,
+  cwd: string,
+  preflightConfigContent: string,
+  signal?: AbortSignal,
+  timeoutMs?: number,
+  extraEnv?: Readonly<Record<string, string>>,
+): Promise<boolean> {
+  const env: Record<string, string> = {
+    ...extraEnv,
+    OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+    OPENCODE_DISABLE_AUTOUPDATE: "1",
+    OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
+    OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
+    OPENCODE_DISABLE_FILEWATCHER: "1",
+    OPENCODE_CONFIG_CONTENT: preflightConfigContent,
+  };
+  const mcp = await short(path, ["mcp", "list", "--standalone"], {
+    cwd,
+    env,
+    ...(signal && { signal }),
+    ...(timeoutMs !== undefined && { timeoutMs }),
+  });
+  if (signal?.aborted) return false;
+  if (mcp.kind !== "exited" || mcp.code !== 0 || mcp.stdout.trim() !== NO_MCP_CONFIGURED) {
+    console.info("OpenCode check preflight failed on mcp list; falling back to link.");
+    return false;
+  }
+  const agentsResult = await short(path, ["debug", "agents", "--standalone"], {
+    cwd,
+    env,
+    ...(signal && { signal }),
+    ...(timeoutMs !== undefined && { timeoutMs }),
+  });
+  if (signal?.aborted) return false;
+  if (agentsResult.kind !== "exited" || agentsResult.code !== 0) {
+    console.info("OpenCode check preflight failed on debug agents; falling back to link.");
+    return false;
+  }
+  const agents = parseOpenCodeAgents(agentsResult.stdout);
+  const checkAgent = agents?.find(
+    (each) => each.id === OPENCODE_CHECK_AGENT && (each.mode === "primary" || each.mode === "all"),
+  );
+  if (!checkAgent || !isSealedOpenCodeCheckPermissions(checkAgent.permissions)) {
+    console.info(
+      "OpenCode check preflight did not confirm sealed incarnamind_check permissions; falling back to link.",
+    );
+    return false;
+  }
+  return true;
 }

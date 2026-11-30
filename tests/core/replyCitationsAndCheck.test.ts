@@ -1037,4 +1037,108 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     expect(given).toEqual(["given"]);
     await core.close();
   });
+
+  // protects=Reply Check runs and lands marks on OpenCode pairings instead of returning link/unavailable (#3967); fails_when=checkReplyWithOwnAi skips OpenCode
+  it("runs sealed Reply Check on OpenCode pairings and lands marks (#3967)", async () => {
+    const run = runner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      if (!targetId.startsWith("reply:")) {
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "ferry passengers" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: passages.map(({ passageId }) => ({ passageId, quote: FERRY })),
+            },
+          }),
+        );
+        const cite = citations.find((each) => each.cite !== null)?.cite ?? "";
+        return { kind: "finished", reply: `${FERRY} ${cite}` };
+      }
+      const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: targetId } }),
+      );
+      const { passages } = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "ferry passengers" } }),
+      );
+      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: {
+            citations: passages.map(({ passageId }) => ({ passageId, quote: FERRY })),
+          },
+        }),
+      );
+      const cite = citations.find((each) => each.cite !== null)?.cite ?? "";
+      structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: targetId,
+            task: given.task,
+            results: given.sentences.map((s) => ({
+              n: s.n,
+              verdict: "supported",
+              cites: [cite],
+            })),
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Checked." };
+    });
+
+    const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { canvasFiles, ownAi: run.adapter },
+      { modelSetUp: false },
+    );
+    core.on("consent.requested", (req) => {
+      void core.respondToConsent(req.requestId, true);
+    });
+    const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    const sources = await createSourceFolder();
+    const [report] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Harbour Report.md", `# Harbour Report\n\n${FERRY}\n`),
+    ]);
+    if (!report) throw new Error("Document missing.");
+    await core.assignDocumentGroup(report.id, harbour.id);
+    await core.setAgentsEnabled(true);
+    const oc = await core.connectAgent({
+      name: "OpenCode",
+      client: "opencode",
+      folderIds: [harbour.id],
+      propose: true,
+    });
+    const mind = await core.createMind({ title: "OpenCode Harbour", folderId: harbour.id });
+    const turns: NoteTurnEvent[] = [];
+    core.on("agents.noteTurn", (event) => turns.push(event));
+    const checks: ReplyCheckEnd[] = [];
+    core.on("agents.replyCheck", (event) => checks.push(event));
+    const ended = () => turns.find((each) => each.state !== "working");
+
+    await core.askInNote({
+      mindId: mind.id,
+      words: "How many passengers did the ferry carry?",
+      pairingId: oc.pairing.id,
+    });
+    await expect.poll(ended, { timeout: 5_000 }).toBeDefined();
+    const turnId = ended()?.turnId ?? "";
+    expect(ended()?.citations).toHaveLength(1);
+
+    expect(await core.checkReplyWithOwnAi(turnId, oc.pairing.id)).toMatchObject({
+      kind: "started",
+      pairing: { id: oc.pairing.id, client: "opencode" },
+    });
+    await expect.poll(() => checks.length, { timeout: 5_000 }).toBe(1);
+    expect(checks[0]).toMatchObject({
+      turnId,
+      pairingId: oc.pairing.id,
+      outcome: "landed",
+      problem: null,
+    });
+    await core.close();
+  });
 });
