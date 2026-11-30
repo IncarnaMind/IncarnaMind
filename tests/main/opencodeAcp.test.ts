@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
+import { conversationsBeside, FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
 
@@ -145,6 +146,7 @@ function converse({
   meanwhile,
   runMs,
   prompt = "In their note “Tides”, the User asks: count the late crossings",
+  formerConversations,
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
   resume?: boolean;
@@ -153,6 +155,7 @@ function converse({
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
   prompt?: string;
+  formerConversations?: string;
 } = {}) {
   const steps: OwnAiProgress[] = [];
   const asked: OwnAiAsk[] = [];
@@ -162,6 +165,7 @@ function converse({
     codexCommand: null,
     opencodeCommand: "opencode",
     conversations,
+    ...(formerConversations !== undefined && { formerConversations }),
     ...(runMs !== undefined && { runMs }),
   });
   const ended = own.run({
@@ -454,6 +458,39 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     );
     expect(permWarns).toHaveLength(1);
     expect(permWarns[0]?.join(" ")).toContain("2.4.2");
+  });
+
+  // protects=a conversation begun inside the data folder before #3959 moves beside it with its session's record and files, and its next request resumes the same session in the folder it moved to; deleting it deletes the session; fails_when=the record stays behind and the conversation starts over, or its session stays in the User's OpenCode
+  it("resumes a session begun inside the data folder in the folder beside it", async () => {
+    await mode("");
+    const dataDir = join(bin, "IncarnaMind");
+    const former = join(dataDir, FORMER_CONVERSATIONS);
+    conversations = former;
+    expect(await converse().ended).toEqual({ kind: "finished", reply: "Done." });
+    const [sessionId] = JSON.parse(await readFile(join(bin, "sessions.json"), "utf8")) as string[];
+    await writeFile(join(former, KEY, "crossings.md"), "07:40 late on 4 days\n");
+
+    conversations = conversationsBeside(dataDir) ?? "";
+    expect(await converse({ resume: true, formerConversations: former }).ended).toEqual({
+      kind: "finished",
+      reply: "Done.",
+    });
+    expect(await sent("session/resume")).toEqual([
+      expect.objectContaining({ sessionId, cwd: join(conversations, KEY) }),
+    ]);
+    expect(await readFile(join(conversations, KEY, "crossings.md"), "utf8")).toBe(
+      "07:40 late on 4 days\n",
+    );
+    expect(existsSync(former)).toBe(false);
+    const own = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+      formerConversations: former,
+    });
+    expect(await own.purge(KEY)).toBe(true);
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
   });
 
   // protects=sessions persist in .opencode-sessions/<key>.json, resume via session/resume, report lost-conversation on -32002 vs service error on -32603, delete via session/delete on purge, and retry later when -32601 Method not found; fails_when=sessions aren't resumed, a passing DB error drops the conversation, or deleted sessions linger

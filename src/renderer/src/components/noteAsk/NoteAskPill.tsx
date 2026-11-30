@@ -247,7 +247,7 @@ export function NoteAskPill({
   );
 }
 
-/** The ways a run stops part way that sending it again can mend. */
+/** The ways a run fails that sending it again can mend. */
 const RETRIED: ReadonlySet<string> = new Set([
   "plan-limit",
   "timeout",
@@ -258,6 +258,7 @@ const RETRIED: ReadonlySet<string> = new Set([
   "unreadable",
   "service",
   "no-reply",
+  "folder",
 ]);
 
 /**

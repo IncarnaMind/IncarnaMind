@@ -33,6 +33,7 @@ import type { FakeTranscriberOptions } from "../src/core/transcription/fake";
 import { ensureWorkspace } from "../src/core/workspace";
 import type { BackgroundTestHooks } from "../src/main/backgroundHost";
 import type { FakeCalls } from "../src/main/calls/fakeWatcher";
+import { ownAiFolders } from "../src/main/conversationsFolder";
 import { LOG_FILE } from "../src/main/log";
 import { EVENT_CHANNEL } from "../src/shared/bridge";
 import type { DocumentLocation } from "../src/shared/documentViewer";
@@ -4578,6 +4579,13 @@ export async function stubClipboard(window: Page) {
 /** A fresh, empty data folder. Remove it with `removeDataFolder`. */
 export const createDataFolder = () => mkdtemp(join(tmpdir(), "incarnamind-smoke-"));
 
+/** The folder beside the data folder `dataDir` that holds its Notes' conversations' folders. */
+export const conversationsOf = (dataDir: string): string => {
+  const { conversations } = ownAiFolders(dataDir);
+  if (!conversations) throw new Error("A data folder at the top of a disk keeps no conversations.");
+  return conversations;
+};
+
 /**
  * Makes `dataDir` a data folder an earlier version started: its database, with the workspace its
  * first start made, so the next launch isn't the first (#3758).
@@ -4682,7 +4690,10 @@ export async function removeDataFolder(dataDir: string): Promise<void> {
     // that saw one fails here: an error in product code must not pass every spec silently.
     uncaught.push(...uncaughtLogLines(dataDir));
   }
-  await rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
+  const { conversations } = existsSync(dataDir) ? ownAiFolders(dataDir) : { conversations: null };
+  for (const folder of [dataDir, ...(conversations ? [conversations] : [])]) {
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 });
+  }
   if (uncaught.length > 0) {
     throw new Error(`The app's main process threw an uncaught error:\n${uncaught.join("\n")}`);
   }

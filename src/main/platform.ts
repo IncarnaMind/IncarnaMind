@@ -62,6 +62,7 @@ import { createElectronAnalysisRuntime } from "./analysis";
 import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
+import { ownAiFolders } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";
 import { documentsFolder } from "./documentsFolder";
@@ -1201,7 +1202,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
     summarizeWithMeetingAgent,
     ...(import.meta.env.MODE !== "test"
       ? {
-          ownAi: createOwnAi({ conversations: join(dataDir, "Own AI conversations") }),
+          ownAi: createOwnAi(ownAiFolders(dataDir)),
           claudeCodeInstaller: createClaudeCodeInstaller({
             home: homeFolder(),
             environment: () => loginShellProcesses.environment(),
@@ -1217,7 +1218,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
               command: testOwnAi ?? null,
               codexCommand: testOwnCodex ?? null,
               opencodeCommand: testOwnOpenCode ?? null,
-              conversations: join(dataDir, "Own AI conversations"),
+              ...ownAiFolders(dataDir),
               ...(testOwnAiStallMs > 0 && {
                 stallMs: testOwnAiStallMs,
                 codexStallMs: testOwnAiStallMs,

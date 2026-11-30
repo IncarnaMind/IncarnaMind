@@ -1799,6 +1799,11 @@ export type OwnAiFailure =
   | "update"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
+  /**
+   * Before anything was sent, a Note's conversation had no folder to work in: none could be made
+   * beside the data folder, or what the data folder kept of it couldn't be moved out (#3959).
+   */
+  | "folder"
   | "other";
 
 /**

@@ -3,7 +3,8 @@
 // (newline-delimited JSON-RPC 2.0 on stdio, without `--standalone`). Keeps sessions in
 // sessions.json beside INCARNAMIND_TEST_OWN_AI_MODE_FILE, logs every request in requests.jsonl,
 // every permission answer in answers.jsonl, spawn env in env.json, and debug invocations in
-// debug-args.json.
+// debug-args.json. Each session begun or resumed notes the folders it runs in, its program's and
+// its session's, as lines of "cwds" there (#3959).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -1016,6 +1017,7 @@ lines.on("line", async (line) => {
     }
     currentSession = `ses_${randomUUID().replaceAll("-", "")}`;
     currentCwd = params.cwd || currentCwd;
+    if (modeFile) appendFileSync(beside("cwds"), `${process.cwd()}\n${currentCwd}\n`);
     currentModel = modelSetupFor(liveMode).initial;
     saveSessions([...readSessions(), currentSession]);
     answer({
@@ -1036,6 +1038,7 @@ lines.on("line", async (line) => {
     }
     currentSession = params.sessionId;
     currentCwd = params.cwd || currentCwd;
+    if (modeFile) appendFileSync(beside("cwds"), `${process.cwd()}\n${currentCwd}\n`);
     currentModel = modelSetupFor(liveMode).initial;
     answer({
       sessionId: currentSession,

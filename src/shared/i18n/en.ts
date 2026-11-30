@@ -9791,6 +9791,8 @@ export const en = {
     "This version of {agent} can’t work in a note. Update it, then send it again.",
   "noteAsk.problem.bad-config":
     "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON.",
+  "noteAsk.problem.folder":
+    "IncarnaMind couldn’t set up this conversation’s folder next to its data folder, so nothing was sent. Check that you can write to the folder that holds the data folder, then try again.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
   "noteAsk.problem.plan-limit":

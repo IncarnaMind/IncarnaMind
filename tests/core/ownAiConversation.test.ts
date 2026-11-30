@@ -817,6 +817,30 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(await ended()).toMatchObject({ state: "failed", problem: "update" });
   });
 
+  // protects=a conversation whose folder beside the data folder couldn't be set up ends with its own line, which says nothing was sent (#3959); fails_when=it reads as a generic failure, or the request runs somewhere else
+  it("says when the conversation's folder couldn't be set up", async () => {
+    const run = runner(async () => ({ kind: "failed", reason: "folder" }));
+    const { core, mindId, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "anything new?" });
+    expect(await ended()).toMatchObject({ state: "failed", problem: "folder" });
+  });
+
+  // protects=on each of the three, the AI is told once, in the words about the Note, that a Note changes only through IncarnaMind's Tools and not by IncarnaMind's own files (#3959); fails_when=a client is told nothing of it, or is told it more than once
+  it.each(["claude-code", "codex", "opencode"] as const)(
+    "tells %s once that a Note changes only through the Tools",
+    async (client) => {
+      const run = runner(async () => ({ kind: "finished", reply: "Nothing new." }));
+      const { core, mindId, ended } = await written(run.adapter, { client });
+      await core.askInNote({ mindId, words: "anything new?" });
+      expect(await ended()).toMatchObject({ state: "landed" });
+      const instructions = run.runs[0]?.instructions ?? "";
+      expect(instructions.match(/A Note changes only through those Tools/g)).toHaveLength(1);
+      expect(instructions).toContain(
+        "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
+      );
+    },
+  );
+
   // protects=while a call of the run runs in IncarnaMind, however long, the line doesn't say the AI is quiet: it waits on IncarnaMind; fails_when=the User reads that their AI is silent while IncarnaMind is the one at work
   it("doesn't say the AI is quiet while a call of it runs here", async () => {
     const held = gate();

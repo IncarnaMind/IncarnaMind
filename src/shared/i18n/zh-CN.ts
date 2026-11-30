@@ -9136,6 +9136,8 @@ export const zhCN = {
     "{agent} {found} 版本过旧，需要 {lowest} 或更高版本。更新后再发送一次。",
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
   "noteAsk.problem.bad-config": "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
+  "noteAsk.problem.folder":
+    "IncarnaMind 无法在数据文件夹旁准备这个对话的文件夹，没有发送任何内容。请确认你可以写入存放数据文件夹的文件夹，然后再试一次。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.plan-limit": "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",

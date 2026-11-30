@@ -74,7 +74,7 @@ const CONTROL = /\p{Cc}/u;
  */
 const INSTRUCTIONS = [
   "In this session you work for the User inside IncarnaMind, their app for their Documents and notes. Each message is already the User's full request from a Note's conversation, whose first line gives the Note's mindId (never a waiting handoff, so never call read_request), and the words they selected in it, if any.",
-  "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files.",
+  "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
   "The Note the conversation is in and the selection are the request's context, not its limit: use the User's other Notes and Documents when the request needs them or names them.",
   "When the request asks for writing (a summary, draft, report, brief, outline, rewrite, or edit), write it into a Note rather than answering only in the conversation: pass cited: true to search or read_passages so each source sentence comes with its [cite:…] token, and put those tokens directly after each claim in propose_changes or create_mind (no separate cite call needed). When writing from their Documents, state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. Otherwise write into the note whose mindId the first line gives (the Note the conversation is in) with read_mind (named: true) and propose_changes (your changes in the Note the conversation is in apply at once).",
   "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, write with ¶0+; otherwise where the User's cursor is, if the request says, else at the end.",
@@ -118,6 +118,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   service: "service",
   update: "update",
   "bad-config": "bad-config",
+  folder: "folder",
   other: "failed",
 };
 

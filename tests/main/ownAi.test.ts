@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
 import { runClaudeCodeTurn } from "../../src/main/claudeCode";
+import { conversationsBeside, FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
 
 const launch = vi.hoisted(() => vi.fn());
@@ -616,6 +617,92 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
       await rm(conversations, { recursive: true, force: true });
     }
   });
+
+  /** A data folder holding a conversation as IncarnaMind kept them before #3959: its folders. */
+  async function keptInside() {
+    const top = await realpath(await mkdtemp(join(tmpdir(), "own-ai-kept-")));
+    onTestFinished(async () => {
+      await chmod(top, 0o755);
+      await rm(top, { recursive: true, force: true });
+    });
+    const dataDir = join(top, "IncarnaMind");
+    const former = join(dataDir, FORMER_CONVERSATIONS);
+    await mkdir(join(former, KEY), { recursive: true, mode: 0o700 });
+    await writeFile(join(former, KEY, "crossings.md"), "07:40 late on 4 days\n");
+    return { top, dataDir, former, beside: conversationsBeside(dataDir) ?? "" };
+  }
+  const askIn = (folders: { conversations: string | null; formerConversations: string }) => {
+    let started = 0;
+    const ended = createOwnAi(folders).run({
+      client: "claude-code",
+      server: SERVER,
+      tools: "all",
+      own: { ask: async () => "deny" },
+      instructions: INSTRUCTIONS,
+      prompt: "In their note “Tides” (mindId: m1), the User's request: shorter",
+      conversation: { key: KEY, sessionId: SESSION, resume: true },
+      started: () => {
+        started++;
+      },
+      signal: new AbortController().signal,
+    });
+    return { ended, started: () => started };
+  };
+
+  // protects=a conversation kept inside the data folder before #3959 moves beside it with its files, and its next request continues it there, in a folder Claude Code files under the same name as before, so its history is found; the folder beside is the User's alone; fails_when=the request runs in the data folder, starts over, or a file is left behind
+  it("moves a conversation kept in the data folder beside it, and continues it there", async () => {
+    useClaude({ run: session([init(["Bash", "mcp__incarnamind__read_mind"]), done]) });
+    const { former, beside } = await keptInside();
+    const { ended } = askIn({ conversations: beside, formerConversations: former });
+    await expect(ended).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    const [, args, options] = launch.mock.calls.at(-1) ?? [];
+    expect(args).toEqual(expect.arrayContaining(["--resume", SESSION]));
+    expect(options.cwd).toBe(join(beside, KEY));
+    expect(await readFile(join(beside, KEY, "crossings.md"), "utf8")).toBe(
+      "07:40 late on 4 days\n",
+    );
+    expect(existsSync(former)).toBe(false);
+    const filed = (folder: string) => folder.replace(/[^a-zA-Z0-9]/g, "-");
+    expect(filed(options.cwd)).toBe(filed(join(former, KEY)));
+    if (process.platform !== "win32") expect((await stat(beside)).mode & 0o777).toBe(0o700);
+  });
+
+  // protects=with no folder beside the data folder (its top of a disk, or one that can't be made), the request fails as "folder" before Claude Code starts, and what the data folder kept stays whole; fails_when=it runs in the data folder, or a file is lost
+  it("fails before Claude Code starts when no folder can be made beside the data folder", async () => {
+    useClaude({ run: session([init(), done]) });
+    const { former, beside } = await keptInside();
+    for (const conversations of [null, beside]) {
+      if (conversations) await writeFile(beside, "a file where the folder would be");
+      const { ended, started } = askIn({ conversations, formerConversations: former });
+      await expect(ended).resolves.toEqual({ kind: "failed", reason: "folder" });
+      expect(started()).toBe(0);
+      expect(launch).not.toHaveBeenCalled();
+      expect(await readFile(join(former, KEY, "crossings.md"), "utf8")).toBe(
+        "07:40 late on 4 days\n",
+      );
+    }
+  });
+
+  // protects=a conversation whose files can't all leave the data folder yet (one in use, a folder it can't write) fails as "folder" before Claude Code starts, keeping each file where it is, and runs once they can; fails_when=it runs without some of its files, or a file is lost
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "waits for every file of the conversation to leave the data folder",
+    async () => {
+      useClaude({ run: session([init(), done]) });
+      const { former, beside } = await keptInside();
+      await chmod(former, 0o555);
+      const first = askIn({ conversations: beside, formerConversations: former });
+      await expect(first.ended).resolves.toEqual({ kind: "failed", reason: "folder" });
+      expect(launch).not.toHaveBeenCalled();
+      expect(existsSync(join(former, KEY, "crossings.md"))).toBe(true);
+      expect(existsSync(join(beside, KEY))).toBe(false);
+      await chmod(former, 0o755);
+      const again = askIn({ conversations: beside, formerConversations: former });
+      await expect(again.ended).resolves.toEqual({ kind: "finished", reply: "Checked." });
+      expect(await readFile(join(beside, KEY, "crossings.md"), "utf8")).toBe(
+        "07:40 late on 4 days\n",
+      );
+    },
+  );
 
   /**
    * Claude Code as measured on a real run (#3765), given a second message while it works: it

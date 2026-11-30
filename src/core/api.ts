@@ -13694,7 +13694,9 @@ export type NoteTurnProblem =
   /** It landed with what it had said, the work it put in the background stopped unfinished (#3897). */
   | "background-stopped"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
-  | "bad-config";
+  | "bad-config"
+  /** The conversation's folder couldn't be set up beside the data folder (#3959). */
+  | "folder";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",

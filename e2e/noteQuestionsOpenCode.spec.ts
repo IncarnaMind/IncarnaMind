@@ -7,6 +7,7 @@ import {
   acceptPlainTextKeys,
   agentsToConnect,
   closeSettings,
+  conversationsOf,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -157,7 +158,7 @@ async function endedAtAskLine(window: Page): Promise<string> {
 
 /** The folder of the Note's one conversation. */
 async function conversationFolder(): Promise<string> {
-  const conversations = join(dataDir, "Own AI conversations");
+  const conversations = conversationsOf(dataDir);
   const [key] = (await readdir(conversations)).filter((name) => !name.startsWith("."));
   return join(conversations, key ?? "");
 }
