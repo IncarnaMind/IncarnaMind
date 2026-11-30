@@ -202,14 +202,15 @@ function endScroll(element: HTMLDivElement, pinnedTurnId: string | null): number
   if (running) return Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8));
   // A question's card taller than the turns' view is reached from its top, past what the AI would
   // do before its answers (#3942).
-  const card = element.querySelector<HTMLElement>('[data-testid="own-ask-card"]');
-  if (!card) return bottom;
+  const card = element
+    .querySelector<HTMLElement>('[data-testid="own-ask-card"]')
+    ?.getBoundingClientRect();
+  const style = getComputedStyle(element);
+  const head = Number.parseFloat(style.paddingTop);
+  if (!card || card.height <= element.clientHeight - head - Number.parseFloat(style.paddingBottom))
+    return bottom;
   const top =
-    card.getBoundingClientRect().top -
-    element.getBoundingClientRect().top -
-    element.clientTop +
-    element.scrollTop -
-    Number.parseFloat(getComputedStyle(element).paddingTop);
+    card.top - element.getBoundingClientRect().top - element.clientTop + element.scrollTop - head;
   return Math.min(bottom, Math.max(element.scrollTop, Math.floor(top)));
 }
 

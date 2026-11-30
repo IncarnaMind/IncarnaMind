@@ -4276,28 +4276,6 @@
   .own-ask-card .approval-title {
     align-items: flex-start;
   }
-  /* Short of room (#3942): the AI's purpose on one line, then the heading and it on one together. */
-  .own-ask-card[data-tight] .own-ask-purpose {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .own-ask-card:is([data-tight="2"], [data-tight="3"]) {
-    .approval-head {
-      flex-direction: row;
-      align-items: baseline;
-      gap: 8px;
-    }
-    .approval-title {
-      flex: 0 1 auto;
-      min-width: 0;
-    }
-    .own-ask-purpose {
-      flex: 1 1 0;
-      min-width: 30%;
-      margin-left: 0;
-    }
-  }
   /* What the AI wants to do, in one line (#3942): the rest of it in its tooltip. */
   .own-ask-headline {
     flex: 1 1 auto;
@@ -4325,7 +4303,7 @@
     overflow-wrap: anywhere;
     user-select: text;
   }
-  /* What the ask itself names, or the AI's purpose for a command (#3942), whole: never cut short. */
+  /* What the ask itself names, or the AI's purpose for a command (#3942), whole: cut short only where the card is short of room. */
   .own-ask-facts,
   .own-ask-purpose {
     overflow-wrap: anywhere;
@@ -6991,6 +6969,31 @@
 
     .approval-dot {
       margin-top: 7px;
+    }
+  }
+  /*
+   * An ask card short of room (#3942): the AI's purpose on one line, then the heading and it on one
+   * together. After the approval card's own rules, which it changes.
+   */
+  .own-ask-card:where([data-tight]) .own-ask-purpose {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .own-ask-card:where([data-tight="2"], [data-tight="3"]) {
+    .approval-head {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .approval-title {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+    .own-ask-purpose {
+      flex: 1 1 0;
+      min-width: 30%;
+      margin-left: 0;
     }
   }
   .choice-card:not([data-open]) .choice-question {
