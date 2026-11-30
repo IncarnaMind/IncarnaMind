@@ -27,7 +27,9 @@ import {
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
   resolveWorkbookBasisWithActiveSkips,
+  resolveWorkbookSheets,
   unmarkedRowAboveChanged,
+  type WorkbookSheetFraming,
   type WorkbookTableInput,
   workbookItemKey,
 } from "../../../shared/workbookTable";
@@ -143,9 +145,14 @@ export interface CheckTask {
     cell?: string;
     row?: string;
     column?: string;
+    rowText?: string;
   }[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
+  /** Framing-row-only sheet text from the same resolved rows, used when full previews pass the Tool result bound (#3974). */
+  framingSheets?: string[];
+  /** Two-class framing inputs (Class 1 units/headers/preamble, Class 2 commentary) per sheet (#3974). */
+  sheetFraming?: WorkbookSheetFraming[];
   /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
   drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
 }
@@ -336,8 +343,35 @@ const inAnswerBlock = (element: Y.XmlElement): boolean => {
 const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">): string =>
   `${sentence.blockId}\u0000${sentence.occurrence}\u0000${sentence.text}\u0000${sentence.said}`;
 
+export interface SheetDeliveryRecord<P = unknown> {
+  mindId: string;
+  task: string;
+  /** The connection that drew the task: its own reads count toward its report (#3974). */
+  connection: string;
+  pairingId?: string;
+  framingSheets: readonly string[];
+  plan?: P;
+  sheetsKey: string;
+  requiredEnd: number;
+  totalEntries: number;
+  covered: [number, number][];
+  stale: boolean;
+}
+
+export interface SheetDeliveryStore<P = unknown> {
+  isWorkbookTask(task: string): boolean;
+  record(entry: SheetDeliveryRecord<P>): void;
+  /**
+   * The connection's own record of the task. A connection of `pairingId` taking up a task another
+   * of its connections drew, as after a reconnect, is given its own record of it with nothing read.
+   */
+  forTask(connection: string, task: string, pairingId?: string): SheetDeliveryRecord<P> | undefined;
+}
+
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
 const TASKS_KEPT = 200;
+/** The task of a Note with no sentence left to give: the name of no sentences. */
+export const NOTHING_LEFT_TASK = targetHash("");
 /** Distinct hand-out table snapshots kept across tasks: bounds snapshot memory while sharing unchanged sheets (#3920). */
 export const WORKBOOK_SNAPSHOTS_KEPT = 16;
 
@@ -354,6 +388,52 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
   if (explanation === null || language === null) return false;
   const written = explanationLanguage(explanation);
   return written !== null && written !== language;
+}
+
+function workbookSheetsOf(
+  blocks: Y.XmlFragment,
+  verification: Verification | null,
+  handoutTables?: readonly WorkbookTableInput[],
+): { sheets: string[]; framingSheets: string[]; sheetFraming: WorkbookSheetFraming[] } {
+  if (!verification) return { sheets: [], framingSheets: [], sheetFraming: [] };
+  const resolvedSheets =
+    handoutTables && verification.sheets
+      ? resolveWorkbookSheets(
+          handoutTables,
+          verification.sheets,
+          importedSheetPages(verification.pages),
+        )
+      : undefined;
+  const liveSheets = resolvedSheets
+    ? Object.fromEntries(Object.entries(resolvedSheets).map(([page, each]) => [page, each.text]))
+    : liveSheetText(blocks, verification);
+  if (!liveSheets) return { sheets: [], framingSheets: [], sheetFraming: [] };
+  const sortedPages = Object.keys(liveSheets).sort((a, b) => Number(a) - Number(b));
+  const sheets = sortedPages.flatMap((page) => {
+    const text = liveSheets[page];
+    return text !== undefined ? [text] : [];
+  });
+  const framingSheets = resolvedSheets
+    ? sortedPages.flatMap((page) => {
+        const text = resolvedSheets[page]?.framingText;
+        return text !== undefined && text !== "" ? [text] : [];
+      })
+    : sheets;
+  const sheetFraming: WorkbookSheetFraming[] = resolvedSheets
+    ? sortedPages.flatMap((page) => {
+        const entry = resolvedSheets[page];
+        return entry && (entry.class1Lines.length > 0 || entry.class2Lines.length > 0)
+          ? [
+              {
+                headerLine: entry.headerLine,
+                class1Lines: entry.class1Lines,
+                class2Lines: entry.class2Lines,
+              },
+            ]
+          : [];
+      })
+    : [];
+  return { sheets, framingSheets, sheetFraming };
 }
 
 export interface HandoutWorkbook {
@@ -533,6 +613,54 @@ const isLineSkipped = (
   return skipped.has(sentence.key);
 };
 
+/**
+ * The sheet parts each workbook task's connection was given, which its report waits on (#3974):
+ * the newest {@link TASKS_KEPT}, never dropping the task a connection holds while it can be kept.
+ * A task's name is its sentences', so two connections drawing the same one each keep their own.
+ */
+export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): SheetDeliveryStore {
+  const sheetDeliveries = new Map<string, SheetDeliveryRecord>();
+  const keyOf = (connection: string, task: string) => `${connection}\u0000${task}`;
+  const record = (entry: SheetDeliveryRecord) => {
+    const key = keyOf(entry.connection, entry.task);
+    sheetDeliveries.delete(key);
+    sheetDeliveries.set(key, entry);
+    if (sheetDeliveries.size <= TASKS_KEPT) return;
+    // Each connection's newest record is the task it holds: losing it would leave its report
+    // nothing to read the sheets from (#3974).
+    const newestByHolder = new Map<string, string>();
+    for (const [key, each] of sheetDeliveries) {
+      newestByHolder.set(`${each.connection}\u0000${each.mindId}`, key);
+    }
+    const held = new Set(newestByHolder.values());
+    for (const key of [...sheetDeliveries.keys()]) {
+      if (sheetDeliveries.size <= TASKS_KEPT) return;
+      if (!held.has(key)) sheetDeliveries.delete(key);
+    }
+    for (const key of [...sheetDeliveries.keys()]) {
+      if (sheetDeliveries.size <= TASKS_KEPT) return;
+      sheetDeliveries.delete(key);
+    }
+  };
+  return {
+    isWorkbookTask: (task) => workbookTasks.has(task),
+    record,
+    forTask: (connection, task, pairingId) => {
+      const own = sheetDeliveries.get(keyOf(connection, task));
+      if (own || pairingId === undefined) return own;
+      const drawn = [...sheetDeliveries.values()].find(
+        (each) => each.task === task && each.pairingId === pairingId,
+      );
+      if (!drawn) return undefined;
+      // No reads carry over: the store can't tell a reconnect from another conversation of the
+      // same pairing, whose report must not land on reads it never made (#3974).
+      const taken: SheetDeliveryRecord = { ...drawn, connection, covered: [] };
+      record(taken);
+      return taken;
+    },
+  };
+}
+
 export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
 
@@ -631,6 +759,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   // A report lands on the sentences its task gave, not on those still without a result: the
   // agent's own earlier report on the task changes which those are, never the task (#3432).
   const given = new Map<string, GivenTask>();
+  const workbookTasks = new Set<string>();
+  const sheetDelivery = createSheetDeliveryStore(workbookTasks);
   const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
     task: string,
@@ -732,6 +862,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     new Set(content.readSettings(mindId, readMindCheck)?.skipped ?? []);
 
   return {
+    sheetDelivery,
     /** The sentences with no result that stands, or with `every` all it judges, to judge again (#3541). */
     task(
       mindId: string,
@@ -797,25 +928,35 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           );
         }
         const workbookCells = workbookCellsOf(verification, tableCache);
-        const liveSheets = verification ? liveSheetText(blocks, verification) : undefined;
-        const sheets = liveSheets
-          ? Object.entries(liveSheets)
-              .sort(([a], [b]) => Number(a) - Number(b))
-              .map(([, sheet]) => sheet)
-          : undefined;
+        const { sheets, framingSheets, sheetFraming } = workbookSheetsOf(
+          blocks,
+          verification,
+          handoutTables,
+        );
+        if (!peek && sheets.length > 0 && sentences.length > 0) workbookTasks.add(task);
         return {
           ok: true,
           value: {
             task,
-            sentences: sentences.map((sentence, index) => ({
-              n: numbers[index] ?? index + 1,
-              text: perCellWorkbook ? sentence.text : sentence.said,
-              id: lineId(sentence),
-              ...(perCellWorkbook
-                ? workbookCellHeadings(sentence.element, workbookCells, tableCache)
-                : verification === null && cellHeadings(sentence.element, grids)),
-            })),
-            ...(sheets && sheets.length > 0 && { sheets }),
+            sentences: sentences.map((sentence, index) => {
+              const rowText = perCellWorkbook
+                ? resolvedBasis?.items.get(
+                    workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
+                  )?.rowText
+                : undefined;
+              return {
+                n: numbers[index] ?? index + 1,
+                text: perCellWorkbook ? sentence.text : sentence.said,
+                id: lineId(sentence),
+                ...(perCellWorkbook
+                  ? workbookCellHeadings(sentence.element, workbookCells, tableCache)
+                  : verification === null && cellHeadings(sentence.element, grids)),
+                ...(rowText && { rowText }),
+              };
+            }),
+            ...(sheets.length > 0 && { sheets }),
+            ...(framingSheets.length > 0 && { framingSheets }),
+            ...(sheetFraming.length > 0 && { sheetFraming }),
             ...(draw && {
               drawn: {
                 cited: sentences.map((sentence) => sentence.cited),
@@ -824,6 +965,29 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }),
           },
         };
+      });
+    },
+
+    /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
+    sheetsOf(
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agentLibraryVersion?: string | null,
+    ): Judged<{
+      sheets: string[];
+      framingSheets: string[];
+      sheetFraming: WorkbookSheetFraming[];
+    }> {
+      options.requireMind(mindId);
+      const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      if (!scope.ok) return scope;
+      return content.read(mindId, (blocks) => {
+        const verification = blocks.doc ? verificationOf(blocks.doc) : null;
+        const handoutTables =
+          verification && isPerCellWorkbook(verification)
+            ? workbookTablesFromBlocks(blocks, verification)
+            : undefined;
+        return { ok: true, value: workbookSheetsOf(blocks, verification, handoutTables) };
       });
     },
 
