@@ -308,6 +308,7 @@ function searchTheWeb(mindId: string, sentence: string): void {
  */
 export const ClaimMark = memo(function ClaimMark({
   claim: given,
+  markKey = given.check.id,
   editor,
   mindId,
   doc,
@@ -319,7 +320,7 @@ export const ClaimMark = memo(function ClaimMark({
   selected = false,
 }: ClaimMarkProps) {
   // Where the sentence is now: a mark isn't drawn again for an edit that only moved it.
-  const claim = claimNow(editor.state, given);
+  const claim = claimNow(editor.state, markKey, given);
   const t = useT();
   const state = claim.shown.state;
   const running = useChecks((store) => store.running[mindId] !== undefined);
@@ -329,7 +330,8 @@ export const ClaimMark = memo(function ClaimMark({
   const awaiting = foundElsewhere(claim);
   // What a decision model's first reading leans to, while no verdict stands behind it (#3118).
   const leaning = firstReadingShown(claim);
-  const id = claim.check.id;
+  // The card opens by its mark, as two sentences can hold one check.
+  const id = markKey;
   const place = useCardPlace(mindId);
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const pinned = useChecks((store) => store.openClaim[place] === id);
@@ -772,7 +774,9 @@ export const ClaimMark = memo(function ClaimMark({
               onCheckPart={(span) => {
                 const opinion = opinionChecks(editor, doc).find(
                   (each) =>
-                    each.id === id && each.span.start === span.start && each.span.end === span.end,
+                    each.id === claim.check.id &&
+                    each.span.start === span.start &&
+                    each.span.end === span.end,
                 );
                 if (opinion) checkOpinion(editor, mindId, doc, opinion, place);
               }}
@@ -858,6 +862,8 @@ export const ClaimMark = memo(function ClaimMark({
 
 interface ClaimMarkProps {
   claim: ShownClaim;
+  /** What tells this mark apart from the others (`markKeyOf`): its check's id unless two share it. */
+  markKey?: string;
   editor: Editor;
   mindId: string;
   doc: Y.Doc;
@@ -887,6 +893,7 @@ const sameStyle = (a: CSSProperties | undefined, b: CSSProperties | undefined) =
 function sameMarkProps(a: ClaimMarkProps, b: ClaimMarkProps): boolean {
   return (
     readsTheSame(a.claim, b.claim) &&
+    a.markKey === b.markKey &&
     a.editor === b.editor &&
     a.mindId === b.mindId &&
     a.doc === b.doc &&

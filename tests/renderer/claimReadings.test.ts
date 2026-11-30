@@ -18,6 +18,7 @@ import {
   type ClaimContext,
   claimNow,
   claimsOf,
+  markKeyOf,
   readsTheSame,
   type ShownClaim,
   shownClaims,
@@ -197,7 +198,7 @@ describe("a mark finds its check where its sentence is now", () => {
     if (!drawn) throw new Error("No check in the second sentence.");
     state = state.apply(state.tr.insertText("Pilot ", startOf(state.doc, "b")));
 
-    const now = claimNow(state, drawn);
+    const now = claimNow(state, "check-c", drawn);
     expect(now).toBe(byId(shownClaims(state), "check-c"));
     expect(now.sentence.from).toBe(drawn.sentence.from + "Pilot ".length);
     expect(readsTheSame(drawn, now)).toBe(true);
@@ -211,6 +212,39 @@ describe("a mark finds its check where its sentence is now", () => {
     const c = startOf(state.doc, "c");
     state = state.apply(state.tr.delete(c - 1, c - 1 + (state.doc.nodeAt(c - 1)?.nodeSize ?? 0)));
     expect(byId(shownClaims(state), "check-c")).toBeUndefined();
-    expect(claimNow(state, drawn)).toBe(drawn);
+    expect(claimNow(state, "check-c", drawn)).toBe(drawn);
+  });
+
+  // protects=the two halves of a checked sentence split with Enter keep marks of their own, and each, after a key typed in another Block, finds its own half where it is now (#3943); fails_when=both marks take one key, or the second half's mark finds the first half or stays where it was drawn; no_claim=what an edited half reads.
+  test("each half of a sentence split with Enter, after typing in another Block", () => {
+    const editor = new Editor({
+      element: null,
+      extensions: [...noteExtensions(), ClaimChecks],
+      content: NOTE,
+    });
+    onTestFinished(() => editor.destroy());
+    let state = EditorState.create({
+      doc: editor.state.doc,
+      plugins: editor.extensionManager.plugins,
+    });
+    const split = startOf(state.doc, "c") + "Nine of the ten".length;
+    state = state.applyTransaction(state.tr.split(split)).state;
+    const halves = shownClaims(state).filter((claim) => claim.check.id === "check-c");
+    expect(halves.map((claim) => claim.sentence.text)).toEqual([
+      "Nine of the ten",
+      "pilots kept the weekly order.",
+    ]);
+    const keys = halves.map((half) => markKeyOf(state, half));
+    expect(keys[0]).toBe("check-c");
+    expect(new Set(keys).size).toBe(2);
+
+    const drawn = halves[1];
+    if (!drawn || !keys[1]) throw new Error("No second half.");
+    state = state.apply(state.tr.insertText("Pilot ", startOf(state.doc, "b")));
+    const now = claimNow(state, keys[1], drawn);
+    expect(now.sentence.text).toBe("pilots kept the weekly order.");
+    expect(now.sentence.from).toBe(drawn.sentence.from + "Pilot ".length);
+    expect(markKeyOf(state, now)).toBe(keys[1]);
+    expect(claimNow(state, "check-c", drawn).sentence.text).toBe("Nine of the ten");
   });
 });

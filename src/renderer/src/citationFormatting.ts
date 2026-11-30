@@ -315,25 +315,39 @@ export function useCitationFormattingFor(
       progress.asked = "";
       ask();
     };
-    retries.set(mindId, again);
+    const asking = retries.get(mindId) ?? new Set();
+    asking.add(again);
+    retries.set(mindId, asking);
     return () => {
       clearTimeout(timer);
       editor.off("transaction", onTransaction);
       evidence?.unobserve(onEvidence);
-      if (retries.get(mindId) === again) retries.delete(mindId);
+      asking.delete(again);
+      if (asking.size === 0 && retries.get(mindId) === asking) retries.delete(mindId);
     };
   }, [editor, mindId, style, textLanguage, documents, doc]);
 
-  // Closed: an answer still on its way is dropped, and the Mind's formatting forgotten.
+  // Closed: an answer still on its way is dropped, and the Mind's formatting forgotten once no
+  // other tab shows the Mind, as each tab's editor keeps what it asked last.
   useEffect(() => {
     const progress = last.current;
+    holders.set(mindId, (holders.get(mindId) ?? 0) + 1);
     return () => {
       progress.latest++;
       progress.asked = "";
+      const left = (holders.get(mindId) ?? 1) - 1;
+      if (left > 0) {
+        holders.set(mindId, left);
+        return;
+      }
+      holders.delete(mindId);
       useCitationFormatting.getState().forget(mindId);
     };
   }, [mindId]);
 }
+
+/** How many editors keep each Mind's formatting: one Mind can be open in two tabs. */
+const holders = new Map<string, number>();
 
 /**
  * In a note style, the note a Citation's cluster is written as, by the key of the cluster's
@@ -354,8 +368,11 @@ export function noteOfCitation(
   return (formatted.clusters[index]?.runs ?? []).map(({ work: _, ...run }) => run);
 }
 
-/** How to ask again for each open Mind, for its problem line's Try again. */
-const retries = new Map<string, () => void>();
+/** How each editor of an open Mind asks again, for its problem line's Try again. */
+const retries = new Map<string, Set<() => void>>();
 
-/** Asks again for a Mind whose last request failed. */
-export const retryFormatting = (mindId: string) => retries.get(mindId)?.();
+/** Asks again for a Mind whose last request failed, once, whichever of its tabs asks. */
+export function retryFormatting(mindId: string): void {
+  const [again] = retries.get(mindId) ?? [];
+  again?.();
+}

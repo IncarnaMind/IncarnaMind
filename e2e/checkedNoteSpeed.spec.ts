@@ -358,6 +358,15 @@ const keysOf = (runs: readonly Keys[]): Keys => ({
  */
 const FRAME_ALLOWANCE_MS = 100;
 
+/**
+ * The slowest keys of a checked Note against its middle key, in the same run: at most 0.8 of this
+ * bound in every run on Linux, macOS and Windows, and a slowest key three times as slow passes it
+ * in none. While results arrive, the slowest key reached 4.7 times the middle one on Linux and
+ * 11.8 on macOS, as the core and the AI share the runner's cores: those keys keep to the ceiling.
+ */
+const SLOWEST_TO_MIDDLE = 2.5;
+const SLOWEST_ALLOWANCE_MS = 15;
+
 /** From a press on `target` to `selector` drawn with a label other than before it, and a frame after. */
 async function timePress(window: Page, target: Locator, selector: string): Promise<number> {
   const before = await window.evaluate(
@@ -543,7 +552,10 @@ for (const size of [110, 200])
           "keydown to the next frame while marks arrive",
         ).toBeLessThanOrEqual(keys);
         expect(checked.typed.slowest, "the slowest keys, checked").toBeLessThanOrEqual(
-          INPUT_CEILING_MS,
+          Math.min(
+            checked.typed.median * SLOWEST_TO_MIDDLE + SLOWEST_ALLOWANCE_MS,
+            INPUT_CEILING_MS,
+          ),
         );
         expect(typedWhile.slowest, "the slowest keys while marks arrive").toBeLessThanOrEqual(
           INPUT_CEILING_MS,

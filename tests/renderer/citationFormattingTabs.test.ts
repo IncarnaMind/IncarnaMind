@@ -1,0 +1,136 @@
+import { Editor } from "@tiptap/core";
+import { DOMParser } from "linkedom";
+import { act, createElement, Fragment } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { CitationStyleId } from "../../src/shared/citationStyles";
+
+/*
+ * One Note open in two tabs: each tab's editor keeps the Note's formatting in step, and closing one
+ * leaves the other's, so its Export menu still names the style and its Try again still asks.
+ */
+
+const formatCitations = vi.fn(() =>
+  Promise.resolve({ form: "in-text" as const, clusters: [], bibliography: [] }),
+);
+vi.mock("../../src/renderer/src/core", () => ({ core: { formatCitations } }));
+vi.mock("../../src/renderer/src/store", () => {
+  const store = { documents: [] };
+  return {
+    useAppStore: Object.assign((select: (value: typeof store) => unknown) => select(store), {
+      getState: () => store,
+    }),
+  };
+});
+
+const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
+const { retryFormatting, useCitationFormatting, useCitationFormattingFor } = await import(
+  "../../src/renderer/src/citationFormatting"
+);
+
+const MIND = "mind-1";
+
+let root: Root | null = null;
+const editors: Editor[] = [];
+beforeEach(() => {
+  const document = new DOMParser().parseFromString(
+    "<html><head></head><body></body></html>",
+    "text/html",
+  );
+  const window = document.defaultView;
+  const globals: Record<string, unknown> = {
+    document,
+    window,
+    Element: window.Element,
+    HTMLElement: window.HTMLElement,
+    Node: window.Node,
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => undefined,
+    getComputedStyle: () => ({ fontStyle: "", fontWeight: "", fontSize: "", fontFamily: "" }),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
+  root = createRoot(document.createElement("div", {}));
+  formatCitations.mockClear();
+  useCitationFormatting.setState({ minds: {} });
+});
+afterEach(async () => {
+  await act(() => root?.unmount());
+  root = null;
+  for (const editor of editors.splice(0)) editor.destroy();
+  vi.unstubAllGlobals();
+});
+
+const anEditor = () => {
+  const editor = new Editor({
+    element: globalThis.document.createElement("div"),
+    extensions: noteExtensions(),
+    content: { type: "doc", content: [{ type: "paragraph" }] },
+  });
+  editors.push(editor);
+  return editor;
+};
+
+function Tab({ editor, style }: { editor: Editor; style: CitationStyleId }) {
+  useCitationFormattingFor(editor, style, MIND, "en");
+  return null;
+}
+
+/** The Note's tabs, each its own editor, as the given ones are open. */
+const show = (tabs: readonly { editor: Editor; style: CitationStyleId }[]) =>
+  act(() =>
+    root?.render(
+      createElement(
+        Fragment,
+        null,
+        tabs.map((tab, index) => createElement(Tab, { key: String(index), ...tab })),
+      ),
+    ),
+  );
+
+const formattingNow = () => useCitationFormatting.getState().minds[MIND];
+
+describe("one Note in two tabs (#3943)", () => {
+  // protects=closing one of a Numbered Note's two tabs leaves the formatting the other keeps, so its Export menu still names the style, and it goes once the last tab closes; fails_when=the closed tab's editor forgets the Mind's formatting while another tab shows it; no_claim=how Numbered markers are drawn.
+  test("closing one tab of a Numbered Note keeps its style for the other, until the last closes", async () => {
+    const first = { editor: anEditor(), style: "numbered" as const };
+    const second = { editor: anEditor(), style: "numbered" as const };
+    await show([first, second]);
+    expect(formattingNow()?.style).toBe("numbered");
+
+    await show([second]);
+    expect(formattingNow()?.style).toBe("numbered");
+    await act(() => {
+      second.editor.commands.insertContent("Tides turn twice a day.");
+    });
+    expect(formattingNow()?.style).toBe("numbered");
+
+    await show([]);
+    expect(formattingNow()).toBeUndefined();
+  });
+
+  // protects=Try again on a Note open in two tabs asks again after the tab that opened last closes; fails_when=the closed tab takes the Note's Try again with it; no_claim=what a formatting problem says.
+  test("Try again asks once, from whichever tab is still open", async () => {
+    const first = { editor: anEditor(), style: "apa" as CitationStyleId };
+    const second = { editor: anEditor(), style: "apa" as CitationStyleId };
+    await show([first, second]);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const asked = formatCitations.mock.calls.length;
+    expect(asked).toBeGreaterThan(0);
+
+    await show([first]);
+    await act(async () => {
+      retryFormatting(MIND);
+      await Promise.resolve();
+    });
+    expect(formatCitations).toHaveBeenCalledTimes(asked + 1);
+    expect(formattingNow()?.style).toBe("apa");
+  });
+});

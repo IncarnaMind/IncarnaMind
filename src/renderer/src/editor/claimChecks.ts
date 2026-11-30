@@ -830,21 +830,53 @@ export function shownClaims(state: EditorState): readonly ShownClaim[] {
   return claimsKey.getState(state)?.claims ?? [];
 }
 
-/** Each check by its id, among the checks of one state; null for an id two sentences hold. */
-const claimIndexes = new WeakMap<readonly ShownClaim[], ReadonlyMap<string, ShownClaim | null>>();
-
-/** `claim`'s check where its sentence is now; `claim` itself once it is gone, or can't be told apart. */
-export function claimNow(state: EditorState, claim: ShownClaim): ShownClaim {
-  const claims = shownClaims(state);
-  let index = claimIndexes.get(claims);
-  if (!index) {
-    const byId = new Map<string, ShownClaim | null>();
-    for (const each of claims) byId.set(each.check.id, byId.has(each.check.id) ? null : each);
-    index = byId;
-    claimIndexes.set(claims, index);
-  }
-  return index.get(claim.check.id) ?? claim;
+/** The checks of one state by their marks' keys (`markKeyOf`), and the first sentence of each check. */
+interface MarkIndex {
+  byKey: ReadonlyMap<string, ShownClaim>;
+  first: ReadonlyMap<string, ShownClaim>;
 }
+
+const markIndexes = new WeakMap<readonly ShownClaim[], MarkIndex>();
+
+/** Where a check's sentence is held: its Block, which typing anywhere leaves as it is. */
+const heldIn = (claim: ShownClaim) => claim.place?.blockId ?? `@${claim.sentence.from}`;
+
+function keyIn(first: ReadonlyMap<string, ShownClaim>, claim: ShownClaim): string {
+  const { id } = claim.check;
+  const top = first.get(id);
+  return !top || heldIn(top) === heldIn(claim) ? id : `${id}:${heldIn(claim)}`;
+}
+
+function markIndexOf(state: EditorState): MarkIndex {
+  const claims = shownClaims(state);
+  const known = markIndexes.get(claims);
+  if (known) return known;
+  const first = new Map<string, ShownClaim>();
+  const byKey = new Map<string, ShownClaim>();
+  for (const claim of claims) {
+    if (!first.has(claim.check.id)) first.set(claim.check.id, claim);
+    byKey.set(keyIn(first, claim), claim);
+  }
+  const index = { byKey, first };
+  markIndexes.set(claims, index);
+  return index;
+}
+
+/**
+ * What tells `claim`'s mark and card apart from every other: its check's id, as whatever opens a
+ * check's card by id expects. Enter inside a checked sentence leaves its check on both halves,
+ * each in a Block of its own, so the check's later sentences add their Block to the id.
+ */
+export const markKeyOf = (state: EditorState, claim: ShownClaim): string =>
+  keyIn(markIndexOf(state).first, claim);
+
+/** The check whose mark has `key`, where its sentence is now. */
+export const claimByKey = (state: EditorState, key: string): ShownClaim | undefined =>
+  markIndexOf(state).byKey.get(key);
+
+/** The check whose mark has `key`, where its sentence is now; `drawn` once it is gone. */
+export const claimNow = (state: EditorState, key: string, drawn: ShownClaim): ShownClaim =>
+  claimByKey(state, key) ?? drawn;
 
 /** Whether two readings of a check show the same, wherever its sentence has moved. */
 export const readsTheSame = (a: ShownClaim | null, b: ShownClaim | null): boolean =>

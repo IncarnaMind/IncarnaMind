@@ -1,0 +1,352 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { Editor, JSONContent } from "@tiptap/core";
+import type { CoreBridge } from "../src/core/api";
+import {
+  addDocuments,
+  checkNote,
+  useLocalChatModel as chooseScriptedModel,
+  createDataFolder,
+  dismissChatSetup,
+  focusSettled,
+  launchApp,
+  markShownFor,
+  motionSettled,
+  newMind,
+  noteCheck,
+  pointAndClick,
+  removeDataFolder,
+  setWindowSize,
+  showEveryCheckResult,
+} from "./app";
+
+/*
+ * A check's mark and card stay with their sentence when typing somewhere else moves it (#3943).
+ * Enter inside a checked sentence leaves its check on both halves: each half keeps a card of its
+ * own, which acts on that half after a key typed in another Block. A table's columns take the width
+ * their words need, so typing in one cell can rewrap the cell beside it while the table keeps its
+ * height: the marks of that cell follow their sentences. The scripted model
+ * (src/main/fakeChat/checks.ts) backs a sentence with the line of a Document that shares the most
+ * words with it.
+ */
+
+const SPRING = "Spring tides happen at new moon and at full moon.";
+const NEAP = "Neap tides happen at the first and last quarter moons.";
+const HARBOUR = "Harbours publish the times of high water every year.";
+const TIDES = ["# Tides", "", SPRING, "", NEAP, "", HARBOUR, ""].join("\n");
+const FIRST_HALF = "Neap tides happen at the first";
+const LOG =
+  "The harbour office keeps a log of every tide, written by the staff on duty at the quay each morning and evening, with the weather and the boats that came in.";
+
+let dataDir: string;
+let sources: string;
+test.beforeEach(async () => {
+  dataDir = await createDataFolder();
+  sources = await createDataFolder();
+});
+test.afterEach(async () => {
+  await removeDataFolder(dataDir);
+  await removeDataFolder(sources);
+});
+
+const marks = (window: Page) => window.getByTestId("claim-mark");
+const editorOf = (window: Page) => window.getByTestId("mind-editor");
+
+/** The window with Tides added and the scripted model chosen, and a new Note open. */
+async function aNewNote() {
+  await writeFile(join(sources, "Tides.md"), TIDES);
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  await dismissChatSetup(window);
+  await chooseScriptedModel(window);
+  await setWindowSize(app, window, 1440, 900);
+  await addDocuments(window, [join(sources, "Tides.md")]);
+  await newMind(window);
+  return { app, window };
+}
+
+/** A sentence ending in a Citation of the Spring line, before its stop. */
+async function citingSpring(window: Page, sentence: string): Promise<JSONContent[]> {
+  const documents = await window.evaluate(() =>
+    (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+  );
+  const tides = documents.find((each) => each.name === "Tides");
+  return [
+    { type: "text", text: sentence.slice(0, -1) },
+    {
+      type: "citation",
+      attrs: {
+        documentId: tides?.id,
+        documentName: "Tides",
+        contentHash: tides?.contentHash,
+        quote: SPRING,
+        check: "found",
+        checkReason: null,
+      },
+    },
+    { type: "text", text: "." },
+  ];
+}
+
+const paragraph = (content: JSONContent[]): JSONContent => ({ type: "paragraph", content });
+
+/** Writes `blocks` into the Note and checks it, as the User does with the Note's Check. */
+async function checked(window: Page, blocks: JSONContent[]) {
+  await editorOf(window).evaluate((dom, content) => {
+    (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(0, content);
+  }, blocks);
+  await checkNote(window);
+  await expect(noteCheck(window)).not.toHaveAttribute("data-state", "check");
+  await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
+  await window.keyboard.press("Escape");
+  await motionSettled(window);
+}
+
+/**
+ * Each top-level Block's text, a Citation as its quote in brackets, and the checks its text holds;
+ * an empty Block, as the new Note's last line is, left out.
+ */
+const blocks = (window: Page) =>
+  editorOf(window).evaluate((dom) => {
+    const found: { text: string; checks: string[] }[] = [];
+    (dom as unknown as { editor: Editor }).editor.state.doc.forEach((block) => {
+      let text = "";
+      const checks = new Set<string>();
+      block.descendants((node) => {
+        if (node.type.name === "citation") text += `[${String(node.attrs.quote)}]`;
+        if (!node.isText) return true;
+        text += node.text ?? "";
+        for (const mark of node.marks)
+          if (mark.type.name === "claimCheck") checks.add(String(mark.attrs.id));
+        return true;
+      });
+      if (text !== "") found.push({ text, checks: [...checks] });
+    });
+    return found;
+  });
+
+/**
+ * Puts the caret right after the first `words` in the Note, or before them, or selects them, and
+ * gives the editor the focus: a place a click can't land on to the letter.
+ */
+async function caretAt(
+  window: Page,
+  words: string,
+  where: "after" | "before" | "select" = "after",
+) {
+  const editor = editorOf(window);
+  await editor.evaluate(
+    (dom, [text, place]) => {
+      const { editor: tiptap } = dom as unknown as { editor: Editor };
+      let at = -1;
+      tiptap.state.doc.descendants((node, pos) => {
+        const index = at < 0 && node.isText ? (node.text ?? "").indexOf(text) : -1;
+        if (index >= 0) at = pos + index;
+        return at < 0;
+      });
+      if (at < 0) throw new Error(`No “${text}” in the Note.`);
+      const to = at + text.length;
+      tiptap
+        .chain()
+        .focus()
+        .setTextSelection(place === "select" ? { from: at, to } : place === "before" ? at : to)
+        .run();
+    },
+    [words, where] as const,
+  );
+  await focusSettled(window, editor);
+}
+
+async function openCard(window: Page, mark: Locator) {
+  await markShownFor(window, mark);
+  await motionSettled(window);
+  await pointAndClick(window, mark);
+  const card = window.getByTestId("claim-card");
+  await expect(card).toHaveCount(1);
+  await expect(card).toBeVisible();
+  return card;
+}
+
+/** ⌘Z in the Note, its caret put back in the text first, as the User does after a card closes. */
+async function undoInNote(window: Page) {
+  await pointAndClick(window, editorOf(window).locator(":scope > p").first());
+  await focusSettled(window, editorOf(window));
+  await window.keyboard.press("ControlOrMeta+z");
+}
+
+/** Types `words` after the first `after` in the Note, and waits for the Note to read `then`. */
+async function typeAfter(window: Page, after: string, words: string, then: readonly string[]) {
+  await caretAt(window, after);
+  await window.keyboard.type(words);
+  await expect.poll(async () => (await blocks(window)).map((each) => each.text)).toEqual(then);
+}
+
+test("each half of a checked sentence split with Enter keeps a card of its own, which acts on that half after typing in another Block", async () => {
+  test.setTimeout(240_000);
+  const { window } = await aNewNote();
+  await checked(window, [
+    paragraph([{ type: "text", text: "Tide notes" }]),
+    paragraph(await citingSpring(window, NEAP)),
+  ]);
+  const [heading, sentence] = await blocks(window);
+  const id = sentence?.checks[0];
+  expect(id, "the sentence is checked").toBeDefined();
+  const halfMarks = marks(window).and(window.locator(`[data-claim="${id}"]`));
+
+  await caretAt(window, FIRST_HALF);
+  await window.keyboard.press("Enter");
+  await expect
+    .poll(async () => (await blocks(window)).map((each) => each.checks))
+    .toEqual([heading?.checks, [id], [id]]);
+  await expect(halfMarks).toHaveCount(2);
+
+  // The first half's words typed again at the start of the second: that half reads as it was
+  // checked, and its card offers the Passage the check found as a Citation.
+  const second = `${FIRST_HALF} and last quarter moons[${SPRING}].`;
+  await caretAt(window, " and last quarter moons", "before");
+  await window.keyboard.type(FIRST_HALF);
+  await expect
+    .poll(async () => (await blocks(window)).map((each) => each.text))
+    .toEqual(["Tide notes", FIRST_HALF, second]);
+
+  // A key typed in the Block above moves both halves along the Note, and no mark on the page.
+  // The second half's card is the only one open, and Add as Citation adds to that half.
+  const lines = ["Tide notes for the harbour team", FIRST_HALF, second];
+  await typeAfter(window, "Tide notes", " for the harbour team", lines);
+  let card = await openCard(window, halfMarks.nth(1));
+  await pointAndClick(window, card.getByTestId("claim-add-citation"));
+  await expect
+    .poll(async () => (await blocks(window)).map((each) => each.text))
+    .toEqual([lines[0], lines[1], second.replace("].", `][${NEAP}].`)]);
+  await undoInNote(window);
+  await expect.poll(async () => (await blocks(window)).map((each) => each.text)).toEqual(lines);
+
+  // Check again on the first half's card, after another key above, checks that half alone.
+  lines[0] = "Tide notes for the harbour team today";
+  await typeAfter(window, "harbour team", " today", lines);
+  card = await openCard(window, halfMarks.nth(0));
+  await pointAndClick(window, card.getByTestId("claim-check-again"));
+  await expect
+    .poll(
+      async () => {
+        const [above, first, last] = await blocks(window);
+        return [above?.checks, first?.checks.length, first?.checks[0] === id, last?.checks];
+      },
+      { timeout: 30_000 },
+    )
+    .toEqual([heading?.checks, 1, false, [id]]);
+  await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 30_000 });
+  expect((await blocks(window)).map((each) => each.text)).toEqual(lines);
+
+  // The first half's words typed away: its new check's mark goes with them.
+  const checkedAgain = (await blocks(window))[1]?.checks[0];
+  await caretAt(window, FIRST_HALF, "select");
+  await window.keyboard.press("Backspace");
+  await expect(marks(window).and(window.locator(`[data-claim="${checkedAgain}"]`))).toHaveCount(0);
+  await expect(halfMarks).toHaveCount(1);
+});
+
+/** Each mark's middle less its sentence's first line's, by the check's id. */
+const markOffsets = (window: Page) =>
+  window.evaluate(() => {
+    const offsets: Record<string, number> = {};
+    for (const mark of document.querySelectorAll<HTMLElement>('[data-testid="claim-mark"]')) {
+      const id = mark.dataset.claim ?? "";
+      const line = document.querySelector(`[data-claim-check="${id}"]`)?.getClientRects()[0];
+      if (!line) continue;
+      const box = mark.getBoundingClientRect();
+      offsets[id] = Math.round(box.top + box.height / 2 - (line.top + line.height / 2));
+    }
+    return offsets;
+  });
+
+/** `markOffsets` once the frame after the next is drawn: the margin places its marks in a frame. */
+const drawnOffsets = async (window: Page) => {
+  await window.evaluate(
+    () =>
+      new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(null)))),
+  );
+  return markOffsets(window);
+};
+
+/** Where the line each check's sentence starts on is, from the top of the window, by the check's id. */
+const lineTops = (window: Page) =>
+  window.evaluate(() => {
+    const tops: Record<string, number> = {};
+    for (const line of document.querySelectorAll<HTMLElement>("[data-claim-check]"))
+      tops[line.dataset.claimCheck ?? ""] ??= Math.round(line.getClientRects()[0]?.top ?? 0);
+    return tops;
+  });
+
+test("the marks of a table's cell follow their sentences when typing in the next cell rewraps it", async () => {
+  test.setTimeout(240_000);
+  const { app, window } = await aNewNote();
+  const cell = (...paragraphs: JSONContent[][]): JSONContent => ({
+    type: "tableCell",
+    content: paragraphs.map(paragraph),
+  });
+  const piers = Array.from({ length: 9 }, (_, index) => [
+    { type: "text", text: `Pier ${index + 1}` },
+  ]);
+  await checked(window, [
+    {
+      type: "table",
+      content: [
+        {
+          type: "tableRow",
+          content: [
+            cell([{ type: "text", text: `${LOG} ` }, ...(await citingSpring(window, NEAP))]),
+            cell([{ type: "text", text: "Ferry" }], ...piers),
+          ],
+        },
+      ],
+    },
+    paragraph(await citingSpring(window, HARBOUR)),
+  ]);
+  const sentences = 3 + piers.length;
+  await expect(marks(window)).toHaveCount(sentences);
+  await showEveryCheckResult(window);
+  await motionSettled(window);
+  const before = await markOffsets(window);
+  expect(Object.keys(before), "every sentence has its mark").toHaveLength(sentences);
+  const [neap, harbour] = await Promise.all(
+    [FIRST_HALF, "Harbours publish"].map(async (words) =>
+      editorOf(window).evaluate((dom, text) => {
+        let id = "";
+        (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+          if (!id && node.isText && node.text?.includes(text))
+            id = String(node.marks.find((mark) => mark.type.name === "claimCheck")?.attrs.id ?? "");
+          return !id;
+        });
+        return id;
+      }, words),
+    ),
+  );
+  const tops = await lineTops(window);
+
+  // One word too long for its cell widens its column, which rewraps the cell beside it. The
+  // typed cell is the row's tallest, so the table keeps its height and nothing under it moves.
+  await caretAt(window, "Ferry");
+  await window.keyboard.type("boatsleavethequaybeforedawn");
+  const typed = await drawnOffsets(window);
+  const lines = await lineTops(window);
+  expect(
+    lines[neap ?? ""],
+    "the cell beside it rewraps: its sentence starts lower",
+  ).toBeGreaterThan((tops[neap ?? ""] ?? 0) + 8);
+  expect(lines[harbour ?? ""], "the text under the table stays").toBe(tops[harbour ?? ""]);
+
+  // Marks of sentences on one line stand side by side, so where each belongs is where the margin
+  // puts them when it places every mark afresh, as it does when the Note's pane widens. The page
+  // keeps its width, so no sentence moves.
+  const pane = window.locator(".mind-column").first();
+  const paneWidth = await pane.evaluate((column) => column.getBoundingClientRect().width);
+  await setWindowSize(app, window, 1480, 900);
+  await expect
+    .poll(() => pane.evaluate((column) => column.getBoundingClientRect().width))
+    .toBeGreaterThan(paneWidth + 20);
+  expect(await lineTops(window)).toEqual(lines);
+  expect(typed, "every mark is level with its sentence as the key is drawn").toEqual(
+    await drawnOffsets(window),
+  );
+});

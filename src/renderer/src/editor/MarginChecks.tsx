@@ -1,3 +1,4 @@
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { AllSelection, TextSelection, type Transaction } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/react";
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
@@ -16,6 +17,7 @@ import { useCardPlace } from "./checkPlace";
 import { textBlockEdited } from "./citationNumbers";
 import {
   everyResultShown,
+  markKeyOf,
   markOf,
   markShown,
   readsTheSame,
@@ -145,7 +147,7 @@ function EarlyMark({ style }: { style: CSSProperties }) {
 
 /** A mark as measured, before its row places it. */
 interface Measured {
-  /** "claim:" and the sentence check's id; "early:" and its sentence's place for one checked early. */
+  /** "claim:" and its mark's key (`markKeyOf`); "early:" and the place of a sentence checked early. */
   key: string;
   state: ClaimMarkState;
   /** Null for a sentence checked before its run marks it (`useEarlyChecks`): it has no card yet. */
@@ -208,7 +210,19 @@ function placeMargins(
 }
 
 /**
- * Whether a change to the editor's DOM may move marks: not one in the text
+ * Where the outermost table around `at` starts, or null outside one. A table's columns take the
+ * width their words need, so typing in one cell can rewrap the cells beside it while its own
+ * height stays: the whole table is what typing there may move.
+ */
+function tableAround(doc: ProseMirrorNode, at: number): number | null {
+  const place = doc.resolve(at);
+  for (let depth = 1; depth <= place.depth; depth++)
+    if (place.node(depth).type.spec.tableRole === "table") return place.before(depth);
+  return null;
+}
+
+/**
+ * Whether a change to the editor's DOM may move marks: not one in the
  * block being typed in (`measure` checks that block), to a node removed since
  * (its removal is a change of its own), or an attribute set to the value it
  * had (the editor sets its own at every change).
@@ -379,10 +393,13 @@ export function MarginChecks({
     let frame = 0;
     /** Whether the next frame measures every mark, rather than those `typedIn` may have moved. */
     let all = true;
-    /** The text block typed in since the last frame, when nothing else changed (`textBlockEdited`). */
+    /**
+     * The text block typed in since the last frame, when nothing else changed (`textBlockEdited`),
+     * or the table it is in (`tableAround`).
+     */
     let typedIn: HTMLElement | null = null;
-    /** The text block typed in when the marks were last measured, and its height then. */
-    let typed: { block: HTMLElement; height: number } | null = null;
+    /** The block typed in when the marks were last measured, its height then, and if it held checks. */
+    let typed: { block: HTMLElement; height: number; checked: boolean } | null = null;
     /** Where `typedIn` starts in the document. */
     let typedAt = 0;
     /** The checks' marks as last measured, by key: where each stood. */
@@ -394,10 +411,12 @@ export function MarginChecks({
       const block = typedIn;
       typedIn = null;
       const height = block?.getBoundingClientRect().height ?? 0;
-      // Typing that keeps its block's height moves only the marks in that block, if any.
+      const checked = block ? block.querySelector("[data-claim-check]") !== null : false;
+      // Typing that keeps its block's height moves only the marks in that block, if any: none
+      // when it holds no check, and held none before the key, which may have taken its last.
       const only =
         !all && block && typed?.block === block && typed.height === height ? block : null;
-      if (only && !only.querySelector("[data-claim-check]")) return;
+      if (only && !checked && !typed?.checked) return;
       // Nothing outside that block moved: each other mark stays where it was measured, rather
       // than every sentence of the Note being measured again at each key (#3943).
       const typedNode = only ? editor.state.doc.nodeAt(typedAt) : null;
@@ -405,7 +424,7 @@ export function MarginChecks({
         !typedNode ||
         (claim.sentence.from >= typedAt && claim.sentence.from < typedAt + typedNode.nodeSize);
       all = false;
-      typed = block ? { block, height } : null;
+      typed = block ? { block, height, checked } : null;
       const rect = column.getBoundingClientRect();
       const folded = foldedNow.current;
       const measured: Measured[] = [];
@@ -419,8 +438,10 @@ export function MarginChecks({
       last = new Map();
       for (const claim of shownClaims(editor.state)) {
         const state = markOf(claim);
-        const key = `claim:${claim.check.id}`;
-        const before = movedIn(claim) ? undefined : measuredBefore.get(key);
+        const key = `claim:${markKeyOf(editor.state, claim)}`;
+        const was = movedIn(claim) ? undefined : measuredBefore.get(key);
+        // A key passes to the check's next sentence once its first is gone (`markKeyOf`).
+        const before = was?.claim?.place?.blockId === claim.place?.blockId ? was : undefined;
         let place: Pick<
           Measured,
           "middle" | "lineTop" | "lineBottom" | "startLeft" | "inlineLeft"
@@ -530,7 +551,8 @@ export function MarginChecks({
     request();
 
     const onTransaction = ({ transaction }: { transaction: Transaction }) => {
-      const at = textBlockEdited(transaction);
+      const edited = textBlockEdited(transaction);
+      const at = edited === null ? null : (tableAround(transaction.doc, edited) ?? edited);
       const block = at === null ? null : editor.view.nodeDOM(at);
       if (!(block instanceof HTMLElement) || (typedIn && typedIn !== block)) {
         request();
@@ -613,6 +635,7 @@ export function MarginChecks({
     ) : (
       <ClaimMark
         key={mark.key}
+        markKey={mark.key.slice("claim:".length)}
         claim={mark.claim}
         editor={editor}
         mindId={mind.id}
