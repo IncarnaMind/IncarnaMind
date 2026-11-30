@@ -1001,12 +1001,11 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     expect(first.next).not.toBeNull();
     expect(await pageRows(core, made.mindId)).toMatchObject({ toCheck: 1 });
     const again = await task();
-    const pearsN = byText("610");
     expect(again.sentences).toEqual([
-      { n: pearsN, text: "610", row: "Pears", column: "Picked in 2026 (tonnes)" },
+      { n: 1, text: "610", row: "Pears", column: "Picked in 2026 (tonnes)" },
     ]);
     expect(
-      await report(again.task, [{ n: pearsN, verdict: "supported", cites: [pears] }]),
+      await report(again.task, [{ n: 1, verdict: "supported", cites: [pears] }]),
     ).toMatchObject({ marked: 1, unconfirmed: [], next: null });
     expect(await pageRows(core, made.mindId)).not.toHaveProperty("toCheck");
 

@@ -6762,7 +6762,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
         );
-        expect(given.sentences).toEqual([{ n: 2, text: secondSentence }]);
+        expect(given.sentences).toEqual([{ n: 1, text: secondSentence }]);
         const reported = structured<{
           marked: number;
           unconfirmed: number[];
@@ -6776,7 +6776,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               task: given.task,
               results: [
                 {
-                  n: 2,
+                  n: 1,
                   verdict: "library unsettled",
                   explanation: "The Library lists do not hold document topics.",
                 },
