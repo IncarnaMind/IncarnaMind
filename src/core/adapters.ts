@@ -1805,6 +1805,8 @@ export type OwnAiFailure =
   | "update"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
+  /** The agent printed more of one request than IncarnaMind keeps (#3955), and was stopped. */
+  | "too-much"
   /** Before anything was sent, a Note's conversation's folder couldn't be made (#3959). */
   | "folder"
   /**
@@ -1890,6 +1892,11 @@ export type OwnAiEnd =
       backgroundNoReply?: true;
       /** OpenCode stopped answering while waiting quietly after background work (#3976). */
       stoppedAnswering?: true;
+      /**
+       * What ended the run early, after `reply`'s words (#3955): a turn of its own that failed after
+       * them, or a limit while work in the background still ran. The words aren't its answer.
+       */
+      endedBy?: OwnAiFailure;
     }
   | { kind: "failed"; reason: OwnAiFailure };
 

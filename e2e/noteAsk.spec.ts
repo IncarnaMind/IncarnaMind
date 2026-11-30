@@ -57,7 +57,15 @@ test.afterEach(async () => {
 
 /** What the stand-in does at its next start. */
 const nextRun = (
-  mode: "change" | "outside" | "explain" | "wait" | "signed-out" | "write" | "examples-check",
+  mode:
+    | "change"
+    | "outside"
+    | "explain"
+    | "wait"
+    | "signed-out"
+    | "write"
+    | "write-flood"
+    | "examples-check",
 ) => writeFile(join(bin, "mode"), mode);
 
 async function shot(window: Page, name: string) {
@@ -314,6 +322,21 @@ test("a request at a Note's foot changes the selected words at once, says what i
     await pointAndClick(window, openIt);
     await expect(frontMind(window)).toContainText("The harbour handled 1,240 ship calls in 2025.");
     await expect(frontMind(window)).not.toContainText(SECOND);
+
+    // One that wrote its Note and then said more than a run may keep was stopped: the line says
+    // so, and that what it wrote stays, with the Note it wrote at its end (#3955).
+    await nextRun("write-flood");
+    await send("Write this up as a new note");
+    await expect(pill).toHaveAttribute("data-state", "landed", { timeout: 30_000 });
+    await expect(words).toHaveText(
+      "Claude Code wrote more than IncarnaMind keeps for one request, so it stopped. What it did before that is kept.",
+    );
+    await expect(openIt).toHaveText("Open “Ferry summary”");
+    await both(app, window, "note-ask-kept", async () => {
+      await expect(words).toHaveText(
+        "Claude Code 写出的内容超过了 IncarnaMind 为一次请求保留的上限，已停止。在此之前完成的内容都已保留。",
+      );
+    });
   } finally {
     await app.close();
   }

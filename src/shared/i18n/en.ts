@@ -9593,6 +9593,10 @@ export const en = {
     "{agent} stopped before finishing. Open the check in {agent}.",
   "agents.ownCheck.problem.service":
     "{agent} stopped before finishing. Check your sign-in and usage in {agent}.",
+  // A check that kept more than a run may, or one that stopped after some of its marks landed (#3955).
+  "agents.ownCheck.problem.too-much":
+    "{agent} wrote more than IncarnaMind keeps for one check, so the check stopped. Try again.",
+  "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
@@ -10010,6 +10014,10 @@ export const en = {
   "noteAsk.problem.outside": "{agent} stopped because it asked for something outside this request.",
   "noteAsk.problem.unreadable": "{agent} stopped before it finished.",
   "noteAsk.problem.service": "{agent} stopped before it finished.",
+  // A request that kept more than a run may, or one that stopped after its work landed (#3955).
+  "noteAsk.problem.too-much":
+    "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
+  "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "error.agent.meetingUnavailable": "This meeting transcript is unavailable.",
   "agents.ask.request.meeting":
