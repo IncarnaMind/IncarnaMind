@@ -1139,8 +1139,8 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
     ...testReadingHold(),
     paths: {
       dataDir,
-      ownFolders: [...new Set([ownAiPlaces.conversations, realFolder(ownAiPlaces.conversations)])],
       builtInSkills: builtInSkillsFolder(),
+      ownFolders: [...new Set([ownAiPlaces.conversations, realFolder(ownAiPlaces.conversations)])],
       examples: examplesFolder(),
       citationStyles: citationStylesFolder(),
       home: homeFolder(),

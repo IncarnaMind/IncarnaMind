@@ -71,6 +71,7 @@ vi.mock("electron", () => {
   const appTarget: Record<string, unknown> = {
     getPath: () => held.dataDir,
     getVersion: () => "0.0.0",
+    getName: () => "IncarnaMind",
     getAppPath: () => held.dataDir,
     isPackaged: false,
     getPreferredSystemLanguages: () => ["en-US"],
