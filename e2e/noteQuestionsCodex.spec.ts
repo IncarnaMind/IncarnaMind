@@ -20,6 +20,7 @@ import {
   sidebarFolder,
   writeNote,
 } from "./app";
+import { detailsPressedTwice } from "./ownAskDetails";
 
 /*
  * What the User's own Codex asks in a Note's conversation, and does with its own tools (#3653):
@@ -157,7 +158,7 @@ async function conversationFolder(): Promise<string> {
   return join(conversations, key ?? "");
 }
 
-test("on the User's own Codex, a command it offers both lasting answers for, its answer for this request and a rule for every session: what each covers; the rule's Details, opened, never read between two answers (under every answer when they are split or one under another, above them all with what each covers when they share one row) and start with that answer's own words, in English and Chinese; the answer pressed is the one Codex hears", async () => {
+test("on the User's own Codex, a command it offers both lasting answers for, its answer for this request and a rule for every session: what each covers; the rule's Details stay where they were pressed, so a second press there 700 ms later only closes them, never answering; opened, they are never read between two answers but above or under them all, on one row, split or one under another, and start with that answer's own words, in English and Chinese; the answer pressed is the one Codex hears", async () => {
   test.setTimeout(150_000);
   const { app, window } = await launchApp(dataDir, {
     home,
@@ -215,24 +216,33 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
         .toBe(laid);
       const more = card.getByTestId("own-ask-covers-more");
       await expect(more).toHaveCount(1);
+      await writeFile(join(bin, "answers.jsonl"), "");
+      expect([...at, await detailsPressedTwice(window, card)]).toEqual([...at, []]);
+      await window.waitForTimeout(600);
+      expect([...at, await readFile(join(bin, "answers.jsonl"), "utf8")]).toEqual([...at, ""]);
       await pointAndClick(window, more);
       await expect(more).toHaveAttribute("aria-expanded", "true");
       await expect(card).not.toHaveAttribute("data-answers-wait");
       const opened = card.locator('[data-testid="own-ask-grants"]:not(.sr-only)');
       await expect(opened).toHaveCount(1);
-      // The answers on the wrong side of the open Details text.
-      const astray = await card.evaluate((node, under) => {
+      // The open Details text never between two answers: above them all, or under them all.
+      const astray = await card.evaluate((node) => {
         const text = node
           .querySelector('[data-testid="own-ask-grants"]:not(.sr-only)')
           ?.getBoundingClientRect();
-        return [...node.querySelectorAll('[data-testid="own-ask-answers"] .approval-button')]
-          .filter((each) => each.getClientRects().length > 0)
-          .filter((each) => {
-            const at = each.getBoundingClientRect();
-            return !text || (under ? at.bottom > text.top + 0.5 : at.top < text.bottom - 0.5);
-          })
-          .map((each) => each.textContent);
-      }, laid !== "row");
+        const shown = [
+          ...node.querySelectorAll('[data-testid="own-ask-answers"] .approval-button'),
+        ].filter((each) => each.getClientRects().length > 0);
+        const under = shown.filter(
+          (each) => !text || each.getBoundingClientRect().top >= text.bottom - 0.5,
+        );
+        const over = shown.filter(
+          (each) => !text || each.getBoundingClientRect().bottom <= text.top + 0.5,
+        );
+        return under.length === shown.length || over.length === shown.length
+          ? []
+          : shown.map((each) => each.textContent);
+      });
       expect.soft([...at, astray]).toEqual([...at, []]);
       const label = (await card.getByTestId("own-ask-suggested").textContent()) ?? "";
       expect

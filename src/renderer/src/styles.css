@@ -4447,6 +4447,18 @@
       text-decoration: underline;
       text-underline-offset: 3px;
     }
+    /* As wide open as closed, its other words taking room unseen: it stays where it was pressed. */
+    &[data-other] {
+      display: inline-flex;
+      flex-direction: column;
+      text-align: start;
+      &::after {
+        content: attr(data-other);
+        height: 0;
+        overflow: hidden;
+        visibility: hidden;
+      }
+    }
   }
   /* Nothing a card asks about scrolls in a box of its own: the card's one view covers all of it. */
   .own-ask-card .own-ask-args {
