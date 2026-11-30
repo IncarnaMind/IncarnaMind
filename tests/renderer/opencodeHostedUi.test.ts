@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "vitest";
 import type { Language } from "../../src/core/language";
+import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
 import { consentPurposeKey, modelDescriptionOf } from "../../src/renderer/src/opencodeHosted";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -29,6 +30,14 @@ describe("OpenCode hosted-model detection", () => {
 });
 
 describe("OpenCode connect/consent disclosure and NoteModelChoice copy", () => {
+  // protects=a tools/list timeout offers Try again while a path OpenCode can't take does not, since sending again can't mend it (#3966); fails_when=unusable-path shows a dead Try again or tools-unavailable loses it
+  test("offers Try again for a tools timeout but not for an unusable path", () => {
+    expect(sendsAgain("tools-unavailable")).toBe(true);
+    expect(sendsAgain("unusable-path")).toBe(false);
+    expect(sendsAgain("bad-config")).toBe(false);
+    expect(sendsAgain(null)).toBe(true);
+  });
+
   // protects=where OpenCode is chosen or consented, plain EN/ZH copy states that with no model set up in OpenCode what is sent and read goes to opencode.ai, purpose uses OpenCode's note-only line, bad-config explains invalid JSON, and data kinds resolve to OpenCode wording; fails_when=disclosure omits opencode.ai or falls back to Claude Code wording
   test.each(["en", "zh-CN"] as const)(
     "OpenCode disclosure, purpose, data kinds, and bad-config copy in %s",
@@ -48,6 +57,11 @@ describe("OpenCode connect/consent disclosure and NoteModelChoice copy", () => {
         language === "en"
           ? "OpenCode couldn’t connect to IncarnaMind’s tools, so nothing was sent."
           : "OpenCode 无法连接 IncarnaMind 的工具，没有发送任何内容。",
+      );
+      expect(t("noteAsk.problem.unusable-path", { agent: "OpenCode" })).toBe(
+        language === "en"
+          ? "OpenCode can’t run here: a path on this computer has characters it can’t use."
+          : "OpenCode 无法在这里运行：这台电脑上的某个路径含有它无法使用的字符。",
       );
       expect(
         t(

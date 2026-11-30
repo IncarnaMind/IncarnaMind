@@ -729,7 +729,7 @@ export function createOwnAi({
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
         signal,
-        maxBytes: MAX_RUN_BYTES,
+        maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(noted && { processes: noted }),

@@ -66,6 +66,7 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   update: "failed",
   "bad-config": "failed",
   "tools-unavailable": "failed",
+  "unusable-path": "failed",
   other: "failed",
 };
 

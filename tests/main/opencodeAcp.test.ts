@@ -162,6 +162,7 @@ function converse({
   opencodeToolsReadyMs,
   opencodeToolsSettleMs = 0,
   opencodeScratchRoot,
+  maxRunBytes,
   prompt = "In their note “Tides”, the User asks: count the late crossings",
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
@@ -174,6 +175,7 @@ function converse({
   opencodeToolsReadyMs?: number;
   opencodeToolsSettleMs?: number;
   opencodeScratchRoot?: string;
+  maxRunBytes?: number;
   prompt?: string;
 } = {}) {
   const steps: OwnAiProgress[] = [];
@@ -188,6 +190,7 @@ function converse({
     ...(opencodeToolsReadyMs !== undefined && { opencodeToolsReadyMs }),
     opencodeToolsSettleMs,
     ...(opencodeScratchRoot !== undefined && { opencodeScratchRoot }),
+    ...(maxRunBytes !== undefined && { maxRunBytes }),
   });
   const ended = own.run({
     client: "opencode",
@@ -907,8 +910,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(run.steps.filter((step) => step.kind === "thinking")).toEqual([]);
   });
 
-  // protects=grant token stays in a 0o600 file referenced only via {file:...} (never literal in OPENCODE_CONFIG_CONTENT or a child shell tool's env), is deleted on normal exit/error/cancel, fails closed on brace-bearing paths, and leftover crash folders are swept on startup (#3966); fails_when=literal token leaks to shell/config, permissions widen past 0o600, or token file lingers after exit or crash sweep
-  it("keeps grant token in a 0o600 {file:...} file, excludes literal token from shell env, cleans up on exit/error/cancel, and sweeps crash leftovers", async () => {
+  // protects=OPENCODE_CONFIG_CONTENT and the environment OpenCode's shell tool inherits carry only a {file:...} placeholder for the grant token, never the literal token; the token file is 0o600 in a 0o700 folder while the run lasts and goes on normal exit, error and Stop; a path OpenCode can't take fails at once as unusable-path before OpenCode starts; and folders a crash left are swept at start (#3966); fails_when=the literal token reaches OPENCODE_CONFIG_CONTENT or the shell environment, the file's permissions widen, the file outlives the run, or an unusable path starts OpenCode or reads as retryable; no_claim=that the User's own processes can't read the 0o600 file, which they can
+  it("passes the grant token to OpenCode only as a {file:...} placeholder, removes its 0o600 file when the run ends, refuses unusable paths, and sweeps crash leftovers", async () => {
     const scratchRoot = join(bin, "scratch-root");
     await mkdir(scratchRoot, { recursive: true });
 
@@ -962,18 +965,32 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await expect(cancelled.ended).rejects.toThrow();
     expect(await readdir(scratchRoot)).toEqual([]);
 
-    // 4. Unsafe scratch path containing `{` fails closed before spawning OpenCode.
-    const braceRoot = join(bin, "brace-{bad}");
-    await mkdir(braceRoot, { recursive: true });
-    starts = [];
+    // 4. A scratch path OpenCode's {file:...} substitution can't take fails at once as unusable-path,
+    // before OpenCode starts. Windows refuses `"` and control characters in a folder's name.
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await converse({ opencodeScratchRoot: braceRoot }).ended).toEqual({
-      kind: "failed",
-      reason: "tools-unavailable",
-    });
-    expect(starts.filter((each) => each.args[0] === "acp")).toEqual([]);
+    const unusable = ["brace-{bad}", "brace-bad}"];
+    if (process.platform !== "win32") {
+      unusable.push(
+        'quote-"bad',
+        "tab-\tbad",
+        "back-\bbad",
+        "unit-\u001fbad",
+        "cr-\rbad",
+        "lf-\nbad",
+      );
+    }
+    for (const name of unusable) {
+      const root = join(bin, name);
+      await mkdir(root, { recursive: true });
+      starts = [];
+      expect(await converse({ opencodeScratchRoot: root }).ended, JSON.stringify(name)).toEqual({
+        kind: "failed",
+        reason: "unusable-path",
+      });
+      expect(starts.filter((each) => each.args[0] === "acp")).toEqual([]);
+      expect(await readdir(root)).toEqual([]);
+    }
     expect(warn).toHaveBeenCalled();
-    expect(await readdir(braceRoot)).toEqual([]);
 
     // 5. Startup sweep removes dead-PID OpenCode run folders carrying our marker + token, keeping
     // live/unmarked/non-decimal-PID/other folders and NEVER following symlinks.
@@ -1117,39 +1134,95 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     );
     expect(await readdir(scratchRoot)).toEqual([]);
 
-    // 3c. Stop (abort) during waitForToolsListed rejects immediately (NOT tools-unavailable) and cleans up.
+    // 3c. Stop during waitForToolsListed on a NEW session rejects at once (not tools-unavailable),
+    // never prompts, and deletes the session it opened, so none is left that nothing tracks.
+    const keptFile = join(conversations, ".opencode-sessions", `${KEY}.json`);
+    const keptIds = async () => JSON.parse(await readFile(keptFile, "utf8")) as string[];
+    const fakeSessions = async () =>
+      JSON.parse(await readFile(join(bin, "sessions.json"), "utf8")) as string[];
+    const neverReady = (sig: AbortSignal) =>
+      new Promise<void>((_resolve, reject) => {
+        sig.addEventListener("abort", () => reject(sig.reason), { once: true });
+      });
+    const keptBefore = await keptIds();
     await clearRequests();
     const stopDuringWait = new AbortController();
     const stoppedRun = converse({
       signal: stopDuringWait.signal,
       opencodeScratchRoot: scratchRoot,
-      opencodeToolsReadyMs: 10_000,
-      waitForToolsListed: (sig) =>
-        new Promise<void>((_resolve, reject) => {
-          sig.addEventListener("abort", () => reject(sig.reason), { once: true });
-        }),
+      opencodeToolsReadyMs: 60_000,
+      waitForToolsListed: neverReady,
     });
     await expect.poll(async () => (await sent("session/new")).length, { timeout: 10_000 }).toBe(1);
     stopDuringWait.abort();
     await expect(stoppedRun.ended).rejects.toThrow();
     expect(await sent("session/prompt")).toEqual([]);
+    expect(await sent("session/delete")).toHaveLength(1);
+    expect(await fakeSessions()).toEqual(existingSessions);
+    expect(await keptIds()).toEqual(keptBefore);
     expect(await readdir(scratchRoot)).toEqual([]);
 
-    // 3d. Early opencode acp exit during waitForToolsListed fails immediately without hanging toolsReadyMs.
+    // 3d. OpenCode quitting during waitForToolsListed on a NEW session fails at once (not after the
+    // wait's bound), never prompts, and the session it opened is deleted afterwards.
     await clearRequests();
     await mode("early-exit-after-session");
     const earlyStartedAt = performance.now();
     const earlyExit = converse({
       opencodeScratchRoot: scratchRoot,
-      opencodeToolsReadyMs: 15_000,
-      waitForToolsListed: (sig) =>
-        new Promise<void>((_resolve, reject) => {
-          sig.addEventListener("abort", () => reject(sig.reason), { once: true });
-        }),
+      opencodeToolsReadyMs: 60_000,
+      waitForToolsListed: neverReady,
     });
     expect(await earlyExit.ended).toEqual({ kind: "failed", reason: "other" });
-    expect(performance.now() - earlyStartedAt).toBeLessThan(5_000);
+    expect(performance.now() - earlyStartedAt).toBeLessThan(30_000);
     expect(await sent("session/prompt")).toEqual([]);
+    expect(await sent("session/delete")).toHaveLength(1);
+    expect(await fakeSessions()).toEqual(existingSessions);
+    expect(await keptIds()).toEqual(keptBefore);
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 3e. When that deletion fails too, the session is kept, so the conversation's purge deletes it.
+    await clearRequests();
+    await mode("early-exit-delete-fails");
+    expect(
+      await converse({
+        opencodeScratchRoot: scratchRoot,
+        opencodeToolsReadyMs: 60_000,
+        waitForToolsListed: neverReady,
+      }).ended,
+    ).toEqual({ kind: "failed", reason: "other" });
+    const [orphan] = (await fakeSessions()).filter((id) => !existingSessions.includes(id));
+    expect(orphan).toMatch(/^ses_/);
+    expect(await keptIds()).toEqual([...keptBefore, orphan]);
+
+    // 3f. A RESUMED session stopped, or whose OpenCode quits, during the wait is never deleted.
+    await mode("");
+    const sessionsBefore = await fakeSessions();
+    await clearRequests();
+    const stopResumed = new AbortController();
+    const resumedStopped = converse({
+      resume: true,
+      signal: stopResumed.signal,
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 60_000,
+      waitForToolsListed: neverReady,
+    });
+    await expect
+      .poll(async () => (await sent("session/resume")).length, { timeout: 10_000 })
+      .toBe(1);
+    stopResumed.abort();
+    await expect(resumedStopped.ended).rejects.toThrow();
+    await mode("early-exit-after-session");
+    expect(
+      await converse({
+        resume: true,
+        opencodeScratchRoot: scratchRoot,
+        opencodeToolsReadyMs: 60_000,
+        waitForToolsListed: neverReady,
+      }).ended,
+    ).toEqual({ kind: "failed", reason: "other" });
+    expect(await sent("session/prompt")).toEqual([]);
+    expect(await sent("session/delete")).toEqual([]);
+    expect(await fakeSessions()).toEqual(sessionsBefore);
     expect(await readdir(scratchRoot)).toEqual([]);
     await mode("");
 
@@ -1215,5 +1288,26 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       { kind: "tool", name: "list_minds" },
     ]);
     expect(run.steps.filter((step) => step.kind === "own")).toEqual([]);
+  });
+
+  // protects=finished calls' outputs don't count towards the run's size limit (#3955): reads whose outputs together pass the limit still finish, a late repeat of a finished call shows nothing more, and what the run still holds (calls being written) past the limit stops it; fails_when=a long full read of many Documents is stopped for its finished outputs, or the limit no longer bounds what the run holds
+  it("counts only what a run holds towards its size limit, not finished calls' outputs", async () => {
+    await mode("conv-big-reads");
+    const reads = converse({ maxRunBytes: 200_000 });
+    expect(await reads.ended).toEqual({ kind: "finished", reply: "Read twelve Documents." });
+    expect(reads.steps.filter((step) => step.kind === "tool" && step.input)).toHaveLength(12);
+    expect(reads.steps.filter((step) => step.kind === "own")).toEqual([]);
+
+    await mode("conv-big-kept");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await converse({ maxRunBytes: 200_000 }).ended).toEqual({
+      kind: "failed",
+      reason: "other",
+    });
+    expect(
+      warn.mock.calls.some((call) =>
+        call.join(" ").includes("printed more than IncarnaMind reads"),
+      ),
+    ).toBe(true);
   });
 });

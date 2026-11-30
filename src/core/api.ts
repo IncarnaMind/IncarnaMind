@@ -13696,7 +13696,9 @@ export type NoteTurnProblem =
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
   /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
-  | "tools-unavailable";
+  | "tools-unavailable"
+  /** A path IncarnaMind hands the agent holds characters it can't take (#3966). */
+  | "unusable-path";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",

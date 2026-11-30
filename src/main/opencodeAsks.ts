@@ -541,14 +541,21 @@ export function actionOfOpenCodeTool(
     };
   }
 
+  // OpenCode 2.4.2 names an ask by its tool when one is attached; a standalone `external_directory`
+  // ask carries no name or input, only kind "other" and its locations (or that title).
+  const unattached = name === "" || name === "external_directory";
+  const externalDirectory =
+    name === "external_directory" ||
+    (name === "" &&
+      kind === "other" &&
+      (title === "external_directory" || locationPathsOf(toolCall).length > 0));
+
   if (
     name === "write" ||
     name === "edit" ||
     name === "patch" ||
     name === "apply_patch" ||
-    kind === "edit" ||
-    kind === "delete" ||
-    kind === "move"
+    ((kind === "edit" || kind === "delete" || kind === "move") && unattached)
   ) {
     return fileToolAction(name, toolCall, places, steering);
   }
@@ -569,8 +576,7 @@ export function actionOfOpenCodeTool(
     return query === "" ? null : { kind: "search", value: query };
   }
 
-  const readByKind =
-    (name === "" || name === "external_directory") && !hasWriteOrCommandFields(toolCall, input);
+  const readByKind = unattached && !hasWriteOrCommandFields(toolCall, input);
   if (name === "read" || (kind === "read" && readByKind)) {
     const path =
       text(input.path) ||
@@ -609,7 +615,7 @@ export function actionOfOpenCodeTool(
     return skill === "" ? null : { kind: "skill", value: skill };
   }
 
-  if (name === "external_directory") {
+  if (externalDirectory) {
     if (kind === "execute") return null;
     return fileToolAction("edit", toolCall, places, steering);
   }

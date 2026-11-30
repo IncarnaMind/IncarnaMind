@@ -49,6 +49,8 @@ const RUN_MARK = ".incarnamind-opencode-run";
 const TOOLS_READY_MS = 10_000;
 const TOOLS_SETTLE_MS = 50;
 const DELETE_ON_FAIL_MS = 1_000;
+/** How long deleting a session opened for a run that never prompted may take after the run ends. */
+const DELETE_AFTER_MS = 15_000;
 const STEP_MS = 10 * 60_000;
 const HEARD_EVERY_MS = 1_000;
 const SAY_EVERY_MS = 1_000;
@@ -69,9 +71,23 @@ const alive = (pid: number) => {
   }
 };
 
+/** `lstat`, or null for a path that is gone; any other failure is logged and read as null too. */
+const lstatOrNull = (path: string) =>
+  lstat(path).catch((error: unknown) => {
+    if (errorCode(error) !== "ENOENT") {
+      console.warn(`Could not look at ${path} left by an OpenCode run:`, errorCode(error));
+    }
+    return null;
+  });
+
 /** Removes OpenCode run scratch folders (holding per-run `0o600` grant tokens) whose app is gone (#3966). */
 export async function sweepOpenCodeRuns(folder = tmpdir()): Promise<void> {
-  const names = await readdir(folder).catch(() => []);
+  const names = await readdir(folder).catch((error: unknown) => {
+    if (errorCode(error) !== "ENOENT") {
+      console.warn(`Could not look for OpenCode runs left in ${folder}:`, errorCode(error));
+    }
+    return [];
+  });
   await Promise.all(
     names.map(async (name) => {
       if (!name.startsWith(RUN_FOLDER_PREFIX)) return;
@@ -80,12 +96,12 @@ export async function sweepOpenCodeRuns(folder = tmpdir()): Promise<void> {
       const pid = Number(pidPart);
       if (!Number.isSafeInteger(pid) || pid <= 0 || alive(pid)) return;
       const entryPath = join(folder, name);
-      const dirStat = await lstat(entryPath).catch(() => null);
+      const dirStat = await lstatOrNull(entryPath);
       if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return;
-      const markStat = await lstat(join(entryPath, RUN_MARK)).catch(() => null);
+      const markStat = await lstatOrNull(join(entryPath, RUN_MARK));
       if (!markStat || markStat.isSymbolicLink() || !markStat.isFile()) return;
       await rm(entryPath, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) =>
-        console.warn("Could not remove an OpenCode run's folder left behind:", errorCode(error)),
+        console.warn(`Could not remove ${entryPath} left by an OpenCode run:`, errorCode(error)),
       );
     }),
   );
@@ -323,16 +339,18 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
   const childGone = new AbortController();
   const questions = new Map<unknown, AbortController>();
   let thoughtLater: ReturnType<typeof setTimeout> | null = null;
+  // A session `session/new` opened that the conversation hasn't kept yet: deleted if the run ends
+  // before keeping it (Stop or OpenCode quitting while it waits for the Tools), so no session is left
+  // in OpenCode's history that nothing tracks.
+  let pendingNewSession: string | null = null;
 
   try {
     await writeFile(join(scratch, RUN_MARK), "", { mode: 0o600 });
     const instructionsFile = join(scratch, "instructions.md");
     await writeFile(instructionsFile, run.instructions, { mode: 0o600 });
     if (hasOpenCodeSubstitution(instructionsFile)) {
-      console.warn(
-        "OpenCode run stopped: temporary instructions path contains a substitution token.",
-      );
-      return { kind: "failed", reason: "tools-unavailable" };
+      console.warn("OpenCode run stopped: its instructions' path holds an OpenCode substitution.");
+      return { kind: "failed", reason: "unusable-path" };
     }
     const token = run.server.env[AGENT_TOKEN_ENV];
     const tokenFile = join(scratch, "token");
@@ -341,8 +359,10 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     }
     const mcpServer = openCodeMcpServerFor(run.server, tokenFile);
     if (mcpServer === null) {
-      console.warn("OpenCode run stopped: tool server settings contain an unsafe path or token.");
-      return { kind: "failed", reason: "tools-unavailable" };
+      console.warn(
+        "OpenCode run stopped: a path of IncarnaMind's tool server can't be passed to it.",
+      );
+      return { kind: "failed", reason: "unusable-path" };
     }
     const mergedConfig = mergeOpenCodeConfig(
       environment.OPENCODE_CONFIG_CONTENT,
@@ -366,7 +386,12 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             toolsListedAt = performance.now();
             return true;
           },
-          () => false,
+          (error: unknown) => {
+            if (!lifecycle.signal.aborted) {
+              console.warn("IncarnaMind's tools didn't report ready to OpenCode:", error);
+            }
+            return false;
+          },
         )
       : null;
 
@@ -399,6 +424,8 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     let resetPart = false;
     const queued: { id: string; prompt: string }[] = [];
     const toolCalls = new Map<string, Record<string, unknown>>();
+    // A call's record goes once it ends, as nothing reads it after; a late update to it is ignored.
+    const finished = new Set<string>();
     const ownSteps = new Map<string, NoteAction>();
     const going = new Map<string, number>();
     const toldDirectStart = new Set<string>();
@@ -456,6 +483,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       partText = "";
       resetPart = false;
       toolCalls.clear();
+      finished.clear();
       ownSteps.clear();
       going.clear();
       toldDirectStart.clear();
@@ -548,7 +576,10 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
               undefined,
               inspectConfigContent,
             )
-      ).catch(() => null);
+      ).catch((error: unknown) => {
+        console.warn("Could not inspect OpenCode permissions:", error);
+        return null;
+      });
 
       const finishPrompt = (
         modelName: string,
@@ -571,9 +602,16 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
               "OpenCode didn't load IncarnaMind's tools in time; stopping without sending the request.",
             );
             if (run.session === null) {
-              const deleted = await deleteSessionBestEffort(openedId, setupSignal);
-              if (!deleted && !setupSignal.aborted) {
-                await run.kept(openedId).catch(() => undefined);
+              if (await deleteSessionBestEffort(openedId, setupSignal)) {
+                pendingNewSession = null;
+              } else if (!setupSignal.aborted) {
+                await run.kept(openedId).then(
+                  () => {
+                    pendingNewSession = null;
+                  },
+                  (error: unknown) =>
+                    console.warn("Could not keep the id of OpenCode's session:", error),
+                );
               }
             }
             if (run.signal.aborted) return;
@@ -592,6 +630,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         // leaves the session tracked for cleanup on conversation delete.
         try {
           await run.kept(openedId);
+          pendingNewSession = null;
         } catch (error) {
           console.warn("Could not keep the id of OpenCode's session:", error);
           failAsync({ kind: "failed", reason: "other" });
@@ -636,6 +675,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       const id = text(result.sessionId) || run.session || "";
       if (id === "") return { kind: "failed", reason: "other" };
       sessionId = id;
+      if (run.session === null) pendingNewSession = id;
       const parsed = configOf(result);
       if (run.listModels && parsed.models.length > 0) {
         progress?.({ kind: "models", models: parsed.models });
@@ -753,12 +793,14 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       if (kind !== "tool_call" && kind !== "tool_call_update") return;
       if (partText !== "") resetPart = true;
       const callId = text(update.toolCallId);
-      if (callId === "") return;
+      if (callId === "" || finished.has(callId)) return;
       const merged = mergeOpenCodeToolCall(toolCalls.get(callId), update);
       toolCalls.set(callId, merged);
       const status = text(merged.status);
 
       if (status === "completed" || status === "failed") {
+        toolCalls.delete(callId);
+        finished.add(callId);
         going.delete(callId);
         toldDirectStart.delete(callId);
         toldDirectInput.delete(callId);
@@ -825,8 +867,15 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       rawMaxBytes: run.maxBytes * RAW_TIMES,
       counted: (message) => {
         if (text(message.method) !== "session/update") return true;
-        const kind = text(object(object(message.params).update).sessionUpdate);
-        return kind !== "agent_message_chunk" && kind !== "agent_thought_chunk";
+        const update = object(object(message.params).update);
+        const kind = text(update.sessionUpdate);
+        if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") return false;
+        // A finished call's output isn't kept (#3955): only what the run holds counts.
+        const status = text(update.status);
+        return !(
+          (kind === "tool_call" || kind === "tool_call_update") &&
+          (status === "completed" || status === "failed")
+        );
       },
       stallMs: run.stallMs,
       busy: () => {
@@ -894,10 +943,34 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();
     if (thoughtLater !== null) clearTimeout(thoughtLater);
+    if (pendingNewSession !== null) await forgetUnkeptSession(run, pendingNewSession);
     await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() =>
       console.warn("Could not remove the temporary folder of an OpenCode run."),
     );
   }
+}
+
+/**
+ * A session opened for a run that ended before its id was kept: deleted through a fresh
+ * `opencode acp` (the run's own has ended by now), or else kept so the conversation's purge and
+ * sweep delete it later.
+ */
+async function forgetUnkeptSession(run: OpenCodeConversation, id: string): Promise<void> {
+  const deleted = await deleteOpenCodeSessions(
+    run.path,
+    [id],
+    run.cwd,
+    AbortSignal.timeout(DELETE_AFTER_MS),
+    run.processes,
+  ).catch((error: unknown) => {
+    console.warn("Could not delete an OpenCode session the run never used:", error);
+    return false;
+  });
+  if (deleted) return;
+  console.warn("OpenCode didn't delete a session the run never used; it is kept for later.");
+  await run
+    .kept(id)
+    .catch((error: unknown) => console.warn("Could not keep the id of OpenCode's session:", error));
 }
 
 /**

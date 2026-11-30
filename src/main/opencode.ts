@@ -47,11 +47,20 @@ export interface OpenCodeMcpServer {
 }
 
 /**
+ * Whether `path` can sit inside an OpenCode `{file:...}` substitution: OpenCode substitutes on the
+ * raw JSON text before parsing it, so `{`, `}` and `"` would break out of the token or the string,
+ * and a control character (`U+0000`–`U+001F`) is escaped by JSON and no longer names the file.
+ */
+const usableInFileSubstitution = (path: string) =>
+  path !== "" && ![...path].some((char) => char.charCodeAt(0) < 0x20 || '{}"'.includes(char));
+
+/**
  * Builds the `OPENCODE_CONFIG_CONTENT` local MCP entry for IncarnaMind's per-run grant server,
  * replacing the literal grant token with OpenCode's `{file:...}` substitution pointing at a `0o600`
  * token file so `OPENCODE_CONFIG_CONTENT` never carries the literal token into `shell` tools
- * (#3966). Returns `null` (fail closed) if `tokenFile` contains `{`, `}` or line breaks, or if any
- * command, argument, or non-token env value contains `{env:` or `{file:`.
+ * (#3966). Returns `null` (fail closed) when `tokenFile` is empty or holds a control character
+ * (`U+0000`–`U+001F`, tab and line breaks among them), `{`, `}` or `"`, or when the command, an
+ * argument or a non-token environment value holds `{env:` or `{file:`.
  */
 export function openCodeMcpServerFor(
   server: AgentLaunch,
@@ -62,7 +71,7 @@ export function openCodeMcpServerFor(
   const environment: Record<string, string> = {};
   for (const [key, value] of Object.entries(server.env)) {
     if (key === AGENT_TOKEN_ENV) {
-      if (tokenFile === "" || /[{}"\r\n]/.test(tokenFile)) return null;
+      if (!usableInFileSubstitution(tokenFile)) return null;
       environment[key] = `{file:${tokenFile.replaceAll("\\", "/")}}`;
       continue;
     }

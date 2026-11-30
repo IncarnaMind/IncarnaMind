@@ -454,10 +454,19 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
       "/tmp/{bad}/token",
       "/tmp/bad}/token",
       '/tmp/bad"/token',
+      "/tmp/bad\u0000/token",
+      "/tmp/bad\t/token",
+      "/tmp/bad\b/token",
+      "/tmp/bad\u001f/token",
+      "/tmp/bad\r/token",
       "/tmp/bad\n/token",
     ]) {
-      expect(openCodeMcpServerFor(baseLaunch, badTokenFile)).toBeNull();
+      expect(
+        openCodeMcpServerFor(baseLaunch, badTokenFile),
+        JSON.stringify(badTokenFile),
+      ).toBeNull();
     }
+    expect(openCodeMcpServerFor(baseLaunch, "/tmp/with space/token")).not.toBeNull();
     expect(
       openCodeMcpServerFor({ ...baseLaunch, command: "/tmp/{env:SECRET}/node" }, "/tmp/token"),
     ).toBeNull();

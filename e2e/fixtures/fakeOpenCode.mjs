@@ -1118,6 +1118,63 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-big-reads") {
+    // Twelve finished reads of 40 KB each: more than a small run limit, all of it output not kept.
+    const passage = "Long passage text. ".repeat(2_100);
+    for (let at = 1; at <= 12; at++) {
+      const toolCallId = `call-big-read-${at}`;
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "incarnamind_note_read_passages",
+        kind: "other",
+        status: "pending",
+        name: "incarnamind_note_read_passages",
+        rawInput: {},
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "in_progress",
+        rawInput: { documentId: `doc-${at}`, cited: true },
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: passage } }],
+        rawOutput: { output: passage, metadata: { truncated: false } },
+      });
+    }
+    // A late repeat of a finished call, with only a title: nothing more of it is shown.
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-big-read-12",
+      title: "late repeat",
+      status: "completed",
+    });
+    sendText("Read twelve Documents.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-big-kept") {
+    // Calls still being written, 60 KB of input each: what the run holds, past a small run limit.
+    const draft = "Draft paragraph. ".repeat(3_600);
+    for (let at = 1; at <= 6; at++) {
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: `call-big-kept-${at}`,
+        title: "incarnamind_note_propose_changes",
+        kind: "other",
+        status: "in_progress",
+        name: "incarnamind_note_propose_changes",
+        rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: draft }] },
+      });
+    }
+    sendText("Never reached.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-shell-env") {
     const res = spawnSync(
       process.execPath,
@@ -1199,7 +1256,7 @@ lines.on("line", async (line) => {
       sessionId: currentSession,
       configOptions: configOptionsFor(liveMode),
     });
-    if (liveMode === "early-exit-after-session") {
+    if (liveMode === "early-exit-after-session" || liveMode === "early-exit-delete-fails") {
       setTimeout(() => process.exit(1), 20);
     }
     return;
@@ -1240,7 +1297,7 @@ lines.on("line", async (line) => {
   }
 
   if (message.method === "session/delete") {
-    if (liveMode === "delete-unsupported") {
+    if (liveMode === "delete-unsupported" || liveMode === "early-exit-delete-fails") {
       fail("Method not found", -32601);
       return;
     }

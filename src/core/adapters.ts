@@ -1801,6 +1801,11 @@ export type OwnAiFailure =
   | "bad-config"
   /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
   | "tools-unavailable"
+  /**
+   * A path IncarnaMind hands the agent holds characters it can't take (#3966): sending again
+   * doesn't help.
+   */
+  | "unusable-path"
   | "other";
 
 /**
