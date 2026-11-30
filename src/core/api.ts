@@ -13701,6 +13701,10 @@ export type NoteTurnProblem =
   | "background-stopped"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
   | "bad-config"
+  /** The conversation's folder couldn't be made (#3959). */
+  | "folder"
+  /** What the data folder kept of the conversation couldn't be moved out of it, or not yet (#3959). */
+  | "unmoved"
   /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
   | "tools-unavailable"
   /** A path IncarnaMind hands the agent holds characters it can't take (#3966). */

@@ -81,6 +81,12 @@ export interface Paths {
    */
   dataDir: string;
   /**
+   * Folders of IncarnaMind's own outside the data folder: the one where the User's own AI works
+   * on a Note's conversations (#3959). A Linked folder that holds one skips it, as it skips the
+   * data folder, and none can be linked inside one. Not given: none.
+   */
+  ownFolders?: readonly string[];
+  /**
    * The built-in Skills the app ships, one SKILL.md folder each, named like
    * the Skill: `resources/skills/` in the repository, copied into the packaged
    * app's resources. The core installs them into the data folder at startup.
@@ -1801,6 +1807,13 @@ export type OwnAiFailure =
   | "bad-config"
   /** The agent printed more of one request than IncarnaMind keeps (#3955), and was stopped. */
   | "too-much"
+  /** Before anything was sent, a Note's conversation's folder couldn't be made (#3959). */
+  | "folder"
+  /**
+   * Before anything was sent, what the data folder kept of a Note's conversation couldn't be
+   * moved out of it, or not yet: its files are still there (#3959).
+   */
+  | "unmoved"
   /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
   | "tools-unavailable"
   /**
