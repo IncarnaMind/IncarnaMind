@@ -933,11 +933,15 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   const unrepairedByRun = new Map<string, Map<string, PendingUnkept>>();
   const revisionOf = (check: Pick<ClaimCheckAttributes, "state" | "checkedAt">) =>
     `${check.state}\u0000${check.checkedAt}`;
-  /** Whether `marks` hold a verdict on `sentence` that isn't one of `priorMarks` as they were then. */
+  /**
+   * Whether `marks` hold a verdict on `sentence`, one `stands` accepts, that isn't one of
+   * `priorMarks` as they were then.
+   */
   const hasNewerSettledMark = (
     marks: readonly ReturnType<typeof markedSentences>[number][],
     sentence: Pick<Line, "element" | "from" | "to" | "text">,
     priorMarks: ReadonlyMap<string, string>,
+    stands: (check: ClaimCheckAttributes) => boolean = () => true,
   ): boolean =>
     marks.some(
       ({ element, from, to, check }) =>
@@ -946,7 +950,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         to > sentence.from &&
         check.text === sentence.text &&
         isSettled(check) &&
-        priorMarks.get(check.id) !== revisionOf(check),
+        priorMarks.get(check.id) !== revisionOf(check) &&
+        stands(check),
     );
   const unkeptByRun = new Map<string, { mindId: string; ids: Set<string> }>();
   const capMap = <V>(map: Map<string, V>) => {
@@ -1573,19 +1578,31 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           }
           unrepaired = unrepairedByRun.get(effectiveRunKey);
         };
+        let readingBefore: ReturnType<typeof readingOf> | null = null;
         /**
-         * Whether a verdict landed on the sentence since this run's first refusal of its evidence:
-         * that verdict stands, and the refusal is over (#3961).
+         * A verdict that landed on the sentence since this run's first refusal of its evidence ends
+         * the refusal: "stands" when it stands for the agent's reader, and lands; "stale" when it
+         * needs a re-check for that reader, and stays on the Note while the sentence is asked for
+         * again (#3961).
          */
-        const keptNewer = (id: string, sentence: Line, n: number): boolean => {
+        const newerVerdict = (id: string, sentence: Line, n: number): "stands" | "stale" | null => {
           const prior = unrepaired?.get(id);
-          if (!prior) return false;
+          if (!prior) return null;
           marksBefore ??= markedSentences(blocks);
-          if (!hasNewerSettledMark(marksBefore, sentence, prior.priorMarks)) return false;
+          if (!hasNewerSettledMark(marksBefore, sentence, prior.priorMarks)) return null;
           clearUnrepaired(id);
           runPrevInvalid?.delete(id);
+          readingBefore ??= readingOf(blocks, scope.reader, skipped);
+          const reading = readingBefore;
+          const stands = hasNewerSettledMark(
+            marksBefore,
+            sentence,
+            prior.priorMarks,
+            (check) => reading.ofSentence(sentence, check).state !== "needs-recheck",
+          );
+          if (!stands) return "stale";
           landedResult.add(n);
-          return true;
+          return "stands";
         };
         let marked = 0;
         const writeUnkeptMark = (
@@ -1755,8 +1772,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
           const badEvidence = rawEvidenceProblem(fullMark);
           if (badEvidence) {
-            if (runPrevInvalid?.get(id) === badEvidence.reason) {
-              if (keptNewer(id, sentence, each.n)) continue;
+            const repeated = runPrevInvalid?.get(id) === badEvidence.reason;
+            const newer = repeated ? newerVerdict(id, sentence, each.n) : null;
+            if (newer === "stands") continue;
+            // After a verdict that needs a re-check for this reader, the refusal counts again
+            // from the marks as they are now.
+            if (repeated && newer === null) {
               planned.push({
                 kind: "unkept",
                 each,
@@ -1868,7 +1889,18 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (!batchKept && options.keepEvidence && item.versions.length > 0) {
             const keptOne = options.keepEvidence(mindId, item.versions);
             if (!keptOne.ok) {
-              if (keptNewer(item.id, item.sentence, item.each.n)) continue;
+              const newer = newerVerdict(item.id, item.sentence, item.each.n);
+              if (newer === "stands") continue;
+              if (newer === "stale") {
+                unconfirmed.push(item.each.n);
+                evidenceUnkept.push({
+                  n: item.each.n,
+                  cite: firstCiteOf(item.fullMark),
+                  reason: keptOne.reason,
+                  ended: false,
+                });
+                continue;
+              }
               writeUnkeptMark(
                 item.each.n,
                 item.sentence,

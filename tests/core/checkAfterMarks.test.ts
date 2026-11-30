@@ -249,7 +249,7 @@ async function oneSentenceCheck(
       undefined,
       runKey,
     );
-  const judgeBetween = (id: string) =>
+  const judgeBetween = (id: string, read: "now" | "earlier" = "now") =>
     inDoc(() => {
       const block = blocks.get(0);
       if (!(block instanceof Y.XmlElement)) throw new Error("Block missing.");
@@ -270,13 +270,14 @@ async function oneSentenceCheck(
         citedCaseUnchecked: false,
         citedCaseFound: false,
         scope: { folderId: folder.id, widened: false },
-        versions: [],
+        versions:
+          read === "earlier" ? [{ documentId: doc.id, contentHash: "an-earlier-version" }] : [],
         excluded: [],
         checkedAt: "2026-11-30T00:01:00.000Z",
       });
     });
   const refused = { ok: true, value: { unconfirmed: [n] } };
-  return { judgedOutside, mind, blocks, report, judgeBetween, refused };
+  return { judgedOutside, mind, blocks, report, judgeBetween, refused, n };
 }
 
 describe("Check integrity after marks (#3961)", () => {
@@ -3519,6 +3520,53 @@ describe("Check integrity after marks (#3961)", () => {
       });
       expect(markedSentences(blocks)[0]?.check).toMatchObject({
         id: "between",
+        state: "supported",
+      });
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 & PR review 4744913277: a verdict that landed since a refusal ends the refusal only while it stands for the agent's Documents; one read at an earlier Document version stays on the Note and the sentence is asked for again; fails_when=the stale verdict counts as landed and the sentence is never reported again
+  it("counts a verdict that landed since a refusal only while it stands for the agent's Documents", async () => {
+    const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
+    try {
+      const repeated = await oneSentenceCheck(core, "Stale verdict, repeated refusal");
+      expect(repeated.report("run", 5, 1)).toMatchObject(repeated.refused);
+      repeated.judgeBetween("stale-repeat", "earlier");
+      expect(repeated.report("run", 5, 1)).toMatchObject({
+        ok: true,
+        value: {
+          marked: 0,
+          unconfirmed: [repeated.n],
+          evidenceUnkept: [{ n: repeated.n, ended: false }],
+        },
+      });
+      expect(markedSentences(repeated.blocks)[0]?.check).toMatchObject({
+        id: "stale-repeat",
+        state: "supported",
+      });
+      expect(repeated.report("run", 5, 1)).toMatchObject({
+        ok: true,
+        value: { unconfirmed: [], evidenceUnkept: [{ n: repeated.n, ended: true }] },
+      });
+
+      const unkept = await oneSentenceCheck(core, "Stale verdict, unkept", () => ({
+        ok: false,
+        reason: "Simulated retain failure.",
+      }));
+      expect(unkept.report("run", 5, 1)).toMatchObject(unkept.refused);
+      unkept.judgeBetween("stale-unkept", "earlier");
+      expect(unkept.report("run", 1, 1)).toMatchObject({
+        ok: true,
+        value: {
+          marked: 0,
+          unconfirmed: [unkept.n],
+          evidenceUnkept: [{ n: unkept.n, ended: false }],
+        },
+      });
+      expect(markedSentences(unkept.blocks)[0]?.check).toMatchObject({
+        id: "stale-unkept",
         state: "supported",
       });
     } finally {
