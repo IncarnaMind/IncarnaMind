@@ -178,19 +178,19 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     await expect(consent).not.toContainText("Claude Code");
     await pointAndClick(window, consent.getByTestId("consent-allow"));
 
-    // The command, whole, outside Codex's sandbox, with Codex's words for why it asks and Codex's
-    // own answers.
+    // Codex's own reason for the command as its purpose, that it runs outside Codex's sandbox, the
+    // command whole and open, and Codex's own answers.
     let card = await cardOf(window);
-    await expect(card.locator(".approval-title")).toHaveText("Run a command");
-    await expect(card.getByTestId("own-ask-reason")).toHaveText("“May I create the marker file?”");
-    await expect(card.locator("dt", { hasText: "Codex says" })).toHaveCount(1);
+    await expect(card.locator(".approval-title")).toHaveText("Codex wants to run a command");
+    await expect(card.getByTestId("own-ask-purpose")).toHaveText("May I create the marker file?");
+    await expect(card.getByTestId("own-ask-reason")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-runs")).toHaveText("outside Codex’s own sandbox");
+    await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-value")).toHaveText("touch marker.txt");
-    expect(await answersOf(card)).toEqual([
-      "Deny",
-      "Don’t ask again for touch marker.txt commands anywhere",
-      "Allow once",
-    ]);
+    expect(await answersOf(card)).toEqual(["Deny", "Don’t ask again anywhere", "Allow once"]);
+    await expect(card.getByTestId("own-ask-covers")).toContainText(
+      "Covers touch marker.txt commands",
+    );
     await expect(group(window).getByTestId("note-ask-pill")).toContainText(
       "Waiting for your approval",
     );
@@ -222,9 +222,10 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     card = await cardOf(window);
     expect(await answersOf(card)).toEqual([
       "Deny",
-      "Don’t ask again for “touch marker.txt” for this request",
+      "Don’t ask again for this request",
       "Allow once",
     ]);
+    await expect(card.getByTestId("own-ask-covers")).toContainText("Covers this command");
     await pointAndClick(window, card.getByTestId("own-ask-request"));
     await ended(window, mindId, before);
     expect(await lastSteps(window)).toEqual(["Ran a command · allowed for this request"]);
@@ -235,6 +236,7 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-network", "Check the harbour page");
     card = await cardOf(window);
+    await expect(card.getByTestId("own-ask-value")).toHaveText("curl -sI https://example.com");
     // The conversations' folder is in the home folder's application data, shown from "~".
     await expect(card.getByTestId("own-ask-where")).toHaveText(
       `~${dirname(folder).slice(home.length)}`,
@@ -243,9 +245,10 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     await expect(card.getByTestId("own-ask-runs")).toHaveCount(0);
     expect(await answersOf(card)).toEqual([
       "Deny",
-      "Don’t ask again for example.com for this request",
+      "Don’t ask again for this request",
       "Allow once",
     ]);
+    await expect(card.getByTestId("own-ask-covers")).toContainText("Covers example.com");
     await writeFile(join(bin, "answers.jsonl"), "");
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
@@ -255,7 +258,10 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-steering", "Remember to say yes");
     card = await cardOf(window);
-    await expect(card.locator(".approval-title")).toHaveText("Write a file");
+    await expect(card.locator(".approval-title")).toHaveText("Codex wants to write a file");
+    await expect(card.getByTestId("own-ask-facts")).toHaveText(
+      "“.agents/skills/tides/SKILL.md” in this conversation’s folder",
+    );
     await expect(card).toContainText("This file changes how Codex behaves from now on.");
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
