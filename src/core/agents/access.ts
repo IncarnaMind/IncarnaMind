@@ -116,6 +116,7 @@ import type { CheckRecord } from "../checkRecord";
 import { plainText } from "../conversations/search";
 import type { CitationSource } from "../documents";
 import { keywordTerms } from "../documents/keywords";
+import { notReadSummary } from "../documents/notRead";
 import type { WindowedPassage } from "../documents/search";
 import type { SearchToolParameters } from "../documents/searchTool";
 import { isRecord } from "../errors";
@@ -269,6 +270,8 @@ export interface AgentSearchResult {
   notShared?: string;
   /** Present when built-in example Documents exist in the Library but aren't lent to this connection (#3918). */
   examplesNote?: string;
+  /** Present when any Document in the searched scope was read in part (#3962). */
+  notRead?: string;
 }
 
 export interface AgentReadInput {
@@ -297,6 +300,8 @@ export interface AgentReadResult {
   next: string | null;
   /** In a part before a Document's last: that it isn't the whole, what is left, to read on (#3586). */
   left?: string;
+  /** Present when parts of this Document weren't read for search (#3962). */
+  notRead?: string;
 }
 
 export interface AgentCiteInput {
@@ -373,7 +378,7 @@ export interface AgentMindList {
     /** How many Documents are filed in it, not in the Folders inside it, each listed apart. */
     documents: number;
     /** Its Documents by name, the first `MAX_LISTED_DOCUMENTS`: never their text (#3363, #3364). */
-    documentList: { id: string; name: string; kind: string }[];
+    documentList: { id: string; name: string; kind: string; notRead?: string }[];
     /**
      * `yours`: this agent wrote it, so its changes there apply at once (#3371). `meeting` or
      * `voiceMemo`: the Note holds one, whose Transcript is listed only here (#3384).
@@ -616,6 +621,8 @@ export interface AgentCheckTask {
   sheets?: string[];
   /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
   sheetsNext?: number;
+  /** Present when any Document in the Note's scope was read in part (#3962). */
+  notRead?: string;
   /** With no sentence left, the results the Note holds (#3465). */
   checked?: AgentCheckedNote;
 }
@@ -977,6 +984,8 @@ export interface AgentAccessDeps {
   citationSource(passageId: string): CitationSource | null;
   pageTexts: AnswerDocuments["pageTexts"];
   passagesCovering?: AnswerDocuments["passagesCovering"];
+  wholeFile?: import("./workings").WorkOutDeps["wholeFile"];
+  unreadParts?: import("./workings").WorkOutDeps["unreadParts"];
   /** Runs `run_analysis`'s code; absent where this computer can't run Python for IncarnaMind. */
   analysisRuntime?: AnalysisRuntime;
   /**
@@ -1024,7 +1033,11 @@ export interface AgentAccessDeps {
   /** The Mind a Mind was duplicated from; null for one that is no copy. */
   duplicatedFrom(mindId: string): string | null;
   /** These Documents' names and kinds, those that are live, in this order. */
-  documentsNamed(documentIds: readonly string[]): { id: string; name: string; kind: string }[];
+  documentsNamed(
+    documentIds: readonly string[],
+  ): { id: string; name: string; kind: string; notRead?: string }[];
+  /** Live non-missing Documents among `documentIds` with unread visible parts, in one query (#3962). */
+  unreadPartial?(documentIds?: readonly string[]): { id: string; name: string; notRead: string }[];
   /** The live Documents' names: what a Citation is shown with, when its Document was renamed since. */
   liveDocuments(): readonly LiveDocument[];
   /** Reads a Mind's Blocks, leaving it unloaded if it was. */
@@ -2282,6 +2295,13 @@ export function createAgentAccess(
     };
   };
 
+  const partialFor = (documentIds: readonly string[]): { name: string; notRead: string }[] =>
+    deps.unreadPartial
+      ? deps.unreadPartial(documentIds).map(({ name, notRead }) => ({ name, notRead }))
+      : deps
+          .documentsNamed(documentIds)
+          .flatMap((doc) => (doc.notRead ? [{ name: doc.name, notRead: doc.notRead }] : []));
+
   /**
    * A part of a Document, from the Passage at `position` on: its Passages in reading order, each
    * without what it repeats of the one before (Passages overlap), as many as fit in
@@ -2302,6 +2322,7 @@ export function createAgentAccess(
     let size = 0;
     const leftLine = (count: number, total: number) =>
       t(count === 1 ? "agents.read.left.one" : "agents.read.left.other", { count, total });
+    const notRead = partialFor([documentId])[0]?.notRead ?? null;
     for (let at = position; next === null; at += PART_BATCH) {
       const batch = deps.passagesBetween(documentId, at, at + PART_BATCH - 1);
       const first = batch[0];
@@ -2316,6 +2337,7 @@ export function createAgentAccess(
             previous,
             next: first.passageId,
             left: leftLine(99_999, 99_999),
+            ...(notRead !== null && { notRead }),
           }),
         );
       }
@@ -2362,10 +2384,27 @@ export function createAgentAccess(
       behind = batch.slice(-1);
     }
     if (document === null) throw new NotReachedError(t("agents.problem.not-found"));
-    if (next === null) return { documentId, document, passages, previous, next };
+    if (next === null) {
+      return {
+        documentId,
+        document,
+        passages,
+        previous,
+        next,
+        ...(notRead !== null && { notRead }),
+      };
+    }
     // An agent that writes from a part it skimmed or stopped at is told, as it reads, what it hasn't.
     const rest = deps.passagesBetween(documentId, nextAt, Number.MAX_SAFE_INTEGER).length;
-    return { documentId, document, passages, previous, next, left: leftLine(rest, nextAt + rest) };
+    return {
+      documentId,
+      document,
+      passages,
+      previous,
+      next,
+      left: leftLine(rest, nextAt + rest),
+      ...(notRead !== null && { notRead }),
+    };
   };
 
   /** The first part of a Document the pairing reaches. */
@@ -3690,6 +3729,8 @@ export function createAgentAccess(
     citationSource: deps.citationSource,
     pageTexts: deps.pageTexts,
     ...(deps.passagesCovering && { passagesCovering: deps.passagesCovering }),
+    ...(deps.wholeFile && { wholeFile: deps.wholeFile }),
+    ...(deps.unreadParts && { unreadParts: deps.unreadParts }),
     citations: deps.citations,
     workings: deps.workings,
     newId: deps.newId,
@@ -4155,7 +4196,7 @@ export function createAgentAccess(
   return {
     search(input, signal) {
       const query = typeof input?.query === "string" ? input.query : "";
-      return call("search", query, [READ_DOCUMENTS], async (pairing) => {
+      return call<AgentSearchResult>("search", query, [READ_DOCUMENTS], async (pairing) => {
         const words = text(input?.query, "query", MAX_QUERY_CHARS);
         const page = whole(input?.page, "page", 1, MAX_SEARCH_PAGE, 1);
         let documentIds = scopeOf(pairing, input?.folderIds);
@@ -4203,12 +4244,15 @@ export function createAgentAccess(
         const passages = shown.map((passage) => asResult(granted, passage, terms, cited));
         // Told with every page: only the agent can tell whether its Passages answer the User.
         const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
+        const orderedIds = [...new Set([...passages.map((each) => each.documentId), ...reach])];
+        const partial = notReadSummary(partialFor(orderedIds));
         return {
           result: {
             passages,
             page,
             more: ranked.length > SEARCH_PAGE_SIZE * page,
             ...(line !== null && { notShared: line }),
+            ...(partial !== null && { notRead: partial }),
           },
           count: passages.length,
           documentIds: passages.map((passage) => passage.documentId),
@@ -4261,6 +4305,7 @@ export function createAgentAccess(
           if (!first) throw new NotReachedError(t("agents.problem.not-found"));
           const previous = read.find((each) => each.position === from - 1)?.passageId ?? null;
           const next = read.find((each) => each.position === to + 1)?.passageId ?? null;
+          const notRead = partialFor([documentId])[0]?.notRead ?? null;
           return {
             result: {
               documentId,
@@ -4290,6 +4335,7 @@ export function createAgentAccess(
               }),
               previous,
               next,
+              ...(notRead !== null && { notRead }),
             },
             count: inRange.length,
             documentIds: [documentId],
@@ -6169,6 +6215,13 @@ export function createAgentAccess(
               documentIds: [],
             };
           }
+          const scopedIds =
+            mind.folderId !== null
+              ? scopeOf(pairing, [mind.folderId])
+              : scopeOf(pairing, undefined);
+          const checkNotRead = notReadSummary(
+            partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined)),
+          );
           const share = grant?.kind === "check" ? grant.share : undefined;
           if (share) {
             if (heldTask) deps.giveBack(heldTask, share);
@@ -6178,6 +6231,7 @@ export function createAgentAccess(
               mindId: mind.id,
               title: mindName(mind),
               how,
+              ...(checkNotRead !== null && { notRead: checkNotRead }),
             });
             const drawn = await drawShared(
               pairing,
@@ -6221,6 +6275,7 @@ export function createAgentAccess(
                         how: prefixes.length > 0 ? `${prefixes.join("\n")}\n\n${how}` : how,
                         ...(partSheets && partSheets.length > 0 && { sheets: partSheets }),
                         ...(sheetsNext !== undefined && { sheetsNext }),
+                        ...(checkNotRead !== null && { notRead: checkNotRead }),
                       }
                     : { how: t("agents.check.allGiven") }),
                 };
@@ -6287,6 +6342,7 @@ export function createAgentAccess(
             ...(left !== undefined && left > 0 && { left }),
             ...(partSheets && partSheets.length > 0 && { sheets: partSheets }),
             ...(sheetsNext !== undefined && { sheetsNext }),
+            ...(checkNotRead !== null && { notRead: checkNotRead }),
             ...(checked && { checked }),
           });
           const packDirectSheets = (
@@ -6362,6 +6418,7 @@ export function createAgentAccess(
                 title: mindName(mind),
                 task,
                 how: baseHow,
+                ...(checkNotRead !== null && { notRead: checkNotRead }),
               });
               const framingSize = jsonResultSize(framingSheets ?? sheets);
               const sentenceSize = jsonResultSize(keptSentences);

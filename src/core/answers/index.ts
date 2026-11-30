@@ -1050,6 +1050,8 @@ export interface DocumentsForAnswers
   ): Promise<WindowedPassage[]>;
   /** A saved web page's address, as it was read; null for a file, or a Document unknown here. */
   webAddress(documentId: string): string | null;
+  wholeFile?: import("../analysis/tool").AnalysisToolOptions["wholeFile"];
+  unreadParts?: import("../analysis/tool").AnalysisToolOptions["unreadParts"];
 }
 
 interface Quoted {
@@ -3666,6 +3668,10 @@ export function createAnswers(options: AnswersOptions) {
                 language: answerLanguage(context.question),
                 now: () => new Date(),
                 ran: ranAnalysis,
+                ...(options.documents.wholeFile && { wholeFile: options.documents.wholeFile }),
+                ...(options.documents.unreadParts && {
+                  unreadParts: options.documents.unreadParts,
+                }),
                 // Asked at each call: Python can fail to download partway through the Answer.
                 codeOffered: () =>
                   codeOffered && code?.runner.pythonUsable() === true && !pythonMissed,

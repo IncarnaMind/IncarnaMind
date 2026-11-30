@@ -193,7 +193,7 @@ describe.skipIf(process.platform === "win32")("run_code in an Answer", () => {
         },
       }),
     ]);
-    const rows = Array.from({ length: 20_050 }, (_, index) => `R${index % 7},${index}`);
+    const rows = Array.from({ length: 200_050 }, (_, index) => `R${index % 7},${index}`);
     const core = await setUp(model, {
       salesRows: rows,
       manifestUrl: "http://127.0.0.1:9/python-runtime-test.tar.zst",
@@ -201,7 +201,7 @@ describe.skipIf(process.platform === "win32")("run_code in an Answer", () => {
     const answer = await ask(core, "What is the revenue over every row?");
     expect(answer.analyses[0]?.inputs[0]).toMatchObject({ kind: "range", cut: true });
     expect(told(model, "run_analysis")[0]).toContain(
-      "the most run_analysis reads; run it again with run_code, which reads up to 200,000 rows",
+      "the most run_analysis reads — up to 200,000 rows / 2,000,000 cells; use run_code to read the raw file in ../inputs directly, since read_table stops at the same limit",
     );
 
     // A copy with no Python of its own: run_code couldn't read the rows either.
@@ -244,7 +244,7 @@ describe.skipIf(process.platform === "win32")("run_code in an Answer", () => {
       }),
       revenue,
     ]);
-    const rows = Array.from({ length: 20_050 }, (_, index) => `R${index % 7},${index}`);
+    const rows = Array.from({ length: 200_050 }, (_, index) => `R${index % 7},${index}`);
     // Nothing listens there: the first download fails, as it does offline.
     const core = await setUp(model, {
       salesRows: rows,
@@ -252,9 +252,13 @@ describe.skipIf(process.platform === "win32")("run_code in an Answer", () => {
     });
     const answer = await ask(core, "What is the revenue over every row?");
     const [before, after] = told(model, "run_analysis");
-    expect(before).toContain("run it again with run_code, which reads up to 200,000 rows");
+    expect(before).toContain(
+      "use run_code to read the raw file in ../inputs directly, since read_table stops at the same limit",
+    );
     expect(told(model, "run_code")[0]).toContain("Python didn't run");
-    expect(after).toContain("the most this Analysis can read; say so in the Answer");
+    expect(after).toContain(
+      "the most this Analysis reads — up to 200,000 rows / 2,000,000 cells; say so in the Answer",
+    );
     expect(after).not.toContain("run_code");
     expect(answer.analyses.map((each) => each.end.kind)).toEqual(["done", "unavailable", "done"]);
   }, 90_000);

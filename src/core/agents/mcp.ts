@@ -73,6 +73,11 @@ const notShared = z
   .optional()
   .describe("Present when the User has more that isn't shared with you: pass it on if it matters.");
 
+const notRead = z
+  .string()
+  .optional()
+  .describe("Present when parts of a Document weren't read for search.");
+
 const examplesNote = z
   .string()
   .optional()
@@ -258,6 +263,7 @@ export function createAgentServer(
         more: z.boolean(),
         notShared,
         examplesNote,
+        notRead,
       }),
       annotations: READ_ONLY,
       _meta: ALWAYS_LOAD,
@@ -290,6 +296,7 @@ export function createAgentServer(
         previous: z.string().nullable(),
         next: z.string().nullable(),
         left: z.string().optional(),
+        notRead,
       }),
       annotations: READ_ONLY,
     },
@@ -401,6 +408,7 @@ export function createAgentServer(
             version: z.string(),
             folderId: z.string().nullable(),
             text: z.string(),
+            notRead,
           }),
         ),
         total: z.number(),
@@ -454,7 +462,9 @@ export function createAgentServer(
             name: z.string(),
             path: z.string().optional().describe("Where it is: inside another Folder listed here."),
             documents: z.number(),
-            documentList: z.array(z.object({ id: z.string(), name: z.string(), kind: z.string() })),
+            documentList: z.array(
+              z.object({ id: z.string(), name: z.string(), kind: z.string(), notRead }),
+            ),
             minds: z.array(
               z.object({
                 id: z.string(),
@@ -678,6 +688,7 @@ export function createAgentServer(
           .describe(
             "When present, pass as sheetsFrom to check_mind_yourself to read the remaining workbook sheet parts before judging.",
           ),
+        notRead,
         checked: checkedNote.optional().describe("With no sentence left, the Note's results."),
       }),
       annotations: READ_ONLY,
