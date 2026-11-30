@@ -23,6 +23,7 @@ const FILE_TOOL_NAMES = new Set([
   "list",
   "ls",
 ]);
+const PRESERVED_EXTDIR_NAMES = new Set([...FILE_TOOL_NAMES, "shell", "bash"]);
 const BUILTIN_TOOL_NAMES = new Set([
   ...FILE_TOOL_NAMES,
   "shell",
@@ -94,11 +95,11 @@ export function mergeOpenCodeToolCall(
     } else if (key === "name") {
       const nextName = text(value);
       const prevName = text(merged.name);
-      // Only keep an earlier file-tool name across OpenCode's sequential external_directory + file
+      // Only keep an earlier file or shell tool name across OpenCode's sequential external_directory
       // asks; never keep an unrelated earlier tool (such as incarnamind_note_*) on an external_directory ask.
       if (
         nextName !== "" &&
-        !(nextName === "external_directory" && FILE_TOOL_NAMES.has(prevName))
+        !(nextName === "external_directory" && PRESERVED_EXTDIR_NAMES.has(prevName))
       ) {
         merged.name = nextName;
       }
@@ -407,6 +408,7 @@ function fileToolAction(
     text(input.filePath) ||
     text(input.filepath) ||
     text(input.file_path) ||
+    text(input.parentDir) ||
     firstLocationPath(toolCall);
   if (path === "") return null;
   const cwd = places.folders[0] ?? "";
@@ -470,6 +472,24 @@ const inputEntriesOf = (input: Record<string, unknown>) =>
     value: typeof value === "string" ? value : JSON.stringify(value),
   }));
 
+function hasWriteOrCommandFields(
+  toolCall: Record<string, unknown>,
+  input: Record<string, unknown>,
+): boolean {
+  return (
+    diffsOf(toolCall).length > 0 ||
+    typeof input.content === "string" ||
+    typeof input.oldString === "string" ||
+    typeof input.old_string === "string" ||
+    typeof input.newString === "string" ||
+    typeof input.new_string === "string" ||
+    typeof input.patchText === "string" ||
+    typeof input.patch === "string" ||
+    Array.isArray(input.edits) ||
+    typeof input.command === "string"
+  );
+}
+
 /**
  * Maps an OpenCode ACP tool call to a `NoteAction` for the conversation step list or card.
  * `forCard`: returns `null` when essential fields are missing so an unreadable card is refused.
@@ -526,7 +546,9 @@ export function actionOfOpenCodeTool(
     name === "edit" ||
     name === "patch" ||
     name === "apply_patch" ||
-    kind === "edit"
+    kind === "edit" ||
+    kind === "delete" ||
+    kind === "move"
   ) {
     return fileToolAction(name, toolCall, places, steering);
   }
@@ -547,18 +569,33 @@ export function actionOfOpenCodeTool(
     return query === "" ? null : { kind: "search", value: query };
   }
 
-  if (name === "read" || kind === "read") {
+  const readByKind =
+    (name === "" || name === "external_directory") && !hasWriteOrCommandFields(toolCall, input);
+  if (name === "read" || (kind === "read" && readByKind)) {
     const path =
       text(input.path) ||
       text(input.filePath) ||
       text(input.filepath) ||
       text(input.file_path) ||
+      text(input.parentDir) ||
       firstLocationPath(toolCall);
     return path === "" ? null : { kind: "read", ...placeOf(path, places) };
   }
 
-  if (name === "glob" || name === "grep" || name === "list" || name === "ls" || kind === "search") {
-    const path = text(input.path) || firstLocationPath(toolCall);
+  if (
+    name === "glob" ||
+    name === "grep" ||
+    name === "list" ||
+    name === "ls" ||
+    (kind === "search" && readByKind)
+  ) {
+    const path =
+      text(input.path) ||
+      text(input.filePath) ||
+      text(input.filepath) ||
+      text(input.file_path) ||
+      text(input.parentDir) ||
+      firstLocationPath(toolCall);
     const pattern = text(input.pattern) || text(input.query);
     const where = path === "" ? { value: "", inFolder: true } : placeOf(path, places);
     const value = [where.value, pattern]
@@ -573,25 +610,8 @@ export function actionOfOpenCodeTool(
   }
 
   if (name === "external_directory") {
-    const hasWriteFields =
-      diffsOf(toolCall).length > 0 ||
-      typeof input.content === "string" ||
-      typeof input.oldString === "string" ||
-      typeof input.old_string === "string" ||
-      typeof input.newString === "string" ||
-      typeof input.new_string === "string";
-    if (hasWriteFields) {
-      const file = fileToolAction("edit", toolCall, places, steering);
-      if (file) return file;
-    }
-    const path =
-      text(input.path) ||
-      text(input.filePath) ||
-      text(input.filepath) ||
-      text(input.file_path) ||
-      text(input.parentDir) ||
-      firstLocationPath(toolCall);
-    return path === "" ? null : { kind: "read", ...placeOf(path, places) };
+    if (kind === "execute") return null;
+    return fileToolAction("edit", toolCall, places, steering);
   }
 
   const mcp = mcpToolName(name);

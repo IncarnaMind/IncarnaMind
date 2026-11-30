@@ -6,7 +6,7 @@
  * `OPENCODE_CONFIG_CONTENT` with `codemode: false` (its token in a `0o600` file via `{file:...}`),
  * empty ACP `mcpServers`, and IncarnaMind's instructions appended.
  */
-import { access, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
@@ -75,16 +75,17 @@ export async function sweepOpenCodeRuns(folder = tmpdir()): Promise<void> {
   await Promise.all(
     names.map(async (name) => {
       if (!name.startsWith(RUN_FOLDER_PREFIX)) return;
-      const pid = Number(name.slice(RUN_FOLDER_PREFIX.length).split("-")[0]);
-      if (!Number.isInteger(pid) || pid <= 0 || alive(pid)) return;
-      const ours = await access(join(folder, name, RUN_MARK)).then(
-        () => true,
-        () => false,
-      );
-      if (!ours) return;
-      await rm(join(folder, name), { recursive: true, force: true, maxRetries: 3 }).catch(
-        (error: unknown) =>
-          console.warn("Could not remove an OpenCode run's folder left behind:", errorCode(error)),
+      const pidPart = name.slice(RUN_FOLDER_PREFIX.length).split("-")[0] ?? "";
+      if (!/^\d+$/.test(pidPart)) return;
+      const pid = Number(pidPart);
+      if (!Number.isSafeInteger(pid) || pid <= 0 || alive(pid)) return;
+      const entryPath = join(folder, name);
+      const dirStat = await lstat(entryPath).catch(() => null);
+      if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) return;
+      const markStat = await lstat(join(entryPath, RUN_MARK)).catch(() => null);
+      if (!markStat || markStat.isSymbolicLink() || !markStat.isFile()) return;
+      await rm(entryPath, { recursive: true, force: true, maxRetries: 3 }).catch((error: unknown) =>
+        console.warn("Could not remove an OpenCode run's folder left behind:", errorCode(error)),
       );
     }),
   );
@@ -575,6 +576,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
                 await run.kept(openedId).catch(() => undefined);
               }
             }
+            if (run.signal.aborted) return;
             failAsync({ kind: "failed", reason: "tools-unavailable" });
             return;
           }
@@ -787,16 +789,16 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       going.set(callId, performance.now());
       const directTool = directOurOpenCodeTool(merged, SERVER);
       if (directTool !== null) {
-        if (status === "pending" && !toldDirectStart.has(callId)) {
+        const rawInput = object(merged.rawInput);
+        const hasInput = Object.keys(rawInput).length > 0;
+        if (
+          (status === "pending" || (status === "in_progress" && !hasInput)) &&
+          !toldDirectStart.has(callId)
+        ) {
           toldDirectStart.add(callId);
           progress?.({ kind: "tool", name: directTool });
         }
-        const rawInput = object(merged.rawInput);
-        if (
-          status === "in_progress" &&
-          Object.keys(rawInput).length > 0 &&
-          !toldDirectInput.has(callId)
-        ) {
+        if (status === "in_progress" && hasInput && !toldDirectInput.has(callId)) {
           toldDirectInput.add(callId);
           progress?.({ kind: "tool", name: directTool, input: rawInput });
         }
@@ -884,7 +886,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         return undefined;
       },
     }).catch((error: unknown) => {
-      if (failedAsync !== null) return failedAsync;
+      if (!run.signal.aborted && failedAsync !== null) return failedAsync;
       throw error;
     });
   } finally {

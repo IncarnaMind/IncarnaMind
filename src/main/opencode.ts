@@ -62,7 +62,7 @@ export function openCodeMcpServerFor(
   const environment: Record<string, string> = {};
   for (const [key, value] of Object.entries(server.env)) {
     if (key === AGENT_TOKEN_ENV) {
-      if (tokenFile === "" || /[{}\r\n]/.test(tokenFile)) return null;
+      if (tokenFile === "" || /[{}"\r\n]/.test(tokenFile)) return null;
       environment[key] = `{file:${tokenFile.replaceAll("\\", "/")}}`;
       continue;
     }

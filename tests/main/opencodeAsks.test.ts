@@ -611,17 +611,47 @@ describe("OpenCode steering protection across Claude Code, Codex and OpenCode (#
     });
   });
 
-  // protects=external_directory asks without write/edit fields map to kind:"read" (including parentDir and kind:"search"), while edit-bearing external_directory asks stay kind:"change"/"write" and pathless ones fail closed (#3966); fails_when=a read outside the working folder is shown as a file change
-  it("maps path-only external_directory and search-kind asks to read, keeping write-bearing external_directory asks as changes", () => {
+  // protects=external_directory with explicit read/search kind and no write/command fields maps to read, while delete/move/other/patch/steering external_directory asks stay fail-closed change with steering marks, kind:execute without command fails closed, and named MCP tools with kind:search are never hijacked (#3966); fails_when=any write/delete/move/steering/MCP/execute ask is downgraded to read
+  it("maps explicit read/search outside cwd to read while keeping ambiguous, write, delete, move, execute, steering, and MCP asks fail-closed", () => {
     const outsideFile = "/outside/notes/report.md";
     const outsideDir = "/outside/notes";
 
-    // Path-only external_directory -> kind:"read" (inFolder: false).
+    // Explicit read/search tools and external_directory carrying kind:"read"/"search" -> kind:"read".
+    expect(
+      actionOfOpenCodeTool(
+        {
+          name: "read",
+          kind: "read",
+          rawInput: { filePath: outsideFile },
+          locations: [{ path: outsideFile }],
+        },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({ kind: "read", value: outsideFile, inFolder: false });
+
+    expect(
+      actionOfOpenCodeTool(
+        {
+          name: "grep",
+          kind: "search",
+          rawInput: { path: outsideDir, pattern: "ferry" },
+          locations: [{ path: outsideDir }],
+        },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toEqual({ kind: "read", value: `${outsideDir} ferry`, inFolder: false });
+
     expect(
       actionOfOpenCodeTool(
         {
           name: "external_directory",
-          kind: "other",
+          kind: "read",
           rawInput: { filePath: outsideFile },
           locations: [{ path: outsideFile }],
         },
@@ -636,7 +666,7 @@ describe("OpenCode steering protection across Claude Code, Codex and OpenCode (#
       actionOfOpenCodeTool(
         {
           name: "external_directory",
-          kind: "other",
+          kind: "search",
           rawInput: { parentDir: outsideDir },
         },
         places,
@@ -660,48 +690,101 @@ describe("OpenCode steering protection across Claude Code, Codex and OpenCode (#
       ),
     ).toEqual({ kind: "read", value: `${outsideDir} *.md`, inFolder: false });
 
-    // Write-bearing external_directory (oldString/newString, content, or diff) -> stays change/write.
+    // Named MCP tool with kind:"search" MUST NOT be hijacked as kind:"read".
     expect(
       actionOfOpenCodeTool(
         {
-          name: "external_directory",
-          kind: "other",
-          rawInput: { filePath: outsideFile, oldString: "old\n", newString: "new\n" },
+          name: "github_delete_repo",
+          kind: "search",
+          rawInput: { path: outsideDir, query: "x" },
         },
         places,
         steering,
         SERVER,
         { forCard: true },
       ),
-    ).toMatchObject({ kind: "change", value: outsideFile, inFolder: false });
+    ).toEqual({
+      kind: "tool",
+      server: "github",
+      value: "delete_repo",
+      input: [
+        { name: "path", value: outsideDir },
+        { name: "query", value: "x" },
+      ],
+    });
 
-    expect(
-      actionOfOpenCodeTool(
-        {
-          name: "external_directory",
-          kind: "other",
-          rawInput: { filePath: outsideFile, content: "hello\n" },
-        },
-        places,
-        steering,
-        SERVER,
-        { forCard: true },
-      ),
-    ).toMatchObject({ kind: "change", value: outsideFile, inFolder: false });
+    // external_directory with kind:"delete", kind:"move", kind:"other", patchText, or title:"edit" -> FAIL CLOSED as kind:"change".
+    for (const payload of [
+      { name: "external_directory", kind: "delete", rawInput: { filePath: outsideFile } },
+      { name: "external_directory", kind: "move", rawInput: { filePath: outsideFile } },
+      {
+        name: "external_directory",
+        kind: "other",
+        title: "edit",
+        rawInput: { filePath: outsideFile },
+      },
+      {
+        name: "external_directory",
+        kind: "other",
+        rawInput: { parentDir: outsideDir, patchText: "*** Delete File: /outside/x" },
+      },
+      {
+        name: "external_directory",
+        kind: "read",
+        rawInput: { filePath: outsideFile, patchText: "*** Update File: /outside/x" },
+      },
+      {
+        name: "external_directory",
+        kind: "other",
+        rawInput: { filePath: outsideFile, oldString: "old\n", newString: "new\n" },
+      },
+      {
+        name: "external_directory",
+        kind: "other",
+        rawInput: { filePath: outsideFile, content: "hello\n" },
+      },
+      {
+        name: "external_directory",
+        kind: "other",
+        content: [{ type: "diff", path: outsideFile, oldText: "a\n", newText: "b\n" }],
+      },
+    ]) {
+      expect(
+        actionOfOpenCodeTool(payload, places, steering, SERVER, { forCard: true }),
+        JSON.stringify(payload),
+      ).toMatchObject({ kind: "change", inFolder: false });
+    }
 
+    // Standalone external_directory targeting a steering file keeps kind:"change" AND steering warning.
+    const steeringPath = join(OPENCODE_CONFIG, "opencode.json");
     expect(
       actionOfOpenCodeTool(
         {
           name: "external_directory",
           kind: "other",
-          content: [{ type: "diff", path: outsideFile, oldText: "a\n", newText: "b\n" }],
+          rawInput: { filePath: steeringPath },
         },
         places,
         steering,
         SERVER,
         { forCard: true },
       ),
-    ).toMatchObject({ kind: "change", value: outsideFile, inFolder: false });
+    ).toMatchObject({ kind: "change", steers: "opencode", inFolder: false });
+
+    // external_directory with kind:"execute" and no command -> fails closed (null).
+    expect(
+      actionOfOpenCodeTool(
+        {
+          name: "external_directory",
+          kind: "execute",
+          rawInput: { parentDir: outsideDir },
+        },
+        places,
+        steering,
+        SERVER,
+        { forCard: true },
+      ),
+    ).toBeNull();
 
     // Pathless external_directory -> fails closed (null).
     expect(
@@ -713,5 +796,17 @@ describe("OpenCode steering protection across Claude Code, Codex and OpenCode (#
         { forCard: true },
       ),
     ).toBeNull();
+
+    // Shell tool name is preserved across sequential external_directory updates.
+    const mergedShell = mergeOpenCodeToolCall(
+      { toolCallId: "sh-1", name: "shell", kind: "execute", rawInput: { command: "ls" } },
+      {
+        toolCallId: "sh-1",
+        name: "external_directory",
+        kind: "other",
+        rawInput: { parentDir: outsideDir },
+      },
+    );
+    expect(mergedShell.name).toBe("shell");
   });
 });

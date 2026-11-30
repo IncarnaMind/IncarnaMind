@@ -18,6 +18,7 @@ import {
   readFile,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -834,7 +835,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const reused = converse({ answer: async () => "deny" });
     expect(await reused.ended).toEqual({ kind: "finished", reply: "", endedAtAsk: true });
     expect(reused.asked).toHaveLength(1);
-    expect(reused.asked[0]?.action.kind).toBe("read");
+    expect(reused.asked[0]?.action.kind).toBe("change");
     expect(reused.asked[0]?.action.value).toContain("secret-outside.txt");
 
     // 2. Direct-mode <server>_<tool> ask gets a Deny/Allow once card with whole rawInput.
@@ -918,10 +919,14 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const tokenCheck = JSON.parse(await readFile(join(bin, "token-check.json"), "utf8")) as {
       tokenPath: string;
       mode: number;
+      dirMode: number;
       value: string;
     };
     expect(tokenCheck.value).toBe(TOKEN);
-    if (process.platform !== "win32") expect(tokenCheck.mode).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect(tokenCheck.mode).toBe(0o600);
+      expect(tokenCheck.dirMode).toBe(0o700);
+    }
     expect(existsSync(tokenCheck.tokenPath)).toBe(false);
     expect(await readdir(scratchRoot)).toEqual([]);
 
@@ -970,7 +975,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(warn).toHaveBeenCalled();
     expect(await readdir(braceRoot)).toEqual([]);
 
-    // 5. Startup sweep removes dead-PID OpenCode run folders carrying our marker + token, keeping live/unmarked/other folders.
+    // 5. Startup sweep removes dead-PID OpenCode run folders carrying our marker + token, keeping
+    // live/unmarked/non-decimal-PID/other folders and NEVER following symlinks.
     const sweepFolder = await mkdtemp(join(bin, "oc-sweep-"));
     const dead = spawnNode(process.execPath, ["-e", ""]);
     await new Promise((resolve) => dead.once("exit", resolve));
@@ -978,6 +984,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       `incarnamind-opencode-${dead.pid}-crashed`,
       `incarnamind-opencode-${process.pid}-live`,
       `incarnamind-opencode-${dead.pid}-unmarked`,
+      "incarnamind-opencode-1e2-sci",
+      "incarnamind-opencode-0x10-hex",
       "other-dir",
     ]) {
       await mkdir(join(sweepFolder, name), { recursive: true });
@@ -986,17 +994,42 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     for (const name of [
       `incarnamind-opencode-${dead.pid}-crashed`,
       `incarnamind-opencode-${process.pid}-live`,
+      "incarnamind-opencode-1e2-sci",
+      "incarnamind-opencode-0x10-hex",
     ]) {
       await writeFile(join(sweepFolder, name, ".incarnamind-opencode-run"), "", { mode: 0o600 });
     }
+    const keptNames = [
+      `incarnamind-opencode-${dead.pid}-unmarked`,
+      `incarnamind-opencode-${process.pid}-live`,
+      "incarnamind-opencode-1e2-sci",
+      "incarnamind-opencode-0x10-hex",
+      "other-dir",
+    ];
+    let symlinkTargetDir: string | null = null;
+    if (process.platform !== "win32") {
+      // Symlinked directory pointing at a folder with a marker, AND a directory whose marker is a symlink.
+      symlinkTargetDir = join(bin, "symlink-target");
+      await mkdir(symlinkTargetDir, { recursive: true });
+      await writeFile(join(symlinkTargetDir, ".incarnamind-opencode-run"), "", { mode: 0o600 });
+      await symlink(
+        symlinkTargetDir,
+        join(sweepFolder, `incarnamind-opencode-${dead.pid}-dirlink`),
+      );
+      const markLinkDir = join(sweepFolder, `incarnamind-opencode-${dead.pid}-marklink`);
+      await mkdir(markLinkDir, { recursive: true });
+      await symlink(
+        join(symlinkTargetDir, ".incarnamind-opencode-run"),
+        join(markLinkDir, ".incarnamind-opencode-run"),
+      );
+      keptNames.push(
+        `incarnamind-opencode-${dead.pid}-dirlink`,
+        `incarnamind-opencode-${dead.pid}-marklink`,
+      );
+    }
     await sweepOpenCodeRuns(sweepFolder);
-    expect((await readdir(sweepFolder)).sort()).toEqual(
-      [
-        `incarnamind-opencode-${dead.pid}-unmarked`,
-        `incarnamind-opencode-${process.pid}-live`,
-        "other-dir",
-      ].sort(),
-    );
+    expect((await readdir(sweepFolder)).sort()).toEqual(keptNames.sort());
+    if (symlinkTargetDir !== null) expect(existsSync(symlinkTargetDir)).toBe(true);
   });
 
   // protects=opencodeAcp waits (bounded) for our MCP server's initial tools/list before sending session/prompt: fast tools/list proceeds immediately, delayed cold start waits and succeeds, and timeout fails closed with tools-unavailable without sending session/prompt, cleaning up session, child and 0o600 token file (#3966); fails_when=session/prompt fires without tools or timeout leaks session/token
@@ -1053,6 +1086,73 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await readdir(scratchRoot)).toEqual([]);
     expect(warn).toHaveBeenCalled();
 
+    // 3b. Timeout on a RESUMED session -> FAILS CLOSED with tools-unavailable, NEVER sends
+    // session/prompt OR session/delete, and preserves the existing session in sessions.json.
+    await mode("");
+    expect(
+      await converse({
+        opencodeScratchRoot: scratchRoot,
+        waitForToolsListed: () => Promise.resolve(),
+      }).ended,
+    ).toEqual({ kind: "finished", reply: "Done." });
+    const existingSessions = JSON.parse(
+      await readFile(join(bin, "sessions.json"), "utf8"),
+    ) as string[];
+    expect(existingSessions).toHaveLength(1);
+    await clearRequests();
+    const resumedTimeout = converse({
+      resume: true,
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 120,
+      waitForToolsListed: (sig) =>
+        new Promise<void>((_resolve, reject) => {
+          sig.addEventListener("abort", () => reject(sig.reason), { once: true });
+        }),
+    });
+    expect(await resumedTimeout.ended).toEqual({ kind: "failed", reason: "tools-unavailable" });
+    expect(await sent("session/prompt")).toEqual([]);
+    expect(await sent("session/delete")).toEqual([]);
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual(
+      existingSessions,
+    );
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 3c. Stop (abort) during waitForToolsListed rejects immediately (NOT tools-unavailable) and cleans up.
+    await clearRequests();
+    const stopDuringWait = new AbortController();
+    const stoppedRun = converse({
+      signal: stopDuringWait.signal,
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 10_000,
+      waitForToolsListed: (sig) =>
+        new Promise<void>((_resolve, reject) => {
+          sig.addEventListener("abort", () => reject(sig.reason), { once: true });
+        }),
+    });
+    await expect.poll(async () => (await sent("session/new")).length, { timeout: 10_000 }).toBe(1);
+    stopDuringWait.abort();
+    await expect(stoppedRun.ended).rejects.toThrow();
+    expect(await sent("session/prompt")).toEqual([]);
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 3d. Early opencode acp exit during waitForToolsListed fails immediately without hanging toolsReadyMs.
+    await clearRequests();
+    await mode("early-exit-after-session");
+    const earlyStartedAt = performance.now();
+    const earlyExit = converse({
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 15_000,
+      waitForToolsListed: (sig) =>
+        new Promise<void>((_resolve, reject) => {
+          sig.addEventListener("abort", () => reject(sig.reason), { once: true });
+        }),
+    });
+    expect(await earlyExit.ended).toEqual({ kind: "failed", reason: "other" });
+    expect(performance.now() - earlyStartedAt).toBeLessThan(5_000);
+    expect(await sent("session/prompt")).toEqual([]);
+    expect(await readdir(scratchRoot)).toEqual([]);
+    await mode("");
+
     // 4. Real serveConnection notifies toolsListed(grant) once a grant connection completes tools/list.
     const toServer = new PassThrough();
     const toClient = new PassThrough();
@@ -1104,7 +1204,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     serverSide.destroy();
   });
 
-  // protects=direct incarnamind_note_<tool> updates emit progress({kind:"tool",name}) once on pending and progress({kind:"tool",name,input}) once on in_progress while suppressing all kind:"own" external command steps (#3966); fails_when=duplicate tool steps fire or our Tools show as raw command steps
+  // protects=direct incarnamind_note_<tool> updates emit progress({kind:"tool",name}) once on pending (or zero-arg in_progress) and progress({kind:"tool",name,input}) once on in_progress while suppressing all kind:"own" external command steps (#3966); fails_when=duplicate tool steps fire, zero-arg tools stay silent, or our Tools show as raw command steps
   it("emits deduplicated live tool progress for direct incarnamind_note calls with zero own command steps", async () => {
     await mode("conv-direct-tools");
     const run = converse();
@@ -1112,6 +1212,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(run.steps.filter((step) => step.kind === "tool")).toEqual([
       { kind: "tool", name: "read_passages" },
       { kind: "tool", name: "read_passages", input: { documentId: "doc-1", cited: true } },
+      { kind: "tool", name: "list_minds" },
     ]);
     expect(run.steps.filter((step) => step.kind === "own")).toEqual([]);
   });

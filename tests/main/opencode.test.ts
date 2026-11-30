@@ -449,7 +449,13 @@ describe("OpenCode v2.4.2 compiled permissions parsing", () => {
       args: ["/app/agentShim.js"],
       env: { INCARNAMIND_AGENT_TOKEN: token, INCARNAMIND_AGENT_SOCKET: "/tmp/im.sock" },
     };
-    for (const badTokenFile of ["", "/tmp/{bad}/token", "/tmp/bad}/token", "/tmp/bad\n/token"]) {
+    for (const badTokenFile of [
+      "",
+      "/tmp/{bad}/token",
+      "/tmp/bad}/token",
+      '/tmp/bad"/token',
+      "/tmp/bad\n/token",
+    ]) {
       expect(openCodeMcpServerFor(baseLaunch, badTokenFile)).toBeNull();
     }
     expect(

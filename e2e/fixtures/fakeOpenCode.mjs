@@ -300,11 +300,13 @@ process.on("exit", cleanupMcp);
         const tokenPath = match[1];
         try {
           const info = statSync(tokenPath);
+          const dirInfo = statSync(dirname(tokenPath));
           const value = readFileSync(tokenPath, "utf8");
           resolvedEnv[k] = value;
           writeBeside("token-check.json", {
             tokenPath,
             mode: info.mode & 0o777,
+            dirMode: dirInfo.mode & 0o777,
             value,
           });
         } catch {
@@ -1096,6 +1098,22 @@ async function runPrompt(promptMode, promptText) {
       status: "completed",
       rawOutput: { metadata: { truncated: false } },
     });
+    // Zero-arg direct tool arriving directly as in_progress with rawInput: {} (no prior pending).
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-direct-zero-arg",
+      title: "incarnamind_note_list_minds",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_note_list_minds",
+      rawInput: {},
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-direct-zero-arg",
+      status: "completed",
+      rawOutput: {},
+    });
     sendText("Read doc-1 directly.");
     return { stopReason: "end_turn" };
   }
@@ -1181,6 +1199,9 @@ lines.on("line", async (line) => {
       sessionId: currentSession,
       configOptions: configOptionsFor(liveMode),
     });
+    if (liveMode === "early-exit-after-session") {
+      setTimeout(() => process.exit(1), 20);
+    }
     return;
   }
 
@@ -1200,6 +1221,9 @@ lines.on("line", async (line) => {
       sessionId: currentSession,
       configOptions: configOptionsFor(liveMode),
     });
+    if (liveMode === "early-exit-after-session") {
+      setTimeout(() => process.exit(1), 20);
+    }
     return;
   }
 
