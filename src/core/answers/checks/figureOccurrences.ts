@@ -600,18 +600,23 @@ export function headingAbove(node: Y.XmlElement): { heading?: string } {
 const ABOVE_CHARACTERS = 2000;
 
 /** A Block's words, a list's items and a quote's paragraphs each on a line of their own. */
-function blockWords(block: Y.XmlElement): string {
+const blockWords = perBlock((block: Y.XmlElement): string => {
   const lines = textBlocksOf(block)
     .map(({ element }) => plainText(element).trim())
     .filter(Boolean);
   return lines.length > 0 ? lines.join("\n") : plainText(block).trim();
-}
+});
+
+const headingWords = perBlock((heading: Y.XmlElement) => plainText(heading).trim());
 
 /** A section above a Block: its heading, and its lines that are said of the Block, nearest first. */
 interface SectionAbove {
   heading?: string;
   lines: string[];
 }
+
+/** `sectionsAbove` of each Block a reading of a Note has read, for one title. */
+export type SectionsRead = Map<Y.XmlElement, SectionAbove[]>;
 
 /** Whether the User left the Block out of what a model is sent. */
 const leftOut = (block: Y.XmlElement) =>
@@ -650,7 +655,7 @@ function sectionsAbove(block: Y.XmlElement, withLines = true, skipTitle = ""): S
       const level = headingLevel(at);
       if (level < under) {
         under = level;
-        const text = leftOut(at) ? "" : plainText(at).trim();
+        const text = leftOut(at) ? "" : headingWords(at);
         sections.push({
           heading: skipTitle !== "" && text === skipTitle ? "" : text,
           lines: pending,
@@ -996,18 +1001,23 @@ export interface SentenceContext {
  *   multi-paragraph lead-ins above a list or table (plus nested list lead-ins), cut from the end
  *   at `ABOVE_CHARACTERS` (2,000) as `sectionsAbove` does;
  * - table caption (non-heading, not excluded), header row, full current row, and cell row/column.
+ *
+ * `read`, when given, keeps what stands above a Block for the next sentence under it: a list's
+ * items share their list's.
  */
 export function sentenceContext(
   element: Y.XmlElement,
   layouts: Map<Y.XmlElement, TableLayout>,
   includeTable = true,
   title = "",
+  read?: SectionsRead,
 ): SentenceContext {
   const block = outsideTable(element);
   const outerList = outerListOf(block);
   const skipTitle = title.trim();
   const anchor = outerList ?? block;
-  const sections = sectionsAbove(anchor, true, skipTitle);
+  const sections = read?.get(anchor) ?? sectionsAbove(anchor, true, skipTitle);
+  read?.set(anchor, sections);
   const heading = clipHeadings(
     sections
       .slice()

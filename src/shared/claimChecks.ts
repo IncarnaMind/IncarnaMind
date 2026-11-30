@@ -191,10 +191,26 @@ export function keepRecordCites<Check extends { versions: CheckedVersion[] }>(
   return { ...check, recordCites: [...recordCites], versions: [...versions.values()] };
 }
 
+/** A check's attributes as its mark keeps them (`storedCheck`). */
+export type StoredClaimCheck = Omit<ClaimCheckAttributes, "judgedWith"> & {
+  judgedWith?: JudgedWith | string;
+};
+
 /**
- * What a result was judged with, as its mark holds it: a mark from before #3986 holds a file's
- * fingerprint alone, as a string. A kind this build doesn't know is kept, so writing the mark back
- * keeps what a newer build recorded.
+ * A check's attributes as its mark keeps them: a record of a file's line alone stays the plain
+ * string that builds before #3986 write and read, so they keep a deck's or a sheet's records.
+ */
+export function storedCheck(check: ClaimCheckAttributes): StoredClaimCheck {
+  const judged = check.judgedWith;
+  return judged?.file !== undefined && Object.keys(judged).length === 1
+    ? { ...check, judgedWith: judged.file }
+    : { ...check };
+}
+
+/**
+ * What a result was judged with, as its mark holds it (`storedCheck`): a file's fingerprint alone
+ * is a string. A kind this build doesn't know is kept, so writing the mark back keeps what a newer
+ * build recorded.
  */
 export function readJudgedWith(value: unknown): JudgedWith | null {
   if (typeof value === "string") return value === "" ? null : { file: value };

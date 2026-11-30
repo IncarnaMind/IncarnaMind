@@ -13,6 +13,7 @@ import type { Core, VerifyClaimsInput } from "../../src/core";
 import type { SortWord } from "../../src/core/answers/checks/claims";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
+import { isCheckKey } from "../../src/shared/markKeys";
 import { textOriginOf } from "../../src/shared/textOrigins";
 import { verificationOf } from "../../src/shared/verification";
 import {
@@ -115,6 +116,23 @@ async function shownChecks(core: Core, client: MindClient) {
       scope: null,
     }),
   }));
+}
+
+/** What each check's mark keeps as what its result was judged with, as the Note holds it. */
+function storedRecords(client: MindClient): unknown[] {
+  const kept = new Map<unknown, unknown>();
+  const walk = (node: Y.XmlFragment | Y.XmlElement): void => {
+    for (const child of node.toArray()) {
+      if (child instanceof Y.XmlElement) walk(child);
+      if (!(child instanceof Y.XmlText)) continue;
+      for (const run of child.toDelta() as { attributes?: Record<string, unknown> }[])
+        for (const [key, check] of Object.entries(run.attributes ?? {}))
+          if (isCheckKey(key) && check && typeof check === "object" && "id" in check)
+            kept.set(check.id, "judgedWith" in check ? check.judgedWith : undefined);
+    }
+  };
+  walk(client.doc.getXmlFragment("blocks"));
+  return [...kept.values()];
 }
 
 /**
@@ -629,7 +647,7 @@ describe("Verify a document", () => {
     ]);
   });
 
-  // protects=results checked before an upgrade still stand after it: a line framed by no more than its headings keeps the fingerprint the app stored before a table's caption, a section's opening lines, a list's lead-in and a paragraph's earlier sentences were added to what a result stands on (#3455), and a result the last release stored, which keeps none, reads as checked; fails_when=a change to what a result stands on, or to how it is hashed, puts results already checked behind Needs re-check after an upgrade
+  // protects=results checked before an upgrade still stand after it: a line framed by no more than its headings keeps the fingerprint the app stored before a table's caption, a section's opening lines, a list's lead-in and a paragraph's earlier sentences were added to what a result stands on (#3455), and a result the last release stored, which keeps none, reads as checked; a result this build stores keeps the plain string the last release wrote, so going back to it loses none (#3986); fails_when=a change to what a result stands on, or to how it is hashed, puts results already checked behind Needs re-check after an upgrade, or a file's result is stored in a form the last release can't read
   test.each([
     [
       "a file with no headings",
@@ -670,6 +688,7 @@ describe("Verify a document", () => {
 
       const checks = await shownChecks(core, client);
       expect(checks.map(({ check }) => check.judgedWith)).toEqual(stored.map((file) => ({ file })));
+      expect(storedRecords(client)).toEqual(stored);
       const verdicts = [
         { state: "supported" },
         { state: "contradicted" },

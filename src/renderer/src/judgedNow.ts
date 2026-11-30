@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type * as Y from "yjs";
-import { type JudgedWith, MIND_CONTENT_FIELD } from "../../core/api";
+import type { JudgedWith } from "../../core/api";
 import { sameJudgedWith } from "../../shared/claimChecks";
 import { fingerprintOfMind } from "../../shared/mindState";
 import { mindName } from "../../shared/naming";
@@ -36,7 +36,6 @@ export function useJudgedNow(
   // biome-ignore lint/correctness/useExhaustiveDependencies: a rename is when to ask again, as the title frames the Note's sentences once the core counts it (#3986).
   useEffect(() => {
     if (!doc) return;
-    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
     let active = true;
     let pending = false;
     let changed = false;
@@ -72,7 +71,8 @@ export function useJudgedNow(
       clearTimeout(timer);
       timer = setTimeout(ask, SETTLE_MS);
     };
-    blocks.observeDeep(settle);
+    // The core sends each change back to every window, this one's own too, once it holds it: the
+    // answer asked after it reads it, and a typed key only puts the question off.
     const stop = core.on("mind.update", (event) => {
       if (event.mindId === mindId) settle();
     });
@@ -81,7 +81,6 @@ export function useJudgedNow(
       active = false;
       clearTimeout(timer);
       stop();
-      blocks.unobserveDeep(settle);
     };
   }, [mindId, doc, title]);
   return read?.doc === doc ? read.lines : null;

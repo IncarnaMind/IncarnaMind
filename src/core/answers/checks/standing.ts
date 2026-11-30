@@ -32,7 +32,12 @@ import {
   type SearchScope,
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
-import { framesAbove, sentenceContext, type TableLayout } from "./figureOccurrences";
+import {
+  framesAbove,
+  type SectionsRead,
+  sentenceContext,
+  type TableLayout,
+} from "./figureOccurrences";
 import {
   checkText,
   everySentence,
@@ -487,40 +492,56 @@ export const fingerprintOf = ({ claim, context }: { claim: string; context: stri
  */
 export const TITLE_FRAMES = false;
 
+/** What one reading of a Note keeps while it works out its sentences' framings. */
+interface FramingRead {
+  layouts: Map<Y.XmlElement, TableLayout>;
+  sections: SectionsRead;
+  digests: Map<string, string>;
+}
+
 /**
  * What frames a sentence of `element` in its Note beyond its own words (`sentenceContext`), as a
  * result records it (`JudgedWith.framing`, #3986): the headings it is under, the lines that lead
  * into it, a table's caption, header row, its row and its column. A sentence nothing frames has
  * one too, so a heading put above it later reads otherwise.
  */
-export function framingOf(
-  element: Y.XmlElement,
-  layouts: Map<Y.XmlElement, TableLayout>,
-  title: string,
-): string {
-  const { frame = {}, row = "", column = "" } = sentenceContext(element, layouts, true, "");
-  return fingerprintOf({
-    claim: "framing:v1",
-    context: JSON.stringify([
-      TITLE_FRAMES ? title.trim() : "",
-      frame.heading ?? "",
-      frame.above ?? "",
-      frame.table ?? "",
-      frame.headers ?? "",
-      frame.rowLine ?? "",
-      row,
-      column,
-    ]).normalize("NFC"),
-  });
+function framingOf(element: Y.XmlElement, read: FramingRead, title: string): string {
+  const {
+    frame = {},
+    row = "",
+    column = "",
+  } = sentenceContext(element, read.layouts, true, "", read.sections);
+  const context = JSON.stringify([
+    TITLE_FRAMES ? title.trim() : "",
+    frame.heading ?? "",
+    frame.above ?? "",
+    frame.table ?? "",
+    frame.headers ?? "",
+    frame.rowLine ?? "",
+    row,
+    column,
+  ]).normalize("NFC");
+  let digest = read.digests.get(context);
+  if (digest === undefined) {
+    digest = fingerprintOf({ claim: "framing:v1", context });
+    read.digests.set(context, digest);
+  }
+  return digest;
 }
 
-/** `framingOf` for the sentences of one Note, each Block read once. */
+/**
+ * `framingOf` for the sentences of one Note as it is now. The figure schedule reads every
+ * sentence's at each change (#3986): what stands above a list is read once for its items.
+ */
 export function framingReader(title: string): (element: Y.XmlElement) => string {
-  const layouts = new Map<Y.XmlElement, TableLayout>();
+  const read: FramingRead = { layouts: new Map(), sections: new Map(), digests: new Map() };
   const known = new Map<Y.XmlElement, string>();
   return (element) => {
-    const framing = known.get(element) ?? framingOf(element, layouts, title);
-    known.set(element, framing);
+    let framing = known.get(element);
+    if (framing === undefined) {
+      framing = framingOf(element, read, title);
+      known.set(element, framing);
+    }
     return framing;
   };
 }

@@ -17,7 +17,8 @@ import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { cardStageOf, wholeCheckStands } from "../../src/renderer/src/editor/checkCardStage";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
-import { noteStateOf } from "../../src/renderer/src/noteState";
+import { withJudgedNow } from "../../src/renderer/src/homeNoteStates";
+import { homeReading, noteStateOf, noteStateParts } from "../../src/renderer/src/noteState";
 import { citationState } from "../../src/shared/citations";
 import { claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
 import { keepCheckAsView } from "../../src/shared/claimParts";
@@ -773,6 +774,19 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
       commented: true,
       comments: 1,
     });
+    // The export's Saved line says where the Note stands beside its comments, as they count it.
+    const [stored] = await withJudgedNow(core)([it.mindId]);
+    if (!stored) throw new Error("The Note's content wasn't read.");
+    const line = homeReading(stored, {
+      documents: await core.listDocuments(),
+      keptCitationTexts: [],
+      library: null,
+      folderId: it.on.folderId,
+    });
+    expect(line.state?.kind).toBe("not-checked");
+    expect(
+      line.state && noteStateParts(line.state, (key, params) => translate("en", key, params), "en"),
+    ).toContain("1 sentence not checked yet");
 
     const outDir = await createTempDataFolder();
     await core.setOutputLocation(outDir);

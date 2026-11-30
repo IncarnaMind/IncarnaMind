@@ -13,6 +13,7 @@ import {
 } from "../../../core/api";
 import { detectLanguage } from "../../../core/documents/textLanguage";
 import { readChart } from "../../../shared/charts";
+import { storedCheck } from "../../../shared/claimChecks";
 import { type FigureContext, figureContextOf, figureLanguageTag } from "../../../shared/figures";
 import { paragraphPlaces } from "./claimChecks";
 
@@ -60,9 +61,10 @@ export function writeSentenceCheck(
   span: FigurePlace,
   check: ClaimCheckAttributes,
 ): void {
+  const stored = storedCheck(check);
   const owner = tr.doc.nodeAt(span.from);
   if (span.node && owner?.type.name === CHART_NODE) {
-    tr.setNodeMarkup(span.from, undefined, { ...owner.attrs, [CLAIM_CHECK_MARK]: check });
+    tr.setNodeMarkup(span.from, undefined, { ...owner.attrs, [CLAIM_CHECK_MARK]: stored });
     return;
   }
   const type = tr.doc.type.schema.marks[CLAIM_CHECK_MARK];
@@ -84,12 +86,12 @@ export function writeSentenceCheck(
       tr.addMark(
         Math.max(pos, span.from),
         Math.min(pos + node.nodeSize, span.to),
-        type.create(check),
+        type.create(stored),
       );
     } else if (node.type.name === CALCULATED_FIGURE_NODE) {
       tr.setNodeMarkup(pos, undefined, {
         ...node.attrs,
-        [CLAIM_CHECK_MARK]: !hasText && !owned ? check : null,
+        [CLAIM_CHECK_MARK]: !hasText && !owned ? stored : null,
       });
       owned = true;
     }

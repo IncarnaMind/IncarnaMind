@@ -9,7 +9,12 @@ import { INLINE_CODE_MARK } from "../../../shared/aiText";
 import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import { chartCheckText, chartPoints, fromAnalysisOnly, readChart } from "../../../shared/charts";
 import { citationAttributesOf } from "../../../shared/citations";
-import { keptOn, readClaimCheck } from "../../../shared/claimChecks";
+import {
+  keptOn,
+  readClaimCheck,
+  type StoredClaimCheck,
+  storedCheck,
+} from "../../../shared/claimChecks";
 import { partCitations, readClaimParts } from "../../../shared/claimParts";
 import { keptBinding } from "../../../shared/figureRuns";
 import { countFigureSteps } from "../../../shared/figures";
@@ -71,10 +76,10 @@ import {
 const BREAK = "hardBreak";
 
 function writeCheck(
-  element: Y.XmlElement<Record<string, string | ClaimCheckAttributes>>,
+  element: Y.XmlElement<Record<string, string | StoredClaimCheck>>,
   check: ClaimCheckAttributes | null,
 ): void {
-  if (check) element.setAttribute(CLAIM_CHECK_MARK, { ...check });
+  if (check) element.setAttribute(CLAIM_CHECK_MARK, storedCheck(check));
   else element.removeAttribute(CLAIM_CHECK_MARK);
 }
 
@@ -703,7 +708,11 @@ export function markSentence(
     const begin = Math.max(from, start);
     const end = Math.min(to, start + size);
     if (begin >= end) continue;
-    node.format(begin - start, end - begin, keyedFormats(node, CLAIM_CHECK_MARK, { ...check }));
+    node.format(
+      begin - start,
+      end - begin,
+      keyedFormats(node, CLAIM_CHECK_MARK, storedCheck(check)),
+    );
   }
 }
 
@@ -1110,7 +1119,7 @@ export function updateCheck(
       // Only where this check counts: one that lost to another on these words lands nowhere.
       const counting = countingCheckOf(run.attributes);
       if (counting && readClaimCheck(counting.attrs)?.id === id)
-        node.format(offset, length, { [counting.key]: { ...changed } });
+        node.format(offset, length, { [counting.key]: storedCheck(changed) });
       offset += length;
     }
   }
