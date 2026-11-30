@@ -2121,8 +2121,7 @@ function writeChanges(
     const table = element && tableOf(element);
     return table && acceptedNode(table, options.request);
   };
-  // Taken out and put in its place, a Block is one change for the User to decide, with those it
-  // was made from.
+  // Taken out and put in its place, a Block is one change for the User to decide.
   const replaceWhole = (
     element: Y.XmlElement,
     nodes: readonly NodeJSON[],

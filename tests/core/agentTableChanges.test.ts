@@ -1558,7 +1558,7 @@ const chartsOf = (blocks: Y.XmlFragment) =>
 const THREE_ROWS = pipe(["Year", "Tonnes"], ["2024", "120"], ["2025", "140"], ["2026", "160"]);
 
 describe("a table an outside agent reshapes stays the same table (#3958)", () => {
-  // protects=a table sent with words before it and a row added is changed inside the table it was, its id, Word look and Analysis binding kept, its chart still finding it: the chart's redraw waits, and with the table's change accepted and the redraw rejected the chart offers Update; fails_when=the table is replaced by one with a new id or without its look or binding, or the chart can no longer tell its table changed
+  // protects=a table sent with words before it and a row added is changed inside the table it was, its id, Word look and Analysis binding kept, its chart still finding it: the chart's redraw waits and is accepted with the table's change, and a cell the User changes after makes the chart offer Update; fails_when=the table is replaced by one with a new id or without its look or binding, or the chart can no longer tell its table changed
   it("keeps a reshaped table's id, look and binding, and its chart's Update", () => {
     const { doc, blocks, refused } = tonnesWith(`Tonnes by year:\n\n${THREE_ROWS}`);
     expect(refused).toBeNull();
@@ -1571,11 +1571,32 @@ describe("a table an outside agent reshapes stays the same table (#3958)", () =>
       return proposal?.kind === "insert" ? [proposal.id] : [];
     });
     expect(redraw).toHaveLength(1);
-    doc.transact(() => decideProposals(blocks, (each) => !redraw.includes(each.id), "accept"));
-    doc.transact(() => decideProposals(blocks, (each) => redraw.includes(each.id), "reject"));
+    let accepted: string[] = [];
+    doc.transact(() => {
+      accepted = decideProposals(blocks, (each) => !redraw.includes(each.id), "accept").map(
+        (each) => each.id,
+      );
+    });
+    expect(accepted).toEqual(expect.arrayContaining(redraw));
     const [chart] = chartsOf(blocks);
     const grid = () => gridOfTable(nodeOf(tableOf(blocks) as Y.XmlElement));
-    expect(redrawnData(grid(), readChart(chart?.getAttributes() ?? {}), "en")).not.toBeNull();
+    const update = () => redrawnData(grid(), readChart(chart?.getAttributes() ?? {}), "en");
+    expect(chartsOf(blocks)).toHaveLength(1);
+    expect(update()).toBeNull();
+    const textOf = (parent: Y.XmlElement | Y.XmlFragment, words: string): Y.XmlText | null => {
+      for (const child of parent.toArray()) {
+        if (child instanceof Y.XmlText && child.toString() === words) return child;
+        const found = child instanceof Y.XmlElement ? textOf(child, words) : null;
+        if (found) return found;
+      }
+      return null;
+    };
+    doc.transact(() => {
+      const typed = textOf(blocks, "140");
+      typed?.delete(0, 3);
+      typed?.insert(0, "150");
+    });
+    expect(update()).not.toBeNull();
     expect(tableOf(blocks)?.getAttribute("id")).toBe("t9");
   });
 
