@@ -139,7 +139,7 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
         parentAwake = false;
         // `completed`/`failed` injects `<background-result>` and wakes the parent (wait stallMs);
         // `interrupted` never wakes the parent, so settle promptly.
-        if (status === "interrupted") {
+        if (status === "interrupted" && !awaitingModel) {
           awaitingModel = false;
           if (waiting && open() === 0) armSettle();
         } else {
@@ -194,9 +194,10 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
       return newWake;
     },
     onParentReply() {
-      if (!waiting || open() > 0) return;
-      repliedAfterBackground = true;
+      if (!waiting) return;
       awaitingModel = false;
+      if (open() > 0) return;
+      repliedAfterBackground = true;
       armSettle();
     },
     onAskDenied() {

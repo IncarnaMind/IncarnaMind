@@ -1764,6 +1764,55 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-helper-trailing-meta") {
+    const childId = "ses_child_meta";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-meta",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Starting helper.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+      sendText("Final answer.", root, "msg_wake_meta");
+      // Trailing whitespace chunk + metadata update must NOT cancel settle.
+      sendText("\n", root, "msg_wake_meta");
+      sendUpdate({ sessionUpdate: "usage_update", used: 100, size: 1000 }, root);
+    }, 20);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-bg-shell-and-helper") {
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-bg-shell-both",
+      title: "python3 -m http.server 8762",
+      kind: "execute",
+      status: "completed",
+      name: "shell",
+      rawInput: { command: "python3 -m http.server 8762", background: true },
+      rawOutput: { metadata: { status: "running", shellID: "sh_both", pid: 22223 } },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-both",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: "ses_child_both", status: "running", truncated: false } },
+    });
+    sendText("Started both shell and helper.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-bg-shell-never-exits") {
     sendUpdate({
       sessionUpdate: "tool_call",

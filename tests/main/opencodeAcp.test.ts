@@ -1617,4 +1617,24 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await expect(run.ended).rejects.toThrow();
     expect(await sent("session/delete")).toHaveLength(1);
   });
+
+  // protects=trailing whitespace agent_message_chunk and metadata session/update (usage_update) after a post-helper reply do not cancel settle or hang until stallMs (#3976); fails_when=whitespace or metadata resets awaitingModel
+  it("settles promptly despite trailing whitespace chunks and usage_update metadata after reply", async () => {
+    await mode("conv-helper-trailing-meta");
+    const started = performance.now();
+    const run = converse({ settleMs: 120, stallMs: 2_000 });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Starting helper.\n\nFinal answer.",
+      newest: "Final answer.",
+    });
+    expect(performance.now() - started).toBeLessThan(1_200);
+  });
+
+  // protects=when both a background shell and a subagent helper are open at runMs, the open helper takes precedence and hits timeout rather than masking as backgroundStopped (#3976); fails_when=an open shell masks an open helper at runMs
+  it("hits timeout at runMs when both a background shell and a subagent helper remain open", async () => {
+    await mode("conv-bg-shell-and-helper");
+    const run = converse({ runMs: 400, stallMs: 5_000, settleMs: 100 });
+    expect(await run.ended).toEqual({ kind: "failed", reason: "timeout" });
+  });
 });

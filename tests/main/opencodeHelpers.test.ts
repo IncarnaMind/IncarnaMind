@@ -90,6 +90,28 @@ describe("opencodeHelpers", () => {
     expect(helpers.repliedAfterBackground()).toBe(false);
   });
 
+  it("keeps awaitingModel when a second helper is interrupted after an earlier helper completed without a wake yet", () => {
+    vi.useFakeTimers();
+    const onSettle = vi.fn();
+    const helpers = createOpenCodeHelpers({ settleMs: 100, canSettle: () => true, onSettle });
+    helpers.markChildUpdatesSupported();
+
+    helpers.onChildStatus("ses_c1", "running");
+    helpers.onChildStatus("ses_c2", "running");
+    expect(helpers.onEndTurn()).toBe("background");
+
+    helpers.onChildStatus("ses_c1", "completed");
+    helpers.onChildStatus("ses_c2", "interrupted");
+    expect(helpers.open()).toBe(0);
+    vi.advanceTimersByTime(500);
+    expect(onSettle).not.toHaveBeenCalled();
+
+    helpers.onParentEvent("msg_wake_c1");
+    helpers.onParentReply();
+    vi.advanceTimersByTime(100);
+    expect(onSettle).toHaveBeenCalledTimes(1);
+  });
+
   it("settles when helpers started and already closed before end_turn", () => {
     vi.useFakeTimers();
     const onSettle = vi.fn();

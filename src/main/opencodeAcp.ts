@@ -950,7 +950,8 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         object(update._meta)["opencode/child-session"] ||
           object(params._meta)["opencode/child-session"],
       );
-      if (!childSession && helpers.isLive()) {
+      const noteParentWake = () => {
+        if (childSession || !helpers.isLive()) return;
         const msgId = text(update.messageId) || text(params.messageId);
         const newWake = helpers.onParentEvent(msgId);
         if (newWake && reply.trim() !== "") {
@@ -959,18 +960,20 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           partText = "";
           resetPart = false;
         }
-      }
+      };
       if (kind === "agent_message_chunk") {
         if (childSession) return;
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string") return;
+        const substantive = content.text.trim() !== "";
+        if (substantive) noteParentWake();
         if (resetPart) {
           partText = "";
           resetPart = false;
         }
         partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
         reply = partText;
-        if (content.text.trim() !== "") helpers.onParentReply();
+        if (substantive) helpers.onParentReply();
         progress?.({ kind: "said", text: partText });
         return;
       }
@@ -979,6 +982,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string" || content.text === "")
           return;
+        noteParentWake();
         thought = `${thought}${content.text}`.slice(-MAX_THOUGHT_CHARS);
         const wait = thoughtAt + SAY_EVERY_MS - performance.now();
         if (wait <= 0) tellThought(sayingNow(thought));
@@ -986,6 +990,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         return;
       }
       if (kind !== "tool_call" && kind !== "tool_call_update") return;
+      noteParentWake();
       handleToolUpdate(update, childSession);
     };
 
@@ -1157,7 +1162,13 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           backgroundStopped: true,
         };
       }
-      if (!userStopped && run.signal.aborted && helpers.isLive() && helpers.hasOpenShell()) {
+      if (
+        !userStopped &&
+        run.signal.aborted &&
+        helpers.isLive() &&
+        helpers.hasOpenShell() &&
+        !helpers.hasOpenHelper()
+      ) {
         const parts = joinedParts();
         return {
           kind: "finished",
