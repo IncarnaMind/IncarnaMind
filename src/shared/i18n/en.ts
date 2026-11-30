@@ -9211,8 +9211,7 @@ export const en = {
   "agents.handOver.unread.password-protected":
     "IncarnaMind kept the file but couldn’t read it: it needs a password.",
   "agents.handOver.unread.no-text": "IncarnaMind kept the file but found nothing in it to check.",
-  "agents.handOver.unread.too-many":
-    "Not checked: the workbook holds {typed} typed-in numbers (a check reads up to {most}).",
+  "agents.handOver.unread.too-many": "Not checked: more than 1,000 typed numbers.",
   "agents.handOver.unread.too-many-items":
     "Not checked: the workbook holds {typed} items to check (a check reads up to {most}).",
   "agents.handOver.unread.range": "The workbook has no sheet by that name.",

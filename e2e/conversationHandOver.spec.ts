@@ -85,7 +85,7 @@ const WORDS = {
     wbTitle: "Large model",
     open: "Open",
     check: "Check",
-    whyContains: "1005 typed-in numbers",
+    whyExact: "Not checked: more than 1,000 typed numbers.",
   },
   "zh-CN": {
     folder: "港口",
@@ -97,7 +97,7 @@ const WORDS = {
     wbTitle: "财务模型",
     open: "打开",
     check: "核对",
-    whyContains: "1005 个手动输入的数字",
+    whyExact: "未核对：手动输入的数字超过 1000 个。",
   },
 } as const;
 
@@ -210,7 +210,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(cards).toHaveCount(3);
 
       const wordCard = cards.nth(0);
-      await expect(wordCard).toContainText(`${words.title}.docx`);
+      await expect(wordCard.locator(".note-column-made-title")).toHaveText(words.title);
       await expect(wordCard.getByTestId("note-column-saved-kind")).toHaveText("Word");
       await expect(wordCard.getByTestId("note-column-saved-show")).toBeVisible();
 
@@ -226,7 +226,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(wbCard.getByTestId("note-column-saved-kind")).toHaveText("Excel");
       await expect(wbCard.getByTestId("note-column-saved-open")).toHaveText(words.open);
       await expect(wbCard.getByTestId("note-column-saved-check")).toHaveCount(0);
-      await expect(wbCard.getByTestId("note-column-saved-why")).toContainText(words.whyContains);
+      await expect(wbCard.getByTestId("note-column-saved-why")).toHaveText(words.whyExact);
 
       // Capture stills at both sizes and both themes when INCARNAMIND_STILLS_DIR is set.
       if (STILLS_DIR) {

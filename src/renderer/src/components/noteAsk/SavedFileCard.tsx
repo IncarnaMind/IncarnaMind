@@ -24,7 +24,9 @@ export function SavedFileCard(props: SavedFileCardProps) {
   });
 
   const kind = props.handed ? props.handed.kind : "docx";
-  const title = props.handed ? liveName || props.handed.title : props.file.name;
+  const title = props.handed
+    ? liveName || props.handed.title
+    : props.file.name.replace(/\.docx$/i, "");
   const why = props.handed && props.handed.mindId === null ? props.handed.why : null;
 
   return (

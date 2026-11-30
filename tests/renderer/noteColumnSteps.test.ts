@@ -900,7 +900,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       outcome: "landed",
       reply: "Saved the Word brief and handed over your workbook and deck.",
     });
-    const why = "Not checked: the workbook holds 1050 typed-in numbers (a check reads up to 1000).";
+    const why = "Not checked: more than 1,000 typed numbers.";
     useNoteTrails.setState({
       byTurn: {
         "turn-handed": {
@@ -994,8 +994,8 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     await renderTurns([turn]);
     const cards = [...container.querySelectorAll('[data-testid="note-column-saved"]')];
     expect(cards).toHaveLength(3);
-    // Card 0: save_as_word (.docx)
-    expect(cards[0]?.textContent).toContain("Harbour brief.docx");
+    // Card 0: save_as_word (.docx extension stripped to match handed-over cards)
+    expect(cards[0]?.querySelector(".note-column-made-title")?.textContent).toBe("Harbour brief");
     expect(cards[0]?.querySelector('[data-testid="note-column-saved-show"]')).not.toBeNull();
     // Card 1: deduplicated Board review (v2, Check opens m-v2)
     expect(cards[1]?.getAttribute("data-handed-file")).toBe("f-deck");

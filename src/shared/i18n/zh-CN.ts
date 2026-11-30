@@ -8600,8 +8600,7 @@ export const zhCN = {
   "agents.handOver.unread.unreadable": "IncarnaMind 已保留文件，但无法读取：文件可能已损坏。",
   "agents.handOver.unread.password-protected": "IncarnaMind 已保留文件，但无法读取：文件需要密码。",
   "agents.handOver.unread.no-text": "IncarnaMind 已保留文件，但其中没有可核对的内容。",
-  "agents.handOver.unread.too-many":
-    "未核对：这个工作簿有 {typed} 个手动输入的数字，超过单次核对 {most} 个的上限。",
+  "agents.handOver.unread.too-many": "未核对：手动输入的数字超过 1000 个。",
   "agents.handOver.unread.too-many-items":
     "未核对：这个工作簿有 {typed} 项可核对的内容，超过单次核对 {most} 项的上限。",
   "agents.handOver.unread.range": "这个工作簿没有这个名字的工作表。",

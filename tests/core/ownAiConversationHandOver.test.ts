@@ -375,10 +375,8 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
       title: "Large model",
       mindId: null,
       status: "not-checked",
+      why: "Not checked: more than 1,000 typed numbers.",
     });
-    expect(String(wbResult.why)).toContain("Not checked:");
-    expect(String(wbResult.why)).toContain("1005");
-    expect(String(wbResult.why)).toContain("1000");
 
     expect(badResult).toMatchObject({
       title: "Broken",

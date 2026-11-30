@@ -180,13 +180,25 @@ describe("the card of a Word file the User's AI saved", () => {
     await card.unmount();
   });
 
+  // protects=a save_as_word card strips its .docx extension so Word, PowerPoint and Excel cards share one title form (#3653); fails_when=.docx still shows on the card title
+  test("strips .docx extension on save_as_word card title", async () => {
+    const card = await mounted(
+      () => Promise.resolve(),
+      () => Promise.resolve(),
+    );
+    expect(card.container.querySelector(".note-column-made-title")?.textContent).toBe(
+      "Harbour brief",
+    );
+    await card.unmount();
+  });
+
   // protects=a handed-over file with mindId null (e.g. workbook over 1,000 typed numbers) offers only Open and shows plain-words why in one line (#3653, #3963); fails_when=Check button shows for null mindId or why line is missing
   test("handed-over file without mindId renders Open only and shows why in plain words", async () => {
     const card = await mounted(
       () => Promise.resolve(),
       () => Promise.resolve(),
     );
-    const why = "Not checked: the workbook holds 1050 typed-in numbers (a check reads up to 1000).";
+    const why = "Not checked: more than 1,000 typed numbers.";
     await act(async () =>
       card.root.render(
         createElement(card.SavedFileCard, {

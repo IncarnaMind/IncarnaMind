@@ -165,7 +165,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       // Its step names the file and its kind, with Export's own Open and Show in Finder.
       const card = window.getByTestId("note-column-saved");
-      await expect(card).toContainText(`${words.title}.docx`);
+      await expect(card).toContainText(words.title);
       await expect(card.getByTestId("note-column-saved-kind")).toHaveText("Word");
       await shot(window, `saved-word-file-card-${language}`);
       await pointAndClick(window, card.getByTestId("note-column-saved-open"));
@@ -193,12 +193,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await fromConversationMenu(window, group, "conversation-move-left");
       const column = window.getByTestId("note-column");
       const card = column.getByTestId("note-column-saved");
-      await expect(card).toContainText(`${words.title}.docx`, { timeout: 30_000 });
+      await expect(card).toContainText(words.title, { timeout: 30_000 });
       await pointAndClick(window, column.getByTestId("note-ask-stop"));
       await expect(column.getByTestId("note-column-interrupted")).toBeVisible();
 
       // The file was saved before the stop: its card stays, and still opens it.
-      await expect(card).toContainText(`${words.title}.docx`);
+      await expect(card).toContainText(words.title);
       await expect(card.getByTestId("note-column-saved-kind")).toHaveText("Word");
       await shot(window, `saved-word-file-stopped-${language}`);
       await pointAndClick(window, card.getByTestId("note-column-saved-open"));
@@ -269,7 +269,7 @@ test("an upward conversation holds still under the pointer across the Word file 
     await window.waitForTimeout(650);
     await stepTo(3);
     const card = panel.getByTestId("note-column-saved");
-    await expect(card).toContainText(`${words.title}.docx`, { timeout: 15_000 });
+    await expect(card).toContainText(words.title, { timeout: 15_000 });
     const afterCard = await boxOf(
       window,
       '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
@@ -290,7 +290,7 @@ test("an upward conversation holds still under the pointer across the Word file 
     await pressMoveAt(window, beforeHandOver, "conversation-move-left");
     const column = window.getByTestId("note-column");
     await expect(column).toBeVisible();
-    await expect(column.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`);
+    await expect(column.getByTestId("note-column-saved")).toContainText(words.title);
   } finally {
     await app.close();
   }
@@ -322,7 +322,7 @@ test("an upward conversation holds while its menu is open or its top row has foc
     await stepTo(2);
     await expect(window.locator('[role="tab"]')).toHaveCount(2, { timeout: 15_000 });
     await stepTo(3);
-    await expect(panel.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`, {
+    await expect(panel.getByTestId("note-column-saved")).toContainText(words.title, {
       timeout: 15_000,
     });
     const headWithMenu = await boxOf(
@@ -393,7 +393,7 @@ test("a conversation at the left stays still across the Word file hand-over and 
     expect(Math.abs(duringHandOver.top - beforeHandOver.top)).toBeLessThanOrEqual(1);
 
     await stepTo(3);
-    await expect(column.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`, {
+    await expect(column.getByTestId("note-column-saved")).toContainText(words.title, {
       timeout: 15_000,
     });
     const afterCard = await boxOf(
@@ -405,7 +405,7 @@ test("a conversation at the left stays still across the Word file hand-over and 
     await pressMoveAt(window, beforeHandOver, "conversation-move-down");
     const panel = group.getByTestId("note-ask-panel");
     await expect(panel).toBeVisible();
-    await expect(panel.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`);
+    await expect(panel.getByTestId("note-column-saved")).toContainText(words.title);
 
     // Unattended (pointer far away, focus on input): finishing the run grows the panel naturally.
     await window.mouse.move(10, 10, { steps: 4 });
@@ -455,7 +455,7 @@ test("a pointer parked in the upward body lets go after the rest so the conversa
     await stepTo(2);
     await expect(window.locator('[role="tab"]')).toHaveCount(2, { timeout: 15_000 });
     await stepTo(3);
-    await expect(panel.getByTestId("note-column-saved")).toContainText(`${words.title}.docx`, {
+    await expect(panel.getByTestId("note-column-saved")).toContainText(words.title, {
       timeout: 15_000,
     });
     await stepTo(4);
