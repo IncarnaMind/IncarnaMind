@@ -128,17 +128,17 @@ export function doneCallText(tool: AgentToolName, summary: string, t: Translate)
 }
 
 /** What the step list says of a done tool of the AI's own, by the names its programs give it. */
-const OWN_TOOL_DID: Readonly<Record<string, MessageKey>> = {
-  Agent: "noteColumn.done.helper",
-  Task: "noteColumn.done.helper",
-  ToolSearch: "noteColumn.done.toolSearch",
-};
+const OWN_TOOL_DID: ReadonlyMap<string, MessageKey> = new Map([
+  ["Agent", "noteColumn.done.helper"],
+  ["Task", "noteColumn.done.helper"],
+  ["ToolSearch", "noteColumn.done.toolSearch"],
+]);
 
 /** What a step says of a tool of the AI's own known only by its name: as it runs, then once done. */
 export function ownToolText(name: string, going: boolean, failed: boolean, t: Translate): string {
   if (going) return t("noteAsk.pill.working");
   if (failed) return t("noteColumn.failed.step");
-  return t(OWN_TOOL_DID[name] ?? "noteColumn.done.ownTool");
+  return t(OWN_TOOL_DID.get(name) ?? "noteColumn.done.ownTool");
 }
 
 export function failedCallText(tool: AgentToolName, summary: string, t: Translate): string {

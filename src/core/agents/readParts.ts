@@ -5,6 +5,7 @@
  * `[cite:…]` handles a read adds, so a listing and each part's read agree on it.
  */
 import { estimateTokens } from "../answers/context";
+import { MAX_ENTRIES_PER_PAIRING } from "./passageCites";
 import type { ResultBound } from "./resultBound";
 
 /** A Passage as a part weighs it. */
@@ -34,6 +35,11 @@ export interface PartSegment {
 
 /** The most Passage text one plan weighs: past it, a Folder is searched, not read whole. */
 export const MAX_PARTED_CHARS = 16_000_000;
+/**
+ * The most Passages one plan reads, fewer than a pairing keeps handles for, so each `[cite:…]`
+ * a Folder's parts give still holds when the agent writes.
+ */
+export const MAX_PARTED_PASSAGES = MAX_ENTRIES_PER_PAIRING - 1_000;
 
 /** What a Passage's entry adds beyond its text: its id, its Location and the keys. */
 const PASSAGE_EXTRA = 96;

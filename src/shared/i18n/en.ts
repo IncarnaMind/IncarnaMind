@@ -8837,6 +8837,10 @@ export const en = {
     "{count} more Documents to show: call search with the same phrases and from {from}.",
   "agents.search.phrasesClipped":
     "Not every sentence found in “{document}” fit: more counts the rest; longer phrases find fewer.",
+  "agents.search.phrasesChanged":
+    "The Documents to search changed since the page before: call search with the same phrases from 0 again.",
+  "agents.search.phrasesNone":
+    "No sentence in these Documents holds {phrases}: send fewer words, only those every such sentence shares, without the names and figures that change.",
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
   "agents.write.refusedLeft.one":
@@ -8852,7 +8856,7 @@ export const en = {
   "agents.write.refusedLeftCanvas.other":
     "{count} more refused items weren’t listed, to keep this answer short: read_canvas with canvasId “{canvasId}” reads the Canvas.",
   "agents.mind.listDocsTrimmed":
-    "Some Folders hold more Documents than are listed here: search finds them.",
+    "Some Folders hold more Documents than are listed here, and list_minds lists no more of them: search with phrases, or read_passages by folderId, reaches them all.",
   "agents.mind.listFoldersLeft.one":
     "1 more Folder didn’t fit in this list: list_minds with after “{after}” lists it.",
   "agents.mind.listFoldersLeft.other":
@@ -8910,6 +8914,10 @@ export const en = {
   "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
   "agents.read.partsChanged":
     "These Documents changed while you read them in parts: read every part again from part 1, which says how many there are now.",
+  "agents.read.partsRelist":
+    "The Documents in this Folder changed after list_minds counted their parts: call list_minds again, then read every part it counts.",
+  "agents.read.partsOrOne":
+    "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
   "agents.read.partLeft.one":
     "1 Document in this part didn’t fit whole: read on with read_passages from its next before you write about it.",
   "agents.read.partLeft.other":

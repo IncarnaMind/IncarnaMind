@@ -11,7 +11,8 @@ const RUN_PREFIX_LENGTH = 2;
 const PASSAGE_CODE_LENGTH = 4;
 const PASSAGE_CODE_SPACE = CITE_ALPHABET.length ** PASSAGE_CODE_LENGTH;
 const PASSAGE_CODE_STRIDE = 681_493;
-export const MAX_ENTRIES_PER_PAIRING = 2_000;
+/** Room for a Folder read whole in parts with handles, and the reads around it (#3970). */
+export const MAX_ENTRIES_PER_PAIRING = 4_000;
 const MAX_SENTENCE_CHARS = 1_000;
 
 function randomMask(): number {

@@ -400,6 +400,7 @@ describe("a done step with no name", () => {
     expect(ownToolText("Task", false, false, t)).toBe(t("noteColumn.done.helper"));
     expect(ownToolText("TodoWrite", false, false, t)).toBe(t("noteColumn.done.ownTool"));
     expect(ownToolText("Agent", false, true, t)).toBe(t("noteColumn.failed.step"));
+    expect(ownToolText("constructor", false, false, t)).toBe(t("noteColumn.done.ownTool"));
     for (const name of ["ToolSearch", "Agent", "TodoWrite"]) {
       expect(ownToolText(name, false, false, t)).not.toBe(t("noteAsk.pill.working"));
     }

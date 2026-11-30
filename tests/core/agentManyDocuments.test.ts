@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { RESULT_BYTES } from "../../src/core/agents/resultBound";
+import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import {
   createSourceFolder,
@@ -46,7 +47,8 @@ interface Found {
   nextFrom?: number;
 }
 interface Listed {
-  folders: { id: string; documents: number; parts?: number }[];
+  folders: { id: string; documents: number; parts?: number; documentList: unknown[] }[];
+  left?: string;
 }
 
 const PLACES = [
@@ -115,7 +117,7 @@ async function reports(count: number) {
   });
   const agent = await connectLegacyAgent(launch);
   const byName = new Map(written.map((each) => [each.name, each]));
-  return { agent, folder, documents, byName };
+  return { core, agent, folder, documents, byName };
 }
 
 interface Called<T> {
@@ -147,6 +149,35 @@ function expectKeptWhole(text: string) {
   expect(text.length).toBeLessThanOrEqual(50_000);
   expect(Math.round(text.length / 4)).toBeLessThanOrEqual(12_500);
   expect(ascii / 2 + (text.length - ascii) * 2).toBeLessThanOrEqual(25_000);
+}
+
+/** Every page of a phrase search, each kept whole. */
+async function searchAll(agent: Agent, args: Record<string, unknown>) {
+  const pages: Found[] = [];
+  const texts: string[] = [];
+  for (let from: number | undefined = 0; from !== undefined; ) {
+    const page: Called<Found> = await call<Found>(agent, "search", { ...args, from });
+    expectKeptWhole(page.text);
+    pages.push(page.out);
+    texts.push(page.text);
+    from = page.out.nextFrom;
+  }
+  return { pages, texts, found: pages.flatMap((page) => page.documents) };
+}
+
+/** Each Document in no Folder, by file name and text, shared with Claude Code. */
+async function inNoFolder(files: Record<string, string>) {
+  const { core } = await startAgentsCore(replyingModel());
+  const source = await createSourceFolder();
+  for (const [name, text] of Object.entries(files)) await writeSourceFile(source, name, text);
+  await linkWithoutFolderAndProcess(core, source);
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [NOT_IN_A_FOLDER_ID],
+  });
+  return connectLegacyAgent(launch);
 }
 
 /** Every Document read the way it was read before: from its start, part after part. */
@@ -303,6 +334,254 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     }
     expect(pages).toBeGreaterThan(1);
     expect(shown.sort()).toEqual(documents.map((each) => each.id).sort());
+    await agent.close();
+  });
+
+  // protects=a read by part number reads the parts list_minds counted, or is refused once the Folder changed, and reads again after a new listing; fails_when=a Document moved out of the Folder shifts the parts and a part the agent asked for by its old number comes back as another
+  it("refuses a part once its Folder changed after list_minds counted its parts", async () => {
+    const { core, agent, folder, documents } = await reports(37);
+    const listed = await call<Listed>(agent, "list_minds", {});
+    const parts = listed.out.folders.find((each) => each.id === folder.id)?.parts ?? 0;
+    expect(parts).toBeGreaterThan(1);
+    const moved = documents[0];
+    if (!moved) throw new Error("No Document to move.");
+    await core.assignDocumentGroup(moved.id, null);
+    for (const part of [1, parts]) {
+      const stale = await agent.callTool({
+        name: "read_passages",
+        arguments: { folderId: folder.id, part, cited: true },
+      });
+      expect(stale.isError).toBe(true);
+      expect(resultText(stale)).toContain("call list_minds again");
+    }
+    const again = await call<Listed>(agent, "list_minds", {});
+    const now = again.out.folders.find((each) => each.id === folder.id)?.parts ?? 0;
+    const read = await call<Part>(agent, "read_passages", {
+      folderId: folder.id,
+      part: 1,
+      cited: true,
+    });
+    expect(read.out.parts).toBe(now);
+    expect(read.out.documents.map((each) => each.documentId)).not.toContain(moved.id);
+    await agent.close();
+  });
+
+  // protects=a phrase search resumed from a page is refused once the Documents before that page changed, never skipping one; fails_when=a Document leaving the scope moves the next one before nextFrom and the next page leaves it out
+  it("refuses the next page of a phrase search once the Documents before it changed", async () => {
+    const { core, agent, folder } = await reports(37);
+    const phrases = ["the harbour office counted", "the duty manager noted"];
+    const first = await call<Found>(agent, "search", { phrases, folderIds: [folder.id] });
+    expect(first.out.nextFrom).toBeDefined();
+    const left = first.out.documents[0];
+    if (!left) throw new Error("No Document on the first page.");
+    await core.assignDocumentGroup(left.documentId, null);
+    const next = await agent.callTool({
+      name: "search",
+      arguments: { phrases, folderIds: [folder.id], from: first.out.nextFrom },
+    });
+    expect(next.isError).toBe(true);
+    expect(resultText(next)).toContain("from 0 again");
+    await agent.close();
+  });
+
+  // protects=a sentence too long for a handle still counts as holding its phrase: the Document is not said to lack it, and the sentence is counted, not shown; fails_when=a phrase in a sentence over 1,000 characters is reported missing
+  it("counts a phrase in a sentence too long for a handle, without showing it", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const source = await createSourceFolder();
+    const long = `The safety incidents this year were ${"minor and quickly resolved, ".repeat(45)}all of them.`;
+    expect(long.length).toBeGreaterThan(1_000);
+    await writeSourceFile(
+      source,
+      "Long report.md",
+      `# Long report\n\n${long}\n\nThe fleet left on time.`,
+    );
+    await linkWithoutFolderAndProcess(core, source);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [NOT_IN_A_FOLDER_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+    const found = await call<Found>(agent, "search", {
+      phrases: ["safety incidents", "left on time"],
+    });
+    expect(found.out.phrases).toEqual([
+      { phrase: "safety incidents", documents: 1, without: 0 },
+      { phrase: "left on time", documents: 1, without: 0 },
+    ]);
+    const entry = found.out.documents[0];
+    expect(entry?.missing).toBeUndefined();
+    expect(entry?.more).toBe(1);
+    expect((entry?.sentences ?? []).map((each) => each.quote)).toEqual(["The fleet left on time."]);
+    await agent.close();
+  });
+
+  // protects=a phrase written as a model writes it, a sentence with its figures and names left out or several such sentences in one, finds every such sentence word for word; fails_when=a figure or a name between the phrase's words hides the sentence, so the search finds nothing and the model searches each Document by name
+  it.each([37, 67])(
+    "finds sentences in %i Documents with figures and names between a phrase's words",
+    async (count) => {
+      const { agent, folder, byName } = await reports(count);
+      const written = Array.from({ length: count }, (_, index) => report(index));
+      const all = await searchAll(agent, {
+        phrases: [
+          "Key figures. The terminal carried passengers in 2025. percent of its sailings left on time. It logged safety incidents in the year.",
+        ],
+        folderIds: [folder.id],
+      });
+      expect(all.pages.length).toBeLessThanOrEqual(2);
+      const parts = [
+        "Key figures",
+        "The terminal carried passengers in 2025",
+        "percent of its sailings left on time",
+        "It logged safety incidents in the year",
+      ];
+      expect(all.pages[0]?.phrases).toEqual([
+        { phrase: parts[0], documents: count - 1, without: 1 },
+        { phrase: parts[1], documents: count - 1, without: 1 },
+        { phrase: parts[2], documents: count - 1, without: 1 },
+        { phrase: parts[3], documents: count - 2, without: 2 },
+      ]);
+      expect(all.found).toHaveLength(count);
+      for (const entry of all.found) {
+        const each = byName.get(entry.document);
+        if (!each) throw new Error(`No report ${entry.document}.`);
+        const quotes = (entry.sentences ?? []).map((sentence) => sentence.quote);
+        expect(quotes).toEqual(each.figures.length > 0 ? ["Key figures.", ...each.figures] : []);
+        expect(entry.missing).toEqual(
+          each.figures.length === 3 ? undefined : each.figures.length === 2 ? [parts[3]] : parts,
+        );
+      }
+
+      const one = await searchAll(agent, {
+        phrases: ["terminal carried passengers in 2025"],
+        folderIds: [folder.id],
+      });
+      expect(one.pages).toHaveLength(1);
+      expect(one.found).toHaveLength(count);
+      for (const entry of one.found) {
+        const figures = byName.get(entry.document)?.figures ?? [];
+        expect((entry.sentences ?? []).map((sentence) => sentence.quote)).toEqual(
+          figures.slice(0, 1),
+        );
+      }
+
+      const named = await searchAll(agent, {
+        phrases: [
+          "The Larkmoor terminal carried passengers in 2025",
+          "The Pellin terminal carried passengers in 2025",
+        ],
+        folderIds: [folder.id],
+      });
+      const holding = (place: string) =>
+        written.filter((each) => each.figures[0]?.startsWith(`The ${place} terminal`));
+      expect(named.pages[0]?.phrases.map((each) => each.documents)).toEqual([
+        holding("Larkmoor").length,
+        holding("Pellin").length,
+      ]);
+      for (const place of ["Larkmoor", "Pellin"]) {
+        for (const each of holding(place)) {
+          const entry = named.found.find((found) => found.document === each.name);
+          expect((entry?.sentences ?? []).map((sentence) => sentence.quote)).toEqual([
+            each.figures[0],
+          ]);
+        }
+      }
+      await agent.close();
+    },
+  );
+
+  // protects=a phrase no Document holds is said once, with what to send instead, never as missing from every Document; fails_when=the answer lists every Document as missing it, or says nothing of what to send
+  it("says once that no Document holds a phrase, and what to send instead", async () => {
+    const { agent, folder } = await reports(67);
+    const none = await searchAll(agent, {
+      phrases: ["harbour office planned"],
+      folderIds: [folder.id],
+    });
+    expect(none.pages).toHaveLength(1);
+    expect(none.pages[0]?.phrases).toEqual([
+      { phrase: "harbour office planned", documents: 0, without: 67 },
+    ]);
+    expect(none.found).toEqual([]);
+    expect(none.texts[0]).toContain(
+      "No sentence in these Documents holds “harbour office planned”: send fewer words",
+    );
+
+    const some = await searchAll(agent, {
+      phrases: ["passengers in 2025", "harbour office planned"],
+      folderIds: [folder.id],
+    });
+    expect(some.found).toHaveLength(67);
+    expect(some.found.flatMap((each) => each.missing ?? [])).toEqual(["passengers in 2025"]);
+    expect(some.texts.join("").split("harbour office planned").length - 1).toBe(2);
+    await agent.close();
+  });
+
+  // protects=for each phrase the sentences that hold its words in a row are shown before those with words between, and Chinese is matched by characters with the same gap; fails_when=three sentences with figures between push out the one that says the phrase as written, or a Chinese phrase finds nothing for a figure between its characters
+  it("shows a phrase's own words first, and matches Chinese the same way", async () => {
+    const agent = await inNoFolder({
+      "Counts.md": [
+        "# Counts",
+        "",
+        "The terminal carried 11 passengers in 2025. The terminal carried 12 passengers in 2025. The terminal carried 13 passengers in 2025. The terminal carried 14 passengers in 2025. The terminal carried passengers in 2025 on every route.",
+      ].join("\n"),
+      "长湾报告.md": "# 长湾报告\n\n长湾码头在 2025 年运送了 84,871 名旅客。全年准点率为 79.6%。",
+      "北岭报告.md": "# 北岭报告\n\n北岭码头在 2025 年共运送旅客 61,020 人次。",
+      "南湾报告.md": "# 南湾报告\n\n南湾码头全年停航。",
+    });
+    const english = await call<Found>(agent, "search", {
+      phrases: ["terminal carried passengers in 2025"],
+    });
+    const counts = english.out.documents.find((each) => each.document === "Counts");
+    expect((counts?.sentences ?? []).map((each) => each.quote)).toEqual([
+      "The terminal carried 11 passengers in 2025.",
+      "The terminal carried 12 passengers in 2025.",
+      "The terminal carried passengers in 2025 on every route.",
+    ]);
+    expect(counts?.more).toBe(2);
+
+    const chinese = await call<Found>(agent, "search", { phrases: ["码头在 2025 年运送旅客"] });
+    expect(chinese.out.phrases).toEqual([
+      { phrase: "码头在 2025 年运送旅客", documents: 2, without: 2 },
+    ]);
+    const quotes = new Map(
+      chinese.out.documents.map((each) => [
+        each.document,
+        (each.sentences ?? []).map((sentence) => sentence.quote),
+      ]),
+    );
+    expect(quotes.get("长湾报告")).toEqual(["长湾码头在 2025 年运送了 84,871 名旅客。"]);
+    expect(quotes.get("北岭报告")).toEqual(["北岭码头在 2025 年共运送旅客 61,020 人次。"]);
+    expect(chinese.out.documents.find((each) => each.document === "南湾报告")?.missing).toEqual([
+      "码头在 2025 年运送旅客",
+    ]);
+    await agent.close();
+  });
+
+  // protects=a listing of a Folder with more Documents than it names says how to reach the rest and offers no cursor, and read_passages refuses a mix of the one-Document and many-Document forms by saying what to send; fails_when=the model reads 50 of 67 names as a first page and calls list_minds with a Document's id as after, or a part is read from the wrong Documents
+  it("says how to reach a Folder's unlisted Documents, and what read_passages takes", async () => {
+    const { agent, folder, documents } = await reports(67);
+    const listed = await call<Listed>(agent, "list_minds", {});
+    const reports67 = listed.out.folders.find((each) => each.id === folder.id);
+    expect(reports67?.documents).toBe(67);
+    expect(reports67?.documentList.length).toBeLessThan(67);
+    expect(listed.out.left).toContain("list_minds lists no more of them");
+    expect(listed.out.left).not.toContain("after");
+
+    const first = documents[0];
+    if (!first) throw new Error("No Document.");
+    for (const args of [
+      { folderId: folder.id, documentId: first.id, part: 1 },
+      { folderId: folder.id, documentIds: [first.id], part: 1 },
+      { documentId: first.id, part: 2 },
+      { folderId: folder.id, from: "x", part: 1 },
+    ]) {
+      const refused = await agent.callTool({ name: "read_passages", arguments: args });
+      expect(refused.isError, JSON.stringify(args)).toBe(true);
+      expect(resultText(refused)).toContain(
+        "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId",
+      );
+    }
     await agent.close();
   });
 

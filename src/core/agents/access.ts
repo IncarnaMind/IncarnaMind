@@ -183,7 +183,16 @@ import {
   sentenceSpansOf,
   sentenceTag,
 } from "./passageCites";
-import { documentHits, MAX_PHRASE_CHARS, MAX_PHRASES, matchable } from "./phraseMatches";
+import {
+  documentHits,
+  MAX_PHRASE_CHARS,
+  MAX_PHRASE_PARTS,
+  MAX_PHRASES,
+  mayHold,
+  type Phrase,
+  phrasesFrom,
+  wordSet,
+} from "./phraseMatches";
 import {
   HELD_PICTURE,
   holdPictures,
@@ -208,6 +217,7 @@ import {
 } from "./proposals";
 import {
   MAX_PARTED_CHARS,
+  MAX_PARTED_PASSAGES,
   type PartDocument,
   type PartSegment,
   partBudget,
@@ -1116,6 +1126,8 @@ export interface ToldVersions {
     settled: string;
     kept: ReadonlyMap<string, KeptParagraph>;
     blocks: ReadonlyMap<number, string>;
+    /** The Block the pairing's change that returned this version ended on, where it added a run. */
+    endedAt?: string;
   }[];
 }
 
@@ -1880,6 +1892,33 @@ function placeChanges(asked: readonly AskedChange[], note: NamedNote, t: Say): N
       ? { kind: "remove", at }
       : { kind: "rewrite", at, text: change.text };
   });
+}
+
+/** Where a call that only adds put its last words: after `anchor`, or at the top when null. */
+interface Adds {
+  anchor: string | null;
+  before: ReadonlySet<string>;
+}
+
+function addsOf(placed: readonly NamedChange[], note: NamedNote): Adds | null {
+  const last = placed.at(-1);
+  if (last?.kind !== "add" || placed.some((change) => change.kind !== "add")) return null;
+  const anchor = last.after === null ? null : (note.paragraphs[last.after]?.blockId ?? null);
+  if (last.after !== null && anchor === null) return null;
+  return { anchor, before: new Set(note.paragraphs.map((paragraph) => paragraph.blockId)) };
+}
+
+/** The Block a call that only adds ended on: the last of those it added after its last anchor. */
+function endOfAdded(adds: Adds, now: NamedNote): string | null {
+  const ids = now.paragraphs.map((paragraph) => paragraph.blockId);
+  const from = adds.anchor === null ? 0 : ids.indexOf(adds.anchor) + 1;
+  if (from === 0 && adds.anchor !== null) return null;
+  let ended: string | null = null;
+  for (const id of ids.slice(from)) {
+    if (adds.before.has(id)) break;
+    ended = id;
+  }
+  return ended;
 }
 
 /** What a call returns, with what its activity row says of it. */
@@ -2959,30 +2998,42 @@ export function createAgentAccess(
     throw new NotReachedError(t("agents.problem.not-found"));
   };
 
+  /** The Documents each phrase search last paged through, in order, to resume it (#3970). */
+  const phrasePages = new Map<string, string[]>();
   /** The parts of many Documents as last weighed in this connection, by their ids in order (#3970). */
   const partPlans = new Map<string, PartSegment[][]>();
+  /**
+   * Each Folder's parts as the last `list_minds` counted them, so a read by part number reads the
+   * plan the agent was given, or is refused once that Folder changed.
+   */
+  let listedPlans = new Map<string, { key: string; plan: PartSegment[][] } | "changed">();
 
   /**
-   * The parts `documentIds` are read in, in this order, and the Passage text weighed; null past
-   * `room` or `MAX_PARTED_CHARS` of it. A plan weighed earlier in the connection serves unless
-   * `fresh`: each part's read checks that its Passages are still the ones planned.
+   * The parts `documentIds` are read in, in this order, and the Passage text weighed; no plan past
+   * `room` or `MAX_PARTED_CHARS` of it, or past `MAX_PARTED_PASSAGES`. A plan weighed earlier in
+   * the connection serves unless `fresh`: each part's read checks that its Passages are still the
+   * ones planned.
    */
   const partsOf = (
     documentIds: readonly string[],
     fresh: boolean,
     room = MAX_PARTED_CHARS,
-  ): { plan: PartSegment[][]; chars: number } | null => {
+  ): { plan: PartSegment[][] | null; chars: number } => {
     const key = documentIds.join(",");
     const known = fresh ? undefined : partPlans.get(key);
     if (known) return { plan: known, chars: 0 };
     const weighed: PartDocument[] = [];
     let chars = 0;
+    let count = 0;
     for (const documentId of documentIds) {
       const passages = deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
       const first = passages[0];
       if (!first) continue;
       for (const passage of passages) chars += passage.text.length;
-      if (chars > Math.min(room, MAX_PARTED_CHARS)) return null;
+      count += passages.length;
+      if (chars > Math.min(room, MAX_PARTED_CHARS) || count > MAX_PARTED_PASSAGES) {
+        return { plan: null, chars };
+      }
       const timed = first.documentKind === "transcript";
       const opening = resultSize({ documentId, document: first.documentName, passages: [] });
       weighed.push({
@@ -3026,6 +3077,14 @@ export function createAgentAccess(
     input: AgentReadInput,
     cited: boolean,
   ): Promise<AgentPartResult> => {
+    if (
+      (input.folderId !== undefined && input.documentIds !== undefined) ||
+      input.documentId !== undefined ||
+      input.passageId !== undefined ||
+      input.from !== undefined
+    ) {
+      throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
+    }
     const part = whole(input.part, "part", 1, Number.MAX_SAFE_INTEGER, 1);
     let documentIds: string[];
     if (input.folderId !== undefined) {
@@ -3053,10 +3112,22 @@ export function createAgentAccess(
       await refresh;
       stillReaching(documentIds);
     }
-    const planned = partsOf(documentIds, false);
-    if (planned === null) throw new AgentRefusedError("invalid", t("agents.read.partsTooMuch"));
-    const parts = planned.plan.length;
-    const segments = planned.plan[part - 1];
+    const key = documentIds.join(",");
+    const folderId = input.folderId;
+    const listed = folderId !== undefined ? listedPlans.get(folderId) : undefined;
+    const changed = () => {
+      partPlans.delete(key);
+      if (folderId !== undefined && listed !== undefined) {
+        listedPlans.set(folderId, "changed");
+        return new AgentRefusedError("changed", t("agents.read.partsRelist"));
+      }
+      return new AgentRefusedError("changed", t("agents.read.partsChanged"));
+    };
+    if (listed === "changed" || (listed !== undefined && listed.key !== key)) throw changed();
+    const plan = listed?.plan ?? partsOf(documentIds, false).plan;
+    if (plan === null) throw new AgentRefusedError("invalid", t("agents.read.partsTooMuch"));
+    const parts = plan.length;
+    const segments = plan[part - 1];
     if (!segments) {
       throw new AgentRefusedError("invalid", t("agents.read.noSuchPart", { part, parts }));
     }
@@ -3073,8 +3144,7 @@ export function createAgentAccess(
         first.passageId !== segment.first ||
         at(segment.to)?.passageId !== segment.last
       ) {
-        partPlans.delete(documentIds.join(","));
-        throw new AgentRefusedError("changed", t("agents.read.partsChanged"));
+        throw changed();
       }
       const shown = new Map(withoutOverlap(passages).map((each) => [each.passageId, each.text]));
       return {
@@ -3116,15 +3186,16 @@ export function createAgentAccess(
     return resultFits(all) ? all : fitWhile(total, build).result;
   };
 
-  /** The phrases a search takes (#3970): each trimmed, none twice. */
-  const phrasesOf = (given: unknown): string[] => {
-    if (!Array.isArray(given) || given.length === 0 || given.length > MAX_PHRASES) {
-      throw new AgentRefusedError(
-        "invalid",
-        `phrases must list 1 to ${MAX_PHRASES} phrases, each the words a sentence uses.`,
-      );
-    }
-    return [...new Set(given.map((each) => text(each, "Each phrase", MAX_PHRASE_CHARS)))];
+  /** The phrases a search takes (#3970): each taken apart at its sentence ends, none twice. */
+  const phrasesOf = (given: unknown): Phrase[] => {
+    const refused = new AgentRefusedError(
+      "invalid",
+      `phrases must list 1 to ${MAX_PHRASES} phrases, each the words a sentence uses, in all at most ${MAX_PHRASE_PARTS} sentences.`,
+    );
+    if (!Array.isArray(given) || given.length === 0 || given.length > MAX_PHRASES) throw refused;
+    const phrases = phrasesFrom(given.map((each) => text(each, "Each phrase", MAX_PHRASE_CHARS)));
+    if (phrases.length === 0 || phrases.length > MAX_PHRASE_PARTS) throw refused;
+    return phrases;
   };
 
   /**
@@ -3145,26 +3216,62 @@ export function createAgentAccess(
       const current = new Set(scopeOf(deps.admit(pairingId), input.folderIds));
       documentIds = documentIds.filter((id) => current.has(id));
     }
-    const wanted = phrases.map(matchable);
     const ordered = deps
       .documentsNamed(documentIds)
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     let chars = 0;
     const found = ordered.map((document) => {
-      const sentences: { text: string; passage: WindowedPassage; span: PassageSentenceSpan }[] = [];
+      const sentences: {
+        text: string;
+        passage: WindowedPassage;
+        span: PassageSentenceSpan | null;
+      }[] = [];
       for (const passage of deps.passagesBetween(document.id, 0, Number.MAX_SAFE_INTEGER)) {
         chars += passage.text.length;
         if (chars > MAX_PARTED_CHARS) {
           throw new AgentRefusedError("invalid", t("agents.search.phrasesTooMuch"));
         }
-        const words = matchable(passage.text);
-        if (!wanted.some((phrase) => words.includes(phrase))) continue;
-        for (const span of citeSpansOf(passage.text)) {
-          sentences.push({ text: span.text, passage, span });
+        const words = wordSet(passage.text);
+        if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
+        // A sentence too long for a handle still holds its phrase: it is counted, never shown.
+        const handled = new Map(citeSpansOf(passage.text).map((span) => [span.start, span]));
+        for (const each of sentenceSpansOf(passage.text, { requireWord: true })) {
+          sentences.push({ text: each.text, passage, span: handled.get(each.start) ?? null });
         }
       }
-      return { document, hits: documentHits(sentences, wanted) };
+      return { document, hits: documentHits(sentences, phrases) };
     });
+    // A phrase no Document holds is said once, not as missing from each of them.
+    const held = new Set(
+      [...phrases.keys()].filter((index) =>
+        found.some((each) => !each.hits.missing.includes(index)),
+      ),
+    );
+    const missingOf = (each: (typeof found)[number]) =>
+      each.hits.missing.filter((index) => held.has(index));
+    const listed = found.filter(
+      (each) => each.hits.shown.length > 0 || each.hits.more > 0 || missingOf(each).length > 0,
+    );
+    const pageKey = JSON.stringify([
+      phrases.map((phrase) => phrase.words),
+      [...(input.folderIds ?? [])].sort(),
+    ]);
+    const listedBefore = from > 0 ? phrasePages.get(pageKey) : undefined;
+    if (
+      listedBefore !== undefined &&
+      listed.slice(0, from).some((each, index) => each.document.id !== listedBefore[index])
+    ) {
+      throw new AgentRefusedError("changed", t("agents.search.phrasesChanged"));
+    }
+    phrasePages.delete(pageKey);
+    phrasePages.set(
+      pageKey,
+      listed.map((each) => each.document.id),
+    );
+    for (const old of phrasePages.keys()) {
+      if (phrasePages.size <= MAX_PART_PLANS) break;
+      phrasePages.delete(old);
+    }
     const locations = new Map<string, string | null>();
     const locationOf = (passage: WindowedPassage, span: PassageSentenceSpan) => {
       const key =
@@ -3184,7 +3291,10 @@ export function createAgentAccess(
       handleOf: (passage: WindowedPassage) => string | null,
     ): AgentPhraseResult["documents"][number] => {
       let before: string | null = null;
-      const sentences = each.hits.shown.slice(0, shown).map(({ text: quote, passage, span }) => {
+      const shownWithHandles = each.hits.shown.flatMap((hit) =>
+        hit.span === null ? [] : [{ ...hit, span: hit.span }],
+      );
+      const sentences = shownWithHandles.slice(0, shown).map(({ text: quote, passage, span }) => {
         const handle = handleOf(passage);
         const location = locationOf(passage, span);
         const said = location !== null && location !== before;
@@ -3201,8 +3311,8 @@ export function createAgentAccess(
         document: each.document.name,
         ...(sentences.length > 0 && { sentences }),
         ...(more > 0 && { more }),
-        ...(each.hits.missing.length > 0 && {
-          missing: each.hits.missing.map((index) => phrases[index] ?? ""),
+        ...(missingOf(each).length > 0 && {
+          missing: missingOf(each).map((index) => phrases[index]?.text ?? ""),
         }),
       };
     };
@@ -3224,7 +3334,8 @@ export function createAgentAccess(
         ? t("agents.read.examplesNotShared")
         : null;
     const partial = notReadSummary(partialFor(ordered.map((each) => each.id)));
-    const rest = found.slice(from, from + MAX_PHRASE_PAGE_DOCUMENTS);
+    const rest = listed.slice(from, from + MAX_PHRASE_PAGE_DOCUMENTS);
+    const none = phrases.filter((_, index) => !held.has(index)).map((phrase) => phrase.text);
     const build = (
       count: number,
       handleOf: (passage: WindowedPassage) => string | null,
@@ -3235,12 +3346,13 @@ export function createAgentAccess(
         .map((each, index) =>
           entryOf(each, index === 0 && shownFirst !== undefined ? shownFirst : Infinity, handleOf),
         );
-      const nextFrom = from + documents.length < found.length ? from + documents.length : undefined;
+      const nextFrom =
+        from + documents.length < listed.length ? from + documents.length : undefined;
       const clipped = shownFirst !== undefined ? rest[0]?.document.name : undefined;
       return {
         phrases: phrases.map((phrase, index) => {
           const without = found.filter((each) => each.hits.missing.includes(index)).length;
-          return { phrase, documents: found.length - without, without };
+          return { phrase: phrase.text, documents: found.length - without, without };
         }),
         documents,
         more: nextFrom !== undefined,
@@ -3248,13 +3360,18 @@ export function createAgentAccess(
         ...(line !== null && { notShared: line }),
         ...(examplesLine !== null && { examplesNote: examplesLine }),
         ...(partial !== null && { notRead: partial }),
-        ...((nextFrom !== undefined || clipped !== undefined) && {
+        ...((nextFrom !== undefined || clipped !== undefined || none.length > 0) && {
           left: joinLeft(
+            none.length > 0
+              ? t("agents.search.phrasesNone", {
+                  phrases: none.map((each) => `“${each}”`).join(", "),
+                })
+              : undefined,
             clipped !== undefined
               ? t("agents.search.phrasesClipped", { document: clipped })
               : undefined,
             nextFrom !== undefined
-              ? t("agents.search.phrasesLeft", { count: found.length - nextFrom, from: nextFrom })
+              ? t("agents.search.phrasesLeft", { count: listed.length - nextFrom, from: nextFrom })
               : undefined,
           ),
         }),
@@ -4923,18 +5040,32 @@ export function createAgentAccess(
   const versionKey = (pairing: AdmittedPairing, mindId: string) => `${pairing.id}\u0000${mindId}`;
 
   /** Keeps the version a pairing is told of a Note, the Blocks it names and its settled version. */
-  const told = (key: string, note: NamedNote, settled: Settled, wrote?: true) => {
+  const told = (
+    key: string,
+    note: NamedNote,
+    settled: Settled,
+    wrote?: { endedAt: string | null },
+  ) => {
     const live = new Set(deps.minds().map((mind) => mind.id));
     forgetTold(deps.versions, (_, mindId) => !live.has(mindId));
     const kept = deps.versions.get(key);
     const blocks = new Map(
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
+    const endedAt = wrote
+      ? wrote.endedAt
+      : (kept?.told.find((each) => each.version === note.version)?.endedAt ?? null);
     deps.versions.set(key, {
       wrote: wrote ? settled.version : (kept?.wrote ?? null),
       told: [
         ...(kept?.told ?? []).filter((each) => each.version !== note.version),
-        { version: note.version, settled: settled.version, kept: settled.kept, blocks },
+        {
+          version: note.version,
+          settled: settled.version,
+          kept: settled.kept,
+          blocks,
+          ...(endedAt !== null && { endedAt }),
+        },
       ].slice(-MAX_TOLD),
     });
   };
@@ -5637,6 +5768,9 @@ export function createAgentAccess(
         "",
         [READ_DOCUMENTS],
         async (pairing) => {
+          if (input?.part !== undefined) {
+            throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
+          }
           const reach = new Set(scopeOf(pairing, undefined));
           const cited = input?.cited === true;
           if (input?.passageId === undefined) {
@@ -6767,12 +6901,15 @@ export function createAgentAccess(
         const held = deps.noteTranscripts();
         const reach = new Set(scopeOf(pairing, undefined));
         let room = MAX_LISTED_PART_CHARS;
+        listedPlans = new Map();
         const partsIn = (folderId: string) => {
           const documentIds = filedIn(folderId, reach);
-          const planned = documentIds.length > 0 ? partsOf(documentIds, true, room) : null;
-          if (!planned || planned.plan.length === 0) return {};
-          room -= planned.chars;
-          return { parts: planned.plan.length };
+          if (documentIds.length === 0 || room <= 0) return {};
+          const { plan, chars } = partsOf(documentIds, true, room);
+          room -= chars;
+          if (plan === null || plan.length === 0) return {};
+          listedPlans.set(folderId, { key: documentIds.join(","), plan });
+          return { parts: plan.length };
         };
         const transcripts = new Set(held.map((each) => each.documentId));
         const listed = (documentIds: string[]) => {
@@ -6874,10 +7011,15 @@ export function createAgentAccess(
         const examplesLine = hasUnlentExamples(deps, pairing, reached)
           ? t("agents.read.examplesNotShared")
           : null;
+        // A Folder lists its first Documents only: say how its others are read, not by paging.
+        const fullLeft = folders.some((folder) => folder.documentList.length < folder.documents)
+          ? t("agents.mind.listDocsTrimmed")
+          : undefined;
         const full: AgentMindList = {
           folders,
           ...(line !== null && { notShared: line }),
           ...(examplesLine !== null && { examplesNote: examplesLine }),
+          ...(fullLeft !== undefined && { left: fullLeft }),
         };
         const createdById = new Map(minds.map((mind) => [mind.id, mind.createdAt]));
         const compareStableNote = (a: { id: string }, b: { id: string }) =>
@@ -7000,6 +7142,7 @@ export function createAgentAccess(
                       name: first.name,
                       ...(first.path !== undefined && { path: first.path }),
                       documents: first.documents,
+                      ...(first.parts !== undefined && { parts: first.parts }),
                       documentList: [],
                       minds: [],
                       ...(kept.length > 0 && { canvases: kept }),
@@ -7048,6 +7191,7 @@ export function createAgentAccess(
                       name: first.name,
                       ...(first.path !== undefined && { path: first.path }),
                       documents: first.documents,
+                      ...(first.parts !== undefined && { parts: first.parts }),
                       documentList: [],
                       minds: kept,
                     },
@@ -7091,6 +7235,7 @@ export function createAgentAccess(
                 name: folder.name,
                 ...(folder.path !== undefined && { path: folder.path }),
                 documents: folder.documents,
+                ...(folder.parts !== undefined && { parts: folder.parts }),
                 documentList: folder.documentList.slice(0, documentsEach),
                 minds: folder.minds,
                 ...(folder.canvases && { canvases: folder.canvases }),
@@ -7138,6 +7283,7 @@ export function createAgentAccess(
                   name: first.name,
                   ...(first.path !== undefined && { path: first.path }),
                   documents: first.documents,
+                  ...(first.parts !== undefined && { parts: first.parts }),
                   documentList: first.documentList.slice(0, documentsEach),
                   minds: kept,
                   ...(keptCanvases.length > 0 && { canvases: keptCanvases }),
@@ -7724,8 +7870,16 @@ export function createAgentAccess(
             ]),
           );
           const titled = then.blocks.has(0);
-          return resolvedAsked.map((change) => {
-            if (change.n === null) return change;
+          // A call that opens with ¶+ on the version its own last change here returned goes on
+          // after that change, as it would have in one call (#3970).
+          const goesOn =
+            then.endedAt !== undefined && kept?.told.at(-1)?.version === version
+              ? now.get(then.endedAt)
+              : undefined;
+          return resolvedAsked.map((change, index) => {
+            if (change.n === null) {
+              return index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
+            }
             const blockId = then.blocks.get(change.n);
             if (blockId === undefined) {
               // "¶0+" adds at the top, in a Note with no title as in one with nothing yet (#3747).
@@ -7921,6 +8075,7 @@ export function createAgentAccess(
             moved,
             holds,
             earlier,
+            adds: addsOf(placed, note),
             ...leftAs(blocks),
           };
         };
@@ -8038,7 +8193,9 @@ export function createAgentAccess(
         if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           deps.recordAiUse?.(written.aiUse);
         }
-        told(key, written.now, written.settled, true);
+        told(key, written.now, written.settled, {
+          endedAt: appliedNow && written.adds ? endOfAdded(written.adds, written.now) : null,
+        });
         // A Note the agent wrote, asked from at its foot, took the change already: the line counts it.
         const ownFront =
           own && madeFor !== null && appliedNow && (step !== null || appliedInEditor);

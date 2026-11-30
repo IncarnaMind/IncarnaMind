@@ -8272,6 +8272,10 @@ export const zhCN = {
     "还有 {count} 个文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search。",
   "agents.search.phrasesClipped":
     "“{document}”中找到的句子没有全部放下：more 是其余的句数；用更长的短语可以找得更少。",
+  "agents.search.phrasesChanged":
+    "要搜索的文档在上一页之后有了改动：请用相同的 phrases 从 0 重新调用 search。",
+  "agents.search.phrasesNone":
+    "这些文档中没有句子含有 {phrases}：请少写几个词，只写这类句子都有的词，不写会变化的名称和数字。",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.write.refusedLeft.one":
     "为免结果过长，还有 1 项未写入的内容没有列出：请在 IncarnaMind 中打开保存的文件查看每一项说明。",
@@ -8285,7 +8289,8 @@ export const zhCN = {
     "为免结果过长，还有 1 项未写入的内容没有列出：调用 read_canvas（canvasId 设为“{canvasId}”）可读取页面。",
   "agents.write.refusedLeftCanvas.other":
     "为免结果过长，还有 {count} 项未写入的内容没有列出：调用 read_canvas（canvasId 设为“{canvasId}”）可读取页面。",
-  "agents.mind.listDocsTrimmed": "部分文件夹中的文档多于这里列出的数量：可通过 search 查找。",
+  "agents.mind.listDocsTrimmed":
+    "部分文件夹中的文档多于这里列出的数量，list_minds 不会再列出其余的：用 search 加 phrases，或用 read_passages 加 folderId，可以读到全部文档。",
   "agents.mind.listFoldersLeft.one":
     "还有 1 个文件夹放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.mind.listFoldersLeft.other":
@@ -8338,6 +8343,10 @@ export const zhCN = {
   "agents.read.noSuchPart": "没有第 {part} 部分：这些文档共分 {parts} 部分。",
   "agents.read.partsChanged":
     "分部分读取期间，这些文档有了改动：请从第 1 部分起重新读取每一部分，第 1 部分会给出现在的部分数。",
+  "agents.read.partsRelist":
+    "list_minds 统计各部分之后，这个文件夹中的文档有了改动：请再次调用 list_minds，然后读取它统计的每一部分。",
+  "agents.read.partsOrOne":
+    "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
   "agents.read.partLeft.one":
     "本部分有 1 个文档没能完整放下：请先用 read_passages 从它的 next 接着读，再写关于它的内容。",
   "agents.read.partLeft.other":
