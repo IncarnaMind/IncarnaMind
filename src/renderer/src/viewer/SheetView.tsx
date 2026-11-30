@@ -242,7 +242,8 @@ function Sheets({
   useLayoutEffect(() => {
     if (appliedRequest.current === target.request) return;
     appliedRequest.current = target.request;
-    if (target.pageFrom === undefined && !found && locationSheet === null) return;
+    if (target.pageFrom === undefined && !found && locationSheet === null && locationFrom === null)
+      return;
     const index = sheets.findIndex((sheet) => sheet.name === (citedSheet ?? ""));
     if (index < 0) return;
     setActive(index);

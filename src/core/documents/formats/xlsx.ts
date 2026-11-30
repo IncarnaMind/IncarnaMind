@@ -327,7 +327,7 @@ export async function readWorkbook(
       const cells = elements(element).filter((each) => is(each, "c"));
       if (cells.length === 0) continue;
       if (rowsLeft <= 0 || cellsLeft < cells.length) {
-        if (sheet.cells.length === 0) sheetsNotRead.push(name);
+        if (sheet.cells.length === 0 && (sheet.formulas?.size ?? 0) === 0) sheetsNotRead.push(name);
         else rowsCut.push({ sheet: name, from: rowNumber });
         truncated = true;
         break;
@@ -390,7 +390,9 @@ export async function readWorkbook(
   const unreadSet = new Set(sheetsNotRead);
   const sheetList = sheets.map((sheet) => ({
     name: sheet.name,
-    ...(sheet.cells.length === 0 && !unreadSet.has(sheet.name) ? { empty: true as const } : {}),
+    ...(sheet.cells.length === 0 && (sheet.formulas?.size ?? 0) === 0 && !unreadSet.has(sheet.name)
+      ? { empty: true as const }
+      : {}),
   }));
   const facts: WorkbookFacts = {
     ...(date1904 ? { date1904: true as const } : {}),

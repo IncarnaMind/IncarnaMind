@@ -183,7 +183,7 @@ describe("notReadLineOfParts and notReadSummary (#3962)", () => {
 
   test("updated rows-cut and CSV unread count strings read cleanly in English and Simplified Chinese", () => {
     expect(translate("en", "claim.reason.rows-cut", { detail: "Sales.xlsx" })).toBe(
-      "Not checked: “Sales.xlsx” goes past the 200,000-row limit. Split it into smaller sheets or files, then check again.",
+      "Not checked: “Sales.xlsx” is over 200,000 rows. Split into smaller sheets or files and check again.",
     );
     expect(translate("zh-CN", "claim.reason.rows-cut", { detail: "Sales.xlsx" })).toBe(
       "未核对：“Sales.xlsx”超出了 200,000 行上限。将其拆分为更小的工作表或文件后再重新核对。",

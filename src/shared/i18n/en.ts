@@ -1662,7 +1662,7 @@ export const en = {
   "claim.reason.rows-unavailable":
     "Not checked: Python couldn’t run here to work this out from “{detail}”.",
   "claim.reason.rows-cut":
-    "Not checked: “{detail}” goes past the 200,000-row limit. Split it into smaller sheets or files, then check again.",
+    "Not checked: “{detail}” is over 200,000 rows. Split into smaller sheets or files and check again.",
   "claim.reason.read-budget": "Stopped · {spent} spent",
   "claim.reason.read-budget.unknown": "Stopped at the most this read may spend.",
   "claim.reason.workbook-differs":

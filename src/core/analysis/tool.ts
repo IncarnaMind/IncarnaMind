@@ -87,9 +87,18 @@ export const writtenIn = (code: string, text: string): boolean =>
  * lists themselves (names, Folders, Tags) stay on this computer, so nothing the code printed or
  * worked out as text is here, and no word of an error's message, which can quote a cell.
  */
-function libraryRunReport(analysis: AnswerAnalysis, lists: readonly string[]): string {
+function libraryRunReport(
+  analysis: AnswerAnalysis,
+  lists: readonly string[],
+  notes: readonly string[] = [],
+): string {
   const { output, end, code } = analysis;
-  const lines = [`Analysis ${analysis.number}`, "Inputs:", ...lists.map((each) => `- ${each}`)];
+  const lines = [
+    `Analysis ${analysis.number}`,
+    "Inputs:",
+    ...lists.map((each) => `- ${each}`),
+    ...notes,
+  ];
   if (end.kind !== "done") {
     const at = end.kind === "error" && end.line !== null ? ` on line ${end.line}` : "";
     lines.push(
@@ -438,7 +447,12 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
       const visibleSheets: WorkbookSheetEntry[] = [
         ...file.sheets.flatMap((each) =>
           each.name
-            ? [{ name: each.name, ...(each.rows.length === 0 ? { empty: true as const } : {}) }]
+            ? [
+                {
+                  name: each.name,
+                  ...(each.rows.length === 0 && !each.cut ? { empty: true as const } : {}),
+                },
+              ]
             : [],
         ),
         ...file.sheetsNotRead.map((name) => ({ name })),
@@ -705,7 +719,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         return text ? [text] : [];
       });
       return lists.length > 0
-        ? libraryRunReport(analysis, lists)
+        ? libraryRunReport(analysis, lists, workbookNotes)
         : analysisReport(
             analysis,
             options.language,
