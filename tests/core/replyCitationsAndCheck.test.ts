@@ -949,7 +949,10 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     expect(ctx.log.lines).toContain(
       `warn checks.retainEvidence.skipped ${JSON.stringify({
         mindId: ctx.mindId,
+        markId: "bad-claim-1",
         documentId: ctx.report.id,
+        pageFrom: 0,
+        pageTo: 0,
         reason: "Retained Units are a first and a last Unit number, from 1, or both null.",
       })}`,
     );

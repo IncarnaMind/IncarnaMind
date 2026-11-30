@@ -8816,9 +8816,12 @@ export const zhCN = {
   "agents.ownCheck.problem.reading": "文档仍在读取中，请过一分钟再点“核对”。",
   "agents.ownCheck.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "agents.ownCheck.problem.taken-back": "{agent} 已停止：已在“设置 › 隐私”中关闭后台运行。",
-  "agents.ownCheck.problem.refused": "IncarnaMind 未能保留部分句子的依据。其余标记保持不变。",
-  "agents.ownCheck.problem.refused.one": "IncarnaMind 未能保留 1 句的依据。其余标记保持不变。",
-  "agents.ownCheck.problem.refused.many":
+  "agents.ownCheck.problem.refused": "这次核对已停止，因为同一份报告无法接受。再试一次。",
+  "agents.ownCheck.problem.evidence-unkept":
+    "IncarnaMind 未能保留部分句子的依据。其余标记保持不变。",
+  "agents.ownCheck.problem.evidence-unkept.one":
+    "IncarnaMind 未能保留 1 句的依据。其余标记保持不变。",
+  "agents.ownCheck.problem.evidence-unkept.many":
     "IncarnaMind 未能保留 {count} 句的依据。其余标记保持不变。",
   "agents.ownCheck.problem.partly-checked": "部分核对未能完成。其余标记保持不变。再试一次。",
   "agents.ownCheck.problem.partly-checked.one": "有 1 句未能核对。其余标记保持不变。再试一次。",
@@ -9185,7 +9188,7 @@ export const zhCN = {
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",
   "noteAsk.problem.compaction": "{agent} 压缩这篇笔记的对话十分钟仍未完成，已停止。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
-  "noteAsk.problem.refused": "IncarnaMind 未能保留部分句子的依据。其余标记保持不变。",
+  "noteAsk.problem.refused": "{agent} 已停止，因为同一份报告无法接受。",
   "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
   "noteAsk.problem.background-stopped": "{agent} 的后台任务仍在运行，已停止。",
   "noteAsk.problem.isolation": "{agent} 带有你所在组织设置的钩子或插件，无法在这里运行。",

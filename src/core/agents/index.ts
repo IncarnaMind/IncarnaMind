@@ -327,7 +327,20 @@ export function createAgents(options: AgentsOptions) {
   const { db } = options;
   const citations = createAgentCitations(db, options.now);
   const requests = createAgentRequests(db, options.now, randomUUID);
-  const askedChecks = createAskedChecks(options.now, options.askedCheckEnded);
+  const askedChecks = createAskedChecks(
+    options.now,
+    options.askedCheckEnded,
+    options.access.finalizeUnkept
+      ? (mindId, runPrefix) => {
+          try {
+            return options.access.finalizeUnkept?.(mindId, undefined, runPrefix) ?? 0;
+          } catch (error) {
+            options.reportError(error);
+            return 0;
+          }
+        }
+      : undefined,
+  );
   /** Tokens read from ../secrets, by pairing, so a connection needn't read the keychain. */
   const tokens = new Map<string, string>();
   /** The connections being served, by pairing (null: a token that belongs to none). */

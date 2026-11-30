@@ -261,7 +261,11 @@ function ended(end: OwnAiCheckEnd): void {
     return;
   }
   if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
-    put(key, { ...now, state: "failed", problem: { problem: "refused", count: end.unkept } });
+    put(key, {
+      ...now,
+      state: "failed",
+      problem: { problem: "evidence-unkept", count: end.unkept },
+    });
     return;
   }
   put(key, null);
@@ -276,11 +280,19 @@ function heardAskedCheckEnded(end: AskedCheckEnd): void {
     put(key, { ...now, state: "failed", problem: { problem: "timeout" } });
     return;
   }
+  if (end.reason === "refused" && end.cause && end.cause !== "failed") {
+    put(key, {
+      ...now,
+      state: "failed",
+      problem: { problem: end.cause },
+    });
+    return;
+  }
   if (end.unkept !== undefined && end.unkept > 0) {
     put(key, {
       ...now,
       state: "failed",
-      problem: { problem: "refused", count: end.unkept },
+      problem: { problem: "evidence-unkept", count: end.unkept },
     });
     return;
   }
@@ -288,7 +300,7 @@ function heardAskedCheckEnded(end: AskedCheckEnd): void {
     put(key, {
       ...now,
       state: "failed",
-      problem: { problem: end.cause ?? "failed" },
+      problem: { problem: end.cause ?? "refused" },
     });
     return;
   }
@@ -434,9 +446,9 @@ export function useAskedAgent(
       ? "agents.ownCheck.problem.signed-out.other"
       : problem === "timeout" && !now.background
         ? "agents.asked.problem.timeout"
-        : (problem === "refused" || problem === "partly-checked") && count === 1
+        : (problem === "evidence-unkept" || problem === "partly-checked") && count === 1
           ? (`agents.ownCheck.problem.${problem}.one` as const)
-          : (problem === "refused" || problem === "partly-checked") &&
+          : (problem === "evidence-unkept" || problem === "partly-checked") &&
               count !== undefined &&
               count > 1
             ? (`agents.ownCheck.problem.${problem}.many` as const)
@@ -455,7 +467,7 @@ export function useAskedAgent(
           ? t(WORKING[now.for.kind], { agent })
           : t("agents.asked.quiet", { agent });
   const short =
-    now.state === "failed" && (problem === "refused" || problem === "partly-checked")
+    now.state === "failed" && (problem === "evidence-unkept" || problem === "partly-checked")
       ? t("agents.asked.short.unkept")
       : t(`agents.asked.short.${now.state}`, { agent });
   return { asked: now, words, short };

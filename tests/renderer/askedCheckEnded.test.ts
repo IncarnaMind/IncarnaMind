@@ -214,6 +214,58 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
     );
     expect(line?.textContent).not.toContain("evidence");
     expect(host.textContent).toContain(translate("en", "agents.asked.tryAgain"));
+
+    // Both languages give a repeated stale-task refusal (and a generic repeated refusal) their own
+    // true words rather than "couldn't keep the evidence".
+    for (const lang of ["en", "zh-CN"] as const) {
+      const changed = translate(lang, "agents.ownCheck.problem.changed", {
+        agent: "Claude Desktop",
+      });
+      const refused = translate(lang, "agents.ownCheck.problem.refused");
+      expect(changed).not.toContain(lang === "en" ? "evidence" : "依据");
+      expect(refused).not.toContain(lang === "en" ? "evidence" : "依据");
+    }
+
+    // Even when a repeated stale-task refusal also finalizes an unkept sentence from an earlier
+    // batch, the visible line reports the stale-task cause (in both EN and ZH), not evidence-unkept.
+    await act(async () => {
+      rememberAsked(
+        pairing,
+        { kind: "check", mindId: mind.id },
+        { copied: false, at: new Date().toISOString() },
+      );
+      for (const each of listening) {
+        if (each.event === "agents.askedCheckEnded") {
+          each.listener({
+            pairingId: pairing.id,
+            mindId: mind.id,
+            reason: "refused",
+            cause: "changed",
+            unkept: 1,
+          } as never);
+        }
+      }
+    });
+    const changedLine = host.querySelector('[data-testid="checks-asked"]');
+    expect(changedLine?.getAttribute("data-state")).toBe("failed");
+    expect(changedLine?.textContent).toBe(
+      translate("en", "agents.ownCheck.problem.changed", { agent: "Claude Desktop" }),
+    );
+    expect(changedLine?.textContent).not.toContain("evidence");
+
+    // Verify Simplified Chinese visible text on the rendered line as well.
+    const currentSettings = await core.getSettings();
+    await act(async () => {
+      useAppStore.setState({ settings: { ...currentSettings, language: "zh-CN" } });
+    });
+    const zhLine = host.querySelector('[data-testid="checks-asked"]');
+    expect(zhLine?.textContent).toBe(
+      translate("zh-CN", "agents.ownCheck.problem.changed", { agent: "Claude Desktop" }),
+    );
+    expect(zhLine?.textContent).not.toContain("依据");
+    await act(async () => {
+      useAppStore.setState({ settings: { ...currentSettings, language: "en" } });
+    });
   });
 
   // protects=#3961 item 7: when a link check passes its 30-minute ask limit before the last batch lands, the asked line leaves working and shows the 30-minute timeout words with Try again; fails_when=the line stays working forever after 30 minutes
@@ -401,7 +453,7 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
     const line = host.querySelector('[data-testid="checks-asked"]');
     expect(line?.getAttribute("data-state")).toBe("failed");
     expect(line?.textContent).toBe(
-      translate("en", "agents.ownCheck.problem.refused.many", { count: "2" }),
+      translate("en", "agents.ownCheck.problem.evidence-unkept.many", { count: "2" }),
     );
     expect(host.textContent).toContain(translate("en", "agents.asked.tryAgain"));
   });

@@ -9452,10 +9452,12 @@ export const en = {
   "agents.ownCheck.problem.taken-back":
     "{agent} stopped: running it in the background was turned off in Settings › Privacy.",
   "agents.ownCheck.problem.refused":
+    "This check stopped because the same report couldn’t be accepted. Try again.",
+  "agents.ownCheck.problem.evidence-unkept":
     "IncarnaMind couldn’t keep the evidence for part of this check. The other marks stand.",
-  "agents.ownCheck.problem.refused.one":
+  "agents.ownCheck.problem.evidence-unkept.one":
     "IncarnaMind couldn’t keep the evidence for 1 sentence. The other marks stand.",
-  "agents.ownCheck.problem.refused.many":
+  "agents.ownCheck.problem.evidence-unkept.many":
     "IncarnaMind couldn’t keep the evidence for {count} sentences. The other marks stand.",
   "agents.ownCheck.problem.partly-checked":
     "Part of this check didn’t finish. The other marks stand. Try again.",
@@ -9855,8 +9857,7 @@ export const en = {
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
-  "noteAsk.problem.refused":
-    "IncarnaMind couldn’t keep the evidence for part of this check. The other marks stand.",
+  "noteAsk.problem.refused": "{agent} stopped because the same report couldn’t be accepted.",
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
   "noteAsk.problem.background-stopped":
     "{agent} was still working in the background, so that work was stopped.",

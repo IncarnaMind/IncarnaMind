@@ -266,7 +266,7 @@ export function retainedEvidenceOf(check: ClaimCheckAttributes): RetainVersion[]
     if (isPositiveUnit(from) && isPositiveUnit(to) && from > to) {
       pageFrom = to;
       pageTo = from;
-    } else if ((from === null) !== (to === null)) {
+    } else if ((from === null && isPositiveUnit(to)) || (isPositiveUnit(from) && to === null)) {
       pageFrom = null;
       pageTo = null;
     }
@@ -1219,6 +1219,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         let unrepaired = unrepairedByRun.get(effectiveRunKey);
         let unkeptRun = unkeptByRun.get(effectiveRunKey);
         let marksBefore: ReturnType<typeof markedSentences> | null = null;
+        const hasNewerSettledMark = (
+          marks: readonly ReturnType<typeof markedSentences>[number][],
+          sentence: Pick<Line, "element" | "from" | "to" | "text">,
+          priorMarkIds: ReadonlySet<string>,
+        ): boolean =>
+          marks.some(
+            ({ element, from, to, check }) =>
+              element === sentence.element &&
+              from < sentence.to &&
+              to > sentence.from &&
+              check.text === sentence.text &&
+              isSettled(check) &&
+              !priorMarkIds.has(check.id),
+          );
         const priorMarkIdsOf = (sentence: Line): ReadonlySet<string> => {
           marksBefore ??= markedSentences(blocks);
           return new Set(
@@ -1408,6 +1422,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const badEvidence = rawEvidenceProblem(fullMark);
           if (badEvidence) {
             if (runPrevInvalid?.get(id) === badEvidence.reason) {
+              const prior = unrepaired?.get(id);
+              if (prior) {
+                marksBefore ??= markedSentences(blocks);
+                if (hasNewerSettledMark(marksBefore, sentence, prior.priorMarkIds)) {
+                  clearUnrepaired(id);
+                  runPrevInvalid.delete(id);
+                  landedResult.add(each.n);
+                  continue;
+                }
+              }
               planned.push({
                 kind: "unkept",
                 each,
@@ -1722,10 +1746,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
      * check ends, and returns how many sentences ended with unkept evidence in this check (#3961).
      */
     finalizeUnkept(mindId: string, share?: CheckShare, runKey?: string): number {
+      const isPrefix = runKey?.endsWith(":") ?? false;
+      const allRunKeys = () => [
+        ...new Set([...unrepairedByRun.keys(), ...unkeptByRun.keys(), ...prevInvalidByRun.keys()]),
+      ];
       const keys =
-        runKey !== undefined
-          ? [runKey]
-          : [...new Set([...unrepairedByRun.keys(), ...unkeptByRun.keys()])];
+        runKey === undefined
+          ? allRunKeys()
+          : isPrefix
+            ? allRunKeys().filter((key) => key.startsWith(runKey))
+            : [runKey];
       const pendingEntries: PendingUnkept[] = [];
       const seenIds = new Set<string>();
       for (const key of keys) {

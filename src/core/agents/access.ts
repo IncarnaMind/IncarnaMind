@@ -3408,12 +3408,16 @@ export function createAgentAccess(
       targetId: string,
       taskInput: unknown,
       resultsInput: unknown,
-      run: (pairing: AdmittedPairing, hears: CallHears | null) => Promise<Done<T>> | Done<T>,
+      run: (
+        pairing: AdmittedPairing,
+        hears: CallHears | null,
+        runScope: string,
+      ) => Promise<Done<T>> | Done<T>,
     ) =>
     async (pairing: AdmittedPairing, hears: CallHears | null): Promise<Done<T>> => {
       const runScope = reportRunScopeFor(pairing.id, targetId);
       try {
-        return await run(pairing, hears);
+        return await run(pairing, hears, runScope);
       } catch (error) {
         if (error instanceof StoppedCall) throw error;
         const refused = error instanceof AgentRefusedError;
@@ -6176,7 +6180,7 @@ export function createAgentAccess(
         targetId,
         input?.task,
         input?.results,
-        async (pairing, hears) => {
+        async (pairing, hears, reportRunKey) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
           const share = grant?.kind === "check" ? grant.share : undefined;
@@ -6273,7 +6277,6 @@ export function createAgentAccess(
             );
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
-          const reportRunKey = reportRunScopeFor(pairing.id, targetId);
           const landed = deps.landJudged(
             mind.id,
             inScope,
@@ -6410,6 +6413,7 @@ export function createAgentAccess(
           }
           const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
           if (next) lines.push(t("agents.check.more"));
+          const endedUnkept = evidenceUnkept.filter((each) => each.ended).length;
           return {
             result: {
               mindId: mind.id,
@@ -6420,7 +6424,7 @@ export function createAgentAccess(
               next: lines.length > 0 ? lines.join("\n") : null,
               ...(next && share && { ...next, left: share.left }),
             },
-            count: marked,
+            count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([
                 ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),

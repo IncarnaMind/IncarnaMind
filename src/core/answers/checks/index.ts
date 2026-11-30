@@ -878,6 +878,53 @@ export function createChecks(options: ChecksOptions) {
     }
   }
 
+  /** Raw citations inside malformed `parts` so invalid entries still log enough to find them (#3961). */
+  function rawCitationsInParts(rawParts: unknown): Record<string, unknown>[] {
+    if (!Array.isArray(rawParts)) return [];
+    const out: Record<string, unknown>[] = [];
+    const pushIfObject = (value: unknown) => {
+      if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+        out.push(value as Record<string, unknown>);
+      }
+    };
+    const pushList = (value: unknown) => {
+      if (Array.isArray(value)) for (const each of value) pushIfObject(each);
+    };
+    for (const part of rawParts) {
+      if (typeof part !== "object" || part === null || Array.isArray(part)) continue;
+      const rec = part as Record<string, unknown>;
+      pushList(rec.evidence);
+      if (typeof rec.unsupported === "object" && rec.unsupported !== null) {
+        pushIfObject((rec.unsupported as Record<string, unknown>).quoted);
+      }
+      if (typeof rec.calculation === "object" && rec.calculation !== null) {
+        const fig = (rec.calculation as Record<string, unknown>).figure;
+        if (
+          typeof fig === "object" &&
+          fig !== null &&
+          Array.isArray((fig as Record<string, unknown>).inputs)
+        ) {
+          for (const input of (fig as Record<string, unknown>).inputs as unknown[]) {
+            if (typeof input !== "object" || input === null) continue;
+            pushIfObject((input as Record<string, unknown>).citation);
+            const unitStmt = (input as Record<string, unknown>).unitStatement;
+            if (typeof unitStmt === "object" && unitStmt !== null) {
+              pushIfObject((unitStmt as Record<string, unknown>).citation);
+            }
+          }
+        }
+      }
+      if (Array.isArray(rec.figures)) {
+        for (const fig of rec.figures) {
+          if (typeof fig === "object" && fig !== null) {
+            pushList((fig as Record<string, unknown>).evidence);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
   /**
    * Keeps the text of the evidence every check in the Mind shows, a worked-out
    * figure's inputs included, and lets go of the rest (#79).
@@ -885,19 +932,54 @@ export function createChecks(options: ChecksOptions) {
   function retainEvidenceOn(target: Pick<MindContent, "read">, ownerId: string): void {
     const inventory = target.read(ownerId, (blocks) => {
       const marks = markedSentences(blocks);
-      const versions = marks.flatMap(({ check }) => retainedEvidenceOf(check));
-      return { versions, complete: marks.every((mark) => mark.partsComplete) };
+      const versions = marks.flatMap(({ check }) =>
+        retainedEvidenceOf(check).map((version) => ({ markId: check.id, version })),
+      );
+      const malformedParts = marks.flatMap((mark) =>
+        !mark.partsComplete ? [{ markId: mark.check.id, rawParts: mark.rawParts }] : [],
+      );
+      return { versions, malformedParts, complete: marks.every((mark) => mark.partsComplete) };
     });
     if (!inventory.complete) {
       options.watch.log.warn("checks.evidenceInventoryIncomplete", { mindId: ownerId });
+      for (const { markId, rawParts } of inventory.malformedParts) {
+        for (const raw of rawCitationsInParts(rawParts)) {
+          const problem = retainedVersionProblem({
+            documentId: raw.documentId,
+            contentHash: raw.contentHash,
+            pageFrom: raw.pageFrom ?? null,
+            pageTo: raw.pageTo ?? null,
+            location: raw.location ?? null,
+          });
+          if (problem) {
+            const logUnit = (value: unknown): number | string | null =>
+              typeof value === "number" || typeof value === "string"
+                ? value
+                : value == null
+                  ? null
+                  : String(value);
+            options.watch.log.warn("checks.retainEvidence.skipped", {
+              mindId: ownerId,
+              markId,
+              documentId: typeof raw.documentId === "string" ? raw.documentId : null,
+              pageFrom: logUnit(raw.pageFrom),
+              pageTo: logUnit(raw.pageTo),
+              reason: problem,
+            });
+          }
+        }
+      }
     }
     const valid: RetainVersion[] = [];
-    for (const version of inventory.versions) {
+    for (const { markId, version } of inventory.versions) {
       const problem = retainedVersionProblem(version);
       if (problem) {
         options.watch.log.warn("checks.retainEvidence.skipped", {
           mindId: ownerId,
+          markId,
           documentId: version.documentId,
+          pageFrom: version.pageFrom ?? null,
+          pageTo: version.pageTo ?? null,
           reason: problem,
         });
         continue;

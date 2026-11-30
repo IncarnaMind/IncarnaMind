@@ -189,7 +189,7 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
           name !== agent.name || byLink
             ? t("agents.ask.action", { agent: name })
             : state === "failed" &&
-                ["refused", "partly-checked", "changed", "timeout"].includes(
+                ["refused", "evidence-unkept", "partly-checked", "changed", "timeout"].includes(
                   asked.asked.problem?.problem ?? "",
                 )
               ? t("agents.asked.tryAgain")

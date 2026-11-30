@@ -13568,6 +13568,8 @@ export type OwnAiCheckProblem =
   | "service"
   /** A check report was refused twice for the same reason and stopped (#3961). */
   | "refused"
+  /** Evidence for one or more sentences couldn't be kept while the other marks stood (#3961). */
+  | "evidence-unkept"
   /** Some marks landed, and a repeated refusal left other sentences not checked (#3961). */
   | "partly-checked"
   /** The note or task changed before results landed (#3961). */
@@ -13664,6 +13666,8 @@ export interface ReplyCheckEnd {
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
   problem: OwnAiCheckProblem | null;
+  /** Sentences whose evidence couldn't be kept while the other marks landed (#3961). */
+  unkept?: number;
 }
 
 /**
@@ -13712,7 +13716,7 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | Exclude<OwnAiCheckProblem, "reading" | "partly-checked" | "changed">
+  | Exclude<OwnAiCheckProblem, "reading" | "partly-checked" | "changed" | "evidence-unkept">
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"

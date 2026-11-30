@@ -401,7 +401,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
               : failed
                 ? { outcome: "failed", problem: PROBLEM_OF[failed] }
-                : landed && anyRefused
+                : landed && (anyRefused || remaining > 0)
                   ? {
                       outcome: "failed",
                       problem: "partly-checked",
@@ -464,6 +464,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             )
           : options.checkGrant(pairing.id, target.scopeMindId, runStopped, share, onRunRepeated);
       runGrants.add(runGrant);
+      const endRunGrant = async (): Promise<void> => {
+        if (!runGrants.delete(runGrant)) return;
+        await runGrant.end();
+      };
       const runSignal = AbortSignal.any([signal, runStop.signal]);
       void runner
         .run({
@@ -494,7 +498,9 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           }
           return { kind: "failed", reason: "other" };
         })
-        .then((end) => {
+        .then(async (end) => {
+          // End this run's grant as soon as it settles so its token never outlives its run (#3961).
+          await endRunGrant();
           live -= 1;
           if (first) firstEnd = end;
           if (

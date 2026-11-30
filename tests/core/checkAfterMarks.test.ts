@@ -14,7 +14,7 @@
  *    all behave cleanly.
  */
 
-import { writeFile } from "node:fs/promises";
+import { utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
@@ -23,23 +23,19 @@ import type { OwnAiRunner } from "../../src/core/adapters";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { parseRange, readRange, sheetRows } from "../../src/core/analysis/ranges";
 import { rangeInput } from "../../src/core/analysis/tool";
-import { createJudgedOutside } from "../../src/core/answers/checks/judgedOutside";
 import { markedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import type { CitedUnits } from "../../src/core/answers/citedVersions";
 import {
   ALL_SHARED_ID,
-  type Citation,
+  ASKED_CHECK_MS,
+  type AskedCheckEnd,
   type ClaimCheckAttributes,
   GENERATED_MARK,
   MAX_CITED_PAGES,
   type OwnAiCheckEnd,
 } from "../../src/core/api";
 import { extractXlsx } from "../../src/core/documents/formats/xlsx";
-import {
-  createVersionRetention,
-  type RetainVersion,
-  retainedVersionProblem,
-} from "../../src/core/documents/retention";
+import { createVersionRetention, retainedVersionProblem } from "../../src/core/documents/retention";
 import { openDatabase } from "../../src/core/storage";
 import { cardStageOf, rowShownAt } from "../../src/renderer/src/editor/checkCardStage";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
@@ -130,80 +126,24 @@ function makeRunner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>)
   };
 }
 
-function makeDirectJudged(
-  sentenceCount: number,
-  hooks?: {
-    keepEvidence?: (
-      mindId: string,
-      versions: readonly RetainVersion[],
-    ) => { ok: true } | { ok: false; reason: string };
-    retainEvidence?: (mindId: string) => void;
-    onRetainError?: (mindId: string, error: unknown) => void;
-  },
-) {
-  const ydoc = new Y.Doc();
-  const fragment = ydoc.getXmlFragment("content");
-  const settings = ydoc.getMap("settings");
-  for (let i = 1; i <= sentenceCount; i++) {
-    const p = new Y.XmlElement("paragraph");
-    p.setAttribute("id", `b${i}`);
-    const t = new Y.XmlText();
-    t.insert(0, `Sentence ${i} states fact ${i}.`);
-    p.insert(0, [t]);
-    fragment.insert(fragment.length, [p]);
+/** Extracts the raw token from a `[cite:...]` tag and updates its stored Unit bounds in SQLite. */
+function corruptCitationRange(
+  dataDir: string,
+  citeTag: string,
+  pageFrom: number | null,
+  pageTo: number | null,
+): void {
+  const token = /^\[cite:([a-z0-9]+)\]$/.exec(citeTag)?.[1] ?? citeTag;
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    db.run("UPDATE agent_citations SET page_from = ?, page_to = ? WHERE token = ?", [
+      pageFrom,
+      pageTo,
+      token,
+    ]);
+  } finally {
+    db.close();
   }
-  let retainCalls = 0;
-  const judged = createJudgedOutside({
-    content: {
-      read: (_id, fn) => fn(fragment),
-      edit: (_id, fn) => fn(fragment),
-      readSettings: (_id, fn) => fn(settings),
-      editSettings: (_id, fn) => fn(settings),
-    },
-    scopeOf: () => ({
-      searchable: 1,
-      reading: 0,
-      folderId: null,
-      empty: null,
-      check: {
-        scope: { documentIds: ["doc-1"], excluded: new Map() },
-        marked: { folderId: null, widened: false },
-        wanted: null,
-      },
-    }),
-    documentVersions: () => new Map([["doc-1", "hash-1"]]),
-    searched: () => ["doc-1"],
-    citedOutside: () => false,
-    requireMind: () => undefined,
-    withResult: (check: ClaimCheckAttributes, result, at) => ({
-      ...check,
-      state: result.verdict,
-      reason: result.verdict === "not-checked" ? result.reason : null,
-      detail: result.verdict === "not-checked" ? result.detail : null,
-      evidence: result.verdict === "supported" ? result.evidence : null,
-      checkedAt: at,
-    }),
-    ...(hooks?.keepEvidence && { keepEvidence: hooks.keepEvidence }),
-    retainEvidence: (mindId) => {
-      retainCalls++;
-      hooks?.retainEvidence?.(mindId);
-    },
-    ...(hooks?.onRetainError && { onRetainError: hooks.onRetainError }),
-    now: () => new Date("2026-11-29T00:00:00.000Z"),
-  });
-  const goodCite: Citation = {
-    passageId: "p1",
-    documentId: "doc-1",
-    documentName: "Doc",
-    contentHash: "hash-1",
-    pageFrom: 1,
-    pageTo: 1,
-    location: { kind: "page", from: 1, to: 1 },
-    quote: "Fact quote",
-    check: "found",
-    checkReason: null,
-  };
-  return { fragment, judged, goodCite, retainCalls: () => retainCalls };
 }
 
 describe("Check integrity after marks (#3961)", () => {
@@ -464,6 +404,8 @@ describe("Check integrity after marks (#3961)", () => {
       });
       if ("keptInside" in rechecked) throw new Error("Expected CitationRecheck.");
       expect(rechecked.check).toBe("found");
+      expect(rechecked.pageFrom).toBe(record.citation.pageFrom);
+      expect(rechecked.pageTo).toBe(record.citation.pageTo);
       expect(rechecked.location).toEqual(record.citation.location);
     }
 
@@ -614,132 +556,295 @@ describe("Check integrity after marks (#3961)", () => {
     expect(codeRuns).toEqual(["KPI-03", "Q3_REV", "FY2026_Q3", "KPI-03 = $10,044,861"]);
   });
 
-  // protects=#3961 Probe 1: 100 sentences with 99 valid and #57 reversed (pageFrom 5, pageTo 1) lands the 99 in the same call, gives #57 no mark, names it back, and marks ONLY #57 not-checked (evidence-unkept) when repeated or left unrepaired; fails_when=1 bad result blocks the other 99 or leaves broken evidence written
-  it("Probe 1: lands 99 valid sentences while rejecting only #57, and marks #57 not-checked on repeat or finalize", () => {
-    const { fragment, judged, goodCite, retainCalls } = makeDirectJudged(100);
-    const badCite: Citation = { ...goodCite, pageFrom: 5, pageTo: 1 };
-    const taskRes = judged.task("mind-1", new Set(["doc-1"]));
-    expect(taskRes.ok).toBe(true);
-    if (!taskRes.ok) throw new Error("task failed");
+  // protects=#3961 Probe 1: 100 sentences with 99 valid and #57 holding an unretainable range lands the 99 in the same call, gives #57 no mark, names it back, and marks ONLY #57 not-checked (evidence-unkept) when repeated or left unrepaired on the public check path; fails_when=1 bad result blocks the other 99 or leaves broken evidence written
+  it("Probe 1: lands 99 valid sentences while rejecting only #57, and marks #57 not-checked on repeat or finalize", async () => {
+    const GOOD_TEXT = "Revenue reached $100 across all units.";
+    const BAD_TEXT = "Costs reached $40 across all units.";
+    const sentences100 = Array.from(
+      { length: 100 },
+      (_, i) => `Sentence ${i + 1} states fact ${i + 1}.`,
+    );
 
-    const all100 = Array.from({ length: 100 }, (_, i) => ({
-      n: i + 1,
-      verdict: "supported" as const,
-      evidence: [i + 1 === 57 ? badCite : goodCite],
-      explanation: "Supported.",
-    }));
+    // 1. Repeat path & repair path through core.askAgent + MCP check_mind_yourself / report_check.
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      {},
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      const [goodDoc, badDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "good.md", GOOD_TEXT),
+        await writeSourceFile(sources, "bad.md", BAD_TEXT),
+      ]);
+      if (!goodDoc || !badDoc) throw new Error("Documents missing.");
+      const folder = await core.createLibraryGroup({ name: "Probe1", description: "" });
+      await core.assignDocumentGroup(goodDoc.id, folder.id);
+      await core.assignDocumentGroup(badDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [folder.id],
+      });
 
-    // Call 1: 99 valid sentences land in the same call; #57 gets NO mark and is named back.
-    const first = judged.land(
-      "mind-1",
-      new Set(["doc-1"]),
-      "Claude Code",
-      taskRes.value.task,
-      all100,
-      null,
-      undefined,
-      "run-probe-1",
-    );
-    expect(first.ok).toBe(true);
-    if (!first.ok) throw new Error("Expected partial land.");
-    expect(first.value.marked).toBe(99);
-    expect(first.value.unconfirmed).toEqual([57]);
-    expect(first.value.evidenceUnkept).toEqual([
-      {
-        n: 57,
-        cite: { document: "Doc", pageFrom: 5, pageTo: 1 },
-        reason: expect.any(String),
-        ended: false,
-      },
-    ]);
-    expect(retainCalls()).toBe(1);
-    const afterFirst = markedSentences(fragment);
-    expect(afterFirst).toHaveLength(99);
-    expect(afterFirst.some((m) => m.check.text.startsWith("Sentence 57 "))).toBe(false);
+      const mindRepeat = await core.createMind({ title: "Probe 1 repeat", folderId: folder.id });
+      const clientRepeat = await connectToMind(core, mindRepeat.id);
+      writeMind(
+        clientRepeat,
+        sentences100.map((s) => note(s)),
+      );
+      await clientRepeat.settled();
 
-    // Call 2: repeating #57 with the same bad range ends ONLY #57 as not-checked (evidence-unkept) with no broken evidence.
-    const second = judged.land(
-      "mind-1",
-      new Set(["doc-1"]),
-      "Claude Code",
-      taskRes.value.task,
-      [{ n: 57, verdict: "supported", evidence: [badCite], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-probe-1",
-    );
-    expect(second.ok).toBe(true);
-    if (!second.ok) throw new Error("Expected single-sentence termination.");
-    expect(second.value.marked).toBe(1);
-    expect(second.value.unconfirmed).toEqual([]);
-    expect(second.value.evidenceUnkept).toEqual([
-      {
-        n: 57,
-        cite: { document: "Doc", pageFrom: 5, pageTo: 1 },
-        reason: expect.any(String),
-        ended: true,
-      },
-    ]);
-    const afterSecond = markedSentences(fragment);
-    expect(afterSecond).toHaveLength(100);
-    const mark57 = afterSecond.find((m) => m.check.text.startsWith("Sentence 57 "));
-    expect(mark57?.check.state).toBe("not-checked");
-    expect(mark57?.check.reason).toBe("evidence-unkept");
-    expect(mark57?.check.evidence).toBeNull();
-    expect(afterSecond.filter((m) => m.check.state === "supported")).toHaveLength(99);
+      const mindRepair = await core.createMind({ title: "Probe 1 repair", folderId: folder.id });
+      const clientRepair = await connectToMind(core, mindRepair.id);
+      writeMind(
+        clientRepair,
+        sentences100.map((s) => note(s)),
+      );
+      await clientRepair.settled();
 
-    // Repair path: if the AI fixes #57 on Call 2, all 100 end supported.
-    const repairCase = makeDirectJudged(100);
-    const repairTask = repairCase.judged.task("mind-2", new Set(["doc-1"]));
-    if (!repairTask.ok) throw new Error("task failed");
-    repairCase.judged.land(
-      "mind-2",
-      new Set(["doc-1"]),
-      "Claude Code",
-      repairTask.value.task,
-      all100,
-      null,
-      undefined,
-      "run-repair",
-    );
-    const repaired = repairCase.judged.land(
-      "mind-2",
-      new Set(["doc-1"]),
-      "Claude Code",
-      repairTask.value.task,
-      [{ n: 57, verdict: "supported", evidence: [goodCite], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-repair",
-    );
-    expect(repaired.ok).toBe(true);
-    if (!repaired.ok) throw new Error("Expected repair.");
-    expect(repaired.value.evidenceUnkept).toEqual([]);
-    expect(
-      markedSentences(repairCase.fragment).filter((m) => m.check.state === "supported"),
-    ).toHaveLength(100);
+      await core.askAgent({ pairingId: pairing.id, mindId: mindRepeat.id, ask: { kind: "check" } });
+      await core.askAgent({ pairingId: pairing.id, mindId: mindRepair.id, ask: { kind: "check" } });
+      const endedAsks: AskedCheckEnd[] = [];
+      core.on("agents.askedCheckEnded", (end) => endedAsks.push(end));
 
-    // Unrepaired path: if the AI never sends #57 again, finalizeUnkept marks it not-checked (evidence-unkept).
-    const abandonedCase = makeDirectJudged(100);
-    const abandonedTask = abandonedCase.judged.task("mind-3", new Set(["doc-1"]));
-    if (!abandonedTask.ok) throw new Error("task failed");
-    abandonedCase.judged.land(
-      "mind-3",
-      new Set(["doc-1"]),
-      "Claude Code",
-      abandonedTask.value.task,
-      all100,
-      null,
-      undefined,
-      "run-unrepaired",
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const goodPassages = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Revenue reached $100" } }),
+        ).passages;
+        const badPassages = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Costs reached $40" } }),
+        ).passages;
+        const minted = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [
+                { passageId: goodPassages[0]?.passageId ?? "", quote: GOOD_TEXT },
+                { passageId: badPassages[0]?.passageId ?? "", quote: BAD_TEXT },
+              ],
+            },
+          }),
+        );
+        const goodToken = minted.citations[0]?.cite ?? "";
+        const badToken = minted.citations[1]?.cite ?? "";
+        expect(goodToken).not.toBe("");
+        expect(badToken).not.toBe("");
+        corruptCitationRange(dataDir, badToken, 3, null);
+
+        // Call 1 (repeat Note): 99 valid sentences land Supported; #57 gets NO mark and is named back.
+        const givenRepeat = structured<{ task: string; sentences: { n: number }[] }>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: mindRepeat.id },
+          }),
+        );
+        expect(givenRepeat.sentences).toHaveLength(100);
+        const all100 = givenRepeat.sentences.map(({ n }) => ({
+          n,
+          verdict: "supported",
+          cites: [n === 57 ? badToken : goodToken],
+          explanation: "Supported.",
+        }));
+        const first = structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: { mindId: mindRepeat.id, task: givenRepeat.task, results: all100 },
+          }),
+        );
+        expect(first.marked).toBe(99);
+        expect(first.unconfirmed).toEqual([57]);
+        expect(first.next).toContain("57");
+
+        await clientRepeat.settled();
+        const afterFirst = markedSentences(clientRepeat.blocks);
+        expect(afterFirst).toHaveLength(99);
+        expect(afterFirst.some((m) => m.check.text.startsWith("Sentence 57 "))).toBe(false);
+
+        // Call 2: repeating #57 with the same unretainable citation ends ONLY #57 as not-checked (evidence-unkept).
+        const second = structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mindRepeat.id,
+              task: givenRepeat.task,
+              results: [
+                { n: 57, verdict: "supported", cites: [badToken], explanation: "Supported." },
+              ],
+            },
+          }),
+        );
+        expect(second.marked).toBe(1);
+        expect(second.unconfirmed).toEqual([]);
+        expect(second.next).toContain("marked not checked");
+        expect(endedAsks).toContainEqual({
+          pairingId: pairing.id,
+          mindId: mindRepeat.id,
+          unkept: 1,
+        });
+
+        await clientRepeat.settled();
+        const afterSecond = markedSentences(clientRepeat.blocks);
+        expect(afterSecond).toHaveLength(100);
+        const mark57 = afterSecond.find((m) => m.check.text.startsWith("Sentence 57 "));
+        expect(mark57?.check.state).toBe("not-checked");
+        expect(mark57?.check.reason).toBe("evidence-unkept");
+        expect(mark57?.check.evidence).toBeNull();
+        expect(afterSecond.filter((m) => m.check.state === "supported")).toHaveLength(99);
+
+        // Repair path: fixing #57 on Call 2 lands all 100 as Supported.
+        const givenRepair = structured<{ task: string; sentences: { n: number }[] }>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: mindRepair.id },
+          }),
+        );
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mindRepair.id,
+              task: givenRepair.task,
+              results: givenRepair.sentences.map(({ n }) => ({
+                n,
+                verdict: "supported",
+                cites: [n === 57 ? badToken : goodToken],
+                explanation: "Supported.",
+              })),
+            },
+          }),
+        );
+        const repaired = structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mindRepair.id,
+              task: givenRepair.task,
+              results: [
+                { n: 57, verdict: "supported", cites: [goodToken], explanation: "Supported." },
+              ],
+            },
+          }),
+        );
+        expect(repaired.marked).toBe(1);
+        expect(repaired.unconfirmed).toEqual([]);
+        await clientRepair.settled();
+        expect(
+          markedSentences(clientRepair.blocks).filter((m) => m.check.state === "supported"),
+        ).toHaveLength(100);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+
+    // 2. Abandoned path through public core.checkWithOwnAi: if the runner ends without repairing
+    //    #57, ownRun finalizes it as not-checked (evidence-unkept) and reports unkept: 1.
+    let abandonedDataDir = "";
+    let abandonedRun = 0;
+    const abandonedRunner = makeRunner(async (agent, request) => {
+      abandonedRun++;
+      if (abandonedRun > 1) {
+        await agent.close();
+        return { kind: "finished", reply: "Abandoned." };
+      }
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const goodPassages = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "Revenue reached $100" } }),
+      ).passages;
+      const badPassages = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "Costs reached $40" } }),
+      ).passages;
+      const minted = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: {
+            citations: [
+              { passageId: goodPassages[0]?.passageId ?? "", quote: GOOD_TEXT },
+              { passageId: badPassages[0]?.passageId ?? "", quote: BAD_TEXT },
+            ],
+          },
+        }),
+      );
+      const goodToken = minted.citations[0]?.cite ?? "";
+      const badToken = minted.citations[1]?.cite ?? "";
+      corruptCitationRange(abandonedDataDir, badToken, 3, null);
+
+      const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      // Report sentence 1 with goodToken and sentence 2 with badToken, then exit without repairing #2.
+      structured(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: given.task,
+            results: given.sentences.map(({ n, text }) => ({
+              n,
+              verdict: "supported",
+              cites: [text.includes("Sentence 2") ? badToken : goodToken],
+              explanation: "Supported.",
+            })),
+          },
+        }),
+      );
+      await agent.close();
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const abandoned = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: abandonedRunner },
+      { modelSetUp: false },
     );
-    expect(abandonedCase.judged.finalizeUnkept("mind-3", undefined, "run-unrepaired")).toBe(1);
-    const finalized57 = markedSentences(abandonedCase.fragment).find((m) =>
-      m.check.text.startsWith("Sentence 57 "),
-    );
-    expect(finalized57?.check.state).toBe("not-checked");
-    expect(finalized57?.check.reason).toBe("evidence-unkept");
-    expect(finalized57?.check.evidence).toBeNull();
+    abandonedDataDir = abandoned.dataDir;
+    try {
+      const sources = await createSourceFolder();
+      const [goodDoc, badDoc] = await addAndProcess(abandoned.core, [
+        await writeSourceFile(sources, "good.md", GOOD_TEXT),
+        await writeSourceFile(sources, "bad.md", BAD_TEXT),
+      ]);
+      if (!goodDoc || !badDoc) throw new Error("Documents missing.");
+      const folder = await abandoned.core.createLibraryGroup({ name: "Abandon", description: "" });
+      await abandoned.core.assignDocumentGroup(goodDoc.id, folder.id);
+      await abandoned.core.assignDocumentGroup(badDoc.id, folder.id);
+      await abandoned.core.setAgentsEnabled(true);
+      const { pairing } = await abandoned.core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: false,
+      });
+      const mind = await abandoned.core.createMind({ title: "Abandoned", folderId: folder.id });
+      const client = await connectToMind(abandoned.core, mind.id);
+      writeMind(client, [note("Sentence 1 states fact 1."), note("Sentence 2 states fact 2.")]);
+      await client.settled();
+
+      const ends: OwnAiCheckEnd[] = [];
+      abandoned.core.on("agents.ownCheck", (end) => ends.push(end));
+      await abandoned.core.checkWithOwnAi(mind.id);
+      await expect.poll(() => ends.length).toBeGreaterThan(0);
+
+      expect(ends[0]).toEqual({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        outcome: "landed",
+        problem: null,
+        unkept: 1,
+      });
+      await client.settled();
+      const marks = markedSentences(client.blocks);
+      const finalized2 = marks.find((m) => m.check.text === "Sentence 2 states fact 2.");
+      expect(finalized2?.check.state).toBe("not-checked");
+      expect(finalized2?.check.reason).toBe("evidence-unkept");
+      expect(finalized2?.check.evidence).toBeNull();
+    } finally {
+      await abandoned.core.close();
+    }
   });
 
   // protects=#3961 Probe 2 + item 2: a Note already damaged by main's reversed Unit range (sentence 12 with pageFrom 5, pageTo 1) opens, checks a new 13th sentence on the first try without refusal, retains normalized evidence, and heals on recheck; pre-existing SQLite retained_versions rows normalize without migration; fails_when=existingProblems refuses sentence 13 or retention throws on damaged rows
@@ -984,132 +1089,137 @@ describe("Check integrity after marks (#3961)", () => {
     expect(healed12?.check.evidence?.pageTo).toBe(1);
   });
 
-  // protects=#3961 items 3 & 6 (per-sentence resets): success on that sentence, a different reason on that sentence, or a new run resets its count, while a report on another sentence leaves it untouched; fails_when=an intervening report on another sentence wipes a sentence's history, or success/different reason/new run fails to reset it
-  it("resets per-sentence repeated-refusal counts on success, different reason, or new run while keeping other sentences untouched", () => {
-    const { judged, goodCite } = makeDirectJudged(3);
-    const reversed: Citation = { ...goodCite, pageFrom: 5, pageTo: 1 };
-    const halfMissing: Citation = { ...goodCite, pageFrom: 3, pageTo: null };
-    const taskRes = judged.task("mind-r", new Set(["doc-1"]));
-    if (!taskRes.ok) throw new Error("task failed");
-    const task = taskRes.value.task;
+  // protects=#3961 items 3 & 6 (per-sentence resets): success on that sentence, a different reason on that sentence, or a new run resets its count, while a report on another sentence leaves it untouched, all via the public check path; fails_when=an intervening report on another sentence wipes a sentence's history, or success/different reason/new run fails to reset it
+  it("resets per-sentence repeated-refusal counts on success, different reason, or new run while keeping other sentences untouched", async () => {
+    const GOOD_TEXT = "Alpha revenue was $100.";
+    const INCOMPLETE_TEXT = "Beta costs were $40.";
+    const ZERO_TEXT = "Gamma margin was $60.";
 
-    // 1. Success on the SAME sentence resets: #1 reversed -> #1 good -> #1 reversed stays ended: false.
-    const a1 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 1, verdict: "supported", evidence: [reversed], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-success",
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      {},
+      { modelSetUp: false },
     );
-    expect(a1.ok && a1.value.evidenceUnkept[0]?.ended).toBe(false);
-    const a2 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 1, verdict: "supported", evidence: [goodCite], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-success",
-    );
-    expect(a2.ok && a2.value.marked).toBe(1);
-    const a3 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 1, verdict: "supported", evidence: [reversed], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-success",
-    );
-    expect(a3.ok && a3.value.evidenceUnkept[0]?.ended).toBe(false);
+    try {
+      const sources = await createSourceFolder();
+      const [goodDoc, incompleteDoc, zeroDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "good.md", GOOD_TEXT),
+        await writeSourceFile(sources, "incomplete.md", INCOMPLETE_TEXT),
+        await writeSourceFile(sources, "zero.md", ZERO_TEXT),
+      ]);
+      if (!goodDoc || !incompleteDoc || !zeroDoc) throw new Error("Documents missing.");
+      const folder = await core.createLibraryGroup({ name: "ResetChecks", description: "" });
+      await core.assignDocumentGroup(goodDoc.id, folder.id);
+      await core.assignDocumentGroup(incompleteDoc.id, folder.id);
+      await core.assignDocumentGroup(zeroDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [folder.id],
+      });
 
-    // 2. Different sentence in between does NOT reset #1: #1 reversed (a3) -> #3 reversed -> #1 reversed -> ended: true.
-    const b1 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 3, verdict: "supported", evidence: [reversed], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-success",
-    );
-    expect(b1.ok && b1.value.evidenceUnkept[0]?.ended).toBe(false);
-    const b2 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 1, verdict: "supported", evidence: [reversed], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-success",
-    );
-    expect(b2.ok && b2.value.evidenceUnkept[0]?.ended).toBe(true);
+      const mind = await core.createMind({ title: "Reset note", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [
+        note("Sentence 1 states fact 1."),
+        note("Sentence 2 states fact 2."),
+        note("Sentence 3 states fact 3."),
+      ]);
+      await client.settled();
 
-    // 3. Different reason on the same sentence resets: #2 reversed -> #2 half-missing stays ended: false, then #2 half-missing again -> ended: true.
-    const c0 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 2, verdict: "supported", evidence: [reversed], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-success",
-    );
-    expect(c0.ok && c0.value.evidenceUnkept[0]?.ended).toBe(false);
-    const c1 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 2, verdict: "supported", evidence: [halfMissing], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-success",
-    );
-    expect(c1.ok && c1.value.evidenceUnkept[0]?.ended).toBe(false);
-    const c2 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 2, verdict: "supported", evidence: [halfMissing], explanation: "Supported." }],
-      null,
-      undefined,
-      "run-success",
-    );
-    expect(c2.ok && c2.value.evidenceUnkept[0]?.ended).toBe(true);
+      await core.askAgent({ pairingId: pairing.id, mindId: mind.id, ask: { kind: "check" } });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const pGood = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Alpha revenue" } }),
+        ).passages[0]?.passageId;
+        const pInc = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Beta costs" } }),
+        ).passages[0]?.passageId;
+        const pZero = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Gamma margin" } }),
+        ).passages[0]?.passageId;
+        const minted = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [
+                { passageId: pGood ?? "", quote: GOOD_TEXT },
+                { passageId: pInc ?? "", quote: INCOMPLETE_TEXT },
+                { passageId: pZero ?? "", quote: ZERO_TEXT },
+              ],
+            },
+          }),
+        );
+        const goodToken = minted.citations[0]?.cite ?? "";
+        const incompleteToken = minted.citations[1]?.cite ?? "";
+        const zeroToken = minted.citations[2]?.cite ?? "";
+        corruptCitationRange(dataDir, incompleteToken, 3, null);
+        // Set zeroDoc's page and citation to 0..0 so rawEvidenceProblem sees a distinct reason ("invalid-units").
+        const db = openDatabase(join(dataDir, DATABASE_FILE));
+        try {
+          db.run("UPDATE document_pages SET page = 0 WHERE document_id = ?", [zeroDoc.id]);
+        } finally {
+          db.close();
+        }
+        corruptCitationRange(dataDir, zeroToken, 0, 0);
 
-    // 4. Abandoned run never counts against a later run.
-    const d1 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 3, verdict: "supported", evidence: [reversed], explanation: "Supported." }],
-      null,
-      undefined,
-      "abandoned-run",
-    );
-    expect(d1.ok && d1.value.evidenceUnkept[0]?.ended).toBe(false);
-    const d2 = judged.land(
-      "mind-r",
-      new Set(["doc-1"]),
-      "Claude Code",
-      task,
-      [{ n: 3, verdict: "supported", evidence: [reversed], explanation: "Supported." }],
-      null,
-      undefined,
-      "later-run",
-    );
-    expect(d2.ok && d2.value.evidenceUnkept[0]?.ended).toBe(false);
+        const given1 = structured<{ task: string }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        const report = async (task: string, n: number, token: string) =>
+          structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: mind.id,
+                task,
+                results: [{ n, verdict: "supported", cites: [token], explanation: "Supported." }],
+              },
+            }),
+          );
+
+        // 1. Success on the SAME sentence resets: #1 incomplete -> #1 good -> #1 incomplete stays unconfirmed.
+        const a1 = await report(given1.task, 1, incompleteToken);
+        expect(a1.unconfirmed).toEqual([1]);
+        const a2 = await report(given1.task, 1, goodToken);
+        expect(a2.marked).toBe(1);
+        const a3 = await report(given1.task, 1, incompleteToken);
+        expect(a3.unconfirmed).toEqual([1]);
+
+        // 2. Different sentence in between does NOT reset #1: #1 incomplete (a3) -> #3 incomplete -> #1 incomplete ends #1.
+        const b1 = await report(given1.task, 3, incompleteToken);
+        expect(b1.unconfirmed).toEqual([3]);
+        const b2 = await report(given1.task, 1, incompleteToken);
+        expect(b2.unconfirmed).toEqual([]);
+        expect(b2.next).toContain("marked not checked");
+
+        // 3. Different reason on the same sentence resets: #2 zero (invalid-units) -> #2 incomplete (incomplete-units) -> #2 incomplete ends #2.
+        const c0 = await report(given1.task, 2, zeroToken);
+        expect(c0.unconfirmed).toEqual([2]);
+        const c1 = await report(given1.task, 2, incompleteToken);
+        expect(c1.unconfirmed).toEqual([2]);
+        const c2 = await report(given1.task, 2, incompleteToken);
+        expect(c2.unconfirmed).toEqual([]);
+        expect(c2.next).toContain("marked not checked");
+
+        // 4. Starting a fresh check run resets #3's earlier incomplete refusal.
+        await core.askAgent({ pairingId: pairing.id, mindId: mind.id, ask: { kind: "check" } });
+        const given2 = structured<{ task: string }>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: mind.id, again: true },
+          }),
+        );
+        const d1 = await report(given2.task, 3, incompleteToken);
+        expect(d1.unconfirmed).toEqual([3]);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
   });
 
   // protects=#3961 box 4: a report refused twice for the same reason ends that run without a third send, leaving unchecked sentences visible in the Checks card; fails_when=a third send runs, the run hangs, or the card hides unchecked sentences
@@ -1490,10 +1600,7 @@ describe("Check integrity after marks (#3961)", () => {
     let runner2Marked = 0;
 
     // Coordinate so Runner 1 hits its repeated refusal while Runner 2 is mid-work.
-    let releaseRunner2!: () => void;
-    const runner1Done = new Promise<void>((resolve) => {
-      releaseRunner2 = resolve;
-    });
+    const { promise: runner1Done, resolve: releaseRunner2 } = Promise.withResolvers<void>();
 
     const runner = makeRunner(async (agent, request) => {
       const myIndex = ++runnerIndex;
@@ -1628,14 +1735,18 @@ describe("Check integrity after marks (#3961)", () => {
       expect(retry).toContain("Sales");
       expect(ended).toContain("57");
 
-      const one = translate(lang, "agents.ownCheck.problem.refused.one");
-      const many = translate(lang, "agents.ownCheck.problem.refused.many", { count: "3" });
+      const one = translate(lang, "agents.ownCheck.problem.evidence-unkept.one");
+      const many = translate(lang, "agents.ownCheck.problem.evidence-unkept.many", { count: "3" });
+      const refused = translate(lang, "agents.ownCheck.problem.refused");
+      const changed = translate(lang, "agents.ownCheck.problem.changed", { agent: "Claude" });
       const reason = translate(lang, "claim.reason.evidence-unkept");
       const tryAgain = translate(lang, "agents.asked.tryAgain");
       expect(one).toContain("IncarnaMind");
       expect(many).toContain("3");
       expect(one).not.toContain("{agent}");
       expect(many).not.toContain("{agent}");
+      expect(refused).not.toContain(lang === "en" ? "evidence" : "依据");
+      expect(changed).not.toContain(lang === "en" ? "evidence" : "依据");
       expect(reason).toContain("IncarnaMind");
       expect(tryAgain.length).toBeGreaterThan(0);
     }
@@ -1708,14 +1819,14 @@ describe("Check integrity after marks (#3961)", () => {
     }
   });
 
-  // protects=#3961 blocker (a): a stored legacy mark with a non-positive range (0..0) in a Note skips only that entry in retainEvidenceOn, logs checks.retainEvidence.skipped, and still retains evidence for a later Supported mark citing a new version; fails_when=0..0 throws for the whole list or leaves the new version unretained
-  it("retains evidence for a new Supported mark even when the Note holds a legacy 0..0 mark", async () => {
+  // protects=#3961 blocker (a) & item 4: stored legacy marks with non-positive ranges (0..0) — both top-level and inside malformed `parts` — skip only the invalid entries in retainEvidenceOn, log checks.retainEvidence.skipped with markId and range, and still retain evidence for a later Supported mark citing a new version; fails_when=0..0 throws for the whole list, skips logging markId/range, or leaves the new version unretained
+  it("retains evidence for a new Supported mark even when the Note holds legacy 0..0 marks", async () => {
     const dataDir = await createTempDataFolder();
-    const logLines: string[] = [];
+    const skippedLogs: Record<string, unknown>[] = [];
     const log = {
       info: () => undefined,
       warn: (event: string, data?: Record<string, unknown>) => {
-        logLines.push(`warn ${event} ${JSON.stringify(data ?? {})}`);
+        if (event === "checks.retainEvidence.skipped") skippedLogs.push(data ?? {});
       },
       error: () => undefined,
     };
@@ -1738,13 +1849,20 @@ describe("Check integrity after marks (#3961)", () => {
 
       const mind = await core.createMind({ title: "Legacy zero mark", folderId: folder.id });
       const client = await connectToMind(core, mind.id);
-      writeMind(client, [note("Old claim on zero range."), note("Revenue was $200.")]);
+      writeMind(client, [
+        note("Old claim on zero range."),
+        note("Old parts claim on zero range."),
+        note("Revenue was $200."),
+      ]);
       await client.settled();
 
-      // Inject a legacy 0..0 mark onto paragraph 1.
+      // Inject both a top-level legacy 0..0 mark (paragraph 1) and a `parts`-based 0..0 mark (paragraph 2).
       client.doc.transact(() => {
         const firstBlock = client.blocks.get(0);
-        if (!(firstBlock instanceof Y.XmlElement)) throw new Error("First block missing.");
+        const secondBlock = client.blocks.get(1);
+        if (!(firstBlock instanceof Y.XmlElement) || !(secondBlock instanceof Y.XmlElement)) {
+          throw new Error("Expected blocks missing.");
+        }
         const legacyMark: ClaimCheckAttributes = {
           id: "legacy-zero-mark",
           request: "req-legacy",
@@ -1778,11 +1896,51 @@ describe("Check integrity after marks (#3961)", () => {
           checkedAt: "2026-01-01T00:00:00.000Z",
         };
         markSentence(firstBlock, 0, "Old claim on zero range.".length, legacyMark);
+
+        const partsZeroMark: ClaimCheckAttributes = {
+          ...legacyMark,
+          id: "legacy-parts-zero-mark",
+          text: "Old parts claim on zero range.",
+          evidence: null,
+          parts: [
+            {
+              kind: "fact",
+              span: { start: 0, end: "Old parts claim on zero range.".length },
+              verdict: "supported",
+              evidence: [
+                {
+                  passageId: "p-legacy-parts",
+                  documentId: doc.id,
+                  documentName: doc.name,
+                  contentHash: oldHash,
+                  pageFrom: 0,
+                  pageTo: 0,
+                  location: null,
+                  quote: "Revenue was $100.",
+                  check: "found",
+                  checkReason: null,
+                },
+              ],
+              says: null,
+              unsupported: null,
+              calculation: null,
+              reason: null,
+              detail: null,
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              versions: [{ documentId: doc.id, contentHash: oldHash }],
+              excluded: [],
+            },
+          ],
+        };
+        markSentence(secondBlock, 0, "Old parts claim on zero range.".length, partsZeroMark);
       });
       await client.settled();
 
-      // Update the document to a NEW version so the later check cites a brand-new contentHash.
+      // Update the document to a NEW version and advance mtime so same-size rewrite is reconciled.
       await writeFile(docPath, "Revenue was $200.");
+      const bumped = new Date(Date.now() + 5_000);
+      await utimes(docPath, bumped, bumped);
       await core.reconcileDocuments();
       await waitForDocuments(core, (docs) => {
         const now = docs.find((d) => d.id === doc.id);
@@ -1800,8 +1958,8 @@ describe("Check integrity after marks (#3961)", () => {
         const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
         );
-        const s2 = given.sentences.find((s) => s.text === "Revenue was $200.");
-        expect(s2).toBeDefined();
+        const s3 = given.sentences.find((s) => s.text === "Revenue was $200.");
+        expect(s3).toBeDefined();
         const { passages } = structured<{ passages: { passageId: string }[] }>(
           await agent.callTool({ name: "search", arguments: { query: "Revenue $200" } }),
         );
@@ -1819,7 +1977,7 @@ describe("Check integrity after marks (#3961)", () => {
             arguments: {
               mindId: mind.id,
               task: given.task,
-              results: [{ n: s2?.n, verdict: "supported", cites: [citations[0]?.cite ?? ""] }],
+              results: [{ n: s3?.n, verdict: "supported", cites: [citations[0]?.cite ?? ""] }],
             },
           }),
         );
@@ -1840,86 +1998,187 @@ describe("Check integrity after marks (#3961)", () => {
       } finally {
         db.close();
       }
-      expect(logLines.some((line) => line.includes("checks.retainEvidence.skipped"))).toBe(true);
+      expect(skippedLogs).toContainEqual(
+        expect.objectContaining({
+          mindId: mind.id,
+          markId: "legacy-zero-mark",
+          documentId: doc.id,
+          pageFrom: 0,
+          pageTo: 0,
+          reason: expect.any(String),
+        }),
+      );
+      expect(skippedLogs).toContainEqual(
+        expect.objectContaining({
+          mindId: mind.id,
+          markId: "legacy-parts-zero-mark",
+          documentId: doc.id,
+          pageFrom: 0,
+          pageTo: 0,
+          reason: expect.any(String),
+        }),
+      );
     } finally {
       await core.close();
     }
   });
 
-  // protects=#3961 blocker (b): keep-before-write keeps evidence before any mark is written; if retain fails for result #5 in a batch of 10, the other 9 land Supported with kept evidence, #5 lands not-checked (evidence-unkept), and a throwing post-edit prune never throws after marks were written; fails_when=#5 lands Supported without kept evidence or report throws after writing
-  it("keeps evidence before writing marks so a single failing retain in a batch of 10 lands only that sentence not-checked without throwing", () => {
-    const keptHashes = new Set<string>();
-    const retainErrors: unknown[] = [];
-    const { fragment, judged, goodCite } = makeDirectJudged(10, {
-      keepEvidence: (_mindId, versions) => {
-        // Verify no Supported mark for any of these versions has been written yet.
-        const writtenHashes = new Set(
-          markedSentences(fragment)
-            .filter(({ check }) => check.state === "supported")
-            .map(({ check }) => check.evidence?.contentHash ?? ""),
+  // protects=#3961 blocker (b) & item 5: through the real public core + retention path, if retaining evidence fails for sentence #5 in a batch of 10, the other 9 land Supported with kept evidence, #5 lands not-checked (evidence-unkept) without throwing, AI sees marked: 10 with next naming #5 not checked, and User activity counts 9 checked results (not 10); fails_when=#5 lands Supported without kept evidence, report throws, or User activity says 10 were checked
+  it("keeps evidence before writing marks so a single failing retain in a batch of 10 lands only that sentence not-checked without throwing", async () => {
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      {},
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      const docPaths = await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          writeSourceFile(
+            sources,
+            `fact-${i + 1}.md`,
+            `UniqueFact${i + 1} equals ${(i + 1) * 100}.`,
+          ),
+        ),
+      );
+      const docs = await addAndProcess(core, docPaths);
+      expect(docs).toHaveLength(10);
+      const doc5 = docs[4];
+      if (!doc5) throw new Error("Doc 5 missing.");
+
+      const folder = await core.createLibraryGroup({ name: "KeepBeforeWrite", description: "" });
+      for (const doc of docs) await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [folder.id],
+      });
+
+      const mind = await core.createMind({ title: "Ten facts", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(
+        client,
+        Array.from({ length: 10 }, (_, i) => note(`UniqueFact${i + 1} equals ${(i + 1) * 100}.`)),
+      );
+      await client.settled();
+
+      await core.askAgent({ pairingId: pairing.id, mindId: mind.id, ask: { kind: "check" } });
+      const endedAsks: AskedCheckEnd[] = [];
+      core.on("agents.askedCheckEnded", (end) => endedAsks.push(end));
+
+      // Install a real SQLite trigger on retained_versions that rejects ONLY doc5.
+      const triggerDb = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        triggerDb.run(
+          `CREATE TRIGGER fail_retain_doc5 BEFORE INSERT ON retained_versions
+           WHEN NEW.document_id = '${doc5.id}'
+           BEGIN
+             SELECT RAISE(ABORT, 'Simulated retain failure on doc 5');
+           END`,
         );
-        for (const v of versions) {
-          expect(writtenHashes.has(v.contentHash)).toBe(false);
-        }
-        if (versions.some((v) => v.contentHash === "hash-fail-5")) {
-          return { ok: false, reason: "Simulated retain failure on sentence 5." };
-        }
-        for (const v of versions) keptHashes.add(v.contentHash);
-        return { ok: true };
-      },
-      retainEvidence: () => {
-        throw new Error("Post-edit prune failure must not throw after marks were written.");
-      },
-      onRetainError: (_mindId, error) => {
-        retainErrors.push(error);
-      },
-    });
-
-    const task = judged.task("mind-10", new Set(["doc-1"]));
-    expect(task.ok).toBe(true);
-    if (!task.ok) return;
-
-    const results = task.value.sentences.map(({ n }) => ({
-      n,
-      verdict: "supported" as const,
-      evidence: [
-        {
-          ...goodCite,
-          contentHash: n === 5 ? "hash-fail-5" : `hash-ok-${n}`,
-        },
-      ],
-      explanation: `Sentence ${n} is supported.`,
-    }));
-
-    const landed = judged.land("mind-10", new Set(["doc-1"]), "Claude", task.value.task, results);
-    expect(landed.ok).toBe(true);
-    if (!landed.ok) return;
-
-    expect(landed.value.marked).toBe(10);
-    expect(landed.value.unconfirmed).toEqual([]);
-    expect(landed.value.evidenceUnkept).toEqual([
-      {
-        n: 5,
-        cite: { document: "Doc", pageFrom: 1, pageTo: 1 },
-        reason: "Simulated retain failure on sentence 5.",
-        ended: true,
-      },
-    ]);
-    expect(retainErrors).toHaveLength(1);
-
-    const marks = markedSentences(fragment);
-    expect(marks).toHaveLength(10);
-    for (let i = 1; i <= 10; i++) {
-      const mark = marks.find(({ check }) => check.text === `Sentence ${i} states fact ${i}.`);
-      expect(mark).toBeDefined();
-      if (i === 5) {
-        expect(mark?.check.state).toBe("not-checked");
-        expect(mark?.check.reason).toBe("evidence-unkept");
-        expect(keptHashes.has("hash-fail-5")).toBe(false);
-      } else {
-        expect(mark?.check.state).toBe("supported");
-        expect(keptHashes.has(`hash-ok-${i}`)).toBe(true);
+      } finally {
+        triggerDb.close();
       }
+
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        expect(given.sentences).toHaveLength(10);
+
+        const citeTokens: string[] = [];
+        for (let i = 1; i <= 10; i++) {
+          const text = `UniqueFact${i} equals ${i * 100}.`;
+          const { passages } = structured<{ passages: { passageId: string }[] }>(
+            await agent.callTool({ name: "search", arguments: { query: `UniqueFact${i}` } }),
+          );
+          const { citations } = structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: {
+                citations: [{ passageId: passages[0]?.passageId ?? "", quote: text }],
+              },
+            }),
+          );
+          citeTokens.push(citations[0]?.cite ?? "");
+        }
+
+        const rep = structured<{
+          marked: number;
+          unconfirmed: number[];
+          next: string | null;
+        }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mind.id,
+              task: given.task,
+              results: given.sentences.map(({ n }, idx) => ({
+                n,
+                verdict: "supported",
+                cites: [citeTokens[idx] ?? ""],
+                explanation: `Fact ${idx + 1} matches source.`,
+              })),
+            },
+          }),
+        );
+        // Item 5: AI's numeric `marked` stays 10, while `next` plainly states sentence 5 was marked not checked.
+        expect(rep.marked).toBe(10);
+        expect(rep.unconfirmed).toEqual([]);
+        expect(rep.next).toContain("Sentence 5 was marked not checked");
+        expect(rep.next).not.toContain("10 checked");
+      } finally {
+        await agent.close();
+      }
+
+      // User-facing activity counts only the 9 checked marks (never saying 10 when 1 wasn't checked).
+      const reportActivity = (await core.listAgentActivity(pairing.id)).find(
+        (each) => each.tool === "report_check",
+      );
+      expect(reportActivity?.count).toBe(9);
+      expect(endedAsks).toContainEqual({
+        pairingId: pairing.id,
+        mindId: mind.id,
+        unkept: 1,
+      });
+
+      await client.settled();
+      const marks = markedSentences(client.blocks);
+      expect(marks).toHaveLength(10);
+      for (let i = 1; i <= 10; i++) {
+        const mark = marks.find(({ check }) => check.text === `UniqueFact${i} equals ${i * 100}.`);
+        expect(mark).toBeDefined();
+        if (i === 5) {
+          expect(mark?.check.state).toBe("not-checked");
+          expect(mark?.check.reason).toBe("evidence-unkept");
+          expect(mark?.check.evidence).toBeNull();
+        } else {
+          expect(mark?.check.state).toBe("supported");
+        }
+      }
+
+      // Real SQLite retained_versions holds all 9 kept docs and NOT doc5.
+      const verifyDb = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        const retainedDocIds = new Set(
+          verifyDb
+            .all<{ document_id: string }>(
+              "SELECT document_id FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
+              [mind.id],
+            )
+            .map((row) => row.document_id),
+        );
+        expect(retainedDocIds.has(doc5.id)).toBe(false);
+        for (const doc of docs) {
+          if (doc.id !== doc5.id) expect(retainedDocIds.has(doc.id)).toBe(true);
+        }
+      } finally {
+        verifyDb.close();
+      }
+    } finally {
+      await core.close();
     }
   });
 
@@ -2283,55 +2542,123 @@ describe("Check integrity after marks (#3961)", () => {
     expect(run2Aborted).toBe(false);
   });
 
-  // protects=#3961 item 6: reporting another sentence (#58) between two identical bad-evidence reports of sentence #57 keeps #57's refusal history intact so its second bad report settles not-checked (evidence-unkept); fails_when=an intervening report on another sentence wipes #57's history
-  it("keeps per-sentence refusal history across intervening reports on other sentences", () => {
-    const { fragment, judged, goodCite } = makeDirectJudged(60);
-    const task = judged.task("mind-60", new Set(["doc-1"]));
-    expect(task.ok).toBe(true);
-    if (!task.ok) return;
+  // protects=#3961 item 6: reporting another sentence (#58) between two identical bad-evidence reports of sentence #57 keeps #57's refusal history intact so its second bad report settles not-checked (evidence-unkept) on the public path; fails_when=an intervening report on another sentence wipes #57's history
+  it("keeps per-sentence refusal history across intervening reports on other sentences", async () => {
+    const GOOD_TEXT = "Revenue was $100.";
+    const BAD_TEXT = "Costs were $40.";
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      {},
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      const [goodDoc, badDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "good.md", GOOD_TEXT),
+        await writeSourceFile(sources, "bad.md", BAD_TEXT),
+      ]);
+      if (!goodDoc || !badDoc) throw new Error("Documents missing.");
+      const folder = await core.createLibraryGroup({ name: "Intervene", description: "" });
+      await core.assignDocumentGroup(goodDoc.id, folder.id);
+      await core.assignDocumentGroup(badDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [folder.id],
+      });
 
-    const reversedCite: Citation = { ...goodCite, pageFrom: 5, pageTo: 1 };
-    const first57 = judged.land(
-      "mind-60",
-      new Set(["doc-1"]),
-      "Claude",
-      task.value.task,
-      [{ n: 57, verdict: "supported", evidence: [reversedCite], explanation: "Bad cite." }],
-      null,
-      undefined,
-      "run-60",
-    );
-    expect(first57.ok && first57.value.evidenceUnkept[0]?.ended).toBe(false);
+      const mind = await core.createMind({ title: "Sixty sentences", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(
+        client,
+        Array.from({ length: 60 }, (_, i) => note(`Sentence ${i + 1} states fact ${i + 1}.`)),
+      );
+      await client.settled();
 
-    // Intervening report on sentence #58 must NOT reset sentence #57's refusal count.
-    const report58 = judged.land(
-      "mind-60",
-      new Set(["doc-1"]),
-      "Claude",
-      task.value.task,
-      [{ n: 58, verdict: "supported", evidence: [goodCite], explanation: "Good cite." }],
-      null,
-      undefined,
-      "run-60",
-    );
-    expect(report58.ok && report58.value.marked).toBe(1);
+      await core.askAgent({ pairingId: pairing.id, mindId: mind.id, ask: { kind: "check" } });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const pGood = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Revenue $100" } }),
+        ).passages[0]?.passageId;
+        const pBad = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Costs $40" } }),
+        ).passages[0]?.passageId;
+        const minted = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [
+                { passageId: pGood ?? "", quote: GOOD_TEXT },
+                { passageId: pBad ?? "", quote: BAD_TEXT },
+              ],
+            },
+          }),
+        );
+        const goodToken = minted.citations[0]?.cite ?? "";
+        const badToken = minted.citations[1]?.cite ?? "";
+        corruptCitationRange(dataDir, badToken, 3, null);
 
-    const second57 = judged.land(
-      "mind-60",
-      new Set(["doc-1"]),
-      "Claude",
-      task.value.task,
-      [{ n: 57, verdict: "supported", evidence: [reversedCite], explanation: "Same bad cite." }],
-      null,
-      undefined,
-      "run-60",
-    );
-    expect(second57.ok && second57.value.evidenceUnkept[0]?.ended).toBe(true);
-    const mark57 = markedSentences(fragment).find(
-      ({ check }) => check.text === "Sentence 57 states fact 57.",
-    );
-    expect(mark57?.check.state).toBe("not-checked");
-    expect(mark57?.check.reason).toBe("evidence-unkept");
+        const given = structured<{ task: string }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        const first57 = structured<{ unconfirmed: number[] }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mind.id,
+              task: given.task,
+              results: [
+                { n: 57, verdict: "supported", cites: [badToken], explanation: "Bad cite." },
+              ],
+            },
+          }),
+        );
+        expect(first57.unconfirmed).toEqual([57]);
+
+        // Intervening report on sentence #58 must NOT reset sentence #57's refusal count.
+        const report58 = structured<{ marked: number }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mind.id,
+              task: given.task,
+              results: [
+                { n: 58, verdict: "supported", cites: [goodToken], explanation: "Good cite." },
+              ],
+            },
+          }),
+        );
+        expect(report58.marked).toBe(1);
+
+        const second57 = structured<{ unconfirmed: number[]; next: string | null }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mind.id,
+              task: given.task,
+              results: [
+                { n: 57, verdict: "supported", cites: [badToken], explanation: "Same bad cite." },
+              ],
+            },
+          }),
+        );
+        expect(second57.unconfirmed).toEqual([]);
+        expect(second57.next).toContain("marked not checked");
+
+        await client.settled();
+        const mark57 = markedSentences(client.blocks).find(
+          ({ check }) => check.text === "Sentence 57 states fact 57.",
+        );
+        expect(mark57?.check.state).toBe("not-checked");
+        expect(mark57?.check.reason).toBe("evidence-unkept");
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
   });
 
   // protects=#3961 item 8: an unknown sentence number (999) in report_check is named in the answer rather than silently dropped; fails_when=n: 999 is ignored with no feedback
@@ -2397,57 +2724,652 @@ describe("Check integrity after marks (#3961)", () => {
     }
   });
 
-  // protects=#3961: finalizeUnkept without a share skips a sentence that received a newer settled verdict after the pending evidence failure; fails_when=finalizeUnkept overwrites the newer verdict with not-checked
-  it("does not overwrite a newer settled verdict when finalizeUnkept runs without a share", () => {
-    const { fragment, judged, goodCite } = makeDirectJudged(2);
-    const task = judged.task("mind-fin", new Set(["doc-1"]));
-    expect(task.ok).toBe(true);
-    if (!task.ok) return;
-
-    const reversedCite: Citation = { ...goodCite, pageFrom: 5, pageTo: 1 };
-    const first = judged.land(
-      "mind-fin",
-      new Set(["doc-1"]),
-      "Claude",
-      task.value.task,
-      [{ n: 1, verdict: "supported", evidence: [reversedCite], explanation: "Bad cite." }],
-      null,
-      undefined,
-      "run-a",
+  // protects=#3961 & PR review 4735690089: neither a repeated bad-evidence report nor finalizeUnkept overwrites a newer settled verdict written after the first bad-evidence refusal; fails_when=either path replaces the newer Supported mark with not-checked
+  it("does not overwrite a newer settled verdict on repeated bad-evidence report or finalization", async () => {
+    const GOOD_TEXT = "Revenue was $100.";
+    const BAD_TEXT = "Costs were $40.";
+    let clockMs = Date.parse("2026-11-30T00:00:00.000Z");
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      { now: () => new Date(clockMs) },
+      { modelSetUp: false },
     );
-    expect(first.ok && first.value.evidenceUnkept[0]?.ended).toBe(false);
+    try {
+      const sources = await createSourceFolder();
+      const [goodDoc, badDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "good.md", GOOD_TEXT),
+        await writeSourceFile(sources, "bad.md", BAD_TEXT),
+      ]);
+      if (!goodDoc || !badDoc) throw new Error("Documents missing.");
+      const folder = await core.createLibraryGroup({ name: "NewerGuard", description: "" });
+      await core.assignDocumentGroup(goodDoc.id, folder.id);
+      await core.assignDocumentGroup(badDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [folder.id],
+      });
 
-    // Another check (e.g. built-in check) lands a valid Supported mark on sentence 1.
-    const block = fragment.get(0);
-    if (!(block instanceof Y.XmlElement)) throw new Error("Block missing.");
-    markSentence(block, 0, "Sentence 1 states fact 1.".length, {
-      id: "newer-settled-mark",
-      request: "req-newer",
-      action: "check-against-documents",
-      state: "supported",
-      reason: null,
-      detail: null,
-      providerId: null,
-      modelId: "Built-in",
-      text: "Sentence 1 states fact 1.",
-      evidence: goodCite,
-      says: "Supported.",
-      unsupported: null,
-      calculation: null,
-      citedCaseUnchecked: false,
-      citedCaseFound: false,
-      scope: { folderId: null, widened: false },
-      versions: [{ documentId: "doc-1", contentHash: "hash-1" }],
-      excluded: [],
-      checkedAt: "2026-11-29T00:01:00.000Z",
+      const mindRepeat = await core.createMind({ title: "Newer repeat", folderId: folder.id });
+      const clientRepeat = await connectToMind(core, mindRepeat.id);
+      writeMind(clientRepeat, [
+        note("Sentence 1 states fact 1."),
+        note("Sentence 2 states fact 2."),
+      ]);
+      await clientRepeat.settled();
+
+      const mindTimeout = await core.createMind({ title: "Newer timeout", folderId: folder.id });
+      const clientTimeout = await connectToMind(core, mindTimeout.id);
+      writeMind(clientTimeout, [
+        note("Sentence 1 states fact 1."),
+        note("Sentence 2 states fact 2."),
+      ]);
+      await clientTimeout.settled();
+
+      await core.askAgent({ pairingId: pairing.id, mindId: mindRepeat.id, ask: { kind: "check" } });
+      await core.askAgent({
+        pairingId: pairing.id,
+        mindId: mindTimeout.id,
+        ask: { kind: "check" },
+      });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const pBad = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Costs $40" } }),
+        ).passages[0]?.passageId;
+        const badToken =
+          structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: { citations: [{ passageId: pBad ?? "", quote: BAD_TEXT }] },
+            }),
+          ).citations[0]?.cite ?? "";
+        corruptCitationRange(dataDir, badToken, 3, null);
+
+        // Case A (4735690089): first bad report on sentence 1 -> newer Supported mark written ->
+        // repeating the same bad report skips overwriting the newer Supported verdict.
+        const givenRepeat = structured<{ task: string }>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: mindRepeat.id },
+          }),
+        );
+        const firstRepeat = structured<{ unconfirmed: number[] }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mindRepeat.id,
+              task: givenRepeat.task,
+              results: [
+                { n: 1, verdict: "supported", cites: [badToken], explanation: "Bad cite." },
+              ],
+            },
+          }),
+        );
+        expect(firstRepeat.unconfirmed).toEqual([1]);
+
+        const writeNewerSupported = (
+          client: Awaited<ReturnType<typeof connectToMind>>,
+          markId: string,
+        ) => {
+          client.doc.transact(() => {
+            const block = client.blocks.get(0);
+            if (!(block instanceof Y.XmlElement)) throw new Error("Block missing.");
+            markSentence(block, 0, "Sentence 1 states fact 1.".length, {
+              id: markId,
+              request: "req-newer",
+              action: "check-against-documents",
+              state: "supported",
+              reason: null,
+              detail: null,
+              providerId: null,
+              modelId: "Built-in",
+              text: "Sentence 1 states fact 1.",
+              evidence: {
+                passageId: "p-good",
+                documentId: goodDoc.id,
+                documentName: goodDoc.name,
+                contentHash: goodDoc.contentHash ?? "hash",
+                pageFrom: 1,
+                pageTo: 1,
+                location: { kind: "page", from: 1, to: 1 },
+                quote: GOOD_TEXT,
+                check: "found",
+                checkReason: null,
+              },
+              says: "Supported.",
+              unsupported: null,
+              calculation: null,
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              scope: { folderId: folder.id, widened: false },
+              versions: [{ documentId: goodDoc.id, contentHash: goodDoc.contentHash ?? "hash" }],
+              excluded: [],
+              checkedAt: "2026-11-30T00:01:00.000Z",
+            });
+          });
+        };
+
+        writeNewerSupported(clientRepeat, "newer-repeat-mark");
+        await clientRepeat.settled();
+
+        // Repeat the same bad report on sentence 1: newer-verdict guard must keep Supported intact.
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mindRepeat.id,
+              task: givenRepeat.task,
+              results: [
+                {
+                  n: 1,
+                  verdict: "supported",
+                  cites: [badToken],
+                  explanation: "Repeated bad cite.",
+                },
+              ],
+            },
+          }),
+        );
+        await clientRepeat.settled();
+        const markRepeat = markedSentences(clientRepeat.blocks).find(
+          ({ check }) => check.text === "Sentence 1 states fact 1.",
+        );
+        expect(markRepeat?.check.state).toBe("supported");
+        expect(markRepeat?.check.id).toBe("newer-repeat-mark");
+
+        // Case B: first bad report on mindTimeout -> newer Supported mark written -> ask expires
+        // (triggering finalizeUnkept) -> newer Supported verdict stays intact and unkept is 0.
+        const givenTimeout = structured<{ task: string }>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: mindTimeout.id },
+          }),
+        );
+        const firstTimeout = structured<{ unconfirmed: number[] }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mindTimeout.id,
+              task: givenTimeout.task,
+              results: [
+                { n: 1, verdict: "supported", cites: [badToken], explanation: "Bad cite." },
+              ],
+            },
+          }),
+        );
+        expect(firstTimeout.unconfirmed).toEqual([1]);
+
+        writeNewerSupported(clientTimeout, "newer-timeout-mark");
+        await clientTimeout.settled();
+
+        const endedAsks: AskedCheckEnd[] = [];
+        core.on("agents.askedCheckEnded", (end) => endedAsks.push(end));
+        clockMs += ASKED_CHECK_MS + 1_000;
+        // Touch the expired ask through check_mind_yourself to trigger expiry and finalization.
+        refusal(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: mindTimeout.id },
+          }),
+        );
+        expect(endedAsks).toContainEqual({
+          pairingId: pairing.id,
+          mindId: mindTimeout.id,
+          reason: "timeout",
+        });
+        await clientTimeout.settled();
+        const markTimeout = markedSentences(clientTimeout.blocks).find(
+          ({ check }) => check.text === "Sentence 1 states fact 1.",
+        );
+        expect(markTimeout?.check.state).toBe("supported");
+        expect(markTimeout?.check.id).toBe("newer-timeout-mark");
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 blocker G (item 1): each parallel check run ends its own grant as soon as it settles, so Run A's token is refused and writes nothing while Run B is still working; fails_when=Run A's token stays valid until finish()
+  it("ends Run A's grant as soon as Run A settles while Run B keeps working", async () => {
+    const SOURCE = Array.from({ length: 15 }, (_, i) => `Metric ${i + 1} equals ${i + 100}.`).join(
+      " ",
+    );
+    let runCount = 0;
+    let runAServer: RunRequest["server"] | null = null;
+    const { promise: runADone, resolve: runADoneResolve } = Promise.withResolvers<void>();
+    const { promise: runBProceed, resolve: releaseRunB } = Promise.withResolvers<void>();
+    let runBMarked = 0;
+
+    const runner = makeRunner(async (agent, request) => {
+      const idx = ++runCount;
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = structured<{ task: string; sentences: { n: number }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const { passages } = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "Metric 1 Metric 15" } }),
+      );
+      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: { citations: [{ passageId: passages[0]?.passageId ?? "", quote: SOURCE }] },
+        }),
+      );
+      const token = citations[0]?.cite ?? "";
+
+      if (idx === 1) {
+        runAServer = request.server;
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: given.task,
+              results: given.sentences.map(({ n }) => ({
+                n,
+                verdict: "supported",
+                cites: [token],
+              })),
+            },
+          }),
+        );
+        await agent.close();
+        runADoneResolve();
+        return { kind: "finished", reply: "Run A done." };
+      }
+
+      // Run B waits while the test verifies Run A's token is rejected after Run A settles.
+      await runBProceed;
+      let batch = given;
+      while (batch.sentences.length > 0 && !request.signal.aborted) {
+        const rep = structured<{
+          marked: number;
+          task?: string;
+          sentences?: { n: number }[];
+        }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: batch.task,
+              results: batch.sentences.map(({ n }) => ({
+                n,
+                verdict: "supported",
+                cites: [token],
+              })),
+            },
+          }),
+        );
+        runBMarked += rep.marked;
+        if (rep.task && rep.sentences && rep.sentences.length > 0) {
+          batch = { task: rep.task, sentences: rep.sentences };
+        } else {
+          break;
+        }
+      }
+      await agent.close();
+      return { kind: "finished", reply: "Run B done." };
     });
 
-    const unkept = judged.finalizeUnkept("mind-fin", undefined, "run-a");
-    expect(unkept).toBe(0);
-    const mark = markedSentences(fragment).find(
-      ({ check }) => check.text === "Sentence 1 states fact 1.",
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: runner },
+      { modelSetUp: false },
     );
-    expect(mark?.check.state).toBe("supported");
-    expect(mark?.check.id).toBe("newer-settled-mark");
+    try {
+      const sources = await createSourceFolder();
+      const [doc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "metrics.md", SOURCE),
+      ]);
+      if (!doc) throw new Error("Document missing.");
+      const folder = await core.createLibraryGroup({ name: "Grants", description: "" });
+      await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: false,
+      });
+      const mind = await core.createMind({ title: "Fifteen metrics", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(
+        client,
+        Array.from({ length: 15 }, (_, i) => note(`Metric ${i + 1} equals ${i + 100}.`)),
+      );
+      await client.settled();
+
+      const ends: OwnAiCheckEnd[] = [];
+      core.on("agents.ownCheck", (end) => ends.push(end));
+      await core.checkWithOwnAi(mind.id);
+
+      await runADone;
+      // Wait for Run A's completion handler to revoke its grant while Run B is still blocked.
+      expect(runAServer).not.toBeNull();
+      let lateRefused = false;
+      await expect
+        .poll(async () => {
+          if (!runAServer) return false;
+          try {
+            const late = await connectLegacyAgent(runAServer);
+            try {
+              const res = (await late.callTool({
+                name: "check_mind_yourself",
+                arguments: { mindId: mind.id },
+              })) as { isError?: boolean };
+              if (res.isError) lateRefused = true;
+            } finally {
+              await late.close();
+            }
+          } catch {
+            lateRefused = true;
+          }
+          return lateRefused;
+        })
+        .toBe(true);
+      expect(ends).toHaveLength(0);
+
+      // Verify Run A's late call wrote no marks beyond Run A's own batch (3 sentences).
+      await client.settled();
+      expect(markedSentences(client.blocks)).toHaveLength(3);
+
+      // Now let Run B proceed: its own token must still work and finish the remaining sentences.
+      releaseRunB();
+      await expect.poll(() => ends.length).toBeGreaterThan(0);
+      expect(runBMarked).toBe(12);
+      expect(ends[0]).toEqual(
+        expect.objectContaining({ mindId: mind.id, outcome: "landed", problem: null }),
+      );
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 item 3: report_check captures one run key at the start of the report and uses it for both refusal tracking and landing even if the ask expires mid-report on a Note the pairing owns; fails_when=the second key lookup sees "own:" and loses the ask's refusal history
+  it("uses one captured run key for refusal tracking and landing when an ask expires mid-report", async () => {
+    const BAD_TEXT = "Costs were $40.";
+    const clockMs = Date.parse("2026-11-30T00:00:00.000Z");
+    let expireOnSecondRead = false;
+    let readsAfterArm = 0;
+
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      {
+        now: () => {
+          if (expireOnSecondRead) {
+            readsAfterArm++;
+            if (readsAfterArm >= 3) {
+              return new Date(clockMs + ASKED_CHECK_MS + 1_000);
+            }
+          }
+          return new Date(clockMs);
+        },
+      },
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      const [badDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "bad.md", BAD_TEXT),
+      ]);
+      if (!badDoc) throw new Error("Document missing.");
+      const folder = await core.createLibraryGroup({ name: "OneKey", description: "" });
+      await core.assignDocumentGroup(badDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [folder.id],
+        propose: true,
+      });
+
+      const agent = await connectLegacyAgent(launch);
+      try {
+        // Pairing creates the Note so it owns it even after the ask expires.
+        const created = structured<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Owned ask",
+              folderId: folder.id,
+              markdown: "Costs were $40.",
+            },
+          }),
+        );
+        const mindId = created.mindId;
+        await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+
+        const pBad = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Costs $40" } }),
+        ).passages[0]?.passageId;
+        const badToken =
+          structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: { citations: [{ passageId: pBad ?? "", quote: BAD_TEXT }] },
+            }),
+          ).citations[0]?.cite ?? "";
+        corruptCitationRange(dataDir, badToken, 3, null);
+
+        const given = structured<{ task: string }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        // Report 1 records the bad-evidence refusal under the active ask's run key.
+        const first = structured<{ unconfirmed: number[] }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: given.task,
+              results: [{ n: 1, verdict: "supported", cites: [badToken], explanation: "Bad." }],
+            },
+          }),
+        );
+        expect(first.unconfirmed).toEqual([1]);
+
+        // Arm mid-report expiry: the first clock read (withReportRefusal) sees the active ask;
+        // any second lookup inside reportCheck would see an expired ask ("own:").
+        expireOnSecondRead = true;
+        readsAfterArm = 0;
+        const second = structured<{ unconfirmed: number[]; next: string | null }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: given.task,
+              results: [
+                { n: 1, verdict: "supported", cites: [badToken], explanation: "Bad again." },
+              ],
+            },
+          }),
+        );
+        expect(second.unconfirmed).toEqual([]);
+        expect(second.next).toContain("marked not checked");
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 PR review 4735690073: when an asked-in-chat check times out with a sentence still waiting for repaired evidence, expiry finalizes it as not-checked (evidence-unkept) and reports unkept on the timeout event; fails_when=the sentence stays unmarked or timeout drops unkept
+  it("finalizes pending unkept evidence when an asked-in-chat check times out", async () => {
+    const BAD_TEXT = "Costs were $40.";
+    let clockMs = Date.parse("2026-11-30T00:00:00.000Z");
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      { now: () => new Date(clockMs) },
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      const [badDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "bad.md", BAD_TEXT),
+      ]);
+      if (!badDoc) throw new Error("Document missing.");
+      const folder = await core.createLibraryGroup({ name: "TimeoutUnkept", description: "" });
+      await core.assignDocumentGroup(badDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [folder.id],
+      });
+
+      const mind = await core.createMind({ title: "Timeout unkept", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [note("Costs were $40."), note("Other claim.")]);
+      await client.settled();
+
+      await core.askAgent({ pairingId: pairing.id, mindId: mind.id, ask: { kind: "check" } });
+      const endedAsks: AskedCheckEnd[] = [];
+      core.on("agents.askedCheckEnded", (end) => endedAsks.push(end));
+
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const pBad = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Costs $40" } }),
+        ).passages[0]?.passageId;
+        const badToken =
+          structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: { citations: [{ passageId: pBad ?? "", quote: BAD_TEXT }] },
+            }),
+          ).citations[0]?.cite ?? "";
+        corruptCitationRange(dataDir, badToken, 3, null);
+
+        const given = structured<{ task: string }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        const first = structured<{ unconfirmed: number[] }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mind.id,
+              task: given.task,
+              results: [
+                { n: 1, verdict: "supported", cites: [badToken], explanation: "Bad cite." },
+              ],
+            },
+          }),
+        );
+        expect(first.unconfirmed).toEqual([1]);
+
+        // Advance past the 30-minute ask limit and trigger expiry.
+        clockMs += ASKED_CHECK_MS + 1_000;
+        refusal(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        expect(endedAsks).toContainEqual({
+          pairingId: pairing.id,
+          mindId: mind.id,
+          reason: "timeout",
+          unkept: 1,
+        });
+
+        await client.settled();
+        const mark1 = markedSentences(client.blocks).find(
+          ({ check }) => check.text === "Costs were $40.",
+        );
+        expect(mark1?.check.state).toBe("not-checked");
+        expect(mark1?.check.reason).toBe("evidence-unkept");
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 PR review 4735690079: when batch 1 lands and later runs end cleanly leaving unchecked sentences after bounded recovery (e.g. next-draw failures), ownRun reports outcome: "failed", problem: "partly-checked" with the remaining count rather than "landed"; fails_when=finish() falls through to outcome: "landed"
+  it("reports partly-checked with remaining count when sentences stay unchecked after bounded recovery", async () => {
+    const SOURCE = Array.from({ length: 10 }, (_, i) => `Item ${i + 1} equals ${i + 10}.`).join(
+      " ",
+    );
+    let landedOnce = false;
+
+    const runner = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      if (!landedOnce) {
+        landedOnce = true;
+        const given = structured<{ task: string; sentences: { n: number }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        );
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Item 1 Item 10" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: { citations: [{ passageId: passages[0]?.passageId ?? "", quote: SOURCE }] },
+          }),
+        );
+        const token = citations[0]?.cite ?? "";
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: given.task,
+              results: given.sentences.map(({ n }) => ({
+                n,
+                verdict: "supported",
+                cites: [token],
+              })),
+            },
+          }),
+        );
+      }
+      await agent.close();
+      return { kind: "finished", reply: "Stopped after batch 1." };
+    });
+
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: runner },
+      { modelSetUp: false },
+    );
+    try {
+      const sources = await createSourceFolder();
+      const [doc] = await addAndProcess(core, [await writeSourceFile(sources, "items.md", SOURCE)]);
+      if (!doc) throw new Error("Document missing.");
+      const folder = await core.createLibraryGroup({ name: "Incomplete", description: "" });
+      await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing } = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: false,
+      });
+      const mind = await core.createMind({ title: "Ten items", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(
+        client,
+        Array.from({ length: 10 }, (_, i) => note(`Item ${i + 1} equals ${i + 10}.`)),
+      );
+      await client.settled();
+
+      const ends: OwnAiCheckEnd[] = [];
+      core.on("agents.ownCheck", (end) => ends.push(end));
+      await core.checkWithOwnAi(mind.id);
+      await expect.poll(() => ends.length).toBeGreaterThan(0);
+
+      expect(ends[0]).toEqual({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        outcome: "failed",
+        problem: "partly-checked",
+        unkept: 7,
+      });
+    } finally {
+      await core.close();
+    }
   });
 });

@@ -154,7 +154,11 @@ export type AskedInFront = NoteChangeApplied;
 
 export type RunGrant = CheckRun | ConversationRun;
 
-export function createAskedChecks(now: () => string, onEnd?: (end: AskedCheckEnd) => void) {
+export function createAskedChecks(
+  now: () => string,
+  onEnd?: (end: AskedCheckEnd) => void,
+  onExpire?: (mindId: string, runPrefix: string) => number,
+) {
   let askSeq = 0;
   const asked = new Map<
     string,
@@ -179,7 +183,13 @@ export function createAskedChecks(now: () => string, onEnd?: (end: AskedCheckEnd
     clearTimeout(current.timer);
     asked.delete(mindId);
     clearAskRefusals(mindId, current.runId);
-    onEnd?.({ pairingId: current.pairingId, mindId, reason: "timeout" });
+    const unkept = onExpire?.(mindId, `${current.runId}:`) ?? 0;
+    onEnd?.({
+      pairingId: current.pairingId,
+      mindId,
+      reason: "timeout",
+      ...(unkept > 0 && { unkept }),
+    });
   };
   return {
     /** The User asked `pairingId` to check the Note: the agent asked before it no longer may. */
