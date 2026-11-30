@@ -237,11 +237,11 @@ export interface WorkbookItemBasis {
 export interface ResolvedWorkbookBasis {
   /** Basis for every eligible per-cell workbook sentence, keyed by `workbookItemKey(blockId, occurrence, text)`. */
   items: ReadonlyMap<string, WorkbookItemBasis>;
-  /** Item keys (`workbookItemKey`) whose skips stand in the top-down DAG. */
+  /** Item keys (`workbookItemKey`) whose skips stand under the file-alone single-pass resolver. */
   activeSkippedItems: ReadonlySet<string>;
-  /** Exact `workbookSkipKey(...)` strings valid in the top-down DAG. */
+  /** Exact `workbookSkipKey(...)` strings valid under the file-alone single-pass resolver. */
   validSkipKeys: ReadonlySet<string>;
-  /** Whether the sentence is skipped in the resolved DAG. */
+  /** Whether the sentence is skipped under the resolved file-alone basis. */
   isSkipped(blockId: string, occurrence: number, text: string): boolean;
 }
 
@@ -428,14 +428,14 @@ function prepareWorkbook(
       const rowHasDataFigure =
         !row.isHeader && hasNonQualifierFigureInValueCol(row, table.headings);
       const isUnitLabelled = isWorkbookUnitLabelledRow(row, table.headings, hasDataFigures);
+      const isCrossSheetFraming =
+        isUnitLabelled || (!hasDataFigures && nonEmpty > 0 && nonEmpty <= 2);
       const isOwnSheetFraming =
         row.isHeader ||
         isWorkbookSectionRow(texts) ||
         (row.cells.length > 1 && nonEmpty === 1 && !hasTyped && !hasFormula) ||
-        isUnitLabelled ||
+        isCrossSheetFraming ||
         (hasDataFigures && nonEmpty > 0 && !rowHasDataFigure);
-      const isCrossSheetFraming =
-        isUnitLabelled || (!hasDataFigures && nonEmpty > 0 && nonEmpty <= 2);
 
       const rowItems: IndexedItem[] = [];
 

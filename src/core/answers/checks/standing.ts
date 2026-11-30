@@ -166,7 +166,7 @@ export function workbookTablesFromBlocks(
 
 /**
  * Resolves the unified per-cell workbook basis and active skips for `blocks` using the shared
- * top-down DAG algorithm (#3920).
+ * file-alone single-pass resolver (#3920).
  */
 export function resolveWorkbookBasisFromBlocks(
   blocks: Y.XmlFragment,

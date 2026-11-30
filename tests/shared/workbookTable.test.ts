@@ -982,4 +982,166 @@ describe("workbookTable shared rules (#3920)", () => {
     expect(hashWorkbookTables(snapA)).toBe(hashWorkbookTables(snapA2));
     expect(hashWorkbookTables(snapA)).not.toBe(hashWorkbookTables(snapB));
   });
+
+  test("2-cell non-unit banner above 4-col Findings invalidates Findings itself and P&L while 4-cell rows stay isolated", () => {
+    const mkCell = (id: string, text: string, isTyped = false) => ({
+      blockId: id,
+      text,
+      isFormula: false,
+      isTyped,
+      sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
+    });
+    const build = (opts: { banner?: string; leaseStatus?: string }): WorkbookTableInput[] => [
+      {
+        caption: "Findings",
+        headings: ["Item", "Status", "Owner", "Notes"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [
+              mkCell("h1", "Item"),
+              mkCell("h2", "Status"),
+              mkCell("h3", "Owner"),
+              mkCell("h4", "Notes"),
+            ],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("b1", "Convention"),
+              mkCell("b2", opts.banner ?? "Reported in thousands of pounds"),
+              mkCell("b3", ""),
+              mkCell("b4", ""),
+            ],
+          },
+          {
+            excelRow: 3,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("r3a", "Lease"),
+              mkCell("r3b", opts.leaseStatus ?? "Open"),
+              mkCell("r3c", "Legal"),
+              mkCell("r3d", "Audit p.4"),
+            ],
+          },
+          {
+            excelRow: 4,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("r4a", "Tax"),
+              mkCell("r4b", "Closed"),
+              mkCell("r4c", "Finance"),
+              mkCell("r4d", "Audit p.9"),
+            ],
+          },
+        ],
+      },
+      {
+        caption: "P&L",
+        headings: ["Item", "Amount"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 2,
+            isHeader: true,
+            cells: [mkCell("ph1", "Item"), mkCell("ph2", "Amount")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 2,
+            isHeader: false,
+            cells: [mkCell("p2a", "Revenue"), mkCell("p2b", "120", true)],
+          },
+        ],
+      },
+    ];
+
+    const base = resolveWorkbookBasis(build({}), undefined, new Set());
+    const baseLease = base.items.get(workbookItemKey("r3b", 0, "Open"))?.basisHash;
+    const baseTax = base.items.get(workbookItemKey("r4b", 0, "Closed"))?.basisHash;
+    const baseRev = base.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash;
+
+    // Editing the 2-cell non-unit-labelled banner invalidates both Findings rows and P&L!
+    const afterBanner = resolveWorkbookBasis(
+      build({ banner: "Reported in millions of pounds" }),
+      undefined,
+      new Set(),
+    );
+    expect(afterBanner.items.get(workbookItemKey("r3b", 0, "Open"))?.basisHash).not.toBe(baseLease);
+    expect(afterBanner.items.get(workbookItemKey("r4b", 0, "Closed"))?.basisHash).not.toBe(baseTax);
+    expect(afterBanner.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash).not.toBe(baseRev);
+
+    // Editing a 4-cell Findings row isolates to that row (keeps sibling Findings row & P&L intact).
+    const afterLeaseEdit = resolveWorkbookBasis(
+      build({ leaseStatus: "Resolved" }),
+      undefined,
+      new Set(),
+    );
+    expect(afterLeaseEdit.items.get(workbookItemKey("r4b", 0, "Closed"))?.basisHash).toBe(baseTax);
+    expect(afterLeaseEdit.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash).toBe(baseRev);
+  });
+
+  test("numbered row on 2-col Notes invalidates Row 2 on Notes itself as well as P&L", () => {
+    const mkCell = (id: string, text: string, isTyped = false) => ({
+      blockId: id,
+      text,
+      isFormula: false,
+      isTyped,
+      sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
+    });
+    const build = (note1: string): WorkbookTableInput[] => [
+      {
+        caption: "Notes",
+        headings: [],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("n1a", "1", true), mkCell("n1b", note1)],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("n2a", "2", true), mkCell("n2b", "Prepared under IFRS")],
+          },
+        ],
+      },
+      {
+        caption: "P&L",
+        headings: ["Item", "Amount"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 2,
+            isHeader: true,
+            cells: [mkCell("ph1", "Item"), mkCell("ph2", "Amount")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 2,
+            isHeader: false,
+            cells: [mkCell("p2a", "Revenue"), mkCell("p2b", "120", true)],
+          },
+        ],
+      },
+    ];
+
+    const base = resolveWorkbookBasis(build("Figures are in £ thousands"), undefined, new Set());
+    const baseNote2 = base.items.get(workbookItemKey("n2b", 0, "Prepared under IFRS"))?.basisHash;
+    const baseRev = base.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash;
+
+    const after = resolveWorkbookBasis(build("Figures are in £ millions"), undefined, new Set());
+    expect(after.items.get(workbookItemKey("n2b", 0, "Prepared under IFRS"))?.basisHash).not.toBe(
+      baseNote2,
+    );
+    expect(after.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash).not.toBe(baseRev);
+  });
 });
