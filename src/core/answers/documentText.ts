@@ -34,9 +34,14 @@ export function withoutOverlap(passages: readonly WindowedPassage[]): WindowedPa
     let text = passage.text;
     if (previous && previous.documentId === passage.documentId) {
       const before = previous.text;
-      const probe = text.slice(0, OVERLAP_PROBE);
+      // Passages overlap by whole lines, so a first line shorter than the probe is matched
+      // whole, from the start of a line: a heading alone was repeated (#3970).
+      const lineEnd = text.indexOf("\n");
+      const short = lineEnd > 0 && lineEnd < OVERLAP_PROBE;
+      const probe = text.slice(0, short ? lineEnd : OVERLAP_PROBE);
       for (let at = before.indexOf(probe); at >= 0; at = before.indexOf(probe, at + 1)) {
-        if (text.startsWith(before.slice(at))) {
+        const fromLine = !short || at === 0 || before[at - 1] === "\n";
+        if (fromLine && text.startsWith(before.slice(at))) {
           text = text.slice(before.length - at).trimStart();
           break;
         }

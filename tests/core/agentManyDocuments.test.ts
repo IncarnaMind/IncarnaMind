@@ -707,21 +707,34 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
+  // protects=a short line two Passages share is counted once, as it was written once; fails_when=the line that ends one Passage and starts the next, shorter than the overlap is looked for by, is counted twice
+  it("counts a short line two Passages share once", async () => {
+    const agent = await inNoFolder({
+      "Gates.md": `# Gates\n\n${"Ferries ran late in the fog, ".repeat(50)}and on.\n\nThe gate closed.\n\n${"Buses waited by the quay, ".repeat(50)}and on.`,
+    });
+    const found = await call<Found>(agent, "search", { phrases: ["gate closed"] });
+    const gates = found.out.documents.find((each) => each.document === "Gates");
+    expect((gates?.sentences ?? []).map((each) => each.quote)).toEqual(["The gate closed."]);
+    expect(gates?.more).toBeUndefined();
+    await agent.close();
+  });
+
   // protects=a phrase's words are found as whole words, as the words are read, and a sentence too long to quote never takes the place of one that can be quoted; fails_when="cat" finds "concatenate", "200 passengers" finds "4,200 passengers", or three long sentences leave the phrase with no quote at all
   it("finds whole words, and quotes a short sentence past long ones", async () => {
     const long = (at: number) =>
       `The harbour fee rose in district ${at} ${Array.from({ length: 70 }, (_, each) => `berth ${each + 1} paid more`).join(", ")}.`;
     const agent = await inNoFolder({
-      "Fees.md": `# Fees\n\n${long(1)}\n\n${long(2)}\n\n${long(3)}\n\nThe harbour fee was 40 pounds.\n\nA cat sleeps. We concatenate records.\n\nThe hall held 4,200 passengers. The ferry held 200 passengers.`,
+      "Fees.md": `# Fees\n\n${long(1)}\n\n${long(2)}\n\n${long(3)}\n\nThe harbour fee was 40 pounds.\n\nA cat sleeps. We concatenate records.\n\nThe hall held 4,200 passengers. The ferry held 200 passengers.\n\nThe toll was 12,345. The toll was 12.`,
     });
     const found = await call<Found>(agent, "search", {
-      phrases: ["harbour fee", "cat", "200 passengers"],
+      phrases: ["harbour fee", "cat", "200 passengers", "toll was 12"],
     });
     const fees = found.out.documents.find((each) => each.document === "Fees");
     expect((fees?.sentences ?? []).map((each) => each.quote)).toEqual([
       "The harbour fee was 40 pounds.",
       "A cat sleeps.",
       "The ferry held 200 passengers.",
+      "The toll was 12.",
     ]);
     expect(fees?.sentences?.every((each) => each.cite !== undefined)).toBe(true);
     expect(fees?.more).toBe(3);
@@ -822,9 +835,9 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
-  // protects=a listing too long for one answer, cut to fit, still gives each Folder's parts and its Documents not read; fails_when=the Folder comes without parts once its Notes don't all fit, and the agent reads its Documents one by one
+  // protects=a listing too long for one answer, cut to fit, still gives each Folder's parts and its Documents not read, and a Folder that changed before its next page is read by the count the first page gave is refused; fails_when=the Folder comes without parts once its Notes don't all fit, or a part is read from a plan the agent was never given
   it("keeps a Folder's parts in a listing cut to fit", async () => {
-    const { core, agent, folder } = await reports(37);
+    const { core, agent, folder, documents } = await reports(37);
     for (let at = 0; at < 300; at += 1) {
       await core.createMind({
         title: `Harbour review ${at} ${"of the terminal's sailings, staff and costs ".repeat(3)}`,
@@ -834,6 +847,20 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     const listed = await call<Listed>(agent, "list_minds", {});
     expect(listed.out.left).toBeDefined();
     expect(listed.out.folders.find((each) => each.id === folder.id)?.parts).toBeGreaterThan(0);
+
+    // A Folder that changed before the listing's next page keeps no count from the first.
+    const after = listed.out.left?.match(/after “([^”]+)”/)?.[1];
+    expect(after).toBeDefined();
+    const moved = documents[0];
+    if (!moved) throw new Error("No Document.");
+    await core.assignDocumentGroup(moved.id, null);
+    await call<Listed>(agent, "list_minds", { after });
+    const stale = await agent.callTool({
+      name: "read_passages",
+      arguments: { folderId: folder.id, part: 1 },
+    });
+    expect(stale.isError).toBe(true);
+    expect(resultText(stale)).toContain("call list_minds again");
     await agent.close();
   });
 

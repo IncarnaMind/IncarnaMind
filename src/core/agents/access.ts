@@ -3446,9 +3446,11 @@ export function createAgentAccess(
     const pageOf = (each: (typeof listed)[number]) => `${each.document.id}@${each.version}`;
     const toldBefore = listedBefore?.slice(0, from);
     const stillBefore = listed.slice(0, from);
+    // A next page whose pages before are no longer known is refused too: it could skip one.
     if (
-      toldBefore !== undefined &&
-      (stillBefore.length !== toldBefore.length ||
+      from > 0 &&
+      (toldBefore === undefined ||
+        stillBefore.length !== toldBefore.length ||
         stillBefore.some((each, index) => pageOf(each) !== toldBefore[index]))
     ) {
       throw new AgentRefusedError("changed", t("agents.search.phrasesChanged"));
@@ -7150,8 +7152,12 @@ export function createAgentAccess(
         const held = deps.noteTranscripts();
         const reach = new Set(scopeOf(pairing, undefined));
         let room = MAX_LISTED_PART_CHARS;
+        // A later page of the listing keeps a count an earlier page gave unless the Folder changed.
+        const countedBefore: typeof listedPlans = after === null ? new Map() : listedPlans;
         listedPlans = new Map();
         const partsIn = (folderId: string) => {
+          const counted = countedBefore.get(folderId);
+          if (counted !== undefined) listedPlans.set(folderId, "changed");
           const documentIds = filedIn(folderId, reach);
           const unread = unreadOf(documentIds);
           const line = unreadLine(unread, documentIds.length);
@@ -7169,7 +7175,10 @@ export function createAgentAccess(
           const { plan, chars } = partsOf(readIds, true, room);
           room -= chars;
           if (plan === null || plan.length === 0) return said;
-          listedPlans.set(folderId, { key: readIds.join(","), plan });
+          const key = readIds.join(",");
+          if (counted === undefined || (counted !== "changed" && counted.key === key)) {
+            listedPlans.set(folderId, { key, plan });
+          }
           return { parts: plan.length, ...said };
         };
         const transcripts = new Set(held.map((each) => each.documentId));

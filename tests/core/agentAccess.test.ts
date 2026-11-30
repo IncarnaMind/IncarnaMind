@@ -1099,6 +1099,9 @@ describe("a phrase search the agent stops (#3970)", () => {
     await expect(
       access.searchPhrases({ phrases: ["spring tides"], from: first.nextFrom }),
     ).rejects.toThrow("from 0 again");
+    await expect(
+      access.searchPhrases({ phrases: ["no such words"], from: first.nextFrom }),
+    ).rejects.toThrow("from 0 again");
   });
 
   // protects=a search names as not read only the Documents it searched, never one filed in its Folder while it ran; fails_when=a Document added during the search is counted and named as one it couldn't read
