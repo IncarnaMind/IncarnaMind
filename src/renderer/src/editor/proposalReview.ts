@@ -139,6 +139,16 @@ function targetTextOf(node: ProseMirrorNode): string {
   return text;
 }
 
+/** Whether a Block holds words or an inline node (`holdsContent` in src/shared/proposals.ts). */
+function holdsContentOf(node: ProseMirrorNode): boolean {
+  let found = false;
+  node.descendants((child) => {
+    found ||= child.isInline;
+    return !found;
+  });
+  return found;
+}
+
 /** The end of the Block a position is in: the textblock around it, or the Block that ends there. */
 function blockEndAt(doc: ProseMirrorNode, pos: number): number {
   const $pos = doc.resolve(Math.min(pos, doc.content.size));
@@ -353,7 +363,7 @@ function columnPlacesIn(
       at.push(rowPos + 1 + cellOffset);
       cells.push({
         ref: readProposalAttribute(cell.attrs[PROPOSAL_ATTRIBUTE]),
-        filled: targetTextOf(cell) !== "",
+        filled: holdsContentOf(cell),
       });
     });
     cellsAt.push(at);

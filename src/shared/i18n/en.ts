@@ -9178,6 +9178,8 @@ export const en = {
     "In {name}, only the table’s alignment differs from what read_mind gave, and propose_changes doesn’t write alignment: the User sets it in the table. Send --- under each heading, as read_mind gave it.",
   "agents.propose.tableGone":
     "{name} is in a table, row or column you took out, so it is gone: read the note again with named before you change that table.",
+  "agents.propose.tableHeading":
+    "{name} is in the table’s heading row, which a table keeps: change its cells’ words by their names, or send the table whole to its name with the heading row it should have.",
   "agents.propose.tableMerged":
     "The table {name} is in has merged cells, so its rows and columns stay as they are: change its cells’ words by their names.",
   "agents.propose.lost":

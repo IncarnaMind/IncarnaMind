@@ -1140,6 +1140,7 @@ export class ChangeRefused extends Error {
       | "agents.propose.tableFigureHandle"
       | "agents.propose.tableParagraphs"
       | "agents.propose.tableLarge"
+      | "agents.propose.tableHeading"
       | "agents.propose.tableGone"
       | "agents.propose.figureHandle"
       | "agents.propose.figureWords"
@@ -2120,9 +2121,18 @@ function writeChanges(
     const table = element && tableOf(element);
     return table && acceptedNode(table, options.request);
   };
-  // Taken out and put in its place, a Block is one change for the User to decide.
-  const replaceWhole = (element: Y.XmlElement, nodes: readonly NodeJSON[]) => {
-    const proposal = { id: options.newId(), request: options.request };
+  // Taken out and put in its place, a Block is one change for the User to decide, with those it
+  // was made from.
+  const replaceWhole = (
+    element: Y.XmlElement,
+    nodes: readonly NodeJSON[],
+    follows: readonly string[] = [],
+  ) => {
+    const proposal = {
+      id: options.newId(),
+      request: options.request,
+      ...(follows.length > 0 && { follows: [...follows] }),
+    };
     setProposal(element, blockProposal(proposal, "delete", targetText(element)));
     const parent = element.parent instanceof Y.XmlElement ? element.parent : blocks;
     parent.insert(
@@ -2218,12 +2228,20 @@ function writeChanges(
     const kept = Object.entries(chart.getAttributes()).filter(
       ([key]) => key !== BLOCK_ID_ATTRIBUTE && key !== CLAIM_CHECK_MARK,
     );
-    replaceWhole(chart, [
-      {
-        type: CHART_NODE,
-        attrs: { ...Object.fromEntries(kept), data, ...(same ? {} : { drawn: null }) },
-      },
-    ]);
+    // Drawn from the table as these changes leave it, it is decided with them (#3958).
+    const follows = pendingProposals(table)
+      .filter((ref) => ref.request === options.request)
+      .map((ref) => ref.id);
+    replaceWhole(
+      chart,
+      [
+        {
+          type: CHART_NODE,
+          attrs: { ...Object.fromEntries(kept), data, ...(same ? {} : { drawn: null }) },
+        },
+      ],
+      follows,
+    );
   }
   const additions = [...adds.entries()].map(([after, texts]) => {
     const anchor = after === null ? null : elementAt(after);
@@ -2438,6 +2456,7 @@ const TABLE_REFUSALS = {
   merged: "agents.propose.tableMerged",
   width: "agents.propose.tableWidth",
   large: "agents.propose.tableLarge",
+  heading: "agents.propose.tableHeading",
 } as const;
 
 /** `TableRefused` in the words that say what to send. */
@@ -2597,8 +2616,11 @@ function tableChangesIn(
       ) {
         throw new ChangeRefused("agents.propose.table", name);
       } else entry.asks.push({ kind: "whole", name, text: change.text });
-    } else if (found && `${found.before}${found.after}`.trim() !== "") {
-      throw new ChangeRefused("agents.propose.tableAndText", name);
+    } else if (found) {
+      if (`${found.before}${found.after}`.trim() !== "") {
+        throw new ChangeRefused("agents.propose.tableAndText", name);
+      }
+      entry.asks.push({ kind: "table", name, rows: found.rows, align: found.align });
     } else if (sent?.kind === "rows" && row >= 0) {
       entry.asks.push({ kind: "rows", name, row, replace: true, rows: sent.rows });
     } else if (sent?.kind === "mixed" && sent.table) {
@@ -3122,6 +3144,7 @@ function writeTableRows(
   }
   removeAll();
 
+  const headingAdded = new Map<Y.XmlElement, Y.XmlElement | null>();
   for (const pair of plan.rows) {
     if (pair.old === null) continue;
     const element = rowElements[pair.old];
@@ -3151,6 +3174,7 @@ function writeTableRows(
         : madeCell(pair.next, place, pair.old === 0, pair.old);
       const id = idOf(columnIds.added, column.next);
       previous = insertAfter(element, previous, node, id, allOf(id));
+      if (pair.old === 0) headingAdded.set(previous, source);
     }
   }
   // A new row looks like the row before it, or the first row of the table's body after it.
@@ -3160,6 +3184,7 @@ function writeTableRows(
   const likeRow = (at: number) =>
     ([...bodyRows].reverse().find((row) => row.at < at) ?? bodyRows.find((row) => row.at > at))
       ?.old ?? null;
+  const rowsAdded = new Map<Y.XmlElement, Y.XmlElement | null>();
   let previous: Y.XmlElement | null = null;
   for (const [at, pair] of plan.rows.entries()) {
     if (pair.old !== null) {
@@ -3175,8 +3200,76 @@ function writeTableRows(
     });
     const id = idOf(rowIds.added, pair.next);
     previous = insertAfter(table, previous, { type: "tableRow", content }, id, allOf(id));
+    rowsAdded.set(previous, from === undefined ? null : (rowElements[from] ?? null));
+  }
+  const heading = rowElements[0];
+  if (own && own.size > 0 && heading) {
+    const shown = {
+      rows: new Set(rowElements.filter((row): row is Y.XmlElement => row !== null)),
+      heading: new Set((grid[0] ?? []).filter((cell): cell is Y.XmlElement => cell !== null)),
+    };
+    squareUp(table, heading, shown, headingAdded, rowsAdded, options.request);
   }
   return table;
+}
+
+/**
+ * Rows and cells this run took out read as gone, but wait in the Note until it ends (#3958). A
+ * row of them gets the cells of the columns `request` adds, and the marks of those it takes out,
+ * and a row it adds gets a cell, waiting with theirs, in each column of them: every row stays as
+ * wide as the others whichever change is decided first, and the editor puts in no cells of its
+ * own. `headingAdded` and `rowsAdded` are what `request` put in, each with the cell or row it
+ * moved there; the cells of a row that moved go with it.
+ */
+function squareUp(
+  table: Y.XmlElement,
+  heading: Y.XmlElement,
+  shown: { rows: ReadonlySet<Y.XmlElement>; heading: ReadonlySet<Y.XmlElement> },
+  headingAdded: ReadonlyMap<Y.XmlElement, Y.XmlElement | null>,
+  rowsAdded: ReadonlyMap<Y.XmlElement, Y.XmlElement | null>,
+  request: string,
+): void {
+  const elementsIn = (parent: Y.XmlElement) =>
+    parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
+  const proposalOf = (element: Y.XmlElement) =>
+    readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
+  const columns = elementsIn(heading);
+  let count = 0;
+  // Each heading cell's place among those there before `request`, null for one it put in.
+  const before = columns.map((cell) => (headingAdded.has(cell) ? null : count++));
+  const cellWith = (proposal: ProposalAttribute, from: Y.XmlElement | undefined) => {
+    const node: NodeJSON = from
+      ? movedCell(from, "tableCell")
+      : { type: "tableCell", attrs: { colspan: 1, rowspan: 1 }, content: [{ type: "paragraph" }] };
+    return createElement({ ...node, attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: proposal } });
+  };
+  for (const row of elementsIn(table)) {
+    if (row === heading || shown.rows.has(row)) continue;
+    if (rowsAdded.has(row)) {
+      const moved = rowsAdded.get(row);
+      const from = moved ? elementsIn(moved) : [];
+      for (const [at, cell] of columns.entries()) {
+        const proposal = proposalOf(cell);
+        if (before[at] === null || shown.heading.has(cell) || !proposal) continue;
+        row.insert(Math.min(at, row.length), [cellWith(proposal, from[at])]);
+      }
+      continue;
+    }
+    const cells = elementsIn(row);
+    for (const [at, cell] of columns.entries()) {
+      const proposal = proposalOf(cell);
+      const place = before[at];
+      if (proposal?.request !== request) continue;
+      if (place === null) {
+        const moved = headingAdded.get(cell);
+        const from = moved ? cells[before[columns.indexOf(moved)] ?? -1] : undefined;
+        row.insert(Math.min(at, row.length), [cellWith(proposal, from)]);
+      } else if (proposal.kind === "delete" && place !== undefined) {
+        const own = cells[place];
+        if (own && !proposalOf(own)) setProposal(own, proposal);
+      }
+    }
+  }
 }
 
 /** Whether a plan adds or takes out both rows and columns, which are then one change. */

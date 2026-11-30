@@ -1557,7 +1557,7 @@ function markRemoved(element: Y.XmlElement, from: number, to: number, ref: Propo
  * the text it changes: "" for one it adds, the node's `targetText` for one it removes.
  */
 export const blockProposal = (
-  ref: { id: string; request: string },
+  ref: { id: string; request: string; follows?: string[] },
   kind: ProposalAttribute["kind"],
   text: string,
 ): ProposalAttribute => ({ ...ref, target: targetHash(text), kind });

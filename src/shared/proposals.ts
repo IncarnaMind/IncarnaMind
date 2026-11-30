@@ -247,8 +247,24 @@ function gridOf(table: Y.XmlElement): TableGrid {
     readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
   return elementsOf(table).map((row) => ({
     ref: refOf(row),
-    cells: elementsOf(row).map((cell) => ({ ref: refOf(cell), filled: targetText(cell) !== "" })),
+    cells: elementsOf(row).map((cell) => ({ ref: refOf(cell), filled: holdsContent(cell) })),
   }));
+}
+
+/**
+ * Whether a Block holds anything the User put there: words, or an inline node, such as a
+ * calculated figure, of which a Proposal's target reads no text (#3958). Empty paragraphs hold
+ * nothing. The editor reads its own nodes the same way (`holdsContentOf`).
+ */
+export function holdsContent(element: Y.XmlElement): boolean {
+  return element
+    .toArray()
+    .some((child) =>
+      child instanceof Y.XmlText
+        ? child.length > 0
+        : child instanceof Y.XmlElement &&
+          (TEXT_BLOCKS.has(element.nodeName) || holdsContent(child)),
+    );
 }
 
 /** A node's `proposal` attribute, or null for none or anything malformed. */
@@ -288,12 +304,77 @@ const idOf = (element: Y.XmlElement): string | null => {
   return typeof id === "string" && id !== "" ? id : null;
 };
 
+/** The Proposals a Proposal's attribute says it follows (`ProposalAttribute.follows`). */
+export function followsOf(value: unknown): string[] {
+  const follows =
+    typeof value === "object" && value !== null
+      ? (value as Record<string, unknown>).follows
+      : undefined;
+  return Array.isArray(follows) ? follows.filter(isText) : [];
+}
+
+/**
+ * What a decision of `picked` decides: with each Proposal that follows others
+ * (`ProposalAttribute.follows`), them, and with them, it, so a chart drawn again from a table's
+ * change never stands without that change, nor stays drawn from one rejected (#3958).
+ */
+function decidedWith(
+  blocks: Y.XmlFragment,
+  picked: (proposal: ProposalRef) => boolean,
+  outcome: "accept" | "reject",
+): (proposal: ProposalRef) => boolean {
+  const follows = new Map<string, string[]>();
+  for (const child of blocks.toArray()) {
+    if (!(child instanceof Y.XmlElement)) continue;
+    const value = child.getAttribute(PROPOSAL_ATTRIBUTE);
+    const ref = readProposalAttribute(value);
+    const followed = followsOf(value);
+    if (ref && followed.length > 0) follows.set(ref.id, followed);
+  }
+  if (follows.size === 0) return picked;
+  const stale = outcome === "accept" ? outOfDateProposals(blocks) : new Set<string>();
+  const waiting = pendingProposals(blocks);
+  const open = new Set(waiting.map((ref) => ref.id));
+  const chosen = new Set(
+    waiting.filter((ref) => picked(ref) && !stale.has(ref.id)).map((ref) => ref.id),
+  );
+  const leftOf = (followed: readonly string[]) => followed.filter((id) => open.has(id));
+  for (const [id, followed] of follows) {
+    if (!chosen.has(id)) continue;
+    const left = leftOf(followed);
+    // Accepted, it would draw what one of them, out of date, can no longer put in.
+    if (left.some((each) => stale.has(each))) chosen.delete(id);
+    else for (const each of left) chosen.add(each);
+  }
+  for (const [id, followed] of follows) {
+    const left = leftOf(followed);
+    if (chosen.has(id) || left.length === 0) continue;
+    const decides =
+      outcome === "reject"
+        ? left.some((each) => chosen.has(each))
+        : left.every((each) => chosen.has(each));
+    if (decides) chosen.add(id);
+  }
+  return (proposal) => chosen.has(proposal.id);
+}
+
 /**
  * Accepts or rejects the Proposals `wanted` picks, everywhere in the Mind's
- * Blocks, in the caller's Yjs transaction. Returns what each one did, in the
- * order they come in the Mind. One out of date is left as it is when accepting.
+ * Blocks, in the caller's Yjs transaction, with those decided with them
+ * (`ProposalAttribute.follows`). Returns what each one did, in the order they
+ * come in the Mind. One out of date is left as it is when accepting.
  */
 export function resolveProposals(
+  blocks: Y.XmlFragment,
+  picked: (proposal: ProposalRef) => boolean,
+  outcome: "accept" | "reject",
+  within?: ReadonlySet<string>,
+): ResolvedProposal[] {
+  return resolveExactly(blocks, decidedWith(blocks, picked, outcome), outcome, within);
+}
+
+/** `resolveProposals` of what `picked` picks alone. */
+function resolveExactly(
   blocks: Y.XmlFragment,
   picked: (proposal: ProposalRef) => boolean,
   outcome: "accept" | "reject",
@@ -850,8 +931,9 @@ export function decideProposals(
   outcome: "accept" | "reject",
 ): ResolvedProposal[] {
   const { doc } = blocks;
-  const touched = outcome === "accept" && doc ? outsideProposalBlockIds(doc, blocks, picked) : null;
-  const resolved = resolveProposals(blocks, picked, outcome);
+  const wanted = decidedWith(blocks, picked, outcome);
+  const touched = outcome === "accept" && doc ? outsideProposalBlockIds(doc, blocks, wanted) : null;
+  const resolved = resolveExactly(blocks, wanted, outcome);
   if (!doc) return resolved;
   const requests = requestsOf(doc);
   if (outcome === "accept") {

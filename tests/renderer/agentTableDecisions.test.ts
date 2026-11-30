@@ -14,7 +14,7 @@ import { DOMParser } from "linkedom";
 import { describe, expect, it, onTestFinished } from "vitest";
 import * as Y from "yjs";
 import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
-import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import { CALCULATED_FIGURE_NODE, CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   ProposalReview,
@@ -596,5 +596,49 @@ describe("the User's values in a column's place while its change waits (#3958)",
       if (decided.length > 0) undo();
       expect(editor.state.doc.toJSON()).toEqual(edited);
     }
+  });
+});
+
+describe("a calculated figure the User puts in a column's place while its removal waits (#3958)", () => {
+  // protects=a row the User types while a column's removal waits, its cell in the column's place holding only a calculated figure, is drawn as staying and puts the removal out of date, so Accept keeps the figure; fails_when=the figure's cell is drawn as going and Accept takes it out with the column
+  it("keeps the figure and leaves the removal waiting", () => {
+    const sent = pipe(["Item", "Source"], ["Licence", "Finance"], ["Payback", "Board"]);
+    const editor = editorOf(noteWith(sent));
+    const [place] = [...columnPlaces(editor)];
+    cursorIn(editor, "Licence");
+    editor.commands.addRowAfter();
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (at >= 0) return false;
+      if (node.type.name !== "tableRow" || node.textContent !== "") return true;
+      node.forEach((_, offset, index) => {
+        if (index === place) at = pos + 1 + offset + 2;
+      });
+      return false;
+    });
+    const figure = editor.schema.nodes[CALCULATED_FIGURE_NODE]?.create({
+      id: "f1",
+      figure: { id: "fig-1", value: 12, shown: "12%" },
+      analysisId: "a-1",
+    });
+    if (!figure || at < 0) throw new Error("No cell in the column's place.");
+    editor.view.dispatch(editor.state.tr.insert(at, figure));
+    const figures = () => {
+      let count = 0;
+      editor.state.doc.descendants((node) => {
+        if (node.type.name === CALCULATED_FIGURE_NODE) count++;
+        return true;
+      });
+      return count;
+    };
+    const pending = pendingIn(editor.state);
+    expect(pending.map((each) => each.outOfDate)).toEqual([true]);
+    const drawnGoing = pending.some((each) =>
+      each.ranges.some((range) => range.node === "delete" && range.from <= at && at < range.to),
+    );
+    expect(drawnGoing).toBe(false);
+    expect(resolveInEditor(editor, "all", "accept")).toEqual([]);
+    expect(figures()).toBe(1);
+    for (const row of rowsIn(editor.state.doc)) expect(row).toHaveLength(3);
   });
 });

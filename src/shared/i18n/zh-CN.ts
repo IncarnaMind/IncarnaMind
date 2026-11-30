@@ -8548,6 +8548,8 @@ export const zhCN = {
     "{name} 中只有表格的对齐方式与 read_mind 给出的不同，而 propose_changes 不修改对齐方式：对齐方式由用户在表格中设置。请像 read_mind 给出的那样，在每个标题下写 ---。",
   "agents.propose.tableGone":
     "{name} 在你删掉的表格、行或列里，已经不在了：改这张表格前，请用 named 重新读取这篇笔记。",
+  "agents.propose.tableHeading":
+    "{name} 在表格的表头行中，表格会保留这一行：按名称修改其中单元格的文字，或把整张表格连同应有的表头行发给表格的名称。",
   "agents.propose.tableMerged":
     "{name} 所在的表格有合并的单元格，行和列保持不变：按名称修改单元格中的文字。",
   "agents.propose.lost":

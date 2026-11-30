@@ -788,6 +788,12 @@ export interface ProposalRef {
 /** The `proposal` attribute of a Block or an inline node: it adds it, or removes it. */
 export interface ProposalAttribute extends ProposalRef {
   kind: "insert" | "delete";
+  /**
+   * The Proposals of a top-level Block's change that was made from them, such as a chart drawn
+   * again from its table's change (#3958). Accepting or rejecting it decides them too; rejecting
+   * one of them rejects it, and accepting the last of them that waits accepts it.
+   */
+  follows?: string[];
 }
 
 /**

@@ -254,7 +254,7 @@ export type Pair =
 /** Why a table's changes can't be written as sent, for the words that say what to send. */
 export class TableRefused extends Error {
   constructor(
-    readonly reason: "twice" | "merged" | "width" | "large",
+    readonly reason: "twice" | "merged" | "width" | "large" | "heading",
     readonly paragraph: string,
     readonly values: Readonly<Record<string, number>> = {},
   ) {
@@ -542,6 +542,16 @@ export function tableOutcome(read: ReadTable, asks: readonly TableAsk[]): TableO
   const rowGone = read.rows.map(
     (row) => row.cells.some(named) && row.cells.filter(named).every(gone),
   );
+  // The heading row stays a table's first: taken out, the first row left would be written over
+  // it, its own cells lost with what they held (#3958).
+  if (rowGone[0]) {
+    const heading = asks.find(
+      (ask) =>
+        ask.kind === "remove" &&
+        read.rows[0]?.cells.some((cell) => cell.at.includes(ask.paragraph)),
+    );
+    throw new TableRefused("heading", heading?.name ?? "");
+  }
   const width = Math.max(0, ...read.rows.map((row) => row.cells.length));
   const columnGone = Array.from({ length: width }, (_, column) => {
     if (read.merged) return false;
