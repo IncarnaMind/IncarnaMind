@@ -1918,6 +1918,8 @@ export const en = {
   "verify.refused.range": "The workbook has no such sheet or range. Write a range like B2:M40.",
   "verify.refused.tooMany":
     "That has {typed} typed-in numbers, and a check takes up to {most}. Choose a smaller range.",
+  "verify.refused.tooManyItems":
+    "That has {typed} items to check, and a check takes up to {most}. Choose a smaller range.",
   "verify.workbook.title": "Check a workbook",
   "verify.workbook.note":
     "Typed-in numbers are looked for in your Documents, and formulas are worked out again.",
@@ -9206,6 +9208,8 @@ export const en = {
   "agents.handOver.unread.no-text": "IncarnaMind kept the file but found nothing in it to check.",
   "agents.handOver.unread.too-many":
     "The workbook holds {typed} typed-in numbers, more than the {most} one check reads: hand over a smaller one.",
+  "agents.handOver.unread.too-many-items":
+    "The workbook holds {typed} items to check, more than the {most} one check reads: hand over a smaller one.",
   "agents.handOver.unread.range": "The workbook has no sheet by that name.",
   "agents.handOver.unread.word": "IncarnaMind kept the file but couldn’t read it as a Word file.",
   "agents.handOver.notChecked.not-ready":
