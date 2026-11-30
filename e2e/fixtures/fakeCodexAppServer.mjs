@@ -12,10 +12,13 @@
 // in a form the card can't show; "conv-wait" starts a process of its own, notes its id, then asks
 // and waits; "conv-steer" answers once a request is steered into its turn; "conv-subagent" runs a
 // subagent whose thread's turn starts and ends on the same connection; "conv-never" is set never
-// to ask; "conv-full" has full access; "conv-limit" ends as a plan's limit does; "resume-broken"
-// fails to resume with an error of its own; "delete-unsupported" knows no `thread/delete`. Anything
-// else replies "Done.". Each thread started or resumed notes the folders it runs in, its program's
-// and its thread's, as lines of "cwds" there (#3959).
+// to ask; "conv-full" has full access; "conv-limit" ends as a plan's limit does;
+// "conv-helper-then-bytes", "-silent", "-slow", "-limit" and "-error" say they wait on a subagent
+// whose turn then ends, and go on to keep too much, fall silent, run long, end as a plan's limit
+// does or fail;
+// "resume-broken" fails to resume with an error of its own; "delete-unsupported" knows no
+// `thread/delete`. Anything else replies "Done.". Each thread started or resumed notes the folders
+// it runs in, its program's and its thread's, as lines of "cwds" there (#3959).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -287,6 +290,108 @@ async function act(mode, prompt) {
   } else if (mode === "conv-next-slow") {
     await new Promise((resolve) => setTimeout(resolve, 700));
     reply("First slow.");
+  } else if (mode === "conv-progress-bytes" || mode === "conv-kept-bytes") {
+    // What only says Codex is working, and what is read and let go (#3955): thinking as it comes,
+    // a command's output, a call's result with a picture in it, and the turn's notices.
+    for (let n = 0; n < 40; n++) {
+      const reasoning = `reasoning-${n}`;
+      item(true, { type: "reasoning", id: reasoning, summary: [], content: [] });
+      notify("item/reasoning/textDelta", {
+        threadId: thread,
+        turnId: turn,
+        itemId: reasoning,
+        delta: "r".repeat(10_000),
+      });
+      item(false, { type: "reasoning", id: reasoning, summary: [], content: ["r".repeat(10_000)] });
+      item(false, {
+        type: "mcpToolCall",
+        id: `call-${n}`,
+        server: "incarnamind",
+        tool: "read_mind",
+        status: "completed",
+        arguments: {},
+        result: { content: [{ type: "image", data: "A".repeat(10_000), mimeType: "image/png" }] },
+      });
+      notify("thread/tokenUsage/updated", {
+        threadId: thread,
+        turnId: turn,
+        tokenUsage: { total: { totalTokens: n * 1_000 }, last: { totalTokens: 1_000 } },
+      });
+    }
+    for (let n = 0; n < 4; n++) {
+      const exec = `exec-${n}`;
+      const body = {
+        type: "commandExecution",
+        id: exec,
+        command: "/bin/zsh -lc 'ls'",
+        cwd,
+        commandActions: [{ type: "listFiles", command: "ls", path: null }],
+      };
+      item(true, { ...body, status: "inProgress" });
+      for (let part = 0; part < 10; part++)
+        notify("item/commandExecution/outputDelta", {
+          threadId: thread,
+          turnId: turn,
+          itemId: exec,
+          delta: "o".repeat(10_000),
+        });
+      item(false, {
+        ...body,
+        status: "completed",
+        exitCode: 0,
+        aggregatedOutput: "o".repeat(100_000),
+      });
+    }
+    if (mode === "conv-kept-bytes") {
+      for (let n = 0; n < 8; n++)
+        item(false, {
+          type: "agentMessage",
+          id: `said-${n}`,
+          text: "k".repeat(2_000),
+          phase: "commentary",
+        });
+    }
+    reply("Read them all.");
+  } else if (mode === "conv-words-bytes" || mode === "conv-one-line-bytes") {
+    // Words as they come (#3955): of 200 messages that never come whole, each its own line, or of
+    // one message in 200 pieces, one line as it grows.
+    for (let n = 0; n < 200; n++)
+      notify("item/agentMessage/delta", {
+        threadId: thread,
+        turnId: turn,
+        itemId: mode === "conv-words-bytes" ? `said-${n}` : "said",
+        delta: `${n} `.padEnd(1_000, "w"),
+      });
+    reply("Said it all.");
+  } else if (mode === "conv-other-thread-bytes") {
+    // Everything a subagent's thread tells on this connection, of which the request keeps nothing.
+    const sub = { threadId: "thread-of-a-subagent", turnId: "turn-of-a-subagent" };
+    for (let n = 0; n < 200; n++) {
+      const body = {
+        type: "commandExecution",
+        id: `sub-exec-${n}`,
+        command: "x".repeat(1_000),
+        cwd,
+        status: "inProgress",
+      };
+      notify("item/started", { ...sub, item: body });
+      notify("item/agentMessage/delta", {
+        ...sub,
+        itemId: `sub-said-${n}`,
+        delta: "w".repeat(1_000),
+      });
+      notify("item/completed", {
+        ...sub,
+        item: {
+          type: "agentMessage",
+          id: `sub-said-${n}`,
+          text: "w".repeat(1_000),
+          phase: "commentary",
+        },
+      });
+      notify("item/completed", { ...sub, item: { ...body, status: "completed", exitCode: 0 } });
+    }
+    reply("Done beside the subagent.");
   } else if (mode === "conv-steer-bytes") {
     const emitBytes = (counted, raw) => {
       if (counted > 0) {
@@ -300,11 +405,11 @@ async function act(mode, prompt) {
         });
       }
       if (raw > 0) {
-        const id = `delta-${randomUUID()}`;
-        item(true, { type: "agentMessage", id, text: "", phase: "commentary" });
+        const id = `thinking-${randomUUID()}`;
+        item(true, { type: "reasoning", id, summary: [], content: [] });
         const step = 200;
         for (let left = raw; left > 0; left -= step) {
-          notify("item/agentMessage/delta", {
+          notify("item/reasoning/textDelta", {
             threadId: thread,
             turnId: turn,
             itemId: id,
@@ -468,6 +573,42 @@ async function act(mode, prompt) {
       codexErrorInfo: "usageLimitExceeded",
     });
     return false;
+  } else if (mode.startsWith("conv-helper-then-")) {
+    item(false, {
+      type: "agentMessage",
+      id: "msg-waiting",
+      text: "I'll wait for the subagent.",
+      phase: "commentary",
+    });
+    const sub = { threadId: "thread-of-a-subagent", turn: { id: "turn-of-a-subagent" } };
+    notify("turn/started", { ...sub, turn: { ...sub.turn, status: "inProgress" } });
+    notify("turn/completed", {
+      ...sub,
+      turn: { ...sub.turn, status: "completed", error: null, items: [] },
+    });
+    const limit = mode.slice("conv-helper-then-".length);
+    if (limit === "bytes")
+      for (let n = 0; n < 200; n++)
+        notify("item/agentMessage/delta", {
+          threadId: thread,
+          turnId: turn,
+          itemId: `said-${n}`,
+          delta: `${n} `.padEnd(1_000, "w"),
+        });
+    if (limit === "silent") await new Promise(() => {});
+    if (limit === "slow") await new Promise((resolve) => setTimeout(resolve, 1_600));
+    if (limit === "limit") {
+      ended("failed", {
+        message: "You've hit your usage limit.",
+        codexErrorInfo: "usageLimitExceeded",
+      });
+      return false;
+    }
+    if (limit === "error") {
+      ended("failed", { message: "We're currently experiencing high demand." });
+      return false;
+    }
+    reply("Done after the subagent.");
   } else if (prompt.startsWith("slow:")) {
     await new Promise((resolve) => setTimeout(resolve, Number(prompt.slice(5))));
     reply(`Answered: ${prompt}`);

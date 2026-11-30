@@ -216,9 +216,12 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await expect(consent).not.toContainText("Codex");
     await pointAndClick(window, consent.getByTestId("consent-allow"));
 
-    // 2. Command card: Deny and Allow once ONLY (allow_always omitted), runs once allowed.
+    // 2. Command card, as Claude Code's and Codex's: OpenCode's purpose for it, the command open;
+    // Deny and Allow once ONLY (allow_always omitted), runs once allowed.
     let card = await cardOf(window);
-    await expect(card.locator(".approval-title")).toHaveText("Run a command");
+    await expect(card.locator(".approval-title")).toHaveText("OpenCode wants to run a command");
+    await expect(card.getByTestId("own-ask-purpose")).toHaveText("Create the marker file");
+    await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-value")).toHaveText("touch marker.txt");
     expect(await answersOf(card)).toEqual(["Deny", "Allow once"]);
     await expect(group(window).getByTestId("note-ask-pill")).toContainText(
@@ -247,10 +250,16 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     expect(await endedAtAskLine(window)).toBe(stopped);
     expect(await readFile(join(bin, "answers.jsonl"), "utf8")).toContain('"optionId":"reject"');
 
-    // 4. execute tool-server ask shows WHOLE multi-line JS code untruncated.
+    // 4. execute tool-server ask: the WHOLE multi-line JS code open, untruncated, as any command,
+    // under the line saying OpenCode gave no reason for it.
     before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-execute", "Check probe stub");
     card = await cardOf(window);
+    await expect(card.locator(".approval-title")).toHaveText("OpenCode wants to run a command");
+    await expect(card.getByTestId("own-ask-purpose")).toHaveText(
+      "OpenCode gave no reason for this command",
+    );
+    await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
     await expect(card.getByTestId("own-ask-value")).toContainText("tools.probe_stub.probe_ping");
     await expect(card.getByTestId("own-ask-value")).toContainText("WHOLE_CODE_END_MARKER");
     expect(await answersOf(card)).toEqual(["Deny", "Allow once"]);
@@ -261,7 +270,11 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-steering", "Write config");
     card = await cardOf(window);
-    await expect(card.locator(".approval-title")).toHaveText("Write a file");
+    await expect(card.locator(".approval-title")).toHaveText("OpenCode wants to write a file");
+    await expect(card.getByTestId("own-ask-facts")).toHaveText(
+      "“opencode.json” in this conversation’s folder",
+    );
+    await expect(card.getByTestId("own-ask-show")).toHaveText("Show details");
     await expect(card).toContainText("This file changes how OpenCode behaves from now on.");
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
@@ -331,6 +344,11 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-steering", "写入配置");
     card = await cardOf(window);
+    await expect(card.locator(".approval-title")).toHaveText("OpenCode 想写入一个文件");
+    await expect(card.getByTestId("own-ask-facts")).toHaveText(
+      "这个对话的文件夹中的“opencode.json”",
+    );
+    await expect(card.getByTestId("own-ask-show")).toHaveText("显示详情");
     await expect(card).toContainText("这个文件会改变 OpenCode 以后的行为。");
     expect(await answersOf(card)).toEqual(["拒绝", "允许一次"]);
     await pointAndClick(window, card.getByTestId("own-ask-deny"));

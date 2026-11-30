@@ -508,6 +508,57 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     },
   );
 
+  // protects=a check is held to what it keeps of a request, not to what OpenCode streams (#3955); fails_when=a long check is cut off for its stream, or a runaway one runs on
+  it("lets a long check end that streams more than a request may keep but keeps little of it", async () => {
+    await mode("check-long");
+    const own = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsSettleMs: 0,
+      maxRunBytes: 256 * 1024,
+    });
+    const end = await own.run({
+      client: "opencode",
+      server: SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check note mind-1",
+      signal: new AbortController().signal,
+    });
+    // About 1.3 MB of thinking, results and words came past: the run kept its reply, as much as
+    // a reply may be, and the ids of the calls that ended.
+    expect(end.kind).toBe("finished");
+    if (end.kind !== "finished") return;
+    expect(end.reply).toBe("w".repeat(4000));
+    expect(await readdir(scratchRoot)).toEqual([]);
+  });
+
+  it("stops a runaway check whose running call grows past what a request may keep", async () => {
+    await mode("check-runaway");
+    const own = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsSettleMs: 0,
+      maxRunBytes: 256 * 1024,
+    });
+    const end = await own.run({
+      client: "opencode",
+      server: SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check note mind-1",
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({ kind: "failed", reason: "too-much" });
+    expect(await readdir(scratchRoot)).toEqual([]);
+  });
+
   it("killed check run (Stop abort AND external SIGKILL) leaves 0 bytes of Note text in opencode.db or opencode.log", async () => {
     // 1. User Stop (AbortSignal) mid-run after Note text is written to opencode.db.
     await mode("check-hang-with-db");

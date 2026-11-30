@@ -795,6 +795,62 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await readFile(kept, "utf8")).toBe("not valid json");
   });
 
+  // protects=what only says OpenCode is working, and what is read and let go (thinking as it comes, a call's end with the picture it returned, a running call's updates that each replace the last), never counts towards what a request may keep, however much of it comes, while a call it keeps past the cap stops it with its own reason, as on Claude Code and Codex (#3955); fails_when=a long honest OpenCode run is cut off as "stopped before it finished", or a runaway goes on
+  it("counts only what it keeps of a request towards the cap", async () => {
+    await mode("conv-progress-bytes");
+    expect(await converse({ maxRunBytes: 32_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Read them all.",
+    });
+
+    await mode("conv-kept-bytes");
+    expect(await converse({ maxRunBytes: 32_000 }).ended).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
+  });
+
+  // protects=what IncarnaMind keeps of OpenCode's updates counts where it is kept: each call's record, a call it never started included, with every key its updates pile on it, the id of each call that ended, each line of words between calls, and the input of each call of IncarnaMind's server, whose step the server keeps, while nothing of another session on the same connection counts (#3955); fails_when=a stream of updates grows what IncarnaMind holds without bound, or another session's updates cut the request off
+  it("counts each call's record and each line of words as they are kept, and nothing of another session", async () => {
+    for (const each of [
+      "conv-unseen-calls",
+      "conv-unseen-ended",
+      "conv-piled-keys",
+      "conv-words-between-calls",
+      "conv-our-calls",
+    ]) {
+      await mode(each);
+      expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+        kind: "failed",
+        reason: "too-much",
+      });
+    }
+    await mode("conv-other-session-bytes");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Done beside another session.",
+    });
+    await mode("conv-our-calls-few");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Searched.",
+    });
+  });
+
+  // protects=once a helper's call has ended and the request's own turn goes on, a limit that ends it (what it keeps, its time, the plan's limit), or an error that fails it, ends the request with its own problem, never with the words said before, such as that it waits on the helper, as the answer; one that said nothing and changed nothing, then fell silent with nothing open, stalled (#3955); fails_when=the request is shown as finished with those words and nothing it was to do, or a silent request that did nothing ends as anything but stalled
+  it("ends at a limit or an error after a helper ended, never with the words said before", async () => {
+    for (const [limit, reason, options] of [
+      ["bytes", "too-much", { maxRunBytes: 100_000 }],
+      ["silent", "stalled", { stallMs: 1_000 }],
+      ["slow", "timeout", { runMs: 1_000 }],
+      ["limit", "plan-limit", {}],
+      ["error", "service", {}],
+    ] as const) {
+      await mode(`conv-helper-then-${limit}`);
+      expect(await converse(options).ended).toEqual({ kind: "failed", reason });
+    }
+  }, 20_000);
+
   // protects=OpenCode sends session/prompt straight through without an extra model-consent gate whether using opencode/*, a user provider, an unnamed model, or switching to opencode/big-pickle (#3653, ADR-0034); fails_when=session/prompt is held or blocked on opencode/* or unnamed models
   it("sends session/prompt directly for opencode/*, user providers, and unnamed models without an extra gate", async () => {
     const clearRequests = () => writeFile(join(bin, "requests.jsonl"), "");
@@ -1375,16 +1431,10 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(reads.steps.filter((step) => step.kind === "own")).toEqual([]);
 
     await mode("conv-big-kept");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     expect(await converse({ maxRunBytes: 200_000 }).ended).toEqual({
       kind: "failed",
-      reason: "other",
+      reason: "too-much",
     });
-    expect(
-      warn.mock.calls.some((call) =>
-        call.join(" ").includes("printed more than IncarnaMind reads"),
-      ),
-    ).toBe(true);
   });
 
   // protects=OpenCode ACP initialize opts into opencode/child-session-updates so helper lifecycle and steps arrive after end_turn (#3976); fails_when=the capability is omitted and helpers run blind
@@ -1553,6 +1603,27 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(run.steps.some((step) => step.kind === "tool" && step.name === "propose_changes")).toBe(
       false,
     );
+  });
+
+  // protects=a question of OpenCode's counts while it waits on the User and is let go once answered, so asks answered one after another never add up to the run's limit, while one past it alone still ends the run (#3955); fails_when=twenty answered asks of 20 kB each end the run as too much under a 100 kB cap, though one at a time is kept, or a 120 kB question waiting is never counted
+  it("lets go of each question once it is answered", async () => {
+    await mode("conv-many-asks");
+    const run = converse({ maxRunBytes: 100_000 });
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Read twenty files." });
+    expect(run.asked).toHaveLength(20);
+
+    await mode("conv-big-ask");
+    const waiting = converse({ maxRunBytes: 100_000, answer: () => new Promise(() => {}) });
+    expect(await waiting.ended).toEqual({ kind: "failed", reason: "too-much" });
+  });
+
+  // protects=a limit reached while a helper still works ends the request with that limit's own problem, never as finished with the words said before, and ends the helper with the run so it writes nothing after (#3955); fails_when=the request is shown as finished with "Starting helper.", or the helper writes once the run has ended
+  it("ends at a limit hit while a helper works, with the limit's problem, and stops the helper", async () => {
+    await mode("conv-helper-open-then-bytes");
+    const run = converse({ maxRunBytes: 100_000, settleMs: 500 });
+    expect(await run.ended).toEqual({ kind: "failed", reason: "too-much" });
+    await new Promise((resolve) => setTimeout(resolve, 950));
+    expect(existsSync(join(bin, "late-after-limit.json"))).toBe(false);
   });
 
   // protects=a background shell marks its command step background:true, wakes the parent, and settles cleanly (#3976); fails_when=background shell ends early or omits background:true

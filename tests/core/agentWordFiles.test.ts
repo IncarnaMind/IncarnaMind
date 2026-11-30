@@ -469,9 +469,9 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
       folder: "Coast",
       version: 1,
       saved: join(output, "Quay counts.docx"),
+      found: 1,
     });
     expect(saved.citations).toEqual([
-      expect.objectContaining({ cite: north, check: "found", document: "Harbour survey" }),
       expect.objectContaining({ cite: "[cite:zz99zz99]", check: "unknown", document: null }),
     ]);
     const file = await wordFileOf(core, saved);
@@ -774,9 +774,7 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
       }),
     );
     expect(saved.saved).toBe(join(output, "港口简报.docx"));
-    expect(saved.citations).toEqual([
-      expect.objectContaining({ check: "found", document: "港口调查" }),
-    ]);
+    expect(saved).toMatchObject({ found: 1, citations: [] });
     const file = await wordFileOf(core, saved);
     expect(file.document.name).toBe("港口简报");
     expect(file.body.map((each) => each.text)).toEqual([
@@ -1640,8 +1638,9 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
       const again = structured<Saved>(
         await save(agent, { title: "Tea again", markdown: `Tea came to Europe ${cite}.` }),
       );
-      expect(again.citations).toEqual([
-        expect.objectContaining({ cite, check: "found", document: replacement.name }),
+      expect(again).toMatchObject({ found: 1, citations: [] });
+      expect(partsOf(await savedFile(again)).footnotes).toEqual([
+        expect.stringContaining("https://encyclopedia.example/tea"),
       ]);
     },
   );

@@ -952,6 +952,41 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     },
   );
 
+  // protects=a check run in the background that stopped after some of its marks landed says why it stopped and that those marks stay, in English and Chinese, with Check again (#3955); fails_when=the User reads only that it stopped and thinks the marks they see are lost or wrong
+  test.each([
+    [
+      "en",
+      "Claude Code wrote more than IncarnaMind keeps for one check, so the check stopped. Try again. The sentences it checked keep their marks.",
+      "Check again",
+    ],
+    [
+      "zh-CN",
+      "Claude Code 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。已核对的句子保留标记。",
+      "再次核对",
+    ],
+  ] as const)(
+    "a check that stopped part way says its marks stay (%s)",
+    async (language, words, again) => {
+      user(NO_MODEL, [claude], language);
+      bridge.background = { kind: "started", pairing: claude };
+      expect(await askToCheck(MIND)).toBe(true);
+      const { part } = await askedLine();
+      await act(async () => {
+        for (const listener of bridge.ends)
+          listener({
+            mindId: MIND,
+            pairingId: claude.id,
+            outcome: "failed",
+            problem: "too-much",
+            marked: true,
+          });
+      });
+      expect(part("checks-asked")?.textContent).toBe(words);
+      expect(part("checks-asked")?.dataset.state).toBe("failed");
+      expect(part("checks-asked-line-ask")?.textContent).toBe(again);
+    },
+  );
+
   // protects=a signed-out Codex check tells the User how to sign in to Codex and check again in both languages, without offering Claude Code's Sign in button (#3815); fails_when=a signed-out Codex check leaves the User with no way forward or opens Claude Code sign-in
   test.each([
     [

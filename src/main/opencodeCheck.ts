@@ -23,7 +23,8 @@ import type { Writable } from "node:stream";
 import type { OwnAiEnd, OwnAiFailure, OwnAiProgress } from "../core/adapters";
 import type { AgentLaunch } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
-import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { keptBytes, told } from "./keptBytes";
 import {
   mergeOpenCodeCheckConfig,
   OPENCODE_CHECK_SERVER,
@@ -39,7 +40,6 @@ const TOOLS_READY_MS = 10_000;
 const TOOLS_SETTLE_MS = 50;
 const STEP_MS = 10 * 60_000;
 const HEARD_EVERY_MS = 1_000;
-const RAW_TIMES = 8;
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const errorCode = (error: unknown) =>
@@ -275,7 +275,8 @@ export interface OpenCodeCheckRun {
  * exits alike.
  */
 export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd> {
-  const { progress } = run;
+  const kept = keptBytes(run.maxBytes);
+  const progress = run.progress && told(kept, run.progress);
   const allowedTools = new Set<string>(run.tools);
   const environment = await processes.environment();
   const inheritedConfigContent = environment.OPENCODE_CONFIG_CONTENT ?? "";
@@ -414,8 +415,22 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
     let turning = false;
     let waitingForTools = false;
     let reply = "";
+    const keepReply = (next: string) => {
+      reply = next;
+      kept.hold("reply", Buffer.byteLength(reply));
+    };
     let toldHeard = Number.NEGATIVE_INFINITY;
+    // Each call as its updates merge it, until it ends, and each ended call's id: counted as they
+    // are kept (#3955).
     const toolCalls = new Map<string, Record<string, unknown>>();
+    const keepCall = (callId: string, record: Record<string, unknown>) => {
+      toolCalls.set(callId, record);
+      kept.hold(`call ${callId}`, Buffer.byteLength(JSON.stringify(record)));
+    };
+    const dropCall = (callId: string) => {
+      toolCalls.delete(callId);
+      kept.hold(`call ${callId}`, 0);
+    };
     const finished = new Set<string>();
     const going = new Map<string, number>();
     let failedAsync: OwnAiEnd | null = null;
@@ -440,8 +455,8 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
       if (!rpc || run.signal.aborted) return;
       run.started?.();
       turning = true;
-      reply = "";
-      toolCalls.clear();
+      keepReply("");
+      for (const callId of [...toolCalls.keys()]) dropCall(callId);
       finished.clear();
       going.clear();
       rpc.request(
@@ -521,7 +536,7 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
         if (childSession || foreignSession) return undefined;
         const content = object(update.content);
         if (content.type !== "text" || typeof content.text !== "string") return undefined;
-        reply = `${reply}${content.text}`.slice(0, run.maxReplyChars);
+        keepReply(`${reply}${content.text}`.slice(0, run.maxReplyChars));
         return undefined;
       }
       if (kind === "agent_thought_chunk") {
@@ -559,7 +574,7 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
         return { kind: "failed", reason: "outside" };
       }
       const merged = mergeOpenCodeToolCall(toolCalls.get(callId), update);
-      toolCalls.set(callId, merged);
+      keepCall(callId, merged);
       const allowed = allowedOpenCodeCheckTool(merged, allowedTools);
       if (allowed === null) {
         console.warn(
@@ -569,8 +584,9 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
       }
       const status = text(merged.status);
       if (status === "completed" || status === "failed") {
-        toolCalls.delete(callId);
+        dropCall(callId);
         finished.add(callId);
+        kept.add(callId);
         going.delete(callId);
         return undefined;
       }
@@ -584,19 +600,13 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
       agent: "OpenCode",
       signal: run.signal,
       end: cancelAndEnd,
-      maxBytes: run.maxBytes,
-      rawMaxBytes: run.maxBytes * RAW_TIMES,
-      counted: (message) => {
-        if (text(message.method) !== "session/update") return true;
-        const update = object(object(message.params).update);
-        const kind = text(update.sessionUpdate);
-        if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") return false;
-        const status = text(update.status);
-        return !(
-          (kind === "tool_call" || kind === "tool_call_update") &&
-          (status === "completed" || status === "failed")
-        );
-      },
+      kept,
+      lineMaxBytes: MAX_LINE_BYTES,
+      // IncarnaMind keeps none of OpenCode's messages whole (#3955): the reply as far as it may
+      // grow, each call's record while it runs and each ended call's id count where they are kept.
+      // A permission request is refused and ends the run, so no question is ever held; the rest is
+      // read and let go: a call's end and what it returned, the thinking, every other update.
+      counted: () => false,
       stallMs: run.stallMs,
       busy: () => {
         if (waitingForTools) return true;

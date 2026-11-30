@@ -737,7 +737,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
     expect(await requestRead(agent)).toMatchObject({
       request: [
         `My message is about the document I have open in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}).`,
-        `I limited this question to these folders and documents in IncarnaMind: “Tallow Sound Ferries” (folderId: ${ferries.id}); “Tariffs” (documentId: ${tariffs.id}); “Annual summary 2025” (documentId: ${summary.id}). Look only there.`,
+        `Look only in these folders and documents in IncarnaMind for this question: “Tallow Sound Ferries” (folderId: ${ferries.id}); “Tariffs” (documentId: ${tariffs.id}); “Annual summary 2025” (documentId: ${summary.id}).`,
       ].join("\n\n"),
     });
   });
@@ -754,7 +754,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
     });
     const open = `My message is about the document I have open in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}).`;
     expect(await requestRead(agent)).toMatchObject({
-      request: `${open}\n\nI limited this question to these folders and documents in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}); “Tariffs” (documentId: ${tariffs.id}). Look only there.`,
+      request: `${open}\n\nLook only in these folders and documents in IncarnaMind for this question: “Annual summary 2025” (documentId: ${summary.id}); “Tariffs” (documentId: ${tariffs.id}).`,
     });
 
     await core.askAgent({
@@ -765,7 +765,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
       scope: { folderIds: [], tagIds: [], documentIds: [summary.id] },
     });
     expect(await requestRead(agent)).toMatchObject({
-      request: `${open}\n\nI limited this question to these folders and documents in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}). Look only there.`,
+      request: `${open}\n\nLook only in these folders and documents in IncarnaMind for this question: “Annual summary 2025” (documentId: ${summary.id}).`,
     });
   });
 
@@ -782,7 +782,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
     expect(await requestRead(agent)).toMatchObject({
       request: [
         `My message is about the document I have open in IncarnaMind: “Annual summary 2025” (documentId: ${summary.id}).`,
-        `I limited this question to these folders and documents in IncarnaMind: “Tallow Sound Ferries” (folderId: ${ferries.id}). Look only there.`,
+        `Look only in these folders and documents in IncarnaMind for this question: “Tallow Sound Ferries” (folderId: ${ferries.id}).`,
       ].join("\n\n"),
     });
   });
@@ -804,7 +804,7 @@ describe("asking the User's own AI about what they are looking at (#3533)", () =
     expect(await requestRead(agent)).toEqual({
       mindId: null,
       title: "",
-      request: `I limited this question to these folders and documents in IncarnaMind: “Tallow Sound Ferries” (folderId: ${ferries.id}). Look only there.`,
+      request: `Look only in these folders and documents in IncarnaMind for this question: “Tallow Sound Ferries” (folderId: ${ferries.id}).`,
     });
   });
 
@@ -1038,7 +1038,7 @@ const SELECTED = "Fuel cost doubled over the year.";
 const PROPOSE =
   "Change only these words: read the note with read_mind and named, then call propose_changes on each paragraph that holds them, with the rest of that paragraph word for word as it is. Change nothing else in the note.";
 const selectedRequest = (mindId: string, task: string, selection = SELECTED) =>
-  `My message is about my note “${TITLE}” in IncarnaMind (mindId: ${mindId}). These are the words I selected in it, a line for each paragraph:\n\n${selection}\n\n${task}`;
+  `My message is about my note “${TITLE}” in IncarnaMind (mindId: ${mindId}). ${task}\n\nThese are the words I selected in it, a line for each paragraph:\n\n${selection}`;
 
 describe("handing the User's own AI the words they selected (#3612)", () => {
   /** An agent that may change the User's Notes, as one does once they allow it. */
@@ -1175,7 +1175,7 @@ describe("handing the User's own AI the words they selected (#3612)", () => {
       text: `关于我在 IncarnaMind 中的笔记“${TITLE}”：把“燃油成本全年翻了一番”翻译为 English，直接改到笔记里。`,
     });
     expect(await requestRead(agent)).toMatchObject({
-      request: `我这条消息说的是我在 IncarnaMind 中的笔记“${TITLE}”（mindId：${mind.id}）。下面是我在笔记里选中的文字，每段一行：\n\n燃油成本全年翻了一番。\n\n请把这段文字翻译为 English。只改这段文字：先用 read_mind（named）读取笔记，再对包含这段文字的每个段落调用 propose_changes，段落其余部分一字不改。笔记的其他内容不要改动。`,
+      request: `我这条消息说的是我在 IncarnaMind 中的笔记“${TITLE}”（mindId：${mind.id}）。请把这段文字翻译为 English。只改这段文字：先用 read_mind（named）读取笔记，再对包含这段文字的每个段落调用 propose_changes，段落其余部分一字不改。笔记的其他内容不要改动。\n\n下面是我在笔记里选中的文字，每段一行：\n\n燃油成本全年翻了一番。`,
     });
   });
 
@@ -1204,7 +1204,7 @@ describe("handing the User's own AI the words they selected (#3612)", () => {
     expect(await requestRead(agent, "Tariffs")).toEqual({
       mindId: null,
       title: "Tariffs",
-      request: `My message is about these words I selected in IncarnaMind (p. 2):\n\n${words}\n\nAnswer what my message asks about them, from the document they are in and my other Documents where they help.\n\nMy message is about the document I have open in IncarnaMind: “Tariffs” (documentId: ${tariffs.id}).`,
+      request: `My message is about these words I selected in IncarnaMind (p. 2). Answer what my message asks about them, from the document they are in and my other Documents where they help.\n\nMy message is about the document I have open in IncarnaMind: “Tariffs” (documentId: ${tariffs.id}).\n\n${words}`,
     });
     await expect(
       core.askAgent({
@@ -1239,7 +1239,7 @@ describe("handing the User's own AI the words they selected (#3612)", () => {
       }),
     ).toEqual({ kind: "copy", text: "From the Documents in my search scope in IncarnaMind:" });
     expect(await requestRead(agent)).toMatchObject({
-      request: `I limited this question to these folders and documents in IncarnaMind: “Tallow Sound Ferries” (folderId: ${ferries.id}). Look only there.`,
+      request: `Look only in these folders and documents in IncarnaMind for this question: “Tallow Sound Ferries” (folderId: ${ferries.id}).`,
     });
   });
 

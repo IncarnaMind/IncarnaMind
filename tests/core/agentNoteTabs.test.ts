@@ -320,7 +320,10 @@ describe("an agent and a Note with tabs", () => {
       }),
     );
     expect(changed.status).toBe("applied");
-    expect(changed.markdown.split("\n\n").slice(3)).toEqual([
+    const afterTab = structured<{ markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId, named: true } }),
+    );
+    expect(afterTab.markdown.split("\n\n").slice(3)).toEqual([
       fence("Fleet"),
       "¶2 Two ferries were refitted over the winter.",
       fence("Costs"),
@@ -353,11 +356,14 @@ describe("an agent and a Note with tabs", () => {
           changes: [{ paragraph: "¶2+", text }],
         },
       });
-    const proposed = structured<{ status: string; waiting: number; markdown: string }>(
+    const proposed = structured<{ status: string; waiting: number }>(
       await propose(`${fence("Costs")}\n\nFuel cost more in the winter.`),
     );
     expect(proposed).toMatchObject({ status: "applied", waiting: 0 });
-    expect(proposed.markdown).toContain("Costs");
+    const afterUserTab = structured<{ markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+    );
+    expect(afterUserTab.markdown).toContain("Costs");
     expect(await shapeOf(core, mind.id)).toEqual([
       "tab Summary",
       "heading",
@@ -518,7 +524,10 @@ describe("an agent and a Note with tabs", () => {
       }),
     );
     expect(changed.status).toBe("applied");
-    expect(changed.markdown.split("\n\n").slice(3)).toEqual([
+    const afterPic = structured<{ markdown: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: made.mindId, named: true } }),
+    );
+    expect(afterPic.markdown.split("\n\n").slice(3)).toEqual([
       fence("Fleet"),
       "¶2 Two ferries were refitted.",
       "¶3 ![Refit](shown in the Note; its data is left out here)",

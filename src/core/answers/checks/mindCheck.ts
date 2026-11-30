@@ -656,6 +656,7 @@ export function createMindCheck(options: MindCheckOptions) {
           (ANALYSIS_REASONS.has(shown.reason) ||
             shown.reason === "assistant-conclusion" ||
             shown.reason === "library-unsettled" ||
+            shown.reason === "too-long" ||
             (shown.reason === "found-elsewhere" && mark?.check.state !== "not-checked"));
         if (mark && settled) {
           held.push(mark.check.checkedAt);

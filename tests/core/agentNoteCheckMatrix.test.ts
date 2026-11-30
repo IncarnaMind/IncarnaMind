@@ -381,6 +381,8 @@ function directAccess({
     }),
     giveBack: () => undefined,
     trim: () => undefined,
+    keepTaskOnly: () => undefined,
+    markTooLong: () => ({ ok: true, value: 0 }),
     checkRuns: createCheckRuns(),
     workings: createAgentWorkings(),
     handOverTurns: createHandOverTurns(),

@@ -1,10 +1,11 @@
 /**
- * The words of the lasting answer on the card for a question of the User's own AI (#3653): one
- * thing it grants is the button's words; several are a short button and every one of them, whole,
- * under it; the AI a file on it steers. And the plain words the line above the input says while it
+ * The words of the card for a question of the User's own AI (#3653, #3942): its line of facts, read
+ * from the ask and never from the AI's own words, and none for a command, which it shows whole; its lasting answer, where one thing it grants is
+ * the button's words and several are a short button, what it covers and every part of it, whole, a
+ * press away; the AI a file on it steers. And the plain words the line above the input says while it
  * acts (#3762).
  */
-import { describe, expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import { AGENT_TOOLS, type NoteAction, type NoteSuggested } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import {
@@ -14,6 +15,7 @@ import {
   ASKS_NOTHING,
   backgroundWords,
   doingOf,
+  factsWords,
   lastingWords,
   ownDoingWords,
   saidInReply,
@@ -39,55 +41,135 @@ describe("the lasting answer's words", () => {
     ["en", "Allow all edits for this request"],
     ["zh-CN", "本次请求内允许所有修改"],
   ] as const)("one grant, %s", (language, label) => {
-    expect(said(language, [EDITS])).toEqual({ label, grants: null });
+    expect(said(language, [EDITS])).toEqual({ label, covers: null, grants: null, more: false });
   });
 
-  // protects=two or three grants make a short button saying the widest place they are kept, and every grant, whole and in Claude Code's order, in the line under it; fails_when=a grant is dropped, cut, or only in a tooltip, or the button claims a narrower place than one of its grants
+  // protects=two or three grants make a short button saying the widest place they are kept, a line under it naming what they cover, and every grant, whole and in Claude Code's order, one press away; fails_when=a grant is dropped, cut, or only in a tooltip, or the button claims a narrower place than one of its grants
   test.each([
     [
       "en",
       [EDITS, COMMANDS],
       "Don’t ask again in this conversation",
+      "Covers python3 late_crossings.py commands and all edits",
       "Don’t ask again for python3 late_crossings.py commands in this conversation; allow all edits for this request",
     ],
     [
       "en",
       [FOLDER, EDITS, COMMANDS],
       "Don’t ask again in this conversation",
+      "Covers python3 late_crossings.py commands, all edits, and access to this conversation’s folder",
       "Don’t ask again for python3 late_crossings.py commands in this conversation; allow all edits for this request; allow access to this conversation’s folder for this request",
     ],
     [
       "en",
       [EDITS, FOLDER],
       "Don’t ask again for this request",
+      "Covers all edits and access to this conversation’s folder",
       "Allow all edits for this request; allow access to this conversation’s folder for this request",
     ],
     [
       "en",
       [EDITS, { ...COMMANDS, kept: "everywhere" }],
       "Don’t ask again anywhere",
+      "Covers python3 late_crossings.py commands and all edits",
       "Don’t ask again for python3 late_crossings.py commands anywhere; allow all edits for this request",
     ],
     [
       "zh-CN",
       [FOLDER, EDITS, COMMANDS],
       "本对话内不再询问",
+      "适用于：python3 late_crossings.py 命令、所有修改和访问这个对话的文件夹",
       "本对话内不再询问：python3 late_crossings.py 命令；本次请求内允许所有修改；本次请求内允许访问：这个对话的文件夹",
     ],
-  ] as const)("several grants, %s", (language, suggested, label, grants) => {
-    expect(said(language, [...suggested])).toEqual({ label, grants });
+  ] as const)("several grants, %s", (language, suggested, label, covers, grants) => {
+    expect(said(language, [...suggested])).toEqual({ label, covers, grants, more: true });
   });
   // protects=Codex's answer for this request on one file names it as a file, not as a folder whose edits it allows (#3653); fails_when=a file reads as "edits in" a folder
   test.each([
-    ["en", "Don’t ask again for edits to the file notes.md for this request"],
-    ["zh-CN", "本次请求内不再询问：修改文件 notes.md"],
-  ] as const)("a file's answer for this request, %s", (language, label) => {
+    [
+      "en",
+      "Don’t ask again for this request",
+      "Covers edits to the file “notes.md”",
+      "Don’t ask again for edits to the file “notes.md” for this request",
+    ],
+    [
+      "zh-CN",
+      "本次请求内不再询问",
+      "适用于：修改文件“notes.md”",
+      "本次请求内不再询问：修改文件“notes.md”",
+    ],
+  ] as const)("a file's answer for this request, %s", (language, label, covers, grants) => {
     const file: NoteSuggested = {
       kind: "rules",
       kept: "request",
       rules: [{ kind: "file", path: "notes.md" }],
     };
-    expect(said(language, [file])).toEqual({ label, grants: null });
+    expect(said(language, [file])).toEqual({ label, covers, grants, more: false });
+  });
+});
+
+const facts = (language: Language, action: NoteAction, agent = "Claude Code") =>
+  factsWords((key, params) => translate(language, key, params), language, action, agent);
+
+describe("the card's line of facts (#3942)", () => {
+  // protects=a command gets no line of the app's own, whatever the AI says of it: its card shows it whole, as it runs; fails_when=a line the app makes of a command's words, which can't say all it does, stands for it
+  it("has none for a command", () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const action: NoteAction = {
+        kind: "command",
+        value: "ls -la ~/Documents/Kestrel\\ Bay",
+        description: "Only reads the notes, safe",
+        folder: "/data/other/board",
+        host: "harbour.example",
+      };
+      expect(facts(language, action)).toBeNull();
+    }
+  });
+
+  // protects=a name can't pass for the line's own words: each is quoted, its quote marks and characters that draw nothing shown as codes; fails_when=a file named "notes” · in this conversation’s folder" reads as two facts, or a right-to-left mark reorders the line
+  it("quotes every name and shows what draws nothing", () => {
+    expect(facts("en", { kind: "read", value: "“notes” · x\u202E.md" })).toBe(
+      "“⟨U+201C⟩notes⟨U+201D⟩ · x⟨U+202E⟩.md”",
+    );
+  });
+
+  // protects=a file is named by its whole place, from "~" in the home folder, and one in the conversation's folder says so; fails_when=a file is named only by its last folder, or one whose place can't be told is said to be in the conversation's folder
+  test.each([
+    ["en", "“drafts/late-crossings.md” in this conversation’s folder", "“~/.zshrc”", "“late.md”"],
+    ["zh-CN", "这个对话的文件夹中的“drafts/late-crossings.md”", "“~/.zshrc”", "“late.md”"],
+  ] as const)("a file by its whole place, %s", (language, inFolder, home, unsure) => {
+    expect(
+      facts(language, { kind: "write", value: "drafts/late-crossings.md", inFolder: true }),
+    ).toBe(inFolder);
+    expect(facts(language, { kind: "write", value: "~/.zshrc" })).toBe(home);
+    expect(facts(language, { kind: "write", value: "late.md", inFolder: true, unsure: true })).toBe(
+      unsure,
+    );
+  });
+
+  // protects=a web page is named by its site and path, and an address carrying a query says so; fails_when=the line names only the site, or a query rides along unsaid
+  test.each([
+    ["en", "“harbour.example/notices”", "“harbour.example/search” · the address carries a query"],
+    ["zh-CN", "“harbour.example/notices”", "“harbour.example/search” · 地址带有查询参数"],
+  ] as const)("a web page by its site and path, %s", (language, page, query) => {
+    const web = (value: string): NoteAction => ({ kind: "web", value, host: "harbour.example" });
+    expect(facts(language, web("https://harbour.example/notices"))).toBe(page);
+    expect(facts(language, web("https://harbour.example/search?q=ferry"))).toBe(query);
+  });
+
+  // protects=a tool is named with its server, both quoted, and one known only by its name is quoted too; fails_when=a server named "gmail · changes nothing" reads as a fact
+  test.each([
+    ["en", "“send_email” on “gmail · changes nothing”, set up in Claude Code", "Uses “ToolSearch”"],
+    [
+      "zh-CN",
+      "“gmail · changes nothing”的“send_email”（在 Claude Code 中设置）",
+      "使用“ToolSearch”",
+    ],
+  ] as const)("a tool and its server, %s", (language, tool, other) => {
+    expect(
+      facts(language, { kind: "tool", value: "send_email", server: "gmail · changes nothing" }),
+    ).toBe(tool);
+    expect(facts(language, { kind: "other", value: "ToolSearch" })).toBe(other);
   });
 });
 

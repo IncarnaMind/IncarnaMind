@@ -1341,12 +1341,18 @@ function proposedBlocks(nodes: readonly NodeJSON[], options: ProposeOptions): Y.
   });
 }
 
+/** One uncited sentence in a proposal, with its Block's id so callers can name its paragraph (#3941). */
+export interface UncitedSentence {
+  blockId: string;
+  sentence: string;
+}
+
 /**
  * The sentences a request's changes leave with no Citation, as the bar of each of them counts
  * them (`uncitedSpans`): each paragraph they are in, read with them accepted and no other.
  */
-function uncitedOf(blocks: Y.XmlFragment, request: string): string[] {
-  const found: string[] = [];
+function uncitedOf(blocks: Y.XmlFragment, request: string): UncitedSentence[] {
+  const found: UncitedSentence[] = [];
   for (const { element } of textBlocks(blocks)) {
     let wholly = false;
     let skipped = false;
@@ -1384,8 +1390,15 @@ function uncitedOf(blocks: Y.XmlFragment, request: string): string[] {
       if (node.nodeName === CITATION_NODE) cited.add(text.length);
       text += INLINE_NODE;
     }
+    const rawId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
+    const blockId = typeof rawId === "string" ? rawId : "";
     const paragraph: ChangedParagraph = { text, mine, cited, kind };
-    found.push(...uncitedSpans(paragraph).map((span) => sentenceWords(paragraph, span)));
+    found.push(
+      ...uncitedSpans(paragraph).map((span) => ({
+        blockId,
+        sentence: sentenceWords(paragraph, span),
+      })),
+    );
   }
   return found;
 }
@@ -1908,7 +1921,7 @@ function writeChanges(
 /** What `proposeNamed` wrote: how many changes wait, what they leave uncited, and what was left out. */
 interface Written {
   waiting: number;
-  uncited: string[];
+  uncited: UncitedSentence[];
   refused: VisualRefused[];
 }
 
