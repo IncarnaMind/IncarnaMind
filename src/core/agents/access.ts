@@ -8595,13 +8595,14 @@ export function createAgentAccess(
           let moreAgainPending = false;
           if (trackedAgain) {
             const byN = trackedAgain.byTask.get(task);
-            const unconfirmedSet = new Set(unconfirmed);
+            // A sentence refused because its framing changed is still to judge in this pass (#3973).
+            const stillToJudge = new Set([...unconfirmed, ...changed]);
             for (const each of judged) {
-              if (unconfirmedSet.has(each.n)) continue;
+              if (stillToJudge.has(each.n)) continue;
               const id = byN?.get(each.n);
               if (id !== undefined) trackedAgain.ids.add(id);
             }
-            if (unconfirmed.length === 0 && unreported.length === 0) {
+            if (unconfirmed.length === 0 && unreported.length === 0 && changed.length === 0) {
               trackedAgain.byTask.delete(task);
               const leftAgain = deps.checkTask(
                 mind.id,

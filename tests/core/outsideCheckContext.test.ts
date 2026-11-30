@@ -78,6 +78,84 @@ const frameOf = (
     ? (task.frames ?? []).find((entry) => entry.id === sentence.frame)
     : undefined;
 
+/**
+ * An agent's own Note written from `markdown` under its headings, the Citation of the one quote its
+ * sentences state, and an edit that renames a heading and may add one at the end.
+ */
+async function headedNote(
+  core: Awaited<ReturnType<typeof startAgentsCore>>["core"],
+  title: string,
+  markdown: string,
+) {
+  await core.setAgentsEnabled(true);
+  const sources = await createSourceFolder();
+  const [doc] = await addAndProcess(core, [
+    await writeSourceFile(
+      sources,
+      "Terminals.md",
+      "Every terminal carried 84,871 passengers in 2025.",
+    ),
+  ]);
+  if (!doc) throw new Error("Document missing.");
+  const folder = await core.createLibraryGroup({ name: title, description: "" });
+  await core.assignDocumentGroup(doc.id, folder.id);
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [folder.id],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const { mindId } = structured<{ mindId: string }>(
+    await agent.callTool({
+      name: "create_mind",
+      arguments: { title, folderId: folder.id, markdown },
+    }),
+  );
+  const { passages } = structured<{ passages: { passageId: string }[] }>(
+    await agent.callTool({ name: "search", arguments: { query: "84,871 passengers" } }),
+  );
+  const { citations } = structured<{ citations: { cite: string | null }[] }>(
+    await agent.callTool({
+      name: "cite",
+      arguments: {
+        citations: [
+          {
+            passageId: passages[0]?.passageId ?? "",
+            quote: "Every terminal carried 84,871 passengers in 2025.",
+          },
+        ],
+      },
+    }),
+  );
+  const cite = citations[0]?.cite ?? "";
+  const editHeadings = async (from: string, to: string, added?: string) => {
+    const client = await connectToMind(core, mindId);
+    let edited = false;
+    client.doc.transact(() => {
+      for (const node of client.blocks.toArray()) {
+        if (node instanceof Y.XmlElement && node.nodeName === "heading") {
+          const firstText = node.get(0);
+          if (firstText instanceof Y.XmlText && firstText.toString().includes(from)) {
+            firstText.delete(0, firstText.length);
+            firstText.insert(0, to);
+            edited = true;
+          }
+        }
+      }
+      if (added !== undefined) {
+        const extra = new Y.XmlElement("heading");
+        extra.setAttribute("level", 1 as unknown as string);
+        extra.insert(0, [new Y.XmlText(added)]);
+        client.blocks.insert(client.blocks.length, [extra]);
+      }
+    });
+    expect(edited).toBe(true);
+    await client.settled();
+  };
+  return { agent, mindId, cite, editHeadings };
+}
+
 describe("outside check structural context (#3973)", () => {
   beforeAll(async () => {
     await buildAgentShim();
@@ -645,92 +723,27 @@ describe("outside check structural context (#3973)", () => {
   it("refuses only sentences under an edited heading (15 of 90) and keeps unaffected verdicts and unrelated # heading additions", async () => {
     const { core } = await startAgentsCore(checkingModel({}, []));
     try {
-      await core.setAgentsEnabled(true);
-      const sources = await createSourceFolder();
-      const [doc] = await addAndProcess(core, [
-        await writeSourceFile(
-          sources,
-          "Terminals.md",
-          "Every terminal carried 84,871 passengers in 2025.",
-        ),
-      ]);
-      if (!doc) throw new Error("Document missing.");
-      const folder = await core.createLibraryGroup({ name: "HeadingGuard", description: "" });
-      await core.assignDocumentGroup(doc.id, folder.id);
-      const { launch } = await core.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
-        folderIds: [folder.id],
-        propose: true,
-      });
-      const agent = await connectLegacyAgent(launch);
-      try {
-        const blocks: string[] = [];
-        for (let h = 1; h <= 6; h++) {
-          blocks.push(`## Region ${h} Report`);
-          for (let b = 1; b <= 15; b++) {
-            blocks.push(`- Metric ${h}.${b}: carried 84,871 passengers in 2025.`);
-          }
+      const blocks: string[] = [];
+      for (let h = 1; h <= 6; h++) {
+        blocks.push(`## Region ${h} Report`);
+        for (let b = 1; b <= 15; b++) {
+          blocks.push(`- Metric ${h}.${b}: carried 84,871 passengers in 2025.`);
         }
-        const { mindId } = structured<{ mindId: string }>(
-          await agent.callTool({
-            name: "create_mind",
-            arguments: {
-              title: "Regional Summary",
-              folderId: folder.id,
-              markdown: blocks.join("\n"),
-            },
-          }),
-        );
-
+      }
+      const { agent, mindId, cite, editHeadings } = await headedNote(
+        core,
+        "Regional Summary",
+        blocks.join("\n"),
+      );
+      try {
         const first = await called(agent, "check_mind_yourself", { mindId });
         expect(first.refused).toBe(false);
         const firstTask = first.given as unknown as FramedTask;
         expect(firstTask.sentences).toHaveLength(90);
         expect(firstTask.frames).toHaveLength(6);
 
-        const { passages } = structured<{ passages: { passageId: string }[] }>(
-          await agent.callTool({ name: "search", arguments: { query: "84,871 passengers" } }),
-        );
-        const { citations } = structured<{ citations: { cite: string | null }[] }>(
-          await agent.callTool({
-            name: "cite",
-            arguments: {
-              citations: [
-                {
-                  passageId: passages[0]?.passageId ?? "",
-                  quote: "Every terminal carried 84,871 passengers in 2025.",
-                },
-              ],
-            },
-          }),
-        );
-        const cite = citations[0]?.cite ?? "";
-
         // One-word edit to heading 3 (sentences 31..45) AND append an unrelated # heading at end.
-        const client = await connectToMind(core, mindId);
-        let editedHeading = false;
-        client.doc.transact(() => {
-          for (const node of client.blocks.toArray()) {
-            if (node instanceof Y.XmlElement && node.nodeName === "heading") {
-              const firstText = node.get(0);
-              if (
-                firstText instanceof Y.XmlText &&
-                firstText.toString().includes("Region 3 Report")
-              ) {
-                firstText.delete(0, firstText.length);
-                firstText.insert(0, "Region 3 Revised");
-                editedHeading = true;
-              }
-            }
-          }
-          const extra = new Y.XmlElement("heading");
-          extra.setAttribute("level", 1 as unknown as string);
-          extra.insert(0, [new Y.XmlText("Appendix")]);
-          client.blocks.insert(client.blocks.length, [extra]);
-        });
-        expect(editedHeading).toBe(true);
-        await client.settled();
+        await editHeadings("Region 3 Report", "Region 3 Revised", "Appendix");
 
         // Submit verdicts for all 90 sentences: 75 unaffected sentences land, only 31..45 are refused.
         const reported = await called(agent, "report_check", {
@@ -757,6 +770,64 @@ describe("outside check structural context (#3973)", () => {
         const refreshedTask = refreshed.given as unknown as FramedTask;
         expect(refreshedTask.sentences).toHaveLength(15);
         expect(refreshedTask.frames).toEqual([{ id: 1, heading: "Region 3 Revised" }]);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3973 & PR review 6119791451: in a check again that comes in pages, a sentence refused because its heading changed is given again in a later page, never counted as judged; fails_when=the next page of the check again leaves out the sentences under the edited heading
+  it("gives a check again's sentences refused for an edited heading in its next page", async () => {
+    const { core } = await startAgentsCore(checkingModel({}, []));
+    try {
+      const gates = " counted at every gate of the terminal through the whole year".repeat(4);
+      const blocks = ["## North Report"];
+      for (let b = 1; b <= 20; b++) blocks.push(`- North ${b}: carried 84,871 passengers${gates}.`);
+      blocks.push("## South Report");
+      for (let b = 1; b <= 100; b++)
+        blocks.push(`- South ${b}: carried 84,871 passengers${gates}.`);
+      const { agent, mindId, cite, editHeadings } = await headedNote(
+        core,
+        "Paged again",
+        blocks.join("\n"),
+      );
+      try {
+        const first = await called(agent, "check_mind_yourself", { mindId, again: true });
+        expect(first.refused).toBe(false);
+        const firstTask = first.given as unknown as FramedTask;
+        const north = firstTask.sentences.filter((each) => each.text.startsWith("North "));
+        expect(north).toHaveLength(20);
+        expect(firstTask.sentences.length).toBeLessThan(120);
+
+        await editHeadings("North Report", "North Revised");
+        const reported = await called(agent, "report_check", {
+          mindId,
+          task: firstTask.task,
+          results: firstTask.sentences.map((each) => ({
+            n: each.n,
+            verdict: "supported",
+            cites: [cite],
+            explanation: "Stated in Terminals.",
+          })),
+        });
+        expect(reported.refused).toBe(false);
+        expect((reported.given as unknown as ReportedResult).changed).toEqual(
+          north.map((each) => each.n),
+        );
+
+        const next = await called(agent, "check_mind_yourself", { mindId, again: true });
+        expect(next.refused).toBe(false);
+        const nextTask = next.given as unknown as FramedTask;
+        expect(
+          nextTask.sentences
+            .filter((each) => each.text.startsWith("North "))
+            .map((each) => each.text),
+        ).toEqual(north.map((each) => each.text));
+        expect(nextTask.frames).toContainEqual(
+          expect.objectContaining({ heading: "North Revised" }),
+        );
       } finally {
         await agent.close();
       }
