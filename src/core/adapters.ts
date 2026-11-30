@@ -1873,6 +1873,8 @@ export type OwnAiEnd =
       endedAtAsk?: true;
       /** Work it put in the background still ran at the run's end, and was stopped (#3897). */
       backgroundStopped?: true;
+      /** Background work was waited for, and no reply arrived after it closed (#3976). */
+      backgroundNoReply?: true;
     }
   | { kind: "failed"; reason: OwnAiFailure };
 

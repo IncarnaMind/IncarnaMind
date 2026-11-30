@@ -3981,7 +3981,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     useClaude({ run: replaying(await background([...COMMAND_ENDED, API_ERROR])) });
     const run = await converse({ settleMs: 300 });
     const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: first });
+    expect(run.end).toEqual({ kind: "finished", reply: first, backgroundNoReply: true });
   });
 
   // protects=a result read on past that is an error isn't part of the reply: the words of the results around it are; fails_when=the reply reads "API Error: …" among the AI's own words
@@ -4071,7 +4071,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     const began = performance.now();
     const run = await converse({ settleMs: 300 });
     const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: first });
+    expect(run.end).toEqual({ kind: "finished", reply: first, backgroundNoReply: true });
     expect(performance.now() - began).toBeLessThan(10_000);
   }, 90_000);
 
@@ -4129,7 +4129,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     ].map((message, at) => ({ at, message }));
     useClaude({ run: replaying(lines) });
     await expect(converse({ stallMs: 5_000, settleMs: 300 })).resolves.toEqual({
-      end: { kind: "finished", reply: "Started it in the background." },
+      end: { kind: "finished", reply: "Started it in the background.", backgroundNoReply: true },
       steps: [],
       background: [{ kind: "background", reply: "Started it in the background." }],
     });

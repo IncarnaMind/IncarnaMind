@@ -1044,6 +1044,75 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
   });
 
+  // protects=when helpers were waited for and the run ends with no follow-up reply and nothing changed, it fails with problem "background-stopped" while keeping the interim reply visible (#3976); if it changed the Note, ended at an ask, or had no helpers, it lands normally without phrase matching; fails_when=an unanswered helper run looks cleanly finished or a normal no-write reply is falsely failed
+  it("fails with background-stopped when helpers closed with no reply and nothing changed, and lands otherwise", async () => {
+    const interim = "I'm reading through the documents now.";
+    // 4(b): backgroundNoReply + changedNothing -> failed + background-stopped, keeping interim reply.
+    const silent = runner(async () => ({
+      kind: "finished",
+      reply: interim,
+      backgroundNoReply: true,
+    }));
+    const silentEnv = await written(silent.adapter);
+    const silentConv = convOf(
+      await silentEnv.core.askInNote({ mindId: silentEnv.mindId, words: "summarise" }),
+    );
+    expect(await silentEnv.ended()).toMatchObject({
+      state: "failed",
+      problem: "background-stopped",
+      reply: interim,
+    });
+    expect(await silentEnv.core.noteConversation(silentConv)).toMatchObject([
+      { outcome: "failed", problem: "background-stopped", reply: interim },
+    ]);
+
+    // When the run DID change the Note, backgroundNoReply still lands cleanly.
+    const wrote = runner(async (agent) => {
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: wroteEnv.mindId, named: true },
+        }),
+      );
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: wroteEnv.mindId,
+          version: read.version,
+          changes: [{ paragraph: "¶2", text: "Written by helper." }],
+        },
+      });
+      return { kind: "finished", reply: interim, backgroundNoReply: true };
+    });
+    const wroteEnv = await written(wrote.adapter);
+    await wroteEnv.core.askInNote({ mindId: wroteEnv.mindId, words: "summarise" });
+    expect(await wroteEnv.ended()).toMatchObject({ state: "landed", problem: null });
+
+    // When endedAtAsk is true (e.g. helper ask denied -> interrupted), it lands with endedAtAsk.
+    const asked = runner(async () => ({
+      kind: "finished",
+      reply: interim,
+      endedAtAsk: true,
+      backgroundNoReply: true,
+    }));
+    const askedEnv = await written(asked.adapter);
+    await askedEnv.core.askInNote({ mindId: askedEnv.mindId, words: "summarise" });
+    expect(await askedEnv.ended()).toMatchObject({
+      state: "landed",
+      problem: null,
+      endedAtAsk: true,
+    });
+
+    // Ordinary no-helper reply with 0 writes remains landed with problem: null (no phrase matching).
+    const plain = runner(async () => ({
+      kind: "finished",
+      reply: "I will write the summary into this note once you confirm.",
+    }));
+    const plainEnv = await written(plain.adapter);
+    await plainEnv.core.askInNote({ mindId: plainEnv.mindId, words: "summarise" });
+    expect(await plainEnv.ended()).toMatchObject({ state: "landed", problem: null });
+  });
+
   // protects=a request whose AI has answered while a command it started runs on in the background tells its words at once, and that it waits on that command, never going quiet as an AI that says nothing would; Stop then lands it with those words and the line that the work was stopped, as the time bound does (#3903); fails_when=the User sees "Still waiting" with no words for up to 15 minutes, or Stop loses the answer
   it("tells the words of an answer the AI reads on past, and keeps them on Stop", async () => {
     const ANSWER = "The preview server is at http://localhost:8761.";

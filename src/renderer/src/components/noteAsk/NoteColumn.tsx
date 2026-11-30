@@ -591,6 +591,17 @@ function Turn({
             {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
           </p>
         ))}
+      {state === "failed" && turn.problem === "background-stopped" && turn.reply !== "" && (
+        <div data-testid="note-column-reply" className="note-column-reply">
+          <Reply
+            text={turn.reply}
+            citations={turn.citations}
+            mindId={replyMindId}
+            turnId={turn.id}
+            checkDoc={turn.checkDoc}
+          />
+        </div>
+      )}
       {state === "failed" &&
         turn.problem &&
         (failed ? (

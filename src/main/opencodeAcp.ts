@@ -32,6 +32,7 @@ import {
   questionOfOpenCode,
   refusalOfOpenCode,
 } from "./opencodeAsks";
+import { createOpenCodeHelpers } from "./opencodeHelpers";
 import {
   agentSteering,
   codexHomeOf,
@@ -299,6 +300,8 @@ export interface OpenCodeConversation {
   maxBytes: number;
   maxReplyChars: number;
   stallMs: number;
+  /** How long after all helpers finish to wait for a parent follow-up before ending (#3976). */
+  settleMs?: number;
   /** Where started processes are noted while running, for crash cleanup. */
   processes?: string;
 }
@@ -337,8 +340,10 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
   );
   const lifecycle = new AbortController();
   const childGone = new AbortController();
+  const settled = new AbortController();
   const questions = new Map<unknown, AbortController>();
   let thoughtLater: ReturnType<typeof setTimeout> | null = null;
+  let disposeHelpers: (() => void) | null = null;
   // A session `session/new` opened that the conversation hasn't kept yet: deleted if the run ends
   // before keeping it (Stop or OpenCode quitting while it waits for the Tools), so no session is left
   // in OpenCode's history that nothing tracks.
@@ -419,6 +424,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     let waitingForTools = false;
     let first = true;
     let denied = false;
+    let replies: string[] = [];
     let reply = "";
     let partText = "";
     let resetPart = false;
@@ -430,6 +436,26 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
     const going = new Map<string, number>();
     const toldDirectStart = new Set<string>();
     const toldDirectInput = new Set<string>();
+    const helpers = createOpenCodeHelpers({
+      ...(run.settleMs !== undefined && { settleMs: run.settleMs }),
+      canSettle: () => going.size === 0 && questions.size === 0,
+      onSettle: () => settled.abort(),
+    });
+    disposeHelpers = () => helpers.dispose();
+    const joinedParts = () => [...replies, reply.trim()].filter(Boolean);
+    const joinReply = (parts: readonly string[]) => {
+      let from = 0;
+      while (from < parts.length - 1 && parts.slice(from).join("\n\n").length > run.maxReplyChars) {
+        from++;
+      }
+      return parts.slice(from).join("\n\n").slice(0, run.maxReplyChars);
+    };
+    const newestPart = (parts: readonly string[]) => {
+      const last = parts.at(-1);
+      return parts.length > 1 && last !== undefined
+        ? { newest: last.slice(0, run.maxReplyChars) }
+        : {};
+    };
     let toldHeard = Number.NEGATIVE_INFINITY;
     let thought = "";
     let thoughtTold = "";
@@ -459,7 +485,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         rpc?.respond(id, { outcome: { outcome: "cancelled" } });
       }
       questions.clear();
-      if (sessionId !== null && turning) {
+      if (sessionId !== null && (turning || helpers.isLive())) {
         rpc?.notify("session/cancel", { sessionId });
       }
     };
@@ -475,10 +501,12 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         rpc.respond(qId, { outcome: { outcome: "cancelled" } });
       }
       questions.clear();
+      helpers.startRequest();
       if (first) run.started?.();
       first = false;
       turning = true;
       denied = false;
+      replies = [];
       reply = "";
       partText = "";
       resetPart = false;
@@ -501,24 +529,42 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         (message) => {
           turning = false;
           tellThought(thought.trim() || null);
-          const end: OwnAiEnd =
-            message.error !== undefined
-              ? { kind: "failed", reason: failureOf(message.error) }
-              : (() => {
-                  const stopReason = text(object(message.result).stopReason);
-                  const words = reply.slice(0, run.maxReplyChars);
-                  if (stopReason === "cancelled") {
-                    return denied
-                      ? { kind: "finished", reply: words, endedAtAsk: true }
-                      : { kind: "failed", reason: "other" };
-                  }
-                  return { kind: "finished", reply: words };
-                })();
-          denied = false;
+          const stopReason = text(object(message.result).stopReason);
           const next = queued.shift();
-          if (!next) return end;
-          progress?.({ kind: "answered", end });
-          sendPrompt(next.prompt, next.id);
+          if (message.error !== undefined || stopReason === "cancelled") {
+            const end: OwnAiEnd =
+              message.error !== undefined
+                ? { kind: "failed", reason: failureOf(message.error) }
+                : denied
+                  ? { kind: "finished", reply: reply.slice(0, run.maxReplyChars), endedAtAsk: true }
+                  : { kind: "failed", reason: "other" };
+            denied = false;
+            if (!next) return end;
+            progress?.({ kind: "answered", end });
+            sendPrompt(next.prompt, next.id);
+            return undefined;
+          }
+          if (next) {
+            const end: OwnAiEnd = { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            denied = false;
+            progress?.({ kind: "answered", end });
+            sendPrompt(next.prompt, next.id);
+            return undefined;
+          }
+          const after = helpers.onEndTurn();
+          if (after === "done") {
+            const end: OwnAiEnd = { kind: "finished", reply: reply.slice(0, run.maxReplyChars) };
+            denied = false;
+            return end;
+          }
+          const interim = reply.trim();
+          if (interim !== "") replies.push(interim);
+          reply = "";
+          partText = "";
+          resetPart = false;
+          if (after === "background") {
+            progress?.({ kind: "background", reply: joinReply(replies) });
+          }
           return undefined;
         },
       );
@@ -689,7 +735,10 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       if (!rpc) return;
       const writer = rpc;
       const from = text(params.sessionId);
-      if (!turning || (from !== "" && sessionId !== null && from !== sessionId)) {
+      if (
+        (!turning && !helpers.isLive()) ||
+        (from !== "" && sessionId !== null && from !== sessionId)
+      ) {
         writer.respond(id, refusalOfOpenCode(params));
         return;
       }
@@ -732,6 +781,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       }
       const waiting = new AbortController();
       questions.set(id, waiting);
+      helpers.cancelSettle();
       const { answer, ...asked } = question;
       own
         .ask(asked, waiting.signal)
@@ -739,7 +789,10 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           (given) => {
             if (questions.get(id) !== waiting || waiting.signal.aborted) return;
             if (given === "deny") denied = true;
-            else if (given === "once" && callId !== "") going.set(callId, performance.now());
+            else if (given === "once" && callId !== "") {
+              going.set(callId, performance.now());
+              helpers.cancelSettle();
+            }
             writer.respond(id, answer(given));
           },
           (error: unknown) => {
@@ -754,44 +807,12 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         )
         .finally(() => {
           if (questions.get(id) === waiting) questions.delete(id);
+          if (helpers.isLive()) helpers.armSettle();
         });
     };
 
-    const handleSessionUpdate = (params: Record<string, unknown>) => {
-      const from = text(params.sessionId);
-      if (from !== "" && sessionId !== null && from !== sessionId) return;
-      const update = object(params.update);
-      const kind = text(update.sessionUpdate);
-      const childSession = Boolean(
-        object(update._meta)["opencode/child-session"] ||
-          object(params._meta)["opencode/child-session"],
-      );
-      if (kind === "agent_message_chunk") {
-        if (childSession) return;
-        const content = object(update.content);
-        if (content.type !== "text" || typeof content.text !== "string") return;
-        if (resetPart) {
-          partText = "";
-          resetPart = false;
-        }
-        partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
-        reply = partText;
-        progress?.({ kind: "said", text: partText });
-        return;
-      }
-      if (kind === "agent_thought_chunk") {
-        if (childSession) return;
-        const content = object(update.content);
-        if (content.type !== "text" || typeof content.text !== "string" || content.text === "")
-          return;
-        thought = `${thought}${content.text}`.slice(-MAX_THOUGHT_CHARS);
-        const wait = thoughtAt + SAY_EVERY_MS - performance.now();
-        if (wait <= 0) tellThought(sayingNow(thought));
-        else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
-        return;
-      }
-      if (kind !== "tool_call" && kind !== "tool_call_update") return;
-      if (partText !== "") resetPart = true;
+    const handleToolUpdate = (update: Record<string, unknown>, isChild: boolean) => {
+      if (!isChild && partText !== "") resetPart = true;
       const callId = text(update.toolCallId);
       if (callId === "" || finished.has(callId)) return;
       const merged = mergeOpenCodeToolCall(toolCalls.get(callId), update);
@@ -804,31 +825,35 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         going.delete(callId);
         toldDirectStart.delete(callId);
         toldDirectInput.delete(callId);
+        const bg = !isChild && status === "completed" ? helpers.onToolCompleted(merged) : null;
+        const withBg = (action: NoteAction): NoteAction =>
+          bg === "shell" && action.kind === "command" ? { ...action, background: true } : action;
         const existing = ownSteps.get(callId);
         if (existing) {
           ownSteps.delete(callId);
           progress?.({
             kind: "own",
             id: callId,
-            action: existing,
+            action: withBg(existing),
             state: status === "failed" ? "failed" : "done",
           });
-          return;
+        } else if (!isOnlyOurOpenCodeServer(merged, SERVER)) {
+          const action = actionOfOpenCodeTool(merged, places, steering, SERVER);
+          if (action) {
+            progress?.({
+              kind: "own",
+              id: callId,
+              action: withBg(action),
+              state: status === "failed" ? "failed" : "done",
+            });
+          }
         }
-        if (isOnlyOurOpenCodeServer(merged, SERVER)) return;
-        const action = actionOfOpenCodeTool(merged, places, steering, SERVER);
-        if (action) {
-          progress?.({
-            kind: "own",
-            id: callId,
-            action,
-            state: status === "failed" ? "failed" : "done",
-          });
-        }
+        if (helpers.isLive()) helpers.armSettle();
         return;
       }
 
       going.set(callId, performance.now());
+      helpers.cancelSettle();
       const directTool = directOurOpenCodeTool(merged, SERVER);
       if (directTool !== null) {
         const rawInput = object(merged.rawInput);
@@ -859,14 +884,103 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       progress?.({ kind: "own", id: callId, action, state: "going" });
     };
 
+    const handleSessionUpdate = (params: Record<string, unknown>) => {
+      const from = text(params.sessionId);
+      if (from !== "" && sessionId !== null && from !== sessionId) return;
+      const update = object(params.update);
+      const kind = text(update.sessionUpdate);
+      const childSession = Boolean(
+        object(update._meta)["opencode/child-session"] ||
+          object(params._meta)["opencode/child-session"],
+      );
+      if (!childSession && helpers.isLive()) {
+        const msgId = text(update.messageId) || text(params.messageId);
+        const newWake = helpers.onParentEvent(msgId);
+        if (newWake && reply.trim() !== "") {
+          replies.push(reply.trim());
+          reply = "";
+          partText = "";
+          resetPart = false;
+        }
+      }
+      if (kind === "agent_message_chunk") {
+        if (childSession) return;
+        const content = object(update.content);
+        if (content.type !== "text" || typeof content.text !== "string") return;
+        if (resetPart) {
+          partText = "";
+          resetPart = false;
+        }
+        partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
+        reply = partText;
+        if (content.text.trim() !== "") helpers.onParentReply();
+        progress?.({ kind: "said", text: partText });
+        return;
+      }
+      if (kind === "agent_thought_chunk") {
+        if (childSession) return;
+        const content = object(update.content);
+        if (content.type !== "text" || typeof content.text !== "string" || content.text === "")
+          return;
+        thought = `${thought}${content.text}`.slice(-MAX_THOUGHT_CHARS);
+        const wait = thoughtAt + SAY_EVERY_MS - performance.now();
+        if (wait <= 0) tellThought(sayingNow(thought));
+        else thoughtLater ??= setTimeout(() => tellThought(sayingNow(thought)), wait);
+        return;
+      }
+      if (kind !== "tool_call" && kind !== "tool_call_update") return;
+      handleToolUpdate(update, childSession);
+    };
+
+    const handleChildUpdate = (params: Record<string, unknown>) => {
+      if (sessionId === null || text(params.rootSessionId) !== sessionId) return;
+      const type = text(params.type);
+      if (type === "status") {
+        const childId = text(params.childSessionId);
+        const status = text(params.status);
+        const change = helpers.onChildStatus(childId, status);
+        if (change === "closed" && childId !== "") {
+          const prefix = `${childId}:`;
+          for (const key of [...going.keys()]) {
+            if (key.startsWith(prefix)) going.delete(key);
+          }
+          for (const key of [...toolCalls.keys()]) {
+            if (key.startsWith(prefix)) toolCalls.delete(key);
+          }
+          for (const [key, action] of [...ownSteps.entries()]) {
+            if (!key.startsWith(prefix)) continue;
+            ownSteps.delete(key);
+            progress?.({
+              kind: "own",
+              id: key,
+              action,
+              state: status === "completed" ? "done" : "failed",
+            });
+          }
+          if (helpers.isLive()) helpers.armSettle();
+        }
+        return;
+      }
+      if (type !== "update") return;
+      const update = object(params.update);
+      const kind = text(update.sessionUpdate);
+      if (kind === "tool_call" || kind === "tool_call_update") {
+        handleToolUpdate(update, true);
+      }
+    };
+
     return await readJsonLines<OwnAiEnd>(child, {
       agent: "OpenCode",
-      signal: run.signal,
+      signal: AbortSignal.any([run.signal, settled.signal]),
       end: cancelAndEnd,
       maxBytes: run.maxBytes,
       rawMaxBytes: run.maxBytes * RAW_TIMES,
       counted: (message) => {
-        if (text(message.method) !== "session/update") return true;
+        const method = text(message.method);
+        if (method === "opencode/session/child_update") {
+          return text(object(message.params).type) !== "update";
+        }
+        if (method !== "session/update") return true;
         const update = object(object(message.params).update);
         const kind = text(update.sessionUpdate);
         if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") return false;
@@ -890,14 +1004,23 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           "initialize",
           {
             protocolVersion: 1,
-            clientCapabilities: {},
+            clientCapabilities: {
+              _meta: { "opencode/child-session-updates": true },
+            },
             clientInfo: { name: "incarnamind", version: "1" },
           },
           (message) => {
             if (message.error !== undefined || object(message.result).protocolVersion !== 1) {
               throw new Error("OpenCode didn't take the ACP handshake.");
             }
-            const reported = text(object(object(message.result).agentInfo).version);
+            const result = object(message.result);
+            if (
+              object(object(result.agentCapabilities)._meta)["opencode/child-session-updates"] ===
+              true
+            ) {
+              helpers.markChildUpdatesSupported();
+            }
+            const reported = text(object(result.agentInfo).version);
             if (reported !== "") version = reported;
             // Empty ACP `mcpServers`: OpenCode's `Mcp.add` overwrites `codemode: false` back to
             // true when a server is passed here, so `incarnamind_note` comes solely from
@@ -932,13 +1055,38 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         }
         if (method === "") return rpc?.answered(message)?.value;
         if (method === "session/update") handleSessionUpdate(object(message.params));
+        else if (method === "opencode/session/child_update") {
+          handleChildUpdate(object(message.params));
+        }
         return undefined;
       },
     }).catch((error: unknown) => {
+      if (settled.signal.aborted && error === settled.signal.reason && !run.signal.aborted) {
+        const parts = joinedParts();
+        return {
+          kind: "finished",
+          reply: joinReply(parts),
+          ...newestPart(parts),
+          ...(denied && { endedAtAsk: true }),
+          ...(!denied &&
+            helpers.waitedOnBackground() &&
+            !helpers.repliedAfterBackground() && { backgroundNoReply: true }),
+        };
+      }
+      if (run.signal.aborted && helpers.isLive()) {
+        const parts = joinedParts();
+        return {
+          kind: "finished",
+          reply: joinReply(parts),
+          ...newestPart(parts),
+          backgroundStopped: true,
+        };
+      }
       if (!run.signal.aborted && failedAsync !== null) return failedAsync;
       throw error;
     });
   } finally {
+    disposeHelpers?.();
     lifecycle.abort();
     for (const waiting of questions.values()) waiting.abort();
     questions.clear();

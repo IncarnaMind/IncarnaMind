@@ -1545,6 +1545,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const outcome = outcomeOf(of, end);
       if (outcome.state === "landed" && end.kind === "finished" && end.backgroundStopped)
         return { state: "landed", problem: "background-stopped" };
+      if (
+        outcome.state === "landed" &&
+        end.kind === "finished" &&
+        end.endedAtAsk !== true &&
+        changedNothing(of) &&
+        end.backgroundNoReply === true
+      )
+        return { state: "failed", problem: "background-stopped" };
       return outcome.state === "landed" &&
         end.kind === "finished" &&
         end.reply.trim() === "" &&

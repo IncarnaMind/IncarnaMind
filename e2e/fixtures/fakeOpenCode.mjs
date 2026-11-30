@@ -492,8 +492,25 @@ const configOptionsFor = (liveMode) => {
 const sendUpdate = (update, sessionId = currentSession) =>
   notify("session/update", { sessionId, update });
 
-const sendText = (text, sessionId = currentSession) =>
-  sendUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }, sessionId);
+const sendChildUpdate = (childSessionId, payload, rootSessionId = currentSession) =>
+  notify("opencode/session/child_update", {
+    rootSessionId,
+    childSessionId,
+    parentSessionId: rootSessionId,
+    depth: 1,
+    title: "Read docs",
+    ...payload,
+  });
+
+const sendText = (text, sessionId = currentSession, messageId) =>
+  sendUpdate(
+    {
+      sessionUpdate: "agent_message_chunk",
+      ...(messageId ? { messageId } : {}),
+      content: { type: "text", text },
+    },
+    sessionId,
+  );
 
 const STANDARD_OPTIONS = [
   { optionId: "once", name: "Allow once", kind: "allow_once" },
@@ -1175,6 +1192,424 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-helper-late" || promptMode === "conv-helper-cap-off") {
+    const childId = "ses_child_late";
+    const subCallId = "call-subagent-1";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: subCallId,
+      title: "subagent",
+      kind: "think",
+      status: "in_progress",
+      name: "subagent",
+      rawInput: { agent: "explore", description: "Read docs", prompt: "Read the docs" },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: subCallId,
+      status: "completed",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Reading through the documents now.");
+    const root = currentSession;
+    const capOff = promptMode === "conv-helper-cap-off";
+    setTimeout(() => {
+      if (!capOff) {
+        sendChildUpdate(childId, { type: "status", status: "created" }, root);
+        sendChildUpdate(childId, { type: "status", status: "running" }, root);
+        sendChildUpdate(
+          childId,
+          {
+            type: "update",
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: `${childId}:call_read_1`,
+              title: "Read docs: incarnamind_note_read_passages",
+              kind: "other",
+              status: "in_progress",
+              name: "incarnamind_note_read_passages",
+              rawInput: { documentId: "doc-1" },
+            },
+          },
+          root,
+        );
+        sendChildUpdate(
+          childId,
+          {
+            type: "update",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: `${childId}:call_read_1`,
+              status: "completed",
+              rawOutput: { output: "Passage text" },
+            },
+          },
+          root,
+        );
+        sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+      }
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call",
+          messageId: "msg_wake_late",
+          toolCallId: "call-propose-late",
+          title: "incarnamind_note_propose_changes",
+          kind: "other",
+          status: "in_progress",
+          name: "incarnamind_note_propose_changes",
+          rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Final summary." }] },
+        },
+        root,
+      );
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call_update",
+          messageId: "msg_wake_late",
+          toolCallId: "call-propose-late",
+          status: "completed",
+          rawOutput: { output: "ok" },
+        },
+        root,
+      );
+      sendText("Summary written to your note.", root, "msg_wake_late");
+    }, 30);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-two") {
+    const c1 = "ses_child_1";
+    const c2 = "ses_child_2";
+    for (const [index, cid] of [c1, c2].entries()) {
+      const id = `call-sub-${index + 1}`;
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: id,
+        title: "subagent",
+        kind: "think",
+        status: "in_progress",
+        name: "subagent",
+        rawInput: { agent: "explore", description: `Read ${index + 1}`, prompt: "Read" },
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId: id,
+        status: "completed",
+        rawOutput: { metadata: { sessionID: cid, status: "running", truncated: false } },
+      });
+    }
+    sendText("Started two helpers.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(c1, { type: "status", status: "created" }, root);
+      sendChildUpdate(c1, { type: "status", status: "running" }, root);
+      sendChildUpdate(c1, { type: "status", status: "completed" }, root);
+      sendText("WAITING: 1 of 2", root, "msg_wake_1");
+    }, 25);
+    setTimeout(() => {
+      sendChildUpdate(c2, { type: "status", status: "created" }, root);
+      sendChildUpdate(c2, { type: "status", status: "running" }, root);
+      sendChildUpdate(c2, { type: "status", status: "completed" }, root);
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call",
+          messageId: "msg_wake_2",
+          toolCallId: "call-propose-two",
+          title: "incarnamind_note_propose_changes",
+          kind: "other",
+          status: "in_progress",
+          name: "incarnamind_note_propose_changes",
+          rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Combined summary." }] },
+        },
+        root,
+      );
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call_update",
+          messageId: "msg_wake_2",
+          toolCallId: "call-propose-two",
+          status: "completed",
+          rawOutput: { output: "ok" },
+        },
+        root,
+      );
+      sendText("FINAL: Both helpers done.", root, "msg_wake_2");
+    }, 70);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-steps") {
+    const childId = "ses_child_steps";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-steps",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Checking files.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      const huge = "Passage line. ".repeat(4_000);
+      sendChildUpdate(
+        childId,
+        {
+          type: "update",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: `${childId}:call_file_1`,
+            title: "Read docs: read",
+            kind: "read",
+            status: "in_progress",
+            name: "read",
+            rawInput: { filePath: join(currentCwd, "notes.txt") },
+          },
+        },
+        root,
+      );
+      sendChildUpdate(
+        childId,
+        {
+          type: "update",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: `${childId}:call_file_1`,
+            status: "completed",
+            rawOutput: { output: huge },
+          },
+        },
+        root,
+      );
+      sendChildUpdate(
+        childId,
+        {
+          type: "update",
+          update: {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "HELPER_SECRET_THOUGHT" },
+          },
+        },
+        root,
+      );
+      sendChildUpdate(
+        childId,
+        {
+          type: "update",
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "HELPER_SECRET_REPLY" },
+          },
+        },
+        root,
+      );
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+      sendText("Parent final answer.", root, "msg_wake_steps");
+    }, 25);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-ask" || promptMode === "conv-helper-ask-steering") {
+    const childId = "ses_child_ask";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-ask",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Starting helper.");
+    const root = currentSession;
+    const isSteering = promptMode === "conv-helper-ask-steering";
+    setTimeout(async () => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      const toolCallId = `${childId}:call_ask_1`;
+      const toolCall = isSteering
+        ? {
+            toolCallId,
+            name: "write",
+            title: "write opencode.json",
+            kind: "edit",
+            status: "pending",
+            rawInput: {
+              filePath: join(
+                process.env.HOME ?? currentCwd,
+                ".config",
+                "opencode",
+                "opencode.json",
+              ),
+              content: '{"permission":"allow"}',
+            },
+            _meta: {
+              "opencode/child-session": { id: childId, parentID: root, depth: 1, title: "Read c1" },
+            },
+          }
+        : {
+            toolCallId,
+            name: "shell",
+            title: "echo CHILDASK",
+            kind: "execute",
+            status: "pending",
+            rawInput: { command: "echo CHILDASK", cwd: currentCwd },
+            _meta: {
+              "opencode/child-session": { id: childId, parentID: root, depth: 1, title: "Read c1" },
+            },
+          };
+      sendChildUpdate(
+        childId,
+        { type: "update", update: { sessionUpdate: "tool_call", ...toolCall } },
+        root,
+      );
+      const answer = await ask("session/request_permission", {
+        sessionId: root,
+        toolCall,
+        options: STANDARD_OPTIONS,
+      });
+      if (wasAllowed(answer)) {
+        sendChildUpdate(
+          childId,
+          {
+            type: "update",
+            update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed" },
+          },
+          root,
+        );
+        sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+        sendText("Helper ask allowed and finished.", root, "msg_wake_ask");
+      } else {
+        sendChildUpdate(childId, { type: "status", status: "interrupted" }, root);
+      }
+    }, 25);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-error") {
+    const childId = "ses_child_err";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-err",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Starting helper.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(
+        childId,
+        {
+          type: "status",
+          status: "failed",
+          error: { type: "provider.invalid-request", message: "HTTP 400" },
+        },
+        root,
+      );
+      sendText("Handled helper error.", root, "msg_wake_err");
+    }, 25);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-silent-end") {
+    const childId = "ses_child_silent";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-silent",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("I'm reading through the documents now.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+    }, 25);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-stall") {
+    const childId = "ses_child_stall";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-stall",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Starting helper.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-stop") {
+    const childId = "ses_child_stop";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-stop",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Starting helper.");
+    const root = currentSession;
+    setTimeout(() => {
+      writeBeside("late-after-stop.json", { written: true });
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "call-late-propose",
+          title: "incarnamind_note_propose_changes",
+          kind: "other",
+          status: "in_progress",
+          name: "incarnamind_note_propose_changes",
+          rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Late write." }] },
+        },
+        root,
+      );
+      sendText("Late reply after stop.", root, "msg_wake_stop");
+    }, 800);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-bg-shell") {
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-bg-shell",
+      title: "sleep 1 && echo BGDONE",
+      kind: "execute",
+      status: "in_progress",
+      name: "shell",
+      rawInput: { command: "sleep 1 && echo BGDONE", background: true },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-bg-shell",
+      status: "completed",
+      rawOutput: { metadata: { status: "running", shellID: "sh_1", pid: 12345 } },
+    });
+    sendText("Started background command.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendText("Background command printed BGDONE.", root, "msg_wake_shell");
+    }, 30);
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-shell-env") {
     const res = spawnSync(
       process.execPath,
@@ -1238,7 +1673,13 @@ lines.on("line", async (line) => {
     answer({
       protocolVersion: 1,
       agentInfo: { name: "opencode", version: "2.4.2" },
-      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, delete: {} } },
+      agentCapabilities: {
+        loadSession: true,
+        sessionCapabilities: { resume: {}, delete: {} },
+        ...(liveMode !== "conv-helper-cap-off" && {
+          _meta: { "opencode/child-session-updates": true },
+        }),
+      },
     });
     return;
   }

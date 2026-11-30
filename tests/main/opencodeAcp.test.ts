@@ -158,6 +158,8 @@ function converse({
   signal = new AbortController().signal,
   meanwhile,
   runMs,
+  stallMs,
+  settleMs = 80,
   waitForToolsListed,
   opencodeToolsReadyMs,
   opencodeToolsSettleMs = 0,
@@ -171,6 +173,8 @@ function converse({
   signal?: AbortSignal;
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
+  stallMs?: number;
+  settleMs?: number;
   waitForToolsListed?: (signal: AbortSignal) => Promise<void>;
   opencodeToolsReadyMs?: number;
   opencodeToolsSettleMs?: number;
@@ -187,6 +191,8 @@ function converse({
     opencodeCommand: "opencode",
     conversations,
     ...(runMs !== undefined && { runMs }),
+    ...(stallMs !== undefined && { stallMs }),
+    settleMs,
     ...(opencodeToolsReadyMs !== undefined && { opencodeToolsReadyMs }),
     opencodeToolsSettleMs,
     ...(opencodeScratchRoot !== undefined && { opencodeScratchRoot }),
@@ -1309,5 +1315,194 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
         call.join(" ").includes("printed more than IncarnaMind reads"),
       ),
     ).toBe(true);
+  });
+
+  // protects=OpenCode ACP initialize opts into opencode/child-session-updates so helper lifecycle and steps arrive after end_turn (#3976); fails_when=the capability is omitted and helpers run blind
+  it("advertises opencode/child-session-updates in initialize", async () => {
+    await mode("");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Done." });
+    const [init] = await sent("initialize");
+    expect(init?.clientCapabilities).toEqual({
+      _meta: { "opencode/child-session-updates": true },
+    });
+  });
+
+  // protects=when a subagent finishes after end_turn, the run stays open in background mode, receives the woken parent's propose_changes and final reply, and settles cleanly with joined reply and newest (#3976); fails_when=the run ends at the first end_turn while helpers are still reading
+  it("waits for a late subagent helper, receives the woken parent write and reply, and settles cleanly", async () => {
+    await mode("conv-helper-late");
+    const run = converse({ settleMs: 120 });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Reading through the documents now.\n\nSummary written to your note.",
+      newest: "Summary written to your note.",
+    });
+    expect(run.steps).toContainEqual({
+      kind: "background",
+      reply: "Reading through the documents now.",
+    });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "read_passages",
+      input: { documentId: "doc-1" },
+    });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "propose_changes",
+      input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Final summary." }] },
+    });
+  });
+
+  // protects=cap-off degraded mode still tracks subagent rawOutput.metadata.status==="running" and settles after parent wake (#3976); fails_when=a server without child-session-updates ends at the first end_turn
+  it("supports cap-off degraded mode via subagent running metadata and settle", async () => {
+    await mode("conv-helper-cap-off");
+    const run = converse({ settleMs: 120 });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Reading through the documents now.\n\nSummary written to your note.",
+      newest: "Summary written to your note.",
+    });
+  });
+
+  // protects=two staggered helpers wake the parent twice and the run stays alive until both close and the final wake writes (#3976); fails_when=the first wake ends the run before the second helper finishes
+  it("waits through two staggered helpers and two parent wakes", async () => {
+    await mode("conv-helper-two");
+    const run = converse({ settleMs: 120 });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Started two helpers.\n\nWAITING: 1 of 2\n\nFINAL: Both helpers done.",
+      newest: "FINAL: Both helpers done.",
+    });
+    expect(run.steps).toContainEqual({
+      kind: "tool",
+      name: "propose_changes",
+      input: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Combined summary." }] },
+    });
+  });
+
+  // protects=helper child_update tool steps surface like parent steps, helper message/thought chunks are dropped, and helper update payloads are excluded from counted bytes (#3976); fails_when=helper private words leak into reply/thought or large helper updates trip maxRunBytes
+  it("routes helper tool steps, drops helper text/thoughts, and excludes helper updates from counted bytes", async () => {
+    await mode("conv-helper-steps");
+    const run = converse({ settleMs: 120, maxRunBytes: 40_000 });
+    const ended = await run.ended;
+    expect(ended).toEqual({
+      kind: "finished",
+      reply: "Checking files.\n\nParent final answer.",
+      newest: "Parent final answer.",
+    });
+    expect(run.steps.some((step) => step.kind === "own" && step.action.kind === "read")).toBe(true);
+    expect(
+      run.steps.some(
+        (step) =>
+          (step.kind === "said" && step.text.includes("HELPER_SECRET_REPLY")) ||
+          (step.kind === "thinking" && (step.text ?? "").includes("HELPER_SECRET_THOUGHT")),
+      ),
+    ).toBe(false);
+  });
+
+  // protects=helper permission asks arriving after end_turn are shown to the User (allowed completes, denied settles with endedAtAsk, steering marks preserved) (#3976); fails_when=helper asks after end_turn are auto-refused or lose steering marks
+  it("handles helper permission asks after end_turn for allow, deny, and steering marks", async () => {
+    await mode("conv-helper-ask");
+    const allowed = converse({ settleMs: 120, answer: async () => "once" });
+    expect(await allowed.ended).toEqual({
+      kind: "finished",
+      reply: "Starting helper.\n\nHelper ask allowed and finished.",
+      newest: "Helper ask allowed and finished.",
+    });
+    expect(allowed.asked).toHaveLength(1);
+    expect(allowed.asked[0]?.action).toMatchObject({ kind: "command", value: "echo CHILDASK" });
+
+    await mode("conv-helper-ask");
+    const denied = converse({ settleMs: 120, answer: async () => "deny" });
+    expect(await denied.ended).toEqual({
+      kind: "finished",
+      reply: "Starting helper.",
+      endedAtAsk: true,
+    });
+    expect(denied.asked).toHaveLength(1);
+
+    await mode("conv-helper-ask-steering");
+    const steered = converse({ settleMs: 120, answer: async () => "deny" });
+    expect(await steered.ended).toEqual({
+      kind: "finished",
+      reply: "Starting helper.",
+      endedAtAsk: true,
+    });
+    expect(steered.asked).toHaveLength(1);
+    expect(steered.asked[0]?.action).toMatchObject({
+      kind: "write",
+      steers: "opencode",
+    });
+  });
+
+  // protects=a helper failing with status:"failed" still wakes the parent and settles cleanly (#3976); fails_when=a failed helper hangs forever
+  it("handles a helper failing and wakes the parent cleanly", async () => {
+    await mode("conv-helper-error");
+    const run = converse({ settleMs: 120 });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Starting helper.\n\nHandled helper error.",
+      newest: "Handled helper error.",
+    });
+  });
+
+  // protects=when helpers close and the parent never replies after them, the run settles with backgroundNoReply:true (#3976); fails_when=an unanswered background wait looks like a normal completed reply
+  it("marks backgroundNoReply when helpers close and no parent reply follows", async () => {
+    await mode("conv-helper-silent-end");
+    const run = converse({ settleMs: 120 });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "I'm reading through the documents now.",
+      backgroundNoReply: true,
+    });
+  });
+
+  // protects=a silent stuck helper ends as stalled after stallMs rather than waiting endlessly (#3976); fails_when=helpers.open()>0 makes busy() true and turns a stuck helper into a 15-minute wait
+  it("ends a silent stuck helper as stalled after stallMs", async () => {
+    await mode("conv-helper-stall");
+    const run = converse({ stallMs: 300, settleMs: 120 });
+    expect(await run.ended).toEqual({ kind: "failed", reason: "stalled" });
+  });
+
+  // protects=Stop during background mode kills the process tree immediately (no late propose_changes) and returns backgroundStopped:true (#3976); fails_when=helpers keep running and write after Stop
+  it("kills the process tree on Stop during background mode and returns backgroundStopped", async () => {
+    await mode("conv-helper-stop");
+    const stop = new AbortController();
+    const run = converse({ signal: stop.signal, settleMs: 500 });
+    await expect
+      .poll(() => run.steps.some((step) => step.kind === "background"), { timeout: 10_000 })
+      .toBe(true);
+    stop.abort();
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Starting helper.",
+      backgroundStopped: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 950));
+    expect(existsSync(join(bin, "late-after-stop.json"))).toBe(false);
+    expect(run.steps.some((step) => step.kind === "tool" && step.name === "propose_changes")).toBe(
+      false,
+    );
+  });
+
+  // protects=a background shell marks its command step background:true, wakes the parent, and settles cleanly (#3976); fails_when=background shell ends early or omits background:true
+  it("tracks a background shell, marks its step background:true, and settles after parent wake", async () => {
+    await mode("conv-bg-shell");
+    const run = converse({ settleMs: 120 });
+    expect(await run.ended).toEqual({
+      kind: "finished",
+      reply: "Started background command.\n\nBackground command printed BGDONE.",
+      newest: "Background command printed BGDONE.",
+    });
+    expect(run.steps).toContainEqual({
+      kind: "own",
+      id: "call-bg-shell",
+      action: expect.objectContaining({
+        kind: "command",
+        value: "sleep 1 && echo BGDONE",
+        background: true,
+      }),
+      state: "done",
+    });
   });
 });

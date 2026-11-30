@@ -728,4 +728,32 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     await expect(run.ended).rejects.toMatchObject({ name: "AbortError" });
     expect(performance.now() - at).toBeLessThan(1_000);
   }, 20_000);
+
+  // protects=when Codex ends turn/completed with an unfinished subagent or background command, the run ends immediately with backgroundStopped:true instead of hanging or claiming a clean finish (#3976); fails_when=the run waits on a never-waking parent or omits backgroundStopped
+  it("returns backgroundStopped when Codex ends turn/completed with open subagents or background commands", async () => {
+    await mode("conv-subagent-left");
+    const started = performance.now();
+    expect(await converse().ended).toEqual({
+      kind: "finished",
+      reply: "Started a helper to read the rest.",
+      backgroundStopped: true,
+    });
+    expect(performance.now() - started).toBeLessThan(250);
+
+    await mode("conv-bg-command-left");
+    expect(await converse().ended).toEqual({
+      kind: "finished",
+      reply: "Started command in the background.",
+      backgroundStopped: true,
+    });
+  });
+
+  // protects=when Codex waits for its subagent before turn/completed, the run finishes cleanly with the final words and without backgroundStopped (#3976); fails_when=a completed subagent falsely triggers backgroundStopped
+  it("finishes cleanly without backgroundStopped when Codex waits for its subagent", async () => {
+    await mode("conv-subagent-wait");
+    expect(await converse().ended).toEqual({
+      kind: "finished",
+      reply: "Finished after waiting for the helper.",
+    });
+  });
 });
