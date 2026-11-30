@@ -1160,6 +1160,64 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
   });
 
+  // protects=quiet-waiting stall (stoppedAnswering:true) lands with problem "stalled" when something was said (P3) or changed (P4) with no Try again, and fails with problem "stalled" when nothing was said and nothing changed (P2) (#3976); fails_when=P3 loses its reply, P4 shows failed+Try again next to a landed write, or P2 looks landed
+  it("lands with stalled notice on stoppedAnswering when something was said or changed, and fails when nothing was", async () => {
+    // P3: reply kept, nothing changed -> lands with stalled notice.
+    const p3 = runner(async () => ({
+      kind: "finished",
+      reply: "Here is the read-only answer.",
+      stoppedAnswering: true,
+    }));
+    const p3Env = await written(p3.adapter);
+    const p3Conv = convOf(await p3Env.core.askInNote({ mindId: p3Env.mindId, words: "summarise" }));
+    expect(await p3Env.ended()).toMatchObject({
+      state: "landed",
+      problem: "stalled",
+      reply: "Here is the read-only answer.",
+    });
+    expect(await p3Env.core.noteConversation(p3Conv)).toMatchObject([
+      { outcome: "landed", problem: "stalled", reply: "Here is the read-only answer." },
+    ]);
+
+    // P4: no reply, Note changed -> lands with stalled notice.
+    const p4 = runner(async (agent) => {
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: p4Env.mindId, named: true },
+        }),
+      );
+      await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: p4Env.mindId,
+          version: read.version,
+          changes: [{ paragraph: "¶2", text: "Written silently." }],
+        },
+      });
+      return { kind: "finished", reply: "", stoppedAnswering: true };
+    });
+    const p4Env = await written(p4.adapter);
+    const p4Conv = convOf(await p4Env.core.askInNote({ mindId: p4Env.mindId, words: "write it" }));
+    expect(await p4Env.ended()).toMatchObject({ state: "landed", problem: "stalled" });
+    expect(await p4Env.core.noteConversation(p4Conv)).toMatchObject([
+      { outcome: "landed", problem: "stalled" },
+    ]);
+
+    // P2: no reply, nothing changed -> fails with stalled (Try again).
+    const p2 = runner(async () => ({
+      kind: "finished",
+      reply: "",
+      stoppedAnswering: true,
+    }));
+    const p2Env = await written(p2.adapter);
+    const p2Conv = convOf(await p2Env.core.askInNote({ mindId: p2Env.mindId, words: "summarise" }));
+    expect(await p2Env.ended()).toMatchObject({ state: "failed", problem: "stalled", reply: "" });
+    expect(await p2Env.core.noteConversation(p2Conv)).toMatchObject([
+      { outcome: "failed", problem: "stalled" },
+    ]);
+  });
+
   // protects=a request whose AI has answered while a command it started runs on in the background tells its words at once, and that it waits on that command, never going quiet as an AI that says nothing would; Stop then lands it with those words and the line that the work was stopped, as the time bound does (#3903); fails_when=the User sees "Still waiting" with no words for up to 15 minutes, or Stop loses the answer
   it("tells the words of an answer the AI reads on past, and keeps them on Stop", async () => {
     const ANSWER = "The preview server is at http://localhost:8761.";

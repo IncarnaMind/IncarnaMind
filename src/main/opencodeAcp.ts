@@ -13,7 +13,7 @@ import type { Writable } from "node:stream";
 import type { OwnAiAsk, OwnAiEnd, OwnAiFailure, OwnAiModel, OwnAiProgress } from "../core/adapters";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
-import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { object, processes, readJsonLines, StalledError, wholeTree } from "./agentCommand";
 import {
   hasOpenCodeSubstitution,
   inspectOpenCodePermissions,
@@ -303,6 +303,8 @@ export interface OpenCodeConversation {
   maxBytes: number;
   maxReplyChars: number;
   stallMs: number;
+  /** How long an open tool call holds off `stallMs` (`STEP_MS` by default). */
+  stepMs?: number;
   /** How long after all helpers finish to wait for a parent follow-up before ending (#3976). */
   settleMs?: number;
   /** Where started processes are noted while running, for crash cleanup. */
@@ -904,8 +906,12 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             });
           }
         }
-        if (!isChild && bg === null) helpers.onParentToolCompleted();
-        else if (helpers.isLive()) helpers.armSettle();
+        if (!isChild && bg === null) {
+          helpers.onParentToolCompleted();
+          if (helpers.isLive()) progress?.({ kind: "background", reply: joinReply(joinedParts()) });
+        } else if (helpers.isLive()) {
+          helpers.armSettle();
+        }
         return;
       }
 
@@ -974,7 +980,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         partText = `${partText}${content.text}`.slice(0, run.maxReplyChars);
         reply = partText;
         if (substantive) helpers.onParentReply();
-        progress?.({ kind: "said", text: partText });
+        if (partText.trim() !== "") progress?.({ kind: "said", text: partText });
         return;
       }
       if (kind === "agent_thought_chunk") {
@@ -1022,7 +1028,12 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
             });
           }
           childCalls.delete(childId);
-          if (helpers.isLive()) helpers.armSettle();
+          if (helpers.isLive()) {
+            helpers.armSettle();
+            if (helpers.open() === 0) {
+              progress?.({ kind: "background", reply: joinReply(joinedParts()) });
+            }
+          }
         }
         return;
       }
@@ -1068,7 +1079,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       stallMs: run.stallMs,
       busy: () => {
         if (waitingForTools || questions.size > 0 || helpers.hasOpenShell()) return true;
-        const since = performance.now() - STEP_MS;
+        const since = performance.now() - (run.stepMs ?? STEP_MS);
         return [...going.values()].some((at) => at > since);
       },
       begin(stdin: Writable) {
@@ -1139,6 +1150,21 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
         return undefined;
       },
     }).catch((error: unknown) => {
+      if (
+        error instanceof StalledError &&
+        !run.signal.aborted &&
+        helpers.isQuietWaiting() &&
+        going.size === 0 &&
+        questions.size === 0
+      ) {
+        const parts = joinedParts();
+        return {
+          kind: "finished",
+          reply: joinReply(parts),
+          ...newestPart(parts),
+          stoppedAnswering: true,
+        };
+      }
       if (settled.signal.aborted && error === settled.signal.reason && !run.signal.aborted) {
         const parts = joinedParts();
         const endedAtAsk = denied && !helpers.repliedAfterBackground();

@@ -34,6 +34,7 @@ export interface OpenCodeHelpers {
   hasOpenShell(): boolean;
   startedThisRequest(): boolean;
   isLive(): boolean;
+  isQuietWaiting(): boolean;
   waitedOnBackground(): boolean;
   repliedAfterBackground(): boolean;
 }
@@ -213,6 +214,7 @@ export function createOpenCodeHelpers(options: OpenCodeHelpersOptions): OpenCode
     hasOpenShell: () => openShells.size > 0,
     startedThisRequest: () => startedThisRequest,
     isLive: () => waiting,
+    isQuietWaiting: () => waiting && open() === 0 && awaitingModel,
     waitedOnBackground: () => waitedOnBackground,
     repliedAfterBackground: () => repliedAfterBackground,
   };

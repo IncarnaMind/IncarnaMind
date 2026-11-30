@@ -357,6 +357,7 @@ export function createOwnAi({
   moveMs = MOVE_MS,
   opencodeToolsReadyMs,
   opencodeToolsSettleMs,
+  opencodeStepMs,
   opencodeScratchRoot,
 }: {
   command?: string | null;
@@ -384,6 +385,8 @@ export function createOwnAi({
   opencodeToolsReadyMs?: number;
   /** Short settle tick after OpenCode's MCP server finishes `tools/list` (#3966). */
   opencodeToolsSettleMs?: number;
+  /** How long an open OpenCode tool call holds off `stallMs`. */
+  opencodeStepMs?: number;
   /** Parent directory for OpenCode per-run scratch folders (tests override to isolate from tmpdir). */
   opencodeScratchRoot?: string;
 } = {}): OwnAiRunner {
@@ -937,6 +940,7 @@ export function createOwnAi({
         maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
+        ...(opencodeStepMs !== undefined && { stepMs: opencodeStepMs }),
         settleMs,
         ...(noted && { processes: noted }),
       });

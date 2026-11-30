@@ -1765,6 +1765,133 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-helper-quiet-think") {
+    const childId = "ses_child_qthink";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-qthink",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Here is the read-only answer.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+      sendUpdate(
+        {
+          sessionUpdate: "agent_thought_chunk",
+          messageId: "msg_wake_qthink",
+          content: { type: "text", text: "Nothing more to add." },
+        },
+        root,
+      );
+    }, 20);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-quiet-write") {
+    const childId = "ses_child_qwrite";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-qwrite",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call",
+          messageId: "msg_wake_qwrite",
+          toolCallId: "call-propose-qwrite",
+          title: "incarnamind_note_propose_changes",
+          kind: "other",
+          status: "in_progress",
+          name: "incarnamind_note_propose_changes",
+          rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Written silently." }] },
+        },
+        root,
+      );
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call_update",
+          messageId: "msg_wake_qwrite",
+          toolCallId: "call-propose-qwrite",
+          status: "completed",
+          rawOutput: { output: "ok" },
+        },
+        root,
+      );
+      sendText("\n", root, "msg_wake_qwrite");
+    }, 20);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-quiet-empty") {
+    const childId = "ses_child_qempty";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-qempty",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+    }, 20);
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-helper-open-tool-stall") {
+    const childId = "ses_child_opentool";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-sub-opentool",
+      title: "subagent",
+      kind: "think",
+      status: "completed",
+      name: "subagent",
+      rawOutput: { metadata: { sessionID: childId, status: "running", truncated: false } },
+    });
+    sendText("Starting helper.");
+    const root = currentSession;
+    setTimeout(() => {
+      sendChildUpdate(childId, { type: "status", status: "created" }, root);
+      sendChildUpdate(childId, { type: "status", status: "running" }, root);
+      sendChildUpdate(childId, { type: "status", status: "completed" }, root);
+      sendUpdate(
+        {
+          sessionUpdate: "tool_call",
+          messageId: "msg_wake_opentool",
+          toolCallId: "call-stuck-tool",
+          title: "incarnamind_note_propose_changes",
+          kind: "other",
+          status: "in_progress",
+          name: "incarnamind_note_propose_changes",
+          rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: "Stuck." }] },
+        },
+        root,
+      );
+    }, 20);
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-helper-trailing-meta") {
     const childId = "ses_child_meta";
     sendUpdate({

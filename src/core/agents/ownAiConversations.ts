@@ -1545,6 +1545,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      */
     const answeredOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> => {
       const outcome = outcomeOf(of, end);
+      if (outcome.state === "landed" && end.kind === "finished" && end.stoppedAnswering) {
+        return end.reply.trim() === "" && changedNothing(of)
+          ? { state: "failed", problem: "stalled" }
+          : { state: "landed", problem: "stalled" };
+      }
       if (outcome.state === "landed" && end.kind === "finished" && end.backgroundStopped) {
         return changedNothing(of) && end.endedAtAsk !== true
           ? { state: "failed", problem: "background-stopped" }
