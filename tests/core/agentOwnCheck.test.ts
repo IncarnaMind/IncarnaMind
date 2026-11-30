@@ -75,6 +75,7 @@ interface Task {
   task: string;
   how: string;
   sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
+  more?: string;
 }
 
 interface Reported {
@@ -3038,26 +3039,41 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Every metric value in the schedule is 42.",
       );
 
-      const tTaskStart = performance.now();
-      const bigTask = await task(agent, bigVer.mind.id);
-      const taskMs = performance.now() - tTaskStart;
-      expect(bigTask.sentences).toHaveLength(301);
+      // Bounded check_mind_yourself (#3941) pages a 301-sentence workbook across small results.
+      let totalSentences = 0;
+      let totalMarked = 0;
+      let taskMs = 0;
+      let landMs = 0;
+      let lastReport: Reported | null = null;
+      for (;;) {
+        const tTaskStart = performance.now();
+        const bigTask = await task(agent, bigVer.mind.id);
+        taskMs += performance.now() - tTaskStart;
+        if (bigTask.sentences.length === 0) break;
+        totalSentences += bigTask.sentences.length;
 
-      const tLandStart = performance.now();
-      const bigReport = structured<Reported>(
-        await report(
-          agent,
-          bigVer.mind.id,
-          bigTask.task,
-          bigTask.sentences.map((each) =>
-            each.row
-              ? { n: each.n, verdict: "supported", cites: [metricCite] }
-              : { n: each.n, verdict: "nothing to check" },
+        const tLandStart = performance.now();
+        const bigReport = structured<Reported>(
+          await report(
+            agent,
+            bigVer.mind.id,
+            bigTask.task,
+            bigTask.sentences.map((each) =>
+              each.row
+                ? { n: each.n, verdict: "supported", cites: [metricCite] }
+                : { n: each.n, verdict: "nothing to check" },
+            ),
           ),
-        ),
-      );
-      const landMs = performance.now() - tLandStart;
-      expect(bigReport).toMatchObject({ marked: 250, unreported: [], next: null });
+        );
+        landMs += performance.now() - tLandStart;
+        expect(bigReport.unreported).toEqual([]);
+        totalMarked += bigReport.marked;
+        lastReport = bigReport;
+        if (!bigTask.more) break;
+      }
+      expect(totalSentences).toBe(301);
+      expect(totalMarked).toBe(250);
+      expect(lastReport).toMatchObject({ unreported: [], next: null });
       // Target < 1000 ms (down from 49,500 ms O(N²) regression).
       expect(taskMs).toBeLessThan(1_000);
       expect(landMs).toBeLessThan(1_000);

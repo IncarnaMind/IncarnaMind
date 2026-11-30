@@ -291,11 +291,11 @@ describe("outside check structural context (#3973)", () => {
           mindId,
           title: "Plain notes",
           task: directTask.task,
+          how: howToJudge(folder.id, false, false),
           sentences: [
             { n: 1, text: "Spring tides happen twice a month." },
             { n: 2, text: "Neap tides are smaller." },
           ],
-          how: howToJudge(folder.id, false, false),
         };
         expect(JSON.stringify(directTask)).toBe(JSON.stringify(expectedDirect));
 
@@ -608,9 +608,10 @@ describe("outside check structural context (#3973)", () => {
         const direct = await called(agent, "check_mind_yourself", { mindId });
         expect(direct.refused).toBe(false);
         const directTask = direct.given as unknown as FramedTask;
-        // 1 lead-in paragraph + 200 bullets = 201 sentences; all 200 bullets share 1 deduplicated frame.
+        // 1 lead-in paragraph + 200 bullets = 201 sentences, handed out in parts that fit the result
+        // bound (#3972); every bullet a part holds shares 1 deduplicated frame.
         const bulletSentences = directTask.sentences.filter((s) => s.text.startsWith("Route "));
-        expect(bulletSentences).toHaveLength(200);
+        expect(bulletSentences.length).toBeGreaterThan(100);
         const bulletFrames = new Set(bulletSentences.map((s) => s.frame));
         expect(bulletFrames.size).toBe(1);
         expect(directTask.frames?.length).toBeLessThanOrEqual(2);

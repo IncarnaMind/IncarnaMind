@@ -34,11 +34,14 @@ import {
   type AgentAccess,
   AgentRefusedError,
   MAX_AROUND,
+  MAX_CHANGE_CHARS,
   MAX_CHANGES,
+  MAX_DRAFT_CHARS,
   MAX_SEARCH_PAGE,
   READ_PART_TOKENS,
 } from "./access";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
+import { DEFAULT_RESULT_BOUND, ensureResultFits, resultFits, resultSize } from "./resultBound";
 
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
@@ -140,6 +143,9 @@ const heldCall = z.object({
   transcript: z.string().describe("Its Transcript's documentId."),
 });
 
+/** More than fits in one result (#3941): how many, and the call that gives the rest. */
+const left = z.string().optional();
+
 /** A Note's results, counted as its page counts them. */
 const checkedNote = z.object({
   models: z.array(z.string()),
@@ -175,6 +181,7 @@ const checkedNote = z.object({
       cite: z.string().nullable(),
     }),
   ),
+  left,
 });
 
 /** A picture or chart it wrote that isn't in the Note, and why (#3413). */
@@ -192,6 +199,13 @@ const checkedCitationOut = z.object({
 const writtenCitationOut = checkedCitationOut.extend({
   text: z.string().optional(),
 });
+
+/** A write's Citations: only those that need a look are listed (#3941). */
+const toldCitations = {
+  citations: z.array(writtenCitationOut),
+  found: z.number(),
+  left,
+};
 
 const READ_ONLY = {
   readOnlyHint: true,
@@ -225,13 +239,8 @@ function refused(error: unknown): CallToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
-async function answer(run: () => Promise<object>): Promise<CallToolResult> {
-  try {
-    return ok(await run());
-  } catch (error) {
-    return refused(error);
-  }
-}
+/** A Tool's result that passed the bound, by the Tool's name and its sizes: never its content. */
+export type OversizedResult = (tool: AgentToolName, size: ReturnType<typeof resultSize>) => void;
 
 /** The MCP server for one connection, and what to tell it when a model becomes ready or stops being. */
 export interface AgentServer {
@@ -245,12 +254,27 @@ export function createAgentServer(
   access: AgentAccess,
   version: string,
   modelReady: boolean,
+  oversized: OversizedResult = () => undefined,
 ): AgentServer {
   const server = new McpServer(
     { name: SERVER_NAME, title: "IncarnaMind", version },
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
   const tool = (name: AgentToolName) => name;
+  const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
+  const answer = async (name: AgentToolName, run: () => Promise<object>) => {
+    let result: object;
+    try {
+      result = await run();
+    } catch (error) {
+      return refused(error);
+    }
+    if (!resultFits(result, bound)) {
+      oversized(name, resultSize(result));
+      result = ensureResultFits(result, bound);
+    }
+    return ok(result);
+  };
 
   server.registerTool(
     tool("search"),
@@ -262,6 +286,7 @@ export function createAgentServer(
         query: z.string().describe("Words to look for."),
         folderIds,
         page: z.number().int().min(1).max(MAX_SEARCH_PAGE).optional(),
+        from: z.number().int().min(0).optional(),
         cited: z
           .boolean()
           .optional()
@@ -271,14 +296,16 @@ export function createAgentServer(
         passages: z.array(passageOut),
         page: z.number(),
         more: z.boolean(),
+        nextFrom: z.number().optional(),
         notShared,
         examplesNote,
+        left,
         notRead,
       }),
       annotations: READ_ONLY,
       _meta: ALWAYS_LOAD,
     },
-    (input, ctx) => answer(() => access.search(input, ctx.mcpReq.signal)),
+    (input, ctx) => answer("search", () => access.search(input, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
@@ -310,7 +337,7 @@ export function createAgentServer(
       }),
       annotations: READ_ONLY,
     },
-    (input) => answer(() => access.readPassages(input)),
+    (input) => answer("read_passages", () => access.readPassages(input)),
   );
 
   server.registerTool(
@@ -346,7 +373,7 @@ export function createAgentServer(
       }),
       annotations: READ_ONLY,
     },
-    (input) => answer(() => access.cite(input)),
+    (input) => answer("cite", () => access.cite(input)),
   );
 
   server.registerTool(
@@ -354,8 +381,12 @@ export function createAgentServer(
     {
       title: "Check Citations",
       description:
-        "Check [cite:…] tokens in an external chat draft; list uncited sentences. Skip for Notes/Note replies.",
-      inputSchema: z.object({ text: z.string().describe("Your draft, with its Citations.") }),
+        "Check [cite:…] in an external chat draft (or written + from from `left`); list uncited sentences. Skip for Notes/replies.",
+      inputSchema: z.object({
+        text: z.string().optional(),
+        written: z.string().optional(),
+        from: z.number().optional(),
+      }),
       outputSchema: z.object({
         citations: z.array(
           z.object({
@@ -369,15 +400,11 @@ export function createAgentServer(
         ),
         uncited: z.array(z.string()),
         forChat: z.string(),
+        left,
       }),
       annotations: READ_ONLY,
     },
-    (input) =>
-      answer(async () => ({
-        ...(await access.checkCitations(input)),
-        forChat:
-          "In external chat outside IncarnaMind, replace each found token with its document name and location if given. Keep the exact tokens in Notes, Note-conversation replies, and check drafts.",
-      })),
+    (input) => answer("check_citations", () => access.checkCitations(input)),
   );
 
   server.registerTool(
@@ -396,11 +423,12 @@ export function createAgentServer(
         shown: z.literal(true),
         document: z.string(),
         location,
+        left,
       }),
       // It opens a window on the User's screen, and changes nothing.
       annotations: { ...READ_ONLY, idempotentHint: false },
     },
-    (input) => answer(() => access.showCitation(input)),
+    (input) => answer("show_citation", () => access.showCitation(input)),
   );
 
   const choice = z.object({ id: z.string(), name: z.string() });
@@ -427,10 +455,11 @@ export function createAgentServer(
         next: z.string().nullable(),
         tagsOnly: z.literal(true).optional(),
         note: z.string().optional(),
+        left,
       }),
       annotations: READ_ONLY,
     },
-    ({ after }) => answer(() => access.listSorting(after)),
+    ({ after }) => answer("list_sorting", () => access.listSorting(after)),
   );
   server.registerTool(
     tool("propose_sorting"),
@@ -455,7 +484,7 @@ export function createAgentServer(
       outputSchema: z.object({ waiting: z.number(), left: z.string().optional() }),
       annotations: { ...READ_ONLY, readOnlyHint: false },
     },
-    ({ proposals }) => answer(() => access.proposeSorting(proposals)),
+    ({ proposals }) => answer("propose_sorting", () => access.proposeSorting(proposals)),
   );
 
   server.registerTool(
@@ -463,8 +492,8 @@ export function createAgentServer(
     {
       title: "List Notes",
       description:
-        "List the shared Folders with their Documents and the User's Notes. What is in no Folder is one entry with an empty name.",
-      inputSchema: z.object({}),
+        "List shared Folders with their Documents and Notes (newest first). What is in no Folder is one entry with an empty name.",
+      inputSchema: z.object({ after: z.string().optional() }),
       outputSchema: z.object({
         folders: z.array(
           z.object({
@@ -499,10 +528,11 @@ export function createAgentServer(
         ),
         notShared,
         examplesNote,
+        left,
       }),
       annotations: READ_ONLY,
     },
-    () => answer(() => access.listMinds()),
+    (input) => answer("list_minds", () => access.listMinds(input)),
   );
 
   server.registerTool(
@@ -513,7 +543,7 @@ export function createAgentServer(
         "Read a Note as Markdown; each Citation's footnote starts with a ready [cite:…]. A picture comes without its data: the User sees it. With `named`, each paragraph comes after its name (¶0 a title, ¶1, ¶2…; table rows as pipe tables with a name per cell), its Citations as [cite:…] or [kept:n] and the User's footnotes as [note:n] (keep these where they are to keep them), and a `version` for propose_changes. A (…) after a name is a status; ✓ on a name marks your change, made, ✗ one you took out; text starting with ( comes as \\(. Long Notes come in parts: pass `nextOffset` back as `offset`.",
       inputSchema: z.object({
         mindId: z.string(),
-        offset: z.number().int().min(0).optional(),
+        offset: z.number().optional(),
         named: z.boolean().optional().describe("Name each paragraph, to propose changes."),
       }),
       outputSchema: z.object({
@@ -523,12 +553,13 @@ export function createAgentServer(
         markdown: z.string(),
         offset: z.number(),
         nextOffset: z.number().nullable(),
+        left,
         version: z.string().optional(),
         next: z.string().nullable(),
       }),
       annotations: READ_ONLY,
     },
-    (input) => answer(() => access.readMind(input)),
+    (input) => answer("read_mind", () => access.readMind(input)),
   );
 
   const askTool = server.registerTool(
@@ -545,22 +576,22 @@ export function createAgentServer(
           z.object({ cite: z.string(), document: z.string(), location, quote: z.string() }),
         ),
         unchecked: z.number(),
+        left,
       }),
       annotations: { ...READ_ONLY, idempotentHint: false, openWorldHint: true },
       _meta: ALWAYS_LOAD,
     },
-    (input, ctx) => answer(() => access.ask(input, ctx.mcpReq.signal)),
+    (input, ctx) => answer("ask", () => access.ask(input, ctx.mcpReq.signal)),
   );
 
   server.registerTool(
     tool("propose_changes"),
     {
       title: "Change a Note",
-      description:
-        "Write/change Note after read_mind (named). ¶3 rewrites/removes, ¶3+ after, ¶+ continues, ¶0+ top/empty. Cite in one call (skip cite): put each sentence's `[cite:…]` token from search/read_passages (`cited: true`), existing `[cite:…]`, or `[cite:passageId: exact quote]` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless status is waiting.",
+      description: `Write/change Note after read_mind (named). ¶3 rewrites/removes, ¶3+ after, ¶+ continues, ¶0+ top/empty. Up to ${MAX_CHANGES} changes/call, ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/change. Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version and lastParagraph (use it with + to append), read_mind reads it back.`,
       inputSchema: z.object({
         mindId: z.string(),
-        version: z.string().describe("version from read_mind with named."),
+        version: z.string().describe("version from read_mind (named) or propose_changes."),
         changes: z
           .array(
             z.object({
@@ -569,18 +600,19 @@ export function createAgentServer(
               remove: z.boolean().optional(),
             }),
           )
-          .min(1)
-          .max(MAX_CHANGES),
+          .min(1),
       }),
       outputSchema: z.object({
         mindId: z.string(),
         status: z.enum(["applied", "waiting"]),
         waiting: z.number(),
         waitingInNote: z.number(),
-        markdown: z.string(),
-        nextOffset: z.number().nullable(),
         version: z.string(),
-        citations: z.array(writtenCitationOut),
+        lastParagraph: z
+          .string()
+          .nullable()
+          .describe("Last paragraph name in this version, or null if empty."),
+        ...toldCitations,
         uncited: z.array(z.string()),
         refused: leftOut,
         next: z.string().nullable(),
@@ -595,15 +627,14 @@ export function createAgentServer(
         openWorldHint: false,
       },
     },
-    (input) => answer(() => access.proposeChanges(input)),
+    (input) => answer("propose_changes", () => access.proposeChanges(input)),
   );
 
   server.registerTool(
     tool("create_mind"),
     {
       title: "Write a new Note",
-      description:
-        'Write a new Note (report, meeting summary, draft), marked yours; use for a new Note or outside a Note\'s conversation with no Note named, not chat only. Cite in one call (skip cite): put each sentence\'s `[cite:…]` token from search/read_passages (`cited: true`), existing `[cite:…]`, or `[cite:passageId: exact quote]` after your words; keep claims faithful to each cited sentence\'s exact figures, dates and conditions. Markdown: headings; compared figures in a table (labels col 1, figure + `[cite:…]` per cell); for change over periods or against a limit, add a ```chart block right under it, {"kind": "bar", "title": "…"} (or "line"), "leaveOut": ["Total"] to skip rows. Keep short answers short. Picture: ![alt](full path or data: URL) on its own line. Tabs only if asked: ```tab block of title. Returns Citation checks and uncited sentences. Refused unless write allowed.',
+      description: `Write a new Note (report, meeting summary, draft), marked yours; use for a new Note or outside a Note's conversation with no Note named, not chat only. Up to ${MAX_DRAFT_CHARS.toLocaleString("en")} chars (append more with propose_changes). Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown: headings; compared figures in a table (labels col 1, figure + \`[cite:…]\` per cell); for change over periods or against a limit, add a \`\`\`chart block right under it, {"kind": "bar", "title": "…"} (or "line"), "leaveOut": ["Total"] to skip rows. Keep short answers short. Picture: ![alt](full path or data: URL) on its own line. Tabs only if asked: \`\`\`tab block of title. Returns unconfirmed Citations and uncited sentences (read_mind reads it). Refused unless write allowed.`,
       inputSchema: z.object({
         title: z.string().describe("The Note's name."),
         markdown: z.string().describe("Its text."),
@@ -616,7 +647,7 @@ export function createAgentServer(
         mindId: z.string(),
         title: z.string(),
         folder: z.string(),
-        citations: z.array(writtenCitationOut),
+        ...toldCitations,
         uncited: z.array(z.string()),
         next: z.string().nullable(),
         refused: leftOut,
@@ -630,7 +661,7 @@ export function createAgentServer(
       },
       _meta: SEARCHED_FOR,
     },
-    (input) => answer(() => access.createMind(input)),
+    (input) => answer("create_mind", () => access.createMind(input)),
   );
 
   const checkMindTool = server.registerTool(
@@ -638,7 +669,7 @@ export function createAgentServer(
     {
       title: "IncarnaMind's own check of a Note you wrote",
       description:
-        "IncarnaMind's own check of a Note you wrote, on an AI model set up in IncarnaMind (refused if none is): only when the User asks for IncarnaMind's own check. It marks every claim against their Documents and counts each sentence once, as the Note's page does: needLook, notChecked, canBeCited (supported, its Passage not cited yet: its cite adds it), supported (nothing to do), ownViews. Say each by its name: only needLook sentences need a look. claims lists the first three, with group and what the Document says. When status is running, call again.",
+        "IncarnaMind's own check of a Note you wrote, on an in-app AI model (only when the User asks for it). Marks every claim and counts each sentence once: needLook (needs a look), notChecked, canBeCited (add its cite), supported, ownViews. Name each count. When running, call again.",
       inputSchema: z.object({ mindId: z.string() }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -655,7 +686,7 @@ export function createAgentServer(
         openWorldHint: true,
       },
     },
-    (input) => answer(() => access.checkMind(input)),
+    (input) => answer("check_mind", () => access.checkMind(input)),
   );
 
   server.registerTool(
@@ -688,10 +719,11 @@ export function createAgentServer(
           ),
         notRead,
         checked: checkedNote.optional().describe("With no sentence left, the Note's results."),
+        more: z.string().optional(),
       }),
       annotations: READ_ONLY,
     },
-    (input) => answer(() => access.checkMindYourself(input)),
+    (input) => answer("check_mind_yourself", () => access.checkMindYourself(input)),
   );
 
   server.registerTool(
@@ -797,7 +829,7 @@ export function createAgentServer(
         openWorldHint: false,
       },
     },
-    (input) => answer(() => access.reportCheck(input)),
+    (input) => answer("report_check", () => access.reportCheck(input)),
   );
 
   server.registerTool(
@@ -806,23 +838,33 @@ export function createAgentServer(
       title: "Run code over a file or the Library's lists",
       description: `Run Python in IncarnaMind, on this computer, for a figure no Passage states: a total, average or count over a whole sheet or CSV file, or a count of the Documents, Folders or Notes you may read. An input is {name, documentId} of the file, or {name, passageId} of a Passage of it (either reads the whole sheet, row 1 its headings), or {name, library}: "documents" (name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path, tags), "folders" (name, inside, path, documents) or "notes" (name, folder, folder_path), rows you never see. The code reads inputs["name"], a pandas DataFrame, and gives each figure with result("name", value). Returns the run's id, to name in report_check.`,
       inputSchema: z.object({
-        title: z.string(),
-        inputs: z.array(
-          z.object({
-            name: z.string(),
-            documentId: z.string().optional(),
-            passageId: z.string().optional(),
-            library: z.enum(["documents", "folders", "notes"]).optional(),
-            sheet: z.string().optional(),
-          }),
-        ),
-        code: z.string(),
+        title: z.string().optional(),
+        inputs: z
+          .array(
+            z.object({
+              name: z.string(),
+              documentId: z.string().optional(),
+              passageId: z.string().optional(),
+              library: z.enum(["documents", "folders", "notes"]).optional(),
+              sheet: z.string().optional(),
+            }),
+          )
+          .optional(),
+        code: z.string().optional(),
+        runId: z.string().optional(),
+        offset: z.number().int().min(0).optional(),
       }),
-      outputSchema: z.object({ id: z.string().nullable(), report: z.string() }),
+      outputSchema: z.object({
+        id: z.string().nullable(),
+        report: z.string(),
+        offset: z.number().optional(),
+        nextOffset: z.number().nullable().optional(),
+        left,
+      }),
       // It runs code in a sandbox with no network or files, and each run gets an id of its own.
       annotations: { ...READ_ONLY, idempotentHint: false },
     },
-    (input, ctx) => answer(() => access.runAnalysis(input, ctx.mcpReq.signal)),
+    (input, ctx) => answer("run_analysis", () => access.runAnalysis(input, ctx.mcpReq.signal)),
   );
 
   const canvasOut = z.object({
@@ -832,6 +874,8 @@ export function createAgentServer(
     version: z.number(),
     files: z.array(z.string()),
     citations: z.array(z.object({ cite: z.string(), found: z.boolean() })),
+    found: z.number(),
+    left,
     refused: z.array(z.object({ item: z.string(), reason: z.string() })),
   });
   const canvasFiles = z.array(z.string()).optional().describe("Paths of files it uses.");
@@ -858,7 +902,7 @@ export function createAgentServer(
       outputSchema: canvasOut,
       annotations: publishes,
     },
-    (input) => answer(() => access.publishCanvas(input)),
+    (input) => answer("publish_canvas", () => access.publishCanvas(input)),
   );
 
   server.registerTool(
@@ -878,11 +922,12 @@ export function createAgentServer(
         html: z.string(),
         offset: z.number(),
         nextOffset: z.number().nullable(),
+        left,
         files: z.array(z.object({ name: z.string(), type: z.string(), size: z.number() })),
       }),
       annotations: READ_ONLY,
     },
-    (input) => answer(() => access.readCanvas(input)),
+    (input) => answer("read_canvas", () => access.readCanvas(input)),
   );
 
   server.registerTool(
@@ -900,7 +945,7 @@ export function createAgentServer(
       outputSchema: canvasOut,
       annotations: publishes,
     },
-    (input) => answer(() => access.updateCanvas(input)),
+    (input) => answer("update_canvas", () => access.updateCanvas(input)),
   );
 
   const handedOut = z.object({
@@ -928,6 +973,7 @@ export function createAgentServer(
         differ: z.array(z.object({ cell: z.string(), saved: z.string(), worked: z.string() })),
       })
       .nullable(),
+    left,
   });
   // A version only for other bytes, and a Word file IncarnaMind writes carries its item's date, so
   // unchanged words keep their version; its contents go to the User's AI model.
@@ -951,7 +997,7 @@ export function createAgentServer(
       outputSchema: handedOut,
       annotations: handsOver,
     },
-    (input) => answer(() => access.handOverFile(input)),
+    (input) => answer("hand_over_file", () => access.handOverFile(input)),
   );
 
   server.registerTool(
@@ -967,14 +1013,15 @@ export function createAgentServer(
         folderId: z.string().optional(),
       }),
       outputSchema: handedOut.extend({
-        citations: z.array(checkedCitationOut),
+        citations: z.array(writtenCitationOut),
+        found: z.number(),
         refused: leftOut,
         saved: z.string().nullable(),
         notSaved: z.string().nullable().describe("Why it isn't saved there: tell the User."),
       }),
       annotations: handsOver,
     },
-    (input) => answer(() => access.saveAsWord(input)),
+    (input) => answer("save_as_word", () => access.saveAsWord(input)),
   );
 
   server.registerTool(
@@ -982,15 +1029,16 @@ export function createAgentServer(
     {
       title: "Read a deck",
       description:
-        "Read an existing .pptx deck: slides, shapeIds, text, tables, chart series, notes, Citations, and version.",
+        "Read a .pptx deck: slides, shapeIds, text, tables, chart series, notes, Citations, version. Pass nextSlides as slides if truncated.",
       inputSchema: z.object({
         documentId: z.string(),
         slides: z.array(z.number()).optional(),
+        fromShape: z.number().optional(),
       }),
       outputSchema: z.looseObject({}),
       annotations: READ_ONLY,
     },
-    (input) => answer(() => access.readDeck(input)),
+    (input) => answer("read_deck", () => access.readDeck(input)),
   );
 
   server.registerTool(
@@ -1022,7 +1070,7 @@ export function createAgentServer(
         openWorldHint: false,
       },
     },
-    (input) => answer(() => access.proposeDeckChanges(input)),
+    (input) => answer("propose_deck_changes", () => access.proposeDeckChanges(input)),
   );
 
   server.registerTool(
@@ -1030,20 +1078,25 @@ export function createAgentServer(
     {
       title: "Read the User's request",
       description:
-        "Read pending request when message names a Note, open Document, meeting, flagged sentence or search scope (pass title). Skip in a Note's conversation, whose first line gives the Note's mindId. Ordinary Library question: search.",
+        "Read pending request for a Note, open Document, meeting, flagged sentence or scope (pass note); or requestId + from from left. Skip in a Note's conversation. Ordinary question: search.",
       inputSchema: z.object({
         note: z.string().optional().describe("The note's name, as the User wrote it."),
+        requestId: z.string().optional(),
+        from: z.number().int().min(0).optional(),
       }),
       outputSchema: z.object({
         mindId: z.string().nullable(),
         title: z.string(),
         request: z.string(),
+        requestId: z.string().optional(),
+        nextFrom: z.number().optional(),
+        left,
       }),
       // It reads the User's own request; reading it once is all that changes.
       annotations: { ...READ_ONLY, idempotentHint: false },
       _meta: ALWAYS_LOAD,
     },
-    (input) => answer(() => access.readRequest(input)),
+    (input) => answer("read_request", () => access.readRequest(input)),
   );
 
   // The Tools that can only refuse while IncarnaMind has no AI model of its own ready (#3533):
@@ -1169,6 +1222,7 @@ export function serveConnection(
     /** Called after a grant connection finishes sending a `tools/list` result (#3966). */
     toolsListed?(grant: string): void;
     reportError(error: unknown): void;
+    oversized?: OversizedResult;
     handshakeTimeoutMs?: number;
   },
 ): void {
@@ -1213,7 +1267,12 @@ export function serveConnection(
             : rawTransport;
         const handle = serveStdio(
           () => {
-            current = createAgentServer(opened.access, options.version, modelNow);
+            current = createAgentServer(
+              opened.access,
+              options.version,
+              modelNow,
+              options.oversized,
+            );
             return current.server;
           },
           {

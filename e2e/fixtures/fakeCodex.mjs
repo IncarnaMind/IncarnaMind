@@ -387,6 +387,26 @@ if (mode === "wait") {
       say({ type: "item.completed", item: { ...shown, status: "completed" } });
     }
   }
+  if (mode === "flood" || mode === "kept-flood") {
+    // What only says Codex is working, and what is read and let go (#3955): its thinking, and a
+    // message's words as they come.
+    for (let n = 0; n < 40; n++) {
+      say({
+        type: "item.completed",
+        item: { id: `item_${item++}`, type: "reasoning", text: "r".repeat(10_000) },
+      });
+      say({
+        type: "item.updated",
+        item: { id: "item_said", type: "agent_message", text: "w".repeat(10_000) },
+      });
+    }
+    if (mode === "kept-flood")
+      for (let n = 0; n < 8; n++)
+        say({
+          type: "item.completed",
+          item: { id: `item_${item++}`, type: "agent_message", text: "k".repeat(2_000) },
+        });
+  }
   const given = await use("check_mind_yourself", { mindId });
   // In the note's language, as report_check takes an explanation (#3886).
   const noteInChinese = writtenInChinese(given.sentences);

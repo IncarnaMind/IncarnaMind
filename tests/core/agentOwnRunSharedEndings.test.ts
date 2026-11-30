@@ -277,6 +277,26 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
     expect(view.button).toMatchObject({ kind: "check", count: "17" });
   });
 
+  // protects=a check that judged every sentence before its one clock ran out is done, not timed out; fails_when=it reads "took longer than 15 minutes… Try again" with every sentence marked (#3955)
+  it("lands a check that judged every sentence when its clock runs out", async () => {
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let { given } = await called(agent, "check_mind_yourself", { mindId });
+      while ((given.sentences ?? []).length > 0) given = (await report(agent, mindId, given)).given;
+      await aborted(request);
+      return { kind: "failed", reason: "other" };
+    });
+    const { core, mindId, ended } = await written(run.adapter, LOG.slice(0, 3), {
+      overrides: { ownAiCheckMs: 3_000 },
+    });
+
+    await core.checkWithOwnAi(mindId);
+    expect(await ended()).toEqual([expect.objectContaining({ outcome: "landed", problem: null })]);
+    const view = await noteCheckView(core, mindId);
+    expect(view.marks).toHaveLength(3);
+    expect(view.button).toMatchObject({ kind: "checked" });
+  });
+
   // protects=runs that each finish early leave their sentences to further runs, eight at most, and the Note counts what no run judged, drawn or never drawn; fails_when=more than eight runs start, sentences never drawn are left uncounted, or the Note reads Checked
   it("gives what runs left to further runs, eight in all, and counts the rest", async () => {
     const run = runner(firstOnly());
@@ -591,7 +611,7 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
   it("gives a sentence too long for its Passages no [cite:…] of a Passage it wasn't shown", async () => {
     const filler =
       "by the tide gauge on the harbour wall beside the lifeboat slip, read by hand at dawn and dusk";
-    const long = `${COPY_OF_FIRST.slice(0, -1)}, ${Array(380).fill(filler).join(", ")}.`;
+    const long = `${COPY_OF_FIRST.slice(0, -1)}, ${Array(146).fill(filler).join(", ")}.`;
     let given: Given = {};
     const run = runner(async (agent, request) => {
       given = (await called(agent, "check_mind_yourself", { mindId: mindIdOf(request) })).given;

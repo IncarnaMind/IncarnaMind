@@ -130,6 +130,7 @@ const CHINESE_ONLY: readonly MessageKey[] = [
  * or the kind of Document a meeting's minutes are (会议记录).
  */
 const ANOTHER_NOTE: readonly MessageKey[] = [
+  "agents.deck.shapeClipped",
   "citation.note",
   "citationStyle.chicago-notes",
   "citationStyle.form.note",

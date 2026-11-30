@@ -372,13 +372,11 @@ describe("Canvases an outside agent publishes", () => {
     expect(cite).toMatch(/^\[cite:[a-z0-9]+\]$/);
     const token = cite.slice(6, -1);
     const html = `<p>Spring tides come twice a month ${cite}.</p><p>Made up [cite:zz999999].</p>`;
-    const published = structured<Published & { citations: { cite: string; found: boolean }[] }>(
-      await publish(agent, { title: "Tides", html, folderId: coast.id }),
-    );
-    expect(published.citations).toEqual([
-      { cite, found: true },
-      { cite: "[cite:zz999999]", found: false },
-    ]);
+    const published = structured<
+      Published & { citations: { cite: string; found: boolean }[]; found: number }
+    >(await publish(agent, { title: "Tides", html, folderId: coast.id }));
+    expect(published.found).toBe(1);
+    expect(published.citations).toEqual([{ cite: "[cite:zz999999]", found: false }]);
 
     const { url } = await core.showCanvas(published.canvasId);
     const host = new URL(url).hostname;
