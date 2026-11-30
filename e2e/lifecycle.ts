@@ -54,12 +54,6 @@ export const mainArguments = (
   ...APP_ARGS,
 ];
 
-export const lifecycleHomeEnv = (home: string): Record<string, string> => ({
-  ...homeEnv(home),
-  APPDATA: join(home, "AppData", "Roaming"),
-  LOCALAPPDATA: join(home, "AppData", "Local"),
-});
-
 export async function assertPackagedMain(app: ElectronApplication): Promise<void> {
   const executable = process.env.INCARNAMIND_PACKAGED_APP;
   if (!executable) return;
@@ -90,7 +84,7 @@ export function startLifecycleCopy(
   stderrLogPath = join(home, `copy-${randomUUID()}.stderr.log`),
 ): ChildProcess {
   const env = launchEnvironment({
-    ...lifecycleHomeEnv(home),
+    ...homeEnv(home),
     INCARNAMIND_PACKAGED_APP: process.env.INCARNAMIND_PACKAGED_APP,
     INCARNAMIND_PACKAGED_UPDATED_APP: process.env.INCARNAMIND_PACKAGED_UPDATED_APP,
     INCARNAMIND_DATA_DIR: dataDir,

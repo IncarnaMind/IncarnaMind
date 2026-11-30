@@ -810,7 +810,9 @@ app.whenReady().then(async () => {
   const held = await storage;
   try {
     if (held) throw held;
-    const adapters = await createElectronAdapters(logger);
+    const adapters = await createElectronAdapters(logger, {
+      dataDirIsDefault: dataDirOverride === undefined,
+    });
     logger.info("app.startup.adaptersReady");
     const openNoteEditor = createOpenNoteEditor({
       windows: appWindows,

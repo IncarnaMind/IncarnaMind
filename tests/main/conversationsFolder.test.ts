@@ -31,6 +31,7 @@ import {
 } from "../../src/main/conversationsFolder";
 import { LOG_FILE } from "../../src/main/log";
 import { SECRETS_FILE } from "../../src/main/secretsFile";
+import { homeEnv } from "../helpers/home";
 
 /**
  * How the file system fails a move: `rename` lists the codes each next rename fails with ("" for
@@ -76,7 +77,7 @@ describe("the folder that holds the conversations", () => {
     ["C:\\Users\\sam\\AppData\\Roaming", path.win32],
   ] as const)("keeps the default data folder's in %s", (appData, kind) => {
     const dataDir = kind.join(appData, "IncarnaMind");
-    const where = { dataDir, real: dataDir, linked: false, defaultDataDir: dataDir, appData };
+    const where = { dataDir, real: dataDir, linked: false, isDefault: true, appData };
     const folder = conversationsFolder(where, kind);
     expect(folder).toBe(kind.join(appData, "IncarnaMind Own AI conversations"));
     expect(projectOf(kind.join(folder, KEY))).toBe(
@@ -92,8 +93,7 @@ describe("the folder that holds the conversations", () => {
     ["D:\\", path.win32, "C:\\Users\\sam\\AppData\\Roaming"],
     ["\\\\harbour\\share\\IncarnaMind", path.win32, "C:\\Users\\sam\\AppData\\Roaming"],
   ] as const)("keeps those of %s in the application-data folder", (dataDir, kind, appData) => {
-    const defaultDataDir = kind.join(appData, "IncarnaMind");
-    const where = { dataDir, real: dataDir, linked: false, defaultDataDir, appData };
+    const where = { dataDir, real: dataDir, linked: false, isDefault: false, appData };
     const folder = conversationsFolder(where, kind);
     expect(kind.dirname(folder)).toBe(appData);
     expect(kind.basename(folder)).toMatch(/^IncarnaMind Own AI conversations [0-9a-f]{12}$/);
@@ -125,6 +125,25 @@ describe("the folder that holds the conversations", () => {
     );
   });
 
+  // protects=a spec's or a scripted run's temporary home on Windows keeps the conversations of its temporary data folder inside that home, never in the machine's real application-data folder (#3959); fails_when=the home's variables leave APPDATA to the real profile, or the folder lands outside the home
+  it("keeps a temporary Windows home's conversations inside that home", () => {
+    const home = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\incarnamind-home-Ab12Cd";
+    const dataDir = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\incarnamind-smoke-Ef34Gh";
+    const env: Record<string, string | undefined> = {
+      APPDATA: "C:\\Users\\runneradmin\\AppData\\Roaming",
+      ...homeEnv(home),
+    };
+    const appData = appDataFolder("win32", home, env, path.win32);
+    const where = { dataDir, real: dataDir, linked: false, isDefault: false, appData };
+    const folder = conversationsFolder(where, path.win32);
+    expect(path.win32.relative(home, folder)).toMatch(
+      /^AppData\\Roaming\\IncarnaMind Own AI conversations [0-9a-f]{12}$/,
+    );
+    expect(path.win32.relative(home, path.win32.normalize(env.LOCALAPPDATA ?? ""))).toBe(
+      "AppData\\Local",
+    );
+  });
+
   // protects=a default data folder that is a link keeps its conversations by its real place, so pointing the link at another data folder never shares them; fails_when=a linked default shares one folder with whatever it points at next
   it("keys a linked default data folder by its real place", async () => {
     const top = await realpath(await mkdtemp(join(tmpdir(), "conversations-link-")));
@@ -135,10 +154,10 @@ describe("the folder that holds the conversations", () => {
       await mkdir(join(top, "disk", "two"), { recursive: true });
       await mkdir(appData);
       await symlink(join(top, "disk", "one"), defaultDataDir, "dir");
-      const one = ownAiFolders(defaultDataDir, { defaultDataDir, appData });
+      const one = ownAiFolders(defaultDataDir, { isDefault: true, appData });
       await rm(defaultDataDir);
       await symlink(join(top, "disk", "two"), defaultDataDir, "dir");
-      const two = ownAiFolders(defaultDataDir, { defaultDataDir, appData });
+      const two = ownAiFolders(defaultDataDir, { isDefault: true, appData });
       expect(path.dirname(one.conversations)).toBe(appData);
       expect(one.conversations).not.toBe(two.conversations);
       expect(one.conversations).not.toBe(join(appData, "IncarnaMind Own AI conversations"));

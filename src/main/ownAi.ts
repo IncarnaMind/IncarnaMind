@@ -40,6 +40,7 @@ import {
   createMover,
   isOwnFolder,
   OPENCODE_SESSIONS,
+  type OwnAiPlaces,
   RUNNING,
   realFolder,
   removeEmpty,
@@ -285,6 +286,51 @@ function within(ms: number, moved: Promise<boolean>): Promise<boolean> {
     timer.unref?.();
   });
   return Promise.race([moved, late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The runner of `options`, its conversations kept where `places` says (#3959). `places` is asked
+ * as the runner is made, and again each time a conversation needs it until it answers: while it
+ * throws, a conversation fails as "folder" and everything else runs without the folder.
+ */
+export function createOwnAiWhenPlaced(
+  places: () => OwnAiPlaces,
+  options: Omit<NonNullable<Parameters<typeof createOwnAi>[0]>, keyof OwnAiPlaces> = {},
+): OwnAiRunner {
+  let placed: OwnAiRunner | null = null;
+  let unplaced: OwnAiRunner | null = null;
+  const withFolder = (): OwnAiRunner | null => {
+    if (placed) return placed;
+    try {
+      placed = createOwnAi({ ...options, ...places() });
+    } catch (error) {
+      console.warn("The folder of the Notes' conversations couldn't be found:", {
+        code: errorCode(error),
+        message: error instanceof Error ? error.message : "unknown",
+      });
+    }
+    return placed;
+  };
+  const any = (): OwnAiRunner => {
+    const runner = withFolder();
+    if (runner) return runner;
+    unplaced ??= createOwnAi(options);
+    return unplaced;
+  };
+  // At once, where it can: what a crash left running is ended at start, as before.
+  withFolder();
+  return {
+    choosesModes: (client) => any().choosesModes(client),
+    installed: (client) => any().installed(client),
+    status: (client) => any().status(client),
+    async run(request) {
+      if (!request.conversation) return any().run(request);
+      const runner = withFolder();
+      return runner ? runner.run(request) : { kind: "failed", reason: "folder" };
+    },
+    purge: async (key) => (await withFolder()?.purge(key)) ?? false,
+    folder: async (key) => (await withFolder()?.folder?.(key)) ?? null,
+  };
 }
 
 /**

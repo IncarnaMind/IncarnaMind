@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "@playwright/test";
 import { isRecord } from "../src/core/errors";
 import { heldByAnotherCopy } from "../src/main/instanceLock";
+import { homeEnv } from "../tests/helpers/home";
 import {
   coreOf,
   createDataFolder,
@@ -24,7 +25,6 @@ import {
   freePort,
   inCopyWindow,
   killCopies,
-  lifecycleHomeEnv,
   prepareLifecycleApps,
   printedDevToolsPort,
   startLifecycleCopy,
@@ -161,7 +161,7 @@ test("a Windows crash restart while an owned helper maps WAL shared memory says 
     expect(await (await coreOf(first.window)).evaluate((api) => api.saveChangesAgain())).toBeNull();
     expect((await stat(sharedMemory)).size).toBeGreaterThan(0);
 
-    const mapperEnv: Record<string, string> = lifecycleHomeEnv(home);
+    const mapperEnv: Record<string, string> = homeEnv(home);
     for (const [name, value] of Object.entries(process.env)) {
       if (
         value !== undefined &&

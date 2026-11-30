@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, relative } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { type Logger, SecretStorageError } from "../../src/core";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -69,9 +72,12 @@ vi.mock("electron", () => {
     }),
   };
   const appTarget: Record<string, unknown> = {
-    getPath: () => held.dataDir,
+    // As Electron on Windows for a temporary profile without its AppData folders (#3959).
+    getPath: (name: string) => {
+      if (name === "appData") throw new Error("Failed to get appData path");
+      return held.dataDir;
+    },
     getVersion: () => "0.0.0",
-    getName: () => "IncarnaMind",
     getAppPath: () => held.dataDir,
     isPackaged: false,
     getPreferredSystemLanguages: () => ["en-US"],
@@ -125,7 +131,9 @@ test("the adapters wait for the system store's answer, and a refused save is wor
   const logged = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
   let resolved = false;
-  const adaptersReady = Promise.resolve(createElectronAdapters(logged)).then((adapters) => {
+  const adaptersReady = Promise.resolve(
+    createElectronAdapters(logged, { dataDirIsDefault: false }),
+  ).then((adapters) => {
     resolved = true;
     return adapters;
   });
@@ -169,7 +177,7 @@ test("an answer of yes makes the system store the protection", async () => {
   held.dataDir = await createTempDataFolder();
   const { createElectronAdapters } = await import("../../src/main/platform");
 
-  const adaptersReady = Promise.resolve(createElectronAdapters(log));
+  const adaptersReady = Promise.resolve(createElectronAdapters(log, { dataDirIsDefault: false }));
   held.release(true);
   const adapters = await adaptersReady;
 
@@ -188,7 +196,9 @@ test("a rejected availability check fails closed and logs only the reason", asyn
   const logged = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const { createElectronAdapters } = await import("../../src/main/platform");
 
-  const adaptersReady = Promise.resolve(createElectronAdapters(logged));
+  const adaptersReady = Promise.resolve(
+    createElectronAdapters(logged, { dataDirIsDefault: false }),
+  );
   await new Promise((resolve) => setImmediate(resolve));
   expect(held.asked).toBe(1);
   held.rejectWith(new Error("The keyring is locked."));
@@ -221,7 +231,7 @@ test("Linux without a keyring never asks, and plain text is on before the first 
   vi.spyOn(process, "platform", "get").mockReturnValue("linux");
   const { createElectronAdapters } = await import("../../src/main/platform");
 
-  const adaptersReady = Promise.resolve(createElectronAdapters(log));
+  const adaptersReady = Promise.resolve(createElectronAdapters(log, { dataDirIsDefault: false }));
   // If the cipher wrongly asks, answering here makes the test fail at its first check instead of hanging to the timeout.
   held.release(true);
   const adapters = await adaptersReady;
@@ -252,4 +262,20 @@ test("Linux without a keyring never asks, and plain text is on before the first 
   expect(held.plainTextAllowedAtEncrypt).toBe(true);
   expect(await core.listChatProviders()).toEqual([expect.objectContaining({ hasApiKey: true })]);
   core.close();
+});
+
+// protects=the app starts where Electron can't find the application-data folder (a temporary Windows profile without AppData, #3959), and the folder where its own AI works is still known, inside the home folder it was given and not made yet; fails_when=the start throws "Failed to get appData path", or the folder is outside the home or made at start
+test("starts where Electron can't find the application-data folder", async () => {
+  held.reset();
+  held.dataDir = await createTempDataFolder();
+  const { createElectronAdapters } = await import("../../src/main/platform");
+
+  const adaptersReady = Promise.resolve(createElectronAdapters(log, { dataDirIsDefault: false }));
+  held.release(true);
+  const adapters = await adaptersReady;
+
+  const [conversations] = adapters.paths.ownFolders ?? [];
+  expect(basename(conversations ?? "")).toMatch(/^IncarnaMind Own AI conversations [0-9a-f]{12}$/);
+  expect(relative(homedir(), conversations ?? "").startsWith("..")).toBe(false);
+  expect(existsSync(conversations ?? "")).toBe(false);
 });

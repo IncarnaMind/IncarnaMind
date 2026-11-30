@@ -62,7 +62,7 @@ import { createElectronAnalysisRuntime } from "./analysis";
 import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
-import { appDataFolder, ownAiFolders, realFolder } from "./conversationsFolder";
+import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";
 import { documentsFolder } from "./documentsFolder";
@@ -75,7 +75,7 @@ import { createElectronScreenCapture } from "./meetings/screen";
 import { createModelRuntimeFolder } from "./modelRuntimeFolder";
 import { createOfficeConverter } from "./officeConverter";
 import { createFakeOllamaApp, createOllamaApp } from "./ollamaApp";
-import { createOwnAi } from "./ownAi";
+import { createOwnAiWhenPlaced } from "./ownAi";
 import { createPageLook } from "./pageLook";
 import { decodePictureToPng } from "./pictureDecode";
 import { createElectronPictures } from "./pictures";
@@ -1053,15 +1053,22 @@ function testClaudeCodeInstaller(origin: string | undefined, home: string): Clau
   };
 }
 
-/** Builds the core's adapters, with the log the core writes to. Call after `app` is ready. */
-export async function createElectronAdapters(log: Logger): Promise<CoreAdapters> {
+/**
+ * Builds the core's adapters, with the log the core writes to. Call after `app` is ready.
+ * `dataDirIsDefault`: the data folder is the one Electron chose, not one the app was pointed at.
+ */
+export async function createElectronAdapters(
+  log: Logger,
+  { dataDirIsDefault }: { dataDirIsDefault: boolean },
+): Promise<CoreAdapters> {
   const dataDir = app.getPath("userData");
-  // Electron's own userData is its appData folder with the app's name, unless the app is pointed
-  // at another data folder (./index).
-  const ownAiPlaces = ownAiFolders(dataDir, {
-    defaultDataDir: join(app.getPath("appData"), app.getName()),
-    appData: appDataFolder(process.platform, homeFolder(), process.env),
-  });
+  let placed: OwnAiPlaces | undefined;
+  // Found when first needed, and again until found: the app starts whatever it reads (#3959).
+  const ownAiPlaces = (): OwnAiPlaces =>
+    (placed ??= ownAiFolders(dataDir, {
+      isDefault: dataDirIsDefault,
+      appData: appDataFolder(process.platform, homeFolder(), process.env),
+    }));
   const { cipher: safeStorageCipher, ready: secretsReady } = createSafeStorageCipher(log);
   // The page's calls wait for `served`: nothing it can ask about secrets runs before the answer.
   log.info("secrets.encryption.waiting");
@@ -1140,7 +1147,17 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
     paths: {
       dataDir,
       builtInSkills: builtInSkillsFolder(),
-      ownFolders: [...new Set([ownAiPlaces.conversations, realFolder(ownAiPlaces.conversations)])],
+      get ownFolders() {
+        try {
+          const { conversations } = ownAiPlaces();
+          return [...new Set([conversations, realFolder(conversations)])];
+        } catch (error) {
+          log.warn("ownAi.conversationsUnknown", {
+            error: error instanceof Error ? error.message : "unknown",
+          });
+          return [];
+        }
+      },
       examples: examplesFolder(),
       citationStyles: citationStylesFolder(),
       home: homeFolder(),
@@ -1209,7 +1226,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
     summarizeWithMeetingAgent,
     ...(import.meta.env.MODE !== "test"
       ? {
-          ownAi: createOwnAi(ownAiPlaces),
+          ownAi: createOwnAiWhenPlaced(ownAiPlaces),
           claudeCodeInstaller: createClaudeCodeInstaller({
             home: homeFolder(),
             environment: () => loginShellProcesses.environment(),
@@ -1221,11 +1238,10 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
         }
       : {
           ...((testOwnAi || testOwnCodex || testOwnOpenCode) && {
-            ownAi: createOwnAi({
+            ownAi: createOwnAiWhenPlaced(ownAiPlaces, {
               command: testOwnAi ?? null,
               codexCommand: testOwnCodex ?? null,
               opencodeCommand: testOwnOpenCode ?? null,
-              ...ownAiPlaces,
               ...(testOwnAiStallMs > 0 && {
                 stallMs: testOwnAiStallMs,
                 codexStallMs: testOwnAiStallMs,

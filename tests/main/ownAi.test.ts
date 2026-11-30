@@ -24,7 +24,7 @@ import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
 import { runClaudeCodeTurn } from "../../src/main/claudeCode";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
-import { createOwnAi } from "../../src/main/ownAi";
+import { createOwnAi, createOwnAiWhenPlaced } from "../../src/main/ownAi";
 
 /** The conversations whose move out of the data folder never ends, as on a disk that stops answering. */
 const held = vi.hoisted(() => new Set<string>());
@@ -716,6 +716,47 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     await expect(ended).resolves.toEqual({ kind: "failed", reason: "folder" });
     expect(started()).toBe(0);
     expect(launch).not.toHaveBeenCalled();
+  });
+
+  // protects=where the conversations' folder can't be found (Windows' application-data folder of a profile that has none, #3959), the runner is still made, a check and the status run, and only a conversation fails, as "folder", before Claude Code starts; once the folder can be found the next request runs there; fails_when=the app's start throws, a check fails, or a conversation stays refused once the folder is found
+  it("refuses only a conversation while its folder can't be found, and runs the next once it can", async () => {
+    const { former, root } = await keptInside();
+    let found = false;
+    const asked: string[] = [];
+    const own = createOwnAiWhenPlaced(() => {
+      asked.push(found ? "found" : "missing");
+      if (!found) throw new Error("Failed to get appData path");
+      return { conversations: root, formerConversations: former };
+    });
+    expect(asked).toEqual(["missing"]);
+    useClaude({ run: session([init(), done]) });
+    await expect(
+      own.run({
+        client: "claude-code",
+        server: SERVER,
+        tools: "all",
+        instructions: INSTRUCTIONS,
+        prompt: "Check the Note “Tides” (mindId: m1).",
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    launch.mockClear();
+    const refused = askOn(own);
+    await expect(refused.ended).resolves.toEqual({ kind: "failed", reason: "folder" });
+    expect(refused.started()).toBe(0);
+    expect(launch).not.toHaveBeenCalled();
+    await expect(own.folder?.(KEY)).resolves.toBeNull();
+    expect(existsSync(root)).toBe(false);
+    expect(existsSync(join(former, KEY, "crossings.md"))).toBe(true);
+    found = true;
+    useClaude({ run: session([init(), done]) });
+    await expect(askOn(own).ended).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    const [, , options] = launch.mock.calls.at(-1) ?? [];
+    expect(options.cwd).toBe(join(root, KEY));
+    expect(existsSync(join(root, KEY, "crossings.md"))).toBe(true);
+    useClaude({ run: session([init(), done]) });
+    await expect(askOn(own).ended).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    expect(asked.filter((each) => each === "found")).toHaveLength(1);
   });
 
   // protects=a conversation whose files can't all leave the data folder (a folder it can't write) fails as "unmoved" before Claude Code starts, keeping each file where it is, and runs once they can; fails_when=it runs without some of its files, or a file is lost

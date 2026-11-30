@@ -56,7 +56,8 @@ export function appDataFolder(
 
 /**
  * The folder that holds each conversation's folder for the data folder `dataDir`, whose real
- * place is `real`, and which is or isn't the system's `defaultDataDir` as itself, not a link.
+ * place is `real`: `isDefault` when it is the one Electron chose, not one the app was pointed at
+ * (INCARNAMIND_DATA_DIR, the engine check), and `linked` when it is a link.
  *
  * For the default data folder it is `<name> Own AI conversations` beside it. Claude Code files a
  * conversation under its working folder's path with every character other than a letter or a
@@ -70,16 +71,22 @@ export function conversationsFolder(
     dataDir,
     real,
     linked,
-    defaultDataDir,
+    isDefault,
     appData,
-  }: { dataDir: string; real: string; linked: boolean; defaultDataDir: string; appData: string },
+  }: { dataDir: string; real: string; linked: boolean; isDefault: boolean; appData: string },
   path = nodePath,
 ): string {
-  if (!linked && path.resolve(dataDir) === path.resolve(defaultDataDir)) {
+  if (isDefault && !linked) {
     return path.join(path.dirname(dataDir), `${path.basename(dataDir)} ${FORMER_CONVERSATIONS}`);
   }
   const key = createHash("sha256").update(real).digest("hex").slice(0, 12);
   return path.join(appData, `IncarnaMind ${FORMER_CONVERSATIONS} ${key}`);
+}
+
+/** Where the runner keeps the conversations of a data folder, and where they were kept before. */
+export interface OwnAiPlaces {
+  conversations: string;
+  formerConversations: string;
 }
 
 /**
@@ -88,8 +95,8 @@ export function conversationsFolder(
  */
 export function ownAiFolders(
   dataDir: string,
-  where: { defaultDataDir: string; appData: string },
-): { conversations: string; formerConversations: string } {
+  where: { isDefault: boolean; appData: string },
+): OwnAiPlaces {
   let real = dataDir;
   let linked = false;
   try {
