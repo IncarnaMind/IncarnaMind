@@ -2617,16 +2617,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           | "reply_citations"
           | "check_doc"
           | "outcome"
+          | "problem"
         > & { pairing_id: string }
       >(
         `SELECT t.id, t.conversation_id, t.mind_id, t.reply, t.reply_citations, t.check_doc,
-                t.outcome, c.pairing_id
+                t.outcome, t.problem, c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          WHERE t.id = ? AND t.deleted_at IS NULL`,
         [turnId],
       );
-      if (row?.outcome !== "landed" || row.reply.trim() === "") return null;
+      const checkable =
+        row !== undefined &&
+        (row.outcome === "landed" ||
+          (row.outcome === "failed" && row.problem === "background-stopped")) &&
+        row.reply.trim() !== "";
+      if (!checkable) return null;
       const stored = new Map(
         parseReplyCitations(row.reply_citations, options.log).map((each) => [each.token, each]),
       );

@@ -600,6 +600,21 @@ function Turn({
             turnId={turn.id}
             checkDoc={turn.checkDoc}
           />
+          {turn.citations.length > 0 && changedInTurn === 0 && made.length === 0 && (
+            <div className="note-column-reply-foot">
+              <div className="note-column-reply-actions">
+                <ReplyCheckButton
+                  turnId={turn.id}
+                  mindId={replyMindId}
+                  pairingId={pairingId || undefined}
+                  reply={turn.reply}
+                  citations={turn.citations}
+                  checkDoc={turn.checkDoc}
+                  place="reply"
+                />
+              </div>
+            </div>
+          )}
         </div>
       )}
       {state === "failed" &&
