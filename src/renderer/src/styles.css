@@ -3610,7 +3610,7 @@
       outline-offset: 1px;
     }
   }
-  .note-conversation-history-button {
+  .note-conversation-new-button {
     margin-left: auto;
   }
   .note-column-icon {
@@ -3625,6 +3625,13 @@
     &:hover {
       background: var(--color-hover);
       color: var(--color-ink);
+    }
+    &[aria-disabled="true"] {
+      color: var(--color-ink-placeholder);
+      cursor: default;
+      &:hover {
+        background: transparent;
+      }
     }
   }
   .note-column-body {
