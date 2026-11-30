@@ -8250,6 +8250,14 @@ export const zhCN = {
   "agents.check.stopped.plan-limit": "核对因达到 AI 模型套餐的限额而停止。",
   "agents.check.taskChanged":
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
+  "agents.check.framingChanged":
+    "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留。请重新调用 check_mind_yourself 核对。",
+  "agents.check.framingChanged.one":
+    "第 {sentences} 句上方的上下文在交回前已变动，这条结果未保留。请重新调用 check_mind_yourself 核对。",
+  "agents.check.framingChanged.shared":
+    "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留，请重新抽取核对。",
+  "agents.check.framingChanged.shared.one":
+    "第 {sentences} 句上方的上下文在交回前已变动，这条结果未保留，请重新抽取核对。",
   "agents.check.results": "请提供 results：每个句子一条结果，最多 {max} 条。",
   "agents.check.nothingLeft":
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",

@@ -1,8 +1,9 @@
 /**
  * Structural framing carried into outside checks (`check_mind_yourself`, #3973):
- * enclosing heading chain, list lead-ins (paragraph before a list and parent list-item lead-ins),
- * table captions and mid-table section rows, clipping and byte-budget fit, exact 0-byte identity
- * for Notes without framing, and 90-sentence bullet-under-heading payload checks.
+ * deduplicated `frames` table, enclosing heading chains (dropping a heading only when equal to the
+ * Note's title), multi-paragraph lead-ins before lists/tables cut from the end at `ABOVE_CHARACTERS`,
+ * lines before the first heading, table captions + header row + full current row + mid-table
+ * sections, exact 0-byte identity on unframed Notes, and per-sentence framing-change refusal.
  */
 
 import { beforeAll, describe, expect, it } from "vitest";
@@ -15,12 +16,19 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { connectToMind } from "../helpers/mindClient";
 import { called, citeOf, mindIdOf, type RunEnd, runner } from "../helpers/ownRunShared";
 
+interface FramedEntry {
+  id: number;
+  heading?: string;
+  above?: string;
+  table?: string;
+  headers?: string;
+  rowLine?: string;
+}
+
 interface FramedSentence {
   n: number;
   text: string;
-  heading?: string;
-  lead?: string;
-  table?: string;
+  frame?: number;
   cell?: string;
   row?: string;
   column?: string;
@@ -41,9 +49,20 @@ interface FramedTask {
   title: string;
   task: string;
   how: string;
+  frames?: FramedEntry[];
   sentences: FramedSentence[];
   passages?: FramedPassage[];
   left?: number;
+}
+
+interface ReportedResult {
+  mindId: string;
+  title: string;
+  marked: number;
+  unconfirmed: number[];
+  unreported: number[];
+  changed?: number[];
+  next: string | null;
 }
 
 const structured = <T>(result: unknown): T =>
@@ -51,13 +70,21 @@ const structured = <T>(result: unknown): T =>
 
 const utf8Bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
 
+const frameOf = (
+  task: FramedTask,
+  sentence: FramedSentence | undefined,
+): FramedEntry | undefined =>
+  sentence?.frame !== undefined
+    ? (task.frames ?? []).find((entry) => entry.id === sentence.frame)
+    : undefined;
+
 describe("outside check structural context (#3973)", () => {
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
 
-  // protects=a 90-sentence Note of figure bullets under 30 headings carries every bullet's heading in its first check_mind_yourself payload, searches Passages with that heading, and keeps drawn payloads inside DRAWN_RESULT_BYTES; fails_when=bullets reach the judge without their terminal heading, cross-terminal Passages swamp pre-search, or payload bytes exceed the draw limit
-  it("carries every bullet's heading in the 90-sentence Note's first payload, keeps drawn payloads under 36,000 bytes, and measures bytes added", async () => {
+  // protects=a 90-sentence Note of figure bullets under 30 headings sends each heading once in frames, searches Passages with that heading, and keeps drawn payloads inside DRAWN_RESULT_BYTES; fails_when=bullets reach the judge without their terminal heading, headings repeat per sentence, cross-terminal Passages swamp pre-search, or payload bytes exceed the draw limit
+  it("deduplicates headings in frames on the 90-sentence Note, keeps drawn payloads under 36,000 bytes, and measures bytes added", async () => {
     const firstDraws: { bytes: number; given: FramedTask }[] = [];
     const run = runner(async (agent, request): Promise<RunEnd> => {
       const mindId = mindIdOf(request);
@@ -142,35 +169,31 @@ describe("outside check structural context (#3973)", () => {
           }),
         );
 
-        // Un-drawn direct MCP task: all 90 bullets carry their exact heading.
         const direct = await called(agent, "check_mind_yourself", { mindId });
         expect(direct.refused).toBe(false);
         const directTask = direct.given as unknown as FramedTask;
         expect(directTask.sentences).toHaveLength(90);
-        expect(directTask.how).toContain("When an item includes `heading`, `lead`, `table`");
+        expect(directTask.frames).toHaveLength(30);
+        expect(directTask.how).toContain("When `frames` is included");
         for (let i = 0; i < 90; i++) {
           const term = terminals[Math.floor(i / 3)];
-          expect(directTask.sentences[i]?.heading).toBe(term?.name);
-          expect(directTask.sentences[i]?.lead).toBeUndefined();
-          expect(directTask.sentences[i]?.table).toBeUndefined();
+          const frame = frameOf(directTask, directTask.sentences[i]);
+          expect(frame?.heading).toBe(term?.name);
+          expect(frame?.above).toBeUndefined();
+          expect(frame?.table).toBeUndefined();
         }
-        // Measure exact bytes added across all 90 sentences (heading fields + framed how line).
         const strippedDirect = {
-          ...directTask,
+          mindId: directTask.mindId,
+          title: directTask.title,
+          task: directTask.task,
+          sentences: directTask.sentences.map(({ frame: _f, ...rest }) => rest),
           how: howToJudge(folder.id, false, false),
-          sentences: directTask.sentences.map(({ heading: _h, ...rest }) => rest),
         };
         const addedAll90Bytes = utf8Bytes(directTask) - utf8Bytes(strippedDirect);
-        const headingFieldsOnlyBytes =
-          utf8Bytes(directTask.sentences) - utf8Bytes(strippedDirect.sentences);
-        // 90 headings of ~26 chars (`"heading":"Terminal report 01 Port01",`) ≈ 3,510 bytes + ~267 byte how line.
-        expect(headingFieldsOnlyBytes).toBeGreaterThan(3_000);
-        expect(headingFieldsOnlyBytes).toBeLessThan(4_200);
-        expect(addedAll90Bytes).toBeGreaterThan(headingFieldsOnlyBytes);
-        expect(addedAll90Bytes).toBeLessThan(4_600);
+        // 30 deduplicated frames + 90 integer frame refs + framed how sentence ≈ 2,600 bytes (down from ~3,800 repeated).
+        expect(addedAll90Bytes).toBeGreaterThan(2_000);
+        expect(addedAll90Bytes).toBeLessThan(3_200);
 
-        // Drawn shared check (as IncarnaMind's own-AI check starts it): first payload carries headings,
-        // stays inside DRAWN_RESULT_BYTES (36,000), and pre-searches each bullet's own terminal.
         const ends: OwnAiCheckEnd[] = [];
         core.on("agents.ownCheck", (end) => ends.push(end));
         const started = await core.checkWithOwnAi(mindId, pairing.id);
@@ -181,13 +204,12 @@ describe("outside check structural context (#3973)", () => {
         for (const draw of firstDraws) {
           expect(draw.bytes).toBeLessThanOrEqual(36_000);
           expect(draw.given.sentences.length).toBeGreaterThan(0);
-          expect(draw.given.how).toContain("When an item includes `heading`, `lead`, `table`");
+          expect(draw.given.how).toContain("When `frames` is included");
           const byRef = new Map((draw.given.passages ?? []).map((p) => [p.ref, p]));
           for (const sentence of draw.given.sentences) {
             const expectedTerm = terminals[Math.floor((sentence.n - 1) / 3)];
-            expect(sentence.heading).toBe(expectedTerm?.name);
+            expect(frameOf(draw.given, sentence)?.heading).toBe(expectedTerm?.name);
             const docs = (sentence.passages ?? []).map((ref) => byRef.get(ref)?.document);
-            // Searching with the heading finds the bullet's own terminal report, not Terminal 10/11/15.
             expect(docs).toContain(expectedTerm?.name);
           }
         }
@@ -199,8 +221,8 @@ describe("outside check structural context (#3973)", () => {
     }
   });
 
-  // protects=a Note with no headings, list lead-ins or table captions stays byte-for-byte identical in check_mind_yourself on both direct and drawn paths; fails_when=any new key or instruction text appears when a Note has no structural framing
-  it("keeps a Note without headings byte-for-byte unchanged on both direct and drawn check_mind_yourself payloads", async () => {
+  // protects=a Note without headings or with only a # heading matching its title stays byte-for-byte identical in check_mind_yourself on both direct and drawn paths; fails_when=any new key or instruction text appears when a Note has no structural framing
+  it("keeps an unframed Note byte-for-byte unchanged on both direct and drawn paths", async () => {
     const drawnPayloads: FramedTask[] = [];
     const run = runner(async (agent, request): Promise<RunEnd> => {
       const mindId = mindIdOf(request);
@@ -285,6 +307,7 @@ describe("outside check structural context (#3973)", () => {
 
         expect(drawnPayloads).toHaveLength(1);
         const drawn = drawnPayloads[0];
+        expect(drawn?.frames).toBeUndefined();
         expect(drawn?.how).toBe(howToJudge(folder.id, true, false));
         for (const sentence of drawn?.sentences ?? []) {
           expect(Object.keys(sentence).sort()).toEqual(["n", "passages", "text"]);
@@ -297,8 +320,8 @@ describe("outside check structural context (#3973)", () => {
     }
   });
 
-  // protects=nested heading chains, list lead-ins (paragraph before list and nested list item), table captions, mid-table sections, includeInContext:false suppression, and 200-char clipping all match the built-in framing rules; fails_when=any framing source is dropped, duplicated, leaked across sibling/left-out sections, or left unclipped past 200 chars
-  it("closes heading chains, list lead-ins, table captions and sections, respects left-out headings, and clips long headings within 200 chars", async () => {
+  // protects=all built-in framing shapes reach outside checks from the same helpers: 2,105-char lead-in cut from the end, 3-paragraph lead-in before a list, line before the first heading, table caption/header row/full row/mid-table section, # heading dropped only when equal to title, and left-out suppression; fails_when=any shape is missing, clipped from the start instead of end, or dropped when the # heading differs from the Note's title
+  it("matches built-in framing shapes: tail-cut 2,105-char lead-in, 3-paragraph lead-in, pre-heading line, table header and full row, and # heading title rule", async () => {
     const { core } = await startAgentsCore(checkingModel({}, []));
     try {
       await core.setAgentsEnabled(true);
@@ -309,23 +332,35 @@ describe("outside check structural context (#3973)", () => {
       const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
       if (doc) await core.assignDocumentGroup(doc.id, folder.id);
 
-      const { launch } = await core.connectAgent({
+      const { launch, pairing } = await core.connectAgent({
         name: "Claude Code",
         folderIds: [folder.id],
         propose: true,
       });
       const agent = await connectLegacyAgent(launch);
       try {
+        // 2,105-character lead-in naming Terminal B at the start and Terminal A at the end.
+        const longLeadPrefix = "Terminal B background overview: ";
+        const longLeadSuffix = " Terminal A's own figures:";
+        const fillerLen = 2_105 - longLeadPrefix.length - longLeadSuffix.length;
+        const longLead = `${longLeadPrefix}${"x".repeat(fillerLen)}${longLeadSuffix}`;
+        expect(longLead.length).toBe(2_105);
+
         const longParent = "P".repeat(260);
         const longOnly = "H".repeat(300);
+
+        // Note 1: line before first heading, 3-paragraph lead-in, 2,105-char tail-cut lead-in,
+        // nested list, table with header row + full row + mid-table section, left-out heading, long headings.
         const { mindId } = structured<{ mindId: string }>(
           await agent.callTool({
             name: "create_mind",
             arguments: {
-              title: "Structured note",
+              title: "2025 Annual Review",
               folderId: folder.id,
               markdown: [
                 "# 2025 Annual Review",
+                "",
+                "All amounts below are in thousands.",
                 "",
                 "## South Region",
                 "",
@@ -335,7 +370,9 @@ describe("outside check structural context (#3973)", () => {
                 "",
                 "### Corvane Terminal",
                 "",
-                "- Carried 61,941 passengers in 2025.",
+                "Lead paragraph one names Corvane Harbour.",
+                "",
+                "Lead paragraph two covers scheduled sailings only.",
                 "",
                 "Key safety notes for Corvane:",
                 "",
@@ -348,6 +385,12 @@ describe("outside check structural context (#3973)", () => {
                 "| --- | --- |",
                 "| Northern Ports | |",
                 "| Corvane | 61.9 |",
+                "",
+                "## Tail Cut Section",
+                "",
+                longLead,
+                "",
+                "- Carried 84,871 passengers in 2025.",
                 "",
                 `# ${longParent}`,
                 "",
@@ -363,8 +406,7 @@ describe("outside check structural context (#3973)", () => {
           }),
         );
 
-        // Mark "## North Region" as left out of AI context: it must disappear from the heading chain
-        // while keeping "# 2025 Annual Review" and "### Corvane Terminal", matching built-in readAbove.
+        // Mark "## North Region" as left out of AI context.
         const client = await connectToMind(core, mindId);
         client.doc.transact(() => {
           for (const node of client.blocks.toArray()) {
@@ -384,48 +426,127 @@ describe("outside check structural context (#3973)", () => {
 
         const direct = await called(agent, "check_mind_yourself", { mindId });
         expect(direct.refused).toBe(false);
-        const { sentences } = direct.given as unknown as FramedTask;
+        const task = direct.given as unknown as FramedTask;
         const find = (needle: string) => {
-          const hit = sentences.find((each) => each.text.includes(needle));
+          const hit = task.sentences.find((each) => each.text.includes(needle));
           expect(hit, `sentence containing "${needle}"`).toBeDefined();
           return hit;
         };
 
-        // 1. Sibling section "## South Region" does not bleed into Corvane; left-out "## North Region" is skipped.
-        expect(find("Carried 61,941 passengers")).toMatchObject({
-          heading: "2025 Annual Review › Corvane Terminal",
-        });
-        expect(find("Carried 61,941 passengers")?.lead).toBeUndefined();
+        // 1. Pre-heading line ("All amounts below are in thousands.") frames sentences under headings;
+        //    "# 2025 Annual Review" matches Note title so it is dropped even though multiple # headings exist;
+        //    left-out "## North Region" is skipped; 3-paragraph lead-in before list is kept intact.
+        const incidents = find("Logged 17 safety incidents");
+        const incidentsFrame = frameOf(task, incidents);
+        expect(incidentsFrame?.heading).toBe("Corvane Terminal");
+        expect(incidentsFrame?.above).toContain("All amounts below are in thousands.");
+        expect(incidentsFrame?.above).toContain("Lead paragraph one names Corvane Harbour.");
+        expect(incidentsFrame?.above).toContain(
+          "Lead paragraph two covers scheduled sailings only.",
+        );
+        expect(incidentsFrame?.above).toContain("Key safety notes for Corvane:");
 
-        // 2. Paragraph before a list becomes `lead`, alongside the heading chain.
-        expect(find("Logged 17 safety incidents")).toMatchObject({
-          heading: "2025 Annual Review › Corvane Terminal",
-          lead: "Key safety notes for Corvane:",
-        });
+        // 2. Nested sub-bullet carries the 3-paragraph lead-in plus its parent list item.
+        const subItem = find("3 fog holds in winter");
+        const subFrame = frameOf(task, subItem);
+        expect(subFrame?.heading).toBe("Corvane Terminal");
+        expect(subFrame?.above).toContain("Lead paragraph one names Corvane Harbour.");
+        expect(subFrame?.above).toContain("Logged 17 safety incidents in the year.");
 
-        // 3. Nested sub-bullet carries BOTH the list's lead-in paragraph AND the parent list-item lead-in.
-        expect(find("3 fog holds in winter")).toMatchObject({
-          heading: "2025 Annual Review › Corvane Terminal",
-          lead: "Key safety notes for Corvane: › Logged 17 safety incidents in the year.",
-        });
+        // 3. Table cell carries caption, header row, full current row, mid-table section + row, and column.
+        const cell = find("61.9");
+        const cellFrame = frameOf(task, cell);
+        expect(cellFrame?.heading).toBe("Corvane Terminal");
+        expect(cellFrame?.above).toContain("All amounts below are in thousands.");
+        expect(cellFrame?.table).toBe("Table 1: Key traffic figures (in thousands)");
+        expect(cellFrame?.headers).toBe("| Port | Passengers |");
+        expect(cellFrame?.rowLine).toBe("| Corvane | 61.9 |");
+        expect(cell?.row).toBe("Northern Ports · Corvane");
+        expect(cell?.column).toBe("Passengers");
 
-        // 4. Table cell carries enclosing heading chain, non-heading table caption, mid-table section + row, and column.
-        expect(find("61.9")).toMatchObject({
-          heading: "2025 Annual Review › Corvane Terminal",
-          table: "Table 1: Key traffic figures (in thousands)",
-          row: "Northern Ports · Corvane",
-          column: "Passengers",
-        });
+        // 4. 2,105-character lead-in is cut from the END: Terminal B at start is dropped, Terminal A at end is kept.
+        const tailBullet = find("Carried 84,871 passengers");
+        const tailFrame = frameOf(task, tailBullet);
+        expect(tailFrame?.heading).toBe("Tail Cut Section");
+        expect(tailFrame?.above).toContain("Terminal A's own figures:");
+        expect(tailFrame?.above).not.toContain("Terminal B");
+        expect((tailFrame?.above ?? "").length).toBeLessThanOrEqual(2_000);
 
         // 5. Long parent + short child clips parent and keeps child intact within 200 chars.
-        const child = find("Child figure is 42.");
-        expect(child?.heading?.endsWith("… › Short Child")).toBe(true);
-        expect(child?.heading?.length).toBeLessThanOrEqual(200);
+        const childFrame = frameOf(task, find("Child figure is 42."));
+        expect(childFrame?.heading?.endsWith("… › Short Child")).toBe(true);
+        expect(childFrame?.heading?.length).toBeLessThanOrEqual(200);
 
         // 6. Single over-long heading is clipped to <= 200 chars ending with ellipsis.
-        const solo = find("Solo long heading figure is 99.");
-        expect(solo?.heading?.endsWith("…")).toBe(true);
-        expect(solo?.heading?.length).toBe(200);
+        const soloFrame = frameOf(task, find("Solo long heading figure is 99."));
+        expect(soloFrame?.heading?.endsWith("…")).toBe(true);
+        expect(soloFrame?.heading?.length).toBe(200);
+
+        // 7. A Note's ONLY # heading is KEPT when the User's Note title differs from that heading.
+        const titledDifferently = await core.createMind({
+          title: "Q4 Board Memo",
+          folderId: folder.id,
+        });
+        const diffClient = await connectToMind(core, titledDifferently.id);
+        diffClient.doc.transact(() => {
+          const h1 = new Y.XmlElement("heading");
+          h1.setAttribute("id", "diff-h1");
+          h1.setAttribute("level", 1 as unknown as string);
+          h1.insert(0, [new Y.XmlText("Terminal A")]);
+          const list = new Y.XmlElement("bulletList");
+          const item = new Y.XmlElement("listItem");
+          const p = new Y.XmlElement("paragraph");
+          p.setAttribute("id", "diff-p1");
+          p.insert(0, [new Y.XmlText("Carried 84,871 passengers in 2025.")]);
+          item.insert(0, [p]);
+          list.insert(0, [item]);
+          diffClient.blocks.insert(0, [h1, list]);
+        });
+        await diffClient.settled();
+        await core.askAgent({
+          pairingId: pairing.id,
+          mindId: titledDifferently.id,
+          ask: { kind: "check" },
+        });
+        const diffCheck = await called(agent, "check_mind_yourself", {
+          mindId: titledDifferently.id,
+        });
+        expect(diffCheck.refused).toBe(false);
+        const diffTask = diffCheck.given as unknown as FramedTask;
+        expect(frameOf(diffTask, diffTask.sentences[0])?.heading).toBe("Terminal A");
+
+        // 8. A Note with a line literally before its very first heading (written directly, no # title
+        //    heading above it) also carries that pre-heading line into sentences under headings.
+        const preHeadMind = await core.createMind({
+          title: "Pre-heading Note",
+          folderId: folder.id,
+        });
+        const preHeadClient = await connectToMind(core, preHeadMind.id);
+        preHeadClient.doc.transact(() => {
+          const intro = new Y.XmlElement("paragraph");
+          intro.setAttribute("id", "pre-1");
+          intro.insert(0, [new Y.XmlText("All figures below are in thousands.")]);
+          const h2 = new Y.XmlElement("heading");
+          h2.setAttribute("id", "pre-2");
+          h2.setAttribute("level", 2 as unknown as string);
+          h2.insert(0, [new Y.XmlText("Corvane Terminal")]);
+          const p = new Y.XmlElement("paragraph");
+          p.setAttribute("id", "pre-3");
+          p.insert(0, [new Y.XmlText("Carried 61.9 passengers in 2025.")]);
+          preHeadClient.blocks.insert(0, [intro, h2, p]);
+        });
+        await preHeadClient.settled();
+        await core.askAgent({
+          pairingId: pairing.id,
+          mindId: preHeadMind.id,
+          ask: { kind: "check" },
+        });
+        const preHeadTask = (await called(agent, "check_mind_yourself", { mindId: preHeadMind.id }))
+          .given as unknown as FramedTask;
+        const preHeadSentence = preHeadTask.sentences.find((each) => each.text.includes("61.9"));
+        const preHeadFrame = frameOf(preHeadTask, preHeadSentence);
+        expect(preHeadFrame?.heading).toBe("Corvane Terminal");
+        expect(preHeadFrame?.above).toContain("All figures below are in thousands.");
       } finally {
         await agent.close();
       }
@@ -434,8 +555,93 @@ describe("outside check structural context (#3973)", () => {
     }
   });
 
-  // protects=#3973: editing a heading, list lead-in, or table label after check_mind_yourself drew a task refuses the stale report as changed instead of landing a verdict judged under the old context; fails_when=a verdict judged under the old heading lands under the edited heading
-  it("refuses report_check as changed when an enclosing heading changes between draw and report", async () => {
+  // protects=#3973: deduplicating frames sends a shared 186-char heading + long lead-in once for 200 bullets instead of 200 times, keeping both direct and drawn payloads compact; fails_when=framing repeats on every sentence and blows up payload size
+  it("deduplicates framing on a 200-bullet Note under a 186-char heading and long lead-in on both direct and drawn paths", async () => {
+    const drawnBytes: number[] = [];
+    const run = runner(async (agent, request): Promise<RunEnd> => {
+      const mindId = mindIdOf(request);
+      const first = await called(agent, "check_mind_yourself", { mindId });
+      expect(first.refused).toBe(false);
+      drawnBytes.push(first.bytes);
+      const given = first.given as unknown as FramedTask;
+      expect(given.frames?.length).toBeGreaterThanOrEqual(1);
+      expect(given.frames?.length).toBeLessThanOrEqual(2);
+      expect(first.bytes).toBeLessThanOrEqual(36_000);
+      return { kind: "finished", reply: "" };
+    });
+
+    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi: run.adapter });
+    try {
+      await core.setAgentsEnabled(true);
+      const sources = await createSourceFolder();
+      const [doc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Bulk.md", "Terminal metrics for all 200 items."),
+      ]);
+      const folder = await core.createLibraryGroup({ name: "Bulk", description: "" });
+      if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+      const { launch, pairing } = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const heading186 = `Long section heading ${"A".repeat(165)}`;
+        expect(heading186.length).toBe(186);
+        const longLead = `Operational metrics lead-in ${"L".repeat(950)} end of lead-in:`;
+        const bullets = Array.from(
+          { length: 200 },
+          (_, i) => `- Route ${i + 1} recorded ${1_000 + i} scheduled crossings in 2025.`,
+        );
+        const { mindId } = structured<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "200 Bullets",
+              folderId: folder.id,
+              markdown: [`## ${heading186}`, "", longLead, "", ...bullets].join("\n"),
+            },
+          }),
+        );
+
+        const direct = await called(agent, "check_mind_yourself", { mindId });
+        expect(direct.refused).toBe(false);
+        const directTask = direct.given as unknown as FramedTask;
+        // 1 lead-in paragraph + 200 bullets = 201 sentences; all 200 bullets share 1 deduplicated frame.
+        const bulletSentences = directTask.sentences.filter((s) => s.text.startsWith("Route "));
+        expect(bulletSentences).toHaveLength(200);
+        const bulletFrames = new Set(bulletSentences.map((s) => s.frame));
+        expect(bulletFrames.size).toBe(1);
+        expect(directTask.frames?.length).toBeLessThanOrEqual(2);
+
+        const unframedBytes = utf8Bytes({
+          mindId: directTask.mindId,
+          title: directTask.title,
+          task: directTask.task,
+          sentences: directTask.sentences.map(({ frame: _f, ...rest }) => rest),
+          how: howToJudge(folder.id, false, false),
+        });
+        const dedupedBytes = utf8Bytes(directTask);
+        // Repeated framing on every sentence would add > 230 KB; deduplicated adds < 4 KB total.
+        expect(dedupedBytes - unframedBytes).toBeLessThan(4_500);
+
+        const ends: OwnAiCheckEnd[] = [];
+        core.on("agents.ownCheck", (end) => ends.push(end));
+        const started = await core.checkWithOwnAi(mindId, pairing.id);
+        expect(started.kind).toBe("started");
+        await expect.poll(() => ends.length, { timeout: 30_000 }).toBeGreaterThan(0);
+        expect(drawnBytes.length).toBeGreaterThan(0);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3973: editing heading 3 in a 90-sentence Note with 6 headings refuses only the 15 sentences under heading 3 while landing the other 75 verdicts, and adding a second # heading elsewhere refuses 0 earlier sentences; fails_when=a single heading edit discards verdicts for unaffected sections or adding an unrelated # heading invalidates earlier sentences
+  it("refuses only sentences under an edited heading (15 of 90) and keeps unaffected verdicts and unrelated # heading additions", async () => {
     const { core } = await startAgentsCore(checkingModel({}, []));
     try {
       await core.setAgentsEnabled(true);
@@ -443,8 +649,8 @@ describe("outside check structural context (#3973)", () => {
       const [doc] = await addAndProcess(core, [
         await writeSourceFile(
           sources,
-          "Terminal report 01 Larkmoor.md",
-          "The Larkmoor terminal carried 84,871 passengers in 2025.",
+          "Terminals.md",
+          "Every terminal carried 84,871 passengers in 2025.",
         ),
       ]);
       if (!doc) throw new Error("Document missing.");
@@ -458,23 +664,32 @@ describe("outside check structural context (#3973)", () => {
       });
       const agent = await connectLegacyAgent(launch);
       try {
+        const blocks: string[] = [];
+        for (let h = 1; h <= 6; h++) {
+          blocks.push(`## Region ${h} Report`);
+          for (let b = 1; b <= 15; b++) {
+            blocks.push(`- Metric ${h}.${b}: carried 84,871 passengers in 2025.`);
+          }
+        }
         const { mindId } = structured<{ mindId: string }>(
           await agent.callTool({
             name: "create_mind",
             arguments: {
-              title: "Terminal Summary",
+              title: "Regional Summary",
               folderId: folder.id,
-              markdown: "## Terminal report 01 Larkmoor\n- Carried 84,871 passengers in 2025.",
+              markdown: blocks.join("\n"),
             },
           }),
         );
+
         const first = await called(agent, "check_mind_yourself", { mindId });
         expect(first.refused).toBe(false);
         const firstTask = first.given as unknown as FramedTask;
-        expect(firstTask.sentences[0]?.heading).toBe("Terminal report 01 Larkmoor");
+        expect(firstTask.sentences).toHaveLength(90);
+        expect(firstTask.frames).toHaveLength(6);
 
         const { passages } = structured<{ passages: { passageId: string }[] }>(
-          await agent.callTool({ name: "search", arguments: { query: "Larkmoor 84,871" } }),
+          await agent.callTool({ name: "search", arguments: { query: "84,871 passengers" } }),
         );
         const { citations } = structured<{ citations: { cite: string | null }[] }>(
           await agent.callTool({
@@ -483,48 +698,64 @@ describe("outside check structural context (#3973)", () => {
               citations: [
                 {
                   passageId: passages[0]?.passageId ?? "",
-                  quote: "The Larkmoor terminal carried 84,871 passengers in 2025.",
+                  quote: "Every terminal carried 84,871 passengers in 2025.",
                 },
               ],
             },
           }),
         );
+        const cite = citations[0]?.cite ?? "";
 
-        // User edits the enclosing heading before report_check lands.
+        // One-word edit to heading 3 (sentences 31..45) AND append an unrelated # heading at end.
         const client = await connectToMind(core, mindId);
+        let editedHeading = false;
         client.doc.transact(() => {
           for (const node of client.blocks.toArray()) {
             if (node instanceof Y.XmlElement && node.nodeName === "heading") {
               const firstText = node.get(0);
-              if (firstText instanceof Y.XmlText && firstText.toString().includes("Larkmoor")) {
+              if (
+                firstText instanceof Y.XmlText &&
+                firstText.toString().includes("Region 3 Report")
+              ) {
                 firstText.delete(0, firstText.length);
-                firstText.insert(0, "Terminal report 02 Pellin");
+                firstText.insert(0, "Region 3 Revised");
+                editedHeading = true;
               }
             }
           }
+          const extra = new Y.XmlElement("heading");
+          extra.setAttribute("level", 1 as unknown as string);
+          extra.insert(0, [new Y.XmlText("Appendix")]);
+          client.blocks.insert(client.blocks.length, [extra]);
         });
+        expect(editedHeading).toBe(true);
         await client.settled();
 
-        // Stale report judged under Larkmoor must be refused, not landed under Pellin.
-        const stale = await called(agent, "report_check", {
+        // Submit verdicts for all 90 sentences: 75 unaffected sentences land, only 31..45 are refused.
+        const reported = await called(agent, "report_check", {
           mindId,
           task: firstTask.task,
-          results: [
-            {
-              n: firstTask.sentences[0]?.n,
-              verdict: "supported",
-              cites: [citations[0]?.cite ?? ""],
-              explanation: "Stated in Larkmoor report.",
-            },
-          ],
+          results: firstTask.sentences.map((s) => ({
+            n: s.n,
+            verdict: "supported",
+            cites: [cite],
+            explanation: "Stated in Terminals.",
+          })),
         });
-        expect(stale.refused).toBe(true);
+        expect(reported.refused).toBe(false);
+        const body = reported.given as unknown as ReportedResult;
+        expect(body.marked).toBe(75);
+        expect(body.changed).toEqual(Array.from({ length: 15 }, (_, i) => 31 + i));
+        expect(body.unreported).toEqual([]);
+        expect(body.next).toContain("31");
+        expect(body.next).toContain("45");
 
-        // Re-drawing gives the bullet under the new heading.
+        // Re-drawing returns ONLY the 15 sentences under heading 3 with its updated heading.
         const refreshed = await called(agent, "check_mind_yourself", { mindId });
         expect(refreshed.refused).toBe(false);
         const refreshedTask = refreshed.given as unknown as FramedTask;
-        expect(refreshedTask.sentences[0]?.heading).toBe("Terminal report 02 Pellin");
+        expect(refreshedTask.sentences).toHaveLength(15);
+        expect(refreshedTask.frames).toEqual([{ id: 1, heading: "Region 3 Revised" }]);
       } finally {
         await agent.close();
       }

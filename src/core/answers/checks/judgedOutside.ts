@@ -54,6 +54,8 @@ import { explanationLanguage } from "./explanations";
 import {
   type FigureOccurrence,
   inValueCell,
+  type SentenceContext,
+  type SentenceFrame,
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
@@ -130,23 +132,28 @@ export interface JudgedSentence {
   change?: ClaimChange | null;
 }
 
+/** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
+export interface CheckFrame extends SentenceFrame {
+  id: number;
+}
+
 export interface CheckTask {
   /**
    * Names the Note's sentences as numbered here, for every report on them: results after any of
    * their words changed are refused.
    */
   task: string;
+  /** Distinct structural frames referenced by `sentences[i].frame`, sent once per result (#3973). */
+  frames?: CheckFrame[];
   sentences: {
     n: number;
     text: string;
-    heading?: string;
-    lead?: string;
-    table?: string;
+    frame?: number;
     cell?: string;
     row?: string;
     column?: string;
   }[];
-  /** True when any open sentence carries heading, list lead-in, or table-caption context (#3973). */
+  /** True when any open sentence carries structural framing in `frames` (#3973). */
   framed?: boolean;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
@@ -217,6 +224,8 @@ export interface LandedCheck {
   /** Supported or contradicted on no Citation IncarnaMind could confirm: marked Not checked. */
   unconfirmed: number[];
   unreported: number[];
+  /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
+  changed: number[];
   /** Each change given that wasn't kept, and why. */
   changesNotKept: { n: number; why: ChangeNotKept }[];
   /**
@@ -289,6 +298,8 @@ export interface JudgedOutsideOptions {
   citedOutside(documentId: string): boolean;
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
+  /** The Mind's current title (empty for untitled Notes or reply targets), used to omit matching headings (#3973). */
+  titleOf?(mindId: string): string;
   withResult(
     check: ClaimCheckAttributes,
     result: ClaimCheckResult,
@@ -449,46 +460,46 @@ interface GivenTask {
   workbook?: HandoutWorkbook;
 }
 
-interface SentenceContext {
-  heading?: string;
-  lead?: string;
-  table?: string;
+interface LineContext extends SentenceContext {
   cell?: string;
-  row?: string;
-  column?: string;
 }
 
-const contextKeyOf = (ctx: SentenceContext): string =>
-  ctx.heading !== undefined ||
-  ctx.lead !== undefined ||
-  ctx.table !== undefined ||
-  ctx.cell !== undefined ||
-  ctx.row !== undefined ||
-  ctx.column !== undefined
+const frameKeyOf = (frame: SentenceFrame | undefined): string =>
+  frame
     ? JSON.stringify([
-        ctx.heading ?? "",
-        ctx.lead ?? "",
-        ctx.table ?? "",
-        ctx.cell ?? "",
-        ctx.row ?? "",
-        ctx.column ?? "",
+        frame.heading ?? "",
+        frame.above ?? "",
+        frame.table ?? "",
+        frame.headers ?? "",
+        frame.rowLine ?? "",
       ])
     : "";
+
+const contextKeyOf = (ctx: LineContext): string => {
+  const frameKey = frameKeyOf(ctx.frame);
+  return frameKey !== "" ||
+    ctx.cell !== undefined ||
+    ctx.row !== undefined ||
+    ctx.column !== undefined
+    ? JSON.stringify([frameKey, ctx.cell ?? "", ctx.row ?? "", ctx.column ?? ""])
+    : "";
+};
 
 function contextReader(
   verification: Verification | null,
   tableCache: TableCache,
-): (element: Y.XmlElement) => SentenceContext {
+  title: string,
+): (element: Y.XmlElement) => LineContext {
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification, tableCache);
   const grids = new Map<Y.XmlElement, TableLayout>();
-  return (element: Y.XmlElement): SentenceContext =>
+  return (element: Y.XmlElement): LineContext =>
     perCellWorkbook
       ? workbookCellHeadings(element, workbookCells, tableCache)
       : verification === null
-        ? sentenceContext(element, grids)
+        ? sentenceContext(element, grids, true, title)
         : !verification.sheets
-          ? sentenceContext(element, grids, false)
+          ? sentenceContext(element, grids, false, title)
           : {};
 }
 
@@ -754,7 +765,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     for (const each of kept.sentences) {
       const sentence = byId.get(lineId(each));
       if (!sentence) return null;
-      if (contextKeyOfLine && (each.contextKey ?? "") !== contextKeyOfLine(sentence)) return null;
       found.push(sentence);
     }
     return found;
@@ -822,7 +832,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader, resolvedBasis);
         const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
         const sentences = draw ? notHeld.slice(0, draw.most) : open;
-        const contextOf = contextReader(verification, tableCache);
+        const title = options.titleOf?.(mindId) ?? "";
+        const contextOf = contextReader(verification, tableCache, title);
         const sentenceContexts = sentences.map((sentence) => contextOf(sentence.element));
         const contextKeys = sentenceContexts.map(contextKeyOf);
         const contextKeyBySentence = new Map(
@@ -864,23 +875,42 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               .sort(([a], [b]) => Number(a) - Number(b))
               .map(([, sheet]) => sheet)
           : undefined;
-        const givenSentences = sentences.map((sentence, index) => ({
-          n: numbers[index] ?? index + 1,
-          text: perCellWorkbook ? sentence.text : sentence.said,
-          ...(sentenceContexts[index] ?? {}),
-        }));
-        const hasFrame = (each: SentenceContext) =>
-          each.heading !== undefined || each.lead !== undefined || each.table !== undefined;
+        const frames: CheckFrame[] = [];
+        const frameIds = new Map<string, number>();
+        const givenSentences = sentences.map((sentence, index) => {
+          const ctx = sentenceContexts[index];
+          let frame: number | undefined;
+          if (ctx?.frame) {
+            const key = frameKeyOf(ctx.frame);
+            const existing = frameIds.get(key);
+            if (existing !== undefined) {
+              frame = existing;
+            } else {
+              frame = frames.length + 1;
+              frameIds.set(key, frame);
+              frames.push({ id: frame, ...ctx.frame });
+            }
+          }
+          return {
+            n: numbers[index] ?? index + 1,
+            text: perCellWorkbook ? sentence.text : sentence.said,
+            ...(frame !== undefined && { frame }),
+            ...(ctx?.cell !== undefined && { cell: ctx.cell }),
+            ...(ctx?.row !== undefined && { row: ctx.row }),
+            ...(ctx?.column !== undefined && { column: ctx.column }),
+          };
+        });
         const framed =
-          givenSentences.some(hasFrame) ||
+          frames.length > 0 ||
           (draw !== undefined &&
             !perCellWorkbook &&
             !verification?.sheets &&
-            open.some((sentence) => hasFrame(contextOf(sentence.element))));
+            open.some((sentence) => contextOf(sentence.element).frame !== undefined));
         return {
           ok: true,
           value: {
             task,
+            ...(frames.length > 0 && { frames }),
             sentences: givenSentences,
             ...(framed && { framed: true }),
             ...(sheets && sheets.length > 0 && { sheets }),
@@ -1022,7 +1052,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : undefined;
         if (share) unlandMoved(share, blocks, lines, skipped, scope.reader, liveResolved);
         const open = pending(blocks, lines, skipped, scope.reader, liveResolved);
-        const contextOf = contextReader(verification, tableCache);
+        const title = options.titleOf?.(mindId) ?? "";
+        const contextOf = contextReader(verification, tableCache, title);
         const sentences = sentencesOf(task, mindId, lines, open, liveResolved, (sentence) =>
           contextKeyOf(contextOf(sentence.element)),
         );
@@ -1031,6 +1062,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const numbers =
           kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
         const numberOf = (index: number) => numbers[index] ?? index + 1;
+        // Framing edits refuse only the sentences whose own framing changed, never the whole task (#3973).
+        const framingChanged = new Set<number>();
+        if (kept?.mindId === mindId) {
+          for (const [index, sentence] of sentences.entries()) {
+            const expected = kept.sentences[index]?.contextKey ?? "";
+            if (expected !== contextKeyOf(contextOf(sentence.element))) {
+              framingChanged.add(numberOf(index));
+            }
+          }
+        }
         let handoutEval: ResolvedWorkbookBasis | undefined;
         if (perCellWorkbook && verification && liveTables && liveResolved) {
           const batchNewSkips = new Set<string>();
@@ -1115,6 +1156,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // its mark; an explanation in another language is asked for again once in a check (#3886).
         const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
         const unconfirmed: number[] = [];
+        const changed: number[] = [];
         const explainAgain: number[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const reported = new Set<number>();
@@ -1126,6 +1168,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           // In a shared check a sentence lands from the one task that holds it (#3946).
           if (share && share.held.get(lineId(sentence)) !== task) continue;
           reported.add(each.n);
+          if (framingChanged.has(each.n)) {
+            changed.push(each.n);
+            if (share) {
+              const id = lineId(sentence);
+              if (share.held.get(id) === task && share.held.delete(id)) share.left += 1;
+            }
+            continue;
+          }
           const { worked } = each;
           if (
             worked === null ||
@@ -1252,7 +1302,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : [numberOf(index)],
         );
         for (const [index, sentence] of sentences.entries()) {
-          if (share && landedResult.has(numberOf(index))) share.landed.add(lineId(sentence));
+          if (!share) continue;
+          const n = numberOf(index);
+          const id = lineId(sentence);
+          if (landedResult.has(n)) share.landed.add(id);
+          else if (framingChanged.has(n) && share.held.get(id) === task && share.held.delete(id)) {
+            share.left += 1;
+          }
         }
         fileCheck = verification !== null;
         if (!fileCheck) {
@@ -1281,6 +1337,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             marked,
             unconfirmed,
             unreported,
+            changed,
             changesNotKept,
             explainIn:
               language !== null && explainAgain.length > 0

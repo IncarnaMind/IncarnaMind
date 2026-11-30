@@ -265,6 +265,8 @@ export interface ChecksOptions
   onRunning?(event: NoteCheckRunningEvent): void;
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
+  /** The Mind's current title (empty when untitled), used to omit matching headings (#3973). */
+  mindTitle?(mindId: string): string;
   /** The Folder the Mind is in; null for none. */
   mindFolder(mindId: string): string | null;
   /** The Folder whose work stays inside it, or null when this Mind is not walled. */
@@ -1487,6 +1489,8 @@ export function createChecks(options: ChecksOptions) {
     citedOutside: (documentId) =>
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
+    titleOf: (targetId) =>
+      replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? ""),
     withResult: (check, result, at, blocks, targetId, sourceText) =>
       noteResult(
         check,

@@ -101,19 +101,24 @@ const passageOut = z.object({
   timedText,
 });
 
+/** Deduplicated structural frame shared by sentences in a check response (#3973). */
+const checkFrame = z.object({
+  id: z.number(),
+  heading: z.string().optional().describe("Enclosing Note heading(s) above these sentences."),
+  above: z
+    .string()
+    .optional()
+    .describe("Opening or lead-in lines from the Note framing these sentences."),
+  table: z.string().optional().describe("Non-heading caption of the table."),
+  headers: z.string().optional().describe("Table column header row."),
+  rowLine: z.string().optional().describe("Full table row containing the cell."),
+});
+
 /** A sentence for a check to judge, and in a check IncarnaMind started, its Passages (#3946). */
 const checkSentence = z.object({
   n: z.number(),
   text: z.string(),
-  heading: z
-    .string()
-    .optional()
-    .describe("Enclosing Note heading(s) above this sentence, as context for what it is about."),
-  lead: z
-    .string()
-    .optional()
-    .describe("List lead-in paragraph(s) framing this list item, as context for what it is about."),
-  table: z.string().optional().describe("Non-heading caption of the table this cell sits in."),
+  frame: z.number().optional().describe("Id of this sentence's entry in `frames`."),
   cell: z.string().optional().describe("A workbook table cell's address, e.g. Actual!B2."),
   row: z.string().optional().describe("A table cell's row label."),
   column: z.string().optional().describe("A table cell's column heading."),
@@ -668,6 +673,10 @@ export function createAgentServer(
         title: z.string(),
         task: z.string().describe("Pass it to report_check."),
         how: z.string().describe("How to judge the sentences and hand the results back."),
+        frames: z
+          .array(checkFrame)
+          .optional()
+          .describe("Shared Note framing entries referenced by sentences[].frame."),
         sentences: z.array(checkSentence),
         passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
         left: z.number().optional().describe(LEFT_TO_GIVE),
@@ -757,8 +766,16 @@ export function createAgentServer(
           .array(z.number())
           .describe("Supported or contradicted on no Citation or run IncarnaMind could confirm."),
         unreported: z.array(z.number()),
+        changed: z
+          .array(z.number())
+          .optional()
+          .describe("Sentences whose enclosing framing changed before this report, to draw again."),
         next: z.string().nullable(),
         task: z.string().optional().describe("The next sentences' task, to pass to report_check."),
+        frames: z
+          .array(checkFrame)
+          .optional()
+          .describe("Shared Note framing entries referenced by sentences[].frame."),
         sentences: z
           .array(checkSentence)
           .optional()

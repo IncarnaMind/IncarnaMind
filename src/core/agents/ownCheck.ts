@@ -88,7 +88,7 @@ export const howToJudge = (folderId: string | null, given = false, framed = fals
     "When `notRead` is included or a run's report names sheets outside the run, a sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: work it out over every part the claim speaks of with `run_analysis`, and never mark it supported while parts it speaks of stay unread or outside the run.",
     ...(framed
       ? [
-          "When an item includes `heading`, `lead`, `table`, `row` or `column`, read those as what the sentence is about and what its words refer to (its enclosing headings, list lead-in, table caption, row or column — context from the Note, never a source); judge `text` in that context.",
+          "When `frames` is included, an item's `frame` points to its entry in `frames` (the Note's enclosing headings, opening or lead-in lines, table caption, header row, or full row; table cells may also carry `row` and `column` — context from the Note, never a source): judge `text` in that context.",
         ]
       : []),
     "",

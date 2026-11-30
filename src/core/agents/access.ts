@@ -570,13 +570,21 @@ export interface AgentMindCheck extends AgentCheckedNote {
   stopped: string | null;
 }
 
+/** Deduplicated structural frame shared by sentences in a check response (#3973). */
+export interface AgentCheckFrame {
+  id: number;
+  heading?: string;
+  above?: string;
+  table?: string;
+  headers?: string;
+  rowLine?: string;
+}
+
 /** A sentence to judge, with the Passages a check started by IncarnaMind reads first (#3946). */
 export interface AgentCheckSentence {
   n: number;
   text: string;
-  heading?: string;
-  lead?: string;
-  table?: string;
+  frame?: number;
   cell?: string;
   row?: string;
   column?: string;
@@ -599,6 +607,8 @@ export interface AgentCheckTask {
   task: string;
   /** How to judge the sentences and hand the results back; with none, that none is left. */
   how: string;
+  /** Distinct Note framing entries referenced by `sentences[].frame`, sent once per result (#3973). */
+  frames?: AgentCheckFrame[];
   sentences: AgentCheckSentence[];
   /** In a check IncarnaMind started, the Passages its sentences name (#3946). */
   passages?: AgentCheckPassage[];
@@ -649,6 +659,8 @@ export interface AgentReported {
    */
   unconfirmed: number[];
   unreported: number[];
+  /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
+  changed?: number[];
   /** What to do about those, or with the next sentences; null when there is nothing. */
   next: string | null;
   /**
@@ -656,6 +668,7 @@ export interface AgentReported {
    * task and Passages, as `check_mind_yourself` gives them (#3946).
    */
   task?: string;
+  frames?: AgentCheckFrame[];
   sentences?: AgentCheckSentence[];
   passages?: AgentCheckPassage[];
   left?: number;
@@ -2518,17 +2531,22 @@ export function createAgentAccess(
     }[]
   > => {
     const scope = task.drawn?.documentIds ?? [];
-    const searchTextOf = (sentence: AgentCheckSentence) =>
-      [
-        sentence.heading,
-        sentence.lead,
-        sentence.table,
+    const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
+    const searchLead = (above: string | undefined) =>
+      above ? (above.length > 200 ? above.slice(-200) : above) : undefined;
+    const searchTextOf = (sentence: AgentCheckSentence) => {
+      const frame = sentence.frame !== undefined ? frameById.get(sentence.frame) : undefined;
+      return [
+        frame?.heading,
+        searchLead(frame?.above),
+        frame?.table,
         sentence.row,
         sentence.column,
         sentence.text,
       ]
         .filter(Boolean)
         .join(" ");
+    };
     const found = await Promise.all(
       task.sentences.map((sentence) =>
         scope.length === 0
@@ -2586,11 +2604,17 @@ export function createAgentAccess(
    * Names each part of a Passage shown once, as many sentences as fit `room` bytes, one at least: a
    * Passage shown around another sentence's words is another part, as it may not hold this one's.
    */
-  const fitted = (found: Awaited<ReturnType<typeof withPassages>>, room: number) => {
+  const fitted = (
+    found: Awaited<ReturnType<typeof withPassages>>,
+    room: number,
+    frameById: ReadonlyMap<number, AgentCheckFrame>,
+  ) => {
     const shown = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
     const refs = new Map<string, string>();
     const passages: AgentCheckPassage[] = [];
     const sentences: AgentCheckSentence[] = [];
+    const frames: AgentCheckFrame[] = [];
+    const sentFrames = new Set<number>();
     let used = 0;
     for (const { sentence, passages: read, cites } of found) {
       const added: AgentCheckPassage[] = [];
@@ -2615,7 +2639,13 @@ export function createAgentAccess(
         ];
         return { ...sentence, passages: named, ...(cited.length > 0 && { cited }) };
       };
-      const sizeOf = () => bytesOf(givenOf()) + added.reduce((sum, each) => sum + bytesOf(each), 0);
+      const nextFrame =
+        sentence.frame !== undefined && !sentFrames.has(sentence.frame)
+          ? frameById.get(sentence.frame)
+          : undefined;
+      const frameBytes = nextFrame ? bytesOf(nextFrame) + 1 : 0;
+      const sizeOf = () =>
+        bytesOf(givenOf()) + frameBytes + added.reduce((sum, each) => sum + bytesOf(each), 0);
       let size = sizeOf();
       if (sentences.length > 0 && used + size > room) break;
       // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
@@ -2627,12 +2657,16 @@ export function createAgentAccess(
       const given = givenOf();
       used += size;
       sentences.push(given);
+      if (nextFrame) {
+        sentFrames.add(nextFrame.id);
+        frames.push(nextFrame);
+      }
       for (const each of added) {
         refs.set(shown(each), each.ref);
         passages.push(each);
       }
     }
-    return { sentences, passages };
+    return { sentences, passages, ...(frames.length > 0 && { frames }) };
   };
 
   /**
@@ -2662,6 +2696,7 @@ export function createAgentAccess(
   ): Promise<
     Judged<{
       task: string;
+      frames?: AgentCheckFrame[];
       sentences: AgentCheckSentence[];
       passages: AgentCheckPassage[];
       how?: string;
@@ -2680,7 +2715,7 @@ export function createAgentAccess(
         : drawn;
     }
     draws += 1;
-    const { task, sheets } = drawn.value;
+    const { task, sheets, frames } = drawn.value;
     const how = howOf?.(drawn.value.framed === true);
     const sheetsKey = sheets ? JSON.stringify(sheets) : null;
     const sentSheets =
@@ -2696,9 +2731,11 @@ export function createAgentAccess(
       if (heldTask === task) heldTask = null;
       throw error;
     }
+    const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
     const fit = fitted(
       read,
       Math.max(0, room - (how ? bytesOf(how) : 0) - (sentSheets ? bytesOf(sentSheets) : 0)),
+      frameById,
     );
     if (fit.sentences.length < drawn.value.sentences.length) {
       deps.trim(mindId, task, share, fit.sentences.length);
@@ -6004,7 +6041,7 @@ export function createAgentAccess(
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
             workOut.checks(pairing.id, mind.id);
-            const { task, sentences, passages, how, sheets } = drawn.value;
+            const { task, frames, sentences, passages, how, sheets } = drawn.value;
             // A Note with nothing to check is answered from its marks, below, as by the link.
             if (sentences.length > 0 || share.all.size > 0) {
               return {
@@ -6012,6 +6049,7 @@ export function createAgentAccess(
                   mindId: mind.id,
                   title: mindName(mind),
                   task,
+                  ...(frames && frames.length > 0 && { frames }),
                   sentences,
                   ...(sentences.length > 0
                     ? {
@@ -6039,11 +6077,12 @@ export function createAgentAccess(
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
-          const { task, sentences, sheets, framed } = found.value;
+          const { task, frames, sentences, sheets, framed } = found.value;
           const given = {
             mindId: mind.id,
             title: mindName(mind),
             task,
+            ...(frames && frames.length > 0 && { frames }),
             sentences,
             ...(sheets && { sheets }),
             ...(checkNotRead !== null && { notRead: checkNotRead }),
@@ -6197,11 +6236,27 @@ export function createAgentAccess(
           }
           throw notJudged(landed.reason, mind);
         }
-        const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
+        const { marked, unconfirmed, unreported, changed, changesNotKept, explainIn } =
+          landed.value;
         // Told to report again what didn't land, the agent keeps the ask until nothing is left.
         const again = unconfirmed.length > 0 || unreported.length > 0;
-        if (!again && explainIn === null) deps.askedChecks.end(pairing.id, mind.id);
+        if (!again && changed.length === 0 && explainIn === null)
+          deps.askedChecks.end(pairing.id, mind.id);
         const lines = [
+          ...(changed.length > 0
+            ? [
+                t(
+                  share
+                    ? changed.length === 1
+                      ? "agents.check.framingChanged.shared.one"
+                      : "agents.check.framingChanged.shared"
+                    : changed.length === 1
+                      ? "agents.check.framingChanged.one"
+                      : "agents.check.framingChanged",
+                  { sentences: unitsOf(changed.map(String), deps.language()) },
+                ),
+              ]
+            : []),
           ...(again
             ? [
                 share
@@ -6257,6 +6312,7 @@ export function createAgentAccess(
             marked,
             unconfirmed,
             unreported,
+            ...(changed.length > 0 && { changed }),
             next: lines.length > 0 ? lines.join("\n") : null,
             ...(next && share && { ...next, left: share.left }),
           },
