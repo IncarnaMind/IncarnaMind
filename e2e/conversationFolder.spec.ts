@@ -282,7 +282,7 @@ test("a conversation whose folder can't be made beside the data folder says so i
     });
     const problem = noteAskBox(window).getByTestId("note-ask-problem");
     await expect(problem).toContainText(
-      "IncarnaMind couldn’t set up this conversation’s folder next to its data folder, so nothing was sent. Check that you can write to the folder that holds the data folder, then try again.",
+      "IncarnaMind can’t make this conversation’s folder beside its data folder. Check you can write there.",
     );
     expect(await ranIn()).toEqual([]);
     expect(existsSync(join(data, FORMER_CONVERSATIONS))).toBe(false);
