@@ -657,20 +657,8 @@ export function createAgentServer(
       inputSchema: z.object({
         mindId: z.string(),
         again: z.boolean().optional().describe("Every sentence, results or not, to judge again."),
-        sheetsFrom: z
-          .number()
-          .int()
-          .min(0)
-          .optional()
-          .describe(
-            "Row offset from sheetsNext to read the next part of a large workbook's sheets before judging.",
-          ),
-        task: z
-          .string()
-          .optional()
-          .describe(
-            "Optional task id from check_mind_yourself or report_check when reading remaining sheet parts with sheetsFrom.",
-          ),
+        sheetsFrom: z.number().int().min(0).optional().describe("Offset from sheetsNext."),
+        task: z.string().optional().describe("Task id."),
       }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -691,9 +679,7 @@ export function createAgentServer(
           .int()
           .min(0)
           .optional()
-          .describe(
-            "When present, pass as sheetsFrom to check_mind_yourself to read the remaining workbook sheet parts before judging.",
-          ),
+          .describe("Pass as sheetsFrom to read remaining sheet parts."),
         notRead,
         checked: checkedNote.optional().describe("With no sentence left, the Note's results."),
       }),
@@ -793,9 +779,7 @@ export function createAgentServer(
           .int()
           .min(0)
           .optional()
-          .describe(
-            "When present, pass as sheetsFrom to check_mind_yourself to read the remaining workbook sheet parts before judging.",
-          ),
+          .describe("Pass as sheetsFrom to read remaining sheet parts."),
       }),
       // It marks the Note's sentences and changes none of its words; nothing goes to a model.
       annotations: {

@@ -6693,6 +6693,8 @@ export function createAgentAccess(
             task,
             judged.map((each) => each.n),
           );
+        const scopeMindId =
+          grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
         const pendingSheets = sheetDelivery.forTask(task);
         if (pendingSheets?.stale) {
           if (share) {
@@ -6716,6 +6718,15 @@ export function createAgentAccess(
             documentIds: [],
             summary: "unread-sheet-parts",
           };
+        }
+        if (!pendingSheets && deps.checkSheets) {
+          const live = deps.checkSheets(
+            mind.id,
+            checkReach(pairing),
+            libraryVersionOf(pairing, scopeMindId),
+          );
+          if (!live.ok) throw notJudged(live.reason, mind);
+          if (live.value.sheets.length > 0) throw notJudged("changed", mind);
         }
         if (pendingSheets && pendingSheets.mindId !== mind.id) {
           throw new AgentRefusedError("invalid", t("agents.check.sheetsTaskMismatch", { task }));
@@ -6741,8 +6752,6 @@ export function createAgentAccess(
             };
           }
         }
-        const scopeMindId =
-          grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
         const landed = deps.landJudged(
           mind.id,
           inScope,

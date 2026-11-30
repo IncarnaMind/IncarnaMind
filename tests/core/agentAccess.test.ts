@@ -1957,5 +1957,50 @@ describe("an example the User asks their AI in (#3791)", () => {
     });
     expect(landedPlain.marked).toBe(1);
     expect(landJudged).toHaveBeenCalledTimes(1);
+
+    // After a core restart (empty sheetDelivery + isWorkbookTask = false), a workbook Note refuses
+    // a reconstructed task as "changed" while a plain prose Note still reconstructs and lands.
+    const emptyStore = {
+      isWorkbookTask: () => false,
+      record: () => undefined,
+      forTask: () => undefined,
+      markStale: () => undefined,
+    };
+    const restartWorkbook = accessChecking(vi.fn(), undefined, {
+      landJudged,
+      sheetDelivery: emptyStore,
+      checkSheets: () => ({
+        ok: true,
+        value: {
+          sheets: ['Sheet "PL":\nRow 1: Item | Amount'],
+          framingSheets: ['Sheet "PL":\nRow 1: Item | Amount'],
+          sheetFraming: [],
+        },
+      }),
+    });
+    await expect(
+      restartWorkbook.reportCheck({
+        mindId: "note",
+        task: "reconstructed-wb-task",
+        results: [{ n: 1, verdict: "not found" }],
+      }),
+    ).rejects.toMatchObject({ problem: "changed" });
+    expect(landJudged).toHaveBeenCalledTimes(1);
+
+    const restartPlain = accessChecking(vi.fn(), undefined, {
+      landJudged,
+      sheetDelivery: emptyStore,
+      checkSheets: () => ({
+        ok: true,
+        value: { sheets: [], framingSheets: [], sheetFraming: [] },
+      }),
+    });
+    const plainAfterRestart = await restartPlain.reportCheck({
+      mindId: "note",
+      task: "reconstructed-plain-task",
+      results: [{ n: 1, verdict: "not found" }],
+    });
+    expect(plainAfterRestart.marked).toBe(1);
+    expect(landJudged).toHaveBeenCalledTimes(2);
   });
 });
