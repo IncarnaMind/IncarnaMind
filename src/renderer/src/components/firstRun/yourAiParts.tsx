@@ -33,6 +33,15 @@ export interface Choice {
 
 export { setupLinkClass as linkClass } from "./SetupPanel";
 
+/** The host name shown for an agent's install page (e.g. `opencode.ai`). */
+export function installHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
 export const listClass = "flex flex-col rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-rule)]";
 
 export const rowClass =
