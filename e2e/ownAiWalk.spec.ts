@@ -123,7 +123,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.getByTestId("sidebar-home").click();
       const next = window.getByTestId("home-next-step");
       await expect(next).toHaveAttribute("data-step", "check");
-      const toCheck = t("health.toCheck", { count: 2 });
+      const toCheck = t("health.toCheck", { count: 4 });
       await expect(next).toContainText(toCheck);
 
       await pointAndClick(
@@ -136,8 +136,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(frontMind(window)).toHaveAttribute("data-mind-id", handed.mindId);
       const button = noteCheck(window);
       await expect(button).toHaveAttribute("data-state", "check");
-      await expect(button.locator(".note-check-count")).toHaveText("2");
-      await expect(button).toHaveAttribute("title", t("verify.check", { count: 2 }));
+      await expect(button.locator(".note-check-count")).toHaveText("4");
+      await expect(button).toHaveAttribute("title", t("verify.check", { count: 4 }));
 
       const card = await checkCard(window);
       await expect(card.getByTestId("verify-to-check")).toHaveText(toCheck);
@@ -152,11 +152,19 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(card.getByTestId("checks-asked")).toBeVisible();
       await expect(card.getByTestId("verify-problem")).toHaveCount(0);
 
-      const given = await callTool<{ task: string; sentences: { n: number; text: string }[] }>(
-        agent,
-        "check_mind_yourself",
-        { mindId: handed.mindId },
-      );
+      const given = await callTool<{
+        task: string;
+        sentences: { n: number; text: string; cell?: string }[];
+      }>(agent, "check_mind_yourself", { mindId: handed.mindId });
+      // Beside the four body cells Home counts, the sheet's title goes to the agent as a heading
+      // that may state a claim (#3412); the header row goes as neither.
+      expect(given.sentences.map(({ text, cell }) => cell ?? text)).toEqual([
+        "Plan",
+        "Plan!A2",
+        "Plan!B2",
+        "Plan!A3",
+        "Plan!B3",
+      ]);
       const { passages } = await callTool<{ passages: { passageId: string }[] }>(agent, "search", {
         query: "rent insurance 2026",
       });
@@ -190,6 +198,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const checked = await checkCard(window);
       await expect(checked.getByTestId("verify-done")).toContainText(t("verify.needLook.one"));
+      await expect(checked.getByTestId("verify-to-check")).toHaveCount(0);
       await expect(checked).not.toContainText(t("verify.notFound"));
       await expect(checked.getByTestId("verify-contradicted")).toBeVisible();
       await expect(button).toHaveAttribute("data-state", "look");
