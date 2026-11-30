@@ -3991,11 +3991,13 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     later = false,
     laterMs = 0,
     runMs,
+    maxRunBytes,
     signal = new AbortController().signal,
   }: {
     stallMs?: number;
     settleMs?: number;
     runMs?: number;
+    maxRunBytes?: number;
     later?: boolean;
     laterMs?: number;
     signal?: AbortSignal;
@@ -4008,6 +4010,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
         stallMs,
         settleMs,
         ...(runMs !== undefined && { runMs }),
+        ...(maxRunBytes !== undefined && { maxRunBytes }),
       }).run({
         client: "claude-code",
         server: SERVER,
@@ -4174,7 +4177,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     useClaude({ run: replaying(await background([...COMMAND_ENDED, API_ERROR])) });
     const run = await converse({ settleMs: 300 });
     const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: first });
+    expect(run.end).toEqual({ kind: "finished", reply: first, backgroundNoReply: true });
   });
 
   // protects=a result read on past that is an error isn't part of the reply: the words of the results around it are; fails_when=the reply reads "API Error: …" among the AI's own words
@@ -4264,7 +4267,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     const began = performance.now();
     const run = await converse({ settleMs: 300 });
     const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: first });
+    expect(run.end).toEqual({ kind: "finished", reply: first, backgroundNoReply: true });
     expect(performance.now() - began).toBeLessThan(10_000);
   }, 90_000);
 
@@ -4322,10 +4325,27 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     ].map((message, at) => ({ at, message }));
     useClaude({ run: replaying(lines) });
     await expect(converse({ stallMs: 5_000, settleMs: 300 })).resolves.toEqual({
-      end: { kind: "finished", reply: "Started it in the background." },
+      end: { kind: "finished", reply: "Started it in the background.", backgroundNoReply: true },
       steps: [],
       background: [{ kind: "background", reply: "Started it in the background." }],
     });
+  });
+
+  // protects=replaying the arm-a-cc-20-en sequence (interim result while helper open -> tasks=[] -> system/init resumes turn -> maxBytes hit mid-resumed-turn) throws ClaudeCodeReadOnError with running=false, maxBytes cause, and backgroundNoReply:true (#3976); fails_when=the sequence loses backgroundNoReply or misreports running=true
+  it("records backgroundNoReply when a resumed post-helper turn hits maxBytes mid-thinking", async () => {
+    const thinkingFlood = Array.from({ length: 40 }, (_, index) => ({
+      type: "system",
+      subtype: "thinking_tokens",
+      estimated_tokens: index + 1,
+      estimated_tokens_delta: 1,
+      pad: "x".repeat(2_000),
+    }));
+    useClaude({
+      run: replaying(await background([...COMMAND_ENDED, init(["Bash"]), ...thinkingFlood])),
+    });
+    const run = await converse({ maxRunBytes: 40_000, settleMs: 300 });
+    const [first] = await resultsOf("asked-meanwhile");
+    expect(run.end).toEqual({ kind: "finished", reply: first, backgroundNoReply: true });
   });
 
   // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included, and keeps the words it had answered with, as the time bound does (#3903); fails_when=background work goes on after Stop, or the answer already read is lost

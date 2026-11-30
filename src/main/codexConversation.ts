@@ -200,6 +200,15 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
   const fileItems = new Map<string, Record<string, unknown>>();
   // When each began: one whose end never comes stops keeping the run from stalling (STEP_MS).
   const going = new Map<string, number>();
+  const openSubagents = new Set<string>();
+  const openCommands = new Set<string>();
+  const terminalSubagentKinds = new Set([
+    "completed",
+    "failed",
+    "interrupted",
+    "cancelled",
+    "errored",
+  ]);
   const questions = new Map<unknown, AbortController>();
   let compacting: number | null = null;
   // The User said no where Codex offers only "cancel", which ends its turn: the request is over.
@@ -252,6 +261,8 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     first = false;
     turning = true;
     reply = "";
+    openSubagents.clear();
+    openCommands.clear();
     rpc.request(
       "turn/start",
       {
@@ -463,6 +474,18 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       progress?.({ kind: "tool", name, input: object(item.arguments) });
       return;
     }
+    if (item.type === "subAgentActivity") {
+      const subId = text(item.agentThreadId) || id;
+      if (subId !== "") {
+        const kind = text(item.kind);
+        if (kind === "started") openSubagents.add(subId);
+        else if (terminalSubagentKinds.has(kind)) openSubagents.delete(subId);
+      }
+      return;
+    }
+    if (item.type === "commandExecution" && id !== "") {
+      openCommands.add(id);
+    }
     if (item.type === "fileChange") fileItems.set(id, item);
     const action = itemActionOf(item, places, asking.steering, SERVER);
     if (!action || id === "") return;
@@ -491,6 +514,19 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
       progress?.({ kind: "compacted" });
       return;
     }
+    if (item.type === "subAgentActivity") {
+      const subId = text(item.agentThreadId) || id;
+      if (subId !== "") {
+        const kind = text(item.kind);
+        if (kind === "started") openSubagents.add(subId);
+        else if (terminalSubagentKinds.has(kind)) openSubagents.delete(subId);
+      }
+      return;
+    }
+    if (item.type === "commandExecution" && id !== "") {
+      if (item.status === "inProgress") openCommands.add(id);
+      else openCommands.delete(id);
+    }
     going.delete(id);
     fileItems.delete(id);
     const action = ownSteps.get(id);
@@ -509,9 +545,16 @@ export async function runCodexConversation(run: CodexConversation): Promise<OwnA
     if (turnId !== null && turn.id !== turnId) return undefined;
     turning = false;
     turnId = null;
+    const hadBackground = openSubagents.size > 0 || openCommands.size > 0;
+    openSubagents.clear();
+    openCommands.clear();
     const end: OwnAiEnd =
       turn.status === "completed"
-        ? { kind: "finished", reply: reply.slice(0, run.maxReplyChars) }
+        ? {
+            kind: "finished",
+            reply: reply.slice(0, run.maxReplyChars),
+            ...(hadBackground && { backgroundStopped: true }),
+          }
         : turn.status === "interrupted" && cancelled
           ? { kind: "finished", reply: reply.slice(0, run.maxReplyChars), endedAtAsk: true }
           : {
