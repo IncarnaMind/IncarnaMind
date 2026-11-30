@@ -8384,6 +8384,12 @@ export const zhCN = {
     "{names} 是同一个单元格中的几个段落：发送这个单元格时，在每段文字前保留 read_mind 给出的段落名称，或按名称逐段修改。",
   "agents.propose.tableLarge":
     "{name} 所在的表格一次改动的行太多，无法分辨对应关系：请按名称修改行或单元格，或在某个单元格之后发送新行。",
+  "agents.propose.figureHandle":
+    "{name} 中的 {handle} 不是这个段落或这张表格里的计算得出的数字，或者出现了两次：每个 [figure:n] 只保留一次，留在 read_mind 给出的位置；要去掉这个数字，就不写这个 [figure:n]。",
+  "agents.propose.figureWords":
+    "{name} 中的 {figure} 是计算得出的数字：请把它的 {handle} 留在 read_mind 给出的位置；要去掉它，就两者都不写。写成文字后，它就不再是计算得出的数字。",
+  "agents.propose.tableAlign":
+    "{name} 中只有表格的对齐方式与 read_mind 给出的不同，而 propose_changes 不修改对齐方式：对齐方式由用户在表格中设置。请像 read_mind 给出的那样，在每个标题下写 ---。",
   "agents.propose.tableGone":
     "{name} 在你删掉的表格、行或列里，已经不在了：改这张表格前，请用 named 重新读取这篇笔记。",
   "agents.propose.tableMerged":

@@ -1,0 +1,296 @@
+/**
+ * An outside agent's rows and columns in a Note's table, decided one at a time on the change bar
+ * (#3958): a column added, taken out or moved is one change, all its cells, and so is a row; rows
+ * and columns changed in one call are one change. Whatever the User accepts or rejects, and
+ * whatever an Undo takes back, every row has as many cells as the others and each value stays
+ * under its heading.
+ */
+import { Editor, getSchema, type JSONContent } from "@tiptap/core";
+import Collaboration from "@tiptap/extension-collaboration";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { prosemirrorToYXmlFragment, yUndoPluginKey } from "@tiptap/y-tiptap";
+import { DOMParser } from "linkedom";
+import { describe, expect, it, onTestFinished } from "vitest";
+import * as Y from "yjs";
+import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import {
+  ProposalReview,
+  pendingIn,
+  resolveInEditor,
+} from "../../src/renderer/src/editor/proposalReview";
+import { BRIDGE_KEY, FILES_BRIDGE_KEY } from "../../src/shared/bridge";
+import { decideProposals } from "../../src/shared/proposals";
+import { optionsWith, QUOTES } from "../helpers/agentChanges";
+
+const page = new DOMParser().parseFromString(
+  "<!doctype html><html><head></head><body></body></html>",
+  "text/html",
+);
+Object.defineProperty(page, "styleSheets", { value: [] });
+// The note's commands reach the store, which reads the bridge the preload exposes.
+const bridge = new Proxy({}, { get: () => () => () => undefined });
+Object.assign(page.defaultView, { [BRIDGE_KEY]: bridge, [FILES_BRIDGE_KEY]: bridge });
+Object.assign(globalThis, {
+  window: page.defaultView,
+  document: page,
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+  requestAnimationFrame: (callback: () => void) => setTimeout(callback, 0),
+  cancelAnimationFrame: (id: number) => clearTimeout(id),
+  getComputedStyle: () => ({ fontStyle: "", fontWeight: "", fontSize: "", fontFamily: "" }),
+});
+
+const schema = getSchema(noteExtensions());
+let made = 0;
+const cell = (type: "tableHeader" | "tableCell", ...content: JSONContent[]): JSONContent => ({
+  type,
+  attrs: { colspan: 1, rowspan: 1 },
+  content: [{ type: "paragraph", attrs: { id: `p-${++made}` }, content }],
+});
+const text = (words: string): JSONContent => ({ type: "text", text: words });
+const cite = (token: keyof typeof QUOTES, id: string): JSONContent => ({
+  type: CITATION_NODE,
+  attrs: {
+    id,
+    passageId: `passage-${token}`,
+    documentId: "moon",
+    documentName: "Moon",
+    contentHash: "hash-moon",
+    quote: QUOTES[token],
+    check: "found",
+  },
+});
+
+/** Item, Figure and Source: the figures cite. */
+const NOTE = (): JSONContent[] => [
+  {
+    type: "table",
+    attrs: { id: "t1" },
+    content: [
+      {
+        type: "tableRow",
+        content: ["Item", "Figure", "Source"].map((each) => cell("tableHeader", text(each))),
+      },
+      {
+        type: "tableRow",
+        content: [
+          cell("tableCell", text("Licence")),
+          cell("tableCell", text("1,150 "), cite("moona001", "c1")),
+          cell("tableCell", text("Finance")),
+        ],
+      },
+      {
+        type: "tableRow",
+        content: [
+          cell("tableCell", text("Payback")),
+          cell("tableCell", text("14 months "), cite("moonb002", "c2")),
+          cell("tableCell", text("Board")),
+        ],
+      },
+    ],
+  },
+];
+
+const WORDS = {
+  citation: (attributes: Record<string, unknown>) => {
+    const token = Object.entries(QUOTES).find(([, quote]) => quote === attributes.quote)?.[0];
+    return token ? `[cite:${token}]` : null;
+  },
+  waiting: "(waiting)",
+  busy: "(busy)",
+};
+
+const pipe = (...rows: string[][]) =>
+  rows
+    .flatMap((cells, at) => [
+      `| ${cells.join(" | ")} |`,
+      ...(at === 0 ? [`| ${cells.map(() => "---").join(" | ")} |`] : []),
+    ])
+    .join("\n");
+const LICENCE = ["Licence", "1,150 [cite:moona001]", "Finance"];
+const PAYBACK = ["Payback", "14 months [cite:moonb002]", "Board"];
+
+let ids = 0;
+
+/** The Note with the agent's table sent to the table's name, its changes waiting. */
+function noteWith(sent: string): Y.Doc {
+  const doc = new Y.Doc();
+  const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  prosemirrorToYXmlFragment(schema.nodeFromJSON({ type: "doc", content: NOTE() }), blocks);
+  const read = namedNote(blocks, WORDS);
+  const at = read.paragraphs.findIndex((each) => each.name === "¶1");
+  doc.transact(() =>
+    proposeNamed(blocks, read, [{ kind: "rewrite", at, text: sent }], {
+      ...optionsWith(() => `id-${++ids}`),
+    }),
+  );
+  return doc;
+}
+
+function editorOf(doc: Y.Doc): Editor {
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: [
+      ...noteExtensions(),
+      Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+      ProposalReview,
+    ],
+  });
+  editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+  onTestFinished(() => editor.destroy());
+  return editor;
+}
+
+/** The table's rows as the editor holds them: each cell's words, a Citation as ‹cite›. */
+function rowsIn(doc: ProseMirrorNode): string[][] {
+  const rows: string[][] = [];
+  doc.descendants((node) => {
+    if (node.type.name !== "table") return true;
+    node.forEach((row) => {
+      const cells: string[] = [];
+      row.forEach((each) => {
+        let words = "";
+        each.descendants((inner) => {
+          if (inner.isText) words += inner.text ?? "";
+          else if (inner.type.name === CITATION_NODE) words += "‹cite›";
+          return true;
+        });
+        cells.push(words.trim());
+      });
+      rows.push(cells);
+    });
+    return false;
+  });
+  return rows;
+}
+
+/** The table once every change is decided `outcome`, read in the core. */
+function decided(sent: string, outcome: "accept" | "reject"): string[][] {
+  const doc = noteWith(sent);
+  doc.transact(() => decideProposals(doc.getXmlFragment(MIND_CONTENT_FIELD), () => true, outcome));
+  return rowsIn(yDocToProseMirror(doc));
+}
+
+function yDocToProseMirror(doc: Y.Doc): ProseMirrorNode {
+  const editor = editorOf(doc);
+  return editor.state.doc;
+}
+
+/** Each body cell under its heading, as "heading=value", a heading renamed read as its old name. */
+const underHeadings = (rows: readonly string[][], renamed: Record<string, string> = {}) =>
+  rows.slice(1).flatMap((row) =>
+    row.map((value, at) => {
+      const heading = rows[0]?.[at] ?? "?";
+      return `${renamed[heading] ?? heading}=${value}`;
+    }),
+  );
+
+describe("an outside agent's rows and columns, decided one at a time (#3958)", () => {
+  // protects=a column added, taken out or moved is one change, all its cells; rows and columns changed in one call are one change; a row and a cell are their own; each change accepted or rejected alone on the change bar, then the rest decided either way, leaves every row as wide as the heading row and each value under the heading it was read or sent under, and Undo puts back exactly what was waiting; fails_when=one cell of a column is decided apart from the others, a row is left wider or narrower, or a value ends up under another heading
+  it.each([
+    [
+      "a column put in",
+      pipe(
+        ["Item", "Year", "Figure", "Source"],
+        ["Licence", "2024", LICENCE[1] ?? "", "Finance"],
+        ["Payback", "2025", PAYBACK[1] ?? "", "Board"],
+      ),
+      1,
+    ],
+    [
+      "a column taken out",
+      pipe(["Item", "Source"], ["Licence", "Finance"], ["Payback", "Board"]),
+      1,
+    ],
+    [
+      "a column moved",
+      pipe(
+        ["Item", "Source", "Figure"],
+        ["Licence", "Finance", LICENCE[1] ?? ""],
+        ["Payback", "Board", PAYBACK[1] ?? ""],
+      ),
+      1,
+    ],
+    [
+      "two columns put in",
+      pipe(
+        ["Item", "Year", "Figure", "Source", "Owner"],
+        ["Licence", "2024", LICENCE[1] ?? "", "Finance", "Ana"],
+        ["Payback", "2025", PAYBACK[1] ?? "", "Board", "Ben"],
+      ),
+      2,
+    ],
+    [
+      "a row and a column put in",
+      pipe(
+        ["Item", "Year", "Figure", "Source"],
+        ["Licence", "2024", LICENCE[1] ?? "", "Finance"],
+        ["Payback", "2025", PAYBACK[1] ?? "", "Board"],
+        ["Staff", "2026", "11 people", "HR"],
+      ),
+      1,
+    ],
+    ["a row and a column taken out", pipe(["Item", "Figure"], ["Licence", LICENCE[1] ?? ""]), 1],
+    [
+      "a row taken out and a column put in",
+      pipe(["Item", "Figure", "Source", "Year"], [...LICENCE, "2024"]),
+      1,
+    ],
+    ["a row moved", pipe(["Item", "Figure", "Source"], PAYBACK, LICENCE), 1],
+    [
+      "a row put in and a cell changed",
+      pipe(
+        ["Item", "Figure", "Source"],
+        LICENCE,
+        ["Payback", "15 months [cite:moonb002]", "Board"],
+        ["Staff", "11 people", "HR"],
+      ),
+      2,
+    ],
+    [
+      "a heading renamed and a row put in",
+      pipe(["Item", "Figure", "From"], LICENCE, PAYBACK, ["Staff", "11 people", "HR"]),
+      2,
+      { From: "Source" },
+    ],
+  ])("decides %s one change at a time", (_, sent, count, renamed?: Record<string, string>) => {
+    const allowed = new Set([
+      ...underHeadings(decided(sent, "reject"), renamed),
+      ...underHeadings(decided(sent, "accept"), renamed),
+    ]);
+    const editor = editorOf(noteWith(sent));
+    const waiting = editor.state.doc.toJSON();
+    const pending = pendingIn(editor.state);
+    expect(pending).toHaveLength(count);
+    expect(pending.filter((each) => each.outOfDate)).toEqual([]);
+    const undo = () => yUndoPluginKey.getState(editor.state)?.undoManager.undo();
+    const wide = () => {
+      const rows = rowsIn(editor.state.doc);
+      for (const row of rows) expect(row, JSON.stringify(rows)).toHaveLength(rows[0]?.length ?? 0);
+      return rows;
+    };
+    for (const { id } of pending) {
+      for (const outcome of ["accept", "reject"] as const) {
+        expect(resolveInEditor(editor, new Set([id]), outcome)).toHaveLength(1);
+        wide();
+        for (const rest of ["accept", "reject"] as const) {
+          resolveInEditor(editor, "all", rest);
+          const rows = wide();
+          for (const pair of underHeadings(rows, renamed))
+            expect(allowed, `${outcome} ${rest}`).toContain(pair);
+          undo();
+        }
+        undo();
+        expect(editor.state.doc.toJSON()).toEqual(waiting);
+        expect(pendingIn(editor.state).map((each) => [each.id, each.outOfDate])).toEqual(
+          pending.map((each) => [each.id, false]),
+        );
+      }
+    }
+  });
+});

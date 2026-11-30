@@ -9004,6 +9004,12 @@ export const en = {
     "{names} are one cell’s paragraphs: send that cell with each paragraph’s name before its words, as read_mind gave them, or change each paragraph by its name.",
   "agents.propose.tableLarge":
     "So many rows of the table {name} is in change at once that they can’t be told apart: change its rows or cells by their names, or send new rows after a cell.",
+  "agents.propose.figureHandle":
+    "In {name}, {handle} isn’t a calculated figure this paragraph or table holds, or comes twice: keep each [figure:n] once, where read_mind gave it, or leave it out to take the figure out.",
+  "agents.propose.figureWords":
+    "In {name}, {figure} is a calculated figure: keep its {handle} where read_mind gave it, or leave both out to take it out. Written as words, it would no longer be calculated.",
+  "agents.propose.tableAlign":
+    "In {name}, only the table’s alignment differs from what read_mind gave, and propose_changes doesn’t write alignment: the User sets it in the table. Send --- under each heading, as read_mind gave it.",
   "agents.propose.tableGone":
     "{name} is in a table, row or column you took out, so it is gone: read the note again with named before you change that table.",
   "agents.propose.tableMerged":

@@ -17,7 +17,11 @@ import {
   proposeNamed,
   settledOf,
 } from "../../src/core/agents/proposals";
+import type { NoteVisuals } from "../../src/core/agents/visuals";
+import { nodeOf } from "../../src/core/answers/blocks";
 import {
+  CALCULATED_FIGURE_NODE,
+  CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
   FOOTNOTE_NODE,
@@ -26,13 +30,15 @@ import {
   PROPOSAL_DELETE_MARK,
 } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import type { NodeJSON } from "../../src/shared/blockJson";
+import { chartFromTable, gridOfTable, readChart, redrawnData } from "../../src/shared/charts";
 import { hasMarkIn } from "../../src/shared/markKeys";
 import {
   decideProposals,
   pendingProposals,
   readProposalAttribute,
 } from "../../src/shared/proposals";
-import { type Citable, optionsWith, QUOTES, tides } from "../helpers/agentChanges";
+import { type Citable, optionsWith, QUOTES, REQUEST, tides } from "../helpers/agentChanges";
 
 const schema = getSchema(noteExtensions());
 
@@ -128,6 +134,7 @@ function cellWords(element: Y.XmlElement): string {
         const known = typeof id === "string" && KNOWN.has(id) ? id : null;
         if (child.nodeName === CITATION_NODE) words.push(`‹${known ?? "new"}›`);
         else if (child.nodeName === FOOTNOTE_NODE) words.push(`‹${known ?? cellWords(child)}›`);
+        else if (child.nodeName === CALCULATED_FIGURE_NODE) words.push(`‹=${String(id)}›`);
         else visit(child);
       }
     }
@@ -802,7 +809,7 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
     ).toBe(0);
   });
 
-  // protects=one paragraph of a cell taken out in the same call as a row added, or as a column taken out and a row added, is taken out with its footnote, the cell's other paragraph kept; fails_when=the row lands and the paragraph stays, answered applied
+  // protects=one paragraph of a cell taken out in the same call as a row added, or as a column taken out and a row added, is taken out with its footnote, the cell's other paragraph kept, in the same table; fails_when=the row lands and the paragraph stays, answered applied, or a second table is written
   it.each([
     [
       "a row added",
@@ -820,13 +827,11 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
         { kind: "add", after: named("¶5"), text: "| 11 |" },
       ],
       [
-        "-table",
-        "| Item | Figure |",
-        "| Licence | 1,150 a year / paid in March‹n9› |",
-        "+table",
-        "| Figure |",
-        "| 1,150 a year |",
-        "| 11 |",
+        "table",
+        "| -Item | Figure |",
+        "-| Licence | 1,150 a year / paid in March‹n9› |",
+        "+| - | 1,150 a year |",
+        "+| - | 11 |",
       ],
       ["table", "| Figure |", "| 1,150 a year |", "| 11 |"],
     ],
@@ -1053,8 +1058,8 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
     expect(shape(blocks)).toEqual(waiting);
   });
 
-  // protects=a table sent to the name of a table this run took out is a new one in its place, the old one taken out, and Accept leaves one table as sent with its Citations; fails_when=its rows are written into the table taken out, whose change then can't be accepted, or a second table is left
-  it("writes a table sent to the name of one the run took out as a new one in its place", () => {
+  // protects=a table sent to the name of a table this run took out gets the rows sent in place of its own, in the same table with its id, as one change, and Accept leaves one table as sent with its Citations; fails_when=its rows are written into the table still taken out, whose change then can't be accepted, a second table is left, or the table gets a new id
+  it("writes a table sent to the name of one the run took out as its rows anew", () => {
     const { doc, blocks } = noteOf(FIGURES);
     const words = { ...WORDS, yours: "✓", yoursRemoved: "✗" };
     const write = (read: NamedNote, request: string, changes: NamedChange[], own: Set<string>) =>
@@ -1074,19 +1079,18 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
       "| Licence | 1,150 a year ‹c1› |",
       "| Payback | 14 months ‹c2› |",
     ];
+    const marked = (sign: string) => (line: string) => `${sign}${line}`;
     expect(shape(blocks)).toEqual([
       "heading: Key figures",
-      "-table",
-      ...kept,
-      "| Budget | 48,000 |",
-      "+table",
-      ...kept,
-      "| Budget | £48,000 |",
-      "| Staff | 11 people ‹new› |",
+      "table",
+      ...[...kept, "| Budget | 48,000 |"].map(marked("-")),
+      ...[...kept, "| Budget | £48,000 |", "| Staff | 11 people ‹new› |"].map(marked("+")),
       "paragraph: The rollout starts in January.",
     ]);
+    expect(pendingProposals(blocks).filter((each) => each.request === "r2")).toHaveLength(1);
     doc.transact(() => decideProposals(blocks, () => true, "accept"));
     expect(pendingProposals(blocks)).toEqual([]);
+    expect((blocks.get(1) as Y.XmlElement).getAttribute("id")).toBe("t1");
     expect(shape(blocks)).toEqual([
       "heading: Key figures",
       "table",
@@ -1260,5 +1264,352 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
       proposed(listed, (named) => [{ kind: "rewrite", at: named("¶2"), text: "No figures yet." }])
         .accepted,
     ).toEqual(["bulletList: Figures:No figures yet.", "paragraph: After."]);
+  });
+});
+
+const fig = (id: string, shown: string, value: number): JSONContent => ({
+  type: CALCULATED_FIGURE_NODE,
+  attrs: { id, figure: { id: `fig-${id}`, value, shown }, analysisId: "analysis-1" },
+});
+
+/** Shares: a table whose figures are calculated, alone in their cells, and a paragraph with one. */
+const SHARES: JSONContent[] = [
+  {
+    type: "table",
+    attrs: { id: "t7" },
+    content: [
+      row("tableHeader", ["Item"], ["Share"]),
+      row("tableCell", ["Licence"], [fig("f1", "12%", 0.12)]),
+      row("tableCell", ["Payback"], [fig("f2", "7%", 0.07)]),
+    ],
+  },
+  paragraph("Their range is ", fig("f3", "7 m", 7), "."),
+];
+const F1 = "[figure:1 12%]";
+const F2 = "[figure:2 7%]";
+
+/** Each calculated figure the Note holds, by its id: its attributes and the table it is in. */
+function figuresIn(blocks: Y.XmlFragment): Map<string, { attrs: unknown; table: unknown }[]> {
+  const found = new Map<string, { attrs: unknown; table: unknown }[]>();
+  const visit = (node: Y.XmlElement | Y.XmlFragment, table: unknown) => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      if (child.nodeName === CALCULATED_FIGURE_NODE) {
+        const id = String(child.getAttribute("id"));
+        const { [PROPOSAL_ATTRIBUTE]: _, ...attrs } = child.getAttributes();
+        found.set(id, [...(found.get(id) ?? []), { attrs, table }]);
+      }
+      visit(child, child.nodeName === "table" ? child.getAttribute("id") : table);
+    }
+  };
+  visit(blocks, null);
+  return found;
+}
+
+describe("calculated figures an outside agent's change reads and keeps (#3958)", () => {
+  const before = figuresIn(noteOf(SHARES).blocks);
+
+  // protects=read_mind gives a calculated figure a handle with the figure it shows, in a table numbered across it and in a paragraph by its own, so a cell that holds one never reads as empty; fails_when=the figure reads as nothing and its cell as empty
+  it("reads a calculated figure as a handle with the figure it shows", () => {
+    expect(namedNote(noteOf(SHARES).blocks, WORDS).text).toBe(
+      [
+        "¶1",
+        "| ¶2 Item | ¶3 Share |",
+        "| --- | --- |",
+        "| ¶4 Licence | ¶5 [figure:1 12%] |",
+        "| ¶6 Payback | ¶7 [figure:2 7%] |",
+        "",
+        "¶8 Their range is [figure:1 7 m].",
+      ].join("\n"),
+    );
+  });
+
+  // protects=a figure sent back by its handle stays the figure it was, under its id with its Analysis and value, wherever its cell goes: a table sent with words before it, with a column added and a row taken out, with its rows moved, with words written into its cell, and a paragraph rewritten; fails_when=the figure is lost, turns into words, is doubled or gets a new id
+  it.each([
+    [
+      "with words before it",
+      table(`Shares below.\n\n${pipe(["Item", "Share"], ["Licence", F1], ["Payback", F2])}`),
+      [
+        "paragraph: Shares below.",
+        "table",
+        "| Item | Share |",
+        "| Licence | ‹=f1› |",
+        "| Payback | ‹=f2› |",
+      ],
+    ],
+    [
+      "with a column added and a row taken out",
+      table(pipe(["Item", "Share", "Year"], ["Payback", F2, "2025"])),
+      ["table", "| Item | Share | Year |", "| Payback | ‹=f2› | 2025 |"],
+    ],
+    [
+      "with its rows moved",
+      table(pipe(["Item", "Share"], ["Payback", F2], ["Licence", F1])),
+      ["table", "| Item | Share |", "| Payback | ‹=f2› |", "| Licence | ‹=f1› |"],
+    ],
+    [
+      "with its rows moved and a column added",
+      table(pipe(["Item", "Share", "Year"], ["Payback", F2, "2025"], ["Licence", F1, "2024"])),
+      [
+        "table",
+        "| Item | Share | Year |",
+        "| Payback | ‹=f2› | 2025 |",
+        "| Licence | ‹=f1› | 2024 |",
+      ],
+    ],
+    [
+      "with words written into its cell",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶5"), text: `about ${F1}` },
+      ],
+      ["table", "| Item | Share |", "| Licence | about ‹=f1› |", "| Payback | ‹=f2› |"],
+    ],
+  ])("keeps a table's figures by handle %s", (_, changes, accepted) => {
+    const result = proposed(SHARES, changes);
+    expect(result.refused).toBeNull();
+    expect(result.accepted).toEqual([...accepted, "paragraph: Their range is ‹=f3›."]);
+    for (const [id, kept] of figuresIn(result.blocks)) {
+      expect(kept, id).toEqual(before.get(id));
+    }
+  });
+
+  // protects=a paragraph's rewrite keeps its figure by handle, under its id; fails_when=the rewrite drops the figure or writes it as words
+  it("keeps a paragraph's figure by handle in its rewrite", () => {
+    const result = proposed(SHARES, (named) => [
+      { kind: "rewrite", at: named("¶8"), text: "Their range is [figure:1 7 m] at most." },
+    ]);
+    expect(result.refused).toBeNull();
+    expect(result.accepted.at(-1)).toBe("paragraph: Their range is ‹=f3› at most.");
+    expect(figuresIn(result.blocks)).toEqual(before);
+  });
+
+  // protects=a figure written out as words in place of its handle is refused in words that give the handle, with nothing written, in a cell, a table sent whole, words sent to the table's name and a paragraph; fails_when=the figure is taken out and its words stand there uncalculated, answered applied
+  it.each([
+    [
+      "a table sent whole",
+      table(`Shares below.\n\n${pipe(["Item", "Share"], ["Licence", "12%"], ["Payback", F2])}`),
+      { figure: "12%", handle: F1 },
+    ],
+    [
+      "a cell",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶5"), text: "12%" },
+      ],
+      { figure: "12%", handle: "[figure:1 12%]" },
+    ],
+    ["words sent to the table's name", table("Licence is 12% and payback 7%."), { figure: "12%" }],
+    [
+      "a paragraph",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶8"), text: "Their range is 7 m at most." },
+      ],
+      { figure: "7 m", handle: "[figure:1 7 m]" },
+    ],
+  ])("refuses a figure written as words in %s", (_, changes, values) => {
+    const result = proposed(SHARES, changes);
+    expect(result.refused).toMatchObject({ key: "agents.propose.figureWords", values });
+    expect(result.blocks.toJSON()).toBe(result.before);
+  });
+
+  // protects=a figure's handle the table or paragraph doesn't number, or sent twice, is refused with nothing written; fails_when=it is written as words or the figure is doubled
+  it.each([
+    [
+      "twice in a table",
+      table(pipe(["Item", "Share"], ["Licence", F1], ["Payback", F1])),
+      "tableHandle",
+    ],
+    [
+      "unknown in a table",
+      table(pipe(["Item", "Share"], ["Licence", F1], ["Payback", "[figure:9 3%]"])),
+      "tableHandle",
+    ],
+    [
+      "twice in a paragraph",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶8"), text: "[figure:1 7 m] or [figure:1 7 m]." },
+      ],
+      "figureHandle",
+    ],
+    [
+      "unknown in a paragraph",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶8"), text: "Their range is [figure:2 1 m]." },
+      ],
+      "figureHandle",
+    ],
+  ] as const)("refuses a figure's handle %s", (_, changes, key) => {
+    const result = proposed(SHARES, changes);
+    expect(result.refused).toMatchObject({ key: `agents.propose.${key}` });
+    expect(result.blocks.toJSON()).toBe(result.before);
+  });
+});
+
+const BINDING = { id: "analysis-2", table: { name: "tonnes", label: "Tonnes" } };
+const looked = (type: "tableHeader" | "tableCell", text: string, align: string | null) => ({
+  type,
+  attrs: { colspan: 1, rowspan: 1, colwidth: [140], align, wordLook: `look-${type}` },
+  content: [
+    {
+      type: "paragraph",
+      attrs: { id: `p-${++made}`, wordLook: "look-cell-text" },
+      content: [{ type: "text", text }],
+    },
+  ],
+});
+/** Tonnes: a table with a Word look and an Analysis's binding, its figures right-aligned, and a chart drawn from it. */
+function tonnes(): JSONContent[] {
+  const table: JSONContent = {
+    type: "table",
+    attrs: { id: "t9", wordLook: "look-table", analysisTable: BINDING },
+    content: [
+      {
+        type: "tableRow",
+        content: [looked("tableHeader", "Year", null), looked("tableHeader", "Tonnes", "right")],
+      },
+      {
+        type: "tableRow",
+        content: [looked("tableCell", "2024", null), looked("tableCell", "120", "right")],
+      },
+      {
+        type: "tableRow",
+        content: [looked("tableCell", "2025", null), looked("tableCell", "140", "right")],
+      },
+    ],
+  };
+  const chart = chartFromTable(gridOfTable(table as NodeJSON), {
+    blockId: "t9",
+    title: "Tonnes",
+    language: "en",
+  });
+  if (!chart) throw new Error("The table made no chart.");
+  return [table, { type: CHART_NODE, attrs: { id: "chart-1", ...chart } }];
+}
+const VISUALS: NoteVisuals = {
+  pictures: new Map(),
+  language: "en",
+  notFound: "[quote not found]",
+  line: () => "",
+  newId: () => `v-${++ids}`,
+};
+
+/** The agent's change to Tonnes, its proposals waiting, with charts drawn again. */
+function tonnesWith(text: string) {
+  const { doc, blocks } = noteOf(tonnes());
+  const read = namedNote(blocks, WORDS);
+  let refused: unknown = null;
+  doc.transact(() => {
+    try {
+      proposeNamed(blocks, read, [{ kind: "rewrite", at: nameAt(read, "¶1"), text }], {
+        ...optionsWith(() => `id-${++ids}`),
+        visuals: VISUALS,
+      });
+    } catch (error) {
+      if (!(error instanceof ChangeRefused)) throw error;
+      refused = error;
+    }
+  });
+  return { doc, blocks, refused, before: tonnes() };
+}
+const tableOf = (blocks: Y.XmlFragment) =>
+  blocks
+    .toArray()
+    .find(
+      (each): each is Y.XmlElement => each instanceof Y.XmlElement && each.nodeName === "table",
+    );
+const chartsOf = (blocks: Y.XmlFragment) =>
+  blocks
+    .toArray()
+    .filter(
+      (each): each is Y.XmlElement => each instanceof Y.XmlElement && each.nodeName === CHART_NODE,
+    );
+const THREE_ROWS = pipe(["Year", "Tonnes"], ["2024", "120"], ["2025", "140"], ["2026", "160"]);
+
+describe("a table an outside agent reshapes stays the same table (#3958)", () => {
+  // protects=a table sent with words before it and a row added is changed inside the table it was, its id, Word look and Analysis binding kept, its chart still finding it: the chart's redraw waits, and with the table's change accepted and the redraw rejected the chart offers Update; fails_when=the table is replaced by one with a new id or without its look or binding, or the chart can no longer tell its table changed
+  it("keeps a reshaped table's id, look and binding, and its chart's Update", () => {
+    const { doc, blocks, refused } = tonnesWith(`Tonnes by year:\n\n${THREE_ROWS}`);
+    expect(refused).toBeNull();
+    const table = tableOf(blocks);
+    expect(table?.getAttribute("id")).toBe("t9");
+    expect(table?.getAttribute("wordLook")).toBe("look-table");
+    expect(table?.getAttribute("analysisTable")).toEqual(BINDING);
+    const redraw = chartsOf(blocks).flatMap((chart) => {
+      const proposal = readProposalAttribute(chart.getAttribute(PROPOSAL_ATTRIBUTE));
+      return proposal?.kind === "insert" ? [proposal.id] : [];
+    });
+    expect(redraw).toHaveLength(1);
+    doc.transact(() => decideProposals(blocks, (each) => !redraw.includes(each.id), "accept"));
+    doc.transact(() => decideProposals(blocks, (each) => redraw.includes(each.id), "reject"));
+    const [chart] = chartsOf(blocks);
+    const grid = () => gridOfTable(nodeOf(tableOf(blocks) as Y.XmlElement));
+    expect(redrawnData(grid(), readChart(chart?.getAttributes() ?? {}), "en")).not.toBeNull();
+    expect(tableOf(blocks)?.getAttribute("id")).toBe("t9");
+  });
+
+  // protects=a row added takes its column's look, alignment, width and paragraph look, whatever alignment the agent sent, and the cells kept keep theirs; fails_when=a new cell is left plain, takes the alignment sent, or a kept cell's alignment changes
+  it("gives a new row its column's look and alignment", () => {
+    const sent = THREE_ROWS.replace("| --- | --- |", "| :---: | :--- |");
+    const { doc, blocks, refused } = tonnesWith(sent);
+    expect(refused).toBeNull();
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+    const rows = (tableOf(blocks)?.toArray() ?? []) as Y.XmlElement[];
+    const looks = rows.map((each) =>
+      (each.toArray() as Y.XmlElement[]).map((cell) => {
+        const paragraph = cell.get(0) as Y.XmlElement;
+        return [
+          cell.getAttribute("align") ?? null,
+          cell.getAttribute("wordLook"),
+          cell.getAttribute("colwidth"),
+          paragraph.getAttribute("wordLook"),
+        ];
+      }),
+    );
+    const body = [
+      [null, "look-tableCell", [140], "look-cell-text"],
+      ["right", "look-tableCell", [140], "look-cell-text"],
+    ];
+    expect(looks).toEqual([
+      [
+        [null, "look-tableHeader", [140], "look-cell-text"],
+        ["right", "look-tableHeader", [140], "look-cell-text"],
+      ],
+      body,
+      body,
+      body,
+    ]);
+  });
+
+  // protects=a table sent back with only its alignment changed is refused in words that say alignment isn't written here, with nothing written; fails_when=it answers applied with nothing changed
+  it("refuses a table sent back with only its alignment changed", () => {
+    const sent = pipe(["Year", "Tonnes"], ["2024", "120"], ["2025", "140"]).replace(
+      "| --- | --- |",
+      "| :---: | ---: |",
+    );
+    const { blocks, refused } = tonnesWith(sent);
+    expect(refused).toMatchObject({ key: "agents.propose.tableAlign", paragraph: "¶1" });
+    expect(pendingProposals(blocks)).toEqual([]);
+  });
+
+  // protects=a heading renamed in the call that adds a row is the heading cell's own change beside the row's, so the User keeps either alone; fails_when=the column is taken out and added again with the row as one change
+  it("keeps a heading renamed beside a row added as two changes", () => {
+    const sent = pipe(["Year", "Weight"], ["2024", "120"], ["2025", "140"], ["2026", "160"]);
+    const { doc, blocks, refused } = tonnesWith(sent);
+    expect(refused).toBeNull();
+    expect(shape(blocks).slice(0, 5)).toEqual([
+      "table",
+      "| Year | ~Weight |",
+      "| 2024 | 120 |",
+      "| 2025 | 140 |",
+      "+| 2026 | 160 |",
+    ]);
+    const heading = pendingProposals(blocks).filter((each) => each.request === REQUEST)[0];
+    doc.transact(() => decideProposals(blocks, (each) => each.id === heading?.id, "reject"));
+    expect(shape(blocks).slice(0, 5)).toEqual([
+      "table",
+      "| Year | Tonnes |",
+      "| 2024 | 120 |",
+      "| 2025 | 140 |",
+      "+| 2026 | 160 |",
+    ]);
   });
 });

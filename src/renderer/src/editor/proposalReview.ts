@@ -37,6 +37,7 @@ import {
   type ResolvedProposal,
   readProposalAttribute,
   readProposalRef,
+  TABLE_PARTS,
   targetHash,
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
@@ -220,12 +221,12 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
     if (target && target.target === null && ref.target !== undefined) target.target = ref.target;
     return proposal;
   };
-  /** A part of what it removes, in the order met. */
-  const removes = (id: string, text: string, from: number, to: number) => {
+  /** A part of what it removes, in the order met; a table's row or cell has no place to keep. */
+  const removes = (id: string, text: string, from: number, to: number, placed = true) => {
     const target = targets.get(id);
     if (!target) return;
     target.text += text;
-    target.parts.push([from, to]);
+    if (placed) target.parts.push([from, to]);
   };
   const extend = (
     proposal: PendingProposal,
@@ -276,7 +277,13 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
       if (attribute.kind === "insert") proposal.added += text;
       else {
         proposal.removed += text;
-        removes(attribute.id, targetTextOf(node), pos, pos + node.nodeSize);
+        removes(
+          attribute.id,
+          targetTextOf(node),
+          pos,
+          pos + node.nodeSize,
+          !TABLE_PARTS.has(node.type.name),
+        );
       }
       proposal.blockEnd = node.isBlock ? pos + node.nodeSize : blockEndAt(doc, pos);
       if (node.isBlock) proposal.block = attribute.kind;

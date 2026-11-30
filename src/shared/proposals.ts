@@ -79,6 +79,9 @@ export const INLINE_NODES: ReadonlySet<string> = new Set([
   "image",
 ]);
 
+/** What of a table one Proposal may add or take out apart: a row, or a column's cell in each row. */
+export const TABLE_PARTS: ReadonlySet<string> = new Set(["tableRow", "tableHeader", "tableCell"]);
+
 /**
  * A node's text as a Proposal's target reads it: its characters, an inline
  * node as `NODE_CHARACTER`, a Block as the text of everything in it, run
@@ -105,15 +108,17 @@ export function targetText(node: Y.XmlElement | Y.XmlText): string {
  * removed words (or the Block it removes) must still be what they were, in
  * one piece: words typed between them, or a paragraph split among them, put
  * it out of date as much as an edit to them does. Words typed into what it
- * adds don't: the User may finish a change before accepting it. A Proposal
- * that records no text (made before version 5) is never out of date.
+ * adds don't: the User may finish a change before accepting it. A table's
+ * rows and cells it takes out need only be what they were: a column's cells
+ * are one in each row (#3958). A Proposal that records no text (made before
+ * version 5) is never out of date.
  */
 export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
   /** Per Proposal: the text it records, the text it removes now, and where each removed part is. */
   const seen = new Map<string, { target: string | undefined; text: string; at: number[] }>();
   /** Each run of text, Block boundary and node counts one: parts in one piece are numbered in a row. */
   let atom = 0;
-  const note = (ref: ProposalRef, removes: string | null) => {
+  const note = (ref: ProposalRef, removes: string | null, placed = true) => {
     let entry = seen.get(ref.id);
     if (!entry) {
       entry = { target: ref.target, text: "", at: [] };
@@ -122,7 +127,7 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
     entry.target ??= ref.target;
     if (removes !== null) {
       entry.text += removes;
-      entry.at.push(atom);
+      if (placed) entry.at.push(atom);
     }
   };
   const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
@@ -138,7 +143,11 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
       } else if (child instanceof Y.XmlElement) {
         const attribute = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
         if (attribute) {
-          note(attribute, attribute.kind === "delete" ? targetText(child) : null);
+          note(
+            attribute,
+            attribute.kind === "delete" ? targetText(child) : null,
+            !TABLE_PARTS.has(child.nodeName),
+          );
           atom++;
           continue;
         }

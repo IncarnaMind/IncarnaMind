@@ -62,6 +62,7 @@ import {
 import {
   BLOCK_ID_ATTRIBUTE,
   type BlockKind,
+  CALCULATED_FIGURE_NODE,
   CHART_NODE,
   CITATION_NODE,
   CLAIM_CHECK_MARK,
@@ -261,6 +262,11 @@ export interface Selection {
   citedElements: Y.XmlElement[];
   /** The User's footnotes in it, in order: marker "[^n]" is `footnotes[n - 1]`. */
   footnotes: Y.XmlElement[];
+  /**
+   * Its calculated figures, in order, when the selection was read with them (`readSelection`'s
+   * `figures`): marker "[=n]" is `figures[n - 1]`. Otherwise a figure reads as nothing.
+   */
+  figures: Y.XmlElement[];
   /** The Block as the model reads it with a `Swap` made; only when one was asked for. */
   swapped?: SwapRead;
   /** The selected text as the editor reads it: an inline node as U+FFFC, a line per paragraph. */
@@ -388,6 +394,7 @@ const keyOf = {
   text: (text: string) => text,
   citation: (n: number) => `\u0000c${n}`,
   footnote: (n: number) => `\u0000f${n}`,
+  figure: (n: number) => `\u0000g${n}`,
   math: (latex: string) => `\u0000m${latex}`,
   break: () => "\u0000b",
   missing: () => "\u0000x",
@@ -475,6 +482,7 @@ export function readSelection(
   to: TextPlace,
   missingNumber: string | null = null,
   swap?: Swap,
+  figures = false,
 ): ReadResult {
   const all = textBlocks(blocks);
   const first = all.findIndex(
@@ -492,6 +500,7 @@ export function readSelection(
   const citations: Attributes[] = [];
   const citedElements: Y.XmlElement[] = [];
   const footnotes: Y.XmlElement[] = [];
+  const figureNodes: Y.XmlElement[] = [];
   const segments: Segment[] = [];
   const plain: string[] = [];
   const text: string[] = [];
@@ -518,6 +527,10 @@ export function readSelection(
         shown: `[^${footnotes.length}]`,
         source: node,
       };
+    }
+    if (name === CALCULATED_FIGURE_NODE && figures) {
+      figureNodes.push(node);
+      return { key: keyOf.figure(figureNodes.length), shown: `[=${figureNodes.length}]` };
     }
     if (name === MATH) {
       const latex = stringOf(attributes.latex);
@@ -605,6 +618,7 @@ export function readSelection(
       citations,
       citedElements,
       footnotes,
+      figures: figureNodes,
       plain: plain.join("\n"),
       text: paragraphs.join("\n\n"),
       named: paragraphs
@@ -1206,10 +1220,23 @@ function newParagraphs(
       node: { name: FOOTNOTE_NODE, attributes: source.getAttributes() as Attributes, source },
     };
   };
-  const markers =
-    selection.marks === 0
-      ? MARKER
-      : new RegExp(`${MARKER.source}|(${MISSING_NUMBER_WORDS.source})`, "g");
+  const figureNode = (n: number): NewToken | null => {
+    const source = selection.figures[n - 1];
+    if (!source) return null;
+    return {
+      key: keyOf.figure(n),
+      node: { name: CALCULATED_FIGURE_NODE, attributes: source.getAttributes() as Attributes },
+    };
+  };
+  // A figure's marker is read only where the selection was read with its figures.
+  const markers = new RegExp(
+    [
+      MARKER.source,
+      `(${selection.marks === 0 ? "(?!)" : MISSING_NUMBER_WORDS.source})`,
+      ...(selection.figures.length > 0 ? [String.raw`\[=(\d+)\]`] : []),
+    ].join("|"),
+    "g",
+  );
   let marksLeft = selection.marks;
   const tokensOf = (written: string, notes: Notes): NewToken[] => {
     const tokens: NewToken[] = [];
@@ -1234,7 +1261,7 @@ function newParagraphs(
     for (const match of paragraph.matchAll(markers)) {
       words(paragraph.slice(at, match.index), at);
       at = match.index + match[0].length;
-      const [, footnote, citation, formula, missing] = match;
+      const [, footnote, citation, formula, missing, figure] = match;
       if (match[0] === "\n") {
         tokens.push({ key: keyOf.break(), node: { name: BREAK, attributes: {} } });
       } else if (missing !== undefined && marksLeft > 0) {
@@ -1251,6 +1278,10 @@ function newParagraphs(
           // Spaces left where an unknown marker was are one.
           if (/\s$/.test(paragraph.slice(0, match.index)) && /^\s/.test(paragraph.slice(at))) at++;
         }
+      } else if (figure !== undefined) {
+        const node = figureNode(Number(figure));
+        if (node) tokens.push(node);
+        else notes.unmatchedMarkers++;
       } else if (formula !== undefined && formulas.has(formula)) {
         tokens.push({
           key: keyOf.math(formula),

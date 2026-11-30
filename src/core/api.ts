@@ -476,9 +476,10 @@ export interface CreateMindInput {
  *   `code` mark excluded `GENERATED_MARK`, so it opens these Notes read-only. Older content is
  *   version 63 content as it is.
  * - 65: a table's row or cell may carry `PROPOSAL_ATTRIBUTE`, an outside agent's row or column
- *   added or taken out (#3958). An older editor's table nodes don't keep it, so the row would read
- *   as the User's own and could never be decided; it opens these Notes read-only. Older content
- *   is version 64 content as it is.
+ *   added or taken out (#3958). One change's rows and cells lie apart, a column's one in each row,
+ *   and are not out of date for that. An older editor's table nodes don't keep it, so the row
+ *   would read as the User's own and could never be decided; it opens these Notes read-only.
+ *   Older content is version 64 content as it is.
  */
 export const CONTENT_SCHEMA_VERSION = 65;
 

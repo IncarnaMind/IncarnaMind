@@ -297,9 +297,9 @@ export interface TablePlan {
 
 /**
  * How `read` becomes `rows`, the heading row first. Columns pair by all their words, then by
- * their body's, then by their heading's; rows by the words of the columns kept, then by one of
- * those columns' words at a time. The heading row is always the heading row. Words that pair
- * with none are a row or column taken out and one added.
+ * their body's, then by their heading's, then by their cells in the rows that pair; rows by the
+ * words of the columns kept, then by one of those columns' words at a time. The heading row is
+ * always the heading row. Words that pair with none are a row or column taken out and one added.
  */
 export function planTable(read: ReadTable, rows: readonly (readonly string[])[]): TablePlan {
   const words = {
@@ -318,44 +318,52 @@ export function planTable(read: ReadTable, rows: readonly (readonly string[])[])
       at,
     );
   const widthOf = (side: "old" | "next") => Math.max(0, ...words[side].map((row) => row.length));
-  const columns = pairUp(
-    Array.from({ length: widthOf("old") }, (_, at) => at),
-    Array.from({ length: widthOf("next") }, (_, at) => at),
-    [
-      (side, at) => column(side, at, 0),
-      (side, at) => column(side, at, 1),
-      (side, at) => keyOf(words[side][0]?.[at] ?? "", side, at),
-    ],
-  );
-  const kept = columns.flatMap((pair) =>
+  const columnKeys: ((side: "old" | "next", at: number) => string)[] = [
+    (side, at) => column(side, at, 0),
+    (side, at) => column(side, at, 1),
+    (side, at) => keyOf(words[side][0]?.[at] ?? "", side, at),
+  ];
+  const columnsBy = (keys: typeof columnKeys) =>
+    pairUp(
+      Array.from({ length: widthOf("old") }, (_, at) => at),
+      Array.from({ length: widthOf("next") }, (_, at) => at),
+      keys,
+    );
+  const cellKey = (side: "old" | "next", row: number, at: number) => words[side][row]?.[at] ?? "";
+  const rowsBy = (columns: readonly Pair[]) => {
+    const kept = columns.flatMap((pair) =>
+      pair.old !== null && pair.next !== null ? [{ old: pair.old, next: pair.next }] : [],
+    );
+    return pairUp(
+      read.rows.slice(1).map((_, at) => at + 1),
+      rows.slice(1).map((_, at) => at + 1),
+      [
+        (side, row) =>
+          keyOf(kept.map((pair) => cellKey(side, row, pair[side])).join("\u0000"), side, row),
+        ...kept.map(
+          (pair) => (side: "old" | "next", row: number) =>
+            keyOf(cellKey(side, row, pair[side]), side, row),
+        ),
+      ],
+    );
+  };
+  let columns = columnsBy(columnKeys);
+  let body = rowsBy(columns);
+  // A column whose heading changes in the call that adds or takes out a row pairs by its cells in
+  // the rows that pair, so the heading is a cell changed, not the column taken out (#3958).
+  const pairedRows = body.flatMap((pair) =>
     pair.old !== null && pair.next !== null ? [{ old: pair.old, next: pair.next }] : [],
   );
-  const cellKey = (side: "old" | "next", row: number, at: number) => words[side][row]?.[at] ?? "";
-  const body = pairUp(
-    read.rows.slice(1).map((_, at) => at + 1),
-    rows.slice(1).map((_, at) => at + 1),
-    [
-      (side, row) =>
-        keyOf(kept.map((pair) => cellKey(side, row, pair[side])).join("\u0000"), side, row),
-      ...kept.map(
-        (pair) => (side: "old" | "next", row: number) =>
-          keyOf(cellKey(side, row, pair[side]), side, row),
-      ),
-    ],
-  );
+  const unpaired = (side: "old" | "next") => columns.some((pair) => pair[side] === null);
+  if (unpaired("old") && unpaired("next") && pairedRows.length > 0) {
+    columns = columnsBy([
+      ...columnKeys,
+      (side, at) =>
+        keyOf(pairedRows.map((pair) => cellKey(side, pair[side], at)).join("\u0000"), side, at),
+    ]);
+    body = rowsBy(columns);
+  }
   return { columns, rows: [{ old: 0, next: 0 }, ...body] };
-}
-
-/**
- * Whether the plan's rows and columns can each be decided in place, as the editor draws a change:
- * a row added takes no column out, and a row taken out has no column added to it.
- */
-export function inPlace(plan: TablePlan): boolean {
-  const columnsAdded = plan.columns.some((pair) => pair.old === null);
-  const columnsRemoved = plan.columns.some((pair) => pair.next === null);
-  const rowsAdded = plan.rows.some((pair) => pair.old === null);
-  const rowsRemoved = plan.rows.some((pair) => pair.next === null);
-  return !(rowsAdded && columnsRemoved) && !(rowsRemoved && columnsAdded);
 }
 
 /** One change to a table among an agent's changes, by the name it was sent to. */
