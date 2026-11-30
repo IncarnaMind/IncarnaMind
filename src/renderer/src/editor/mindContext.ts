@@ -104,6 +104,13 @@ export const PageSlotsContext = createContext<{
   ask: null,
 });
 
+/**
+ * Tells the Mind's page whether its text has a Word file's look, so the page stays on paper with
+ * it (#1262). The page is told rather than asking its text with :has(), which would search the
+ * whole Note each time an element is added to it (#3943).
+ */
+export const WordPageContext = createContext<(onPaper: boolean) => void>(() => {});
+
 /** Where a Mind's reviewing pane is: beside the page, over its right edge, folded to its button, or closed. */
 export type ReviewShown = "beside" | "over" | "folded" | "closed";
 
@@ -119,14 +126,15 @@ export const CompareSheetSlotContext = createContext<HTMLElement | null>(null);
  */
 export const InFootnoteContext = createContext<string | null>(null);
 
+/** The Note's own check marks (#1933), for the cards and the badge that show them. */
+export const SignOffsContext = createContext<readonly SignOffRecord[]>([]);
+
 /**
- * The Note's own check marks (#1933), and its figure schedule's rows while they are of the text
- * as it is (null otherwise), for the cards and the badge that show them.
+ * The Note's figure schedule's rows while they are of the text as it is (null otherwise), for the
+ * figures and the badge that show their marks. Apart from the marks: typing in a sentence with
+ * figures changes its rows, and every Citation, which reads only the marks, would draw again (#3943).
  */
-export const SignOffsContext = createContext<{
-  records: readonly SignOffRecord[];
-  rows: readonly FigureScheduleRow[] | null;
-}>({ records: [], rows: null });
+export const FigureRowsContext = createContext<readonly FigureScheduleRow[] | null>(null);
 
 export function useMindId(): string {
   const mindId = useContext(MindIdContext);

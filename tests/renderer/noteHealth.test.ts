@@ -321,6 +321,25 @@ describe("A Mind's health", () => {
     expect(parts(healthOf(after))).toEqual({ ...NOTHING, found: 1, toCheck: 1 });
   });
 
+  test("a paragraph a change didn't reach counts where it is now, its Citation and its sentence moved with it (#3943)", () => {
+    const before = docOf(
+      paragraph(text("Spring tides come at full moon "), citation("found"), text(".")),
+    );
+    const counted = healthOf(before);
+    const after = before.copy(
+      before.content.addToStart(
+        schema.nodeFromJSON(paragraph(text("Neap tides come at the quarter moons."))),
+      ),
+    );
+    const shift = after.firstChild?.nodeSize ?? 0;
+
+    const moved = healthOf(after);
+    expect(after.child(1)).toBe(before.firstChild);
+    expect(moved.found).toEqual(counted.found.map((pos) => pos + shift));
+    expect(moved.toCheck).toEqual([1, ...counted.toCheck.map((pos) => pos + shift)]);
+    expect(healthOf(before)).toEqual(counted);
+  });
+
   test("counts the claims a check reads, and those the last whole-Mind check found make no claim (#737, #1909)", () => {
     const opinion = "We think the tides are lovely in spring.";
     const doc = docOf(
