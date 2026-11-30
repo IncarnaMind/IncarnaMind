@@ -8266,6 +8266,12 @@ export const zhCN = {
     "本页还有 {count} 个段落放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
   "agents.search.clipped":
     "该段落已截断以控制长度：请调用 read_passages 并把 passageId 设为“{passageId}”分段读取。",
+  "agents.search.phrasesTooMuch":
+    "要查找的内容太多，无法一次查完：请用 folderIds 缩小到更少的文件夹。",
+  "agents.search.phrasesLeft":
+    "还有 {count} 个文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search。",
+  "agents.search.phrasesClipped":
+    "“{document}”中找到的句子没有全部放下：more 是其余的句数；用更长的短语可以找得更少。",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.write.refusedLeft.one":
     "为免结果过长，还有 1 项未写入的内容没有列出：请在 IncarnaMind 中打开保存的文件查看每一项说明。",
@@ -8327,6 +8333,15 @@ export const zhCN = {
     "这不是整篇文档：其 {total} 个段落中还有最后 1 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
   "agents.read.left.other":
     "这不是整篇文档：其 {total} 个段落中还有 {count} 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
+  "agents.read.partsTooMuch":
+    "这些文档内容太多，无法整篇读取：请用 phrases 搜索，或一次少读几个文档。",
+  "agents.read.noSuchPart": "没有第 {part} 部分：这些文档共分 {parts} 部分。",
+  "agents.read.partsChanged":
+    "分部分读取期间，这些文档有了改动：请从第 1 部分起重新读取每一部分，第 1 部分会给出现在的部分数。",
+  "agents.read.partLeft.one":
+    "本部分有 1 个文档没能完整放下：请先用 read_passages 从它的 next 接着读，再写关于它的内容。",
+  "agents.read.partLeft.other":
+    "本部分有 {count} 个文档没能完整放下：请先用 read_passages 从每个文档的 next 接着读，再写关于它们的内容。",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
   "agents.notShared":
     "用户在 IncarnaMind 中还有未共享给你的内容。如果用户问的内容不在这里，请告诉用户可以在“设置 → AI”中共享更多内容给你。",
@@ -9099,6 +9114,7 @@ export const zhCN = {
   "noteColumn.failed.propose_deck_changes": "未能修改演示文稿",
   "noteColumn.failed.named": "未能完成“{summary}”",
   "noteColumn.failed.step": "未能完成这一步",
+  "noteColumn.done.ownTool": "用了它自己的一个工具",
   "noteColumn.step.failed": "未能完成",
   "noteColumn.command.ran": "运行了命令",
   "noteColumn.command.denied": "未运行命令：你已拒绝",
@@ -9326,6 +9342,11 @@ export const zhCN = {
   "noteAsk.did.run_analysis": "计算了数字",
   "noteAsk.did.publish_canvas": "制作了页面",
   "noteAsk.did.save_as_word": "生成了 Word 文件“{summary}”",
+  "noteAsk.did.read_mind.any": "读了笔记",
+  "noteAsk.did.search.any": "搜索了你的文档",
+  "noteAsk.did.propose_changes.any": "修改了笔记",
+  "noteAsk.did.create_mind.any": "写了新笔记",
+  "noteAsk.did.save_as_word.any": "生成了 Word 文件",
   "noteAsk.did.show_citation": "显示了引用",
   "noteAsk.did.list_sorting": "查看了你的资料库",
   "noteAsk.did.propose_sorting": "整理了你的资料库",

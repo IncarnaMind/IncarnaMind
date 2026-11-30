@@ -95,6 +95,8 @@ const timedText = z
     "Transcript words with the time and speaker of each identified turn. Use these labels for attribution and quote the original words.",
   );
 
+const readPassageOut = z.object({ passageId: z.string(), location, text: z.string(), timedText });
+
 const passageOut = z.object({
   passageId: z.string(),
   documentId: z.string(),
@@ -271,9 +273,13 @@ export function createAgentServer(
     {
       title: "Search Documents",
       description:
-        "Search Documents; returns Passages (passageId, Location, text). Pass `cited: true` for Notes/replies to get `[cite:…]` sentence tokens directly (skip `cite`). Page 2 for more.",
+        "Search Documents; returns Passages (passageId, Location, text). Pass `cited: true` for Notes/replies to get `[cite:…]` sentence tokens directly (skip `cite`). Page 2 for more. The same facts from many Documents: one call with `phrases` (their words), never a search each.",
       inputSchema: z.object({
-        query: z.string().describe("Words to look for."),
+        query: z.string().optional().describe("Words to look for."),
+        phrases: z
+          .array(z.string())
+          .optional()
+          .describe("Instead of query; answers for every Document."),
         folderIds,
         page: z.number().int().min(1).max(MAX_SEARCH_PAGE).optional(),
         from: z.number().int().min(0).optional(),
@@ -283,8 +289,30 @@ export function createAgentServer(
           .describe("Prefix sentences with [cite:…] tokens for Notes/replies (skips cite)."),
       }),
       outputSchema: z.object({
-        passages: z.array(passageOut),
-        page: z.number(),
+        passages: z.array(passageOut).optional(),
+        page: z.number().optional(),
+        phrases: z
+          .array(z.object({ phrase: z.string(), documents: z.number(), without: z.number() }))
+          .optional(),
+        documents: z
+          .array(
+            z.object({
+              documentId: z.string(),
+              document: z.string(),
+              sentences: z
+                .array(
+                  z.object({
+                    cite: z.string().optional(),
+                    quote: z.string(),
+                    location: z.string().optional(),
+                  }),
+                )
+                .optional(),
+              more: z.number().optional(),
+              missing: z.array(z.string()).optional(),
+            }),
+          )
+          .optional(),
         more: z.boolean(),
         nextFrom: z.number().optional(),
         notShared,
@@ -295,16 +323,24 @@ export function createAgentServer(
       annotations: READ_ONLY,
       _meta: ALWAYS_LOAD,
     },
-    (input, ctx) => answer("search", () => access.search(input, ctx.mcpReq.signal)),
+    (input, ctx) =>
+      answer("search", () =>
+        input.phrases !== undefined
+          ? access.searchPhrases(input)
+          : access.search(input, ctx.mcpReq.signal),
+      ),
   );
 
   server.registerTool(
     tool("read_passages"),
     {
       title: "Read Passages",
-      description: `Read a Document: whole up to ~${READ_PART_TOKENS.toLocaleString("en")} tokens, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[cite:…]\` tokens (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after.`,
+      description: `Read a Document: whole up to ~${READ_PART_TOKENS.toLocaleString("en")} tokens, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[cite:…]\` tokens (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, each \`part\` list_minds counts at once.`,
       inputSchema: z.object({
         documentId: z.string().optional(),
+        folderId: z.string().optional(),
+        documentIds: z.array(z.string()).optional(),
+        part: z.number().int().optional(),
         from: z.string().optional(),
         passageId: passageId.optional(),
         before: z.number().int().min(0).optional(),
@@ -315,19 +351,34 @@ export function createAgentServer(
           .describe("Prefix sentences with [cite:…] tokens for Notes/replies (skips cite)."),
       }),
       outputSchema: z.object({
-        documentId: z.string(),
-        document: z.string(),
-        passages: z.array(
-          z.object({ passageId: z.string(), location, text: z.string(), timedText }),
-        ),
-        previous: z.string().nullable(),
-        next: z.string().nullable(),
+        documentId: z.string().optional(),
+        document: z.string().optional(),
+        passages: z.array(readPassageOut).optional(),
+        previous: z.string().nullable().optional(),
+        next: z.string().nullable().optional(),
+        part: z.number().optional(),
+        parts: z.number().optional(),
+        documents: z
+          .array(
+            z.object({
+              documentId: z.string(),
+              document: z.string(),
+              passages: z.array(readPassageOut),
+              next: z.string().optional(),
+            }),
+          )
+          .optional(),
         left: z.string().optional(),
         notRead,
       }),
       annotations: READ_ONLY,
     },
-    (input) => answer("read_passages", () => access.readPassages(input)),
+    (input) =>
+      answer("read_passages", () =>
+        input.folderId !== undefined || input.documentIds !== undefined
+          ? access.readParts(input)
+          : access.readPassages(input),
+      ),
   );
 
   server.registerTool(
@@ -491,6 +542,7 @@ export function createAgentServer(
             name: z.string(),
             path: z.string().optional().describe("Where it is: inside another Folder listed here."),
             documents: z.number(),
+            parts: z.number().optional(),
             documentList: z.array(
               z.object({ id: z.string(), name: z.string(), kind: z.string(), notRead }),
             ),

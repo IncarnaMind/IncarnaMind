@@ -9,12 +9,13 @@ import {
   selectCanonicalClass2Prefix,
 } from "../../shared/workbookTable";
 import { estimateTokens } from "../answers/context";
+import { RESULT_BYTES, RESULT_TOKENS } from "./resultBound";
 
-/** Matches `READ_PART_TOKENS` and `#3941` Tool result token bound. */
-export const SHEET_RESULT_MAX_TOKENS = 8_000;
+/** The Tool result bound every connected program takes (#3941, #3970). */
+export const SHEET_RESULT_MAX_TOKENS = RESULT_TOKENS;
 
-/** Matches `#3941` Tool result UTF-8 byte bound (holds across every script and client). */
-export const SHEET_RESULT_MAX_BYTES = 32_000;
+/** As `SHEET_RESULT_MAX_TOKENS`, in UTF-8 bytes. */
+export const SHEET_RESULT_MAX_BYTES = RESULT_BYTES;
 
 const MAX_SINGLE_ENTRY_CHARS = 4_000;
 const utf8 = new TextEncoder();

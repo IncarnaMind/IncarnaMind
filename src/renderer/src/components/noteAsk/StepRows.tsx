@@ -13,7 +13,13 @@ import {
 import { ProblemMark } from "../ProblemLine";
 import { type GroupedDocumentRead, type GroupedStepRow, isFailedStep } from "./groupNoteSteps";
 import { OwnStepText } from "./OwnAsk";
-import { AGENT_DID, AGENT_DOING, AGENT_STARTED, failedCallText } from "./ownAskWords";
+import {
+  AGENT_DOING,
+  AGENT_STARTED,
+  doneCallText,
+  failedCallText,
+  ownToolText,
+} from "./ownAskWords";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -158,25 +164,16 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
   if (step.kind === "own") {
     if (step.action.kind === "command") return commandStepLabel(step, going, t);
-    if (!going && step.failed && step.action.kind === "other" && step.by === undefined) {
-      return t("noteColumn.failed.step");
-    }
-    return step.action.kind === "other" && step.by === undefined
-      ? t("noteAsk.pill.working")
-      : step.action.value;
+    if (step.action.kind !== "other" || step.by !== undefined) return step.action.value;
+    return ownToolText(going, step.failed === true, t);
   }
   if (!going && step.done === false) {
     return failedCallText(step.tool, step.summary, t);
   }
-  if (!going && step.tool === "read_passages" && step.summary === "") {
-    return t("noteColumn.readDoc.any");
-  }
-  if (going && step.summary === "") {
-    const started = AGENT_STARTED[step.tool];
-    if (started) return t(started);
-  }
-  const key = (going ? AGENT_DOING : AGENT_DID)[step.tool];
-  return t(key, { summary: step.summary, agent: "" });
+  if (!going) return doneCallText(step.tool, step.summary, t);
+  const started = step.summary === "" ? AGENT_STARTED[step.tool] : undefined;
+  if (started) return t(started);
+  return t(AGENT_DOING[step.tool], { summary: step.summary, agent: "" });
 }
 
 /** A command row: plain words on one line, with the raw command verbatim behind a press (#3940). */

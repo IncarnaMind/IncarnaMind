@@ -31,8 +31,9 @@ const PROGRAM_BOUNDS: Readonly<Record<string, ResultBound>> = {
 };
 
 /**
- * The bound for the connected AI program (`pairing.client`): in #3941 every program starts at the
- * shared default so no app truncates any Tool result; #3970 tunes per-program part sizes.
+ * The bound for the connected AI program (`pairing.client`). Each takes the shared default (#3970):
+ * Claude Code keeps a result of up to 50,000 characters whole and counts its tokens only past that,
+ * so 32,000 bytes hold in any script; a larger bound would hold only by that rule, not by bytes.
  */
 export function resultBoundFor(client: string | null | undefined): ResultBound {
   return (client ? PROGRAM_BOUNDS[client] : undefined) ?? DEFAULT_RESULT_BOUND;

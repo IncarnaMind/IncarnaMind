@@ -93,6 +93,19 @@ export function sentenceSpansOf(
   return spans;
 }
 
+/** The sentences of a Passage that get a handle, numbered as its handles number them. */
+export function citeSpansOf(fullText: string): PassageSentenceSpan[] {
+  return sentenceSpansOf(fullText, { maxChars: MAX_SENTENCE_CHARS, requireWord: true });
+}
+
+/** A sentence's handle as an agent puts it after a claim. */
+export function sentenceTag(handle: string, index: number): string {
+  return `[cite:${handle}.${index}]`;
+}
+
+/** As long as every handle, for weighing a result before its Passages get theirs. */
+export const HANDLE_STAND_IN = "0".repeat(RUN_PREFIX_LENGTH + PASSAGE_CODE_LENGTH);
+
 /**
  * Renders `fullText.slice(windowStart, windowEnd)` with `[cite:<handle>.<n>] ` prefixed before
  * every sentence span lying completely inside `[windowStart, windowEnd]`.
@@ -247,7 +260,7 @@ export function createPassageCiteRegistry(options?: {
         pairingId,
         passageId,
         contentHash,
-        spans: sentenceSpansOf(fullText, { maxChars: MAX_SENTENCE_CHARS, requireWord: true }),
+        spans: citeSpansOf(fullText),
       };
       store.byKey.set(k, entry);
       store.byHandle.set(handle, entry);

@@ -8831,6 +8831,12 @@ export const en = {
     "{count} more passages on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.clipped":
     "This passage was clipped to fit: call read_passages with passageId “{passageId}” to read it in parts.",
+  "agents.search.phrasesTooMuch":
+    "There is too much to look through at once: pass folderIds for fewer Folders.",
+  "agents.search.phrasesLeft":
+    "{count} more Documents to show: call search with the same phrases and from {from}.",
+  "agents.search.phrasesClipped":
+    "Not every sentence found in “{document}” fit: more counts the rest; longer phrases find fewer.",
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
   "agents.write.refusedLeft.one":
@@ -8899,6 +8905,15 @@ export const en = {
     "Not the whole Document: its last passage of {total} is still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
   "agents.read.left.other":
     "Not the whole Document: {count} of its {total} passages are still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
+  "agents.read.partsTooMuch":
+    "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
+  "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
+  "agents.read.partsChanged":
+    "These Documents changed while you read them in parts: read every part again from part 1, which says how many there are now.",
+  "agents.read.partLeft.one":
+    "1 Document in this part didn’t fit whole: read on with read_passages from its next before you write about it.",
+  "agents.read.partLeft.other":
+    "{count} Documents in this part didn’t fit whole: read on with read_passages from each one’s next before you write about them.",
   "agents.problem.documentChanged":
     "“{document}” changed since you began reading it. Read it again from its start.",
   // Told with a result that can read as "nothing is there" (#3544): it names nothing outside.
@@ -9753,6 +9768,7 @@ export const en = {
   "noteColumn.failed.propose_deck_changes": "Couldn’t change the deck",
   "noteColumn.failed.named": "Couldn’t finish “{summary}”",
   "noteColumn.failed.step": "Couldn’t complete a step",
+  "noteColumn.done.ownTool": "Used one of its own tools",
   "noteColumn.step.failed": "couldn’t finish",
   "noteColumn.command.ran": "Ran a command",
   "noteColumn.command.denied": "Didn’t run a command: you denied it",
@@ -9998,6 +10014,11 @@ export const en = {
   "noteAsk.did.run_analysis": "Worked out figures",
   "noteAsk.did.publish_canvas": "Made a page",
   "noteAsk.did.save_as_word": "Made the Word file “{summary}”",
+  "noteAsk.did.read_mind.any": "Read the note",
+  "noteAsk.did.search.any": "Searched your Documents",
+  "noteAsk.did.propose_changes.any": "Changed the note",
+  "noteAsk.did.create_mind.any": "Wrote a new note",
+  "noteAsk.did.save_as_word.any": "Made a Word file",
   "noteAsk.did.show_citation": "Showed a citation",
   "noteAsk.did.list_sorting": "Looked through your Library",
   "noteAsk.did.propose_sorting": "Organized your Library",

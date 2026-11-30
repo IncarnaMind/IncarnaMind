@@ -85,6 +85,16 @@ export const AGENT_DID: Record<AgentToolName, MessageKey> = {
   propose_deck_changes: "noteAsk.did.propose_deck_changes",
 };
 
+/** What the step list says of a done call whose name is empty, as an untitled Note's is. */
+const AGENT_DID_ANY: Partial<Record<AgentToolName, MessageKey>> = {
+  read_mind: "noteAsk.did.read_mind.any",
+  search: "noteAsk.did.search.any",
+  read_passages: "noteColumn.readDoc.any",
+  propose_changes: "noteAsk.did.propose_changes.any",
+  create_mind: "noteAsk.did.create_mind.any",
+  save_as_word: "noteAsk.did.save_as_word.any",
+};
+
 const AGENT_FAILED_NAMED: Partial<Record<AgentToolName, MessageKey>> = {
   read_passages: "noteColumn.failed.read_passages",
   read_mind: "noteColumn.failed.read_mind",
@@ -111,6 +121,18 @@ const AGENT_FAILED_ANY: Partial<Record<AgentToolName, MessageKey>> = {
 };
 
 /** Plain localized wording when an IncarnaMind Tool call failed or could not read a Document. */
+/** What the step list says of a done call: what it named, or plain words when the name is empty. */
+export function doneCallText(tool: AgentToolName, summary: string, t: Translate): string {
+  const unnamed = summary.trim() === "" ? AGENT_DID_ANY[tool] : undefined;
+  return unnamed ? t(unnamed) : t(AGENT_DID[tool], { summary, agent: "" });
+}
+
+/** What a step says of a tool of the AI's own known only by its name: as it runs, then once done. */
+export function ownToolText(going: boolean, failed: boolean, t: Translate): string {
+  if (going) return t("noteAsk.pill.working");
+  return t(failed ? "noteColumn.failed.step" : "noteColumn.done.ownTool");
+}
+
 export function failedCallText(tool: AgentToolName, summary: string, t: Translate): string {
   const named = summary !== "" ? AGENT_FAILED_NAMED[tool] : undefined;
   if (named) return t(named, { summary });
