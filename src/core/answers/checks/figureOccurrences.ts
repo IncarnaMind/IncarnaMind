@@ -615,8 +615,40 @@ interface SectionAbove {
   lines: string[];
 }
 
-/** `sectionsAbove` of each Block a reading of a Note has read, for one title. */
-export type SectionsRead = Map<Y.XmlElement, SectionAbove[]>;
+/** The lines said of a Block in its section above it, nearest first: the walk up, as it is read. */
+interface LinesUp {
+  words: string;
+  rest: LinesUp | null;
+}
+
+/** The walk up from a Block to the first heading above it, and that heading. */
+interface Up {
+  lines: LinesUp | null;
+  heading: Y.XmlElement | null;
+}
+
+/** The sections above a heading, each with its opening lines, and the Note's lines before its first heading. */
+interface Chain {
+  sections: { heading: Y.XmlElement; lines: LinesUp | null }[];
+  first: LinesUp | null;
+}
+
+/**
+ * What one reading of a Note has read of what stands above its Blocks, for one title: each
+ * Block's walk up to its heading and each heading's sections are read once, so every sentence of
+ * the Note costs a step and not a walk to its top (#3986).
+ */
+export interface SectionsRead {
+  up: Map<Y.XmlElement, Up>;
+  chains: Map<Y.XmlElement, Chain>;
+  sections: Map<Y.XmlElement, SectionAbove[]>;
+}
+
+export const sectionsRead = (): SectionsRead => ({
+  up: new Map(),
+  chains: new Map(),
+  sections: new Map(),
+});
 
 /** Whether the User left the Block out of what a model is sent. */
 const leftOut = (block: Y.XmlElement) =>
@@ -636,42 +668,108 @@ function* blocksBefore(node: Y.XmlElement): Generator<Y.XmlElement> {
       if (before instanceof Y.XmlElement) yield before;
 }
 
+function blockBefore(node: Y.XmlElement): Y.XmlElement | null {
+  for (const before of blocksBefore(node)) return before;
+  return null;
+}
+
+/** `up`, one Block further up: with `before`'s words when they are said of what follows. */
+function upPast(before: Y.XmlElement, up: Up): Up {
+  const words = saysOfText(before) && !leftOut(before) ? blockWords(before) : "";
+  return words ? { lines: { words, rest: up.lines }, heading: up.heading } : up;
+}
+
+/** The walk up from `block` to the first heading above it, each Block's kept in `read`. */
+function upOf(block: Y.XmlElement, read: SectionsRead): Up {
+  const known = read.up.get(block);
+  if (known) return known;
+  const unread: Y.XmlElement[] = [];
+  let up: Up | undefined;
+  for (let at = block; !up; ) {
+    unread.push(at);
+    const before = blockBefore(at);
+    const met = before && read.up.get(before);
+    if (before === null || before.nodeName === "heading") up = { lines: null, heading: before };
+    else if (met) up = upPast(before, met);
+    else at = before;
+  }
+  let below: Y.XmlElement | null = null;
+  for (const at of unread.reverse()) {
+    if (below) up = upPast(below, up);
+    read.up.set(at, up);
+    below = at;
+  }
+  return up;
+}
+
+const NOTHING_ABOVE: Chain = { sections: [], first: null };
+
+/**
+ * The sections above `heading`, each kept in `read`: the heading above it opens one when it is
+ * of a higher level, and is a sibling's otherwise, whose own sections above stand for it.
+ */
+function chainOf(heading: Y.XmlElement, read: SectionsRead): Chain {
+  const unread: Y.XmlElement[] = [];
+  let chain = NOTHING_ABOVE;
+  for (let at: Y.XmlElement | null = heading; at; at = upOf(at, read).heading) {
+    const known = read.chains.get(at);
+    if (known) {
+      chain = known;
+      break;
+    }
+    unread.push(at);
+  }
+  for (const at of unread.reverse()) {
+    const { heading: above, lines } = upOf(at, read);
+    const level = headingLevel(at);
+    chain =
+      above === null
+        ? { sections: [], first: lines }
+        : headingLevel(above) < level
+          ? { sections: [{ heading: above, lines }, ...chain.sections], first: chain.first }
+          : {
+              sections: chain.sections.filter((each) => headingLevel(each.heading) < level),
+              first: chain.first,
+            };
+    read.chains.set(at, chain);
+  }
+  return chain;
+}
+
 /**
  * What stands above a Block and is said of it (#2544), nearest first: its own section's lines
  * under their heading, each enclosing section up to the Note's title with its opening lines
  * ("# Report / All amounts below are in thousands. / ## North"), and last the Note's lines before
  * its first heading. A sibling section's lines aren't its, nor is a table or chart above, with its
  * caption, which states its own cells' units, nor a Block the User left out of what a model is
- * sent. Lines are read up to a bound; the headings above always are.
+ * sent. Lines are read up to a bound, nearest first; the headings above always are.
  */
-function sectionsAbove(block: Y.XmlElement, withLines = true, skipTitle = ""): SectionAbove[] {
-  const sections: SectionAbove[] = [];
-  let pending: string[] = [];
-  let under = block.nodeName === "heading" ? headingLevel(block) : Number.POSITIVE_INFINITY;
-  let read = 0;
-  for (const at of blocksBefore(block)) {
-    if (!withLines && under <= 1) break;
-    if (at.nodeName === "heading") {
-      const level = headingLevel(at);
-      if (level < under) {
-        under = level;
-        const text = leftOut(at) ? "" : headingWords(at);
-        sections.push({
-          heading: skipTitle !== "" && text === skipTitle ? "" : text,
-          lines: pending,
-        });
-      } else if (withLines) read -= pending.reduce((sum, each) => sum + each.length, 0);
-      // A sibling section's lines aren't the sentence's, and take nothing from the bound.
-      pending = [];
-      continue;
-    }
-    if (!withLines || read >= ABOVE_CHARACTERS || !saysOfText(at) || leftOut(at)) continue;
-    const words = blockWords(at).slice(-(ABOVE_CHARACTERS - read));
-    read += words.length;
-    pending.push(words);
+function sectionsAbove(block: Y.XmlElement, skipTitle = "", read = sectionsRead()): SectionAbove[] {
+  let chain: Chain;
+  if (block.nodeName === "heading") chain = chainOf(block, read);
+  else {
+    const { heading, lines } = upOf(block, read);
+    const above = heading ? chainOf(heading, read) : NOTHING_ABOVE;
+    chain = heading
+      ? { sections: [{ heading, lines }, ...above.sections], first: above.first }
+      : { sections: [], first: lines };
   }
+  let room = ABOVE_CHARACTERS;
+  const bounded = (lines: LinesUp | null): string[] => {
+    const kept: string[] = [];
+    for (let at = lines; at && room > 0; at = at.rest) {
+      const words = at.words.slice(-room);
+      room -= words.length;
+      kept.push(words);
+    }
+    return kept;
+  };
+  const sections = chain.sections.map(({ heading, lines }): SectionAbove => {
+    const text = leftOut(heading) ? "" : headingWords(heading);
+    return { heading: skipTitle !== "" && text === skipTitle ? "" : text, lines: bounded(lines) };
+  });
   // Lines before the first heading open the whole Note.
-  return withLines ? [...sections, { lines: pending }] : sections;
+  return [...sections, { lines: bounded(chain.first) }];
 }
 
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
@@ -1016,8 +1114,8 @@ export function sentenceContext(
   const outerList = outerListOf(block);
   const skipTitle = title.trim();
   const anchor = outerList ?? block;
-  const sections = read?.get(anchor) ?? sectionsAbove(anchor, true, skipTitle);
-  read?.set(anchor, sections);
+  const sections = read?.sections.get(anchor) ?? sectionsAbove(anchor, skipTitle, read);
+  read?.sections.set(anchor, sections);
   const heading = clipHeadings(
     sections
       .slice()

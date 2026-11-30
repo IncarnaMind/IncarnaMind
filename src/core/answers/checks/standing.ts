@@ -37,6 +37,7 @@ import type { RecordCitePlace } from "../../recordCites/referents";
 import {
   framesAbove,
   type SectionsRead,
+  sectionsRead,
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
@@ -448,7 +449,7 @@ function framingOf(element: Y.XmlElement, read: FramingRead, title: string): str
  * sentence's at each change (#3986): what stands above a list is read once for its items.
  */
 export function framingReader(title: string): (element: Y.XmlElement) => string {
-  const read: FramingRead = { layouts: new Map(), sections: new Map(), digests: new Map() };
+  const read: FramingRead = { layouts: new Map(), sections: sectionsRead(), digests: new Map() };
   const known = new Map<Y.XmlElement, string>();
   return (element) => {
     let framing = known.get(element);

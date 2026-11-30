@@ -62,6 +62,7 @@ import {
   inValueCell,
   type SentenceContext,
   type SentenceFrame,
+  sectionsRead,
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
@@ -736,13 +737,14 @@ function contextReader(
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification, tableCache);
   const grids = new Map<Y.XmlElement, TableLayout>();
+  const read = sectionsRead();
   return (element: Y.XmlElement): LineContext =>
     perCellWorkbook
       ? workbookCellHeadings(element, workbookCells, tableCache)
       : verification === null
-        ? sentenceContext(element, grids, true, title)
+        ? sentenceContext(element, grids, true, title, read)
         : !verification.sheets
-          ? sentenceContext(element, grids, false, title)
+          ? sentenceContext(element, grids, false, title, read)
           : {};
 }
 

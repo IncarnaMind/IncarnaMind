@@ -9,9 +9,15 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { beforeAll, describe, expect, test } from "vitest";
+import type { JSONContent } from "@tiptap/core";
+import { beforeAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
-import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes, type JudgedWith } from "../../src/core";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  CLAIM_CHECK_MARK,
+  type ClaimCheckAttributes,
+  type JudgedWith,
+} from "../../src/core";
 import { TITLE_FRAMES } from "../../src/core/answers/checks/standing";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { cardStageOf, wholeCheckStands } from "../../src/renderer/src/editor/checkCardStage";
@@ -28,11 +34,11 @@ import { mindCheckOf } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
-import { createTempDataFolder } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import { recordRows } from "../helpers/csv";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { readMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
 import { called } from "../helpers/ownRunShared";
 
@@ -827,6 +833,39 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
   });
 });
 
+/** A heading chain, a lead-in over a list, a table with its caption, and a Chinese heading. */
+const PINNED = [
+  "# Harbours of the north coast",
+  "## Larkmoor",
+  "### Summer season",
+  ALDER,
+  "Hours below are for the summer season.",
+  `- ${BIRCH}\n- ${CEDAR}`,
+  "Opening times by harbour.",
+  ["| Harbour | Ferry |", "| --- | --- |", `| Pellin | ${PELLIN_FERRY} |`].join("\n"),
+  "## 石屿港（冬季）",
+  DOGWOOD,
+].join("\n\n");
+
+const PINNED_DIGESTS = [
+  [ALDER, { framing: "PQLC4Our9OaZ1pim38Fbsk" }],
+  [BIRCH, { framing: "CCtt_-XxLIDZe80YDH2JlI" }],
+  [CEDAR, { framing: "CCtt_-XxLIDZe80YDH2JlI" }],
+  [PELLIN_FERRY, { framing: "cfPZWmiyidbSC_2FKQkNex" }],
+  [DOGWOOD, { framing: "_A-PylD1b9M1_oEdGa8poJ" }],
+];
+
+// protects=what a Note's results store as what framed each sentence stays as the builds before wrote it: these digests are in Users' Notes, and a change to what `sentenceContext` reads or bounds turns every checked Note's marks to Needs re-check on upgrade, so such a change comes with a new digest version and a migration for the marks under the old one (#3986); fails_when=a change to the framing's rules, bounds, normalization or hashing changes a stored digest
+test.each([OUTSIDE, BUILT_IN])(
+  "a Note checked by $name stores the framing digests earlier builds stored",
+  async (way) => {
+    const it = await checkedNote(await harbours(), way, PINNED);
+    expect([...storedChecks(it.client)].map(([text, check]) => [text, check.judgedWith])).toEqual(
+      PINNED_DIGESTS,
+    );
+  },
+);
+
 describe("a mark's record of what it was judged with, as builds read and write it", () => {
   const RAW = {
     id: "check-1",
@@ -924,5 +963,64 @@ describe("a sentence checked on its own", () => {
     expect((await seenIn(on, mindId, client, "en")).marks).toEqual({
       [ALDER]: "needs-recheck (context)",
     });
+  });
+});
+
+/** A sentence of a long Note, marked Supported with a record of what framed it. */
+function markedLine(text: string): JSONContent {
+  const check: ClaimCheckAttributes = {
+    id: randomUUID(),
+    request: "request-1",
+    action: "check-against-documents",
+    state: "supported",
+    reason: null,
+    detail: null,
+    providerId: null,
+    modelId: "Claude Code",
+    text,
+    evidence: null,
+    says: null,
+    unsupported: null,
+    calculation: null,
+    citedCaseUnchecked: false,
+    citedCaseFound: false,
+    scope: { folderId: null, widened: false },
+    versions: [],
+    excluded: [],
+    checkedAt: "2026-11-30T10:00:00.000Z",
+    judgedWith: { framing: "judged-framing" },
+  };
+  return {
+    type: "paragraph",
+    attrs: { id: randomUUID() },
+    content: [{ type: "text", text, marks: [{ type: CLAIM_CHECK_MARK, attrs: check }] }],
+  };
+}
+
+describe("a long Note", () => {
+  // protects=working out what frames each sentence of a Note reads each of its Blocks once, not the whole Note above each sentence, so a long checked Note's marks keep up with typing (#3986); fails_when=what stands above each sentence is walked to the top of the Note for each one
+  test("3,000 checked sentences under 60 headings: each Block is read once to frame them", async () => {
+    const core = startCore(await createTempDataFolder());
+    const mind = await core.createMind({ title: "Harbour notes" });
+    const client = await connectToMind(core, mind.id);
+    const blocks = Array.from({ length: 3000 }, (_, n) => [
+      ...(n % 50 === 0
+        ? [
+            {
+              type: "heading",
+              attrs: { id: randomUUID(), level: 2 },
+              content: [{ type: "text", text: `Berths ${n + 1} to ${n + 50}` }],
+            },
+          ]
+        : []),
+      markedLine(`The berth numbered ${n + 1} opens each morning at six.`),
+    ]).flat();
+    writeMind(client, blocks);
+    await client.settled();
+    const steps = vi.spyOn(Y.XmlElement.prototype, "prevSibling", "get");
+    onTestFinished(() => steps.mockRestore());
+    const { lines } = await core.judgedWithNow(mind.id);
+    expect(Object.keys(lines)).toHaveLength(3000);
+    expect(steps.mock.calls.length).toBeLessThanOrEqual(2 * blocks.length);
   });
 });

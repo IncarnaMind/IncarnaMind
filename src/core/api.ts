@@ -482,8 +482,16 @@ export interface CreateMindInput {
  *   A change's recorded text counts calculated figures (`recordedTarget`), which an older editor
  *   would read as every change out of date. Older content is version 64 content as it is: a
  *   change recorded before reads as it did (`holdsTarget`).
+ * - 66: a `claimCheck` mark's `judgedWith` may be a record of what its sentence was judged with,
+ *   by kind (`{ framing }`, #3986), where it was only a file's fingerprint: a Note's sentence
+ *   records the headings, lead-in lines and table labels that framed it, and its mark stops
+ *   showing its verdict once they read otherwise. An older version reads the record as none and
+ *   writes the check again without it, after which a heading changed since leaves the mark
+ *   standing, so it opens these Notes read-only. Older content is version 65 content as it is: a
+ *   mark with no record stands until its next check, and a file's fingerprint alone is still kept
+ *   as the plain string.
  */
-export const CONTENT_SCHEMA_VERSION = 65;
+export const CONTENT_SCHEMA_VERSION = 66;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content
