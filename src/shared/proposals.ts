@@ -303,6 +303,7 @@ export function resolveProposals(
         }
         child.removeAttribute(PROPOSAL_ATTRIBUTE);
       }
+      if (child.nodeName === "table") refitRows(child, wanted, outcome);
       visit(child, own, top);
     }
   };
@@ -335,6 +336,51 @@ export function resolveProposals(
   }
   // Walked from the end: the first one met is the last in the Mind.
   return order.reverse().map((id) => resolved.get(id) as ResolvedProposal);
+}
+
+/**
+ * Before a table's changes are decided: a column's change marks its cell in each row it was made
+ * for, and a row the User added or pasted while it waited holds a cell in the same place, under
+ * the same heading. Where the decision takes the change's cells out, that row's cells in their
+ * place go too, so every row keeps as many cells as the others and each value stays under its
+ * heading (#3958). A row whose width differs from the rows the change marks is left as it is.
+ */
+function refitRows(
+  table: Y.XmlElement,
+  wanted: (ref: ProposalRef) => boolean,
+  outcome: "accept" | "reject",
+): void {
+  const elementsOf = (parent: Y.XmlElement) =>
+    parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
+  const refOf = (element: Y.XmlElement) =>
+    readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
+  const goes = (ref: ProposalAttribute | null) =>
+    ref !== null && wanted(ref) && (ref.kind === "delete") === (outcome === "accept");
+  const rows = elementsOf(table).filter((row) => refOf(row) === null);
+  const places = new Map<string, { width: number; at: number[] }>();
+  for (const row of rows) {
+    const cells = elementsOf(row);
+    for (const [at, cell] of cells.entries()) {
+      const ref = refOf(cell);
+      if (!ref || !goes(ref)) continue;
+      const known = places.get(ref.id) ?? { width: cells.length, at: [] };
+      if (known.width === cells.length && !known.at.includes(at)) known.at.push(at);
+      places.set(ref.id, known);
+    }
+  }
+  for (const row of rows) {
+    const cells = elementsOf(row);
+    const marked = new Set(cells.flatMap((cell) => refOf(cell)?.id ?? []));
+    const out = new Set<number>();
+    for (const [id, { width, at }] of places) {
+      if (marked.has(id) || width !== cells.length) continue;
+      for (const each of at) out.add(each);
+    }
+    for (const at of [...out].sort((a, b) => b - a)) {
+      const cell = cells[at];
+      if (cell) row.delete(row.toArray().indexOf(cell), 1);
+    }
+  }
 }
 
 function waitsIn(blocks: Y.XmlFragment, blockId: string, request: string): boolean {

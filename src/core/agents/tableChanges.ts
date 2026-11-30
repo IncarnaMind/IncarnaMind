@@ -75,8 +75,9 @@ export function tableTextOf(text: string): TableText {
     return { kind: "table", rows, align };
   }
   const piped = kept.filter((line) => PIPE_ROW.test(line));
-  if (piped.length === 0) return null;
+  // Found before rows are looked for: a table needs no outer pipes (#3958).
   const madeAnywhere = kept.some((_, at) => tableStart(kept, at) !== null);
+  if (piped.length === 0 && !madeAnywhere) return null;
   if (piped.length < kept.length || madeAnywhere || kept.some((line) => delimiterRow(line))) {
     return { kind: "mixed", table: madeAnywhere };
   }
@@ -129,6 +130,67 @@ export function tablePartsOf(
   const after = lines.slice(table.end).join("\n");
   if (unmadeRows(before) || unmadeRows(after)) return null;
   return { before, table: lines.slice(table.start, table.end).join("\n"), after };
+}
+
+/** Whether text holds a line, outside code, that reads as a row of a table `width` cells wide. */
+export function rowsOfWidth(text: string, width: number): boolean {
+  if (width < 2) return false;
+  let code = false;
+  return text.split(/\r\n?|\n/).some((line) => {
+    if (FENCE.test(line)) code = !code;
+    return !code && line.includes("|") && cellsOf(line.replace(INLINE_CODE, "")).length === width;
+  });
+}
+
+/** A table found in a change's text, with the words sent before and after it. */
+export interface SentTable {
+  before: string;
+  rows: string[][];
+  align: TableAlign[];
+  after: string;
+}
+
+/**
+ * The one table a change's text sends, in any shape it may come in: with or without outer pipes,
+ * with or without its alignment row, alone or with words before or after it (#3958). Without an
+ * alignment row, lines are the table only from a row whose words `isHeading` reads as the
+ * table's heading row and at least one line after it as wide, up to the first that isn't. Null
+ * when the text holds no table, or more than one, or rows outside it.
+ */
+export function sentTableOf(
+  text: string,
+  width: number,
+  isHeading: (cells: readonly string[]) => boolean,
+): SentTable | null {
+  const parts = tablePartsOf(text);
+  const inner = parts && tableTextOf(parts.table);
+  if (parts && inner?.kind === "table") {
+    return { before: parts.before, rows: inner.rows, align: inner.align, after: parts.after };
+  }
+  if (parts || width < 2) return null;
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const asRow = (line: string) => {
+    const cells = cellsOf(line);
+    return line.includes("|") && cells.length === width ? cells : null;
+  };
+  let code = false;
+  const found: { start: number; end: number }[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    if (FENCE.test(lines[at] ?? "")) code = !code;
+    const heading = code ? null : asRow(lines[at] ?? "");
+    if (!heading || !isHeading(heading)) continue;
+    let end = at + 1;
+    while (end < lines.length && asRow(lines[end] ?? "")) end++;
+    if (end - at > 1) found.push({ start: at, end });
+    at = end - 1;
+  }
+  const [table, second] = found;
+  if (!table || second) return null;
+  const before = lines.slice(0, table.start).join("\n");
+  const after = lines.slice(table.end).join("\n");
+  if (unmadeRows(before) || unmadeRows(after)) return null;
+  const rows = lines.slice(table.start, table.end).map((line) => asRow(line) ?? []);
+  return { before, rows, align: rows[0]?.map(() => null) ?? [], after };
 }
 
 // A name the agent copied with a cell's words ("¶5 1,150"): the User's own ¶ reads as "\¶".
@@ -287,6 +349,47 @@ export function pairUp(
   return pairs;
 }
 
+/** The rows and columns a table's changes keep as they were read: each sent one's place there, or null. */
+export interface KeptParts {
+  rows: readonly (number | null)[];
+  columns: readonly (number | null)[];
+}
+
+/**
+ * Pairs `old` with `next` as `pairUp` does, except each of `next` whose place `from` gives pairs
+ * with that one, in order, and only the rest between two of them pair by `keys`.
+ */
+function anchored(
+  old: readonly number[],
+  next: readonly number[],
+  from: readonly (number | null)[] | undefined,
+  keys: readonly ((side: "old" | "next", item: number) => string)[],
+): Pair[] {
+  const anchors = from
+    ? next.flatMap((item) => {
+        const was = from[item];
+        return was === null || was === undefined || !old.includes(was)
+          ? []
+          : [{ old: was, next: item }];
+      })
+    : [];
+  const inOrder = anchors.every((each, at) => at === 0 || each.old > (anchors[at - 1]?.old ?? -1));
+  if (anchors.length === 0 || !inOrder) return pairUp(old, next, keys);
+  const pairs: Pair[] = [];
+  let fromOld = 0;
+  let fromNext = 0;
+  for (const anchor of [...anchors, null]) {
+    const toOld = anchor ? old.indexOf(anchor.old) : old.length;
+    const toNext = anchor ? next.indexOf(anchor.next) : next.length;
+    pairs.push(...pairUp(old.slice(fromOld, toOld), next.slice(fromNext, toNext), keys));
+    if (!anchor) break;
+    pairs.push(anchor);
+    fromOld = toOld + 1;
+    fromNext = toNext + 1;
+  }
+  return pairs;
+}
+
 /** How a table's rows and columns go from what the agent read to what it sent. */
 export interface TablePlan {
   /** Its columns, by their place in the row: kept, taken out or added. */
@@ -300,8 +403,14 @@ export interface TablePlan {
  * their body's, then by their heading's, then by their cells in the rows that pair; rows by the
  * words of the columns kept, then by one of those columns' words at a time. The heading row is
  * always the heading row. Words that pair with none are a row or column taken out and one added.
+ * `asRead`: the rows and columns `rows` keeps as they were read, by their place there, which pair
+ * with those alone, so of two with the same words the one kept is the one asked for.
  */
-export function planTable(read: ReadTable, rows: readonly (readonly string[])[]): TablePlan {
+export function planTable(
+  read: ReadTable,
+  rows: readonly (readonly string[])[],
+  asRead?: KeptParts,
+): TablePlan {
   const words = {
     old: read.rows.map((row) => row.cells.map((cell) => cell.shown)),
     next: rows.map((row) => row.map((cell) => cellWords(cell, read.labels))),
@@ -324,9 +433,10 @@ export function planTable(read: ReadTable, rows: readonly (readonly string[])[])
     (side, at) => keyOf(words[side][0]?.[at] ?? "", side, at),
   ];
   const columnsBy = (keys: typeof columnKeys) =>
-    pairUp(
+    anchored(
       Array.from({ length: widthOf("old") }, (_, at) => at),
       Array.from({ length: widthOf("next") }, (_, at) => at),
+      asRead?.columns,
       keys,
     );
   const cellKey = (side: "old" | "next", row: number, at: number) => words[side][row]?.[at] ?? "";
@@ -334,9 +444,10 @@ export function planTable(read: ReadTable, rows: readonly (readonly string[])[])
     const kept = columns.flatMap((pair) =>
       pair.old !== null && pair.next !== null ? [{ old: pair.old, next: pair.next }] : [],
     );
-    return pairUp(
+    return anchored(
       read.rows.slice(1).map((_, at) => at + 1),
       rows.slice(1).map((_, at) => at + 1),
+      asRead?.rows,
       [
         (side, row) =>
           keyOf(kept.map((pair) => cellKey(side, row, pair[side])).join("\u0000"), side, row),
@@ -380,7 +491,14 @@ export type TableAsk =
 export type TableOutcome =
   | { kind: "remove-table"; name: string }
   | { kind: "whole"; name: string; text: string }
-  | { kind: "rows"; name: string; rows: string[][]; align: TableAlign[] | null }
+  | {
+      kind: "rows";
+      name: string;
+      rows: string[][];
+      align: TableAlign[] | null;
+      /** The rows and columns kept as read, for a table changed by its cells' names. */
+      kept?: KeptParts;
+    }
   /** Only its cells' own changes: each change goes as it would to any paragraph. */
   | { kind: "cells" };
 
@@ -463,14 +581,27 @@ export function tableOutcome(read: ReadTable, asks: readonly TableAsk[]): TableO
       .join(" ");
   };
   const rows: string[][] = [];
+  const keptRows: (number | null)[] = [];
   read.rows.forEach((row, at) => {
     const sent = replaced.get(at);
-    if (sent) rows.push(...sent);
-    else if (!rowGone[at]) {
+    const later = after.get(at) ?? [];
+    if (sent) {
+      rows.push(...sent);
+      keptRows.push(...sent.map(() => null));
+    } else if (!rowGone[at]) {
       rows.push(row.cells.flatMap((cell, column) => (columnGone[column] ? [] : [kept(cell)])));
+      keptRows.push(at);
     }
-    rows.push(...(after.get(at) ?? []));
+    rows.push(...later);
+    keptRows.push(...later.map(() => null));
   });
+  const keptColumns = columnGone.flatMap((each, column) => (each ? [] : [column]));
   const [ask] = rowsSent.length > 0 ? rowsSent : asks;
-  return { kind: "rows", name: ask?.name ?? "", rows, align: null };
+  return {
+    kind: "rows",
+    name: ask?.name ?? "",
+    rows,
+    align: null,
+    kept: { rows: keptRows, columns: keptColumns },
+  };
 }

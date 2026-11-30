@@ -18,7 +18,7 @@ import {
   settledOf,
 } from "../../src/core/agents/proposals";
 import type { NoteVisuals } from "../../src/core/agents/visuals";
-import { nodeOf } from "../../src/core/answers/blocks";
+import { createElement, nodeOf } from "../../src/core/answers/blocks";
 import {
   CALCULATED_FIGURE_NODE,
   CHART_NODE,
@@ -29,6 +29,7 @@ import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
 } from "../../src/core/api";
+import { plainText } from "../../src/core/mindText";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { chartFromTable, gridOfTable, readChart, redrawnData } from "../../src/shared/charts";
@@ -106,7 +107,7 @@ const WORDS = {
   busy: "(busy)",
 };
 
-const KNOWN = new Set(["c1", "c2", "c3", "n1", "n2", "n9"]);
+const KNOWN = new Set(["c1", "c2", "c3", "c5", "c6", "n1", "n2", "n9"]);
 
 const taken = (element: Y.XmlElement) =>
   readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "delete";
@@ -826,13 +827,7 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
         ...["¶2", "¶4", "¶6"].map((name): NamedChange => ({ kind: "remove", at: named(name) })),
         { kind: "add", after: named("¶5"), text: "| 11 |" },
       ],
-      [
-        "table",
-        "| -Item | Figure |",
-        "-| Licence | 1,150 a year / paid in March‹n9› |",
-        "+| - | 1,150 a year |",
-        "+| - | 11 |",
-      ],
+      ["table", "| -Item | Figure |", "| -Licence | ~1,150 a year |", "+| - | 11 |"],
       ["table", "| Figure |", "| 1,150 a year |", "| 11 |"],
     ],
   ])(
@@ -1611,5 +1606,161 @@ describe("a table an outside agent reshapes stays the same table (#3958)", () =>
       "| 2025 | 140 |",
       "+| 2026 | 160 |",
     ]);
+  });
+});
+
+const WITH_PIPES =
+  "| Year | Tonnes |\n| --- | --- |\n| 2024 | 120 |\n| 2025 | 140 |\n| 2026 | 160 |";
+const NO_PIPES = "Year | Tonnes\n--- | ---\n2024 | 120\n2025 | 140\n2026 | 160";
+const NO_ALIGN = "| Year | Tonnes |\n| 2024 | 120 |\n| 2025 | 140 |\n| 2026 | 160 |";
+const NO_PIPES_NO_ALIGN = "Year | Tonnes\n2024 | 120\n2025 | 140\n2026 | 160";
+
+describe("a table sent to its name in any shape is that table (#3958)", () => {
+  const shapes = [
+    ["with outer pipes", WITH_PIPES],
+    ["without outer pipes", NO_PIPES],
+    ["without its alignment row", NO_ALIGN],
+    ["without outer pipes or its alignment row", NO_PIPES_NO_ALIGN],
+  ] as const;
+  const around = [
+    ["alone", (table: string) => table, false, false],
+    ["with words before", (table: string) => `Tonnes by year:\n\n${table}`, true, false],
+    ["with words after", (table: string) => `${table}\n\nRising each year.`, false, true],
+    [
+      "with words both sides",
+      (table: string) => `Tonnes by year:\n\n${table}\n\nRising each year.`,
+      true,
+      true,
+    ],
+  ] as const;
+  // protects=a table sent to its name with or without outer pipes or its alignment row, alone or with words before, after or both sides, changes in the same table: its id, Word look and Analysis binding kept, the row added in place, words before it before it and words after it after it; fails_when=the table is taken out and a new one written, or replaced by its rows as words
+  it.each(
+    shapes.flatMap(([shapeName, table]) =>
+      around.map(
+        ([where, wrap, before, after]) =>
+          [`${shapeName}, ${where}`, wrap(table), before, after] as const,
+      ),
+    ),
+  )("changes the table in place when sent %s", (_, text, before, after) => {
+    const { blocks, refused } = tonnesWith(text);
+    expect(refused).toBeNull();
+    const tables = blocks
+      .toArray()
+      .filter((each) => each instanceof Y.XmlElement && each.nodeName === "table");
+    expect(tables).toHaveLength(1);
+    const table = tableOf(blocks);
+    expect(table?.getAttribute("id")).toBe("t9");
+    expect(table?.getAttribute("wordLook")).toBe("look-table");
+    expect(table?.getAttribute("analysisTable")).toEqual(BINDING);
+    expect(shape(blocks).filter((line) => !line.includes("chart"))).toEqual([
+      ...(before ? ["+paragraph: Tonnes by year:"] : []),
+      "table",
+      "| Year | Tonnes |",
+      "| 2024 | 120 |",
+      "| 2025 | 140 |",
+      "+| 2026 | 160 |",
+      ...(after ? ["+paragraph: Rising each year."] : []),
+    ]);
+  });
+
+  // protects=rows of the table's width sent to its name without its heading row, with or without outer pipes, or its heading row alone, are refused in words with nothing written; fails_when=the table is replaced by those rows written as words, or read as a table with no rows and every row taken out
+  it.each([
+    ["with outer pipes", "| 2026 | 160 |\n| 2027 | 180 |"],
+    ["but its heading row alone", "| Year | Tonnes |"],
+    ["without outer pipes, after words", "Next years:\n\n2026 | 160\n2027 | 180"],
+  ])("refuses rows sent to the table's name without its heading row %s", (_, text) => {
+    const { blocks, refused } = tonnesWith(text);
+    expect(refused).toMatchObject({ key: "agents.propose.table" });
+    expect(pendingProposals(blocks)).toEqual([]);
+  });
+});
+
+describe("of two rows or columns with the same words, the one taken out is the one named (#3958)", () => {
+  // protects=two rows with the same words, their Citations and checks their own, the first taken out by its cells' names: the second stays with its own Citation and check; fails_when=the second is taken out and the first's Citation and check stay in its place
+  it("takes out the row named, of two with the same words", () => {
+    const twins: JSONContent[] = [
+      {
+        type: "table",
+        attrs: { id: "t10" },
+        content: [
+          row("tableHeader", ["Item"], ["Figure"]),
+          row("tableCell", ["OK"], ["10 ", cite("moona001", "c5")]),
+          row("tableCell", ["OK"], [checked("10"), " ", cite("moona001", "c6")]),
+        ],
+      },
+    ];
+    const result = proposed(twins, (named) =>
+      ["¶4", "¶5"].map((name): NamedChange => ({ kind: "remove", at: named(name) })),
+    );
+    expect(result.refused).toBeNull();
+    expect(result.accepted).toEqual(["table", "| Item | Figure |", "| OK | «10» ‹c6› |"]);
+  });
+
+  // protects=two columns with the same words, the first taken out by its cells' names: the second stays with its own Citation and check; fails_when=the second column is taken out
+  it("takes out the column named, of two with the same words", () => {
+    const twins: JSONContent[] = [
+      {
+        type: "table",
+        attrs: { id: "t11" },
+        content: [
+          row("tableHeader", ["Item"], ["Q"], ["Q"]),
+          row(
+            "tableCell",
+            ["Licence"],
+            ["10 ", cite("moona001", "c5")],
+            [checked("10"), " ", cite("moona001", "c6")],
+          ),
+        ],
+      },
+    ];
+    const result = proposed(twins, (named) =>
+      ["¶3", "¶6"].map((name): NamedChange => ({ kind: "remove", at: named(name) })),
+    );
+    expect(result.refused).toBeNull();
+    expect(result.accepted).toEqual(["table", "| Item | Q |", "| Licence | «10» ‹c6› |"]);
+  });
+});
+
+describe("a row the User adds while a column's change waits (#3958)", () => {
+  const userRow = (...words: string[]) =>
+    createElement({
+      type: "tableRow",
+      content: words.map((each) => ({
+        type: "tableCell",
+        attrs: { colspan: 1, rowspan: 1 },
+        content: [{ type: "paragraph", content: [{ type: "text", text: each }] }],
+      })),
+    });
+  const rowsOf = (blocks: Y.XmlFragment) =>
+    ((tableOf(blocks)?.toArray() ?? []) as Y.XmlElement[]).map((row) =>
+      (row.toArray() as Y.XmlElement[]).map((cell) => plainText(cell)),
+    );
+  // protects=deciding a column's change in a Note that isn't open takes the cell in its place out of a row the User added while it waited, as the editor does, so no row is left a cell wider and the User's words stay under their headings; fails_when=the User's row keeps its cell and its words shift under another heading
+  it.each([
+    [
+      "a column put in, rejected",
+      "| Year | Tonnes | Note |\n| --- | --- | --- |\n| 2024 | 120 | a |\n| 2025 | 140 | b |",
+      ["2026", "160", "c"],
+      "reject",
+      [
+        ["Year", "Tonnes"],
+        ["2024", "120"],
+        ["2025", "140"],
+        ["2026", "160"],
+      ],
+    ],
+    [
+      "a column taken out, accepted",
+      "| Year |\n| --- |\n| 2024 |\n| 2025 |",
+      ["2026", "160"],
+      "accept",
+      [["Year"], ["2024"], ["2025"], ["2026"]],
+    ],
+  ] as const)("refits the User's row for %s", (_, sent, words, outcome, rows) => {
+    const { doc, blocks, refused } = tonnesWith(sent);
+    expect(refused).toBeNull();
+    doc.transact(() => tableOf(blocks)?.push([userRow(...words)]));
+    doc.transact(() => decideProposals(blocks, () => true, outcome));
+    expect(rowsOf(blocks)).toEqual(rows);
   });
 });

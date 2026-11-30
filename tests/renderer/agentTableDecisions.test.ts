@@ -8,6 +8,7 @@
 import { Editor, getSchema, type JSONContent } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { TextSelection } from "@tiptap/pm/state";
 import { prosemirrorToYXmlFragment, yUndoPluginKey } from "@tiptap/y-tiptap";
 import { DOMParser } from "linkedom";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -190,106 +191,267 @@ const underHeadings = (rows: readonly string[][], renamed: Record<string, string
     }),
   );
 
+/** Each kind of table change: what the agent sends, how many changes wait, and a heading it renames. */
+const CASES: [string, string, number, Record<string, string>?][] = [
+  [
+    "a column put in",
+    pipe(
+      ["Item", "Year", "Figure", "Source"],
+      ["Licence", "2024", LICENCE[1] ?? "", "Finance"],
+      ["Payback", "2025", PAYBACK[1] ?? "", "Board"],
+    ),
+    1,
+  ],
+  ["a column taken out", pipe(["Item", "Source"], ["Licence", "Finance"], ["Payback", "Board"]), 1],
+  [
+    "a column moved",
+    pipe(
+      ["Item", "Source", "Figure"],
+      ["Licence", "Finance", LICENCE[1] ?? ""],
+      ["Payback", "Board", PAYBACK[1] ?? ""],
+    ),
+    1,
+  ],
+  [
+    "two columns put in",
+    pipe(
+      ["Item", "Year", "Figure", "Source", "Owner"],
+      ["Licence", "2024", LICENCE[1] ?? "", "Finance", "Ana"],
+      ["Payback", "2025", PAYBACK[1] ?? "", "Board", "Ben"],
+    ),
+    2,
+  ],
+  [
+    "a row and a column put in",
+    pipe(
+      ["Item", "Year", "Figure", "Source"],
+      ["Licence", "2024", LICENCE[1] ?? "", "Finance"],
+      ["Payback", "2025", PAYBACK[1] ?? "", "Board"],
+      ["Staff", "2026", "11 people", "HR"],
+    ),
+    1,
+  ],
+  ["a row and a column taken out", pipe(["Item", "Figure"], ["Licence", LICENCE[1] ?? ""]), 1],
+  [
+    "a row taken out and a column put in",
+    pipe(["Item", "Figure", "Source", "Year"], [...LICENCE, "2024"]),
+    1,
+  ],
+  ["a row moved", pipe(["Item", "Figure", "Source"], PAYBACK, LICENCE), 1],
+  [
+    "a row put in and a cell changed",
+    pipe(
+      ["Item", "Figure", "Source"],
+      LICENCE,
+      ["Payback", "15 months [cite:moonb002]", "Board"],
+      ["Staff", "11 people", "HR"],
+    ),
+    2,
+  ],
+  [
+    "a heading renamed and a row put in",
+    pipe(["Item", "Figure", "From"], LICENCE, PAYBACK, ["Staff", "11 people", "HR"]),
+    2,
+    { From: "Source" },
+  ],
+];
+
+/** Headings no decision may leave empty: a decision that left a row short makes the editor pad it. */
+const emptyHeadings = (rows: readonly string[][]) =>
+  (rows[0] ?? []).filter((each) => each === "").length;
+
 describe("an outside agent's rows and columns, decided one at a time (#3958)", () => {
   // protects=a column added, taken out or moved is one change, all its cells; rows and columns changed in one call are one change; a row and a cell are their own; each change accepted or rejected alone on the change bar, then the rest decided either way, leaves every row as wide as the heading row and each value under the heading it was read or sent under, and Undo puts back exactly what was waiting; fails_when=one cell of a column is decided apart from the others, a row is left wider or narrower, or a value ends up under another heading
-  it.each([
-    [
-      "a column put in",
-      pipe(
-        ["Item", "Year", "Figure", "Source"],
-        ["Licence", "2024", LICENCE[1] ?? "", "Finance"],
-        ["Payback", "2025", PAYBACK[1] ?? "", "Board"],
+  it.each(CASES)(
+    "decides %s one change at a time",
+    (_, sent, count, renamed?: Record<string, string>) => {
+      const allowed = new Set([
+        ...underHeadings(decided(sent, "reject"), renamed),
+        ...underHeadings(decided(sent, "accept"), renamed),
+      ]);
+      const editor = editorOf(noteWith(sent));
+      const waiting = editor.state.doc.toJSON();
+      const pending = pendingIn(editor.state);
+      expect(pending).toHaveLength(count);
+      expect(pending.filter((each) => each.outOfDate)).toEqual([]);
+      const undo = () => yUndoPluginKey.getState(editor.state)?.undoManager.undo();
+      const wide = () => {
+        const rows = rowsIn(editor.state.doc);
+        for (const row of rows)
+          expect(row, JSON.stringify(rows)).toHaveLength(rows[0]?.length ?? 0);
+        return rows;
+      };
+      for (const { id } of pending) {
+        for (const outcome of ["accept", "reject"] as const) {
+          expect(resolveInEditor(editor, new Set([id]), outcome)).toHaveLength(1);
+          wide();
+          for (const rest of ["accept", "reject"] as const) {
+            resolveInEditor(editor, "all", rest);
+            const rows = wide();
+            expect(emptyHeadings(rows), JSON.stringify(rows)).toBe(0);
+            for (const pair of underHeadings(rows, renamed))
+              expect(allowed, `${outcome} ${rest}`).toContain(pair);
+            undo();
+          }
+          undo();
+          expect(editor.state.doc.toJSON()).toEqual(waiting);
+          expect(pendingIn(editor.state).map((each) => [each.id, each.outOfDate])).toEqual(
+            pending.map((each) => [each.id, false]),
+          );
+        }
+      }
+    },
+  );
+});
+
+/** Puts the cursor in the first paragraph whose words are `words`. */
+function cursorIn(editor: Editor, words: string): void {
+  let at = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (at < 0 && node.type.name === "paragraph" && node.textContent === words) at = pos + 1;
+    return at < 0;
+  });
+  editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)));
+}
+
+/** Where the table's row that starts with `words` ends. */
+function afterRowOf(editor: Editor, words: string): number {
+  let end = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (end < 0 && node.type.name === "tableRow" && node.firstChild?.textContent === words) {
+      end = pos + node.nodeSize;
+    }
+    return end < 0;
+  });
+  return end;
+}
+
+/** Types `prefix0`, `prefix1`… into the empty row's cells, from the last. */
+function typeIntoEmptyRow(editor: Editor, prefix: string): void {
+  const places: number[] = [];
+  editor.state.doc.descendants((node, pos) => {
+    if (places.length > 0 || node.type.name !== "tableRow" || node.textContent !== "") return true;
+    node.forEach((_, offset) => {
+      places.push(pos + 1 + offset + 2);
+    });
+    return false;
+  });
+  let tr = editor.state.tr;
+  for (const [column, at] of [...places.entries()].reverse())
+    tr = tr.insertText(`${prefix}${column}`, at);
+  editor.view.dispatch(tr);
+}
+
+const USER_EDITS: [string, (editor: Editor) => void, number][] = [
+  [
+    "types a row",
+    (editor) => {
+      cursorIn(editor, "Licence");
+      editor.commands.addRowAfter();
+      typeIntoEmptyRow(editor, "u");
+    },
+    0,
+  ],
+  [
+    "deletes a row",
+    (editor) => {
+      cursorIn(editor, "Licence");
+      editor.commands.deleteRow();
+    },
+    0,
+  ],
+  [
+    "adds a column",
+    (editor) => {
+      cursorIn(editor, "Licence");
+      editor.commands.addColumnAfter();
+    },
+    1,
+  ],
+  [
+    "deletes a column",
+    (editor) => {
+      cursorIn(editor, "Licence");
+      editor.commands.deleteColumn();
+    },
+    0,
+  ],
+  [
+    "pastes a wider row",
+    (editor) => {
+      const width = (rowsIn(editor.state.doc)[0]?.length ?? 0) + 1;
+      const { tableRow, tableCell, paragraph } = editor.schema.nodes;
+      if (!tableRow || !tableCell || !paragraph) throw new Error("The note has no tables.");
+      const row = tableRow.create(
+        null,
+        Array.from({ length: width }, (_, column) =>
+          tableCell.create(null, paragraph.create(null, editor.schema.text(`p${column}`))),
+        ),
+      );
+      editor.view.dispatch(editor.state.tr.insert(afterRowOf(editor, "Licence"), row));
+    },
+    1,
+  ],
+];
+
+/** The User's own values in the table, as "u0" or "p3", with the heading each is under. */
+const usersIn = (rows: readonly string[][]) =>
+  rows
+    .slice(1)
+    .flatMap((row) =>
+      row.flatMap((value, at) =>
+        /^[up]\d+$/.test(value) ? [{ value, heading: rows[0]?.[at] ?? "" }] : [],
       ),
-      1,
-    ],
-    [
-      "a column taken out",
-      pipe(["Item", "Source"], ["Licence", "Finance"], ["Payback", "Board"]),
-      1,
-    ],
-    [
-      "a column moved",
-      pipe(
-        ["Item", "Source", "Figure"],
-        ["Licence", "Finance", LICENCE[1] ?? ""],
-        ["Payback", "Board", PAYBACK[1] ?? ""],
+    );
+
+describe("the User's own edits to a table while an outside agent's change to it waits (#3958)", () => {
+  // protects=a row typed, a row deleted, a column added, a column deleted or a wider row pasted while each kind of table change waits: each change, and all of them, accepted or rejected through the change bar leaves no row short or long and every value under the heading it was read, sent or typed under, and Undo puts back the table as the User left it; fails_when=accepting a column taken out or rejecting one put in leaves the User's row a cell wider, the editor pads the others, and the User's values move under other headings
+  it.each(
+    CASES.flatMap(([kind, sent, , renamed]) =>
+      USER_EDITS.map(
+        ([edit, apply, empties]) =>
+          [`${edit} while ${kind} waits`, sent, apply, empties, renamed] as const,
       ),
-      1,
-    ],
-    [
-      "two columns put in",
-      pipe(
-        ["Item", "Year", "Figure", "Source", "Owner"],
-        ["Licence", "2024", LICENCE[1] ?? "", "Finance", "Ana"],
-        ["Payback", "2025", PAYBACK[1] ?? "", "Board", "Ben"],
-      ),
-      2,
-    ],
-    [
-      "a row and a column put in",
-      pipe(
-        ["Item", "Year", "Figure", "Source"],
-        ["Licence", "2024", LICENCE[1] ?? "", "Finance"],
-        ["Payback", "2025", PAYBACK[1] ?? "", "Board"],
-        ["Staff", "2026", "11 people", "HR"],
-      ),
-      1,
-    ],
-    ["a row and a column taken out", pipe(["Item", "Figure"], ["Licence", LICENCE[1] ?? ""]), 1],
-    [
-      "a row taken out and a column put in",
-      pipe(["Item", "Figure", "Source", "Year"], [...LICENCE, "2024"]),
-      1,
-    ],
-    ["a row moved", pipe(["Item", "Figure", "Source"], PAYBACK, LICENCE), 1],
-    [
-      "a row put in and a cell changed",
-      pipe(
-        ["Item", "Figure", "Source"],
-        LICENCE,
-        ["Payback", "15 months [cite:moonb002]", "Board"],
-        ["Staff", "11 people", "HR"],
-      ),
-      2,
-    ],
-    [
-      "a heading renamed and a row put in",
-      pipe(["Item", "Figure", "From"], LICENCE, PAYBACK, ["Staff", "11 people", "HR"]),
-      2,
-      { From: "Source" },
-    ],
-  ])("decides %s one change at a time", (_, sent, count, renamed?: Record<string, string>) => {
+    ),
+  )("decides it when the User %s", (_, sent, apply, empties, renamed) => {
     const allowed = new Set([
       ...underHeadings(decided(sent, "reject"), renamed),
       ...underHeadings(decided(sent, "accept"), renamed),
     ]);
     const editor = editorOf(noteWith(sent));
-    const waiting = editor.state.doc.toJSON();
-    const pending = pendingIn(editor.state);
-    expect(pending).toHaveLength(count);
-    expect(pending.filter((each) => each.outOfDate)).toEqual([]);
+    apply(editor);
+    const edited = editor.state.doc.toJSON();
+    const typed = usersIn(rowsIn(editor.state.doc));
     const undo = () => yUndoPluginKey.getState(editor.state)?.undoManager.undo();
-    const wide = () => {
-      const rows = rowsIn(editor.state.doc);
-      for (const row of rows) expect(row, JSON.stringify(rows)).toHaveLength(rows[0]?.length ?? 0);
-      return rows;
-    };
-    for (const { id } of pending) {
+    const ids = pendingIn(editor.state).map((each) => each.id);
+    for (const picked of [...ids.map((id) => new Set([id])), "all" as const]) {
       for (const outcome of ["accept", "reject"] as const) {
-        expect(resolveInEditor(editor, new Set([id]), outcome)).toHaveLength(1);
-        wide();
-        for (const rest of ["accept", "reject"] as const) {
-          resolveInEditor(editor, "all", rest);
-          const rows = wide();
-          for (const pair of underHeadings(rows, renamed))
-            expect(allowed, `${outcome} ${rest}`).toContain(pair);
-          undo();
+        // One out of date isn't accepted, and then there is nothing to undo.
+        let done = 0;
+        const decide = (which: ReadonlySet<string> | "all") => {
+          if (resolveInEditor(editor, which, outcome).length > 0) done++;
+          const rows = rowsIn(editor.state.doc);
+          const what = `${outcome} ${JSON.stringify(rows)}`;
+          for (const row of rows) expect(row, what).toHaveLength(rows[0]?.length ?? 0);
+          expect(emptyHeadings(rows), what).toBeLessThanOrEqual(empties);
+          return { rows, what };
+        };
+        decide(picked);
+        const { rows, what } = decide("all");
+        for (const pair of underHeadings(rows, renamed)) {
+          const [heading = "", value = ""] = pair.split("=");
+          if (value === "" || /^[up]\d+$/.test(value)) continue;
+          expect(allowed, what).toContain(`${heading}=${value}`);
         }
-        undo();
-        expect(editor.state.doc.toJSON()).toEqual(waiting);
-        expect(pendingIn(editor.state).map((each) => [each.id, each.outOfDate])).toEqual(
-          pending.map((each) => [each.id, false]),
-        );
+        for (const { value, heading } of usersIn(rows)) {
+          const was = typed.find((each) => each.value === value)?.heading ?? "";
+          expect(
+            was === heading || (heading !== "" && was.includes(heading)),
+            `${value}: ${what}`,
+          ).toBe(true);
+        }
+        for (; done > 0; done--) undo();
+        expect(editor.state.doc.toJSON()).toEqual(edited);
       }
     }
   });

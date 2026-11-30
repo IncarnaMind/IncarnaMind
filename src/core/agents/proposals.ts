@@ -112,11 +112,12 @@ import {
   type ReadRow,
   type ReadTable,
   readWords,
+  rowsOfWidth,
+  sentTableOf,
   type TableAsk,
   type TablePlan,
   TableRefused,
   tableOutcome,
-  tablePartsOf,
   tableTextOf,
   unmadeRows,
 } from "./tableChanges";
@@ -2514,22 +2515,35 @@ function tableChangesIn(
       else out.push(change);
       continue;
     }
+    // The table sent, in whatever shape it comes: a table among words is never words.
+    const readHeading = heading(
+      read.rows[0]?.cells.map((cell) => cell.shown),
+      read.labels,
+    );
+    const found = sentTableOf(
+      text,
+      read.rows[0]?.cells.length ?? 0,
+      (cells) => heading(cells, read.labels) === readHeading,
+    );
     if (sent?.kind === "table") {
       entry.asks.push({ kind: "table", name, rows: sent.rows, align: sent.align });
     } else if (paragraph.table) {
-      if (sent?.kind === "rows" || (sent?.kind === "mixed" && !sent.table) || unmadeRows(text)) {
-        throw new ChangeRefused("agents.propose.table", name);
-      }
-      const parts = sent?.kind === "mixed" ? tablePartsOf(text) : null;
-      const inner = parts && tableTextOf(parts.table);
-      if (sent?.kind === "mixed" && (!parts || inner?.kind !== "table")) {
+      if (found) {
+        entry.asks.push({ kind: "table", name, rows: found.rows, align: found.align });
+        entry.before = found.before;
+        entry.after = found.after;
+      } else if (sent?.kind === "mixed" && sent.table) {
         throw new ChangeRefused("agents.propose.tableAndText", name);
-      }
-      if (parts && inner?.kind === "table") {
-        entry.asks.push({ kind: "table", name, rows: inner.rows, align: inner.align });
-        entry.before = parts.before;
-        entry.after = parts.after;
+      } else if (
+        sent?.kind === "rows" ||
+        sent?.kind === "mixed" ||
+        unmadeRows(text) ||
+        rowsOfWidth(text, read.rows[0]?.cells.length ?? 0)
+      ) {
+        throw new ChangeRefused("agents.propose.table", name);
       } else entry.asks.push({ kind: "whole", name, text: change.text });
+    } else if (found && `${found.before}${found.after}`.trim() !== "") {
+      throw new ChangeRefused("agents.propose.tableAndText", name);
     } else if (sent?.kind === "rows" && row >= 0) {
       entry.asks.push({ kind: "rows", name, row, replace: true, rows: sent.rows });
     } else if (sent?.kind === "mixed" && sent.table) {
@@ -2578,7 +2592,7 @@ function tableChangesIn(
         else out.push({ kind: "rewrite", at: read.at, text: outcome.text });
         continue;
       }
-      plan = planTable(read, outcome.rows);
+      plan = planTable(read, outcome.rows, outcome.kept);
     } catch (error) {
       throw tableRefusal(error, named);
     }
