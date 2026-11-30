@@ -250,7 +250,12 @@ const filesHolding = async (secret: string): Promise<string[]> => {
     if (!entry.isFile()) continue;
     const path = join(entry.parentPath, entry.name);
     if (path === userStorePath()) continue;
-    if ((await readFile(path)).includes(secret)) found.push(path);
+    // A run's own records, such as its running marker, can go between the listing and the read.
+    const text = await readFile(path).catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (text?.includes(secret)) found.push(path);
   }
   return found;
 };

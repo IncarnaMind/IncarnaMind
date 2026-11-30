@@ -887,7 +887,7 @@ describe("Put it in the Note (#3889)", () => {
       await Promise.resolve();
     });
     expect(host.querySelector('[data-testid="reply-check-problem"]')?.textContent).toContain(
-      "OpenCode signs in to GitHub Copilot in a way a background check can’t use. Add an API key for GitHub Copilot in OpenCode, then Check again.",
+      "A check can’t use this GitHub Copilot sign-in. Add an API key for it in OpenCode, then Check again.",
     );
   });
 });

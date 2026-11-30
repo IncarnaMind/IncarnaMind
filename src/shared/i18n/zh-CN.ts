@@ -9043,7 +9043,7 @@ export const zhCN = {
   "agents.ownCheck.problem.sign-in-unshared":
     "{agent} 未能把登录信息交给这次核对，核对没有开始。再试一次。",
   "agents.ownCheck.problem.sign-in-oauth":
-    "{agent} 登录 {provider} 的方式无法用于后台核对。先在 {agent} 中为 {provider} 添加 API 密钥，再点“再次核对”。",
+    "核对无法使用这种 {provider} 登录。在 {agent} 中添加 {provider} 的 API 密钥，再点“再次核对”。",
   "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).

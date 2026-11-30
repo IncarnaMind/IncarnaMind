@@ -1027,12 +1027,12 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     [
       "sign-in-oauth",
       "en",
-      "OpenCode signs in to OpenAI in a way a background check can’t use. Add an API key for OpenAI in OpenCode, then Check again.",
+      "A check can’t use this OpenAI sign-in. Add an API key for it in OpenCode, then Check again.",
     ],
     [
       "sign-in-oauth",
       "zh-CN",
-      "OpenCode 登录 OpenAI 的方式无法用于后台核对。先在 OpenCode 中为 OpenAI 添加 API 密钥，再点“再次核对”。",
+      "核对无法使用这种 OpenAI 登录。在 OpenCode 中添加 OpenAI 的 API 密钥，再点“再次核对”。",
     ],
     [
       "sign-in-unshared",

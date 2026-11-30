@@ -9693,7 +9693,7 @@ export const en = {
   "agents.ownCheck.problem.sign-in-unshared":
     "{agent} couldn’t pass its sign-in to the check, so the check didn’t start. Try again.",
   "agents.ownCheck.problem.sign-in-oauth":
-    "{agent} signs in to {provider} in a way a background check can’t use. Add an API key for {provider} in {agent}, then Check again.",
+    "A check can’t use this {provider} sign-in. Add an API key for it in {agent}, then Check again.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",
