@@ -23,6 +23,7 @@ const FILE_TOOL_NAMES = new Set([
   "list",
   "ls",
 ]);
+const PRESERVED_EXTDIR_NAMES = new Set([...FILE_TOOL_NAMES, "shell", "bash"]);
 const BUILTIN_TOOL_NAMES = new Set([
   ...FILE_TOOL_NAMES,
   "shell",
@@ -94,11 +95,11 @@ export function mergeOpenCodeToolCall(
     } else if (key === "name") {
       const nextName = text(value);
       const prevName = text(merged.name);
-      // Only keep an earlier file-tool name across OpenCode's sequential external_directory + file
+      // Only keep an earlier file or shell tool name across OpenCode's sequential external_directory
       // asks; never keep an unrelated earlier tool (such as incarnamind_note_*) on an external_directory ask.
       if (
         nextName !== "" &&
-        !(nextName === "external_directory" && FILE_TOOL_NAMES.has(prevName))
+        !(nextName === "external_directory" && PRESERVED_EXTDIR_NAMES.has(prevName))
       ) {
         merged.name = nextName;
       }
@@ -111,17 +112,28 @@ export function mergeOpenCodeToolCall(
   return merged;
 }
 
+/** The known IncarnaMind Tool name when `toolCall` directly invokes our run server, else null. */
+export function directOurOpenCodeTool(
+  toolCall: Record<string, unknown>,
+  server: string,
+): string | null {
+  const name = toolNameOf(toolCall);
+  if (name === "") return null;
+  for (const prefix of [`${server}_`, `${server}.`, `${server}:`, `mcp__${server}__`]) {
+    if (name.startsWith(prefix)) {
+      const tool = name.slice(prefix.length);
+      return KNOWN_AGENT_TOOLS.has(tool) ? tool : null;
+    }
+  }
+  return null;
+}
+
 /** Whether a direct tool name belongs to a known Tool on IncarnaMind's own run server (`incarnamind_note`). */
 export function isDirectOurOpenCodeServer(
   toolCall: Record<string, unknown>,
   server: string,
 ): boolean {
-  const name = toolNameOf(toolCall);
-  if (name === "") return false;
-  for (const prefix of [`${server}_`, `${server}.`, `${server}:`, `mcp__${server}__`]) {
-    if (name.startsWith(prefix)) return KNOWN_AGENT_TOOLS.has(name.slice(prefix.length));
-  }
-  return false;
+  return directOurOpenCodeTool(toolCall, server) !== null;
 }
 
 const FORBIDDEN_CODE_WORDS = [
@@ -396,6 +408,7 @@ function fileToolAction(
     text(input.filePath) ||
     text(input.filepath) ||
     text(input.file_path) ||
+    text(input.parentDir) ||
     firstLocationPath(toolCall);
   if (path === "") return null;
   const cwd = places.folders[0] ?? "";
@@ -459,6 +472,24 @@ const inputEntriesOf = (input: Record<string, unknown>) =>
     value: typeof value === "string" ? value : JSON.stringify(value),
   }));
 
+function hasWriteOrCommandFields(
+  toolCall: Record<string, unknown>,
+  input: Record<string, unknown>,
+): boolean {
+  return (
+    diffsOf(toolCall).length > 0 ||
+    typeof input.content === "string" ||
+    typeof input.oldString === "string" ||
+    typeof input.old_string === "string" ||
+    typeof input.newString === "string" ||
+    typeof input.new_string === "string" ||
+    typeof input.patchText === "string" ||
+    typeof input.patch === "string" ||
+    Array.isArray(input.edits) ||
+    typeof input.command === "string"
+  );
+}
+
 /**
  * Maps an OpenCode ACP tool call to a `NoteAction` for the conversation step list or card.
  * `forCard`: returns `null` when essential fields are missing so an unreadable card is refused.
@@ -510,12 +541,21 @@ export function actionOfOpenCodeTool(
     };
   }
 
+  // OpenCode 2.4.2 names an ask by its tool when one is attached; a standalone `external_directory`
+  // ask carries no name or input, only kind "other" and its locations (or that title).
+  const unattached = name === "" || name === "external_directory";
+  const externalDirectory =
+    name === "external_directory" ||
+    (name === "" &&
+      kind === "other" &&
+      (title === "external_directory" || locationPathsOf(toolCall).length > 0));
+
   if (
     name === "write" ||
     name === "edit" ||
     name === "patch" ||
     name === "apply_patch" ||
-    kind === "edit"
+    ((kind === "edit" || kind === "delete" || kind === "move") && unattached)
   ) {
     return fileToolAction(name, toolCall, places, steering);
   }
@@ -536,18 +576,32 @@ export function actionOfOpenCodeTool(
     return query === "" ? null : { kind: "search", value: query };
   }
 
-  if (name === "read" || kind === "read") {
+  const readByKind = unattached && !hasWriteOrCommandFields(toolCall, input);
+  if (name === "read" || (kind === "read" && readByKind)) {
     const path =
       text(input.path) ||
       text(input.filePath) ||
       text(input.filepath) ||
       text(input.file_path) ||
+      text(input.parentDir) ||
       firstLocationPath(toolCall);
     return path === "" ? null : { kind: "read", ...placeOf(path, places) };
   }
 
-  if (name === "glob" || name === "grep" || name === "list" || name === "ls") {
-    const path = text(input.path) || firstLocationPath(toolCall);
+  if (
+    name === "glob" ||
+    name === "grep" ||
+    name === "list" ||
+    name === "ls" ||
+    (kind === "search" && readByKind)
+  ) {
+    const path =
+      text(input.path) ||
+      text(input.filePath) ||
+      text(input.filepath) ||
+      text(input.file_path) ||
+      text(input.parentDir) ||
+      firstLocationPath(toolCall);
     const pattern = text(input.pattern) || text(input.query);
     const where = path === "" ? { value: "", inFolder: true } : placeOf(path, places);
     const value = [where.value, pattern]
@@ -561,9 +615,9 @@ export function actionOfOpenCodeTool(
     return skill === "" ? null : { kind: "skill", value: skill };
   }
 
-  if (name === "external_directory") {
-    const file = fileToolAction("edit", toolCall, places, steering);
-    if (file) return file;
+  if (externalDirectory) {
+    if (kind === "execute") return null;
+    return fileToolAction("edit", toolCall, places, steering);
   }
 
   const mcp = mcpToolName(name);

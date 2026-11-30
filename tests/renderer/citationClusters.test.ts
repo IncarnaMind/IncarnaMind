@@ -115,6 +115,47 @@ describe("Citation clusters", () => {
     expect(citationClusters(state).map((cluster) => cluster.members[0]?.pos)).toEqual(at);
   });
 
+  test("the whole Note replaced, as a change from another copy replaces it, keeps each place it leaves as it was (#3943)", () => {
+    let state = stateWith([
+      paragraph("a", text("Tides "), citation("tides"), text(" "), citation("moon")),
+      paragraph("b", text("Harbours "), citation("harbour", "checking")),
+    ]);
+    /** Each Citation's place, as its decoration holds it. */
+    const held = (now: EditorState) => {
+      const decorations = clustersDecorations(now);
+      const found: (object | null)[] = [];
+      now.doc.descendants((node, pos) => {
+        if (node.type.name === CITATION_NODE)
+          found.push(clusterPlaceOf(decorations.filter((each) => each.from === pos)));
+        return node.type.name !== CITATION_NODE;
+      });
+      return found;
+    };
+    const replaced = (change: (json: JSONContent) => void) => {
+      const json = state.doc.toJSON() as JSONContent;
+      change(json);
+      return state.apply(
+        state.tr.replaceWith(0, state.doc.content.size, schema.nodeFromJSON(json).content),
+      );
+    };
+    const before = held(state);
+    state = replaced((json) => {
+      const harbour = json.content?.[1]?.content?.[1];
+      if (harbour?.attrs) harbour.attrs.check = "found";
+    });
+    const checked = held(state);
+    expect(checked).toHaveLength(3);
+    for (const [at, place] of checked.entries()) expect(place).toBe(before[at]);
+
+    state = replaced((json) => {
+      json.content?.[0]?.content?.splice(3, 1);
+    });
+    const parted = held(state);
+    expect(places(state)).toEqual(["0:0/1", "1:0/1"]);
+    expect(parted[0]).not.toBe(before[0]);
+    expect(parted[1]).toBe(before[2]);
+  });
+
   test("a check that changes redraws the cluster, which shows each work's check", () => {
     let state = stateWith([
       paragraph("a", citation("tides", "checking"), text(" "), citation("moon", "checking")),

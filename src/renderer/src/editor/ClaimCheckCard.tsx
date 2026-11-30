@@ -1,6 +1,8 @@
 import type { Editor } from "@tiptap/core";
+import { useEditorState } from "@tiptap/react";
 import {
   type CSSProperties,
+  memo,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -180,10 +182,12 @@ import type { NumberedCitation } from "./citationNumbers";
 import { useReadableQuote } from "./citationScan";
 import { badgeCorner, claimCardPlace } from "./claimCardPlace";
 import {
+  claimNow,
   claimPartRows,
   firstReadingShown,
   foundElsewhere,
   markOf,
+  readsTheSame,
   type ShownClaim,
   waitingParts,
 } from "./claimChecks";
@@ -302,8 +306,9 @@ function searchTheWeb(mindId: string, sentence: string): void {
  * keeps the card until it is dismissed; Esc closes it and puts the caret back
  * in the sentence. While the card is open, its sentence is outlined.
  */
-export function ClaimMark({
-  claim,
+export const ClaimMark = memo(function ClaimMark({
+  claim: given,
+  markKey = given.check.id,
   editor,
   mindId,
   doc,
@@ -313,21 +318,9 @@ export function ClaimMark({
   inline = false,
   shown,
   selected = false,
-}: {
-  claim: ShownClaim;
-  editor: Editor;
-  mindId: string;
-  doc: Y.Doc;
-  style?: CSSProperties;
-  reveal: boolean;
-  onRevealed(): void;
-  /** A folded Mind draws it in the text, at its sentence's end (`MarginChecks`). */
-  inline?: boolean;
-  /** Whether it shows on the page (`markShown`). */
-  shown: boolean;
-  /** Whether the selection covers its whole sentence. */
-  selected?: boolean;
-}) {
+}: ClaimMarkProps) {
+  // Where the sentence is now: a mark isn't drawn again for an edit that only moved it.
+  const claim = claimNow(editor.state, markKey, given);
   const t = useT();
   const state = claim.shown.state;
   const running = useChecks((store) => store.running[mindId] !== undefined);
@@ -337,7 +330,8 @@ export function ClaimMark({
   const awaiting = foundElsewhere(claim);
   // What a decision model's first reading leans to, while no verdict stands behind it (#3118).
   const leaning = firstReadingShown(claim);
-  const id = claim.check.id;
+  // The card opens by its mark, as two sentences can hold one check.
+  const id = markKey;
   const place = useCardPlace(mindId);
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const pinned = useChecks((store) => store.openClaim[place] === id);
@@ -356,6 +350,12 @@ export function ClaimMark({
   /** Whether the card was opened with the keyboard, whose Esc gives the caret back (#1762). */
   const openedByKeyboard = useRef(false);
   const open = claim.kind !== "chart" && (pinned || peeking);
+  // An open card follows every change to the Note, so what it offers is for the sentence as it is.
+  useEditorState({
+    editor: open ? editor : null,
+    selector: ({ transactionNumber }) => transactionNumber,
+    equalityFn: Object.is,
+  });
   // A card taken away with the focus in it sends no blur.
   useEffect(() => {
     if (!open) setInCard(false);
@@ -774,7 +774,9 @@ export function ClaimMark({
               onCheckPart={(span) => {
                 const opinion = opinionChecks(editor, doc).find(
                   (each) =>
-                    each.id === id && each.span.start === span.start && each.span.end === span.end,
+                    each.id === claim.check.id &&
+                    each.span.start === span.start &&
+                    each.span.end === span.end,
                 );
                 if (opinion) checkOpinion(editor, mindId, doc, opinion, place);
               }}
@@ -855,6 +857,51 @@ export function ClaimMark({
           document.body,
         )}
     </>
+  );
+}, sameMarkProps);
+
+interface ClaimMarkProps {
+  claim: ShownClaim;
+  /** What tells this mark apart from the others (`markKeyOf`): its check's id unless two share it. */
+  markKey?: string;
+  editor: Editor;
+  mindId: string;
+  doc: Y.Doc;
+  style?: CSSProperties;
+  reveal: boolean;
+  onRevealed(): void;
+  /** A folded Mind draws it in the text, at its sentence's end (`MarginChecks`). */
+  inline?: boolean;
+  /** Whether it shows on the page (`markShown`). */
+  shown: boolean;
+  /** Whether the selection covers its whole sentence. */
+  selected?: boolean;
+}
+
+const sameStyle = (a: CSSProperties | undefined, b: CSSProperties | undefined) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a) as (keyof CSSProperties)[];
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+};
+
+/**
+ * Whether a mark would draw the same: its check reads the same wherever its sentence is, and it
+ * stands in the same place. `onRevealed` is left out: the margin gives a new one each time it
+ * draws, which names the same mark.
+ */
+function sameMarkProps(a: ClaimMarkProps, b: ClaimMarkProps): boolean {
+  return (
+    readsTheSame(a.claim, b.claim) &&
+    a.markKey === b.markKey &&
+    a.editor === b.editor &&
+    a.mindId === b.mindId &&
+    a.doc === b.doc &&
+    a.reveal === b.reveal &&
+    a.inline === b.inline &&
+    a.shown === b.shown &&
+    a.selected === b.selected &&
+    sameStyle(a.style, b.style)
   );
 }
 
@@ -1110,7 +1157,7 @@ export function ClaimCard({
     );
   });
   const [quotesOpen, setQuotesOpen] = useState(NONE_OPEN);
-  const { records } = useContext(SignOffsContext);
+  const records = useContext(SignOffsContext);
   const personId = usePersonId();
   const versions = useDocumentVersions();
   const noteRunning = useChecks((store) => store.running[mindId ?? ""] !== undefined);

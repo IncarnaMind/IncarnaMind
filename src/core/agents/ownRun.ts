@@ -64,6 +64,8 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   // A check's sealed run registers no hook and excludes OpenCode.
   update: "failed",
   "bad-config": "failed",
+  "tools-unavailable": "failed",
+  "unusable-path": "failed",
   other: "failed",
   "too-much": "too-much",
 };

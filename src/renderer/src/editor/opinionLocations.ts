@@ -81,9 +81,15 @@ function readOpinions(note: ProseMirrorNode, doc: Y.Doc) {
   const stored = readOpinionSentences(doc);
   const claims = claimSpans(note);
   // Only the Blocks an opinion can be in are placed: every key would place the whole Note again.
+  // A check's opinion is one of its parts it left out, with no verdict (`omittedOpinions`).
   const blockIds = new Set([
     ...stored.map((sentence) => sentence.blockId),
-    ...claims.flatMap((claim) => (claim.check.parts && claim.place ? [claim.place.blockId] : [])),
+    ...claims.flatMap((claim) =>
+      claim.place &&
+      claim.check.parts?.some((part) => part.kind === "opinion" && part.verdict === null)
+        ? [claim.place.blockId]
+        : [],
+    ),
   ]);
   if (blockIds.size === 0) return [];
   const current = opinionLocations(note, blockIds);

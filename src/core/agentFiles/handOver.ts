@@ -433,10 +433,15 @@ export function createHandOver(deps: HandOverDeps) {
   const unreadWords = (result: Exclude<VerifyDocumentResult, { ok: true }>): string => {
     switch (result.reason) {
       case "too-many":
-        return deps.say("agents.handOver.unread.too-many", {
-          typed: result.typed,
-          most: result.most,
-        });
+        return deps.say(
+          result.kind === "items"
+            ? "agents.handOver.unread.too-many-items"
+            : "agents.handOver.unread.too-many",
+          {
+            typed: result.typed,
+            most: result.most,
+          },
+        );
       case "password-protected":
       case "no-text":
       case "range":

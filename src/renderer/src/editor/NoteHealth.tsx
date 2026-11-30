@@ -7,6 +7,7 @@ import { ANALYSIS_TABLE_ATTRIBUTE, type CitationAttributes } from "../../../core
 import { liveVersions, tableShownIn } from "../../../shared/analysisTables";
 import { citationState } from "../../../shared/citations";
 import { keptBinding } from "../../../shared/figureRuns";
+import { verificationOf } from "../../../shared/verification";
 import {
   acceptAndCheck,
   type CheckProblem,
@@ -40,7 +41,7 @@ import { Counted } from "./Counted";
 import { roomBeside, textUnder } from "./checkCardHold";
 import { type CardStage, rowShownAt } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
-import { coverageOf, keptSpans, sameCoverage, shownClaims } from "./claimChecks";
+import { coverageOf, keptSpans, markKeyOf, sameCoverage, shownClaims } from "./claimChecks";
 import { type CheckRow, checkRows, type NoteHealth as Health, noteHealth } from "./healthCounts";
 import { CheckedMore } from "./MindCheckLine";
 import { useRunModel } from "./ModelChip";
@@ -136,6 +137,7 @@ export function useHealth(
           tableShown: (table) =>
             tableShownIn(doc, table.toJSON(), "en", liveVersions(documents), keptInside),
           tableKept: (table) => keptBinding(doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
+          verification: verificationOf(doc),
         }),
       });
     };
@@ -332,7 +334,7 @@ export function HealthCard({
       void openFigureSchedule(mindId).catch(useAppStore.getState().reportError);
       return;
     }
-    setOpenClaim(place, claim.check.id);
+    setOpenClaim(place, markKeyOf(editor.state, claim));
   };
 
   const close = {

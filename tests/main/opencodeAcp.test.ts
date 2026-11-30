@@ -10,12 +10,26 @@
  */
 import { spawn as spawnNode } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Duplex, PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
+import type { AgentAccess } from "../../src/core/agents/access";
+import { serveConnection } from "../../src/core/agents/mcp";
 import type { NoteAnswer } from "../../src/core/api";
+import { sweepOpenCodeRuns } from "../../src/main/opencodeAcp";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
 
@@ -144,6 +158,10 @@ function converse({
   signal = new AbortController().signal,
   meanwhile,
   runMs,
+  waitForToolsListed,
+  opencodeToolsReadyMs,
+  opencodeToolsSettleMs = 0,
+  opencodeScratchRoot,
   maxRunBytes,
   prompt = "In their note “Tides”, the User asks: count the late crossings",
 }: {
@@ -153,6 +171,10 @@ function converse({
   signal?: AbortSignal;
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
+  waitForToolsListed?: (signal: AbortSignal) => Promise<void>;
+  opencodeToolsReadyMs?: number;
+  opencodeToolsSettleMs?: number;
+  opencodeScratchRoot?: string;
   maxRunBytes?: number;
   prompt?: string;
 } = {}) {
@@ -165,11 +187,15 @@ function converse({
     opencodeCommand: "opencode",
     conversations,
     ...(runMs !== undefined && { runMs }),
+    ...(opencodeToolsReadyMs !== undefined && { opencodeToolsReadyMs }),
+    opencodeToolsSettleMs,
+    ...(opencodeScratchRoot !== undefined && { opencodeScratchRoot }),
     ...(maxRunBytes !== undefined && { maxRunBytes }),
   });
   const ended = own.run({
     client: "opencode",
     server: SERVER,
+    ...(waitForToolsListed && { waitForToolsListed }),
     tools: "all",
     own: {
       ask: (question, waiting) => {
@@ -221,15 +247,37 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(acpStart?.env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
     expect("OPENCODE_DISABLE_FREE_MODELS" in (acpStart?.env ?? {})).toBe(false);
     expect(acpStart?.args.join(" ")).not.toContain(TOKEN);
+    expect(acpStart?.env.OPENCODE_CONFIG_CONTENT ?? "").not.toContain(TOKEN);
 
     const config = JSON.parse(acpStart?.env.OPENCODE_CONFIG_CONTENT ?? "{}") as {
-      mcp: { servers: { incarnamind: { disabled: boolean } } };
+      mcp: {
+        servers: {
+          incarnamind: { disabled: boolean };
+          incarnamind_note: {
+            type: string;
+            command: string[];
+            environment: Record<string, string>;
+            codemode: boolean;
+            protocol: string;
+          };
+        };
+      };
       instructions: string[];
       permissions: { action: string; resource: string; effect: string }[];
       share: string;
       update: string;
     };
     expect(config.mcp.servers.incarnamind.disabled).toBe(true);
+    expect(config.mcp.servers.incarnamind_note).toEqual({
+      type: "local",
+      command: [SERVER.command, ...SERVER.args],
+      environment: {
+        INCARNAMIND_AGENT_TOKEN: expect.stringMatching(/^\{file:.*\/token\}$/),
+        INCARNAMIND_AGENT_SOCKET: "/tmp/oc.sock",
+      },
+      codemode: false,
+      protocol: "legacy",
+    });
     expect(config.instructions).toHaveLength(1);
     expect(config.permissions).toEqual([
       { action: "incarnamind_note", resource: "*", effect: "allow" },
@@ -239,20 +287,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(config.update).toBe("disable");
 
     const [opened] = await sent("session/new");
-    expect(opened).toEqual({
-      cwd: folder,
-      mcpServers: [
-        {
-          name: "incarnamind_note",
-          command: SERVER.command,
-          args: SERVER.args,
-          env: [
-            { name: "INCARNAMIND_AGENT_TOKEN", value: TOKEN },
-            { name: "INCARNAMIND_AGENT_SOCKET", value: "/tmp/oc.sock" },
-          ],
-        },
-      ],
-    });
+    expect(opened).toEqual({ cwd: folder, mcpServers: [] });
     expect(run.steps).toContainEqual({ kind: "model", model: "test-provider/sol-2" });
     expect(run.steps).toContainEqual({
       kind: "models",
@@ -701,10 +736,11 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     });
   });
 
-  // protects=what IncarnaMind keeps of OpenCode's updates counts where it is kept: each call's record, a call it never started included, with every key its updates pile on it, each line of words between calls, and the input of each call of IncarnaMind's server, whose step the server keeps, while nothing of another session on the same connection counts (#3955); fails_when=a stream of updates grows what IncarnaMind holds without bound, or another session's updates cut the request off
+  // protects=what IncarnaMind keeps of OpenCode's updates counts where it is kept: each call's record, a call it never started included, with every key its updates pile on it, the id of each call that ended, each line of words between calls, and the input of each call of IncarnaMind's server, whose step the server keeps, while nothing of another session on the same connection counts (#3955); fails_when=a stream of updates grows what IncarnaMind holds without bound, or another session's updates cut the request off
   it("counts each call's record and each line of words as they are kept, and nothing of another session", async () => {
     for (const each of [
       "conv-unseen-calls",
+      "conv-unseen-ended",
       "conv-piled-keys",
       "conv-words-between-calls",
       "conv-our-calls",
@@ -773,8 +809,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     }
   });
 
-  // protects=inherited OPENCODE_CONFIG_CONTENT is merged and passed identically to BOTH opencode acp and debug agents --standalone (preserving User permission and provider keys); fails_when=User config is clobbered on either spawn
-  it("merges inherited OPENCODE_CONFIG_CONTENT identically for both acp and debug agents", async () => {
+  // protects=inherited OPENCODE_CONFIG_CONTENT is merged for both acp and debug agents (preserving User permission and provider keys), while debug agents receives inspectConfigContent WITHOUT incarnamind_note so permission inspection never spawns a second MCP server or busts the cache (#3966); fails_when=User config is clobbered or debug agents receives incarnamind_note
+  it("merges inherited OPENCODE_CONFIG_CONTENT for acp and excludes incarnamind_note from debug agents", async () => {
     shell.OPENCODE_CONFIG_CONTENT = JSON.stringify({
       permission: { bash: "ask", edit: "ask" },
       provider: { custom: { baseURL: "https://custom.example" } },
@@ -793,22 +829,36 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       configContent: string | null;
     };
     expect(acpEnv.OPENCODE_CONFIG_CONTENT).toBeTruthy();
-    expect(debugArgs.configContent).toBe(acpEnv.OPENCODE_CONFIG_CONTENT);
-    const merged = JSON.parse(acpEnv.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+    expect(debugArgs.configContent).toBeTruthy();
+    const acpMerged = JSON.parse(acpEnv.OPENCODE_CONFIG_CONTENT ?? "{}") as {
       permission?: Record<string, unknown>;
       provider?: Record<string, unknown>;
+      mcp?: { servers?: Record<string, unknown> };
       snapshot?: unknown;
       snapshots?: unknown;
     };
-    expect(merged.permission).toMatchObject({
+    const debugMerged = JSON.parse(debugArgs.configContent ?? "{}") as {
+      permission?: Record<string, unknown>;
+      provider?: Record<string, unknown>;
+      mcp?: { servers?: Record<string, unknown> };
+      snapshot?: unknown;
+      snapshots?: unknown;
+    };
+    expect(acpMerged.permission).toMatchObject({
       bash: "ask",
       edit: "ask",
       incarnamind_note: "allow",
       "incarnamind_note_*": "allow",
     });
-    expect(merged.provider).toEqual({ custom: { baseURL: "https://custom.example" } });
-    expect("snapshot" in merged).toBe(false);
-    expect(merged.snapshots).toBe(false);
+    expect(debugMerged.permission).toEqual(acpMerged.permission);
+    expect(acpMerged.provider).toEqual({ custom: { baseURL: "https://custom.example" } });
+    expect(debugMerged.provider).toEqual(acpMerged.provider);
+    expect("snapshot" in acpMerged).toBe(false);
+    expect(acpMerged.snapshots).toBe(false);
+    expect(acpMerged.mcp?.servers?.incarnamind_note).toBeDefined();
+    expect(debugMerged.mcp?.servers?.incarnamind_note).toBeUndefined();
+    expect(debugArgs.configContent).not.toContain("{file:");
+    expect(debugArgs.configContent).not.toContain(TOKEN);
   });
 
   // protects=invalid inherited OPENCODE_CONFIG_CONTENT aborts with bad-config and one warning before spawning acp or debug agents; fails_when=invalid JSON still spawns OpenCode or silently overwrites the User's setting
@@ -830,6 +880,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const reused = converse({ answer: async () => "deny" });
     expect(await reused.ended).toEqual({ kind: "finished", reply: "", endedAtAsk: true });
     expect(reused.asked).toHaveLength(1);
+    expect(reused.asked[0]?.action.kind).toBe("change");
     expect(reused.asked[0]?.action.value).toContain("secret-outside.txt");
 
     // 2. Direct-mode <server>_<tool> ask gets a Deny/Allow once card with whole rawInput.
@@ -899,5 +950,400 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
         .every((step) => !step.text.includes("CHILD_LEAK")),
     ).toBe(true);
     expect(run.steps.filter((step) => step.kind === "thinking")).toEqual([]);
+  });
+
+  // protects=OPENCODE_CONFIG_CONTENT and the environment OpenCode's shell tool inherits carry only a {file:...} placeholder for the grant token, never the literal token; the token file is 0o600 in a 0o700 folder while the run lasts and goes on normal exit, error and Stop; a path OpenCode can't take fails at once as unusable-path before OpenCode starts; and folders a crash left are swept at start (#3966); fails_when=the literal token reaches OPENCODE_CONFIG_CONTENT or the shell environment, the file's permissions widen, the file outlives the run, or an unusable path starts OpenCode or reads as retryable; no_claim=that the User's own processes can't read the 0o600 file, which they can
+  it("passes the grant token to OpenCode only as a {file:...} placeholder, removes its 0o600 file when the run ends, refuses unusable paths, and sweeps crash leftovers", async () => {
+    const scratchRoot = join(bin, "scratch-root");
+    await mkdir(scratchRoot, { recursive: true });
+
+    // 1. Normal completion + child shell env check: token file is 0o600 while alive, shell sees only {file:...}, removed on exit.
+    await mode("conv-shell-env");
+    const okRun = converse({ opencodeScratchRoot: scratchRoot });
+    expect(await okRun.ended).toEqual({ kind: "finished", reply: "Checked shell env." });
+    const tokenCheck = JSON.parse(await readFile(join(bin, "token-check.json"), "utf8")) as {
+      tokenPath: string;
+      mode: number;
+      dirMode: number;
+      value: string;
+    };
+    expect(tokenCheck.value).toBe(TOKEN);
+    if (process.platform !== "win32") {
+      expect(tokenCheck.mode).toBe(0o600);
+      expect(tokenCheck.dirMode).toBe(0o700);
+    }
+    expect(existsSync(tokenCheck.tokenPath)).toBe(false);
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    const shellEnv = JSON.parse(await readFile(join(bin, "shell-env.json"), "utf8")) as {
+      seen: string;
+    };
+    const acpEnv = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
+      OPENCODE_CONFIG_CONTENT: string;
+    };
+    expect(shellEnv.seen).toContain("{file:");
+    expect(shellEnv.seen).not.toContain(TOKEN);
+    expect(acpEnv.OPENCODE_CONFIG_CONTENT).toContain("{file:");
+    expect(acpEnv.OPENCODE_CONFIG_CONTENT).not.toContain(TOKEN);
+
+    // 2. Error exit removes token file and scratch folder.
+    await mode("conv-eof");
+    expect(await converse({ opencodeScratchRoot: scratchRoot }).ended).toEqual({
+      kind: "failed",
+      reason: "other",
+    });
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 3. Cancel/Stop removes token file and scratch folder.
+    await mode("conv-wait");
+    const stop = new AbortController();
+    const cancelled = converse({
+      signal: stop.signal,
+      opencodeScratchRoot: scratchRoot,
+      answer: () => new Promise<NoteAnswer>(() => {}),
+    });
+    await expect.poll(() => cancelled.asked.length, { timeout: 10_000 }).toBe(1);
+    stop.abort();
+    await expect(cancelled.ended).rejects.toThrow();
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 4. A scratch path OpenCode's {file:...} substitution can't take fails at once as unusable-path,
+    // before OpenCode starts. Windows refuses `"` and control characters in a folder's name.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const unusable = ["brace-{bad}", "brace-bad}"];
+    if (process.platform !== "win32") {
+      unusable.push(
+        'quote-"bad',
+        "tab-\tbad",
+        "back-\bbad",
+        "unit-\u001fbad",
+        "cr-\rbad",
+        "lf-\nbad",
+      );
+    }
+    for (const name of unusable) {
+      const root = join(bin, name);
+      await mkdir(root, { recursive: true });
+      starts = [];
+      expect(await converse({ opencodeScratchRoot: root }).ended, JSON.stringify(name)).toEqual({
+        kind: "failed",
+        reason: "unusable-path",
+      });
+      expect(starts.filter((each) => each.args[0] === "acp")).toEqual([]);
+      expect(await readdir(root)).toEqual([]);
+    }
+    expect(warn).toHaveBeenCalled();
+
+    // 5. Startup sweep removes dead-PID OpenCode run folders carrying our marker + token, keeping
+    // live/unmarked/non-decimal-PID/other folders and NEVER following symlinks.
+    const sweepFolder = await mkdtemp(join(bin, "oc-sweep-"));
+    const dead = spawnNode(process.execPath, ["-e", ""]);
+    await new Promise((resolve) => dead.once("exit", resolve));
+    for (const name of [
+      `incarnamind-opencode-${dead.pid}-crashed`,
+      `incarnamind-opencode-${process.pid}-live`,
+      `incarnamind-opencode-${dead.pid}-unmarked`,
+      "incarnamind-opencode-1e2-sci",
+      "incarnamind-opencode-0x10-hex",
+      "other-dir",
+    ]) {
+      await mkdir(join(sweepFolder, name), { recursive: true });
+      await writeFile(join(sweepFolder, name, "token"), TOKEN, { mode: 0o600 });
+    }
+    for (const name of [
+      `incarnamind-opencode-${dead.pid}-crashed`,
+      `incarnamind-opencode-${process.pid}-live`,
+      "incarnamind-opencode-1e2-sci",
+      "incarnamind-opencode-0x10-hex",
+    ]) {
+      await writeFile(join(sweepFolder, name, ".incarnamind-opencode-run"), "", { mode: 0o600 });
+    }
+    const keptNames = [
+      `incarnamind-opencode-${dead.pid}-unmarked`,
+      `incarnamind-opencode-${process.pid}-live`,
+      "incarnamind-opencode-1e2-sci",
+      "incarnamind-opencode-0x10-hex",
+      "other-dir",
+    ];
+    let symlinkTargetDir: string | null = null;
+    if (process.platform !== "win32") {
+      // Symlinked directory pointing at a folder with a marker, AND a directory whose marker is a symlink.
+      symlinkTargetDir = join(bin, "symlink-target");
+      await mkdir(symlinkTargetDir, { recursive: true });
+      await writeFile(join(symlinkTargetDir, ".incarnamind-opencode-run"), "", { mode: 0o600 });
+      await symlink(
+        symlinkTargetDir,
+        join(sweepFolder, `incarnamind-opencode-${dead.pid}-dirlink`),
+      );
+      const markLinkDir = join(sweepFolder, `incarnamind-opencode-${dead.pid}-marklink`);
+      await mkdir(markLinkDir, { recursive: true });
+      await symlink(
+        join(symlinkTargetDir, ".incarnamind-opencode-run"),
+        join(markLinkDir, ".incarnamind-opencode-run"),
+      );
+      keptNames.push(
+        `incarnamind-opencode-${dead.pid}-dirlink`,
+        `incarnamind-opencode-${dead.pid}-marklink`,
+      );
+    }
+    await sweepOpenCodeRuns(sweepFolder);
+    expect((await readdir(sweepFolder)).sort()).toEqual(keptNames.sort());
+    if (symlinkTargetDir !== null) expect(existsSync(symlinkTargetDir)).toBe(true);
+  });
+
+  // protects=opencodeAcp waits (bounded) for our MCP server's initial tools/list before sending session/prompt: fast tools/list proceeds immediately, delayed cold start waits and succeeds, and timeout fails closed with tools-unavailable without sending session/prompt, cleaning up session, child and 0o600 token file (#3966); fails_when=session/prompt fires without tools or timeout leaks session/token
+  it("waits for tools/list (fast & slow cold start) and fails closed with tools-unavailable on timeout", async () => {
+    const scratchRoot = join(bin, "tools-scratch");
+    await mkdir(scratchRoot, { recursive: true });
+    const clearRequests = () => writeFile(join(bin, "requests.jsonl"), "");
+
+    // 1. Fast tools/list (resolves immediately) -> sends session/prompt and succeeds.
+    await mode("");
+    await clearRequests();
+    const fast = converse({
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 2_000,
+      waitForToolsListed: () => Promise.resolve(),
+    });
+    expect(await fast.ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(await sent("session/prompt")).toHaveLength(1);
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 2. Slow cold start (delayed past a short startup grace window) -> waits until tools/list resolves, then sends session/prompt.
+    await clearRequests();
+    const slowGate = Promise.withResolvers<void>();
+    const slow = converse({
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 5_000,
+      waitForToolsListed: () => slowGate.promise,
+    });
+    await expect.poll(async () => (await sent("session/new")).length, { timeout: 10_000 }).toBe(1);
+    // Still waiting for tools/list -> session/prompt has NOT been sent yet.
+    expect(await sent("session/prompt")).toEqual([]);
+    slowGate.resolve();
+    expect(await slow.ended).toEqual({ kind: "finished", reply: "Done." });
+    expect(await sent("session/prompt")).toHaveLength(1);
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 3. Timeout on a new session -> FAILS CLOSED with tools-unavailable, NEVER sends session/prompt,
+    // cleans up the empty new session via session/delete, and removes the 0o600 token scratch folder.
+    await writeFile(join(bin, "sessions.json"), "[]");
+    await clearRequests();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const timedOut = converse({
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 120,
+      waitForToolsListed: (sig) =>
+        new Promise<void>((_resolve, reject) => {
+          sig.addEventListener("abort", () => reject(sig.reason), { once: true });
+        }),
+    });
+    expect(await timedOut.ended).toEqual({ kind: "failed", reason: "tools-unavailable" });
+    expect(await sent("session/prompt")).toEqual([]);
+    expect(await sent("session/delete")).toHaveLength(1);
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
+    expect(await readdir(scratchRoot)).toEqual([]);
+    expect(warn).toHaveBeenCalled();
+
+    // 3b. Timeout on a RESUMED session -> FAILS CLOSED with tools-unavailable, NEVER sends
+    // session/prompt OR session/delete, and preserves the existing session in sessions.json.
+    await mode("");
+    expect(
+      await converse({
+        opencodeScratchRoot: scratchRoot,
+        waitForToolsListed: () => Promise.resolve(),
+      }).ended,
+    ).toEqual({ kind: "finished", reply: "Done." });
+    const existingSessions = JSON.parse(
+      await readFile(join(bin, "sessions.json"), "utf8"),
+    ) as string[];
+    expect(existingSessions).toHaveLength(1);
+    await clearRequests();
+    const resumedTimeout = converse({
+      resume: true,
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 120,
+      waitForToolsListed: (sig) =>
+        new Promise<void>((_resolve, reject) => {
+          sig.addEventListener("abort", () => reject(sig.reason), { once: true });
+        }),
+    });
+    expect(await resumedTimeout.ended).toEqual({ kind: "failed", reason: "tools-unavailable" });
+    expect(await sent("session/prompt")).toEqual([]);
+    expect(await sent("session/delete")).toEqual([]);
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual(
+      existingSessions,
+    );
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 3c. Stop during waitForToolsListed on a NEW session rejects at once (not tools-unavailable),
+    // never prompts, and deletes the session it opened, so none is left that nothing tracks.
+    const keptFile = join(conversations, ".opencode-sessions", `${KEY}.json`);
+    const keptIds = async () => JSON.parse(await readFile(keptFile, "utf8")) as string[];
+    const fakeSessions = async () =>
+      JSON.parse(await readFile(join(bin, "sessions.json"), "utf8")) as string[];
+    const neverReady = (sig: AbortSignal) =>
+      new Promise<void>((_resolve, reject) => {
+        sig.addEventListener("abort", () => reject(sig.reason), { once: true });
+      });
+    const keptBefore = await keptIds();
+    await clearRequests();
+    const stopDuringWait = new AbortController();
+    const stoppedRun = converse({
+      signal: stopDuringWait.signal,
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 60_000,
+      waitForToolsListed: neverReady,
+    });
+    await expect.poll(async () => (await sent("session/new")).length, { timeout: 10_000 }).toBe(1);
+    stopDuringWait.abort();
+    await expect(stoppedRun.ended).rejects.toThrow();
+    expect(await sent("session/prompt")).toEqual([]);
+    expect(await sent("session/delete")).toHaveLength(1);
+    expect(await fakeSessions()).toEqual(existingSessions);
+    expect(await keptIds()).toEqual(keptBefore);
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 3d. OpenCode quitting during waitForToolsListed on a NEW session fails at once (not after the
+    // wait's bound), never prompts, and the session it opened is deleted afterwards.
+    await clearRequests();
+    await mode("early-exit-after-session");
+    const earlyStartedAt = performance.now();
+    const earlyExit = converse({
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 60_000,
+      waitForToolsListed: neverReady,
+    });
+    expect(await earlyExit.ended).toEqual({ kind: "failed", reason: "other" });
+    expect(performance.now() - earlyStartedAt).toBeLessThan(30_000);
+    expect(await sent("session/prompt")).toEqual([]);
+    expect(await sent("session/delete")).toHaveLength(1);
+    expect(await fakeSessions()).toEqual(existingSessions);
+    expect(await keptIds()).toEqual(keptBefore);
+    expect(await readdir(scratchRoot)).toEqual([]);
+
+    // 3e. When that deletion fails too, the session is kept, so the conversation's purge deletes it.
+    await clearRequests();
+    await mode("early-exit-delete-fails");
+    expect(
+      await converse({
+        opencodeScratchRoot: scratchRoot,
+        opencodeToolsReadyMs: 60_000,
+        waitForToolsListed: neverReady,
+      }).ended,
+    ).toEqual({ kind: "failed", reason: "other" });
+    const [orphan] = (await fakeSessions()).filter((id) => !existingSessions.includes(id));
+    expect(orphan).toMatch(/^ses_/);
+    expect(await keptIds()).toEqual([...keptBefore, orphan]);
+
+    // 3f. A RESUMED session stopped, or whose OpenCode quits, during the wait is never deleted.
+    await mode("");
+    const sessionsBefore = await fakeSessions();
+    await clearRequests();
+    const stopResumed = new AbortController();
+    const resumedStopped = converse({
+      resume: true,
+      signal: stopResumed.signal,
+      opencodeScratchRoot: scratchRoot,
+      opencodeToolsReadyMs: 60_000,
+      waitForToolsListed: neverReady,
+    });
+    await expect
+      .poll(async () => (await sent("session/resume")).length, { timeout: 10_000 })
+      .toBe(1);
+    stopResumed.abort();
+    await expect(resumedStopped.ended).rejects.toThrow();
+    await mode("early-exit-after-session");
+    expect(
+      await converse({
+        resume: true,
+        opencodeScratchRoot: scratchRoot,
+        opencodeToolsReadyMs: 60_000,
+        waitForToolsListed: neverReady,
+      }).ended,
+    ).toEqual({ kind: "failed", reason: "other" });
+    expect(await sent("session/prompt")).toEqual([]);
+    expect(await sent("session/delete")).toEqual([]);
+    expect(await fakeSessions()).toEqual(sessionsBefore);
+    expect(await readdir(scratchRoot)).toEqual([]);
+    await mode("");
+
+    // 4. Real serveConnection notifies toolsListed(grant) once a grant connection completes tools/list.
+    const toServer = new PassThrough();
+    const toClient = new PassThrough();
+    const serverSide = new Duplex({
+      read() {},
+      write(chunk, encoding, callback) {
+        toClient.write(chunk, encoding, callback);
+      },
+      final(callback) {
+        toClient.end(callback);
+      },
+    });
+    toServer.on("data", (chunk) => serverSide.push(chunk));
+    toServer.on("end", () => serverSide.push(null));
+    const listedGrants: string[] = [];
+    serveConnection(serverSide, {
+      open: async () => ({
+        pairingId: "p1",
+        grant: "grant-key-3966",
+        access: {} as AgentAccess,
+      }),
+      modelReady: async () => false,
+      version: "1.0.0",
+      paired: () => {},
+      toolsListed: (grant) => listedGrants.push(grant),
+      reportError: () => {},
+    });
+    const responses: string[] = [];
+    toClient.on("data", (chunk: Buffer) => responses.push(chunk.toString("utf8")));
+    toServer.write(`${JSON.stringify({ incarnamind: 1, token: "im_test" })}\n`);
+    toServer.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "opencode", version: "2.4.2" },
+        },
+      })}\n`,
+    );
+    await expect.poll(() => responses.join("")).toContain('"id":1');
+    expect(listedGrants).toEqual([]);
+    toServer.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })}\n`,
+    );
+    await expect.poll(() => listedGrants).toEqual(["grant-key-3966"]);
+    serverSide.destroy();
+  });
+
+  // protects=direct incarnamind_note_<tool> updates emit progress({kind:"tool",name}) once on pending (or zero-arg in_progress) and progress({kind:"tool",name,input}) once on in_progress while suppressing all kind:"own" external command steps (#3966); fails_when=duplicate tool steps fire, zero-arg tools stay silent, or our Tools show as raw command steps
+  it("emits deduplicated live tool progress for direct incarnamind_note calls with zero own command steps", async () => {
+    await mode("conv-direct-tools");
+    const run = converse();
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Read doc-1 directly." });
+    expect(run.steps.filter((step) => step.kind === "tool")).toEqual([
+      { kind: "tool", name: "read_passages" },
+      { kind: "tool", name: "read_passages", input: { documentId: "doc-1", cited: true } },
+      { kind: "tool", name: "list_minds" },
+    ]);
+    expect(run.steps.filter((step) => step.kind === "own")).toEqual([]);
+  });
+
+  // protects=finished calls' outputs don't count towards the run's size limit (#3955): reads whose outputs together pass the limit still finish, a late repeat of a finished call shows nothing more, and what the run still holds (calls being written) past the limit stops it; fails_when=a long full read of many Documents is stopped for its finished outputs, or the limit no longer bounds what the run holds
+  it("counts only what a run holds towards its size limit, not finished calls' outputs", async () => {
+    await mode("conv-big-reads");
+    const reads = converse({ maxRunBytes: 200_000 });
+    expect(await reads.ended).toEqual({ kind: "finished", reply: "Read twelve Documents." });
+    expect(reads.steps.filter((step) => step.kind === "tool" && step.input)).toHaveLength(12);
+    expect(reads.steps.filter((step) => step.kind === "own")).toEqual([]);
+
+    await mode("conv-big-kept");
+    expect(await converse({ maxRunBytes: 200_000 }).ended).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
   });
 });

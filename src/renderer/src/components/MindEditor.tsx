@@ -119,9 +119,11 @@ import { MeetingNotes } from "../editor/meetingNotes";
 import {
   CompareSheetSlotContext,
   ComposerDockContext,
+  FigureRowsContext,
   MindIdContext,
   PageSlotsContext,
   SignOffsContext,
+  WordPageContext,
 } from "../editor/mindContext";
 import {
   MyNotes,
@@ -864,16 +866,17 @@ function MindEditorView({
     [schedule, doc],
   );
   const signOffRecords = useSignOffs(doc);
-  const signOffs = useMemo(() => ({ records: signOffRecords, rows }), [signOffRecords, rows]);
   const figureContexts = useMemo(
     () => (rows ? new Map(rows.map((row) => [row.id, row.context ?? ""])) : null),
     [rows],
   );
-  // The latest schedule, even one change behind: a total keeps its live footing until the next is
-  // read, rather than showing the one stored when its check landed meanwhile (#2998).
+  // The latest schedule's rows, even one change behind: a total keeps its live footing until the
+  // next is read, rather than showing the one stored when its check landed meanwhile (#2998). A
+  // schedule that changes no row keeps the footing too, or every check would be read again (#3943).
+  const scheduleRows = schedule?.mindId === mindId ? schedule.rows : null;
   const footing = useMemo<NoteFooting>(
-    () => (schedule?.mindId === mindId ? footingOfRows(schedule.rows) : "not-yet-known"),
-    [schedule, mindId],
+    () => (scheduleRows ? footingOfRows(scheduleRows) : "not-yet-known"),
+    [scheduleRows],
   );
   const figurePlaces = useMemo(
     () =>
@@ -1298,6 +1301,12 @@ function MindEditorView({
   const frame = useRef<HTMLDivElement>(null);
   useClickBelowNote(editor, frame);
   const wordLook = useWordLookStyle(doc, mindId, editor);
+  const setOnPaper = useContext(WordPageContext);
+  const onPaper = wordLook !== null;
+  useLayoutEffect(() => {
+    setOnPaper(onPaper);
+    return () => setOnPaper(false);
+  }, [setOnPaper, onPaper]);
   // A read-only copy sends nothing to the core, so a switch there wouldn't be remembered.
   useEffect(() => (readOnly ? undefined : holdShownPage(mindId, doc)), [mindId, doc, readOnly]);
   useEffect(
@@ -1349,153 +1358,157 @@ function MindEditorView({
 
   return (
     <MindIdContext.Provider value={mindId}>
-      <SignOffsContext.Provider value={signOffs}>
-        {slots.top &&
-          createPortal(
-            <>
-              <WordImportProgress doc={doc} />
-              <OriginalNotAdded mindId={mindId} />
-            </>,
-            slots.top,
-          )}
-        {slots.menu &&
-          createPortal(
-            <>
-              {reviewing && slots.reviewShown !== "beside" && (
-                <ReviewFold editor={editor} mindId={mindId} />
+      <SignOffsContext.Provider value={signOffRecords}>
+        <FigureRowsContext.Provider value={rows}>
+          {slots.top &&
+            createPortal(
+              <>
+                <WordImportProgress doc={doc} />
+                <OriginalNotAdded mindId={mindId} />
+              </>,
+              slots.top,
+            )}
+          {slots.menu &&
+            createPortal(
+              <>
+                {reviewing && slots.reviewShown !== "beside" && (
+                  <ReviewFold editor={editor} mindId={mindId} />
+                )}
+                <div ref={setHeadSlot} data-testid="note-head-badge" className="note-head-badge" />
+                <CommentsButton editor={editor} mindId={mindId} doc={doc} />
+                {!readOnly && <NoteConversationButton mindId={mindId} />}
+              </>,
+              slots.menu,
+            )}
+          {slots.more &&
+            createPortal(
+              <PageMenu
+                editor={editor}
+                doc={doc}
+                mindId={mindId}
+                verification={verification}
+                readOnly={readOnly}
+                revealEditor={revealEditor}
+              />,
+              slots.more,
+            )}
+          {slots.review &&
+            reviewing &&
+            (slots.reviewShown === "beside" || slots.reviewShown === "over") &&
+            createPortal(
+              <ReviewPane editor={editor} mindId={mindId} over={slots.reviewShown === "over"} />,
+              slots.review,
+            )}
+          {/* The quiet first open shows the example's text alone (#856). */}
+          {slots.count &&
+            countShown &&
+            !(firstOpen && isExample) &&
+            createPortal(<WordCount editor={editor} doc={doc} />, slots.count)}
+          {!readOnly &&
+            slots.ask &&
+            createPortal(<NoteAsk mindId={mindId} editor={editor} />, slots.ask)}
+          {badgeTarget &&
+            createPortal(
+              <CheckBadge editor={editor} doc={doc} mindId={mindId} verification={verification} />,
+              badgeTarget,
+            )}
+          {readOnly && <MindNotice kind="read-only" />}
+          <div
+            ref={frame}
+            className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
+          >
+            {wordLook && <style>{wordLook.css}</style>}
+            {wordLook && <WordTableFades frame={frame} />}
+            {!readOnly && <ProposalBars editor={editor} mindId={mindId} />}
+            {typedNone && (
+              <p data-testid="my-notes-empty" className="my-notes-empty">
+                {t("meetings.mine.empty")}
+              </p>
+            )}
+            <BlockHandle editor={editor} enabled={!readOnly}>
+              <OpinionMenu editor={editor} mindId={mindId} doc={doc}>
+                <EditorContent editor={editor} />
+              </OpinionMenu>
+            </BlockHandle>
+            {meeting?.kind === "meeting" && (
+              <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
+            )}
+            {/* An example is asked at its foot, as a Note of the User's own is (#3791). */}
+            {!readOnly && !isExample && (
+              <EndHint editor={editor} text={hintText} onAsk={askOnLine} />
+            )}
+            <MarginChecks editor={editor} mind={{ id: mindId, doc }} />
+            <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
+            <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
+            {!readOnly && <TableMenu editor={editor} />}
+            {!readOnly && <ListMenu editor={editor} />}
+            <FootnoteArea editor={editor} citationView={citationView} />
+            {(style !== "numbered" || styleChoice.bibliography) && (
+              <ReferencesBlock
+                mindId={mindId}
+                editor={editor}
+                readOnly={readOnly}
+                byDefault={styleChoice.chosen === null && style !== "numbered"}
+              />
+            )}
+            {!readOnly &&
+              styleChoice.chosen === null &&
+              style === "numbered" &&
+              !styleChoice.promptDismissed && (
+                <CitationStylePrompt mindId={mindId} editor={editor} doc={doc} />
               )}
-              <div ref={setHeadSlot} data-testid="note-head-badge" className="note-head-badge" />
-              <CommentsButton editor={editor} mindId={mindId} doc={doc} />
-              {!readOnly && <NoteConversationButton mindId={mindId} />}
-            </>,
-            slots.menu,
-          )}
-        {slots.more &&
-          createPortal(
-            <PageMenu
+          </div>
+          {guide && <StartGuide mindId={mindId} />}
+          {sheetSlot &&
+            comparing &&
+            !readOnly &&
+            createPortal(<CompareSheet mindId={mindId} doc={doc} editor={editor} />, sheetSlot)}
+          {!readOnly && (
+            <SelectionMenu
               editor={editor}
-              doc={doc}
-              mindId={mindId}
-              verification={verification}
-              readOnly={readOnly}
-              revealEditor={revealEditor}
-            />,
-            slots.more,
-          )}
-        {slots.review &&
-          reviewing &&
-          (slots.reviewShown === "beside" || slots.reviewShown === "over") &&
-          createPortal(
-            <ReviewPane editor={editor} mindId={mindId} over={slots.reviewShown === "over"} />,
-            slots.review,
-          )}
-        {/* The quiet first open shows the example's text alone (#856). */}
-        {slots.count &&
-          countShown &&
-          !(firstOpen && isExample) &&
-          createPortal(<WordCount editor={editor} doc={doc} />, slots.count)}
-        {!readOnly &&
-          slots.ask &&
-          createPortal(<NoteAsk mindId={mindId} editor={editor} />, slots.ask)}
-        {badgeTarget &&
-          createPortal(
-            <CheckBadge editor={editor} doc={doc} mindId={mindId} verification={verification} />,
-            badgeTarget,
-          )}
-        {readOnly && <MindNotice kind="read-only" />}
-        <div
-          ref={frame}
-          className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
-        >
-          {wordLook && <style>{wordLook.css}</style>}
-          {wordLook && <WordTableFades frame={frame} />}
-          {!readOnly && <ProposalBars editor={editor} mindId={mindId} />}
-          {typedNone && (
-            <p data-testid="my-notes-empty" className="my-notes-empty">
-              {t("meetings.mine.empty")}
-            </p>
-          )}
-          <BlockHandle editor={editor} enabled={!readOnly}>
-            <OpinionMenu editor={editor} mindId={mindId} doc={doc}>
-              <EditorContent editor={editor} />
-            </OpinionMenu>
-          </BlockHandle>
-          {meeting?.kind === "meeting" && (
-            <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
-          )}
-          {/* An example is asked at its foot, as a Note of the User's own is (#3791). */}
-          {!readOnly && !isExample && <EndHint editor={editor} text={hintText} onAsk={askOnLine} />}
-          <MarginChecks editor={editor} mind={{ id: mindId, doc }} />
-          <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
-          <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
-          {!readOnly && <TableMenu editor={editor} />}
-          {!readOnly && <ListMenu editor={editor} />}
-          <FootnoteArea editor={editor} citationView={citationView} />
-          {(style !== "numbered" || styleChoice.bibliography) && (
-            <ReferencesBlock
-              mindId={mindId}
-              editor={editor}
-              readOnly={readOnly}
-              byDefault={styleChoice.chosen === null && style !== "numbered"}
+              ai={formatsOnly ? undefined : aiActions}
+              edit={formatsOnly ? undefined : editField}
+              comment={{
+                run: (current) => commentOnSelection(current, mindId, doc),
+              }}
             />
           )}
-          {!readOnly &&
-            styleChoice.chosen === null &&
-            style === "numbered" &&
-            !styleChoice.promptDismissed && (
-              <CitationStylePrompt mindId={mindId} editor={editor} doc={doc} />
-            )}
-        </div>
-        {guide && <StartGuide mindId={mindId} />}
-        {sheetSlot &&
-          comparing &&
-          !readOnly &&
-          createPortal(<CompareSheet mindId={mindId} doc={doc} editor={editor} />, sheetSlot)}
-        {!readOnly && (
-          <SelectionMenu
+          {!readOnly && cite && (
+            <CiteSearch
+              key={`${cite.from}:${cite.to}`}
+              place={cite}
+              mindId={mindId}
+              doc={doc}
+              onDone={() => setCite(null)}
+            />
+          )}
+          <AskedComment
             editor={editor}
-            ai={formatsOnly ? undefined : aiActions}
-            edit={formatsOnly ? undefined : editField}
-            comment={{
-              run: (current) => commentOnSelection(current, mindId, doc),
-            }}
-          />
-        )}
-        {!readOnly && cite && (
-          <CiteSearch
-            key={`${cite.from}:${cite.to}`}
-            place={cite}
             mindId={mindId}
             doc={doc}
-            onDone={() => setCite(null)}
+            fallback={slots.menu}
+            readOnly={readOnly}
           />
-        )}
-        <AskedComment
-          editor={editor}
-          mindId={mindId}
-          doc={doc}
-          fallback={slots.menu}
-          readOnly={readOnly}
-        />
-        {!readOnly && <LinkBubble editor={editor} />}
-        {findShown && (
-          <FindBar editor={editor} onClose={() => useMindTools.getState().hideFind()} />
-        )}
-        <NoteOutline
-          editor={editor}
-          mindId={mindId}
-          buttonSlot={slots.outlineButton}
-          panelSlot={slots.outline}
-        />
-        <FootnotePopover editor={editor} citationView={citationView} />
-        {editingMath !== null && (
-          <MathEditor
-            key={editingMath}
+          {!readOnly && <LinkBubble editor={editor} />}
+          {findShown && (
+            <FindBar editor={editor} onClose={() => useMindTools.getState().hideFind()} />
+          )}
+          <NoteOutline
             editor={editor}
-            pos={editingMath}
-            onClose={() => setEditingMath(null)}
+            mindId={mindId}
+            buttonSlot={slots.outlineButton}
+            panelSlot={slots.outline}
           />
-        )}
+          <FootnotePopover editor={editor} citationView={citationView} />
+          {editingMath !== null && (
+            <MathEditor
+              key={editingMath}
+              editor={editor}
+              pos={editingMath}
+              onClose={() => setEditingMath(null)}
+            />
+          )}
+        </FigureRowsContext.Provider>
       </SignOffsContext.Provider>
     </MindIdContext.Provider>
   );

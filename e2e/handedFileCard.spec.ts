@@ -76,7 +76,7 @@ const TIDES = buildPdf([
   },
 ]);
 const FINANCE =
-  "# Finance notes\n\nRent for 2026 is 14000 and for 2027 14000.\n\nInsurance for 2026 is 2200 and for 2027 2500.\n";
+  "# Finance notes\n\nRent for 2026 is 14000 and for 2027 14000.\n\nOffice insurance for 2026 is 2200 and for 2027 2500.\n";
 
 /** A deck: its title slide, a slide with a wrong figure, and one with another. */
 const DECK = plainDeck([
@@ -101,7 +101,7 @@ function budget(): Buffer {
     .text("A2", "Rent")
     .number("B2", 14000)
     .number("C2", 14000)
-    .text("A3", "Insurance")
+    .text("A3", "Office insurance")
     .number("B3", 2200)
     .number("C3", 2300)
     .text("A4", "Total")
@@ -146,7 +146,7 @@ for (const language of ["en", "zh-CN"] as const) {
             "Claude Code made this for you to check; it isn’t a source until you cite it.",
           cite: "Cite this Document",
           differs: "Total · 2027: saved 17,300, worked out 16,300",
-          needLook: "2 need a look",
+          needLook: "3 need a look",
         }
       : {
           slides: ["第 1 张幻灯片", "第 2 张幻灯片", "第 3 张幻灯片"],
@@ -156,7 +156,7 @@ for (const language of ["en", "zh-CN"] as const) {
           handedHint: "Claude Code 制作的文件，供你核对；你引用它之前，它不作为来源。",
           cite: "作为引用来源",
           differs: "Total · 2027：保存的是 17,300，重新计算为 16,300",
-          needLook: "2 条需要留意",
+          needLook: "3 条需要留意",
         };
 
   test(`a deck and a workbook Claude Code handed over (${language}): the card asks Claude Code, and the Note marks the slides`, async () => {
@@ -254,7 +254,7 @@ for (const language of ["en", "zh-CN"] as const) {
         frontMind(window).locator('[data-testid="claim-mark"][data-check="contradicted"]').first(),
       );
       await expect(window.getByTestId("claim-card").getByTestId("claim-sentence")).toContainText(
-        "Insurance | 2200 | 2300",
+        "Office insurance | 2200 | 2300",
       );
       await shot(window, `handed-row-card-${language}`);
     } finally {

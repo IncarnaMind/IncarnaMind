@@ -9013,8 +9013,8 @@ export type VerifyDocumentResult =
   | { ok: true; mind: Mind; documentId: string }
   /** A workbook: its sheets, to choose one (and a range) to check (#3278); nothing was made. */
   | { ok: false; reason: "choose-sheet"; documentId: string; sheets: WorkbookSheetChoice[] }
-  /** A workbook's sheet or range holds more typed-in numbers than one check takes (#3278). */
-  | { ok: false; reason: "too-many"; typed: number; most: number }
+  /** A workbook's sheet or range holds more typed-in numbers or checkable items than one check takes (#3278, #3920). */
+  | { ok: false; reason: "too-many"; typed: number; most: number; kind?: "items" }
   /** The range isn't one ("B2:M40"), or the sheet isn't in the workbook (#3278). */
   | { ok: false; reason: "range" }
   /**
@@ -13700,7 +13700,11 @@ export type NoteTurnProblem =
   /** It landed with what it had said, the work it put in the background stopped unfinished (#3897). */
   | "background-stopped"
   /** OpenCode's inherited `OPENCODE_CONFIG_CONTENT` environment variable is not valid JSON (#3653). */
-  | "bad-config";
+  | "bad-config"
+  /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
+  | "tools-unavailable"
+  /** A path IncarnaMind hands the agent holds characters it can't take (#3966). */
+  | "unusable-path";
 
 /**
  * How a request at a Note's foot went to the User's own AI: "started", in the background; "sent",
