@@ -80,7 +80,10 @@ import type {
   JudgedSentence,
   LandedCheck,
   NotJudgedReason,
+  SheetDeliveryRecord,
+  SheetDeliveryStore,
 } from "../answers/checks/judgedOutside";
+import { NOTHING_LEFT_TASK } from "../answers/checks/judgedOutside";
 import type { NotAskedReason, OutsideCheck } from "../answers/checks/mindCheck";
 import type { AnswerDocuments } from "../answers/citations";
 import type { Citing } from "../answers/citing";
@@ -133,6 +136,7 @@ import { type Looking, lookingParts } from "./ask";
 import {
   type AskedChecks,
   type CallHears,
+  type CheckRefusalCause,
   type RunGrant,
   replyTurnIdOf,
   type SelectedInBlock,
@@ -215,6 +219,19 @@ import {
   resultSize,
   safeSlice,
 } from "./resultBound";
+import {
+  addCoveredRange,
+  buildSheetFramingPlan,
+  firstUncoveredOffset,
+  flattenFramingSheets,
+  orderFramingSheets,
+  packWorkbookSheets,
+  type SheetFramingInput,
+  type SheetFramingPlan,
+  type SheetLineEntry,
+  sheetEntryKeys,
+  sheetNameOfCellRef,
+} from "./sheetParts";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
@@ -547,6 +564,10 @@ export interface AgentCheckMindInput {
 export interface AgentCheckYourselfInput extends AgentCheckMindInput {
   /** Every sentence, its result or not: the agent judges the Note again. */
   again?: boolean;
+  /** Row offset from `sheetsNext` to read the next part of a large workbook's sheets before judging (#3974). */
+  sheetsFrom?: number;
+  /** Optional task id when reading remaining sheet parts with `sheetsFrom` (#3974). */
+  task?: string;
 }
 
 /** A claim of a checked Note that needs a look, isn't checked or can be cited. */
@@ -628,6 +649,7 @@ export interface AgentCheckSentence {
   cell?: string;
   row?: string;
   column?: string;
+  rowText?: string;
   /** The `ref` of each Passage its Citations quote, then of those a search for its words found. */
   passages?: string[];
   /** The [cite:…] of each quote it cites, as `report_check` takes it. */
@@ -656,6 +678,8 @@ export interface AgentCheckTask {
   left?: number;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
+  /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
+  sheetsNext?: number;
   /** Present when any Document in the Note's scope was read in part (#3962). */
   notRead?: string;
   /** With no sentence left, the results the Note holds (#3465). */
@@ -716,6 +740,43 @@ export interface AgentReported {
   left?: number;
   /** Updated workbook sheet context when the sheets changed since the last draw (#3920). */
   sheets?: string[];
+  /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
+  sheetsNext?: number;
+}
+
+/** Sentences drawn from a shared check, with the workbook sheets this connection is still to be given (#3974). */
+interface DrawnTask {
+  task: string;
+  frames?: AgentCheckFrame[];
+  sentences: AgentCheckSentence[];
+  passages: AgentCheckPassage[];
+  /** How to judge them, when it depends on whether any is framed (#3973). */
+  how?: string;
+  sheets?: string[];
+  framingSheets?: string[];
+  sheetFraming?: readonly SheetFramingInput[];
+  /** Sheets this connection was given whole for an earlier task, which count as given for this one. */
+  inheritedSheets?: {
+    sheetsKey: string;
+    framingSheets: readonly string[];
+    plan?: SheetFramingPlan;
+    requiredEnd: number;
+    totalEntries: number;
+  };
+}
+
+/** What a draw puts in a Tool's result: its sentences, and the part of its sheets that fits (#3974). */
+interface DrawnPart {
+  task: string;
+  frames?: AgentCheckFrame[];
+  sentences: AgentCheckSentence[];
+  passages: AgentCheckPassage[];
+  left: number;
+  how?: string;
+  sheets?: string[];
+  sheetsNext?: number;
+  /** Sheets whose rows past the cap are left to read with `sheetsFrom`, one line each. */
+  sheetNotes?: readonly string[];
 }
 
 /** Code to run over a sheet's or CSV file's rows, or the Library's lists, as `run_analysis` takes it. */
@@ -1135,7 +1196,8 @@ export interface AgentAccessDeps {
   ): Promise<OutsideCheck>;
   /**
    * A Note's sentences that hold no result yet, or with `every` all it judges, results or not, when
-   * its Check searches none but `documentIds`.
+   * its Check searches none but `documentIds`; with `runKey`, none that run ended with evidence it
+   * couldn't keep.
    */
   checkTask(
     mindId: string,
@@ -1144,7 +1206,20 @@ export interface AgentAccessDeps {
     libraryVersion?: string | null,
     draw?: { share: CheckShare; most: number },
     peek?: boolean,
+    runKey?: string,
   ): Judged<CheckTask>;
+  /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
+  checkSheets?(
+    mindId: string,
+    documentIds: ReadonlySet<string>,
+    libraryVersion?: string | null,
+  ): Judged<{
+    sheets: string[];
+    framingSheets: string[];
+    sheetFraming?: readonly SheetFramingInput[];
+  }>;
+  /** Core-owned per-task sheet delivery store shared across connections of a run (#3974). */
+  sheetDelivery?: SheetDeliveryStore;
   /** Marks a task's sentences with what the agent `agent` judged of them. */
   landJudged(
     mindId: string,
@@ -1154,7 +1229,12 @@ export interface AgentAccessDeps {
     judged: readonly JudgedSentence[],
     libraryVersion?: string | null,
     share?: CheckShare,
+    runKey?: string,
   ): Judged<LandedCheck>;
+  /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
+  finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
+  /** Clears per-run refusal history when a new check starts on the same connection (#3961). */
+  clearOutsideRun?(runKey: string): void;
   /** Gives the sentences a drawn task holds with no result back to its share, for another draw. */
   giveBack(task: string, share: CheckShare): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
@@ -1199,7 +1279,8 @@ export interface AgentAccessDeps {
   requests: Pick<AgentRequests, "ofPairing" | "markRead" | "forMind"> &
     Partial<Pick<AgentRequests, "byId">>;
   /** The checks the User asked of an agent, for a Note it may not have written (./askedChecks). */
-  askedChecks: Pick<AskedChecks, "holds" | "end">;
+  askedChecks: Pick<AskedChecks, "holds" | "end" | "recordReportRefusal" | "clearReportRefusals"> &
+    Partial<Pick<AskedChecks, "runId">>;
   /** Keeps a call for the pairing's activity list, with the request it read. */
   record(activity: Omit<AgentActivity, "id" | "at" | "request">, requestId?: string): void;
   /** A message in the interface language. */
@@ -2970,7 +3051,8 @@ export function createAgentAccess(
    * Names each part of a Passage shown once, as many whole sentences as fit the bound (#3941): a
    * Passage shown around another sentence's words is another part, as it may not hold this one's.
    * A sentence too long alone even without Passages is never cut — its number is returned in
-   * `tooLong` to be marked Not checked when `!allowEmpty`.
+   * `tooLong` to be marked Not checked when `!allowEmpty`. `fits` is narrower than the bound when
+   * part of it is kept for a workbook's sheets (#3974).
    */
   const fitted = (
     found: Awaited<ReturnType<typeof withPassages>>,
@@ -2981,6 +3063,7 @@ export function createAgentAccess(
     ) => object,
     frameById: ReadonlyMap<number, AgentCheckFrame>,
     allowEmpty = false,
+    fits: (value: object) => boolean = resultFits,
   ) => {
     const shown = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
     const refs = new Map<string, string>();
@@ -3021,18 +3104,18 @@ export function createAgentAccess(
       let given = givenOf();
       if (
         sentences.length > 0 &&
-        !resultFits(build([...sentences, given], [...passages, ...added], withFrame))
+        !fits(build([...sentences, given], [...passages, ...added], withFrame))
       ) {
         break;
       }
       if (sentences.length === 0) {
         // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
-        while (added.length > 0 && !resultFits(build([given], added, withFrame))) {
+        while (added.length > 0 && !fits(build([given], added, withFrame))) {
           const dropped = added.pop();
           if (dropped) named.splice(named.indexOf(dropped.ref), 1);
           given = givenOf();
         }
-        if (!resultFits(build([given], added, withFrame))) {
+        if (!fits(build([given], added, withFrame))) {
           if (allowEmpty) break;
           tooLong.push(sentence.n);
           consumed += 1;
@@ -3058,6 +3141,146 @@ export function createAgentAccess(
    * sentences gives back those of it that have no result yet, so none is left with no run.
    */
   let heldTask: string | null = null;
+  /** Direct (non-shared) check task this connection last received per Note, for `sheetsFrom` continuations (#3974). */
+  const lastDirectTaskByMind = new Map<string, string>();
+  /** This connection, in the record of each task's sheet parts it was given (#3974). */
+  const connection = deps.newId();
+  const fallbackSheetDeliveries = new Map<string, SheetDeliveryRecord>();
+  const fallbackNonWorkbookTasks = new Set<string>();
+  const sheetDelivery: SheetDeliveryStore = deps.sheetDelivery ?? {
+    isWorkbookTask: (task) => !fallbackNonWorkbookTasks.has(task),
+    record: (entry) => {
+      fallbackSheetDeliveries.set(entry.task, entry);
+    },
+    forTask: (_connection, task) => fallbackSheetDeliveries.get(task),
+  };
+  /** Framing entry keys already delivered to this connection under `lastSheetsKey` (#3974). */
+  let deliveredEntryKeys = new Set<string>();
+  const prioritySheetsFor = (items: readonly { cell?: string }[]): string[] => {
+    const names: string[] = [];
+    for (const item of items) {
+      const name = sheetNameOfCellRef(item.cell);
+      if (name && !names.includes(name)) names.push(name);
+    }
+    return names;
+  };
+  /**
+   * A line for each sheet whose rows past the cap are left to read with `sheetsFrom`, within a
+   * quarter of the bound: past that, one line names how many more and where they start (#3974).
+   */
+  const omittedSheetLines = (plan: SheetFramingPlan | undefined): string[] => {
+    const omitted = plan?.omittedCrossSheet ?? [];
+    const lines = omitted.map((item) =>
+      t("agents.check.sheetsOmitted", { sheet: item.sheet, rows: item.rows, from: item.from }),
+    );
+    const linesOf = (count: number) => {
+      const rest = omitted.length - count;
+      const first = omitted[count];
+      return rest > 0 && first
+        ? [
+            ...lines.slice(0, count),
+            t(
+              rest === 1
+                ? "agents.check.sheetsOmittedMore.one"
+                : "agents.check.sheetsOmittedMore.other",
+              { count: rest, from: first.from },
+            ),
+          ]
+        : lines;
+    };
+    return fitWhileBound(lines.length, linesOf, {
+      tokens: Math.floor(bound.tokens / 4),
+      bytes: Math.floor(bound.bytes / 4),
+    }).result;
+  };
+  /** `how` with what is left of a workbook's sheets to read before judging, first (#3974). */
+  const withSheetNotes = (
+    how: string,
+    sheetsNext: number | undefined,
+    notes: readonly string[] = [],
+  ): string => {
+    const prefixes = [
+      ...(sheetsNext !== undefined ? [t("agents.check.sheetsMore", { from: sheetsNext })] : []),
+      ...notes,
+    ];
+    return prefixes.length > 0 ? `${prefixes.join("\n")}\n\n${how}` : how;
+  };
+  const planOfDelivery = (delivery: SheetDeliveryRecord): SheetFramingPlan | undefined =>
+    delivery.plan as SheetFramingPlan | undefined;
+  const recordDeliveredEntries = (
+    sheetsKey: string,
+    entries: readonly SheetLineEntry[],
+    start: number,
+    end: number,
+  ) => {
+    if (sheetsKey === "") return;
+    if (sheetsKey !== lastSheetsKey) {
+      lastSheetsKey = sheetsKey;
+      deliveredEntryKeys = new Set();
+    }
+    const keys = sheetEntryKeys(entries);
+    for (let i = Math.max(0, start); i < Math.min(end, keys.length); i++) {
+      const key = keys[i];
+      if (key !== undefined) deliveredEntryKeys.add(key);
+    }
+  };
+  const recordSheetDelivery = (
+    mindId: string,
+    task: string,
+    pairingId: string,
+    framingSheets: readonly string[],
+    plan: SheetFramingPlan | undefined,
+    totalEntries: number,
+    deliveredEnd: number,
+    usedFraming: boolean,
+    sheetsKey = "",
+  ) => {
+    const requiredEnd = plan ? plan.autoEnd : totalEntries;
+    const covered: [number, number][] = deliveredEnd > 0 ? [[0, deliveredEnd]] : [];
+    const entries = plan ? plan.entries : flattenFramingSheets(framingSheets);
+    if (sheetsKey !== "") {
+      recordDeliveredEntries(sheetsKey, entries, 0, usedFraming ? deliveredEnd : entries.length);
+    }
+    sheetDelivery.record({
+      mindId,
+      task,
+      connection,
+      pairingId,
+      framingSheets,
+      plan,
+      sheetsKey,
+      requiredEnd,
+      totalEntries,
+      covered,
+      stale: false,
+    });
+  };
+  /**
+   * The bound a result's sentences are fitted to beside a workbook's sheets (#3974): sheets taking
+   * at most half of what `fixed` leaves go whole beside them; larger ones leave the sentences half
+   * of it, and are given in parts in the rest.
+   */
+  const sentencesBesideSheets = (
+    fixed: object,
+    sheets: readonly string[],
+  ): { whole: boolean; within: ResultBound } => {
+    const used = resultSize(fixed);
+    const room = {
+      tokens: Math.max(0, bound.tokens - used.tokens),
+      bytes: Math.max(0, bound.bytes - used.bytes),
+    };
+    const size = resultSize(sheets);
+    if (size.tokens <= room.tokens / 2 && size.bytes <= room.bytes / 2) {
+      return { whole: true, within: bound };
+    }
+    return {
+      whole: false,
+      within: {
+        tokens: bound.tokens - Math.ceil(room.tokens / 2),
+        bytes: bound.bytes - Math.ceil(room.bytes / 2),
+      },
+    };
+  };
   /** Every task this connection was given in a check IncarnaMind started, in the order given. */
   const tasksGiven: string[] = [];
   /** How many draws this connection made: each run's first is small, so its first marks come soon. */
@@ -3089,34 +3312,18 @@ export function createAgentAccess(
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
    * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
    * rest. Sentences too long even alone are marked Not checked ("too-long") instead of being cut.
+   * A workbook's sheets keep their room beside the sentences, for `packDrawn` to give (#3974).
    */
   const drawShared = async (
     pairing: AdmittedPairing,
     mindId: string,
     share: CheckShare,
     every: boolean,
-    build: (part: {
-      task: string;
-      frames?: AgentCheckFrame[];
-      sentences: AgentCheckSentence[];
-      passages: AgentCheckPassage[];
-      left: number;
-      how?: string;
-      sheets?: string[];
-    }) => object,
+    build: (part: DrawnPart) => object,
     allowEmpty = false,
     includeUnchangedSheets = false,
     howOf?: (framed: boolean) => string,
-  ): Promise<
-    Judged<{
-      task: string;
-      frames?: AgentCheckFrame[];
-      sentences: AgentCheckSentence[];
-      passages: AgentCheckPassage[];
-      how?: string;
-      sheets?: string[];
-    }>
-  > => {
+  ): Promise<Judged<DrawnTask>> => {
     const take = (most: number) =>
       deps.checkTask(mindId, checkReach(pairing), every, libraryVersionOf(pairing, mindId), {
         share,
@@ -3130,12 +3337,50 @@ export function createAgentAccess(
           : drawn;
       }
       draws += 1;
-      const { task, sheets, frames } = drawn.value;
+      const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
       const how = howOf?.(drawn.value.framed === true);
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
-      const sheetsKey = sheets ? JSON.stringify(sheets) : null;
+      if (!sheets || sheets.length === 0) {
+        fallbackNonWorkbookTasks.add(task);
+      }
+      const sheetsKey = sheets && sheets.length > 0 ? JSON.stringify(sheets) : null;
+      const buildRequiredFor = (sentencesToCheck: readonly { cell?: string }[]) => {
+        if (!sheets || sheets.length === 0) return null;
+        const priorities = prioritySheetsFor(sentencesToCheck);
+        const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+        if (sheetFraming && sheetFraming.length > 0) {
+          const plan = buildSheetFramingPlan(sheetFraming, priorities);
+          return {
+            framingSheets: orderedFraming,
+            plan,
+            required: plan.entries.slice(0, plan.autoEnd),
+            requiredEnd: plan.autoEnd,
+            totalEntries: plan.entries.length,
+          };
+        }
+        const entries = flattenFramingSheets(orderedFraming);
+        return {
+          framingSheets: orderedFraming,
+          plan: undefined,
+          required: entries,
+          requiredEnd: entries.length,
+          totalEntries: entries.length,
+        };
+      };
+      const isCoveredUnderLastKey = (sentencesToCheck: readonly { cell?: string }[]): boolean => {
+        if (sheetsKey === null || sheetsKey !== lastSheetsKey) return false;
+        const req = buildRequiredFor(sentencesToCheck);
+        if (!req || req.required.length === 0) return true;
+        return sheetEntryKeys(req.required).every((key) => deliveredEntryKeys.has(key));
+      };
       const sentSheets =
-        sheets && (includeUnchangedSheets || sheetsKey !== lastSheetsKey) ? sheets : undefined;
+        sheets &&
+        sheets.length > 0 &&
+        (includeUnchangedSheets || !isCoveredUnderLastKey(drawn.value.sentences))
+          ? sheets
+          : undefined;
+      const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
+      const sentSheetFraming = sentSheets ? sheetFraming : undefined;
       heldTask = task;
       tasksGiven.push(task);
       let read: Awaited<ReturnType<typeof withPassages>>;
@@ -3147,44 +3392,54 @@ export function createAgentAccess(
         if (heldTask === task) heldTask = null;
         throw error;
       }
-      let keptSheets = sentSheets;
-      if (keptSheets && keptSheets.length > 0 && read[0]) {
-        const sample = { ...read[0].sentence, passages: [] as string[] };
-        const sampleFrame = sample.frame !== undefined ? frameById.get(sample.frame) : undefined;
-        const probe = (useSheets: string[] | undefined) =>
+      const fitWith = (
+        sheetsPart: Pick<DrawnPart, "sheets" | "sheetsNext" | "sheetNotes">,
+        within: ResultBound,
+        emptyOk: boolean,
+      ) =>
+        fitted(
+          read,
+          (sentences, passages, sentFrames) =>
+            build({
+              task,
+              ...(sentFrames.length > 0 && { frames: sentFrames }),
+              sentences,
+              passages,
+              left: share.left + (drawn.value.sentences.length - sentences.length),
+              ...(how !== undefined && { how }),
+              ...sheetsPart,
+            }),
+          frameById,
+          emptyOk,
+          (value) => resultFitsBound(value, within),
+        );
+      let fit: ReturnType<typeof fitted>;
+      if (sentSheets) {
+        const sheetNotes = omittedSheetLines(
+          sentSheetFraming && sentSheetFraming.length > 0
+            ? buildSheetFramingPlan(sentSheetFraming, prioritySheetsFor(drawn.value.sentences))
+            : undefined,
+        );
+        const paged = { sheets: [], sheetsNext: Number.MAX_SAFE_INTEGER, sheetNotes };
+        const beside = sentencesBesideSheets(
           build({
             task,
-            ...(sampleFrame && { frames: [sampleFrame] }),
-            sentences: [sample],
+            sentences: [],
             passages: [],
-            left: share.left + drawn.value.sentences.length - 1,
+            left: share.left,
             ...(how !== undefined && { how }),
-            ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
-          });
-        if (!resultFits(probe(keptSheets))) {
-          const joined = keptSheets.join("\n\n");
-          const fittedSheets = fitWhile(joined.length, (chars) =>
-            probe(chars > 0 ? [`${safeSlice(joined, chars)}…`] : []),
-          );
-          keptSheets =
-            fittedSheets.count > 0 ? [`${safeSlice(joined, fittedSheets.count)}…`] : undefined;
-        }
-      }
-      const fit = fitted(
-        read,
-        (sentences, passages, sentFrames) =>
-          build({
-            task,
-            ...(sentFrames.length > 0 && { frames: sentFrames }),
-            sentences,
-            passages,
-            left: share.left + (drawn.value.sentences.length - sentences.length),
-            ...(how !== undefined && { how }),
-            ...(keptSheets && keptSheets.length > 0 && { sheets: keptSheets }),
+            ...paged,
           }),
-        frameById,
-        allowEmpty,
-      );
+          sentSheets,
+        );
+        fit = beside.whole
+          ? fitWith({ sheets: sentSheets, sheetNotes }, bound, true)
+          : fitWith(paged, beside.within, true);
+        // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
+        if (fit.sentences.length === 0) fit = fitWith(paged, bound, allowEmpty);
+      } else {
+        fit = fitWith({}, bound, allowEmpty);
+      }
       if (fit.consumed < drawn.value.sentences.length) {
         deps.trim(mindId, task, share, fit.consumed);
       }
@@ -3205,7 +3460,21 @@ export function createAgentAccess(
         }
       }
       if (fit.sentences.length > 0) {
-        if (sentSheets && keptSheets && keptSheets.length > 0) lastSheetsKey = sheetsKey;
+        const inherited =
+          !sentSheets && sheetsKey !== null
+            ? (() => {
+                const req = buildRequiredFor(fit.sentences);
+                return req
+                  ? {
+                      sheetsKey,
+                      framingSheets: req.framingSheets,
+                      plan: req.plan,
+                      requiredEnd: req.requiredEnd,
+                      totalEntries: req.totalEntries,
+                    }
+                  : undefined;
+              })()
+            : undefined;
         return {
           ok: true,
           value: {
@@ -3214,7 +3483,10 @@ export function createAgentAccess(
             sentences: fit.sentences,
             passages: fit.passages,
             ...(how !== undefined && { how }),
-            ...(keptSheets && keptSheets.length > 0 && { sheets: keptSheets }),
+            ...(sentSheets && { sheets: sentSheets }),
+            ...(sentFramingSheets && { framingSheets: sentFramingSheets }),
+            ...(sentSheetFraming && { sheetFraming: sentSheetFraming }),
+            ...(inherited && { inheritedSheets: inherited }),
           },
         };
       }
@@ -3225,6 +3497,81 @@ export function createAgentAccess(
       }
       if (heldTask === task) heldTask = null;
     }
+  };
+
+  /**
+   * A draw's result with its workbook's sheets in what is left of the bound, the rest in parts read
+   * with `sheetsFrom`, and what was handed out recorded for the task's report (#3974).
+   */
+  const packDrawn = <R extends object>(
+    mindId: string,
+    pairingId: string,
+    drawn: DrawnTask,
+    left: number,
+    build: (part: DrawnPart) => R,
+  ): R => {
+    const { sentences, passages, sheets, framingSheets, sheetFraming, inheritedSheets } = drawn;
+    const { task, frames, how } = drawn;
+    const head = {
+      task,
+      ...(frames && frames.length > 0 && { frames }),
+      ...(how !== undefined && { how }),
+    };
+    if (sheets && sheets.length > 0) {
+      const priorities = prioritySheetsFor(sentences);
+      const plan =
+        sheetFraming && sheetFraming.length > 0
+          ? buildSheetFramingPlan(sheetFraming, priorities)
+          : undefined;
+      const sheetNotes = omittedSheetLines(plan);
+      const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+      const packed = packWorkbookSheets({
+        sheets,
+        framingSheets: orderedFraming,
+        plan,
+        from: undefined,
+        buildResult: (partSheets, sheetsNext) =>
+          build({ ...head, sentences, passages, left, sheets: partSheets, sheetsNext, sheetNotes }),
+        maxTokens: bound.tokens,
+        maxBytes: bound.bytes,
+      });
+      recordSheetDelivery(
+        mindId,
+        task,
+        pairingId,
+        orderedFraming,
+        plan,
+        packed.totalEntries,
+        packed.deliveredEnd,
+        packed.usedFraming,
+        JSON.stringify(sheets),
+      );
+      return build({
+        ...head,
+        sentences,
+        passages,
+        left,
+        sheets: packed.sheets,
+        sheetsNext: packed.sheetsNext,
+        sheetNotes,
+      });
+    }
+    if (inheritedSheets) {
+      sheetDelivery.record({
+        mindId,
+        task,
+        connection,
+        pairingId,
+        framingSheets: inheritedSheets.framingSheets,
+        plan: inheritedSheets.plan,
+        sheetsKey: inheritedSheets.sheetsKey,
+        requiredEnd: inheritedSheets.requiredEnd,
+        totalEntries: inheritedSheets.totalEntries,
+        covered: inheritedSheets.requiredEnd > 0 ? [[0, inheritedSheets.requiredEnd]] : [],
+        stale: false,
+      });
+    }
+    return build({ ...head, sentences, passages, left });
   };
 
   /**
@@ -3909,6 +4256,137 @@ export function createAgentAccess(
         return new AgentRefusedError("changed", t("agents.check.taskChanged"));
     }
   };
+
+  const checkRunIds = new Map<string, string>();
+  const checkRunIdFor = (targetId: string): string => {
+    const existing = checkRunIds.get(targetId);
+    if (existing) return existing;
+    const created = deps.newId();
+    if (checkRunIds.size >= 200) {
+      const oldest = checkRunIds.keys().next().value;
+      if (oldest !== undefined) checkRunIds.delete(oldest);
+    }
+    checkRunIds.set(targetId, created);
+    return created;
+  };
+  const rotateCheckRunId = (targetId: string): void => {
+    checkRunIds.delete(targetId);
+    checkRunIdFor(targetId);
+  };
+  const reportRunScopeFor = (pairingId: string, targetId: string): string => {
+    const runId = checkRunIdFor(targetId);
+    return grant?.kind === "check"
+      ? runId
+      : `${deps.askedChecks.runId?.(pairingId, targetId) ?? "own"}:${runId}`;
+  };
+  /**
+   * By Note, this connection's check run that hasn't ended, by its scope, and whether its last
+   * report left it going.
+   */
+  const checkRuns = new Map<string, { scope: string; going: boolean }>();
+  /**
+   * The run a `check_mind_yourself` call hands its part out in (#3961). A check the User asked for
+   * is one run for as long as the ask holds; a check nobody asked for goes on in its run after a
+   * report that didn't end it. Any other call begins a new run, in which refusals and kept-evidence
+   * failures of an earlier one never count.
+   */
+  const checkRunOf = (pairingId: string, targetId: string): string => {
+    const scope = reportRunScopeFor(pairingId, targetId);
+    const run = checkRuns.get(targetId);
+    if (run?.scope === scope && (run.going || deps.askedChecks.holds(pairingId, targetId))) {
+      return scope;
+    }
+    for (const earlier of new Set([scope, ...(run ? [run.scope] : [])])) {
+      deps.clearOutsideRun?.(earlier);
+      deps.askedChecks.clearReportRefusals(pairingId, targetId, earlier);
+    }
+    rotateCheckRunId(targetId);
+    const started = reportRunScopeFor(pairingId, targetId);
+    checkRuns.set(targetId, { scope: started, going: false });
+    return started;
+  };
+
+  /**
+   * Stops a whole-call `report_check` loop once the same refusal repeats twice back-to-back within
+   * one check run (#3961). "Still being read" never counts; a different reason, different sentences,
+   * or success resets it.
+   */
+  const withReportRefusal =
+    <T>(
+      targetId: string,
+      taskInput: unknown,
+      resultsInput: unknown,
+      run: (
+        pairing: AdmittedPairing,
+        hears: CallHears | null,
+        runScope: string,
+      ) => Promise<Done<T>> | Done<T>,
+    ) =>
+    async (pairing: AdmittedPairing, hears: CallHears | null): Promise<Done<T>> => {
+      const runScope = reportRunScopeFor(pairing.id, targetId);
+      try {
+        return await run(pairing, hears, runScope);
+      } catch (error) {
+        if (error instanceof StoppedCall) throw error;
+        const refused = error instanceof AgentRefusedError;
+        if (!refused) deps.reportError(error);
+        const problem = refused ? error.problem : "failed";
+        // "Still being read" never counts toward a repeated refusal (#3961).
+        if (refused && error.message === t("agents.check.reading")) throw error;
+        const message = refused ? error.message : t("agents.problem.failed");
+        const taskKey = typeof taskInput === "string" ? taskInput.trim() : "";
+        const numericSentenceNumbers = Array.isArray(resultsInput)
+          ? [
+              ...new Set(
+                resultsInput
+                  .filter(
+                    (each): each is { n: number } =>
+                      isRecord(each) && typeof each.n === "number" && Number.isInteger(each.n),
+                  )
+                  .map((each) => each.n),
+              ),
+            ].sort((a, b) => a - b)
+          : [];
+        const sentenceNumbers = numericSentenceNumbers.join(",");
+        const reasonKey =
+          problem === "changed"
+            ? `${problem}\0${taskKey}\0${sentenceNumbers}\0${message}`
+            : `${problem}\0${sentenceNumbers}\0${message}`;
+        if (targetId !== "") {
+          const count = deps.askedChecks.recordReportRefusal(
+            pairing.id,
+            targetId,
+            reasonKey,
+            runScope,
+          );
+          if (count >= 2) {
+            const cause: CheckRefusalCause =
+              problem === "changed"
+                ? "changed"
+                : problem === "outside-scope"
+                  ? "beyond-reach"
+                  : "failed";
+            const unkept = deps.finalizeUnkept?.(targetId, undefined, runScope) ?? 0;
+            checkRuns.delete(targetId);
+            deps.askedChecks.end(pairing.id, targetId, {
+              reason: "refused",
+              cause,
+              ...(unkept > 0 && { unkept }),
+            });
+            if (grant?.kind === "check") {
+              grant.onRepeated?.({
+                cause,
+                tasks: [...tasksGiven],
+                numbers: numericSentenceNumbers,
+              });
+            }
+            throw new AgentRefusedError("repeated", `${message} ${t("agents.problem.repeated")}`);
+          }
+        }
+        if (refused) throw error;
+        throw new AgentRefusedError("failed", message);
+      }
+    };
 
   /**
    * Where a new Note goes: the Folder named, of those the pairing reaches, the Folders inside its
@@ -7443,6 +7921,116 @@ export function createAgentAccess(
         async (pairing, hears) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          const scopeMindId =
+            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          if (
+            input?.sheetsFrom !== undefined &&
+            (typeof input.sheetsFrom !== "number" ||
+              !Number.isInteger(input.sheetsFrom) ||
+              input.sheetsFrom < 0)
+          ) {
+            throw new AgentRefusedError("invalid", t("agents.check.sheetsFromInvalid"));
+          }
+          const sheetsFrom = input?.sheetsFrom;
+          if (sheetsFrom !== undefined) {
+            const share = grant?.kind === "check" ? grant.share : undefined;
+            const requestedTask =
+              typeof input?.task === "string" && input.task.trim() !== ""
+                ? input.task.trim()
+                : undefined;
+            let activeDelivery: SheetDeliveryRecord | undefined;
+            if (share) {
+              const targetTask = requestedTask ?? heldTask;
+              if (!targetTask || !tasksGiven.includes(targetTask)) {
+                throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
+              }
+              const entry = share.tasks.get(targetTask);
+              if (!entry || entry.givenBack) {
+                throw new AgentRefusedError("changed", t("agents.check.taskChanged"));
+              }
+              const found = sheetDelivery.forTask(connection, targetTask);
+              if (!found || found.mindId !== mind.id) {
+                throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
+              }
+              activeDelivery = found;
+            } else {
+              const targetTask = requestedTask ?? lastDirectTaskByMind.get(mind.id);
+              if (!targetTask) {
+                throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
+              }
+              const found = sheetDelivery.forTask(connection, targetTask, pairing.id);
+              if (!found || found.mindId !== mind.id) {
+                throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNoTask"));
+              }
+              activeDelivery = found;
+            }
+            if (activeDelivery.stale) {
+              throw notJudged("changed", mind);
+            }
+            if (activeDelivery.sheetsKey !== "" && deps.checkSheets) {
+              const live = deps.checkSheets(
+                mind.id,
+                checkReach(pairing),
+                libraryVersionOf(pairing, scopeMindId),
+              );
+              if (!live.ok) throw notJudged(live.reason, mind);
+              if (JSON.stringify(live.value.sheets) !== activeDelivery.sheetsKey) {
+                activeDelivery.stale = true;
+                throw notJudged("changed", mind);
+              }
+            }
+            const deliveryPlan = planOfDelivery(activeDelivery);
+            const buildPart = (
+              partSheets: string[],
+              sheetsNext: number | undefined,
+            ): AgentCheckTask => {
+              const omitted =
+                sheetsNext === undefined && deliveryPlan && sheetsFrom < deliveryPlan.autoEnd
+                  ? omittedSheetLines(deliveryPlan)
+                  : [];
+              const baseHow =
+                sheetsNext !== undefined
+                  ? t("agents.check.sheetsMore", { from: sheetsNext })
+                  : t("agents.check.sheetsDone");
+              return {
+                mindId: mind.id,
+                title: clipLabel(mindName(mind)),
+                task: activeDelivery.task,
+                sentences: [],
+                how: omitted.length > 0 ? `${baseHow}\n${omitted.join("\n")}` : baseHow,
+                ...(partSheets.length > 0 && { sheets: partSheets }),
+                ...(sheetsNext !== undefined && { sheetsNext }),
+              };
+            };
+            const packed = packWorkbookSheets({
+              sheets: [...activeDelivery.framingSheets],
+              framingSheets: [...activeDelivery.framingSheets],
+              plan: deliveryPlan,
+              from: sheetsFrom,
+              buildResult: buildPart,
+              maxTokens: bound.tokens,
+              maxBytes: bound.bytes,
+            });
+            if (packed.deliveredEnd > sheetsFrom) {
+              addCoveredRange(activeDelivery.covered, sheetsFrom, packed.deliveredEnd);
+              if (activeDelivery.sheetsKey !== "" && activeDelivery.sheetsKey === lastSheetsKey) {
+                const deliveryEntries = deliveryPlan
+                  ? deliveryPlan.entries
+                  : flattenFramingSheets(activeDelivery.framingSheets);
+                recordDeliveredEntries(
+                  activeDelivery.sheetsKey,
+                  deliveryEntries,
+                  sheetsFrom,
+                  packed.deliveredEnd,
+                );
+              }
+            }
+            return {
+              result: buildPart(packed.sheets, packed.sheetsNext),
+              count: 0,
+              documentIds: [],
+            };
+          }
           const scopedIds =
             mind.folderId !== null
               ? scopeOf(pairing, [mind.folderId])
@@ -7455,15 +8043,7 @@ export function createAgentAccess(
             if (heldTask) deps.giveBack(heldTask, share);
             heldTask = null;
             const title = mindName(mind);
-            const buildDrawn = (part: {
-              task: string;
-              frames?: AgentCheckFrame[];
-              sentences: AgentCheckSentence[];
-              passages: AgentCheckPassage[];
-              left: number;
-              how?: string;
-              sheets?: string[];
-            }): AgentCheckTask => ({
+            const buildDrawn = (part: DrawnPart): AgentCheckTask => ({
               mindId: mind.id,
               title,
               task: part.task,
@@ -7471,8 +8051,13 @@ export function createAgentAccess(
               sentences: part.sentences,
               passages: part.passages,
               left: part.left,
-              how: part.how ?? howToJudge(mind.folderId, true),
-              ...(part.sheets && { sheets: part.sheets }),
+              how: withSheetNotes(
+                part.how ?? howToJudge(mind.folderId, true),
+                part.sheetsNext,
+                part.sheetNotes,
+              ),
+              ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
+              ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
               ...(checkNotRead !== null && { notRead: checkNotRead }),
             });
             const drawn = await drawShared(
@@ -7488,37 +8073,20 @@ export function createAgentAccess(
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
             workOut.checks(pairing.id, mind.id);
-            const { task, frames, sentences, passages, how, sheets } = drawn.value;
+            const { task, sentences, passages } = drawn.value;
             // A Note with nothing to check is answered from its marks, below, as by the link.
             if (sentences.length > 0 || share.all.size > 0) {
               return {
                 result:
                   sentences.length > 0
-                    ? buildDrawn({
-                        task,
-                        ...(frames && { frames }),
-                        sentences,
-                        passages,
-                        left: share.left,
-                        ...(how !== undefined && { how }),
-                        ...(sheets && { sheets }),
-                      })
-                    : {
-                        mindId: mind.id,
-                        title,
-                        task,
-                        ...(frames && frames.length > 0 && { frames }),
-                        sentences,
-                        how: t("agents.check.allGiven"),
-                      },
+                    ? packDrawn(mind.id, pairing.id, drawn.value, share.left, buildDrawn)
+                    : { mindId: mind.id, title, task, sentences, how: t("agents.check.allGiven") },
                 count: sentences.length,
                 documentIds: [...new Set(passages.map((each) => each.documentId))],
                 effects: [...effects, READ_DOCUMENTS],
               };
             }
           }
-          const scopeMindId =
-            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           const every = input?.again === true;
           if (!every) recheckDone.delete(mind.id);
           const found = deps.checkTask(
@@ -7526,10 +8094,21 @@ export function createAgentAccess(
             checkReach(pairing),
             every,
             libraryVersionOf(pairing, scopeMindId),
+            undefined,
+            false,
+            checkRunOf(pairing.id, mind.id),
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
-          const { task, frames, sentences: allSentences, sheets, framed } = found.value;
+          const {
+            task,
+            frames,
+            sentences: allSentences,
+            sheets,
+            framingSheets,
+            sheetFraming,
+            framed,
+          } = found.value;
           const doneInAgain = every ? recheckDone.get(mind.id) : undefined;
           const pendingSentences = doneInAgain
             ? allSentences.filter((each) => !doneInAgain.ids.has(sentenceIdOf(each)))
@@ -7538,6 +8117,55 @@ export function createAgentAccess(
             recheckDone.delete(mind.id);
           }
           const title = clipLabel(mindName(mind));
+          /**
+           * A direct task's result with its workbook's sheets in what is left of the bound, the rest
+           * in parts read with `sheetsFrom`; with `track`, what was handed out is recorded for the
+           * task's report (#3974).
+           */
+          const packDirectSheets = (
+            listed: readonly { cell?: string }[],
+            build: (
+              useSheets: string[] | undefined,
+              sheetsNext: number | undefined,
+              sheetNotes: readonly string[],
+            ) => AgentCheckTask,
+            track = true,
+          ): AgentCheckTask => {
+            if (!sheets || sheets.length === 0) {
+              if (track) fallbackNonWorkbookTasks.add(task);
+              return build(undefined, undefined, []);
+            }
+            const priorities = prioritySheetsFor(listed);
+            const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+            const plan =
+              sheetFraming && sheetFraming.length > 0
+                ? buildSheetFramingPlan(sheetFraming, priorities)
+                : undefined;
+            const sheetNotes = omittedSheetLines(plan);
+            const packed = packWorkbookSheets({
+              sheets,
+              framingSheets: orderedFraming,
+              plan,
+              from: undefined,
+              buildResult: (partSheets, sheetsNext) => build(partSheets, sheetsNext, sheetNotes),
+              maxTokens: bound.tokens,
+              maxBytes: bound.bytes,
+            });
+            if (track) {
+              recordSheetDelivery(
+                mind.id,
+                task,
+                pairing.id,
+                orderedFraming,
+                plan,
+                packed.totalEntries,
+                packed.deliveredEnd,
+                packed.usedFraming,
+                JSON.stringify(sheets),
+              );
+            }
+            return build(packed.sheets, packed.sheetsNext, sheetNotes);
+          };
           let tooLongNotice: string | undefined;
           if (pendingSentences.length > 0) {
             const how = howToJudge(mind.folderId, false, framed === true);
@@ -7563,11 +8191,11 @@ export function createAgentAccess(
               rest: number,
               totalCount: number,
               useSheets: string[] | undefined,
-              clippedSheets: boolean,
+              sheetsNext: number | undefined,
+              sheetNotes: readonly string[],
               longCount: number,
             ): AgentCheckTask => {
               const more = joinLeft(
-                clippedSheets ? t("agents.check.sheetsClipped") : undefined,
                 tooLongText(longCount),
                 rest > 0 ? t(leftKey(rest), { count: rest, total: totalCount }) : undefined,
               );
@@ -7577,10 +8205,11 @@ export function createAgentAccess(
                 mindId: mind.id,
                 title,
                 task,
-                how,
+                how: withSheetNotes(how, sheetsNext, sheetNotes),
                 ...(listFrames.length > 0 && { frames: listFrames }),
                 sentences: list.map(({ id: _id, ...restSentence }) => restSentence),
                 ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
+                ...(sheetsNext !== undefined && { sheetsNext }),
                 ...(checkNotRead !== null && { notRead: checkNotRead }),
                 ...(more !== undefined && { more }),
               };
@@ -7623,7 +8252,8 @@ export function createAgentAccess(
                     pendingSentences.length - 1,
                     pendingSentences.length,
                     undefined,
-                    false,
+                    undefined,
+                    [],
                     tooLongItems.length + 1,
                   ),
                 )
@@ -7640,71 +8270,44 @@ export function createAgentAccess(
             // Match the per-sentence size test against the exact final page envelope so a boundary
             // sentence never yields an empty `sentences: []` part first (#3941).
             while (eligible.length > 0) {
-              let keptSheets = !doneInAgain ? sheets : undefined;
-              let sheetsClipped = false;
-              const minSentences = Math.min(eligible.length, 10);
-              if (
-                keptSheets &&
-                !resultFits(
-                  buildTask(
-                    eligible.slice(0, minSentences),
-                    eligible.length - minSentences,
-                    eligible.length,
-                    keptSheets,
-                    false,
-                    tooLongItems.length,
-                  ),
-                )
-              ) {
-                sheetsClipped = true;
-                const joined = keptSheets.join("\n\n");
-                const fittedSheets = fitWhile(joined.length, (chars) =>
-                  buildTask(
-                    eligible.slice(0, minSentences),
-                    eligible.length - minSentences,
-                    eligible.length,
-                    chars > 0 ? [`${safeSlice(joined, chars)}…`] : [],
-                    true,
-                    tooLongItems.length,
-                  ),
-                );
-                keptSheets =
-                  fittedSheets.count > 0 ? [`${safeSlice(joined, fittedSheets.count)}…`] : [];
-              }
-              const fittedResult = fitWhile(eligible.length, (count) =>
+              const pageOf = (
+                count: number,
+                useSheets: string[] | undefined,
+                sheetsNext: number | undefined,
+                sheetNotes: readonly string[],
+              ) =>
                 buildTask(
                   eligible.slice(0, count),
                   eligible.length - count,
                   eligible.length,
-                  keptSheets,
-                  sheetsClipped,
+                  useSheets,
+                  sheetsNext,
+                  sheetNotes,
                   tooLongItems.length,
-                ),
-              );
+                );
+              let fittedResult: { result: AgentCheckTask; count: number };
+              if (sheets && sheets.length > 0) {
+                const sheetNotes = omittedSheetLines(
+                  sheetFraming && sheetFraming.length > 0
+                    ? buildSheetFramingPlan(sheetFraming, prioritySheetsFor(eligible))
+                    : undefined,
+                );
+                const paged = (count: number) =>
+                  pageOf(count, [], Number.MAX_SAFE_INTEGER, sheetNotes);
+                const beside = sentencesBesideSheets(paged(0), sheets);
+                fittedResult = beside.whole
+                  ? fitWhile(eligible.length, (count) =>
+                      pageOf(count, sheets, undefined, sheetNotes),
+                    )
+                  : fitWhileBound(eligible.length, paged, beside.within);
+                // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
+                if (fittedResult.count === 0) fittedResult = fitWhile(eligible.length, paged);
+              } else {
+                fittedResult = fitWhile(eligible.length, (count) =>
+                  pageOf(count, undefined, undefined, []),
+                );
+              }
               if (fittedResult.count === 0) {
-                // Retry without sheets first when sheets pushed the single boundary sentence over.
-                if (keptSheets && keptSheets.length > 0) {
-                  const withoutSheets = fitWhile(eligible.length, (count) =>
-                    buildTask(
-                      eligible.slice(0, count),
-                      eligible.length - count,
-                      eligible.length,
-                      undefined,
-                      true,
-                      tooLongItems.length,
-                    ),
-                  );
-                  if (withoutSheets.count > 0) {
-                    const result = withoutSheets.result;
-                    deps.keepTaskOnly(
-                      mind.id,
-                      task,
-                      result.sentences.map((each) => each.n),
-                    );
-                    recordAgainTask(eligible.slice(0, withoutSheets.count));
-                    return { result, count: result.sentences.length, documentIds: [] };
-                  }
-                }
                 const [firstTooLong, ...restEligible] = eligible;
                 if (firstTooLong) {
                   tooLongItems.push(firstTooLong);
@@ -7714,13 +8317,18 @@ export function createAgentAccess(
                 eligible = restEligible;
                 continue;
               }
-              const result = fittedResult.result;
+              const shownCount = fittedResult.count;
+              const shown = eligible.slice(0, shownCount);
               deps.keepTaskOnly(
                 mind.id,
                 task,
-                result.sentences.map((each) => each.n),
+                shown.map((each) => each.n),
               );
-              recordAgainTask(eligible.slice(0, fittedResult.count));
+              recordAgainTask(shown);
+              lastDirectTaskByMind.set(mind.id, task);
+              const result = packDirectSheets(shown, (useSheets, sheetsNext, sheetNotes) =>
+                pageOf(shownCount, useSheets, sheetsNext, sheetNotes),
+              );
               return {
                 result,
                 count: result.sentences.length,
@@ -7737,9 +8345,22 @@ export function createAgentAccess(
           };
           const doneHow =
             joinLeft(tooLongNotice, t("agents.check.nothingLeft")) ?? t("agents.check.nothingLeft");
+          const doneWith =
+            (checked?: AgentCheckedNote) =>
+            (
+              useSheets: string[] | undefined,
+              sheetsNext: number | undefined,
+              sheetNotes: readonly string[],
+            ): AgentCheckTask => ({
+              ...given,
+              how: withSheetNotes(doneHow, sheetsNext, sheetNotes),
+              ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
+              ...(sheetsNext !== undefined && { sheetsNext }),
+              ...(checked && { checked }),
+            });
           if (grant?.kind === "check" && grant.reply) {
             return {
-              result: { ...given, how: doneHow },
+              result: packDirectSheets([], doneWith(), false),
               count: 0,
               documentIds: [],
               effects,
@@ -7748,12 +8369,19 @@ export function createAgentAccess(
           // A Note checked already, in this chat or another: what the User asks is answered from its marks (#3465).
           const { note, listed, read } = await checkedNote(mind.id);
           notStopped(hears);
+          // Its marks come first: the sheets have what room the marks leave.
+          const inParts = sheets && sheets.length > 0;
+          const marksFirst = fitChecked(note, listed, (fitted) =>
+            doneWith(fitted)(
+              inParts ? [] : undefined,
+              inParts ? Number.MAX_SAFE_INTEGER : undefined,
+              inParts && sheetFraming && sheetFraming.length > 0
+                ? omittedSheetLines(buildSheetFramingPlan(sheetFraming, []))
+                : [],
+            ),
+          );
           return {
-            result: fitChecked(note, listed, (fitted) => ({
-              ...given,
-              how: doneHow,
-              checked: fitted,
-            })),
+            result: packDirectSheets([], doneWith(marksFirst.checked), false),
             count: 0,
             documentIds: read,
             effects: [...effects, READ_DOCUMENTS],
@@ -7769,306 +8397,469 @@ export function createAgentAccess(
         READ_DOCUMENTS,
         { action: "write", scope: { kind: "mind", mindId } },
       ];
-      return call("report_check", known ? mindName(known) : "", effects, async (pairing, hears) => {
-        notStopped(hears);
-        const mind = noteToCheck(pairing, input?.mindId);
-        const share = grant?.kind === "check" ? grant.share : undefined;
-        const task = text(input?.task, "task", 200);
-        if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
-          throw new AgentRefusedError(
-            "invalid",
-            t("agents.check.results", { max: MAX_REPORTED_SENTENCES }),
-          );
-        }
-        const reach = reachOf(pairing);
-        const inScope = reach.documentIds;
-        const worked = new Set<string>();
-        const workings: string[] = [];
-        const confirmed = new Map<string, Citation | null>();
-        const citationOfToken = (given: string): Citation | null => {
-          const trimmed = given.trim();
-          const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
-          if (sentence?.[1] && sentence[2]) {
-            if (!confirmed.has(trimmed)) {
-              const resolved = resolveLiveSentenceHandle(
-                pairing,
-                inScope,
-                sentence[1],
-                Number(sentence[2]),
-              );
-              confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
+      const targetId = grant?.kind === "check" ? grant.mindId : mindId;
+      const run = withReportRefusal(
+        targetId,
+        input?.task,
+        input?.results,
+        async (pairing, hears, reportRunKey) => {
+          notStopped(hears);
+          const mind = noteToCheck(pairing, input?.mindId);
+          const share = grant?.kind === "check" ? grant.share : undefined;
+          const task = text(input?.task, "task", 200);
+          if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
+            throw new AgentRefusedError(
+              "invalid",
+              t("agents.check.results", { max: MAX_REPORTED_SENTENCES }),
+            );
+          }
+          const reach = reachOf(pairing);
+          const inScope = reach.documentIds;
+          const worked = new Set<string>();
+          const workings: string[] = [];
+          const confirmed = new Map<string, Citation | null>();
+          const citationOfToken = (given: string): Citation | null => {
+            const trimmed = given.trim();
+            const sentence = SENTENCE_REF_TAG.exec(trimmed) ?? SENTENCE_REF_INNER.exec(trimmed);
+            if (sentence?.[1] && sentence[2]) {
+              if (!confirmed.has(trimmed)) {
+                const resolved = resolveLiveSentenceHandle(
+                  pairing,
+                  inScope,
+                  sentence[1],
+                  Number(sentence[2]),
+                );
+                confirmed.set(trimmed, resolved.status === "found" ? resolved.citation : null);
+              }
+              return confirmed.get(trimmed) ?? null;
             }
-            return confirmed.get(trimmed) ?? null;
-          }
-          const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
-          if (!confirmed.has(token)) {
-            const kept = deps.citations.find(pairing.id, token);
-            confirmed.set(
-              token,
-              kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
-                ? foundNow(kept, recheckKept(kept))
-                : null,
-            );
-          }
-          return confirmed.get(token) ?? null;
-        };
-        const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
-          if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n)) return [];
-          const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
-          if (verdict === undefined) return [];
-          const tokens = (given: unknown): Citation[] =>
-            (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
-              typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
-            );
-          const otherwise = tokens(each.otherwise);
-          const named = tokens(each.cites);
-          const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
-          const change = givenChange(each.change);
-          const working = isRecord(each.working)
-            ? workedFrom(each.working, citationOfToken, cited)
-            : undefined;
-          if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
-          const run = working
-            ? working.ok
-              ? working.worked
-              : null
-            : typeof each.run === "string" && each.run.trim() !== ""
-              ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
-              : undefined;
-          if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
-          // The run's report named it too; told here beside the sentence, the agent can cite its quote.
-          if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
-            workings.push(
-              `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
-            );
-          }
-          return [
-            {
-              n: each.n,
-              verdict,
-              evidence: cited,
-              ...(run !== undefined && { worked: run }),
-              explanation:
-                typeof each.explanation === "string" && each.explanation.trim() !== ""
-                  ? clip(each.explanation.trim(), EXPLANATION_CHARS)
+            const token = [...given.matchAll(CITATION_TOKEN)][0]?.[1] ?? trimmed;
+            if (!confirmed.has(token)) {
+              const kept = deps.citations.find(pairing.id, token);
+              confirmed.set(
+                token,
+                kept && usable(inScope, kept.documentId) && !deps.notCited(kept.passageId)
+                  ? foundNow(kept, recheckKept(kept))
                   : null,
-              otherwise,
-              change,
-            },
-          ];
-        });
-        if (share)
-          inItsTask(
-            share,
-            task,
-            judged.map((each) => each.n),
-          );
-        const scopeMindId =
-          grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
-        const landed = deps.landJudged(
-          mind.id,
-          inScope,
-          pairing.name,
-          task,
-          judged,
-          libraryVersionOf(pairing, scopeMindId),
-          share,
-        );
-        // A report on sentences that changed since is refused, and the ask stands, as the refusal
-        // tells the agent to take them again: the User may go on writing while their AI checks.
-        if (!landed.ok) {
-          if (share && landed.reason === "changed") {
-            deps.giveBack(task, share);
-            if (heldTask === task) heldTask = null;
-          }
-          throw notJudged(landed.reason, mind);
-        }
-        const { marked, unconfirmed, unreported, changed, changesNotKept, explainIn } =
-          landed.value;
-        const trackedAgain = recheckDone.get(mind.id);
-        let moreAgainPending = false;
-        if (trackedAgain) {
-          const byN = trackedAgain.byTask.get(task);
-          const unconfirmedSet = new Set(unconfirmed);
-          for (const each of judged) {
-            if (unconfirmedSet.has(each.n)) continue;
-            const id = byN?.get(each.n);
-            if (id !== undefined) trackedAgain.ids.add(id);
-          }
-          if (unconfirmed.length === 0 && unreported.length === 0) {
-            trackedAgain.byTask.delete(task);
-            const leftAgain = deps.checkTask(
-              mind.id,
-              inScope,
-              true,
-              libraryVersionOf(pairing, scopeMindId),
-              undefined,
-              true,
+              );
+            }
+            return confirmed.get(token) ?? null;
+          };
+          const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
+            if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
+              return [];
+            const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
+            if (verdict === undefined) return [];
+            const tokens = (given: unknown): Citation[] =>
+              (Array.isArray(given) ? given : []).flatMap((cite: unknown) =>
+                typeof cite === "string" ? (citationOfToken(cite) ?? []) : [],
+              );
+            const otherwise = tokens(each.otherwise);
+            const named = tokens(each.cites);
+            const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
+            const change = givenChange(each.change);
+            const working = isRecord(each.working)
+              ? workedFrom(each.working, citationOfToken, cited)
+              : undefined;
+            if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
+            const run = working
+              ? working.ok
+                ? working.worked
+                : null
+              : typeof each.run === "string" && each.run.trim() !== ""
+                ? workOut.confirmed(each.run, pairing.id, mind.id, reach, cited)
+                : undefined;
+            if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
+            // The run's report named it too; told here beside the sentence, the agent can cite its quote.
+            if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
+              workings.push(
+                `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
+              );
+            }
+            return [
+              {
+                n: each.n,
+                verdict,
+                evidence: cited,
+                ...(run !== undefined && { worked: run }),
+                explanation:
+                  typeof each.explanation === "string" && each.explanation.trim() !== ""
+                    ? clip(each.explanation.trim(), EXPLANATION_CHARS)
+                    : null,
+                otherwise,
+                change,
+              },
+            ];
+          });
+          if (share)
+            inItsTask(
+              share,
+              task,
+              judged.map((each) => each.n),
             );
-            moreAgainPending =
-              leftAgain.ok &&
-              leftAgain.value.sentences.some((each) => !trackedAgain.ids.has(sentenceIdOf(each)));
-            if (!moreAgainPending) recheckDone.delete(mind.id);
-          } else {
-            moreAgainPending = true;
+          const scopeMindId =
+            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          // A report that can land no verdict, as on the task of a Note with nothing left, has no
+          // sheets to read first (#3974).
+          const landsNone = judged.length === 0 || task === NOTHING_LEFT_TASK;
+          const pendingSheets = landsNone
+            ? undefined
+            : sheetDelivery.forTask(connection, task, pairing.id);
+          if (pendingSheets?.stale) {
+            if (share) {
+              deps.giveBack(task, share);
+              if (heldTask === task) heldTask = null;
+            }
+            throw notJudged("changed", mind);
           }
-        }
-        // Told to report again what didn't land, or with more bounded pages to judge, keep the ask.
-        const again = unconfirmed.length > 0 || unreported.length > 0;
-        const morePending =
-          !share &&
-          deps.askedChecks.holds(pairing.id, mind.id) &&
-          (moreAgainPending ||
-            (() => {
-              const leftNow = deps.checkTask(
+          if (!landsNone && !pendingSheets && sheetDelivery.isWorkbookTask(task)) {
+            const blocked: AgentReported = {
+              mindId: mind.id,
+              title: mindName(mind),
+              marked: 0,
+              unconfirmed: [],
+              unreported: judged.map((each) => each.n),
+              next: t("agents.check.readSheetPartsFirst", { from: 0 }),
+            };
+            return {
+              result: blocked,
+              count: 0,
+              documentIds: [],
+              summary: "unread-sheet-parts",
+            };
+          }
+          if (!landsNone && !pendingSheets && deps.checkSheets) {
+            const live = deps.checkSheets(
+              mind.id,
+              checkReach(pairing),
+              libraryVersionOf(pairing, scopeMindId),
+            );
+            if (!live.ok) throw notJudged(live.reason, mind);
+            if (live.value.sheets.length > 0) throw notJudged("changed", mind);
+          }
+          if (pendingSheets && pendingSheets.mindId !== mind.id) {
+            throw new AgentRefusedError("invalid", t("agents.check.sheetsTaskMismatch", { task }));
+          }
+          if (pendingSheets) {
+            const uncovered = firstUncoveredOffset(pendingSheets.covered, [
+              [0, pendingSheets.requiredEnd],
+            ]);
+            if (uncovered !== null) {
+              const blocked: AgentReported = {
+                mindId: mind.id,
+                title: mindName(mind),
+                marked: 0,
+                unconfirmed: [],
+                unreported: judged.map((each) => each.n),
+                next: t("agents.check.readSheetPartsFirst", { from: uncovered }),
+              };
+              return {
+                result: blocked,
+                count: 0,
+                documentIds: [],
+                summary: "unread-sheet-parts",
+              };
+            }
+          }
+          const landed = deps.landJudged(
+            mind.id,
+            inScope,
+            pairing.name,
+            task,
+            judged,
+            libraryVersionOf(pairing, scopeMindId),
+            share,
+            reportRunKey,
+          );
+          // A report on sentences that changed since is refused, and the ask stands, as the refusal
+          // tells the agent to take them again: the User may go on writing while their AI checks.
+          if (!landed.ok) {
+            if (share && landed.reason === "changed") {
+              deps.giveBack(task, share);
+              if (heldTask === task) heldTask = null;
+            }
+            throw notJudged(landed.reason, mind);
+          }
+          deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
+          const {
+            marked,
+            unconfirmed,
+            unreported,
+            unknown,
+            changed,
+            changesNotKept,
+            explainIn,
+            evidenceUnkept,
+          } = landed.value;
+          const trackedAgain = recheckDone.get(mind.id);
+          let moreAgainPending = false;
+          if (trackedAgain) {
+            const byN = trackedAgain.byTask.get(task);
+            const unconfirmedSet = new Set(unconfirmed);
+            for (const each of judged) {
+              if (unconfirmedSet.has(each.n)) continue;
+              const id = byN?.get(each.n);
+              if (id !== undefined) trackedAgain.ids.add(id);
+            }
+            if (unconfirmed.length === 0 && unreported.length === 0) {
+              trackedAgain.byTask.delete(task);
+              const leftAgain = deps.checkTask(
                 mind.id,
                 inScope,
-                false,
+                true,
                 libraryVersionOf(pairing, scopeMindId),
                 undefined,
                 true,
+                reportRunKey,
               );
-              return leftNow.ok && leftNow.value.sentences.length > 0;
-            })());
-        if (!again && changed.length === 0 && explainIn === null && !morePending) {
-          deps.askedChecks.end(pairing.id, mind.id);
-        }
-        const lines = [
-          ...(changed.length > 0
-            ? [
-                t(
-                  share
-                    ? changed.length === 1
-                      ? "agents.check.framingChanged.shared.one"
-                      : "agents.check.framingChanged.shared"
-                    : changed.length === 1
-                      ? "agents.check.framingChanged.one"
-                      : "agents.check.framingChanged",
-                  { sentences: unitsOf(changed.map(String), deps.language()) },
-                ),
-              ]
-            : []),
-          ...(again
-            ? [
-                share
-                  ? t("agents.check.reportAgain.shared", { task })
-                  : t("agents.check.reportAgain"),
-                ...workings,
-              ]
-            : []),
-          ...(explainIn
-            ? [
-                t(
-                  EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
-                    explainIn.language
-                  ],
-                  {
-                    sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
-                  },
-                ),
-              ]
-            : []),
-          ...NOT_KEPT_LINES.flatMap(([why, key]) => {
-            const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
-            return sentences.length > 0
+              moreAgainPending =
+                leftAgain.ok &&
+                leftAgain.value.sentences.some((each) => !trackedAgain.ids.has(sentenceIdOf(each)));
+              if (!moreAgainPending) recheckDone.delete(mind.id);
+            } else {
+              moreAgainPending = true;
+            }
+          }
+          // Told to report again what didn't land, or with more bounded pages to judge, keep the ask
+          // and the run: what the run ended with evidence it couldn't keep is no page left (#3961).
+          const again = unconfirmed.length > 0 || unreported.length > 0;
+          const morePending =
+            !share &&
+            (moreAgainPending ||
+              (() => {
+                const leftNow = deps.checkTask(
+                  mind.id,
+                  inScope,
+                  false,
+                  libraryVersionOf(pairing, scopeMindId),
+                  undefined,
+                  true,
+                  reportRunKey,
+                );
+                return leftNow.ok && leftNow.value.sentences.length > 0;
+              })());
+          if (!again && changed.length === 0 && explainIn === null && !morePending) {
+            const unkept = share
+              ? 0
+              : (deps.finalizeUnkept?.(mind.id, undefined, reportRunKey) ?? 0);
+            checkRuns.delete(mind.id);
+            deps.askedChecks.end(pairing.id, mind.id, unkept > 0 ? { unkept } : undefined);
+          } else if (!share) {
+            checkRuns.set(mind.id, { scope: reportRunKey, going: true });
+          }
+          const evidenceLines = evidenceUnkept.map(({ n, cite, ended }) => {
+            const citeText =
+              cite.pageFrom !== null && cite.pageTo !== null
+                ? cite.pageFrom === cite.pageTo
+                  ? t("agents.check.evidenceCite.unit", {
+                      document: cite.document,
+                      from: String(cite.pageFrom),
+                    })
+                  : t("agents.check.evidenceCite.units", {
+                      document: cite.document,
+                      from: String(cite.pageFrom),
+                      to: String(cite.pageTo),
+                    })
+                : cite.pageFrom !== null || cite.pageTo !== null
+                  ? t("agents.check.evidenceCite.incomplete", { document: cite.document })
+                  : t("agents.check.evidenceCite.plain", { document: cite.document });
+            return t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
+              n: String(n),
+              cite: citeText,
+            });
+          });
+          const lines = [
+            ...evidenceLines,
+            ...(changed.length > 0
               ? [
-                  t(key, {
-                    sentences: unitsOf(sentences.map(String), deps.language()),
-                    max: CHANGE_CHARS,
-                  }),
+                  t(
+                    share
+                      ? changed.length === 1
+                        ? "agents.check.framingChanged.shared.one"
+                        : "agents.check.framingChanged.shared"
+                      : changed.length === 1
+                        ? "agents.check.framingChanged.one"
+                        : "agents.check.framingChanged",
+                    { sentences: unitsOf(changed.map(String), deps.language()) },
+                  ),
                 ]
-              : [];
-          }),
-        ];
-        const title = mindName(mind);
-        const fullNext = lines.length > 0 ? lines.join("\n") : null;
-        const fullReport: AgentReported = {
-          mindId: mind.id,
-          title,
-          marked,
-          unconfirmed,
-          unreported,
-          ...(changed.length > 0 && { changed }),
-          next: fullNext,
-        };
-        let baseReport = fullReport;
-        if (!resultFits(fullReport)) {
-          const buildReported = (
-            uCount: number,
-            rCount: number,
-            nextChars: number,
-            cCount = 0,
-          ): AgentReported => {
-            const omitted =
-              unconfirmed.length -
-              uCount +
-              (unreported.length - rCount) +
-              (changed.length - cCount) +
-              (fullNext !== null && nextChars < fullNext.length ? 1 : 0);
-            const baseNext =
-              fullNext === null
-                ? undefined
-                : nextChars >= fullNext.length
-                  ? fullNext
-                  : `${safeSlice(fullNext, nextChars)}…`;
-            const nextText =
-              joinLeft(
-                baseNext,
-                omitted > 0 ? t("agents.check.reportLeft", { count: omitted }) : undefined,
-              ) ?? null;
-            return {
+              : []),
+            // On a Note with nothing left, every sentence named is outside the check: the report
+            // says nothing is left instead (#3974).
+            ...(unknown.length > 0 && task !== NOTHING_LEFT_TASK
+              ? [
+                  t(
+                    unknown.length === 1
+                      ? "agents.check.unknownSentence.one"
+                      : "agents.check.unknownSentence",
+                    { sentences: unitsOf(unknown.map(String), deps.language()) },
+                  ),
+                ]
+              : []),
+            ...(again
+              ? [
+                  share
+                    ? t("agents.check.reportAgain.shared", { task })
+                    : t("agents.check.reportAgain"),
+                  ...workings,
+                ]
+              : []),
+            ...(explainIn
+              ? [
+                  t(
+                    EXPLAIN_IN_LINES[replyTurnIdOf(mind.id) === null ? "note" : "reply"][
+                      explainIn.language
+                    ],
+                    {
+                      sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
+                    },
+                  ),
+                ]
+              : []),
+            ...NOT_KEPT_LINES.flatMap(([why, key]) => {
+              const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
+              return sentences.length > 0
+                ? [
+                    t(key, {
+                      sentences: unitsOf(sentences.map(String), deps.language()),
+                      max: CHANGE_CHARS,
+                    }),
+                  ]
+                : [];
+            }),
+          ];
+          if (task === NOTHING_LEFT_TASK && lines.length === 0) {
+            lines.push(t("agents.check.reportNothingLeft"));
+          }
+          if (
+            !share &&
+            !again &&
+            explainIn === null &&
+            lastDirectTaskByMind.get(mind.id) === task
+          ) {
+            lastDirectTaskByMind.delete(mind.id);
+          }
+          const title = mindName(mind);
+          const reportOf = (said: readonly string[]): AgentReported => {
+            const fullNext = said.length > 0 ? said.join("\n") : null;
+            const fullReport: AgentReported = {
               mindId: mind.id,
               title,
               marked,
-              unconfirmed: unconfirmed.slice(0, uCount),
-              unreported: unreported.slice(0, rCount),
-              ...(cCount > 0 && { changed: changed.slice(0, cCount) }),
-              next: nextText,
+              unconfirmed,
+              unreported,
+              ...(changed.length > 0 && { changed }),
+              next: fullNext,
             };
+            if (resultFits(fullReport)) return fullReport;
+            const buildReported = (
+              uCount: number,
+              rCount: number,
+              nextChars: number,
+              cCount = 0,
+            ): AgentReported => {
+              const omitted =
+                unconfirmed.length -
+                uCount +
+                (unreported.length - rCount) +
+                (changed.length - cCount) +
+                (fullNext !== null && nextChars < fullNext.length ? 1 : 0);
+              const baseNext =
+                fullNext === null
+                  ? undefined
+                  : nextChars >= fullNext.length
+                    ? fullNext
+                    : `${safeSlice(fullNext, nextChars)}…`;
+              const nextText =
+                joinLeft(
+                  baseNext,
+                  omitted > 0 ? t("agents.check.reportLeft", { count: omitted }) : undefined,
+                ) ?? null;
+              return {
+                mindId: mind.id,
+                title,
+                marked,
+                unconfirmed: unconfirmed.slice(0, uCount),
+                unreported: unreported.slice(0, rCount),
+                ...(cCount > 0 && { changed: changed.slice(0, cCount) }),
+                next: nextText,
+              };
+            };
+            const nextMax = fullNext?.length ?? 0;
+            const uKept = fitWhile(unconfirmed.length, (u) =>
+              buildReported(u, 0, Math.min(nextMax, 2000)),
+            ).count;
+            const rKept = fitWhile(unreported.length, (r) =>
+              buildReported(uKept, r, Math.min(nextMax, 2000)),
+            ).count;
+            const cKept = fitWhile(changed.length, (c) =>
+              buildReported(uKept, rKept, Math.min(nextMax, 2000), c),
+            ).count;
+            return fitWhile(nextMax, (n) => buildReported(uKept, rKept, n, cKept)).result;
           };
-          const nextMax = fullNext?.length ?? 0;
-          const uKept = fitWhile(unconfirmed.length, (u) =>
-            buildReported(u, 0, Math.min(nextMax, 2000)),
-          ).count;
-          const rKept = fitWhile(unreported.length, (r) =>
-            buildReported(uKept, r, Math.min(nextMax, 2000)),
-          ).count;
-          const cKept = fitWhile(changed.length, (c) =>
-            buildReported(uKept, rKept, Math.min(nextMax, 2000), c),
-          ).count;
-          baseReport = fitWhile(nextMax, (n) => buildReported(uKept, rKept, n, cKept)).result;
-        }
-        const withDraw = (part: {
-          task: string;
-          frames?: AgentCheckFrame[];
-          sentences: AgentCheckSentence[];
-          passages: AgentCheckPassage[];
-          left: number;
-          sheets?: string[];
-        }): AgentReported => ({
-          ...baseReport,
-          next: joinLeft(baseReport.next ?? undefined, t("agents.check.more")) ?? null,
-          ...part,
-        });
-        // Only the task held now draws more, not a report again on an earlier one (#3946).
-        const more =
-          share && task === heldTask
-            ? await drawShared(pairing, mind.id, share, false, withDraw, true)
-            : null;
-        notStopped(hears);
-        const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
-        return {
-          result: next && share ? withDraw({ ...next, left: share.left }) : baseReport,
-          count: marked,
-          documentIds: [
-            ...new Set([
-              ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
-              ...worked,
-              ...(next?.passages.map((each) => each.documentId) ?? []),
-            ]),
-          ],
-        };
-      });
+          const baseReport = reportOf(lines);
+          const withDraw = (part: DrawnPart): AgentReported => ({
+            ...baseReport,
+            next:
+              joinLeft(
+                baseReport.next ?? undefined,
+                t("agents.check.more"),
+                part.sheetsNext !== undefined
+                  ? t("agents.check.sheetsMore", { from: part.sheetsNext })
+                  : undefined,
+                ...(part.sheetNotes ?? []),
+              ) ?? null,
+            task: part.task,
+            ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
+            sentences: part.sentences,
+            passages: part.passages,
+            left: part.left,
+            ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
+            ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
+          });
+          // Only the task held now draws more, not a report again on an earlier one (#3946).
+          // Marks already landed: a search failure while drawing the next batch must never turn
+          // this report into a refusal or count toward the repeat rule (#3961).
+          let more: Awaited<ReturnType<typeof drawShared>> | null = null;
+          let drawError: string | null = null;
+          if (share && task === heldTask) {
+            try {
+              more = await drawShared(pairing, mind.id, share, false, withDraw, true);
+            } catch (error) {
+              if (error instanceof StoppedCall) throw error;
+              if (error instanceof AgentRefusedError) {
+                drawError = error.message;
+              } else {
+                deps.reportError(error);
+                drawError = t("agents.check.nextDrawFailed");
+              }
+            }
+          }
+          notStopped(hears);
+          const drawProblem =
+            drawError ?? (more !== null && !more.ok ? notJudged(more.reason, mind).message : null);
+          const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
+          if (share && !again && !next && task === heldTask) heldTask = null;
+          const endedUnkept = evidenceUnkept.filter((each) => each.ended).length;
+          return {
+            result:
+              next && share
+                ? packDrawn(mind.id, pairing.id, next, share.left, withDraw)
+                : drawProblem !== null
+                  ? reportOf([...lines, drawProblem])
+                  : baseReport,
+            count: Math.max(0, marked - endedUnkept),
+            documentIds: [
+              ...new Set([
+                ...[...confirmed.values()].flatMap((each) => (each ? [each.documentId] : [])),
+                ...worked,
+                ...(next?.passages.map((each) => each.documentId) ?? []),
+              ]),
+            ],
+          };
+        },
+      );
+      return call("report_check", known ? mindName(known) : "", effects, run);
     },
 
     runAnalysis(input, signal) {

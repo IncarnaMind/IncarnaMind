@@ -10,8 +10,10 @@ import { columnName, parseCellRef, type UnitText } from "../../../shared/units";
 import {
   isOnlyWorkedOutRow,
   isWorkbookClaimCell,
+  isWorkbookFramingRow,
   isWorkbookSectionRow,
   isWorkbookTextFigure,
+  WORKBOOK_FRAMING_HEADING,
   WORKBOOK_WORDS,
   type WorkbookRowCell,
   workbookCellSpans,
@@ -48,6 +50,56 @@ const isHeaderRow = (cells: readonly WorkbookCell[]): boolean =>
     (cell) => cell.formula === null && !isTyped(cell) && !isWorkbookTextFigure(cell.shown),
   );
 
+const MAX_PREAMBLE_ROWS = 10;
+
+const PREAMBLE_MULTIPLIER =
+  /(?:×|x\s*1[,0]+|\b(?:unit|units|scale|round|rounded|figures|amounts|basis|currency)\b|单位|币种|金额)/iu;
+
+function isPreambleRow(cells: readonly WorkbookCell[]): boolean {
+  if (cells.length <= 1) return true;
+  const hasNumeric = cells.some(
+    (cell) => cell.formula !== null || isTyped(cell) || isWorkbookTextFigure(cell.shown),
+  );
+  if (!hasNumeric) return true;
+  const firstText = cells[0]?.shown.trim() ?? "";
+  return PREAMBLE_MULTIPLIER.test(firstText);
+}
+
+function findHeaderRowIndex(
+  rowNumbers: readonly number[],
+  cellsOfRow: (row: number) => Iterable<WorkbookCell> | undefined,
+): number {
+  const first = rowNumbers[0];
+  if (first === undefined) return -1;
+  const firstCells = [...(cellsOfRow(first) ?? [])];
+  if (isHeaderRow(firstCells)) return 0;
+  const limit = Math.min(rowNumbers.length - 1, MAX_PREAMBLE_ROWS);
+  for (let idx = 1; idx < limit; idx++) {
+    const prevRow = rowNumbers[idx - 1];
+    if (prevRow === undefined || !isPreambleRow([...(cellsOfRow(prevRow) ?? [])])) return -1;
+    const rowNum = rowNumbers[idx];
+    if (rowNum === undefined) continue;
+    const cells = [...(cellsOfRow(rowNum) ?? [])];
+    if (cells.length < 2 || !isHeaderRow(cells)) continue;
+    const headerCols = new Set(cells.map((cell) => cell.column));
+    const hasDataBelow = rowNumbers.slice(idx + 1).some((below) => {
+      const belowCells = cellsOfRow(below);
+      if (!belowCells) return false;
+      for (const cell of belowCells) {
+        if (
+          headerCols.has(cell.column) &&
+          (cell.formula !== null || isTyped(cell) || isWorkbookTextFigure(cell.shown))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    });
+    if (hasDataBelow) return idx;
+  }
+  return -1;
+}
+
 /** What a sheet or range holds, counted from occupied cells alone without building table nodes. */
 export interface SheetCounts {
   typed: number;
@@ -70,18 +122,20 @@ export function sheetCounts(sheet: WorkbookSheet, range: CellRange | null): Shee
     if (list) list.push(cell);
     else rows.set(cell.row, [cell]);
   }
-  const firstCells = rows.get(firstRow) ?? [];
-  const headed = isHeaderRow(firstCells);
+  const rowNumbers = [...rows.keys()].sort((a, b) => a - b);
+  const headerIdx = findHeaderRowIndex(rowNumbers, (r) => rows.get(r));
+  const headed = headerIdx >= 0;
+  const headerRow = headed ? rowNumbers[headerIdx] : undefined;
   const headerByCol = new Map<number, string>();
-  if (headed) {
-    for (const cell of firstCells) headerByCol.set(cell.column, cell.shown.trim());
+  if (headerRow !== undefined) {
+    for (const cell of rows.get(headerRow) ?? []) headerByCol.set(cell.column, cell.shown.trim());
   }
   let typed = 0;
   let formulas = 0;
   let textRows = 0;
   let items = 0;
   for (const [row, unsorted] of rows) {
-    if (headed && row === firstRow) continue;
+    if (headerRow !== undefined && row === headerRow) continue;
     const cells = [...unsorted].sort((a, b) => a.column - b.column);
     let rowTyped = 0;
     let rowFormulas = 0;
@@ -177,6 +231,8 @@ export interface SheetTable {
   columns: number[];
   /** The sheet's header row number, when `headed` is true. */
   headerRow?: number;
+  /** Zero-based row index of the header row inside `node.content`, when `headed` is true. */
+  headerRowIndex?: number;
   /** The rows after the header, in order: row `i` of the table node is `rows[i]` (past a header row). */
   rows: TableRow[];
   headed: boolean;
@@ -235,6 +291,7 @@ export function sheetText(
   sheet: WorkbookSheet,
   range: CellRange | null,
   worked: ReadonlyMap<number, WorkedCell> = NOTHING_WORKED,
+  includeOmittedFramingRows = false,
 ): string {
   const within = checkedRange(sheet, range);
   const byRow = new Map<number, Map<number, WorkbookCell>>();
@@ -247,20 +304,62 @@ export function sheetText(
   const columns = [...new Set([...byRow.values()].flatMap((row) => [...row.keys()]))].sort(
     (a, b) => a - b,
   );
+  const headerIdx = findHeaderRowIndex(rowNumbers, (r) => byRow.get(r)?.values());
+  const headed = headerIdx >= 0;
+  const headerRow = headed ? rowNumbers[headerIdx] : undefined;
+  const headings =
+    headed && headerRow !== undefined
+      ? columns.map((column) => cellText(byRow.get(headerRow)?.get(column), worked).trim())
+      : [];
   const header = range ? `Sheet "${sheet.name}" (${rangeName(range)}):` : `Sheet "${sheet.name}":`;
   const lines = [header];
   let size = header.length;
-  for (const row of rowNumbers) {
+  let cutAt = -1;
+  for (let index = 0; index < rowNumbers.length; index++) {
+    const row = rowNumbers[index];
+    if (row === undefined) continue;
     const cells = columns.map((column) => cellText(byRow.get(row)?.get(column), worked).trim());
     while (cells.length > 0 && cells.at(-1) === "") cells.pop();
     if (cells.length === 0) continue;
     const line = `Row ${row}: ${cells.join(" | ")}`;
     if (size + line.length + 1 > MAX_SHEET_TEXT_CHARS) {
       lines.push(`… (${rowNumbers.length - (lines.length - 1)} more rows omitted)`);
+      cutAt = index;
       break;
     }
     lines.push(line);
     size += line.length + 1;
+  }
+  if (includeOmittedFramingRows && cutAt >= 0) {
+    const extraFraming: string[] = [];
+    for (let index = cutAt; index < rowNumbers.length; index++) {
+      const row = rowNumbers[index];
+      if (row === undefined) continue;
+      const rowMap = byRow.get(row);
+      const rowCells: WorkbookRowCell[] = columns.map((column) => {
+        const cell = rowMap?.get(column);
+        return {
+          text: cellText(cell, worked).trim(),
+          isFormula: cell?.formula !== null && cell !== undefined,
+          isTyped: cell !== undefined && isTyped(cell),
+        };
+      });
+      const texts = rowCells.map((cell) => cell.text);
+      while (texts.length > 0 && texts.at(-1) === "") texts.pop();
+      if (texts.length === 0) continue;
+      if (
+        isWorkbookFramingRow(
+          { isHeader: headed && row === headerRow, cells: rowCells },
+          headings,
+          headerIdx > 0 && index < headerIdx,
+        )
+      ) {
+        extraFraming.push(`Row ${row}: ${texts.join(" | ")}`);
+      }
+    }
+    if (extraFraming.length > 0) {
+      lines.push(WORKBOOK_FRAMING_HEADING, ...extraFraming);
+    }
   }
   return lines.join("\n");
 }
@@ -295,10 +394,12 @@ export function sheetTable(
       );
     }),
   );
-  const first = rowNumbers[0];
-  const firstCells = first === undefined ? [] : [...(byRow.get(first)?.values() ?? [])];
-  const headed = isHeaderRow(firstCells);
-  const dataRows = headed ? rowNumbers.slice(1) : rowNumbers;
+  const headerIdx = findHeaderRowIndex(rowNumbers, (r) => byRow.get(r)?.values());
+  const headed = headerIdx >= 0;
+  const headerRow = headed ? rowNumbers[headerIdx] : undefined;
+  const preambleRows = headed && headerIdx > 0 ? rowNumbers.slice(0, headerIdx) : [];
+  const bodyRows = headed ? rowNumbers.slice(headerIdx + 1) : rowNumbers;
+  const dataRows = headed ? [...preambleRows, ...bodyRows] : rowNumbers;
   const textOf = (row: number, column: number) => cellText(byRow.get(row)?.get(column), worked);
   let typed = 0;
   let formulas = 0;
@@ -329,7 +430,7 @@ export function sheetTable(
   });
   return {
     headed,
-    ...(headed && first !== undefined && { headerRow: first }),
+    ...(headed && headerRow !== undefined && { headerRow, headerRowIndex: headerIdx }),
     typed,
     formulas,
     textRows,
@@ -338,17 +439,23 @@ export function sheetTable(
     node: {
       type: "table",
       content: [
-        ...(headed && first !== undefined
+        ...preambleRows.map((row) => ({
+          type: "tableRow",
+          content: columns.map((column, index) =>
+            cellNode("tableCell", textOf(row, column), numeric[index] === true),
+          ),
+        })),
+        ...(headed && headerRow !== undefined
           ? [
               {
                 type: "tableRow",
                 content: columns.map((column, index) =>
-                  cellNode("tableHeader", textOf(first, column), numeric[index] === true),
+                  cellNode("tableHeader", textOf(headerRow, column), numeric[index] === true),
                 ),
               },
             ]
           : []),
-        ...dataRows.map((row) => ({
+        ...bodyRows.map((row) => ({
           type: "tableRow",
           content: columns.map((column, index) =>
             cellNode("tableCell", textOf(row, column), numeric[index] === true),
@@ -445,6 +552,8 @@ export function cellBlockId(
   row: number,
   column: number,
 ): string | null {
-  const at = element.toArray()[row + (table.headed ? 1 : 0)];
+  const headerIdx = table.headed ? (table.headerRowIndex ?? 0) : -1;
+  const nodeRow = headerIdx >= 0 && row >= headerIdx ? row + 1 : row;
+  const at = element.toArray()[nodeRow];
   return at instanceof Y.XmlElement ? paragraphIdOf(at.toArray()[column]) : null;
 }

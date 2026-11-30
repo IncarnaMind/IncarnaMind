@@ -7393,10 +7393,25 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion, draw, peek) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek),
-      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share) =>
-        checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion, share),
+      checkTask: (mindId, documentIds, every, libVersion, draw, peek, runKey) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw, peek, runKey),
+      checkSheets: (mindId, documentIds, libVersion) =>
+        checks.checkSheetsOutside(mindId, documentIds, libVersion),
+      sheetDelivery: checks.sheetDeliveryOutside,
+      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share, runKey) =>
+        checks.landJudgedOutside(
+          mindId,
+          documentIds,
+          agent,
+          task,
+          judged,
+          libVersion,
+          share,
+          runKey,
+        ),
+      finalizeUnkept: (mindId, share, runKey) =>
+        checks.finalizeUnkeptOutside(mindId, share, runKey),
+      clearOutsideRun: (runKey) => checks.clearOutsideRun(runKey),
       giveBack: (task, share) => checks.giveBackOutside(task, share),
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
       keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
@@ -7453,6 +7468,7 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: (value) => events.emit("agents.changed", value),
     called: (activity) => events.emit("agents.activity", activity),
     requested: (request) => events.emit("agents.request", request),
+    askedCheckEnded: (end) => events.emit("agents.askedCheckEnded", end),
     reportError: (error) => console.error(error),
   });
   agentsLocalModeChanged = () => agents.localModeChanged();
@@ -7812,16 +7828,17 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, called) =>
-      agents.checkGrant(pairingId, mindId, stopped, share, called),
-    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called) =>
-      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped, called),
+    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated) =>
+      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated),
+    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated) =>
+      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped, called, onRepeated),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     stillReading: (mindId) => checks.stillReading(mindId),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     progress: (mindId, share) => checks.progressOutside(mindId, share),
+    finalizeUnkept: (mindId, share) => checks.finalizeUnkeptOutside(mindId, share),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     started: (event) => {

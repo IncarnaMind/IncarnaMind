@@ -349,6 +349,53 @@ describe("Versions retained by features other than Citations", { timeout: 30_000
     ]);
   });
 
+  test("a Unit stored past the safe integers reads as the whole version, and its owner can still retain", async () => {
+    const dataDir = await createTempDataFolder();
+    const library = await createSourceFolder();
+    await writeSourceFile(library, "Tides.md", notes("Tides").v1);
+    const first = startCore(dataDir);
+    const [tides] = await linkAndProcess(first, library);
+    if (!tides) throw new Error("Nothing was linked.");
+    first.close();
+    // Earlier versions took any whole number as a Unit; reading one this large as a number throws.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run(
+        `INSERT INTO retained_versions (id, kind, owner_id, document_id, content_hash,
+           page_from, page_to, created_at, updated_at)
+         VALUES ('5c0e2f7a-3d4b-4e6f-8a1c-2b9d7e5f3a60', 'check-result', 'result-1',
+           ?, ?, 3, ?, '2026-10-06T09:00:00.000Z', '2026-10-06T09:00:00.000Z')`,
+        [tides.id, tides.contentHash, 2n ** 53n + 2n],
+      );
+    } finally {
+      db.close();
+    }
+    const core = startCore(dataDir);
+    const whole = {
+      documentId: tides.id,
+      contentHash: tides.contentHash,
+      pageFrom: null,
+      pageTo: null,
+      location: null,
+    };
+    expect(core.retention.retainedBy("check-result", "result-1")).toEqual([whole]);
+
+    const next = { documentId: "document-2", contentHash: "def", pageFrom: 4, pageTo: 4 };
+    core.retention.retain("check-result", "result-1", [whole, next]);
+    expect(core.retention.retainedBy("check-result", "result-1")).toEqual([
+      whole,
+      { ...next, location: null },
+    ]);
+
+    const linked = (await core.listLinkedFolders())[0];
+    if (!linked) throw new Error("Nothing was linked.");
+    const changed = nextEvent(core, "keptCitationTexts.changed");
+    await core.removeLinkedFolder(linked.id);
+    expect(await changed).toEqual([
+      { documentId: tides.id, contentHash: tides.contentHash, units: [1] },
+    ]);
+  });
+
   test("what isn't a retained version is refused", async () => {
     const core = startCore(await createTempDataFolder());
     const version = { documentId: "document-1", contentHash: "abc" };

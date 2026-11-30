@@ -125,6 +125,10 @@ const checkSentence = z.object({
   cell: z.string().optional().describe("A workbook table cell's address, e.g. Actual!B2."),
   row: z.string().optional().describe("A table cell's row label."),
   column: z.string().optional().describe("A table cell's column heading."),
+  rowText: z
+    .string()
+    .optional()
+    .describe("The cell's own row with its column headings and values."),
   passages: z.array(z.string()).optional().describe("The ref of each Passage given for it."),
   cited: z
     .array(z.string())
@@ -698,6 +702,8 @@ export function createAgentServer(
       inputSchema: z.object({
         mindId: z.string(),
         again: z.boolean().optional().describe("Every sentence, results or not, to judge again."),
+        sheetsFrom: z.number().int().min(0).optional().describe("Offset from sheetsNext."),
+        task: z.string().optional().describe("Task id."),
       }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -717,6 +723,12 @@ export function createAgentServer(
           .describe(
             "For a workbook, each sheet's text (titles, units, notes and headings) as context.",
           ),
+        sheetsNext: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Pass as sheetsFrom to read remaining sheet parts."),
         notRead,
         checked: checkedNote.optional().describe("With no sentence left, the Note's results."),
         more: z.string().optional(),
@@ -793,7 +805,9 @@ export function createAgentServer(
       outputSchema: z.object({
         mindId: z.string(),
         title: z.string(),
-        marked: z.number(),
+        marked: z
+          .number()
+          .describe("Sentences marked in this report, including any marked Not checked."),
         unconfirmed: z
           .array(z.number())
           .describe("Supported or contradicted on no Citation or run IncarnaMind could confirm."),
@@ -820,6 +834,12 @@ export function createAgentServer(
           .describe(
             "Updated workbook sheet text (titles, units, notes and headings) when the workbook changed since the last draw.",
           ),
+        sheetsNext: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Pass as sheetsFrom to read remaining sheet parts."),
       }),
       // It marks the Note's sentences and changes none of its words; nothing goes to a model.
       annotations: {

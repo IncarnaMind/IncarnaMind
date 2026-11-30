@@ -60,6 +60,8 @@ interface WorkbookGiven {
   }[];
   passages?: { ref: string; passageId: string; text: string }[];
   sheets?: string[];
+  sheetsNext?: number;
+  how?: string;
   left?: number;
   next?: string | null;
   marked?: number;
@@ -850,6 +852,570 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       expect(skippedBlockIds).not.toContain(unverifiedValueBlockId);
     } finally {
       await core.close();
+    }
+  });
+
+  it("multi-part shared check Task 1 (with omitted cross-sheet rows) -> Task 2 (unchanged sheets omitted) lands cleanly without deadlocking (#3974)", async () => {
+    const book = new WorkbookBuilder();
+    book
+      .sheet("PL")
+      .text("A1", "Line item")
+      .text("B1", "FY24")
+      .text("A2", "Revenue")
+      .number("B2", 45000)
+      .text("A3", "Gross Margin")
+      .number("B3", 12000)
+      .text("A4", "Operating Profit")
+      .number("B4", 8000)
+      .text("A5", "Net Profit")
+      .number("B5", 5000);
+    const notes = book.sheet("Notes").text("A1", "Notes to the Financial Statements");
+    for (let r = 2; r <= 1_201; r++) {
+      notes.text(`A${r}`, `Note ${r - 1}: Disclosure ${r - 1} ${"n".repeat(80)}`);
+    }
+    notes.text("A1202", "Units: £ thousands");
+
+    let task2Landed = 0;
+    let task2SawOmittedSheets = false;
+    const ownAi = runner(async (agent, request): Promise<RunEnd> => {
+      const mindId = mindIdOf(request);
+      const t1 = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
+      const t1Data = t1.given as WorkbookGiven & { sheetsNext?: number };
+      let cur = t1Data.sheetsNext;
+      while (cur !== undefined) {
+        const p = await callWorkbookTool(agent, "check_mind_yourself", { mindId, sheetsFrom: cur });
+        cur = (p.given as WorkbookGiven & { sheetsNext?: number }).sheetsNext;
+      }
+      const r1 = await callWorkbookTool(agent, "report_check", {
+        mindId,
+        task: t1Data.task,
+        results: (t1Data.sentences ?? []).map((s) => ({
+          n: s.n,
+          verdict: "not found",
+          explanation: "Task 1.",
+        })),
+      });
+      const r1Data = r1.given as {
+        marked: number;
+        task?: string;
+        sentences?: { n: number }[];
+        sheets?: string[];
+      };
+      if (r1Data.task && r1Data.sentences && r1Data.sentences.length > 0) {
+        if (r1Data.sheets === undefined) task2SawOmittedSheets = true;
+        const r2 = await callWorkbookTool(agent, "report_check", {
+          mindId,
+          task: r1Data.task,
+          results: r1Data.sentences.map((s) => ({
+            n: s.n,
+            verdict: "not found",
+            explanation: "Task 2.",
+          })),
+        });
+        task2Landed += (r2.given as { marked: number }).marked;
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const env = await setUpSharedWorkbook({
+      ownAi: ownAi.adapter,
+      book,
+      docs: [{ name: "Ref.md", body: "# Ref\n\nRevenue is 45000.\n" }],
+      sheet: "PL",
+    });
+    try {
+      await env.core.checkWithOwnAi(env.mindId);
+      expect((await env.ended())[0]).toMatchObject({ outcome: "landed", problem: null });
+      expect(task2SawOmittedSheets).toBe(true);
+      expect(task2Landed).toBeGreaterThan(0);
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  // protects=per-task sheetsFrom isolation across parallel shared runs: Run A's sheetsFrom reads never credit Run B's task, a run holding no task is refused in plain words, and both runs finish and land cleanly (#3974); fails_when=sheetsFrom credits activeForMind(mind.id) so Run A satisfies Run B's gate without Run B reading row 331
+  it("isolates sheetsFrom per task across parallel shared runs so Run A cannot credit Run B (#3974)", async () => {
+    const book = new WorkbookBuilder();
+    const pl = book
+      .sheet("PL")
+      .text("A1", "Item")
+      .text("B1", "Amount")
+      .text("A2", "Item 2")
+      .number("B2", 102)
+      .text("A3", "Item 3")
+      .number("B3", 103);
+    for (let r = 4; r <= 330; r++) {
+      pl.text(`A${r}`, `Note ${r}: Disclosure ${r} ${"p".repeat(100)}`);
+    }
+    pl.text("A331", "PL figures are stated in £ thousands.");
+
+    let nextRunIdx = 0;
+    const runADrew = Promise.withResolvers<void>();
+    const runBDrew = Promise.withResolvers<void>();
+    const runAReadPart2 = Promise.withResolvers<void>();
+    const probeDone = Promise.withResolvers<void>();
+
+    let noTaskRefused = false;
+    let runATask = "";
+    let runBTask = "";
+    let runASawRow331 = false;
+    let runBSawRow331 = false;
+    let runBPrematureMarked = -1;
+    let runBPrematureNext: string | null | undefined = null;
+    let runALanded = 0;
+    let runBLanded = 0;
+    let runError: unknown = null;
+
+    const drainTask = async (
+      agent: Agent,
+      mindId: string,
+      initial: WorkbookGiven,
+    ): Promise<number> => {
+      let cur = initial;
+      let totalMarked = 0;
+      while ((cur.sentences ?? []).length > 0 && cur.task) {
+        let nextOffset = cur.sheetsNext;
+        while (nextOffset !== undefined) {
+          const part = await callWorkbookTool(agent, "check_mind_yourself", {
+            mindId,
+            sheetsFrom: nextOffset,
+          });
+          expect(part.refused).toBe(false);
+          nextOffset = part.given.sheetsNext;
+        }
+        const rep = await callWorkbookTool(agent, "report_check", {
+          mindId,
+          task: cur.task,
+          results: (cur.sentences ?? []).map((s) => ({
+            n: s.n,
+            verdict: /^\d/.test(s.text) ? "not found" : "nothing to check",
+            ...(/^\d/.test(s.text) ? { explanation: "Drained." } : {}),
+          })),
+        });
+        expect(rep.refused).toBe(false);
+        totalMarked += rep.given.marked ?? 0;
+        cur = rep.given;
+      }
+      return totalMarked;
+    };
+
+    const ownAi = runner(async (agent, request): Promise<RunEnd> => {
+      const idx = nextRunIdx++;
+      const mindId = mindIdOf(request);
+      try {
+        if (idx === 0) {
+          // Run A: calling sheetsFrom before drawing any task is refused in plain words.
+          const noTask = await callWorkbookTool(agent, "check_mind_yourself", {
+            mindId,
+            sheetsFrom: 0,
+          });
+          noTaskRefused = noTask.refused;
+
+          const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
+          expect(first.refused).toBe(false);
+          runATask = first.given.task ?? "";
+          expect(first.given.sheetsNext).toBeDefined();
+          runADrew.resolve();
+
+          await runBDrew.promise;
+          let cursor = first.given.sheetsNext;
+          const allA = [...(first.given.sheets ?? [])];
+          while (cursor !== undefined) {
+            const p = await callWorkbookTool(agent, "check_mind_yourself", {
+              mindId,
+              sheetsFrom: cursor,
+            });
+            expect(p.refused).toBe(false);
+            allA.push(...(p.given.sheets ?? []));
+            cursor = p.given.sheetsNext;
+          }
+          runASawRow331 = allA.join("\n").includes("PL figures are stated in £ thousands.");
+          runAReadPart2.resolve();
+
+          await probeDone.promise;
+          const repA = await callWorkbookTool(agent, "report_check", {
+            mindId,
+            task: runATask,
+            results: (first.given.sentences ?? []).map((s) => ({
+              n: s.n,
+              verdict: /^\d/.test(s.text) ? "not found" : "nothing to check",
+              ...(/^\d/.test(s.text) ? { explanation: "Unit mismatch." } : {}),
+            })),
+          });
+          expect(repA.refused).toBe(false);
+          runALanded = repA.given.marked ?? 0;
+          await drainTask(agent, mindId, repA.given);
+          return { kind: "finished", reply: "" };
+        }
+
+        if (idx === 1) {
+          await runADrew.promise;
+          const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
+          expect(first.refused).toBe(false);
+          runBTask = first.given.task ?? "";
+          expect(first.given.sheetsNext).toBeDefined();
+          const b3 = (first.given.sentences ?? []).find((s) => s.cell === "PL!B3");
+          if (!b3) throw new Error(`Run B missing PL!B3: ${JSON.stringify(first.given.sentences)}`);
+          const passagesB = new Map((first.given.passages ?? []).map((p) => [p.ref, p.text]));
+          let item3Cite: string | null = null;
+          for (const ref of b3.passages ?? []) {
+            item3Cite = citeOf(passagesB.get(ref) ?? "", "Item 3: £103.");
+            if (item3Cite) break;
+          }
+          if (!item3Cite) throw new Error("Missing Item 3: £103. citation in Run B passages.");
+          runBDrew.resolve();
+
+          // Wait until Run A has ALREADY read part 2 (row 331), then immediately attempt report_check on Run B!
+          await runAReadPart2.promise;
+          const premature = await callWorkbookTool(agent, "report_check", {
+            mindId,
+            task: runBTask,
+            results: [
+              ...(first.given.sentences ?? []).map((s) =>
+                s.n === b3.n
+                  ? {
+                      n: s.n,
+                      verdict: "supported",
+                      cites: [item3Cite],
+                      explanation: "Matches 103.",
+                    }
+                  : { n: s.n, verdict: "nothing to check" },
+              ),
+            ],
+          });
+          runBPrematureMarked = premature.given.marked ?? -1;
+          runBPrematureNext = premature.given.next;
+
+          // Now Run B reads ITS OWN sheetsFrom parts (seeing row 331) and reports cleanly!
+          let cursor = first.given.sheetsNext;
+          const allB = [...(first.given.sheets ?? [])];
+          while (cursor !== undefined) {
+            const p = await callWorkbookTool(agent, "check_mind_yourself", {
+              mindId,
+              sheetsFrom: cursor,
+            });
+            expect(p.refused).toBe(false);
+            allB.push(...(p.given.sheets ?? []));
+            cursor = p.given.sheetsNext;
+          }
+          runBSawRow331 = allB.join("\n").includes("PL figures are stated in £ thousands.");
+
+          const repB = await callWorkbookTool(agent, "report_check", {
+            mindId,
+            task: runBTask,
+            results: (first.given.sentences ?? []).map((s) =>
+              s.n === b3.n
+                ? {
+                    n: s.n,
+                    verdict: "contradicted",
+                    cites: [item3Cite],
+                    explanation: "PL is in £ thousands (103k vs £103).",
+                  }
+                : { n: s.n, verdict: "nothing to check" },
+            ),
+          });
+          expect(repB.refused).toBe(false);
+          runBLanded = repB.given.marked ?? 0;
+          probeDone.resolve();
+          await drainTask(agent, mindId, repB.given);
+          return { kind: "finished", reply: "" };
+        }
+
+        await probeDone.promise;
+        const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
+        await drainTask(agent, mindId, first.given);
+        return { kind: "finished", reply: "" };
+      } catch (err) {
+        runError = err;
+        runADrew.resolve();
+        runBDrew.resolve();
+        runAReadPart2.resolve();
+        probeDone.resolve();
+        throw err;
+      }
+    });
+
+    const env = await setUpSharedWorkbook({
+      ownAi: ownAi.adapter,
+      book,
+      sheet: "PL",
+      docs: [{ name: "Library.md", body: "# Library\n\nItem 2: £102.\n\nItem 3: £103.\n" }],
+    });
+    try {
+      await env.core.checkWithOwnAi(env.mindId);
+      const end = (await env.ended())[0];
+      if (runError) throw runError;
+      expect(end).toMatchObject({ outcome: "landed", problem: null });
+      expect(noTaskRefused).toBe(true);
+      expect(runATask).toMatch(/\.1$/);
+      expect(runBTask).toMatch(/\.2$/);
+      expect(runASawRow331).toBe(true);
+      expect(runBSawRow331).toBe(true);
+      expect(runBPrematureMarked).toBe(0);
+      expect(runBPrematureNext).toContain("sheetsFrom:");
+      expect(runALanded).toBeGreaterThan(0);
+      expect(runBLanded).toBeGreaterThan(0);
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  // protects=parallel shared runs with different sheetsNext offsets (e.g. 91 vs 92) both read their own parts and land marks cleanly (#3974); fails_when=differing per-run sheetsNext offsets fail or drop marks under shared sheet delivery
+  it("lands marks for parallel shared runs that receive different sheetsNext offsets (#3974)", async () => {
+    const book = new WorkbookBuilder();
+    const pl = book
+      .sheet("PL")
+      .text("A1", "Item")
+      .text("B1", "Amount")
+      .text("A2", "AlphaLongMetric")
+      .number("B2", 102)
+      .text("A3", "BetaShort")
+      .number("B3", 103);
+    for (let r = 4; r <= 330; r++) {
+      pl.text(`A${r}`, `Note ${r}: Commentary ${r} ${"d".repeat(100)}`);
+    }
+
+    let nextRunIdx = 0;
+    const runADrew = Promise.withResolvers<void>();
+    const bothDrew = Promise.withResolvers<void>();
+    let runASheetsNext: number | undefined;
+    let runBSheetsNext: number | undefined;
+
+    const ownAi = runner(async (agent, request): Promise<RunEnd> => {
+      const idx = nextRunIdx++;
+      const mindId = mindIdOf(request);
+      if (idx === 1) await runADrew.promise;
+      if (idx >= 2) await bothDrew.promise;
+      let cur = (await callWorkbookTool(agent, "check_mind_yourself", { mindId })).given;
+      if (idx === 0) {
+        runASheetsNext = cur.sheetsNext;
+        runADrew.resolve();
+        await bothDrew.promise;
+      } else if (idx === 1) {
+        runBSheetsNext = cur.sheetsNext;
+        bothDrew.resolve();
+      }
+      while ((cur.sentences ?? []).length > 0 && cur.task) {
+        let offset = cur.sheetsNext;
+        while (offset !== undefined) {
+          const part = await callWorkbookTool(agent, "check_mind_yourself", {
+            mindId,
+            sheetsFrom: offset,
+          });
+          expect(part.refused).toBe(false);
+          offset = part.given.sheetsNext;
+        }
+        const passages = new Map((cur.passages ?? []).map((p) => [p.ref, p.text]));
+        const rep = await callWorkbookTool(agent, "report_check", {
+          mindId,
+          task: cur.task,
+          results: (cur.sentences ?? []).map((s) => judgeCell(s, passages)),
+        });
+        expect(rep.refused).toBe(false);
+        cur = rep.given;
+      }
+      return { kind: "finished", reply: "" };
+    });
+
+    const env = await setUpSharedWorkbook({
+      ownAi: ownAi.adapter,
+      book,
+      sheet: "PL",
+      docs: [
+        {
+          name: "AlphaDoc.md",
+          body: `# Alpha\n\nAlphaLongMetric is 102. ${"Context padding sentence for alpha. ".repeat(60)}\n`,
+        },
+        {
+          name: "BetaDoc.md",
+          body: "# Beta\n\nBetaShort is 103.\n",
+        },
+      ],
+    });
+    try {
+      await env.core.checkWithOwnAi(env.mindId);
+      expect((await env.ended())[0]).toMatchObject({ outcome: "landed", problem: null });
+      expect(runASheetsNext).toBeDefined();
+      expect(runBSheetsNext).toBeDefined();
+      expect(runASheetsNext).not.toBe(runBSheetsNext);
+      await env.client.settled();
+      const spans = claimSpans(readMind(env.client));
+      expect(spans.map((s) => s.sentence.text)).toEqual(["102", "103"]);
+      expect(spans.every((s) => s.check.state === "supported")).toBe(true);
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  // protects=Task 2 in a shared check moving to another sheet whose Class 2 was omitted past Task 1's autoEnd must resend sheets and gate Task 2 until Task 2 reads that sheet's Class 2 (#3974); fails_when=drawShared omits sheets on Task 2 or copies Task 1's covered offsets onto Task 2
+  it("resends sheets and gates Task 2 when Task 2 moves to a sheet whose Class 2 was omitted in Task 1 (#3974)", async () => {
+    const book = new WorkbookBuilder();
+    book
+      .sheet("PL")
+      .text("A1", "Item")
+      .text("B1", "Amount")
+      .text("A2", "Revenue")
+      .number("B2", 100);
+    const bs = book
+      .sheet("BS")
+      .text("A1", "Item")
+      .text("B1", "Amount")
+      .text("A2", "Cash")
+      .number("B2", 200);
+    for (let r = 3; r <= 202; r++) {
+      bs.text(`A${r}`, `BS Note ${r}: ${"b".repeat(600)}`);
+    }
+    bs.text("A203", "BS figures are stated in £ thousands.");
+
+    let nextRunIdx = 0;
+    const task2Checked = Promise.withResolvers<void>();
+    let task2HadSheets = false;
+    let task2HadSheetsNext = false;
+    let task2PrematureMarked = -1;
+    let task2PrematureNext: string | null | undefined = null;
+    let task2SawBsRow1203 = false;
+    let task2Landed = 0;
+    let runError: unknown = null;
+
+    const drainAll = async (agent: Agent, mindId: string, start: WorkbookGiven) => {
+      let cur = start;
+      while ((cur.sentences ?? []).length > 0 && cur.task) {
+        let offset = cur.sheetsNext;
+        while (offset !== undefined) {
+          const p = await callWorkbookTool(agent, "check_mind_yourself", {
+            mindId,
+            sheetsFrom: offset,
+          });
+          expect(p.refused).toBe(false);
+          offset = p.given.sheetsNext;
+        }
+        const rep = await callWorkbookTool(agent, "report_check", {
+          mindId,
+          task: cur.task,
+          results: (cur.sentences ?? []).map((s) => ({
+            n: s.n,
+            verdict: /^\d/.test(s.text) ? "not found" : "nothing to check",
+            ...(/^\d/.test(s.text) ? { explanation: "Drained." } : {}),
+          })),
+        });
+        expect(rep.refused).toBe(false);
+        cur = rep.given;
+      }
+    };
+
+    const ownAi = runner(async (agent, request): Promise<RunEnd> => {
+      const idx = nextRunIdx++;
+      const mindId = mindIdOf(request);
+      try {
+        if (idx > 0) {
+          await task2Checked.promise;
+          const first = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
+          await drainAll(agent, mindId, first.given);
+          return { kind: "finished", reply: "" };
+        }
+
+        // Run 0 draws Task 1 (PL heading + PL!A2 + PL!B2 = exact FIRST_DRAW of 3).
+        const t1 = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
+        expect((t1.given.sentences ?? []).map((s) => s.cell ?? s.text)).toEqual([
+          "PL",
+          "PL!A2",
+          "PL!B2",
+        ]);
+        // Read ALL of Task 1's in-cap sheetsNext parts (stops at Task 1 autoEnd, omitting BS tail past 96 KB!).
+        let t1Cursor = t1.given.sheetsNext;
+        while (t1Cursor !== undefined) {
+          const p = await callWorkbookTool(agent, "check_mind_yourself", {
+            mindId,
+            sheetsFrom: t1Cursor,
+          });
+          expect(p.refused).toBe(false);
+          t1Cursor = p.given.sheetsNext;
+        }
+        // Land Task 1 -> report_check draws Task 2 on BS!
+        const r1 = await callWorkbookTool(agent, "report_check", {
+          mindId,
+          task: t1.given.task,
+          results: (t1.given.sentences ?? []).map((s) => ({
+            n: s.n,
+            verdict: /^\d/.test(s.text) ? "not found" : "nothing to check",
+            ...(/^\d/.test(s.text) ? { explanation: "Task 1." } : {}),
+          })),
+        });
+        expect(r1.refused).toBe(false);
+        expect(r1.given.task).toBeDefined();
+        expect((r1.given.sentences ?? []).some((s) => s.cell?.startsWith("BS!"))).toBe(true);
+        task2HadSheets = (r1.given.sheets ?? []).length > 0;
+        task2HadSheetsNext = r1.given.sheetsNext !== undefined;
+
+        // Immediately trying report_check on Task 2 MUST BE REFUSED because BS's omitted Class 2 wasn't read yet!
+        const prem2 = await callWorkbookTool(agent, "report_check", {
+          mindId,
+          task: r1.given.task,
+          results: (r1.given.sentences ?? []).map((s) => ({
+            n: s.n,
+            verdict: /^\d/.test(s.text) ? "not found" : "nothing to check",
+            ...(/^\d/.test(s.text) ? { explanation: "Premature Task 2." } : {}),
+          })),
+        });
+        task2PrematureMarked = prem2.given.marked ?? -1;
+        task2PrematureNext = prem2.given.next;
+
+        // Read all of Task 2's sheetsFrom parts -> delivers BS row 1203!
+        const allT2Sheets = [...(r1.given.sheets ?? [])];
+        let t2Cursor = r1.given.sheetsNext;
+        while (t2Cursor !== undefined) {
+          const p = await callWorkbookTool(agent, "check_mind_yourself", {
+            mindId,
+            sheetsFrom: t2Cursor,
+          });
+          expect(p.refused).toBe(false);
+          allT2Sheets.push(...(p.given.sheets ?? []));
+          t2Cursor = p.given.sheetsNext;
+        }
+        task2SawBsRow1203 = allT2Sheets
+          .join("\n")
+          .includes("BS figures are stated in £ thousands.");
+
+        // Now Task 2 lands cleanly!
+        const r2 = await callWorkbookTool(agent, "report_check", {
+          mindId,
+          task: r1.given.task,
+          results: (r1.given.sentences ?? []).map((s) => ({
+            n: s.n,
+            verdict: /^\d/.test(s.text) ? "not found" : "nothing to check",
+            ...(/^\d/.test(s.text) ? { explanation: "Task 2 landed." } : {}),
+          })),
+        });
+        expect(r2.refused).toBe(false);
+        task2Landed = r2.given.marked ?? 0;
+        task2Checked.resolve();
+        await drainAll(agent, mindId, r2.given);
+        return { kind: "finished", reply: "" };
+      } catch (err) {
+        runError = err;
+        task2Checked.resolve();
+        throw err;
+      }
+    });
+
+    const env = await setUpSharedWorkbook({
+      ownAi: ownAi.adapter,
+      book,
+      allSheets: true,
+      docs: [{ name: "Ref.md", body: "# Ref\n\nRevenue is 100.\n\nCash is 200.\n" }],
+    });
+    try {
+      await env.core.checkWithOwnAi(env.mindId);
+      const end = (await env.ended())[0];
+      if (runError) throw runError;
+      expect(end).toMatchObject({ outcome: "landed", problem: null });
+      expect(task2HadSheets).toBe(true);
+      expect(task2HadSheetsNext).toBe(true);
+      expect(task2PrematureMarked).toBe(0);
+      expect(task2PrematureNext).toContain("sheetsFrom:");
+      expect(task2SawBsRow1203).toBe(true);
+      expect(task2Landed).toBeGreaterThan(0);
+    } finally {
+      await env.core.close();
     }
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { buildSheetFramingPlan, packWorkbookSheets } from "../../src/core/agents/sheetParts";
 import { targetHash } from "../../src/shared/proposals";
 import {
   formatWorkbookColumnHeading,
@@ -9,15 +10,20 @@ import {
   isWorkbookSectionRow,
   isWorkbookTextFigure,
   isWorkbookUnitLabelledRow,
+  liveWorkbookSheets,
   parseWorkbookSkipKey,
   resolveWorkbookBasis,
+  resolveWorkbookSheets,
   unmarkedRowAboveChanged,
+  WORKBOOK_FRAMING_HEADING,
   type WorkbookRowCell,
+  type WorkbookRowInput,
   type WorkbookTableInput,
   workbookCellClaim,
   workbookCellRowNumber,
   workbookCellSpans,
   workbookFingerprint,
+  workbookFramingSheets,
   workbookItemKey,
   workbookRowLabel,
   workbookSkipKey,
@@ -1610,5 +1616,700 @@ describe("workbookTable shared rules (#3920)", () => {
       baseNote2,
     );
     expect(after.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash).not.toBe(baseRev);
+  });
+
+  // protects=every framing row in resolveWorkbookBasis is also given in liveWorkbookSheets and vice versa across 50/500/5000 rows with unit line first/middle/last, while keeping general preview bounded (#3974); fails_when=a framing row past the 8,000-char preview cut appears in mark standing but not in live sheet text or vice versa, or non-framing rows past the cut bloat the preview
+  test("parity between liveWorkbookSheets and resolveWorkbookBasis for 50, 500 and 5,000 rows with unit line first, middle and last (#3974)", () => {
+    const MAX_PREVIEW_CHARS = 8_000;
+    const mkCell = (id: string, text: string, isTyped = false, cellRef?: string) => ({
+      blockId: id,
+      ...(cellRef && { cellRef }),
+      text,
+      isFormula: false,
+      isTyped,
+      sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
+    });
+
+    const buildSheet = (totalRows: number, unitPos: "first" | "middle" | "last") => {
+      const unitRow =
+        unitPos === "first" ? 2 : unitPos === "middle" ? Math.floor(totalRows / 2) : totalRows;
+      const rows: WorkbookRowInput[] = [];
+      const rawLines: string[] = [];
+      const headerRow = {
+        excelRow: 1,
+        sheetPage: 1,
+        isHeader: true,
+        cells: [mkCell("r1a", "Line item"), mkCell("r1b", "Amount")],
+      };
+      rows.push(headerRow);
+      rawLines.push("Row 1: Line item | Amount");
+
+      for (let r = 2; r <= totalRows; r++) {
+        if (r === unitRow) {
+          rows.push({
+            excelRow: r,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell(`r${r}a`, "Units", false, `PL!A${r}`),
+              mkCell(`r${r}b`, "£ thousands", false, `PL!B${r}`),
+            ],
+          });
+          rawLines.push(`Row ${r}: Units | £ thousands`);
+        } else {
+          const label = `Operating expense line item number ${String(r).padStart(4, "0")} (${"x".repeat(25)})`;
+          const val = String(10_000 + r);
+          rows.push({
+            excelRow: r,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell(`r${r}a`, label, false, `PL!A${r}`),
+              mkCell(`r${r}b`, val, true, `PL!B${r}`),
+            ],
+          });
+          rawLines.push(`Row ${r}: ${label} | ${val}`);
+        }
+      }
+
+      // Build the exact 8,000-char capped stored preview that `sheetText` produces at import time.
+      const header = 'Sheet "PL":';
+      const previewLines = [header];
+      let size = header.length;
+      for (const line of rawLines) {
+        if (size + line.length + 1 > MAX_PREVIEW_CHARS) {
+          previewLines.push(`… (${rawLines.length - (previewLines.length - 1)} more rows omitted)`);
+          break;
+        }
+        previewLines.push(line);
+        size += line.length + 1;
+      }
+      const storedSheets = { "1": previewLines.join("\n") };
+      const tables: WorkbookTableInput[] = [
+        { caption: "PL", headings: ["Line item", "Amount"], rows },
+      ];
+      return { tables, storedSheets, unitRow };
+    };
+
+    for (const totalRows of [50, 500, 5_000] as const) {
+      for (const unitPos of ["first", "middle", "last"] as const) {
+        const { tables, storedSheets, unitRow } = buildSheet(totalRows, unitPos);
+        const imported = new Set(["1"]);
+        const live = liveWorkbookSheets(tables, storedSheets, imported);
+        const resolvedSheets = resolveWorkbookSheets(tables, storedSheets, imported);
+        const basis = resolveWorkbookBasis(tables, storedSheets, new Set(), imported);
+
+        const sampleDataRow = unitRow === 2 ? 3 : 2;
+        const sampleItem = basis.items.get(
+          workbookItemKey(`r${sampleDataRow}b`, 0, String(10_000 + sampleDataRow)),
+        );
+        expect(sampleItem).toBeDefined();
+        const basisContext = sampleItem?.context ?? "";
+        const liveText = live?.["1"] ?? "";
+        const framingLines = resolvedSheets?.["1"]?.framingLines ?? [];
+
+        // Extract every `Row N: ...` framing line from the mark's basis context.
+        const basisFramingRows = basisContext.split("\n").filter((line) => /^Row \d+: /.test(line));
+        expect(framingLines).toEqual(basisFramingRows);
+
+        // Every framing row in mark standing MUST be in what the AI is given (`liveText`),
+        // and every line under WORKBOOK_FRAMING_HEADING in `liveText` MUST be in mark standing.
+        for (const line of basisFramingRows) {
+          expect(liveText).toContain(line);
+        }
+        const headingIdx = liveText.indexOf(WORKBOOK_FRAMING_HEADING);
+        if (headingIdx >= 0) {
+          const appendedLines = liveText
+            .slice(headingIdx + WORKBOOK_FRAMING_HEADING.length)
+            .split("\n")
+            .filter(Boolean);
+          for (const line of appendedLines) {
+            expect(basisFramingRows).toContain(line);
+          }
+        }
+        // End-to-end `packWorkbookSheets` parity: every framing row reaches the packed output.
+        const framingText = resolvedSheets?.["1"]?.framingText ?? "";
+        const packed = packWorkbookSheets({
+          sheets: [liveText],
+          framingSheets: framingText ? [framingText] : [],
+          from: undefined,
+          buildResult: (partSheets, sheetsNext) => ({
+            how: "Judge.",
+            sheets: partSheets,
+            ...(sheetsNext !== undefined && { sheetsNext }),
+          }),
+        });
+        const packedText = packed.sheets.join("\n");
+        for (const line of basisFramingRows) {
+          expect(packedText).toContain(line);
+        }
+        const unitLine = `Row ${unitRow}: Units | £ thousands`;
+        expect(liveText).toContain('Sheet "PL":');
+        expect(liveText).toContain(unitLine);
+        expect(basisContext).toContain(unitLine);
+
+        // General preview stays bounded: for 500 and 5,000 rows, non-framing rows past the cut
+        // are omitted while the past-cut unit line is still delivered under WORKBOOK_FRAMING_HEADING.
+        if (totalRows >= 500) {
+          expect(liveText).toContain("more rows omitted");
+          expect(liveText.length).toBeLessThanOrEqual(MAX_PREVIEW_CHARS + 500);
+          const omittedDataRow = unitRow === totalRows ? totalRows - 1 : totalRows;
+          expect(liveText).not.toContain(`Row ${omittedDataRow}:`);
+          if (unitPos !== "first") {
+            expect(liveText).toContain(WORKBOOK_FRAMING_HEADING);
+          }
+        }
+      }
+    }
+  });
+
+  // protects=a row deleted from an imported sheet is not sent while a row merely omitted by the 8,000-char preview is sent (#3974); fails_when=deleted imported framing row leaks from stored preview or preview-omitted live framing row is dropped
+  test("deleted imported framing row is not sent, while preview-omitted live framing row is sent (#3974)", () => {
+    const mkCell = (id: string, text: string, isTyped = false) => ({
+      blockId: id,
+      text,
+      isFormula: false,
+      isTyped,
+      sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
+    });
+
+    const rows: WorkbookTableInput["rows"] = [
+      {
+        excelRow: 1,
+        sheetPage: 1,
+        isHeader: true,
+        cells: [mkCell("r1a", "Item"), mkCell("r1b", "Amount")],
+      },
+      // Row 2 ("Units | £ millions") was in stored preview, then DELETED from the live table!
+      // Rows 3..250 are data rows.
+      ...Array.from({ length: 248 }, (_, index) => {
+        const r = index + 3;
+        return {
+          excelRow: r,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            mkCell(`r${r}a`, `Line item ${r} ${"z".repeat(45)}`),
+            mkCell(`r${r}b`, String(r), true),
+          ],
+        };
+      }),
+      // Row 251 ("Units | £ thousands") is LIVE in the table but omitted by the 8,000-char preview!
+      {
+        excelRow: 251,
+        sheetPage: 1,
+        isHeader: false,
+        cells: [mkCell("r251a", "Units"), mkCell("r251b", "£ thousands")],
+      },
+    ];
+
+    const storedSheets = {
+      "1": [
+        'Sheet "PL":',
+        "Row 1: Item | Amount",
+        "Row 2: Units | £ millions",
+        `Row 3: Line item 3 ${"z".repeat(45)} | 3`,
+        "… (248 more rows omitted)",
+      ].join("\n"),
+    };
+    const tables: WorkbookTableInput[] = [{ caption: "PL", headings: ["Item", "Amount"], rows }];
+    const imported = new Set(["1"]);
+
+    const live = liveWorkbookSheets(tables, storedSheets, imported);
+    const basis = resolveWorkbookBasis(tables, storedSheets, new Set(), imported);
+    const row3Context = basis.items.get(workbookItemKey("r3b", 0, "3"))?.context ?? "";
+
+    // Deleted imported Row 2 is absent from both live sheet text and mark standing.
+    expect(live?.["1"]).not.toContain("£ millions");
+    expect(row3Context).not.toContain("£ millions");
+
+    // Preview-omitted live Row 251 IS present in both live sheet text and mark standing.
+    expect(live?.["1"]).toContain(WORKBOOK_FRAMING_HEADING);
+    expect(live?.["1"]).toContain("Row 251: Units | £ thousands");
+    expect(row3Context).toContain("Row 251: Units | £ thousands");
+
+    // Deleting live Row 251 too removes it from both.
+    const tablesWithout251: WorkbookTableInput[] = [
+      { caption: "PL", headings: ["Item", "Amount"], rows: rows.slice(0, -1) },
+    ];
+    const liveAfterDelete = liveWorkbookSheets(tablesWithout251, storedSheets, imported);
+    const basisAfterDelete = resolveWorkbookBasis(
+      tablesWithout251,
+      storedSheets,
+      new Set(),
+      imported,
+    );
+    expect(liveAfterDelete?.["1"]).not.toContain("£ thousands");
+    expect(basisAfterDelete.items.get(workbookItemKey("r3b", 0, "3"))?.context ?? "").not.toContain(
+      "£ thousands",
+    );
+  });
+
+  // protects=preamble rows above header (Item 4), unit-suffixed figures 1.2亿元/4.5bn/25bp (Item 5), second table on a sheet parity (Blocker 1), and single WORKBOOK_FRAMING_HEADING (Item 7.1) (#3974); fails_when=preamble rows are dropped, 1.2亿元/4.5bn/25bp frame other rows, second-table framing is missing from first table's basis, or WORKBOOK_FRAMING_HEADING is emitted twice
+  test("preamble rows, unit-suffixed figures (1.2亿元, 4.5bn, 25bp), second-table parity, and no duplicate framing heading (#3974)", () => {
+    // Item 5: unit-suffixed figures are recognized as figures (not framing rows).
+    expect(isWorkbookTextFigure("1.2亿元")).toBe(true);
+    expect(isWorkbookTextFigure("4.5bn")).toBe(true);
+    expect(isWorkbookTextFigure("25bp")).toBe(true);
+
+    const mkCell = (id: string, text: string, isTyped = false) => ({
+      blockId: id,
+      text,
+      isFormula: false,
+      isTyped,
+      sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
+    });
+
+    // Item 4: preamble rows above the header row are framing whatever they hold.
+    const preambleTables: WorkbookTableInput[] = [
+      {
+        caption: "PL",
+        headings: ["Line item", "FY24"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p1a", "Figures ×"), mkCell("p1b", "1,000", true)],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p2a", "Rounded to"), mkCell("p2b", "1,000", true)],
+          },
+          {
+            excelRow: 3,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("p3a", "Line item"), mkCell("p3b", "FY24")],
+          },
+          {
+            excelRow: 4,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p4a", "营业收入"), mkCell("p4b", "1.2亿元")],
+          },
+          {
+            excelRow: 5,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p5a", "Revenue"), mkCell("p5b", "4.5bn")],
+          },
+          {
+            excelRow: 6,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("p6a", "Spread"), mkCell("p6b", "25bp")],
+          },
+        ],
+      },
+    ];
+    const preambleStored = { "1": 'Sheet "PL":\nRow 3: Line item | FY24\n… (5 more rows omitted)' };
+    const preambleBasis = resolveWorkbookBasis(
+      preambleTables,
+      preambleStored,
+      new Set(),
+      new Set(["1"]),
+    );
+    const preambleLive = liveWorkbookSheets(preambleTables, preambleStored, new Set(["1"]));
+    const revCtx = preambleBasis.items.get(workbookItemKey("p5b", 0, "4.5bn"))?.context ?? "";
+    expect(revCtx).toContain("Row 1: Figures × | 1,000");
+    expect(revCtx).toContain("Row 2: Rounded to | 1,000");
+    expect(revCtx).not.toContain("Row 4: 营业收入 | 1.2亿元");
+    expect(revCtx).not.toContain("Row 6: Spread | 25bp");
+    expect(preambleLive?.["1"]).toContain("Row 1: Figures × | 1,000");
+    expect(preambleLive?.["1"]).toContain("Row 2: Rounded to | 1,000");
+
+    // Blocker 1.2: second table on the same sheet is in BOTH first table's mark basis AND liveSheetText.
+    const twoTableSheet: WorkbookTableInput[] = [
+      {
+        caption: "Summary",
+        headings: ["Line item", "Unit", "FY24"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("t1h1", "Line item"), mkCell("t1h2", "Unit"), mkCell("t1h3", "FY24")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("t1r2a", "Revenue"),
+              mkCell("t1r2b", "£k"),
+              mkCell("t1r2c", "45000", true),
+            ],
+          },
+        ],
+      },
+      {
+        caption: "Footnotes",
+        headings: ["Note", "Detail"],
+        rows: [
+          {
+            excelRow: 10,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("t2h1", "Note"), mkCell("t2h2", "Detail")],
+          },
+          {
+            excelRow: 11,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("t2r11a", "Units"), mkCell("t2r11b", "All figures in £ thousands")],
+          },
+        ],
+      },
+    ];
+    const twoStored = {
+      "1": 'Sheet "Summary":\nRow 1: Line item | Unit | FY24\nRow 2: Revenue | £k | 45000\n… (2 more rows omitted)',
+    };
+    const twoBasis = resolveWorkbookBasis(twoTableSheet, twoStored, new Set(), new Set(["1"]));
+    const twoLive = liveWorkbookSheets(twoTableSheet, twoStored, new Set(["1"]));
+    const revItem = twoBasis.items.get(workbookItemKey("t1r2c", 0, "45000"));
+    expect(revItem?.context).toContain("Row 11: Units | All figures in £ thousands");
+    expect(revItem?.rowText).toBe("Summary\nRow 2: Line item: Revenue | Unit: £k | FY24: 45000");
+    expect(twoLive?.["1"]).toContain("Row 11: Units | All figures in £ thousands");
+
+    // Item 7.1: never emits a second WORKBOOK_FRAMING_HEADING when stored text already has one.
+    const alreadyHeadedStored = {
+      "1": [
+        'Sheet "Summary":',
+        "Row 1: Line item | Unit | FY24",
+        "… (2 more rows omitted)",
+        WORKBOOK_FRAMING_HEADING,
+        "Row 10: Note | Detail",
+      ].join("\n"),
+    };
+    const noDupLive =
+      liveWorkbookSheets(twoTableSheet, alreadyHeadedStored, new Set(["1"]))?.["1"] ?? "";
+    expect(noDupLive.split(WORKBOOK_FRAMING_HEADING)).toHaveLength(2);
+    expect(noDupLive).toContain("Row 11: Units | All figures in £ thousands");
+  });
+
+  test("O(1) per-item memory and time on 5,000-row × 4,000-item sheet (#3974)", () => {
+    const rows: WorkbookRowInput[] = [
+      {
+        excelRow: 1,
+        sheetPage: 1,
+        isHeader: true,
+        cells: [mkCell("h1", "Item"), mkCell("h2", "FY25")],
+      },
+    ];
+    for (let r = 2; r <= 4001; r++) {
+      rows.push({
+        excelRow: r,
+        sheetPage: 1,
+        isHeader: false,
+        cells: [mkCell(`a${r}`, `Metric ${r}`), mkCell(`b${r}`, String(10_000 + r), true)],
+      });
+    }
+    for (let r = 4002; r <= 5000; r++) {
+      rows.push({
+        excelRow: r,
+        sheetPage: 1,
+        isHeader: false,
+        cells: [mkCell(`a${r}`, `Commentary ${r}`), mkCell(`b${r}`, `Note text ${"x".repeat(70)}`)],
+      });
+    }
+    const tables: WorkbookTableInput[] = [{ caption: "Big", headings: ["Item", "FY25"], rows }];
+    const stored = { "1": 'Sheet "Big":\nRow 1: Item | FY25\n… (4999 more rows omitted)' };
+
+    const heapBefore = process.memoryUsage().heapUsed;
+    const t0 = performance.now();
+    const basis = resolveWorkbookBasis(tables, stored, new Set(), new Set(["1"]));
+    const sheets = resolveWorkbookSheets(tables, stored, new Set(["1"]));
+    const elapsedMs = performance.now() - t0;
+    const heapDeltaMb = (process.memoryUsage().heapUsed - heapBefore) / (1024 * 1024);
+
+    expect(basis.items.size).toBeGreaterThanOrEqual(4_000);
+    expect(sheets?.["1"]?.class2Lines.length).toBe(999);
+    // CI-safe ceilings: O(N) stays well under 5,000 ms and 150 MB (vs OOM at >2 GB previously).
+    expect(elapsedMs).toBeLessThan(5_000);
+    expect(heapDeltaMb).toBeLessThan(150);
+  });
+
+  test("strict basis-vs-delivered invariant across full previews, fallback, parts, and capped modes × {50, 500, 5000} rows + second table (#3974)", () => {
+    for (const count of [50, 500, 5_000]) {
+      const notesRows: WorkbookRowInput[] = [
+        {
+          excelRow: 1,
+          sheetPage: 1,
+          isHeader: true,
+          cells: [mkCell(`n-${count}-h1`, "Note"), mkCell(`n-${count}-h2`, "Detail")],
+        },
+        ...Array.from({ length: count }, (_, idx) => ({
+          excelRow: idx + 2,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            mkCell(`n-${count}-a${idx}`, `Note ${idx + 1}`),
+            mkCell(`n-${count}-b${idx}`, `Detail ${idx + 1} ${"d".repeat(75)}`),
+          ],
+        })),
+        {
+          excelRow: count + 2,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [mkCell(`n-${count}-ua`, "Units"), mkCell(`n-${count}-ub`, "£ thousands")],
+        },
+      ];
+      const plTables: WorkbookTableInput[] = [
+        { caption: "Notes", headings: ["Note", "Detail"], rows: notesRows },
+        {
+          caption: "PL",
+          headings: ["Item", "Unit", "FY25"],
+          rows: [
+            {
+              excelRow: 1,
+              sheetPage: 2,
+              isHeader: true,
+              cells: [
+                mkCell(`p-${count}-h1`, "Item"),
+                mkCell(`p-${count}-h2`, "Unit"),
+                mkCell(`p-${count}-h3`, "FY25"),
+              ],
+            },
+            {
+              excelRow: 2,
+              sheetPage: 2,
+              isHeader: false,
+              cells: [
+                mkCell(`p-${count}-a2`, "Revenue"),
+                mkCell(`p-${count}-b2`, "£k"),
+                mkCell(`p-${count}-c2`, "120", true),
+              ],
+            },
+          ],
+        },
+        {
+          caption: "PL Footnotes",
+          headings: ["Key", "Value"],
+          rows: [
+            {
+              excelRow: 10,
+              sheetPage: 2,
+              isHeader: true,
+              cells: [mkCell(`f-${count}-h1`, "Key"), mkCell(`f-${count}-h2`, "Value")],
+            },
+            {
+              excelRow: 11,
+              sheetPage: 2,
+              isHeader: false,
+              cells: [mkCell(`f-${count}-a11`, "Basis"), mkCell(`f-${count}-b11`, "Audited IFRS")],
+            },
+          ],
+        },
+      ];
+      const stored = {
+        "1": `Sheet "Notes":\nRow 1: Note | Detail\n… (${count + 1} more rows omitted)`,
+        "2": 'Sheet "PL":\nRow 1: Item | Unit | FY25\nRow 2: Revenue | £k | 120\n… (2 more rows omitted)',
+      };
+      const imported = new Set(["1", "2"]);
+      const basis = resolveWorkbookBasis(plTables, stored, new Set(), imported);
+      const resolved = resolveWorkbookSheets(plTables, stored, imported);
+      if (!resolved) throw new Error("Missing resolved sheets.");
+
+      const sheets = [resolved["1"]?.text ?? "", resolved["2"]?.text ?? ""];
+      const framingSheets = [resolved["1"]?.framingText ?? "", resolved["2"]?.framingText ?? ""];
+      const plan = buildSheetFramingPlan(
+        [resolved["1"], resolved["2"]].flatMap((s) =>
+          s
+            ? [{ headerLine: s.headerLine, class1Lines: s.class1Lines, class2Lines: s.class2Lines }]
+            : [],
+        ),
+        ["PL"],
+      );
+
+      // Collect everything automatically delivered across parts (stops at plan.autoEnd).
+      const deliveredParts: string[] = [];
+      let cursor: number | undefined;
+      for (let step = 0; step < 20; step++) {
+        const packed = packWorkbookSheets({
+          sheets,
+          framingSheets,
+          plan,
+          from: cursor,
+          buildResult: (partSheets, sheetsNext) => ({
+            sheets: partSheets,
+            ...(sheetsNext !== undefined && { sheetsNext }),
+          }),
+        });
+        deliveredParts.push(...packed.sheets);
+        cursor = packed.sheetsNext;
+        if (cursor === undefined) break;
+      }
+      const deliveredText = deliveredParts.join("\n");
+
+      const revItem = basis.items.get(workbookItemKey(`p-${count}-c2`, 0, "120"));
+      expect(revItem?.rowText).toBe("PL\nRow 2: Item: Revenue | Unit: £k | FY25: 120");
+      const basisContext = revItem?.context ?? "";
+
+      // Every Class 1 line + second table framing on PL is in BOTH basis and delivered output.
+      expect(basisContext).toContain(`Row ${count + 2}: Units | £ thousands`);
+      expect(deliveredText).toContain(`Row ${count + 2}: Units | £ thousands`);
+      expect(basisContext).toContain("Row 11: Basis | Audited IFRS");
+      expect(deliveredText).toContain("Row 11: Basis | Audited IFRS");
+
+      if (count === 5_000) {
+        // Capped mode: last Notes commentary row (past 4-part cap) is in NEITHER delivered NOR basis!
+        const omittedLine = `Row ${count + 1}: Note ${count} | Detail ${count} ${"d".repeat(75)}`;
+        expect(plan.omittedCrossSheet).toHaveLength(1);
+        expect(deliveredText).not.toContain(omittedLine);
+        expect(basisContext).not.toContain(omittedLine);
+
+        // Editing an omitted cross-sheet Class 2 row invalidates 0 marks on PL!
+        const editedNotesRows = notesRows.map((row) =>
+          row.excelRow === count + 1
+            ? {
+                ...row,
+                cells: [
+                  mkCell(`n-${count}-a${count - 1}`, `Note ${count}`),
+                  mkCell(`n-${count}-b${count - 1}`, `EDITED ${count} ${"e".repeat(75)}`),
+                ],
+              }
+            : row,
+        );
+        const [notesTable, ...restTables] = plTables;
+        if (!notesTable) throw new Error("Missing Notes table.");
+        const editedBasis = resolveWorkbookBasis(
+          [{ ...notesTable, rows: editedNotesRows }, ...restTables],
+          stored,
+          new Set(),
+          imported,
+        );
+        expect(editedBasis.items.get(workbookItemKey(`p-${count}-c2`, 0, "120"))?.basisHash).toBe(
+          revItem?.basisHash,
+        );
+      }
+    }
+
+    // Item 4 + Item 5: table caption included in rowText; >400-char cell containing "excl. VAT" /
+    // "restated" survives intact inside the 4,000-byte row budget; >4,000-byte row shows visible cut mark!
+    const mediumColTable: WorkbookTableInput[] = [
+      {
+        caption: "All figures in £ thousands (unaudited)",
+        headings: ["Description", "FY25", "Unit"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("mh1", "Description"), mkCell("mh2", "FY25"), mkCell("mh3", "Unit")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("ma2", `${"a".repeat(600)} excl. VAT (restated)`),
+              mkCell("mb2", "45000", true),
+              mkCell("mc2", "£k"),
+            ],
+          },
+        ],
+      },
+    ];
+    const medBasis = resolveWorkbookBasis(mediumColTable, undefined, new Set());
+    const medItem = medBasis.items.get(workbookItemKey("mb2", 0, "45000"));
+    expect(medItem?.rowText).toContain("All figures in £ thousands (unaudited)");
+    expect(medItem?.rowText).toContain("excl. VAT (restated)");
+    expect(medItem?.rowText).toContain("Unit: £k");
+    expect(medItem?.rowText).not.toContain("… [truncated]");
+
+    const over4kTable: WorkbookTableInput[] = [
+      {
+        caption: "Wide",
+        headings: ["Description", "FY25", "Unit"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: true,
+            cells: [mkCell("wh1", "Description"), mkCell("wh2", "FY25"), mkCell("wh3", "Unit")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("wa2", `Long description ${"z".repeat(4_500)}`),
+              mkCell("wb2", "45000", true),
+              mkCell("wc2", "£k"),
+            ],
+          },
+        ],
+      },
+    ];
+    const wideBasis = resolveWorkbookBasis(over4kTable, undefined, new Set());
+    const wideItem = wideBasis.items.get(workbookItemKey("wb2", 0, "45000"));
+    expect(wideItem?.rowText).toContain("… [truncated]");
+    expect(new TextEncoder().encode(wideItem?.rowText ?? "").length).toBeLessThanOrEqual(4_000);
+
+    // Non-first-row header with no unit word survives workbookFramingSheets even after an earlier
+    // sheet exhausts the 96,000-byte Class 2 budget (#3974).
+    const heavyNotes: WorkbookTableInput = {
+      caption: "Notes",
+      headings: ["Note", "Detail"],
+      rows: [
+        {
+          excelRow: 1,
+          sheetPage: 1,
+          isHeader: true,
+          cells: [mkCell("hn-h1", "Note"), mkCell("hn-h2", "Detail")],
+        },
+        ...Array.from({ length: 1_500 }, (_, i) => ({
+          excelRow: i + 2,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            mkCell(`hn-a${i}`, `Note ${i + 1}`),
+            mkCell(`hn-b${i}`, `Commentary ${i + 1} ${"n".repeat(75)}`),
+          ],
+        })),
+      ],
+    };
+    const preambleHeaderSheet: WorkbookTableInput = {
+      caption: "Schedule",
+      headings: ["Line item", "FY24"],
+      rows: [
+        {
+          excelRow: 1,
+          sheetPage: 2,
+          isHeader: false,
+          cells: [mkCell("ph-p1", "Board pack draft")],
+        },
+        {
+          excelRow: 2,
+          sheetPage: 2,
+          isHeader: false,
+          cells: [mkCell("ph-p2", "Internal review")],
+        },
+        {
+          excelRow: 3,
+          sheetPage: 2,
+          isHeader: true,
+          cells: [mkCell("ph-h1", "Line item"), mkCell("ph-h2", "FY24")],
+        },
+        {
+          excelRow: 4,
+          sheetPage: 2,
+          isHeader: false,
+          cells: [mkCell("ph-a4", "Revenue"), mkCell("ph-b4", "120", true)],
+        },
+      ],
+    };
+    const boundedFraming = workbookFramingSheets(
+      [heavyNotes, preambleHeaderSheet],
+      {
+        "1": 'Sheet "Notes":\nRow 1: Note | Detail\n… (1500 more rows omitted)',
+        "2": 'Sheet "Schedule":\nRow 1: Board pack draft\nRow 2: Internal review\nRow 3: Line item | FY24\nRow 4: Revenue | 120',
+      },
+      new Set(["1", "2"]),
+    );
+    expect(boundedFraming?.["2"]).toContain("Row 3: Line item | FY24");
   });
 });

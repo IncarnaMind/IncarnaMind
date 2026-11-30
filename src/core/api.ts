@@ -8008,6 +8008,8 @@ export type ClaimCheckFailure =
   | "sign-word"
   | "sign-unclear"
   | "readings-unsettled"
+  /** IncarnaMind could not keep the evidence for this sentence (#3961). */
+  | "evidence-unkept"
   /** A figure's equal number that the quoted table gives in another row's or column's cell. */
   | "other-cell"
   | "library-unsettled"
@@ -13566,6 +13568,14 @@ export type OwnAiCheckProblem =
   | "unreadable"
   /** Its service ended the request with an error it didn't name: a sign-in or a plan's limit, say. */
   | "service"
+  /** A check report was refused twice for the same reason and stopped (#3961). */
+  | "refused"
+  /** Evidence for one or more sentences couldn't be kept while the other marks stood (#3961). */
+  | "evidence-unkept"
+  /** Some marks landed, and a repeated refusal left other sentences not checked (#3961). */
+  | "partly-checked"
+  /** The note or task changed before results landed (#3961). */
+  | "changed"
   /** It printed more of one request than IncarnaMind keeps, and was stopped (#3955). */
   | "too-much"
   | "failed";
@@ -13599,8 +13609,27 @@ export interface OwnAiCheckEnd {
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
   problem: OwnAiCheckProblem | null;
+  /** Sentences whose evidence couldn't be kept while the other marks landed (#3961). */
+  unkept?: number;
   /** It failed after some of its marks landed, which stay, with sentences still to check (#3955). */
   marked?: true;
+}
+
+/**
+ * How long a check asked of the User's own AI in its own chat stands before timing out (#3622, #3961).
+ */
+export const ASKED_CHECK_MS = 30 * 60_000;
+
+/** A check the User asked of their AI in its own chat ended (#3961). */
+export interface AskedCheckEnd {
+  mindId: string;
+  pairingId: string;
+  /** Set when the check ended without landing every sentence. */
+  reason?: "refused" | "timeout";
+  /** What caused the repeated refusal when `reason === "refused"`. */
+  cause?: "changed" | "beyond-reach" | "failed";
+  /** Sentences whose evidence couldn't be kept while the other marks landed. */
+  unkept?: number;
 }
 
 /** How far a check on the User's own AI has come: `done` of the `total` sentences it judges (#3946). */
@@ -13643,6 +13672,8 @@ export interface ReplyCheckEnd {
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
   problem: OwnAiCheckProblem | null;
+  /** Sentences whose evidence couldn't be kept while the other marks landed (#3961). */
+  unkept?: number;
   /** As a Note's check's (`OwnAiCheckEnd`). */
   marked?: true;
 }
@@ -13693,7 +13724,7 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | Exclude<OwnAiCheckProblem, "reading">
+  | Exclude<OwnAiCheckProblem, "reading" | "partly-checked" | "changed" | "evidence-unkept">
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"
@@ -14177,6 +14208,7 @@ export type AgentProblem =
   | "too-many"
   | "invalid"
   | "no-python"
+  | "repeated"
   | "failed";
 
 /** One call an outside agent made, as its activity list shows it. */
@@ -17259,6 +17291,8 @@ export interface CoreEvents {
   /** A check on the User's own AI ended (see `checkWithOwnAi`). */
   "agents.ownCheck": OwnAiCheckEnd;
   "agents.ownCheckProgress": OwnAiCheckProgress;
+  /** A check the User asked of their AI in its own chat ended (#3961). */
+  "agents.askedCheckEnded": AskedCheckEnd;
   /** A check of a Note-input reply on the User's own AI ended (see `checkReplyWithOwnAi`, #3889). */
   "agents.replyCheck": ReplyCheckEnd;
   /** A request at a Note's foot is working, or ended (see `askInNote`). */
