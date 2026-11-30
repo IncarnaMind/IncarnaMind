@@ -1,0 +1,1191 @@
+[
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Coast notes",
+      "task": "<task1>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Spring tides come twice in every month."
+        },
+        {
+          "n": 2,
+          "text": "Neap tides have the largest range of the month."
+        },
+        {
+          "n": 3,
+          "text": "Penguins nest on the cliffs above the harbour."
+        },
+        {
+          "n": 4,
+          "text": "These notes were drawn from the files in the Coast folder."
+        },
+        {
+          "n": 5,
+          "text": "The harbour wall is 12 metres high."
+        },
+        {
+          "n": 6,
+          "text": "These notes were drawn from the files in the Coast folder."
+        }
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Coast notes",
+      "marked": 2,
+      "unconfirmed": [],
+      "unreported": [
+        3,
+        5,
+        6
+      ],
+      "next": "Sentence 99 is not in this check.\nSome sentences still have no result. Call check_mind_yourself again for those left. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file."
+    }
+  },
+  {
+    "after": "a report that leaves two sentences out",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id4>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id4>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id3>",
+        "from": 40,
+        "to": 87,
+        "check": {
+          "action": "check-against-documents",
+          "state": "contradicted",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Neap tides have the largest range of the month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id6>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "The range of a spring tide is the largest of the month."
+          },
+          "change": {
+            "replace": "Neap",
+            "with": "Spring"
+          },
+          "says": "Spring tides have the largest range.",
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 47
+              },
+              "kind": "fact",
+              "verdict": "contradicted",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "The range of a spring tide is the largest of the month.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id6>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": "Spring tides have the largest range.",
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 2,
+      "stop": null,
+      "skipped": [
+        "3r0rt2"
+      ],
+      "unexamined": [],
+      "unchecked": [
+        "12v0fsw",
+        "1491dgg"
+      ]
+    },
+    "ended": 0
+  },
+  {
+    "call": "report_check",
+    "refused": true,
+    "given": "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report."
+  },
+  {
+    "after": "a report on a sentence the User changed meanwhile",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id4>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id4>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id3>",
+        "from": 40,
+        "to": 87,
+        "check": {
+          "action": "check-against-documents",
+          "state": "contradicted",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Neap tides have the largest range of the month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id6>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "The range of a spring tide is the largest of the month."
+          },
+          "change": {
+            "replace": "Neap",
+            "with": "Spring"
+          },
+          "says": "Spring tides have the largest range.",
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 47
+              },
+              "kind": "fact",
+              "verdict": "contradicted",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "The range of a spring tide is the largest of the month.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id6>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": "Spring tides have the largest range.",
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 2,
+      "stop": null,
+      "skipped": [
+        "3r0rt2"
+      ],
+      "unexamined": [],
+      "unchecked": [
+        "12v0fsw",
+        "1491dgg"
+      ]
+    },
+    "ended": 0
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Coast notes",
+      "task": "<task2>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Penguins nest on the high cliffs above the harbour."
+        },
+        {
+          "n": 2,
+          "text": "The harbour wall is 12 metres high."
+        }
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Coast notes",
+      "marked": 2,
+      "unconfirmed": [
+        2
+      ],
+      "unreported": [],
+      "next": "#92733946638a7e69 (476)"
+    }
+  },
+  {
+    "after": "evidence that can't be kept, and a verdict with no Citation",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id4>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id4>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id3>",
+        "from": 40,
+        "to": 87,
+        "check": {
+          "action": "check-against-documents",
+          "state": "contradicted",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Neap tides have the largest range of the month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id6>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "The range of a spring tide is the largest of the month."
+          },
+          "change": {
+            "replace": "Neap",
+            "with": "Spring"
+          },
+          "says": "Spring tides have the largest range.",
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 47
+              },
+              "kind": "fact",
+              "verdict": "contradicted",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "The range of a spring tide is the largest of the month.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id6>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": "Spring tides have the largest range.",
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id7>",
+        "from": 0,
+        "to": 51,
+        "check": {
+          "action": "check-against-documents",
+          "state": "not-checked",
+          "reason": "evidence-unkept",
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Penguins nest on the high cliffs above the harbour.",
+          "evidence": null,
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 51
+              },
+              "kind": "fact",
+              "verdict": "not-checked",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": "evidence-unkept",
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id8>",
+        "from": 0,
+        "to": 35,
+        "check": {
+          "action": "check-against-documents",
+          "state": "not-checked",
+          "reason": "no-evidence",
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The harbour wall is 12 metres high.",
+          "evidence": null,
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 35
+              },
+              "kind": "fact",
+              "verdict": "not-checked",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": "no-evidence",
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 4,
+      "stop": null,
+      "skipped": [
+        "3r0rt2"
+      ],
+      "unexamined": []
+    },
+    "ended": 0
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Coast notes",
+      "task": "<task3>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "The harbour wall is 12 metres high."
+        }
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Coast notes",
+      "marked": 1,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": null
+    }
+  },
+  {
+    "after": "the last report",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id4>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id4>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id3>",
+        "from": 40,
+        "to": 87,
+        "check": {
+          "action": "check-against-documents",
+          "state": "contradicted",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Neap tides have the largest range of the month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id6>",
+            "passageId": "<passageId1>",
+            "documentId": "<id5>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "The range of a spring tide is the largest of the month."
+          },
+          "change": {
+            "replace": "Neap",
+            "with": "Spring"
+          },
+          "says": "Spring tides have the largest range.",
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id5>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 47
+              },
+              "kind": "fact",
+              "verdict": "contradicted",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id5>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "The range of a spring tide is the largest of the month.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id6>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": "Spring tides have the largest range.",
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id5>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id7>",
+        "from": 0,
+        "to": 51,
+        "check": {
+          "action": "check-against-documents",
+          "state": "not-checked",
+          "reason": "evidence-unkept",
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Penguins nest on the high cliffs above the harbour.",
+          "evidence": null,
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 51
+              },
+              "kind": "fact",
+              "verdict": "not-checked",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": "evidence-unkept",
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id8>",
+        "from": 0,
+        "to": 35,
+        "check": {
+          "action": "check-against-documents",
+          "state": "unsupported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "The harbour wall is 12 metres high.",
+          "evidence": null,
+          "says": null,
+          "unsupported": {
+            "word": "not-found",
+            "reason": null,
+            "covered": null,
+            "uncovered": null
+          },
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 35
+              },
+              "kind": "fact",
+              "verdict": "unsupported",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": {
+                "word": "not-found",
+                "reason": null,
+                "covered": null,
+                "uncovered": null
+              },
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 4,
+      "stop": null,
+      "skipped": [
+        "3r0rt2"
+      ],
+      "unexamined": []
+    },
+    "ended": 1
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Coast notes",
+      "task": "<task4>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Penguins nest on the high cliffs above the harbour."
+        }
+      ]
+    }
+  }
+]

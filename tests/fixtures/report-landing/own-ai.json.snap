@@ -1,0 +1,1942 @@
+[
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Station notes",
+      "task": "<task1>",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Station 1 logged 11 high tides in March.",
+          "passages": [
+            "P1"
+          ]
+        },
+        {
+          "n": 2,
+          "text": "Station 2 logged 12 high tides in March.",
+          "passages": [
+            "P1"
+          ]
+        },
+        {
+          "n": 3,
+          "text": "Station 3 logged 99 high tides in March.",
+          "passages": [
+            "P1"
+          ]
+        }
+      ],
+      "passages": [
+        {
+          "ref": "<ref1>",
+          "passageId": "<passageId1>",
+          "documentId": "<id2>",
+          "document": "Stations",
+          "location": "§ Stations",
+          "text": "<cite1> # Stations\n\n\n\n<cite2> Station 1 logged 11 high tides in March.\n\n<cite3> Station 2 logged 12 high tides in March.\n\n<cite4> Station 3 logged 13 high tides in March.\n\n<cite5> Station 4 logged 14 high tides in March.\n\n<cite6> Station 5 logged 15 high tides in March.\n\n<cite7> Station 6 logged 16 high tides in March."
+        }
+      ],
+      "left": 3,
+      "how": "#9f6aaa7fc52acd2c (17461)"
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Station notes",
+      "marked": 2,
+      "unconfirmed": [],
+      "unreported": [
+        3
+      ],
+      "next": "#ec2d2978ae92fb43 (519)",
+      "task": "<task2>",
+      "sentences": [
+        {
+          "n": 4,
+          "text": "Station 4 logged 14 high tides in March.",
+          "passages": [
+            "P1"
+          ]
+        },
+        {
+          "n": 5,
+          "text": "Station 5 logged 15 high tides in March.",
+          "passages": [
+            "P1"
+          ]
+        },
+        {
+          "n": 6,
+          "text": "Station 6 logged 16 high tides in March.",
+          "passages": [
+            "P1"
+          ]
+        }
+      ],
+      "passages": [
+        {
+          "ref": "<ref1>",
+          "passageId": "<passageId1>",
+          "documentId": "<id2>",
+          "document": "Stations",
+          "location": "§ Stations",
+          "text": "<cite1> # Stations\n\n\n\n<cite2> Station 1 logged 11 high tides in March.\n\n<cite3> Station 2 logged 12 high tides in March.\n\n<cite4> Station 3 logged 13 high tides in March.\n\n<cite5> Station 4 logged 14 high tides in March.\n\n<cite6> Station 5 logged 15 high tides in March.\n\n<cite7> Station 6 logged 16 high tides in March."
+        }
+      ],
+      "left": 0
+    }
+  },
+  {
+    "after": "report 1",
+    "marks": [
+      {
+        "block": "<id4>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 1 logged 11 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id5>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 1 logged 11 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 1 logged 11 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id5>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id6>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 2 logged 12 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id7>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 2 logged 12 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 2 logged 12 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id7>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 2,
+      "stop": null,
+      "skipped": [],
+      "unexamined": [],
+      "unchecked": [
+        "dralq5",
+        "r0fdd7",
+        "vwli7z",
+        "rguoif"
+      ]
+    },
+    "ended": 0
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Station notes",
+      "marked": 3,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": null
+    }
+  },
+  {
+    "after": "report 2",
+    "marks": [
+      {
+        "block": "<id4>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 1 logged 11 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id5>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 1 logged 11 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 1 logged 11 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id5>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id6>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 2 logged 12 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id7>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 2 logged 12 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 2 logged 12 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id7>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id8>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 4 logged 14 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id9>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 4 logged 14 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 4 logged 14 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id9>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id10>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 5 logged 15 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id11>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 5 logged 15 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 5 logged 15 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id11>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id12>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 6 logged 16 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id13>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 6 logged 16 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 6 logged 16 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id13>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 5,
+      "stop": null,
+      "skipped": [],
+      "unexamined": [],
+      "unchecked": [
+        "dralq5"
+      ]
+    },
+    "ended": 0
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Station notes",
+      "task": "<task3>",
+      "sentences": [
+        {
+          "n": 7,
+          "text": "Station 3 logged 99 high tides in March.",
+          "passages": [
+            "P1"
+          ]
+        }
+      ],
+      "passages": [
+        {
+          "ref": "<ref1>",
+          "passageId": "<passageId1>",
+          "documentId": "<id2>",
+          "document": "Stations",
+          "location": "§ Stations",
+          "text": "<cite1> # Stations\n\n\n\n<cite2> Station 1 logged 11 high tides in March.\n\n<cite3> Station 2 logged 12 high tides in March.\n\n<cite4> Station 3 logged 13 high tides in March.\n\n<cite5> Station 4 logged 14 high tides in March.\n\n<cite6> Station 5 logged 15 high tides in March.\n\n<cite7> Station 6 logged 16 high tides in March."
+        }
+      ],
+      "left": 0,
+      "how": "#9f6aaa7fc52acd2c (17461)"
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Station notes",
+      "marked": 1,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": null
+    }
+  },
+  {
+    "after": "report 1",
+    "marks": [
+      {
+        "block": "<id4>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 1 logged 11 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id5>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 1 logged 11 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 1 logged 11 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id5>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id6>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 2 logged 12 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id7>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 2 logged 12 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 2 logged 12 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id7>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id14>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "unsupported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 3 logged 99 high tides in March.",
+          "evidence": null,
+          "says": null,
+          "unsupported": {
+            "word": "not-found",
+            "reason": "No such count.",
+            "covered": null,
+            "uncovered": null
+          },
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "unsupported",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": {
+                "word": "not-found",
+                "reason": "No such count.",
+                "covered": null,
+                "uncovered": null
+              },
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id8>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 4 logged 14 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id9>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 4 logged 14 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 4 logged 14 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id9>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id10>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 5 logged 15 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id11>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 5 logged 15 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 5 logged 15 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id11>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id12>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 6 logged 16 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id13>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 6 logged 16 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 6 logged 16 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id13>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 6,
+      "stop": null,
+      "skipped": [],
+      "unexamined": []
+    },
+    "ended": 0
+  },
+  {
+    "ended": [
+      {
+        "mindId": "<id1>",
+        "pairingId": "<id15>",
+        "outcome": "landed",
+        "problem": null
+      }
+    ]
+  },
+  {
+    "after": "the run's end",
+    "marks": [
+      {
+        "block": "<id4>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 1 logged 11 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id5>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 1 logged 11 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 1 logged 11 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id5>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id6>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 2 logged 12 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id7>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 2 logged 12 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 2 logged 12 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id7>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id14>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "unsupported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 3 logged 99 high tides in March.",
+          "evidence": null,
+          "says": null,
+          "unsupported": {
+            "word": "not-found",
+            "reason": "No such count.",
+            "covered": null,
+            "uncovered": null
+          },
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "unsupported",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": {
+                "word": "not-found",
+                "reason": "No such count.",
+                "covered": null,
+                "uncovered": null
+              },
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id8>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 4 logged 14 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id9>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 4 logged 14 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 4 logged 14 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id9>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id10>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 5 logged 15 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id11>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 5 logged 15 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 5 logged 15 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id11>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id12>",
+        "from": 0,
+        "to": 40,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Station 6 logged 16 high tides in March.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Stations"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id13>",
+            "passageId": "<passageId1>",
+            "documentId": "<id2>",
+            "documentName": "Stations",
+            "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+            "quote": "Station 6 logged 16 high tides in March."
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id3>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id2>",
+              "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 40
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id2>",
+                  "documentName": "Stations",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Stations"
+                  },
+                  "quote": "Station 6 logged 16 high tides in March.",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id13>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id2>",
+                  "contentHash": "fd629972eecfaa5113d7b6b7842aa34aefef0ea9996924d6cf71395e21382738"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 6,
+      "stop": null,
+      "skipped": [],
+      "unexamined": []
+    },
+    "ended": 1
+  }
+]
