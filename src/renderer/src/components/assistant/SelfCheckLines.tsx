@@ -9,7 +9,7 @@ import { useChecksWaitForConsent } from "../../checksConsent";
 import { core } from "../../core";
 import { citationsOf } from "../../editor/alreadyCited";
 import { originOf } from "../../editor/blockOrigins";
-import { markOf, type ShownClaim, shownClaims } from "../../editor/claimChecks";
+import { markKeyOf, markOf, type ShownClaim, shownClaims } from "../../editor/claimChecks";
 import { type SentencePlace, toCheckRanges } from "../../editor/healthCounts";
 import { mindEditor, whenMindEditor } from "../../editor/openEditors";
 import { opinionSentenceRanges } from "../../editor/opinionLocations";
@@ -149,7 +149,7 @@ async function showLook(mindId: string, request: string): Promise<void> {
   editor.view.focus();
   const place = frontTabOfMind(useAppStore.getState().layout, mindId, groupsMerged())?.id ?? mindId;
   setCheckCardOpen(place, false);
-  setOpenClaim(place, next.check.id);
+  setOpenClaim(place, markKeyOf(editor.state, next));
 }
 
 /**

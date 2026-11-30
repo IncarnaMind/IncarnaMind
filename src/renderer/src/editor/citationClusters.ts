@@ -85,6 +85,12 @@ interface Clusters {
   /** What decides whether the decorations must be drawn again (`shapeOf`). */
   shape: string;
   decorations: DecorationSet;
+  /**
+   * Each Citation's place by what it holds. A place worked out again as it was is the same object,
+   * so its decoration is the same and its Citation isn't drawn again: a synced change replaces the
+   * whole document, and every Citation of the Note would redraw for each one (#3943).
+   */
+  places: ReadonlyMap<string, ClusterPlace>;
 }
 
 const clustersKey = new PluginKey<Clusters>("citationClusters");
@@ -127,19 +133,22 @@ function hash(text: string): string {
   return (value >>> 0).toString(36);
 }
 
-function clustersOf(doc: ProseMirrorNode): Clusters {
+function clustersOf(doc: ProseMirrorNode, before?: Clusters): Clusters {
   const clusters = clusterCitations(doc);
+  const places = new Map<string, ClusterPlace>();
   const decorations = DecorationSet.create(
     doc,
     clusters.flatMap((cluster, index) => {
       const drawn = hash(shapeOf([cluster]));
       return cluster.members.map((member, place) => {
-        const clusterPlace: ClusterPlace = {
+        const key = `${index}:${place}:${cluster.members.length}:${cluster.signature}`;
+        const clusterPlace: ClusterPlace = before?.places.get(key) ?? {
           cluster: index,
           member: place,
           size: cluster.members.length,
           signature: cluster.signature,
         };
+        places.set(key, clusterPlace);
         return Decoration.node(
           member.pos,
           member.pos + (doc.nodeAt(member.pos)?.nodeSize ?? 1),
@@ -150,7 +159,7 @@ function clustersOf(doc: ProseMirrorNode): Clusters {
       });
     }),
   );
-  return { clusters, shape: shapeOf(clusters), decorations };
+  return { clusters, shape: shapeOf(clusters), decorations, places };
 }
 
 const citationsIn = (block: ProseMirrorNode | null) => {
@@ -228,8 +237,8 @@ export function citationClustersPlugin(): Plugin<Clusters> {
         }
         const next = clusterCitations(tr.doc);
         const shape = shapeOf(next);
-        if (!kept || shape !== previous.shape) return clustersOf(tr.doc);
-        return { clusters: next, shape, decorations: mapped };
+        if (!kept || shape !== previous.shape) return clustersOf(tr.doc, previous);
+        return { clusters: next, shape, decorations: mapped, places: previous.places };
       },
     },
     props: {

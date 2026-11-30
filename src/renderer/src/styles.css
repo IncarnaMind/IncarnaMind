@@ -1368,9 +1368,13 @@
     display: none;
     pointer-events: none;
   }
-  /* The same over the pill or the line at the Note's own foot, where its input can't show (#3764). */
+  /*
+   * The same over the pill or the line at the Note's own foot, where its input can't show (#3764).
+   * The foot is asked from the sheet beside it, never from the page: a :has() over the page
+   * searches the whole Note, and every element added to it would restyle all of it (#3943).
+   */
   .ask-pill-fade[data-pill],
-  .mind-tab-page:has(> .note-ask-foot .note-foot-ask) .ask-pill-fade {
+  .mind-tab-sheet:has(~ .note-ask-foot .note-foot-ask) .ask-pill-fade {
     display: block;
     height: 116px;
     margin-top: -116px;
@@ -1381,7 +1385,7 @@
    * fade into it, so no line is cut off at the edge and none hides behind a blank band (#3759).
    * With the input in the window's column, the foot holds nothing and nothing fades.
    */
-  .mind-tab-page:has(> .note-ask-foot .note-ask) .ask-pill-fade {
+  .mind-tab-sheet:has(~ .note-ask-foot .note-ask) .ask-pill-fade {
     display: block;
     height: 24px;
     margin-top: -24px;
@@ -2704,7 +2708,7 @@
     position: relative;
   }
   /* A Note with a Word file's look is that file's page, so it stays on paper in both themes (#1262). */
-  .mind-tab-page:has(.mind-editor-frame--word) {
+  .mind-tab-page[data-word-look] {
     color-scheme: light;
     background: var(--color-sheet);
   }
