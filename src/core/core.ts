@@ -7364,10 +7364,12 @@ export function createCore(adapters: CoreAdapters): Core {
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),
         ),
-      checkTask: (mindId, documentIds, every, libVersion) =>
-        checks.checkTaskOutside(mindId, documentIds, every, libVersion),
-      landJudged: (mindId, documentIds, agent, task, judged, libVersion) =>
-        checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion),
+      checkTask: (mindId, documentIds, every, libVersion, draw) =>
+        checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw),
+      landJudged: (mindId, documentIds, agent, task, judged, libVersion, share) =>
+        checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion, share),
+      giveBack: (task, share) => checks.giveBackOutside(task, share),
+      trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       show: (place) => events.emit("agents.citationShown", place),
@@ -7764,17 +7766,22 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped) => agents.checkGrant(pairingId, mindId, stopped),
+    checkGrant: (pairingId, mindId, stopped, share) =>
+      agents.checkGrant(pairingId, mindId, stopped, share),
     replyCheckGrant: (pairingId, turnId, scopeMindId, stopped) =>
       agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     stillReading: (mindId) => checks.stillReading(mindId),
+    toJudge: (mindId) => checks.toJudgeOutside(mindId),
+    progress: (mindId, share) => checks.progressOutside(mindId, share),
+    ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     onActivity: (listener) => events.on("agents.activity", listener),
     started: (event) => events.emit("agents.ownCheckStarted", event),
     ended: (end) => events.emit("agents.ownCheck", end),
+    progressed: (progress) => events.emit("agents.ownCheckProgress", progress),
     replyEnded: (end) => events.emit("agents.replyCheck", end),
     titleOf: hostedTitleOf,
     lifetime: lifetime.signal,
@@ -10321,7 +10328,9 @@ export function createCore(adapters: CoreAdapters): Core {
         (await adapters.claudeCodeInstaller.findBinary()) !== null;
       if (!hasBinary) return listed;
       const marked = listed.map((client) =>
-        client.id === "claude-code" ? { ...client, installed: true } : client,
+        client.id === "claude-code"
+          ? { ...client, installed: true, noteConversationReady: true }
+          : client,
       );
       return [
         ...marked.filter((each) => each.installed),

@@ -19,14 +19,17 @@ import { useAppStore } from "../../store";
 import { clientName, setupProblem } from "../agents/agentWords";
 import { connectManyAgents } from "../agents/connectShared";
 import { ProblemMark } from "../ProblemLine";
+import { SLOT, Slotted } from "../Slotted";
 import { buttonStyle, dialogTextClass } from "../ui";
 import { InstallingRow } from "./ClaudeCodeInstallLine";
 import { SetupPanel, type StepPlace } from "./SetupPanel";
-import { stillNeedsUser } from "./yourAiList";
+import { blocksContinue, hasOptionalWindowSetup } from "./yourAiList";
 import {
   AppMark,
   type Choice,
   type Done,
+  installHost,
+  linkClass,
   listClass,
   StepFoot,
   useAwaitingInstall,
@@ -140,13 +143,17 @@ export function YourAiAfter({
   }, [signedIn, claudeCode, claudeCodeDone, connectAndPut]);
 
   const pairingOf = (id: string) => pairings.find((pairing) => pairing.id === id);
-  // Until the waiting Installs are read, an app that isn't written to is taken as still waiting.
+  const optional = (each: Done) =>
+    !("error" in each) &&
+    hasOptionalWindowSetup(each.client, each.result, pairingOf(each.pairingId), awaiting ?? []);
+  // Until the waiting Installs are read, an app that isn't written to (or ready for a Note's
+  // conversation) is taken as still waiting.
   const left = (each: Done) =>
     "error" in each
       ? true
       : awaiting === null
-        ? each.result.kind !== "wrote"
-        : stillNeedsUser(each.result, pairingOf(each.pairingId), awaiting);
+        ? each.result.kind !== "wrote" && !optional(each)
+        : blocksContinue(each.client, each.result, pairingOf(each.pairingId), awaiting);
   // Claude Code's row until it connects: still going while it downloads, waits for the sign-in or
   // connects; stopped, failed or without a plan, it stays on screen with its own button.
   const installing = installs && !claudeCodeDone;
@@ -160,8 +167,9 @@ export function YourAiAfter({
     ...done.filter(left).map((each) => clientName(each.client, t)),
     ...(installGoing ? ["Claude Code"] : []),
   ];
+  const optionalCount = done.filter(optional).length;
   const nothingLeft = leftNames.length === 0;
-  const stays = installing && !installGoing;
+  const stays = (installing && !installGoing) || optionalCount > 0;
 
   useEffect(() => {
     if (!nothingLeft || stays || moved.current) return;
@@ -200,7 +208,11 @@ export function YourAiAfter({
           ? t("setupPage.ai.left.one", { agent: leftNames[0] ?? "" })
           : leftNames.length > 1
             ? t("setupPage.ai.left.many")
-            : undefined
+            : optionalCount === 1
+              ? t("setupPage.ai.ready.one")
+              : optionalCount > 1
+                ? t("setupPage.ai.ready.many")
+                : undefined
       }
       foot={
         <StepFoot
@@ -237,6 +249,7 @@ export function YourAiAfter({
             key={each.client.id}
             done={each}
             left={left(each)}
+            optional={optional(each)}
             onRetry={() => connectAndPut(each.client)}
           />
         ))}
@@ -252,15 +265,28 @@ export function YourAiAfter({
   );
 }
 
-/** One app connected in the press: Connected, or what is left with its one button, or why it failed. */
-function DoneRow({ done, left, onRetry }: { done: Done; left: boolean; onRetry(): Promise<void> }) {
+/** One app connected in the press: Connected, ready for a Note's conversation with optional paste, what is left, or why it failed. */
+function DoneRow({
+  done,
+  left,
+  optional,
+  onRetry,
+}: {
+  done: Done;
+  left: boolean;
+  optional: boolean;
+  onRetry(): Promise<void>;
+}) {
   const t = useT();
   const reportError = useAppStore((state) => state.reportError);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const name = clientName(done.client, t);
   const agent = clientInSentence(done.client, t);
-  let line = t("setupPage.ai.connected");
+  let line: ReactNode = t("setupPage.ai.connected");
+  let lineTestId: string | undefined;
+  let extra: ReactNode = null;
+  let extraTestId: string | undefined;
   let action: ReactNode = null;
   let details: string | null = null;
   if ("error" in done) {
@@ -294,11 +320,57 @@ function DoneRow({ done, left, onRetry }: { done: Done; left: boolean; onRetry()
         {t("setupPage.ai.row.open", { agent })}
       </button>
     );
+  } else if (optional && done.result.kind === "copy") {
+    const { text, shown, how } = done.result;
+    line = t("setupPage.ai.row.noteReady");
+    lineTestId = "setup-done-ready";
+    extra = t(
+      how === "command" ? "setupPage.ai.row.commandOptional" : "setupPage.ai.row.settingsOptional",
+      { agent },
+    );
+    extraTestId = "setup-done-optional";
+    details = shown;
+    action = (
+      <button
+        type="button"
+        data-testid="setup-done-copy"
+        onClick={() =>
+          void navigator.clipboard.writeText(text).then(() => setCopied(true), reportError)
+        }
+        className={buttonStyle("secondary", "sm")}
+      >
+        {t(copied ? "agents.pairing.copied" : "agents.pairing.copy")}
+      </button>
+    );
   } else if (left && done.result.kind === "copy") {
     const { text, shown, how } = done.result;
-    line = t(how === "command" ? "setupPage.ai.row.command" : "setupPage.ai.row.settings", {
-      agent,
-    });
+    const pasteLine = t(
+      how === "command" ? "setupPage.ai.row.command" : "setupPage.ai.row.settings",
+      { agent },
+    );
+    if (!done.client.installed && done.client.noteConversation && done.client.installUrl) {
+      const { installUrl } = done.client;
+      line = (
+        <Slotted
+          message={t("setupPage.ai.notInstalled", { agent: name, site: SLOT })}
+          slot={
+            <a
+              href={installUrl}
+              target="_blank"
+              rel="noreferrer"
+              data-testid="setup-done-install-link"
+              className={linkClass}
+            >
+              {installHost(installUrl)}
+            </a>
+          }
+        />
+      );
+      lineTestId = "setup-done-not-installed";
+      extra = pasteLine;
+    } else {
+      line = pasteLine;
+    }
     details = shown;
     action = (
       <button
@@ -318,6 +390,7 @@ function DoneRow({ done, left, onRetry }: { done: Done; left: boolean; onRetry()
       data-testid="setup-done-row"
       data-client={done.client.id}
       data-left={left || undefined}
+      data-optional={optional || undefined}
       className="flex flex-col border-t border-rule first:border-t-0"
     >
       <div className="flex min-h-11 min-w-0 items-center gap-3 px-3 py-2">
@@ -327,12 +400,18 @@ function DoneRow({ done, left, onRetry }: { done: Done; left: boolean; onRetry()
             {name}
           </span>
           <span
+            data-testid={lineTestId}
             role="status"
-            className={`text-small leading-[18px] ${left ? "text-ink-secondary" : "text-ink-meta"}`}
+            className={`text-small leading-[18px] ${left || optional ? "text-ink-secondary" : "text-ink-meta"}`}
           >
             {"error" in done && <ProblemMark />}
             {line}
           </span>
+          {extra && (
+            <span data-testid={extraTestId} className="text-small leading-[18px] text-ink-meta">
+              {extra}
+            </span>
+          )}
         </span>
         {action}
       </div>
