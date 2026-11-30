@@ -12,6 +12,7 @@ import {
   ChangeRefused,
   type NamedChange,
   type NamedNote,
+  type NamedOptions,
   namedNote,
   proposeNamed,
   settledOf,
@@ -182,9 +183,10 @@ let ids = 0;
 function proposed(
   content: JSONContent[],
   changes: (named: (name: string) => number) => NamedChange[],
+  reading: NamedOptions = {},
 ) {
   const { doc, blocks } = noteOf(content);
-  const read = namedNote(blocks, WORDS);
+  const read = namedNote(blocks, WORDS, reading);
   const before = blocks.toJSON();
   let refused: ChangeRefused | null = null;
   doc.transact(() => {
@@ -470,6 +472,11 @@ describe("an outside agent's changes to a table (#3958)", () => {
     expect(
       proposed(merged, (named) => [{ kind: "rewrite", at: named("¶7"), text: "1,160" }]).accepted,
     ).toEqual(["table", "| Item | 2024 |", "|  | H1 | H2 |", "| Licence | 1,160 | 1,200 ‹c1› |"]);
+    expect(
+      proposed(merged, (named) => [{ kind: "rewrite", at: named("¶1"), text: "No figures yet." }])
+        .accepted,
+    ).toEqual(["paragraph: No figures yet."]);
+    expect(proposed(merged, (named) => [{ kind: "remove", at: named("¶1") }]).accepted).toEqual([]);
     for (const changes of [
       (named: (name: string) => number): NamedChange[] => [
         {
@@ -698,6 +705,30 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
     );
   });
 
+  // protects=the status read after a cell's name, copied back with its words, is not words of the cell: rows pair without it and the footnote stays in its cell; fails_when=the status makes every cell read as changed and rows pair by place
+  it("pairs rows without the statuses read after cells' names", () => {
+    const users = { wrote: "(the User wrote this)", changed: "(the User changed this)" };
+    const read = namedNote(noteOf(HELD).blocks, WORDS, { users });
+    expect(read.text).toContain(
+      "| ¶6 (the User wrote this) Payback | ¶7 (the User wrote this) 14 months[note:2] |",
+    );
+    const sent = read.text
+      .split("\n")
+      .filter((line) => line.startsWith("|") && !line.includes("Licence"))
+      .join("\n")
+      .replace(/¶\d+ ?/g, "")
+      .replace("(the User wrote this) Payback", "(the User wrote this) Payback period");
+    const { refused, proposals, accepted } = proposed(HELD, table(sent), { users });
+    expect(refused).toBeNull();
+    expect(proposals).toBe(2);
+    expect(accepted.slice(0, 4)).toEqual([
+      "table",
+      "| Item | Figure |",
+      "| Payback period | «14 months»‹n2› |",
+      BUDGET,
+    ]);
+  });
+
   // protects=a table sent back as read holds no change, and one cell changed in it is one change of that cell, a backslash before a pipe read and sent back as it was; fails_when=an unchanged table gains changes or the backslash cell is rewritten
   it("changes only the cells whose words changed", () => {
     expect(proposed(HELD, table(pipe(H, L, P, B))).proposals).toBe(0);
@@ -802,6 +833,15 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
         { kind: "rewrite", at: named("¶9"), text: "| Budget | 48,000 | spent |" },
       ],
       "¶9",
+      2,
+      3,
+    ],
+    [
+      "a table under the same heading row after a cell",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "add", after: named("¶9"), text: pipe(H, ["Staff", "11", "people"]) },
+      ],
+      "¶9+",
       2,
       3,
     ],
