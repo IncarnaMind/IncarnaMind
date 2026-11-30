@@ -132,10 +132,11 @@ function mapValue(
   stringCap: number | null,
   arrayCap: number | null,
   cutFields: Set<string>,
+  clipProtected = false,
 ): unknown {
   if (typeof value === "string") {
     if (stringCap === null) return value;
-    if (key !== null && PROTECTED_KEYS.has(key)) return value;
+    if (!clipProtected && key !== null && PROTECTED_KEYS.has(key)) return value;
     if (value.length <= stringCap) return value;
     cutFields.add(key ?? parentKey ?? "text");
     return stringCap === 0 ? "…" : `${safeSlice(value, stringCap)}…`;
@@ -145,29 +146,33 @@ function mapValue(
     if (trimmed) cutFields.add(key ?? parentKey ?? "items");
     const sliced = trimmed ? value.slice(0, arrayCap) : value;
     return sliced.map((item) =>
-      mapValue(item, null, key ?? parentKey, stringCap, arrayCap, cutFields),
+      mapValue(item, null, key ?? parentKey, stringCap, arrayCap, cutFields, clipProtected),
     );
   }
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = mapValue(v, k, key ?? parentKey, stringCap, arrayCap, cutFields);
+      out[k] = mapValue(v, k, key ?? parentKey, stringCap, arrayCap, cutFields, clipProtected);
     }
     return out;
   }
   return value;
 }
 
-function maxLengths(value: unknown, key: string | null): { str: number; arr: number } {
+function maxLengths(
+  value: unknown,
+  key: string | null,
+  includeProtected = false,
+): { str: number; arr: number } {
   if (typeof value === "string") {
-    if (key !== null && PROTECTED_KEYS.has(key)) return { str: 0, arr: 0 };
+    if (!includeProtected && key !== null && PROTECTED_KEYS.has(key)) return { str: 0, arr: 0 };
     return { str: value.length, arr: 0 };
   }
   if (Array.isArray(value)) {
     let str = 0;
     let arr = value.length;
     for (const item of value) {
-      const sub = maxLengths(item, null);
+      const sub = maxLengths(item, null, includeProtected);
       if (sub.str > str) str = sub.str;
       if (sub.arr > arr) arr = sub.arr;
     }
@@ -177,7 +182,7 @@ function maxLengths(value: unknown, key: string | null): { str: number; arr: num
     let str = 0;
     let arr = 0;
     for (const [k, v] of Object.entries(value)) {
-      const sub = maxLengths(v, k);
+      const sub = maxLengths(v, k, includeProtected);
       if (sub.str > str) str = sub.str;
       if (sub.arr > arr) arr = sub.arr;
     }
@@ -219,6 +224,23 @@ function withCutNotice<R extends object>(
   return { ...rec, [slot]: prior ? `${prior} ${notice}` : notice } as R;
 }
 
+const ACK_KEYS = [
+  "mindId",
+  "canvasId",
+  "documentId",
+  "fileId",
+  "requestId",
+  "status",
+  "waiting",
+  "waitingInNote",
+  "version",
+  "marked",
+  "task",
+  "title",
+  "folder",
+  "path",
+] as const;
+
 /**
  * Guarantees a Tool result stays within `bound` even when a fixed field (a huge Document name,
  * Note title, Folder name, or long list of Folders/Tags) exceeds the bound on its own (#3941).
@@ -250,5 +272,51 @@ export function ensureResultFits<R extends object>(
     const byArraysTight = fitWhile(maxArr, (cap) => build(0, cap), bound);
     if (resultFits(byArraysTight.result, bound)) return byArraysTight.result;
   }
-  return build(0, 0);
+  const min = build(0, 0);
+  if (resultFits(min, bound)) return min;
+  // Even the minimum shape exceeded `bound` (for instance an oversized protected string): first
+  // keep the exact schema shape while shortening oversized protected strings so MCP outputSchema
+  // validation still holds; only if even that overflows, fall back to a compact acknowledgement.
+  const { str: maxAllStr } = maxLengths(result, null, true);
+  if (maxAllStr > 0) {
+    const byAllStrings = fitWhile(
+      maxAllStr,
+      (cap) => {
+        const cutFields = new Set<string>();
+        const mapped = mapValue(result, null, null, cap, 0, cutFields, true) as R;
+        return withCutNotice(mapped, cutFields, describeCut);
+      },
+      bound,
+    );
+    if (resultFits(byAllStrings.result, bound)) return byAllStrings.result;
+  }
+  // Preserve resource identity and write status so committed writes are never retried (#3941).
+  const rec = result as Record<string, unknown>;
+  const noticeSlot = typeof rec.left === "number" ? ("next" in rec ? "next" : "more") : "left";
+  const allKeys = Object.keys(rec);
+  const rawNotice = describeCut(allKeys.length > 0 ? allKeys : ["result"], rec);
+  const ack: Record<string, unknown> = {};
+  for (const key of ACK_KEYS) {
+    if (!(key in rec)) continue;
+    const val = rec[key];
+    if (
+      typeof val === "number" ||
+      typeof val === "boolean" ||
+      val === null ||
+      typeof val === "string"
+    ) {
+      const candidate = { ...ack, [key]: val };
+      if (resultFits(candidate, bound)) ack[key] = val;
+    }
+  }
+  const withNotice = (chars: number): Record<string, unknown> => ({
+    ...ack,
+    [noticeSlot]:
+      chars >= rawNotice.length ? rawNotice : chars > 0 ? `${safeSlice(rawNotice, chars)}…` : "…",
+  });
+  if (resultFits(withNotice(rawNotice.length), bound)) return withNotice(rawNotice.length) as R;
+  const fittedNotice = fitWhile(rawNotice.length, withNotice, bound);
+  if (resultFits(fittedNotice.result, bound)) return fittedNotice.result as R;
+  if (resultFits(ack, bound)) return ack as R;
+  return { [noticeSlot]: "…" } as R;
 }

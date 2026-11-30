@@ -333,16 +333,31 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(fitWhile(500, (n) => ({ text: "a".repeat(n) }), narrow).count).toBe(389);
   });
 
-  // protects=any oversized Tool result logs only tool name and sizes via agents.resultOverBound, never content, honoring the connected AI program's resultBound; fails_when=oversized callback isn't called, ignores resultBound, or leaks payload text
-  it("logs only tool name and sizes if any result ever exceeds the bound", async () => {
+  // protects=any oversized Tool result logs only tool name and sizes via agents.resultOverBound and is bounded before MCP sends it, preserving committed write identity/status; fails_when=oversized callback isn't called, leaks payload text, or MCP sends an oversized result raw
+  it("logs only tool name and sizes and enforces the bound before sending an MCP result", async () => {
     const secret = "SECRET_CANARY_PAYLOAD_999";
     const huge = `${secret} ${"x".repeat(RESULT_BYTES + 2_000)}`;
+    const narrow = { tokens: 120, bytes: 480 };
     const logged: { tool: string; size: Measured }[] = [];
     const access = {
-      resultBound: { tokens: 100, bytes: 400 },
+      resultBound: narrow,
       readRequest: async () => ({ mindId: null, title: "", request: huge }),
       listMinds: async () => ({
-        folders: [{ id: "f", name: "x".repeat(450), documents: 0, documentList: [], minds: [] }],
+        folders: [{ id: "f", name: "x".repeat(520), documents: 0, documentList: [], minds: [] }],
+      }),
+      proposeChanges: async () => ({
+        mindId: "mind-committed-1",
+        status: "applied" as const,
+        waiting: 0,
+        waitingInNote: 0,
+        version: "v1",
+        lastParagraph: "¶1",
+        citations: [],
+        found: 1,
+        uncited: [],
+        refused: [],
+        next: null,
+        left: `${secret} ${"y".repeat(2_000)}`,
       }),
     } as unknown as AgentAccess;
     const { server } = createAgentServer(access, "0.0.0", false, (tool, size) => {
@@ -353,15 +368,40 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     await server.connect(new StdioServerTransport(toServer, toClient));
     const client = new Client({ name: "test", version: "0.0.0" });
     await client.connect(pairTransport(toServer, toClient));
-    const res = await client.callTool({ name: "read_request", arguments: {} });
-    await client.callTool({ name: "list_minds", arguments: {} });
-    expect((res as { isError?: boolean }).isError ?? false).toBe(false);
-    expect(logged).toHaveLength(2);
+    const reqRes = await client.callTool({ name: "read_request", arguments: {} });
+    const listRes = await client.callTool({ name: "list_minds", arguments: {} });
+    const writeRes = await client.callTool({
+      name: "propose_changes",
+      arguments: {
+        mindId: "mind-committed-1",
+        version: "v0",
+        changes: [{ paragraph: "¶1", text: "Updated." }],
+      },
+    });
+    expect((reqRes as { isError?: boolean }).isError ?? false).toBe(false);
+    expect((listRes as { isError?: boolean }).isError ?? false).toBe(false);
+    expect((writeRes as { isError?: boolean }).isError ?? false).toBe(false);
+    const reqOut = structured<{ request: string; left?: string }>(reqRes);
+    const listOut = structured<{ folders: unknown[]; left?: string }>(listRes);
+    const writeOut = structured<{ mindId: string; status: string; left?: string }>(writeRes);
+    expect(resultFits(reqOut, narrow)).toBe(true);
+    expect(reqOut.left).toContain("Shortened");
+    expect(reqOut.left).toContain("IncarnaMind");
+    expect(resultFits(listOut, narrow)).toBe(true);
+    expect(listOut.left).toContain("Shortened");
+    expect(listOut.left).toContain("read_mind");
+    expect(resultFits(writeOut, narrow)).toBe(true);
+    expect(writeOut.mindId).toBe("mind-committed-1");
+    expect(writeOut.status).toBe("applied");
+    expect(writeOut.left).toContain("Shortened");
+    expect(logged).toHaveLength(3);
     expect(logged[0]?.tool).toBe("read_request");
     expect(logged[0]?.size.bytes).toBeGreaterThan(RESULT_BYTES);
     expect(logged[1]?.tool).toBe("list_minds");
-    expect(logged[1]?.size.bytes).toBeGreaterThan(400);
+    expect(logged[1]?.size.bytes).toBeGreaterThan(narrow.bytes);
     expect(logged[1]?.size.bytes).toBeLessThan(RESULT_BYTES);
+    expect(logged[2]?.tool).toBe("propose_changes");
+    expect(logged[2]?.size.bytes).toBeGreaterThan(narrow.bytes);
     expect(JSON.stringify(logged)).not.toContain(secret);
     await client.close();
   });
@@ -3422,5 +3462,235 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(judgedLater).toContain(repeatedLine);
 
     await agent.close();
+  });
+
+  // protects=ensureResultFits honors bound even when protected fields alone overflow build(0, 0), preserving write identity/status; fails_when=fallback returns an oversized object or drops committed-write status
+  it("honors the bound in ensureResultFits even when protected fields exceed it", () => {
+    const tight = { tokens: 40, bytes: 160 };
+    const oversizedWrite = {
+      mindId: "mind-ack-1",
+      status: "applied",
+      waiting: 0,
+      version: "v2",
+      left: "p".repeat(40_000),
+      extra: Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`k${i}`, "v".repeat(20)])),
+    };
+    const bounded = ensureResultFits(oversizedWrite, tight);
+    expect(resultFits(bounded, tight)).toBe(true);
+    expect(bounded.mindId).toBe("mind-ack-1");
+    expect(bounded.status).toBe("applied");
+    expect(typeof bounded.left).toBe("string");
+    expect(bounded.left).toContain("Shortened");
+
+    const oversizedProtectedDefault = {
+      mindId: "mind-ack-2",
+      status: "applied",
+      waiting: 0,
+      citations: [],
+      left: "z".repeat(RESULT_BYTES + 4_000),
+    };
+    const boundedDefault = ensureResultFits(oversizedProtectedDefault, DEFAULT_RESULT_BOUND);
+    expect(resultFits(boundedDefault, DEFAULT_RESULT_BOUND)).toBe(true);
+    expect(boundedDefault.mindId).toBe("mind-ack-2");
+    expect(boundedDefault.status).toBe("applied");
+    expect(boundedDefault.left).toContain("Shortened");
+    expect(boundedDefault.left).toContain("read_mind");
+  });
+
+  // protects=read_mind omits an oversized repeated pipe-table header instead of advancing nextOffset past unread table body text; fails_when=continuation repeats a truncated header and skips body rows
+  it("pages every body row when a pipe table header alone exceeds the result bound", {
+    timeout: 60_000,
+  }, async () => {
+    const { core } = await startAgentsCore(replyingModel("ok"));
+    const folder = await core.createLibraryGroup({ name: "Tables", description: "Tables" });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    // 11,200-CJK-char pipe table header (~33,600 UTF-8 bytes) exceeds RESULT_BYTES (32,000) on its
+    // own; enough body rows follow (total < MAX_CHANGE_CHARS = 20,000) so continuation pages begin
+    // inside the table body (`offset > headerEnd`) and must omit the oversized repeated header.
+    const wideHeader = `| HDR-START ${"表格列标题说明".repeat(800)} HDR-MID ${"表格列标题说明".repeat(800)} HDR-END | 值 |`;
+    const sep = "| --- | --- |";
+    const rows = [
+      "| ROW-ALPHA-01 | 101 |",
+      ...Array.from(
+        { length: 75 },
+        (_, i) =>
+          `| 第${String(i + 2).padStart(3, "0")}行${"明细记录数据核对条目说明及季度复核备注".repeat(2)} | ${i + 200} |`,
+      ),
+      "| ROW-BETA-MID | 202 |",
+      ...Array.from(
+        { length: 75 },
+        (_, i) =>
+          `| 第${String(i + 80).padStart(3, "0")}行${"后续汇总指标核对说明及最终复核结论归档".repeat(2)} | ${i + 500} |`,
+      ),
+      "| ROW-OMEGA-LAST | 999 |",
+    ];
+    const mind = await core.createMind({ title: "Wide Table", folderId: folder.id });
+    const first = structured<{ version: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: mind.id, named: true } }),
+    );
+    const propRaw = await agent.callTool({
+      name: "propose_changes",
+      arguments: {
+        mindId: mind.id,
+        version: first.version,
+        changes: [{ paragraph: "¶0+", text: [wideHeader, sep, ...rows].join("\n") }],
+      },
+    });
+    expect((propRaw as { isError?: boolean }).isError ?? false).toBe(false);
+
+    let offset: number | null = 0;
+    let combined = "";
+    let pages = 0;
+    let sawBodyContinuationPage = false;
+    while (offset !== null && pages < 30) {
+      const raw = await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId: mind.id, offset },
+      });
+      expectWithinBound(raw, `wide-table:p${pages + 1}`);
+      const part = structured<{ markdown: string; nextOffset: number | null; left?: string }>(raw);
+      if (combined.includes("HDR-END") && !part.markdown.includes("HDR-START")) {
+        sawBodyContinuationPage = true;
+      }
+      combined += part.markdown;
+      if (part.nextOffset !== null) {
+        expect(part.nextOffset).toBeGreaterThan(offset);
+      }
+      offset = part.nextOffset;
+      pages += 1;
+    }
+    expect(offset).toBeNull();
+    expect(pages).toBeGreaterThanOrEqual(4);
+    expect(sawBodyContinuationPage).toBe(true);
+    for (const marker of [
+      "HDR-START",
+      "HDR-MID",
+      "HDR-END",
+      "ROW-ALPHA-01",
+      "ROW-BETA-MID",
+      "ROW-OMEGA-LAST",
+    ]) {
+      expect(combined).toContain(marker);
+    }
+    await agent.close();
+  });
+
+  // protects=list_minds pages Canvases via after cursor instead of silently dropping them when Canvases exceed the bound (both all-folders and folder-paged paths); fails_when=Canvases are omitted with no left notice or unreachable via after
+  it("pages omitted Canvases in list_minds across all-folders and folder-paged paths", {
+    timeout: 120_000,
+  }, async () => {
+    const tempRoot = await createTempDataFolder();
+    const canvasFiles = createCanvasFiles(join(tempRoot, "Canvases"));
+    const { core } = await startAgentsCore(replyingModel("ok"), { canvasFiles });
+    const folder = await core.createLibraryGroup({ name: "Boards", description: "Boards" });
+    await core.setAgentsEnabled(true);
+
+    // Publish 60 Canvases with 180-char CJK titles (~40 KB total > 32 KB bound) across 3 pairings.
+    const expectedIds = new Set<string>();
+    for (let p = 0; p < 3; p++) {
+      const { launch } = await core.connectAgent({
+        name: `Publisher ${p}`,
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const pub = await connectLegacyAgent(launch);
+      for (let i = 0; i < 20; i++) {
+        const idx = p * 20 + i;
+        const title = `交互页面${String(idx).padStart(2, "0")}_${"数据看板汇总分析明细记录".repeat(14)}`;
+        const out = structured<{ canvasId: string }>(
+          await pub.callTool({
+            name: "publish_canvas",
+            arguments: {
+              title,
+              html: `<!doctype html><title>C${idx}</title><body><p>Item ${idx}</p></body>`,
+              folderId: folder.id,
+            },
+          }),
+        );
+        expectedIds.add(out.canvasId);
+      }
+      await pub.close();
+    }
+    expect(expectedIds.size).toBe(60);
+
+    // Add 2 Notes so Notes and Documents fit on page 1 while Canvases overflow the bound.
+    const note1 = await core.createMind({ title: "Note One", folderId: folder.id });
+    const note2 = await core.createMind({ title: "Note Two", folderId: folder.id });
+
+    const { launch: readerLaunch, pairing: readerPairing } = await core.connectAgent({
+      name: "Reader",
+      folderIds: [folder.id],
+      propose: false,
+    });
+    const reader = await connectLegacyAgent(readerLaunch);
+
+    const drainListMinds = async (label: string) => {
+      const seenCanvases = new Set<string>();
+      const seenNotes = new Set<string>();
+      const queue: (string | undefined)[] = [undefined];
+      const visitedCursors = new Set<string>();
+      let calls = 0;
+      while (queue.length > 0 && calls < 40) {
+        const cursor = queue.shift();
+        const raw = await reader.callTool({
+          name: "list_minds",
+          arguments: cursor === undefined ? {} : { after: cursor },
+        });
+        expectWithinBound(raw, `${label}:${calls + 1}`);
+        const page = structured<{
+          folders: { id: string; minds: { id: string }[]; canvases?: { id: string }[] }[];
+          left?: string;
+        }>(raw);
+        for (const f of page.folders) {
+          for (const m of f.minds) seenNotes.add(m.id);
+          for (const c of f.canvases ?? []) seenCanvases.add(c.id);
+        }
+        if (calls === 0) {
+          expect(page.left).toBeTruthy();
+          if (label === "all-folders") expect(page.left).toMatch(/Canvas/i);
+        }
+        for (const match of (page.left ?? "").matchAll(/after [“"]([^”"]+)[”"]/g)) {
+          const next = match[1];
+          if (next && !visitedCursors.has(next)) {
+            visitedCursors.add(next);
+            queue.push(next);
+          }
+        }
+        calls += 1;
+      }
+      return { seenCanvases, seenNotes };
+    };
+
+    // Path 1: allFoldersFit = true (c: cursor).
+    const allFoldersRes = await drainListMinds("all-folders");
+    expect(allFoldersRes.seenNotes.has(note1.id)).toBe(true);
+    expect(allFoldersRes.seenNotes.has(note2.id)).toBe(true);
+    expect(allFoldersRes.seenCanvases.size).toBe(60);
+    for (const id of expectedIds) expect(allFoldersRes.seenCanvases.has(id)).toBe(true);
+
+    // Path 2: add 95 long-named CJK Folders (<=100 chars each, >32 KB total) so allFoldersFit = false (f: / fc: folder-paged path).
+    const extraFolderIds: string[] = [];
+    for (let i = 0; i < 95; i++) {
+      const extra = await core.createLibraryGroup({
+        name: `额外分组${String(i).padStart(2, "0")}_${"季度运营复盘归档文件夹名称".repeat(7)}`,
+        description: "Extra",
+      });
+      extraFolderIds.push(extra.id);
+    }
+    await core.updateAgent(readerPairing.id, { folderIds: [folder.id, ...extraFolderIds] });
+    const folderPagedRes = await drainListMinds("folder-paged");
+    expect(folderPagedRes.seenNotes.has(note1.id)).toBe(true);
+    expect(folderPagedRes.seenNotes.has(note2.id)).toBe(true);
+    expect(folderPagedRes.seenCanvases.size).toBe(60);
+    for (const id of expectedIds) expect(folderPagedRes.seenCanvases.has(id)).toBe(true);
+
+    await reader.close();
   });
 });

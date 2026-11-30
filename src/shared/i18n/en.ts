@@ -8852,6 +8852,14 @@ export const en = {
     "1 more Folder ({minds} notes) didn’t fit in this list: list_minds with after “{after}” lists it.",
   "agents.mind.listFoldersNotesLeft.other":
     "{count} more Folders ({minds} notes) didn’t fit in this list: list_minds with after “{after}” lists them.",
+  "agents.mind.listCanvasesLeft.one":
+    "1 more Canvas isn’t listed, to keep this answer short: list_minds with after “{after}” lists it.",
+  "agents.mind.listCanvasesLeft.other":
+    "{count} more Canvases aren’t listed, to keep this answer short: list_minds with after “{after}” lists them.",
+  "agents.mind.listCanvasesCantFit.one":
+    "One Canvas couldn’t fit in this result size limit even shortened: see it in IncarnaMind or read it by canvasId with read_canvas.",
+  "agents.mind.listCanvasesCantFit.other":
+    "{count} Canvases couldn’t fit in this result size limit even shortened: see them in IncarnaMind or read by canvasId with read_canvas.",
   "agents.check.claimsLeft.one":
     "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.claimsLeft.other":

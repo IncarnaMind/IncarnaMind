@@ -3912,6 +3912,7 @@ export function createAgentAccess(
     markdown: string,
     offset: number,
     pageChars = MIND_PAGE_CHARS,
+    repeatHeader = true,
   ): AgentMindText => {
     const startTable = offset > 0 ? pipeTableAt(markdown, offset) : null;
     const continuesTable =
@@ -3919,10 +3920,10 @@ export function createAgentAccess(
       offset > startTable.headerEnd &&
       (markdown[offset] === "\n" ? offset + 1 : offset) < startTable.end;
     const bodyStart = continuesTable && markdown[offset] === "\n" ? offset + 1 : offset;
-    const prefix = continuesTable && startTable ? `${startTable.header}\n` : "";
-    const budget = Math.max(1, pageChars - prefix.length);
+    const prefix = repeatHeader && continuesTable && startTable ? `${startTable.header}\n` : "";
+    const budget = Math.max(0, pageChars);
     let end = Math.min(markdown.length, bodyStart + budget);
-    if (end < markdown.length) {
+    if (budget > 0 && end < markdown.length) {
       // At a paragraph's end, if there is one in the last quarter of the page.
       const paragraph = markdown.lastIndexOf("\n\n", end);
       if (paragraph > bodyStart + (budget * 3) / 4) {
@@ -3932,11 +3933,12 @@ export function createAgentAccess(
         if (endTable !== null && end > endTable.start && end < endTable.end) {
           const rowEnd = markdown.lastIndexOf("\n", end);
           if (rowEnd <= endTable.headerEnd) {
-            if (endTable.start > bodyStart) {
-              end =
-                endTable.start >= 2 && markdown.slice(endTable.start - 2, endTable.start) === "\n\n"
-                  ? endTable.start - 2
-                  : endTable.start;
+            const beforeTable =
+              endTable.start >= 2 && markdown.slice(endTable.start - 2, endTable.start) === "\n\n"
+                ? endTable.start - 2
+                : endTable.start;
+            if (beforeTable > bodyStart) {
+              end = beforeTable;
             } else {
               const firstRowEnd = markdown.indexOf("\n", endTable.headerEnd + 1);
               const candidate = firstRowEnd === -1 ? markdown.length : firstRowEnd;
@@ -3991,7 +3993,18 @@ export function createAgentAccess(
     markdown: string,
     offset: number,
     wrap: (part: AgentMindText) => R,
-  ): R => fitWhile(MIND_PAGE_CHARS, (chars) => wrap(page(mind, markdown, offset, chars))).result;
+  ): R => {
+    const withHeader = fitWhile(MIND_PAGE_CHARS, (chars) =>
+      wrap(page(mind, markdown, offset, chars, true)),
+    );
+    if (withHeader.count > 0 && resultFits(withHeader.result)) return withHeader.result;
+    // Omit an oversized repeated pipe-table header when it leaves no room for body text so
+    // `nextOffset` never advances past Note text the agent didn't receive (#3941).
+    const plain = fitWhile(MIND_PAGE_CHARS, (chars) =>
+      wrap(page(mind, markdown, offset, chars, false)),
+    );
+    return plain.result;
+  };
 
   /**
    * How a Note is named for an agent: its title as ¶0, and in a Note the agent wrote, what the
@@ -5941,10 +5954,29 @@ export function createAgentAccess(
         };
         const noteCursor = (id: string) => `n:${createdById.get(id) ?? ""}|${id}`;
         const folderKey = (id: string) => (id === NOT_IN_A_FOLDER_ID ? "\uffff" : id);
+        const compareCanvas = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
         const stableFolders = [...folders]
           .sort((a, b) => folderKey(a.id).localeCompare(folderKey(b.id)))
-          .map((folder) => ({ ...folder, minds: [...folder.minds].sort(compareStableNote) }));
+          .map((folder) => ({
+            ...folder,
+            minds: [...folder.minds].sort(compareStableNote),
+            ...(folder.canvases && { canvases: [...folder.canvases].sort(compareCanvas) }),
+          }));
         const allNotes = folders.flatMap((folder) => folder.minds).sort(compareStableNote);
+        const allCanvases = stableFolders.flatMap((folder) =>
+          (folder.canvases ?? []).map((canvas) => ({ folderId: folder.id, canvas })),
+        );
+        const afterCanvas = (
+          entry: { folderId: string; canvas: { id: string } },
+          cFolderId: string,
+          cCanvasId: string,
+        ) => {
+          if (cFolderId === "") return true;
+          const cmp = folderKey(entry.folderId).localeCompare(folderKey(cFolderId));
+          if (cmp > 0) return true;
+          if (cmp < 0) return false;
+          return cCanvasId === "" || entry.canvas.id > cCanvasId;
+        };
         if (after === null && resultFits(full)) {
           return {
             result: full,
@@ -5956,12 +5988,28 @@ export function createAgentAccess(
           t(count === 1 ? "agents.mind.listCantFit.one" : "agents.mind.listCantFit.other", {
             count,
           });
+        const cantFitCanvases = (count: number) =>
+          t(
+            count === 1
+              ? "agents.mind.listCanvasesCantFit.one"
+              : "agents.mind.listCanvasesCantFit.other",
+            { count },
+          );
         const noteLeft = (rest: number, cursor: string) =>
           rest > 0
             ? t(rest === 1 ? "agents.mind.listLeft.one" : "agents.mind.listLeft.other", {
                 count: rest,
                 after: cursor,
               })
+            : undefined;
+        const canvasLeft = (rest: number, cursor: string) =>
+          rest > 0
+            ? t(
+                rest === 1
+                  ? "agents.mind.listCanvasesLeft.one"
+                  : "agents.mind.listCanvasesLeft.other",
+                { count: rest, after: cursor },
+              )
             : undefined;
         const folderLeft = (restFolders: number, restNotes: number, cursor: string) => {
           if (restFolders <= 0) return undefined;
@@ -5982,6 +6030,7 @@ export function createAgentAccess(
         const pageFoldersFrom = (
           tail: typeof stableFolders,
           noteCursorInFirst?: { createdAt: string; id: string },
+          canvasCursorInFirst?: { canvasId: string },
         ): AgentMindList => {
           const first = tail[0];
           if (!first) {
@@ -5991,14 +6040,59 @@ export function createAgentAccess(
               ...(examplesLine !== null && { examplesNote: examplesLine }),
             };
           }
+          const restFolders = tail.slice(1);
+          const restFolderNotes = restFolders.reduce((s, f) => s + f.minds.length, 0);
+          const firstAllCanvases = first.canvases ?? [];
+          // Continue remaining Canvases of the first Folder when a single Folder overflowed earlier.
+          if (canvasCursorInFirst) {
+            const firstCanvases = firstAllCanvases.filter(
+              (each) =>
+                canvasCursorInFirst.canvasId === "" || each.id > canvasCursorInFirst.canvasId,
+            );
+            if (firstCanvases.length > 0) {
+              const buildFirstCanvases = (count: number): AgentMindList => {
+                const kept = firstCanvases.slice(0, count);
+                const restInFirst = firstCanvases.length - count;
+                const last = kept.at(-1);
+                const left =
+                  restInFirst > 0 && last
+                    ? canvasLeft(restInFirst, `fc:${first.id}|${last.id}`)
+                    : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`);
+                return {
+                  folders: [
+                    {
+                      id: first.id,
+                      name: first.name,
+                      ...(first.path !== undefined && { path: first.path }),
+                      documents: first.documents,
+                      documentList: [],
+                      minds: [],
+                      ...(kept.length > 0 && { canvases: kept }),
+                    },
+                  ],
+                  ...(line !== null && { notShared: line }),
+                  ...(examplesLine !== null && { examplesNote: examplesLine }),
+                  ...(left !== undefined && { left }),
+                };
+              };
+              const fitted = fitWhile(firstCanvases.length, buildFirstCanvases);
+              if (fitted.count === 0) {
+                const left = joinLeft(
+                  folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`),
+                  cantFitCanvases(firstCanvases.length),
+                );
+                return { ...fitted.result, ...(left !== undefined && { left }) };
+              }
+              return fitted.result;
+            }
+            return pageFoldersFrom(restFolders);
+          }
           // Continue remaining Notes of the first Folder when a single Folder overflowed earlier.
           if (noteCursorInFirst) {
             const firstNotes = first.minds.filter((each) =>
               afterNote(each.id, noteCursorInFirst.createdAt, noteCursorInFirst.id),
             );
             if (firstNotes.length > 0) {
-              const restFolders = tail.slice(1);
-              const restFolderNotes = restFolders.reduce((s, f) => s + f.minds.length, 0);
               const buildFirstMore = (count: number): AgentMindList => {
                 const kept = firstNotes.slice(0, count);
                 const restInFirst = firstNotes.length - count;
@@ -6009,7 +6103,9 @@ export function createAgentAccess(
                         restInFirst + restFolderNotes,
                         `fn:${first.id}|${createdById.get(last.id) ?? ""}|${last.id}`,
                       )
-                    : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`);
+                    : firstAllCanvases.length > 0
+                      ? canvasLeft(firstAllCanvases.length, `fc:${first.id}|`)
+                      : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`);
                 return {
                   folders: [
                     {
@@ -6028,18 +6124,23 @@ export function createAgentAccess(
               };
               const fitted = fitWhile(firstNotes.length, buildFirstMore);
               if (fitted.count === 0) {
-                const left = joinLeft(fitted.result.left, cantFitNotes(firstNotes.length));
+                const left = joinLeft(
+                  fitted.result.left,
+                  cantFitNotes(firstNotes.length),
+                  firstAllCanvases.length > 0
+                    ? canvasLeft(firstAllCanvases.length, `fc:${first.id}|`)
+                    : undefined,
+                );
                 return { ...fitted.result, ...(left !== undefined && { left }) };
               }
               return fitted.result;
             }
-            return pageFoldersFrom(tail.slice(1));
+            if (firstAllCanvases.length > 0) {
+              return pageFoldersFrom(tail, undefined, { canvasId: "" });
+            }
+            return pageFoldersFrom(restFolders);
           }
-          const buildFolderChunk = (
-            folderCount: number,
-            documentsEach: number,
-            keepCanvases: boolean,
-          ): AgentMindList => {
+          const buildFolderChunk = (folderCount: number, documentsEach: number): AgentMindList => {
             const kept = tail.slice(0, folderCount);
             const rest = tail.slice(folderCount);
             const restNotes = rest.reduce((s, f) => s + f.minds.length, 0);
@@ -6057,28 +6158,32 @@ export function createAgentAccess(
                 documents: folder.documents,
                 documentList: folder.documentList.slice(0, documentsEach),
                 minds: folder.minds,
-                ...(keepCanvases && folder.canvases && { canvases: folder.canvases }),
+                ...(folder.canvases && { canvases: folder.canvases }),
               })),
               ...(line !== null && { notShared: line }),
               ...(examplesLine !== null && { examplesNote: examplesLine }),
               ...(left !== undefined && { left }),
             };
           };
-          const fittedFolders = fitWhile(tail.length, (fc) => buildFolderChunk(fc, 0, false));
+          const fittedFolders = fitWhile(tail.length, (fc) => buildFolderChunk(fc, 0));
           if (fittedFolders.count > 0) {
-            const keepCanvases = resultFits(buildFolderChunk(fittedFolders.count, 0, true));
             const docsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
-              buildFolderChunk(fittedFolders.count, each, keepCanvases),
+              buildFolderChunk(fittedFolders.count, each),
             ).count;
-            return buildFolderChunk(fittedFolders.count, docsEach, keepCanvases);
+            return buildFolderChunk(fittedFolders.count, docsEach);
           }
-          // Even the first Folder with all of its Notes exceeded the bound: page its Notes first.
-          const restFolders = tail.slice(1);
-          const restFolderNotes = restFolders.reduce((s, f) => s + f.minds.length, 0);
-          const buildOne = (noteCount: number, documentsEach: number): AgentMindList => {
+          // Even the first Folder with all of its Notes and Canvases exceeded the bound: page it.
+          const buildOne = (
+            noteCount: number,
+            documentsEach: number,
+            canvasCount: number,
+          ): AgentMindList => {
             const kept = first.minds.slice(0, noteCount);
             const restInFirst = first.minds.length - noteCount;
             const last = kept.at(-1);
+            const keptCanvases = firstAllCanvases.slice(0, canvasCount);
+            const restCanvases = firstAllCanvases.length - canvasCount;
+            const lastCanvas = keptCanvases.at(-1);
             const docsTrimmed = first.documentList.length > documentsEach;
             const left = joinLeft(
               restInFirst > 0 && last
@@ -6086,7 +6191,9 @@ export function createAgentAccess(
                     restInFirst + restFolderNotes,
                     `fn:${first.id}|${createdById.get(last.id) ?? ""}|${last.id}`,
                   )
-                : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`),
+                : restCanvases > 0
+                  ? canvasLeft(restCanvases, `fc:${first.id}|${lastCanvas?.id ?? ""}`)
+                  : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`),
               docsTrimmed ? t("agents.mind.listDocsTrimmed") : undefined,
             );
             return {
@@ -6098,6 +6205,7 @@ export function createAgentAccess(
                   documents: first.documents,
                   documentList: first.documentList.slice(0, documentsEach),
                   minds: kept,
+                  ...(keptCanvases.length > 0 && { canvases: keptCanvases }),
                 },
               ],
               ...(line !== null && { notShared: line }),
@@ -6106,11 +6214,32 @@ export function createAgentAccess(
             };
           };
           const reserved = Math.min(first.minds.length, 20);
-          const docsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) => buildOne(reserved, each)).count;
-          const fitted = fitWhile(first.minds.length, (count) => buildOne(count, docsEach));
+          const docsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
+            buildOne(reserved, each, 0),
+          ).count;
+          const fitted = fitWhile(first.minds.length, (count) => buildOne(count, docsEach, 0));
           if (fitted.count === 0 && first.minds.length > 0) {
-            const left = joinLeft(fitted.result.left, cantFitNotes(first.minds.length));
+            const left = joinLeft(
+              fitted.result.left,
+              cantFitNotes(first.minds.length),
+              firstAllCanvases.length > 0
+                ? canvasLeft(firstAllCanvases.length, `fc:${first.id}|`)
+                : undefined,
+            );
             return { ...fitted.result, ...(left !== undefined && { left }) };
+          }
+          if (fitted.count === first.minds.length && firstAllCanvases.length > 0) {
+            const fittedCanvases = fitWhile(firstAllCanvases.length, (cc) =>
+              buildOne(fitted.count, docsEach, cc),
+            );
+            if (fittedCanvases.count === 0) {
+              const left = joinLeft(
+                folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`),
+                cantFitCanvases(firstAllCanvases.length),
+              );
+              return { ...fittedCanvases.result, ...(left !== undefined && { left }) };
+            }
+            return fittedCanvases.result;
           }
           return fitted.result;
         };
@@ -6154,6 +6283,55 @@ export function createAgentAccess(
               fitted.count === 0 && remaining.length > 0
                 ? { ...fitted.result, left: cantFitNotes(remaining.length) }
                 : fitted.result;
+          } else if (after.startsWith("c:")) {
+            const body = after.slice(2);
+            let cFolderId = "";
+            let cCanvasId = "";
+            if (body !== "") {
+              const sep = body.indexOf("|");
+              if (sep < 0) throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+              cFolderId = body.slice(0, sep);
+              cCanvasId = body.slice(sep + 1);
+              if (cFolderId === "" || cCanvasId === "") {
+                throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+              }
+            }
+            const remaining = allCanvases.filter((each) => afterCanvas(each, cFolderId, cCanvasId));
+            const buildMoreCanvases = (count: number): AgentMindList => {
+              const shown = remaining.slice(0, count);
+              const byFolder = new Map<string, (typeof shown)[number]["canvas"][]>();
+              for (const entry of shown) {
+                const bucket = byFolder.get(entry.folderId);
+                if (bucket) bucket.push(entry.canvas);
+                else byFolder.set(entry.folderId, [entry.canvas]);
+              }
+              const rest = remaining.length - count;
+              const last = shown.at(-1);
+              const left = last
+                ? canvasLeft(rest, `c:${last.folderId}|${last.canvas.id}`)
+                : undefined;
+              return {
+                folders: stableFolders
+                  .filter((folder) => (byFolder.get(folder.id)?.length ?? 0) > 0)
+                  .map((folder) => ({
+                    id: folder.id,
+                    name: folder.name,
+                    ...(folder.path !== undefined && { path: folder.path }),
+                    documents: folder.documents,
+                    documentList: [],
+                    minds: [],
+                    canvases: byFolder.get(folder.id) ?? [],
+                  })),
+                ...(line !== null && { notShared: line }),
+                ...(examplesLine !== null && { examplesNote: examplesLine }),
+                ...(left !== undefined && { left }),
+              };
+            };
+            const fitted = fitWhile(remaining.length, buildMoreCanvases);
+            result =
+              fitted.count === 0 && remaining.length > 0
+                ? { ...fitted.result, left: cantFitCanvases(remaining.length) }
+                : fitted.result;
           } else if (after.startsWith("f:")) {
             const afterFolderId = after.slice(2);
             if (afterFolderId === "") {
@@ -6175,6 +6353,21 @@ export function createAgentAccess(
             } else {
               result = pageFoldersFrom(tail.filter((f) => folderKey(f.id) > key));
             }
+          } else if (after.startsWith("fc:")) {
+            const sep = after.indexOf("|", 3);
+            if (sep < 0) throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            const folderId = after.slice(3, sep);
+            const canvasId = after.slice(sep + 1);
+            if (folderId === "") {
+              throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            }
+            const key = folderKey(folderId);
+            const tail = stableFolders.filter((f) => folderKey(f.id) >= key);
+            if (tail[0]?.id === folderId) {
+              result = pageFoldersFrom(tail, undefined, { canvasId });
+            } else {
+              result = pageFoldersFrom(tail.filter((f) => folderKey(f.id) > key));
+            }
           } else {
             throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
           }
@@ -6182,44 +6375,80 @@ export function createAgentAccess(
           const buildAllFolders = (
             noteCount: number,
             documentsEach: number,
-            keepCanvases: boolean,
+            canvasCount: number,
           ): AgentMindList => {
             const shown = new Set(allNotes.slice(0, noteCount).map((each) => each.id));
+            const shownCanvases = allCanvases.slice(0, canvasCount);
+            const canvasesByFolder = new Map<string, (typeof shownCanvases)[number]["canvas"][]>();
+            for (const entry of shownCanvases) {
+              const bucket = canvasesByFolder.get(entry.folderId);
+              if (bucket) bucket.push(entry.canvas);
+              else canvasesByFolder.set(entry.folderId, [entry.canvas]);
+            }
             const docsTrimmed = folders.some((f) => f.documentList.length > documentsEach);
             const last = allNotes[noteCount - 1];
+            const restCanvases = allCanvases.length - canvasCount;
+            const lastCanvas = shownCanvases.at(-1);
             const left = joinLeft(
               last ? noteLeft(allNotes.length - noteCount, noteCursor(last.id)) : undefined,
+              restCanvases > 0
+                ? canvasLeft(
+                    restCanvases,
+                    lastCanvas ? `c:${lastCanvas.folderId}|${lastCanvas.canvas.id}` : "c:",
+                  )
+                : undefined,
               docsTrimmed ? t("agents.mind.listDocsTrimmed") : undefined,
             );
             return {
-              folders: folders.map((folder) => ({
-                id: folder.id,
-                name: folder.name,
-                ...(folder.path !== undefined && { path: folder.path }),
-                documents: folder.documents,
-                documentList: folder.documentList.slice(0, documentsEach),
-                minds: folder.minds.filter((each) => shown.has(each.id)).sort(compareStableNote),
-                ...(keepCanvases && folder.canvases && { canvases: folder.canvases }),
-              })),
+              folders: folders.map((folder) => {
+                const keptCanvases = canvasesByFolder.get(folder.id);
+                return {
+                  id: folder.id,
+                  name: folder.name,
+                  ...(folder.path !== undefined && { path: folder.path }),
+                  documents: folder.documents,
+                  documentList: folder.documentList.slice(0, documentsEach),
+                  minds: folder.minds.filter((each) => shown.has(each.id)).sort(compareStableNote),
+                  ...(keptCanvases && keptCanvases.length > 0 && { canvases: keptCanvases }),
+                };
+              }),
               ...(line !== null && { notShared: line }),
               ...(examplesLine !== null && { examplesNote: examplesLine }),
               ...(left !== undefined && { left }),
             };
           };
-          const allFoldersFit = resultFits(buildAllFolders(Math.min(allNotes.length, 1), 0, false));
+          const allFoldersFit = resultFits(buildAllFolders(Math.min(allNotes.length, 1), 0, 0));
           if (allFoldersFit) {
-            const keepCanvases = resultFits(buildAllFolders(Math.min(allNotes.length, 1), 0, true));
-            const reservedNotes = Math.min(allNotes.length, 20);
-            const documentsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
-              buildAllFolders(reservedNotes, each, keepCanvases),
-            ).count;
-            const fitted = fitWhile(allNotes.length, (count) =>
-              buildAllFolders(count, documentsEach, keepCanvases),
+            const allCanvasesFit = resultFits(
+              buildAllFolders(Math.min(allNotes.length, 1), 0, allCanvases.length),
             );
-            result =
-              fitted.count === 0 && allNotes.length > 0
-                ? pageFoldersFrom(stableFolders)
-                : fitted.result;
+            const reservedNotes = Math.min(allNotes.length, 20);
+            if (allCanvasesFit) {
+              const documentsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
+                buildAllFolders(reservedNotes, each, allCanvases.length),
+              ).count;
+              const fitted = fitWhile(allNotes.length, (count) =>
+                buildAllFolders(count, documentsEach, allCanvases.length),
+              );
+              result =
+                fitted.count === 0 && allNotes.length > 0
+                  ? pageFoldersFrom(stableFolders)
+                  : fitted.result;
+            } else {
+              const documentsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
+                buildAllFolders(reservedNotes, each, 0),
+              ).count;
+              const notesFit = fitWhile(allNotes.length, (count) =>
+                buildAllFolders(count, documentsEach, 0),
+              );
+              if (notesFit.count === 0 && allNotes.length > 0) {
+                result = pageFoldersFrom(stableFolders);
+              } else {
+                result = fitWhile(allCanvases.length, (cc) =>
+                  buildAllFolders(notesFit.count, documentsEach, cc),
+                ).result;
+              }
+            }
           } else {
             // Too many Folders to show on one page: page Folders whole in stable key order.
             result = pageFoldersFrom(stableFolders);

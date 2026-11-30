@@ -41,7 +41,7 @@ import {
   READ_PART_TOKENS,
 } from "./access";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
-import { DEFAULT_RESULT_BOUND, resultFits, resultSize } from "./resultBound";
+import { DEFAULT_RESULT_BOUND, ensureResultFits, resultFits, resultSize } from "./resultBound";
 
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
@@ -255,7 +255,10 @@ export function createAgentServer(
     } catch (error) {
       return refused(error);
     }
-    if (!resultFits(result, bound)) oversized(name, resultSize(result));
+    if (!resultFits(result, bound)) {
+      oversized(name, resultSize(result));
+      result = ensureResultFits(result, bound);
+    }
     return ok(result);
   };
 

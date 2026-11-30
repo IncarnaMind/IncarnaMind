@@ -8287,6 +8287,14 @@ export const zhCN = {
     "还有 1 个文件夹（含 {minds} 篇笔记）放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.mind.listFoldersNotesLeft.other":
     "还有 {count} 个文件夹（含 {minds} 篇笔记）放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
+  "agents.mind.listCanvasesLeft.one":
+    "为免结果过长，还有 1 个页面没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
+  "agents.mind.listCanvasesLeft.other":
+    "为免结果过长，还有 {count} 个页面没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
+  "agents.mind.listCanvasesCantFit.one":
+    "有 1 个页面即使缩短后也超出结果大小限制：请在 IncarnaMind 中查看，或用 read_canvas 按 canvasId 读取。",
+  "agents.mind.listCanvasesCantFit.other":
+    "有 {count} 个页面即使缩短后也超出结果大小限制：请在 IncarnaMind 中查看，或用 read_canvas 按 canvasId 读取。",
   "agents.check.claimsLeft.one": "还有 1 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
