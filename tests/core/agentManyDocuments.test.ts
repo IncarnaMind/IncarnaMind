@@ -9,10 +9,13 @@
 import { describe, expect, it } from "vitest";
 import { RESULT_BYTES } from "../../src/core/agents/resultBound";
 import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
-import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
+import { agentsAdapter, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
+import { startCore } from "../helpers/core";
 import {
+  addAndProcess,
   createSourceFolder,
   linkWithoutFolderAndProcess,
+  waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
 import { replyingModel } from "../helpers/models";
@@ -33,6 +36,7 @@ interface Part {
   parts: number;
   documents: { documentId: string; document: string; passages: Passage[]; next?: string }[];
   left?: string;
+  unread?: string;
 }
 interface Found {
   phrases: { phrase: string; documents: number; without: number }[];
@@ -45,9 +49,16 @@ interface Found {
   }[];
   more: boolean;
   nextFrom?: number;
+  unread?: string;
 }
 interface Listed {
-  folders: { id: string; documents: number; parts?: number; documentList: unknown[] }[];
+  folders: {
+    id: string;
+    documents: number;
+    parts?: number;
+    documentList: unknown[];
+    unread?: string;
+  }[];
   left?: string;
 }
 
@@ -151,6 +162,50 @@ function expectKeptWhole(text: string) {
   expect(ascii / 2 + (text.length - ascii) * 2).toBeLessThanOrEqual(25_000);
 }
 
+const NOT_A_PDF = "This is not a PDF at all.";
+
+/**
+ * The first `ready` reports read in the Folder "Reports", then the rest and a broken PDF added to
+ * it while reading waits, shared with Claude Code; `release` lets them be read.
+ */
+async function partlyRead(ready: number, count: number) {
+  const { core: first, dataDir, models } = await startAgentsCore(replyingModel());
+  const source = await createSourceFolder();
+  const written = Array.from({ length: count }, (_, index) => report(index));
+  const file = (each: (typeof written)[number]) =>
+    writeSourceFile(source, `${each.name}.md`, each.text);
+  const folder = await first.createLibraryGroup({ name: "Reports", description: "" });
+  const read = await addAndProcess(first, await Promise.all(written.slice(0, ready).map(file)));
+  for (const each of read) await first.assignDocumentGroup(each.id, folder.id);
+  first.close();
+  const hold = Promise.withResolvers<void>();
+  const core = startCore(dataDir, {
+    createChatModel: models.createChatModel,
+    readingHeldUntil: hold.promise,
+    agents: await agentsAdapter(dataDir),
+  });
+  const later = [
+    ...(await Promise.all(written.slice(ready).map(file))),
+    await writeSourceFile(source, "Broken report.pdf", NOT_A_PDF),
+  ];
+  const { documents: waiting } = await core.addDocuments(later, { groupId: folder.id });
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [folder.id],
+  });
+  const agent = await connectLegacyAgent(launch);
+  const release = async () => {
+    hold.resolve();
+    await waitForProcessing(
+      core,
+      waiting.map((each) => each.id),
+    );
+  };
+  return { core, agent, folder, read, waiting, release };
+}
+
 /** Every page of a phrase search, each kept whole. */
 async function searchAll(agent: Agent, args: Record<string, unknown>) {
   const pages: Found[] = [];
@@ -208,6 +263,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     const listed = await call<Listed>(agent, "list_minds", {});
     const parts = listed.out.folders.find((each) => each.id === folder.id)?.parts ?? 0;
     expect(parts).toBeGreaterThan(1);
+    expect(listed.out.folders.find((each) => each.id === folder.id)?.unread).toBeUndefined();
 
     const read = await Promise.all(
       Array.from({ length: parts }, (_, at) =>
@@ -219,6 +275,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       expectKeptWhole(each.text);
       expect(each.out).toMatchObject({ part: at + 1, parts });
       expect(each.out.left).toBeUndefined();
+      expect(each.out.unread).toBeUndefined();
       for (const document of each.out.documents) {
         expect(document.next).toBeUndefined();
         const texts = joined.get(document.documentId) ?? [];
@@ -273,6 +330,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       from = page.out.nextFrom;
     }
     expect(pages.length).toBeLessThanOrEqual(count > 40 ? 2 : 1);
+    expect(pages.every((page) => page.unread === undefined)).toBe(true);
     const found = pages.flatMap((page) => page.documents);
     expect(found.map((each) => each.documentId).sort()).toEqual(
       documents.map((each) => each.id).sort(),
@@ -490,6 +548,164 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       await agent.close();
     },
   );
+
+  // protects=Documents not read yet when list_minds counts a Folder's parts are named as not read, with why, in the listing and in every part, never silently left out; once they are read, a part counted before is refused with a line to list again, and the new count holds them all, a Document that failed meanwhile named as one that could not be read; fails_when=a summary from the parts leaves reports out and nothing says so
+  it("names the Documents not read yet, and refuses parts counted before they were read", async () => {
+    const { agent, folder, read, waiting, release } = await partlyRead(7, 11);
+    const listed = await call<Listed>(agent, "list_minds", {});
+    const entry = listed.out.folders.find((each) => each.id === folder.id);
+    expect(entry?.documents).toBe(12);
+    expect(entry?.unread).toContain("Read 7 of 12 Documents.");
+    expect(entry?.unread).toContain("(still being read)");
+    expect(entry?.unread).toContain("call list_minds again");
+    const parts = entry?.parts ?? 0;
+    expect(parts).toBeGreaterThan(0);
+    const before = await Promise.all(
+      Array.from({ length: parts }, (_, at) =>
+        call<Part>(agent, "read_passages", { folderId: folder.id, part: at + 1 }),
+      ),
+    );
+    expect(
+      new Set(before.flatMap((each) => each.out.documents.map((document) => document.documentId))),
+    ).toEqual(new Set(read.map((each) => each.id)));
+    for (const each of before) expect(each.out.unread).toContain("Read 7 of 12 Documents.");
+
+    await release();
+    for (const part of [1, parts]) {
+      const stale = await agent.callTool({
+        name: "read_passages",
+        arguments: { folderId: folder.id, part },
+      });
+      expect(stale.isError).toBe(true);
+      expect(resultText(stale)).toContain("call list_minds again");
+    }
+    const again = await call<Listed>(agent, "list_minds", {});
+    const now = again.out.folders.find((each) => each.id === folder.id);
+    expect(now?.unread).toBe(
+      "Read 11 of 12 Documents. Not read: “Broken report” (could not be read).",
+    );
+    const after = await Promise.all(
+      Array.from({ length: now?.parts ?? 0 }, (_, at) =>
+        call<Part>(agent, "read_passages", { folderId: folder.id, part: at + 1 }),
+      ),
+    );
+    const broken = waiting.at(-1)?.id;
+    expect(
+      new Set(after.flatMap((each) => each.out.documents.map((document) => document.documentId))),
+    ).toEqual(new Set([...read, ...waiting].map((each) => each.id).filter((id) => id !== broken)));
+    await agent.close();
+  });
+
+  // protects=a Document not read, still being read or failed, is never counted as lacking a phrase and never makes "no sentence holds it", and a search and a read of one say it isn't read and why; fails_when=the AI writes that a report gives no figure when the app never read the report
+  it("never counts a Document not read as lacking a phrase, in a phrase search, a search or a read", async () => {
+    const { agent, folder, waiting, release } = await partlyRead(0, 12);
+    const queued = await call<Found>(agent, "search", {
+      phrases: ["safety incidents"],
+      folderIds: [folder.id],
+    });
+    expect(queued.out.phrases).toEqual([{ phrase: "safety incidents", documents: 0, without: 0 }]);
+    expect(queued.out.documents).toEqual([]);
+    expect(queued.out.unread).toContain("Read 0 of 13 Documents.");
+    expect(queued.out.unread).toContain("(still being read)");
+    expect(queued.text).not.toContain("send fewer words");
+    const plain = await call<{ unread?: string }>(agent, "search", {
+      query: "safety incidents",
+      folderIds: [folder.id],
+    });
+    expect(plain.out.unread).toContain("Read 0 of 13 Documents.");
+    const first = waiting[0];
+    if (!first) throw new Error("No Document.");
+    const one = await agent.callTool({
+      name: "read_passages",
+      arguments: { documentId: first.id },
+    });
+    expect(one.isError).toBe(true);
+    expect(resultText(one)).toContain("still being read");
+    const whole = await agent.callTool({
+      name: "read_passages",
+      arguments: { folderId: folder.id, part: 1 },
+    });
+    expect(whole.isError).toBe(true);
+    expect(resultText(whole)).toContain("Read 0 of 13 Documents.");
+
+    await release();
+    const found = await call<Found>(agent, "search", {
+      phrases: ["safety incidents"],
+      folderIds: [folder.id],
+    });
+    expect(found.out.phrases).toEqual([{ phrase: "safety incidents", documents: 10, without: 2 }]);
+    expect(found.out.documents.map((each) => each.document)).not.toContain("Broken report");
+    expect(found.out.unread).toBe(
+      "Read 12 of 13 Documents. Not read: “Broken report” (could not be read).",
+    );
+    const after = await call<{ unread?: string }>(agent, "search", {
+      query: "safety incidents",
+      folderIds: [folder.id],
+    });
+    expect(after.out.unread).toBe(found.out.unread);
+    const broken = await agent.callTool({
+      name: "read_passages",
+      arguments: { documentId: waiting.at(-1)?.id },
+    });
+    expect(broken.isError).toBe(true);
+    expect(resultText(broken)).toContain("could not be read");
+    await agent.close();
+  });
+
+  // protects=each sentence counts by its place: one whose words sit inside another's is its own sentence, the same words at two places are two, and the Passages' overlap repeats none, however many short sentences it holds; fails_when="200 passengers." inside "4,200 passengers." is hidden and its phrase reported missing, a repeat is shown once and not counted, or a sentence the overlap repeats is counted twice
+  it("counts each sentence by its place", async () => {
+    const written = Array.from({ length: 900 }, (_, at) => `Ferry ${at + 1} ran late.`);
+    const agent = await inNoFolder({
+      "Ferries.md": `# Ferries\n\n${written.join(" ")}`,
+      "Piers.md":
+        "# Piers\n\n4,200 passengers.\n\n200 passengers.\n\nThe pier was closed.\n\nThe pier was closed.",
+    });
+    const found = await call<Found>(agent, "search", { phrases: ["passengers", "pier closed"] });
+    const piers = found.out.documents.find((each) => each.document === "Piers");
+    expect((piers?.sentences ?? []).map((each) => each.quote)).toEqual([
+      "4,200 passengers.",
+      "200 passengers.",
+      "The pier was closed.",
+      "The pier was closed.",
+    ]);
+    expect(piers?.more).toBeUndefined();
+    expect(piers?.missing).toBeUndefined();
+
+    const late = await call<Found>(agent, "search", { phrases: ["ran late"] });
+    const ferries = late.out.documents.find((each) => each.document === "Ferries");
+    let passages = 0;
+    for (let next: string | null = null, first = true; first || next; first = false) {
+      const part: Called<Read> = await call<Read>(
+        agent,
+        "read_passages",
+        next ? { from: next } : { documentId: ferries?.documentId },
+      );
+      passages += part.out.passages.length;
+      next = part.out.next;
+    }
+    expect(passages).toBeGreaterThan(2);
+    expect((ferries?.sentences ?? []).map((each) => each.quote)).toEqual(written.slice(0, 3));
+    expect(ferries?.more).toBe(written.length - 3);
+    await agent.close();
+  });
+
+  // protects=a phrase's words are found as whole words, and a sentence too long to quote never takes the place of one that can be quoted; fails_when="cat" finds "concatenate", or three long sentences leave the phrase with no quote at all
+  it("finds whole words, and quotes a short sentence past long ones", async () => {
+    const long = (at: number) =>
+      `The harbour fee rose in district ${at} ${Array.from({ length: 70 }, (_, each) => `berth ${each + 1} paid more`).join(", ")}.`;
+    const agent = await inNoFolder({
+      "Fees.md": `# Fees\n\n${long(1)}\n\n${long(2)}\n\n${long(3)}\n\nThe harbour fee was 40 pounds.\n\nA cat sleeps. We concatenate records.`,
+    });
+    const found = await call<Found>(agent, "search", { phrases: ["harbour fee", "cat"] });
+    const fees = found.out.documents.find((each) => each.document === "Fees");
+    expect((fees?.sentences ?? []).map((each) => each.quote)).toEqual([
+      "The harbour fee was 40 pounds.",
+      "A cat sleeps.",
+    ]);
+    expect(fees?.sentences?.every((each) => each.cite !== undefined)).toBe(true);
+    expect(fees?.more).toBe(3);
+    await agent.close();
+  });
 
   // protects=a phrase no Document holds is said once, with what to send instead, never as missing from every Document; fails_when=the answer lists every Document as missing it, or says nothing of what to send
   it("says once that no Document holds a phrase, and what to send instead", async () => {

@@ -1029,6 +1029,30 @@ const passageOf = (documentId: string, documentName: string): WindowedPassage =>
   text: "Spring tides come twice a month.",
 });
 
+describe("a phrase search the agent stops (#3970)", () => {
+  // protects=a phrase search ends when the agent's request is stopped, between one Document and the next, as a search does; fails_when=a Stop is ignored and every Document is still read
+  it("ends between Documents once its request is stopped", async () => {
+    const stop = new AbortController();
+    const read: string[] = [];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["tides", "rivers"],
+        documentsNamed: (ids) => ids.map((id) => ({ id, name: id, kind: "markdown" })),
+        passagesBetween: (documentId) => {
+          read.push(documentId);
+          stop.abort();
+          return [passageOf(documentId, documentId)];
+        },
+      },
+    );
+    await expect(access.searchPhrases({ phrases: ["spring tides"] }, stop.signal)).rejects.toThrow(
+      "The search was stopped before it finished.",
+    );
+    expect(read).toEqual(["rivers"]);
+  });
+});
+
 describe("a call that waits while what the agent reaches changes (#3458 review)", () => {
   // protects=a search tells only Passages of Documents the agent still reaches once it ends: one the User filed elsewhere during it isn't given; fails_when=the results are read with the grant as it was when the search began
   it("tells search results only from what the agent reaches once the search ends", async () => {

@@ -8179,6 +8179,7 @@ export const zhCN = {
     "等待期间，这个智能体能读取的内容有了变化，因此没有返回任何内容。请再调用一次。",
   "agents.problem.wallShared": "“{folder}”只在本文件夹内工作，不能和其他文件夹共用一个智能体",
   "agents.problem.not-found": "共享给此智能体的文件夹中没有这个段落、文档、笔记或引用。",
+  "agents.problem.not-read": "这些文档尚未读取、无法读取或没有文字。",
   "agents.written.left.one":
     "为免结果过长，还有 1 个需要查看的引用没有列出：请调用 check_citations，written 设为“{written}”、from 设为 {from}，或调用 read_mind（mindId 设为“{written}”）。",
   "agents.written.left.other":
@@ -8276,6 +8277,7 @@ export const zhCN = {
     "要搜索的文档在上一页之后有了改动：请用相同的 phrases 从 0 重新调用 search。",
   "agents.search.phrasesNone":
     "这些文档中没有句子含有 {phrases}：请少写几个词，只写这类句子都有的词，不写会变化的名称和数字。",
+  "agents.search.stopped": "搜索在完成前被停止了。",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.write.refusedLeft.one":
     "为免结果过长，还有 1 项未写入的内容没有列出：请在 IncarnaMind 中打开保存的文件查看每一项说明。",
@@ -8347,6 +8349,14 @@ export const zhCN = {
     "list_minds 统计各部分之后，这个文件夹中的文档有了改动：请再次调用 list_minds，然后读取它统计的每一部分。",
   "agents.read.partsOrOne":
     "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
+  "agents.read.unread": "未读取：“{document}”（{why}）。",
+  "agents.unread.line": "已读取 {total} 篇文档中的 {read} 篇。未读取：{names}。",
+  "agents.unread.group": "{names}（{why}）",
+  "agents.unread.more": "另有 {count} 篇",
+  "agents.unread.why.reading": "仍在读取",
+  "agents.unread.why.failed": "无法读取",
+  "agents.unread.why.noText": "没有文字",
+  "agents.unread.relist": "各部分只包含已读取的文档：其余文档读取完成后，请再次调用 list_minds。",
   "agents.read.partLeft.one":
     "本部分有 1 个文档没能完整放下：请先用 read_passages 从它的 next 接着读，再写关于它的内容。",
   "agents.read.partLeft.other":
@@ -8874,6 +8884,7 @@ export const zhCN = {
   "agents.reason.no-folders": "它没有可读取的文件夹",
   "agents.reason.outside-scope": "文件夹未共享给它",
   "agents.reason.not-found": "它的文件夹中没有相应内容",
+  "agents.reason.not-read": "文档未读取",
   "agents.reason.chat-not-ready": "没有可用的 AI 模型",
   "agents.reason.invalid": "IncarnaMind 无法读取这个请求",
   "agents.reason.failed": "出了点问题",

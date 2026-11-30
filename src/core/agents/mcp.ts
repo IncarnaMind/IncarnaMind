@@ -81,6 +81,11 @@ const notRead = z
   .optional()
   .describe("Present when parts of a Document weren't read for search.");
 
+const unread = z
+  .string()
+  .optional()
+  .describe("Present when Documents in scope aren't read yet, failed or have no text: say so.");
+
 const examplesNote = z
   .string()
   .optional()
@@ -319,6 +324,7 @@ export function createAgentServer(
         examplesNote,
         left,
         notRead,
+        unread,
       }),
       annotations: READ_ONLY,
       _meta: ALWAYS_LOAD,
@@ -326,7 +332,7 @@ export function createAgentServer(
     (input, ctx) =>
       answer("search", () =>
         input.phrases !== undefined
-          ? access.searchPhrases(input)
+          ? access.searchPhrases(input, ctx.mcpReq.signal)
           : access.search(input, ctx.mcpReq.signal),
       ),
   );
@@ -370,6 +376,7 @@ export function createAgentServer(
           .optional(),
         left: z.string().optional(),
         notRead,
+        unread,
       }),
       annotations: READ_ONLY,
     },
@@ -543,6 +550,7 @@ export function createAgentServer(
             path: z.string().optional().describe("Where it is: inside another Folder listed here."),
             documents: z.number(),
             parts: z.number().optional(),
+            unread,
             documentList: z.array(
               z.object({ id: z.string(), name: z.string(), kind: z.string(), notRead }),
             ),

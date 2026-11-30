@@ -3556,6 +3556,31 @@ export function createDocuments(options: DocumentsOptions) {
       });
     },
 
+    /**
+     * The live Documents among `documentIds` with no Passages to read, in that order, with their
+     * status: still being read, failed or with no text (#3970).
+     */
+    withoutPassages(
+      documentIds: readonly string[],
+    ): { id: string; name: string; status: DocumentStatus }[] {
+      if (documentIds.length === 0) return [];
+      const { where, params } = filterWhere({ ids: documentIds });
+      const rows = db.all<Pick<DocumentRow, "id" | "name" | "status" | "failure_reason">>(
+        `SELECT id, name, status, failure_reason FROM documents d
+         WHERE ${where} AND NOT EXISTS (
+           SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL
+         )`,
+        params,
+      );
+      const byId = new Map(
+        rows.map((row) => [row.id, { id: row.id, name: row.name, status: statusOf(row) }]),
+      );
+      return documentIds.flatMap((id) => {
+        const hit = byId.get(id);
+        return hit ? [hit] : [];
+      });
+    },
+
     /** The live Documents (of these, or all of them) that failed, have no text or were read in part: the few `findUnreadDocuments` looks at. */
     unread(documentIds?: readonly string[]): Document[] {
       const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});

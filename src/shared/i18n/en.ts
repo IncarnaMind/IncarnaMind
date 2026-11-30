@@ -8743,6 +8743,7 @@ export const en = {
     "{folder} keeps its work inside it, so it can’t share an agent with other Folders.",
   "agents.problem.not-found":
     "No such passage, Document, note or Citation in the Folders shared with this agent.",
+  "agents.problem.not-read": "These Documents aren’t read yet, could not be read or have no text.",
   "agents.written.left.one":
     "One more Citation that needs a look wasn’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}, or read_mind with mindId “{written}”.",
   "agents.written.left.other":
@@ -8841,6 +8842,7 @@ export const en = {
     "The Documents to search changed since the page before: call search with the same phrases from 0 again.",
   "agents.search.phrasesNone":
     "No sentence in these Documents holds {phrases}: send fewer words, only those every such sentence shares, without the names and figures that change.",
+  "agents.search.stopped": "The search was stopped before it finished.",
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
   "agents.write.refusedLeft.one":
@@ -8918,6 +8920,15 @@ export const en = {
     "The Documents in this Folder changed after list_minds counted their parts: call list_minds again, then read every part it counts.",
   "agents.read.partsOrOne":
     "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
+  "agents.read.unread": "Not read: “{document}” ({why}).",
+  "agents.unread.line": "Read {read} of {total} Documents. Not read: {names}.",
+  "agents.unread.group": "{names} ({why})",
+  "agents.unread.more": "and {count} more",
+  "agents.unread.why.reading": "still being read",
+  "agents.unread.why.failed": "could not be read",
+  "agents.unread.why.noText": "no text",
+  "agents.unread.relist":
+    "Parts hold only the Documents read: call list_minds again once the rest are.",
   "agents.read.partLeft.one":
     "1 Document in this part didn’t fit whole: read on with read_passages from its next before you write about it.",
   "agents.read.partLeft.other":
@@ -9494,6 +9505,7 @@ export const en = {
   "agents.reason.no-folders": "it had no Folders to read",
   "agents.reason.outside-scope": "a Folder not shared with it",
   "agents.reason.not-found": "nothing like that in its Folders",
+  "agents.reason.not-read": "Documents that weren’t read",
   "agents.reason.chat-not-ready": "no AI model was ready",
   "agents.reason.invalid": "a request IncarnaMind couldn’t read",
   "agents.reason.failed": "something went wrong",
