@@ -74,14 +74,15 @@ function useMeasured(element: RefObject<HTMLElement | null>, measure: () => void
 
 /**
  * The thing itself, as its box shows it (#3942): what runs, exactly as it will, every character of
- * it seen; the path or address; a tool's inputs, a line each. Null for what the card's lines say.
+ * it seen; the path or address; a tool's or a skill's inputs, a line each. Null for what the card's
+ * lines say.
  */
 function shownOf(action: NoteAction): string | null {
-  if (action.kind === "tool") {
+  if (action.kind === "tool" || action.kind === "skill") {
     if (!action.input?.length) return null;
     return action.input.map(({ name, value }) => `${visible(name)}: ${visible(value)}`).join("\n");
   }
-  if (action.kind === "search" || action.kind === "skill" || action.kind === "other") return null;
+  if (action.kind === "search" || action.kind === "other") return null;
   return visibleExactly(action.value).replace(/\n+$/, "");
 }
 
@@ -392,9 +393,12 @@ export function QuestionCard({
     return () => clearTimeout(timer);
   }, []);
   const command = action.kind === "command";
+  const shown = shownOf(action);
   // A command is always shown whole (#3942): what the User allows is what runs, which no line of
-  // the app's own can say all of, as a shell alias or function of the User's changes it.
-  const open = command || opened;
+  // the app's own can say all of, as a shell alias or function of the User's changes it. A skill's
+  // arguments too: its heading names only the skill, and they change what it does.
+  const always = command || (action.kind === "skill" && shown !== null);
+  const open = always || opened;
   const purpose = command ? (action.description ?? action.reason) : undefined;
   const purposeText = purpose === undefined ? t("ownAsk.noPurpose", { agent }) : visible(purpose);
   const shownId = useId();
@@ -468,8 +472,11 @@ export function QuestionCard({
     setAt(next);
     buttons.current.get(next)?.focus();
   };
-  const answer = (chosen: NoteAnswer) => {
-    if (waiting) return;
+  // A press, or a key held, that began while the answers took none never answers when it ends
+  // after: it was on its way before the card could be read.
+  const early = useRef({ pointer: false, key: false });
+  const answer = (chosen: NoteAnswer, by: "pointer" | "key") => {
+    if (waiting || early.current[by]) return;
     focusNoteAsk(mindId);
     if (conversationId) void answerInNote(conversationId, question.id, chosen);
   };
@@ -479,7 +486,6 @@ export function QuestionCard({
   ];
   const line = firstLine(t, action, agent);
   const facts = factsWords(t, language, action, agent);
-  const shown = shownOf(action);
   const content = action.content ? visible(action.content).replace(/\n+$/, "") : "";
   const showable = shown !== null || content !== "";
   const lineCount = command && shown !== null ? shown.split("\n").length : 0;
@@ -549,7 +555,7 @@ export function QuestionCard({
             {t("ownAsk.unsure")}
           </p>
         )}
-        {showable && !command && (
+        {showable && !always && (
           <button
             type="button"
             data-testid="own-ask-show"
@@ -681,6 +687,14 @@ export function QuestionCard({
           aria-orientation={stacked ? "vertical" : "horizontal"}
           data-testid="own-ask-answers"
           data-stacked={stacked || undefined}
+          onPointerDownCapture={() => {
+            early.current.pointer = waiting;
+          }}
+          onKeyDownCapture={(event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            early.current.key = waiting || event.repeat;
+            if (early.current.key) event.preventDefault();
+          }}
           onKeyDown={move}
           // Coming back to the answers always lands on Deny, never on the last one pointed at.
           onBlur={(event) => {
@@ -708,7 +722,8 @@ export function QuestionCard({
                 onMouseDown={(event) => {
                   if (waiting) event.preventDefault();
                 }}
-                onClick={() => answer(kind)}
+                // A click a key gives has no count of presses.
+                onClick={(event) => answer(kind, event.detail === 0 ? "key" : "pointer")}
                 className={`approval-button ${
                   kind === "once"
                     ? "approval-button--primary"

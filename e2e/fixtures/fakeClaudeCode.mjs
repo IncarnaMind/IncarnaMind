@@ -49,7 +49,9 @@
 // "ask-change-long" for a change of twenty lines, and "ask-after-read" reads the Note first, then
 // asks as "ask-command" does. For a command's card (#3942): "ask-list" a command that only reads,
 // naming the home folder as "~", as the AI writes it, "ask-bare" one with no words of the AI's,
-// "ask-twenty" a command of twenty lines, and "ask-huge" one past 4,000 characters.
+// "ask-twenty" a command of twenty lines, and "ask-huge" one past 4,000 characters. A skill:
+// "ask-skill" with short arguments, "ask-skill-long" long ones, "ask-skill-lines" on three lines,
+// "ask-skill-flag" "--publish", and "ask-skill-bare" with none.
 // A request sent while one runs (#3765) waits, as Claude Code holds it, and is echoed back as it is
 // taken when the run was given --replay-user-messages; with nothing else said, it runs as the next
 // turn once the reply before has ended. "queue-step" takes one at each of its steps, as Claude Code
@@ -1367,6 +1369,40 @@ const QUESTIONS = {
         destination: "localSettings",
       },
     ],
+  },
+  skill: {
+    tool_name: "Skill",
+    input: { skill: "harbour-report", args: "07:40 crossing, weekdays only" },
+    permission_suggestions: [],
+  },
+  "skill-long": {
+    tool_name: "Skill",
+    input: {
+      skill: "harbour-report",
+      args: Array.from(
+        { length: 12 },
+        (_, at) => `crossing ${String(7 + at).padStart(2, "0")}:40 weekdays from 2026-09-01`,
+      ).join("; "),
+    },
+    permission_suggestions: [],
+  },
+  "skill-lines": {
+    tool_name: "Skill",
+    input: {
+      skill: "harbour-report",
+      args: "week: 2026-W40\nroute: Kestrel Bay – Port Arden\ncrossing: 07:40",
+    },
+    permission_suggestions: [],
+  },
+  "skill-flag": {
+    tool_name: "Skill",
+    input: { skill: "harbour-report", args: "--publish" },
+    permission_suggestions: [],
+  },
+  "skill-bare": {
+    tool_name: "Skill",
+    input: { skill: "harbour-report" },
+    permission_suggestions: [],
   },
   "tool-many": {
     tool_name: "mcp__ferry-data__search_tickets",

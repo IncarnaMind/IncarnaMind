@@ -1,8 +1,9 @@
 /**
- * A command's card (#3942): the command whole and open, exactly as it will run, under the AI's own
- * purpose for it or a line saying it gave none; no line of the app's own about what it does, and no
- * control that hides it. Each command here is one a line of the app's own once said less of than it
- * does.
+ * The card of what the User's own AI asks (#3942). A command's: the command whole and open, exactly
+ * as it will run, under the AI's own purpose for it or a line saying it gave none; no line of the
+ * app's own about what it does, and no control that hides it. Each command here is one a line of
+ * the app's own once said less of than it does. A skill's: its arguments open as a tool's inputs.
+ * Any card's answers: none taken by a press or a key that began while they took none.
  */
 import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
@@ -15,6 +16,8 @@ const places = { folders: ["/data/conversation"], home: "/Users/someone" };
 
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLElement | null = null;
+/** Each answer the card sent to the core, as the answer it gave. */
+const answered: string[] = [];
 
 beforeAll(async () => {
   const document = new DOMParser().parseFromString(
@@ -23,7 +26,13 @@ beforeAll(async () => {
   );
   const window = document.defaultView;
   const bridge = new Proxy(
-    { on: () => () => undefined },
+    {
+      on: () => () => undefined,
+      answerInNote: (_conversation: string, _question: string, answer: string) => {
+        answered.push(answer);
+        return Promise.resolve();
+      },
+    },
     {
       get: (target, name) =>
         name in target
@@ -50,6 +59,7 @@ beforeAll(async () => {
       disconnect() {}
     },
     getComputedStyle: () => ({}),
+    CSS: { escape: (value: string) => value },
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   for (const [name, value] of Object.entries(globals)) vi.stubGlobal(name, value);
@@ -62,9 +72,18 @@ afterEach(async () => {
   root = null;
   container?.remove();
   container = null;
+  answered.length = 0;
+  vi.useRealTimers();
+  const { useAppStore } = await import("../../src/renderer/src/store");
+  useAppStore.setState({ settings: { language: "en" } } as never);
 });
 
-async function card(action: NoteAction, agent = "Claude Code") {
+async function card(
+  action: NoteAction,
+  agent = "Claude Code",
+  asked: Partial<NoteQuestion> = {},
+  conversationId: string | null = null,
+) {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -74,6 +93,7 @@ async function card(action: NoteAction, agent = "Claude Code") {
     answers: ["deny", "once"],
     suggested: [],
     forRequest: [],
+    ...asked,
   };
   // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
   const path = "../../src/renderer/src/components/noteAsk/OwnAsk.tsx";
@@ -82,7 +102,7 @@ async function card(action: NoteAction, agent = "Claude Code") {
   );
   await act(() =>
     root?.render(
-      createElement(QuestionCard, { question, agent, mindId: "mind", conversationId: null }),
+      createElement(QuestionCard, { question, agent, mindId: "mind", conversationId }),
     ),
   );
   return container;
@@ -147,5 +167,150 @@ describe("a command's card", () => {
   it("shows every character of the command", async () => {
     const shown = await card(asked("rm -rf ~\u00A0/tmp/x\u2028echo done", "Clean up"));
     expect(textOf(shown, "own-ask-value")).toBe("rm -rf ~⟨U+00A0⟩/tmp/x⟨U+2028⟩echo done");
+  });
+});
+
+describe("a skill's card", () => {
+  const skill = (args?: string) => {
+    const action = actionOf("Skill", { skill: "harbour-report", ...(args && { args }) }, places);
+    if (action === null) throw new Error("No action for the skill");
+    return action;
+  };
+
+  // protects=a skill asked with arguments shows them open, as a tool's inputs are, with nothing to press, in both languages: short, long, on several lines, and one that reads as a flag; fails_when=the card says only that the AI wants the skill, or hides its arguments behind Show details
+  test.each([
+    ["en", "short", "07:40 crossing, weekdays only"],
+    ["en", "long", "crossing 07:40 weekdays; ".repeat(24).trim()],
+    ["en", "on two lines", "week: 2026-W40\nroute: Kestrel Bay – Port Arden"],
+    ["en", "as a flag", "--publish"],
+    ["zh-CN", "as a flag", "--publish"],
+    ["zh-CN", "short", "只看工作日的 7:40 航班"],
+  ])("%s, %s", async (language, _label, args) => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({ settings: { language } } as never);
+    const shown = await card(skill(args));
+    expect(shown.querySelector(".approval-title")?.textContent).toBe(
+      language === "en"
+        ? "Claude Code wants to use the skill “harbour-report”"
+        : "Claude Code 想使用技能“harbour-report”",
+    );
+    expect(textOf(shown, "own-ask-value")).toBe(`args: ${args}`);
+    expect(shown.querySelector('[data-testid="own-ask-show"]')).toBeNull();
+  });
+
+  // protects=a skill asked with no arguments has no box, empty or otherwise, and nothing to press for one; fails_when=an empty box, or a Show details that opens nothing, shows on its card
+  it("has no box without arguments", async () => {
+    const shown = await card(skill());
+    expect(shown.querySelector(".own-ask-shown")).toBeNull();
+    expect(shown.querySelector('[data-testid="own-ask-value"]')).toBeNull();
+    expect(shown.querySelector('[data-testid="own-ask-show"]')).toBeNull();
+  });
+});
+
+describe("a press across the wait", () => {
+  const KINDS: NoteAction[] = [
+    asked("python3 late.py", "Count the late crossings"),
+    { kind: "write", value: "drafts/late.md", inFolder: true, content: "07:40\n" },
+    {
+      kind: "change",
+      value: "board/review.md",
+      inFolder: true,
+      size: { kind: "changes", count: 1 },
+      change: "- 07:40\n+ 07:55",
+    },
+    { kind: "read", value: "timetable.csv", inFolder: true },
+    { kind: "web", value: "https://harbour.example/notices", host: "harbour.example" },
+    { kind: "search", value: "Kestrel Bay ferry" },
+    {
+      kind: "tool",
+      value: "search_tickets",
+      server: "ferry-data",
+      input: [{ name: "route", value: "Kestrel Bay" }],
+    },
+    { kind: "skill", value: "harbour-report", input: [{ name: "args", value: "--publish" }] },
+    { kind: "other", value: "AskUserQuestion" },
+  ];
+  const ANSWERS = ["deny", "suggested", "request", "once"] as const;
+  const cases = KINDS.flatMap((action) => ANSWERS.map((answer) => [action.kind, answer, action] as const));
+
+  /** A card asking every answer, with its wait under way. */
+  async function waiting(action: NoteAction) {
+    vi.useFakeTimers();
+    const shown = await card(
+      action,
+      "Claude Code",
+      {
+        answers: [...ANSWERS],
+        suggested: [{ kind: "mode", kept: "conversation", mode: "acceptEdits" }],
+        forRequest: [{ kind: "mode", kept: "request", mode: "acceptEdits" }],
+      },
+      "conversation-1",
+    );
+    expect(shown.querySelector("[data-answers-wait]")).not.toBeNull();
+    return shown;
+  }
+  const button = (shown: HTMLElement, answer: string) => {
+    const found = shown.querySelector<HTMLElement>(`[data-testid="own-ask-${answer}"]`);
+    if (!found) throw new Error(`No ${answer}`);
+    return found;
+  };
+  const send = async (target: HTMLElement, type: string, fields: Record<string, unknown> = {}) => {
+    const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), fields);
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+  const key = (target: HTMLElement, type: string, name: string, repeat = false) =>
+    send(target, type, { key: name, repeat });
+  const after = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+  /** A click as a press gives it, counting one press, or as a key gives it, counting none. */
+  const pressed = (target: HTMLElement) => send(target, "click", { detail: 1 });
+  const keyed = (target: HTMLElement) => send(target, "click", { detail: 0 });
+
+  // protects=a press, by pointer or touch, that began while a card's answers took none never answers when it ends after, for every answer of every kind of card, and a fresh press after does; fails_when=a press that came down in the card's first moments, before it could be read, answers it as it lifts
+  test.each(cases)("%s, %s: by a press", async (_kind, answer, action) => {
+    const shown = await waiting(action);
+    await after(300);
+    await send(button(shown, answer), "pointerdown");
+    await after(200);
+    expect(shown.querySelector("[data-answers-wait]")).toBeNull();
+    await pressed(button(shown, answer));
+    expect(answered).toEqual([]);
+    await send(button(shown, answer), "pointerdown");
+    await pressed(button(shown, answer));
+    expect(answered).toEqual([answer]);
+  });
+
+  // protects=Return held down from a card's wait never answers as it repeats after, for every answer of every kind of card, and a fresh press of it after does; fails_when=a key pressed before the card could be read answers it once its wait ends
+  test.each(cases)("%s, %s: by Return held", async (_kind, answer, action) => {
+    const shown = await waiting(action);
+    await after(300);
+    expect((await key(button(shown, answer), "keydown", "Enter")).defaultPrevented).toBe(true);
+    await keyed(button(shown, answer));
+    await after(200);
+    const repeated = await key(button(shown, answer), "keydown", "Enter", true);
+    expect(repeated.defaultPrevented).toBe(true);
+    await keyed(button(shown, answer));
+    await key(button(shown, answer), "keyup", "Enter");
+    expect(answered).toEqual([]);
+    expect((await key(button(shown, answer), "keydown", "Enter")).defaultPrevented).toBe(false);
+    await keyed(button(shown, answer));
+    expect(answered).toEqual([answer]);
+  });
+
+  // protects=Space pressed in a card's wait and let go after it never answers, for every answer of every kind of card, and a fresh press of it after does; fails_when=a key pressed before the card could be read answers it as it lifts
+  test.each(cases)("%s, %s: by Space let go after", async (_kind, answer, action) => {
+    const shown = await waiting(action);
+    await after(300);
+    expect((await key(button(shown, answer), "keydown", " ")).defaultPrevented).toBe(true);
+    await after(200);
+    await key(button(shown, answer), "keyup", " ");
+    await keyed(button(shown, answer));
+    expect(answered).toEqual([]);
+    expect((await key(button(shown, answer), "keydown", " ")).defaultPrevented).toBe(false);
+    await key(button(shown, answer), "keyup", " ");
+    await keyed(button(shown, answer));
+    expect(answered).toEqual([answer]);
   });
 });

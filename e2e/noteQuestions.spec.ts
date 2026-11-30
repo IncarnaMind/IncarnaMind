@@ -1261,10 +1261,6 @@ test("each question waiting is a card of its own: a second command opens at its 
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
-    const sent = async () =>
-      (await readFile(join(bin, "mode.answers"), "utf8").catch(() => ""))
-        .split("\n")
-        .filter(Boolean).length;
     /** The scroll of the card's box, and its first line when that is drawn. */
     const firstLineOf = (card: Locator) =>
       card.locator(".own-ask-shown").evaluate((box) => {
@@ -1286,31 +1282,26 @@ test("each question waiting is a card of its own: a second command opens at its 
         if (at?.closest('[data-testid="own-ask-answers"]')) return `answer ${at.textContent}`;
         return at?.hasAttribute("data-note-ask-input") ? "input" : (at?.tagName ?? null);
       });
-    const centre = async (target: Locator) => {
-      const at = await target.boundingBox();
-      if (!at) throw new Error("The answer isn't drawn.");
-      return { x: at.x + at.width / 2, y: at.y + at.height / 2 };
-    };
     /**
      * Allow once on the card, then, 100 ms later, a second press on the next card's Allow once,
      * where a fast double-click's second press lands: the first goes, the second answers nothing.
      */
     const allowTwice = async (card: Locator, nextShows: () => Promise<void>) => {
       await expect(card).not.toHaveAttribute("data-answers-wait");
-      const before = await sent();
-      const first = await centre(card.getByTestId("own-ask-once"));
+      const before = await heardCount();
+      const first = await centreOf(card.getByTestId("own-ask-once"));
       await window.mouse.click(first.x, first.y);
       const pressed = Date.now();
       await nextShows();
-      const second = await centre(card.getByTestId("own-ask-once"));
+      const second = await centreOf(card.getByTestId("own-ask-once"));
       await window.waitForTimeout(Math.max(0, 100 - (Date.now() - pressed)));
       const waiting = await card.getAttribute("data-answers-wait");
       expect(await focused()).toBe("input");
       await window.mouse.click(second.x, second.y);
       expect(waiting).not.toBeNull();
-      await expect.poll(sent).toBe(before + 1);
+      await expect.poll(heardCount).toBe(before + 1);
       await window.waitForTimeout(800);
-      expect(await sent()).toBe(before + 1);
+      expect(await heardCount()).toBe(before + 1);
       await expect(card).toBeVisible();
     };
 
@@ -1365,6 +1356,253 @@ test("each question waiting is a card of its own: a second command opens at its 
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
     await rm(join(bin, "mode.withdraw"), { force: true });
+  } finally {
+    await app.close();
+  }
+});
+
+/** How many answers the stand-in for Claude Code has heard. */
+const heardCount = async () =>
+  (await readFile(join(bin, "mode.answers"), "utf8").catch(() => ""))
+    .split("\n")
+    .filter(Boolean).length;
+
+type Waits = {
+  cardAt: number | null;
+  downs: { type: string; after: number; waiting: boolean }[];
+};
+
+/**
+ * From now on, notes in the window when each card comes into view and, for each press or key that
+ * comes down on a card, how long after and whether its answers still took none.
+ */
+const noteWaits = (window: Page) =>
+  window.evaluate(() => {
+    const seen = globalThis as unknown as Waits;
+    seen.cardAt = null;
+    seen.downs = [];
+    let last: Element | null = null;
+    new MutationObserver(() => {
+      const card = document.querySelector('[data-testid="own-ask-card"][data-answers-wait]');
+      if (card && card !== last) {
+        last = card;
+        seen.cardAt = performance.now();
+      }
+    }).observe(document.body, { subtree: true, childList: true });
+    for (const type of ["pointerdown", "keydown"]) {
+      document.addEventListener(
+        type,
+        (event) => {
+          const card =
+            event.target instanceof Element
+              ? event.target.closest('[data-testid="own-ask-card"]')
+              : null;
+          if (!card || seen.cardAt === null) return;
+          seen.downs.push({
+            type,
+            after: Math.round(performance.now() - seen.cardAt),
+            waiting: card.hasAttribute("data-answers-wait"),
+          });
+        },
+        true,
+      );
+    }
+  });
+
+/** Sends `words` from the Note's input and waits for its card, the moment it comes into view. */
+async function askTimed(window: Page, mode: string, words: string): Promise<Locator> {
+  await window.evaluate(() => {
+    (globalThis as unknown as Waits).cardAt = null;
+  });
+  await nextRun(mode);
+  await pointAndClick(window, inNote(window, "note-ask-input"));
+  await window.keyboard.type(words);
+  await window.keyboard.press("Enter");
+  await window.waitForFunction(() => (globalThis as unknown as Waits).cardAt !== null, null, {
+    timeout: 20_000,
+  });
+  return inNote(window, "own-ask-card");
+}
+
+/** Waits until `ms` after the card came into view. */
+async function untilAfterCard(window: Page, ms: number) {
+  const left = await window.evaluate(
+    (at) => at - (performance.now() - ((globalThis as unknown as Waits).cardAt ?? 0)),
+    ms,
+  );
+  if (left > 0) await window.waitForTimeout(left);
+}
+
+const lastDown = (window: Page) =>
+  window.evaluate(() => (globalThis as unknown as Waits).downs.at(-1) ?? null);
+
+const centreOf = async (target: Locator) => {
+  const at = await target.boundingBox();
+  if (!at) throw new Error("The answer isn't drawn.");
+  return { x: at.x + at.width / 2, y: at.y + at.height / 2 };
+};
+
+test("a skill asked with arguments shows them on its card as a tool's inputs are, open with nothing to press: short, long, on three lines, and one that reads as a flag; one asked with none has no box; in English and Chinese", async () => {
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    const long = Array.from(
+      { length: 12 },
+      (_, at) => `crossing ${String(7 + at).padStart(2, "0")}:40 weekdays from 2026-09-01`,
+    ).join("; ");
+    const skills: [string, string | null][] = [
+      ["ask-skill", "07:40 crossing, weekdays only"],
+      ["ask-skill-long", long],
+      ["ask-skill-lines", "week: 2026-W40\nroute: Kestrel Bay – Port Arden\ncrossing: 07:40"],
+      ["ask-skill-flag", "--publish"],
+      ["ask-skill-bare", null],
+    ];
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      for (const [mode, args] of skills) {
+        const at = [language, mode];
+        const before = (await outcomesOf(window, mindId)).length;
+        const card = await ask(
+          window,
+          mode,
+          language === "en" ? "Make the harbour report" : "做一份港口报告",
+        );
+        await expect(card).toHaveAttribute("data-kind", "skill");
+        await expect(card.locator(".approval-title")).toHaveText(
+          language === "en"
+            ? "Claude Code wants to use the skill “harbour-report”"
+            : "Claude Code 想使用技能“harbour-report”",
+        );
+        await expect(card.getByTestId("own-ask-show")).toHaveCount(0);
+        if (args === null) {
+          await expect(card.locator(".own-ask-shown")).toHaveCount(0);
+          await expect(card.getByTestId("own-ask-value")).toHaveCount(0);
+        } else {
+          await expect(card.getByTestId("own-ask-value")).toHaveText(`args: ${args}`);
+          // All of them in view as the card appears, with its answers.
+          const box = card.locator(".own-ask-shown");
+          expect([...at, (await shownOf(box)).whole]).toEqual([...at, true]);
+          expect([
+            ...at,
+            await box.evaluate((node) => node.scrollHeight <= node.clientHeight + 1),
+          ]).toEqual([...at, true]);
+        }
+        expect([...at, await answersOf(card)]).toEqual([
+          ...at,
+          language === "en" ? ["Allow once", "Deny"] : ["允许一次", "拒绝"],
+        ]);
+        expect([...at, await answersWithoutWhatRuns(window, card)]).toEqual([...at, []]);
+        await shot(window, `card-${mode}-${language}`);
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await ended(window, mindId, before);
+      }
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("a press, or a touch, that came down on a card's answer while they took none answers nothing when it lifts after, on each kind of card, and a fresh one after does; by the keyboard, Return held from the wait or Space pressed in it and let go after answers nothing, and a fresh key after does", async () => {
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    await noteWaits(window);
+    const cdp = await window.context().newCDPSession(window);
+    const touch = (type: "touchStart" | "touchEnd", x = 0, y = 0) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchEnd" ? [] : [{ x, y }],
+      });
+
+    // Down about 300 ms after the card appears, its answers still taking none; up after 500 ms.
+    const pressed: [string, string, "once" | "deny" | "suggested", "mouse" | "touch"][] = [
+      ["ask-command", "command", "once", "mouse"],
+      ["ask-write", "write", "deny", "mouse"],
+      ["ask-web", "web", "suggested", "mouse"],
+      ["ask-tool", "tool", "once", "mouse"],
+      ["ask-skill-flag", "skill", "deny", "mouse"],
+      ["ask-search", "search", "once", "mouse"],
+      ["ask-change", "change", "deny", "touch"],
+      ["ask-skill", "skill", "once", "touch"],
+    ];
+    for (const [mode, kind, answer, by] of pressed) {
+      const at = [mode, by];
+      const before = (await outcomesOf(window, mindId)).length;
+      const heard = await heardCount();
+      const card = await askTimed(window, mode, "Do it with my own tools");
+      await expect(card).toHaveAttribute("data-kind", kind);
+      const target = card.getByTestId(`own-ask-${answer}`);
+      await untilAfterCard(window, 200);
+      const { x, y } = await centreOf(target);
+      if (by === "mouse") await window.mouse.move(x, y);
+      await untilAfterCard(window, 300);
+      if (by === "mouse") await window.mouse.down();
+      else await touch("touchStart", x, y);
+      expect([...at, await lastDown(window)]).toEqual([
+        ...at,
+        expect.objectContaining({ type: "pointerdown", waiting: true }),
+      ]);
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      await untilAfterCard(window, 520);
+      if (by === "mouse") await window.mouse.up();
+      else await touch("touchEnd");
+      await window.waitForTimeout(800);
+      expect([...at, await heardCount()]).toEqual([...at, heard]);
+      await expect(card).toHaveAttribute("data-kind", kind);
+      // A fresh one answers.
+      if (by === "mouse") await window.mouse.click(x, y);
+      else {
+        await touch("touchStart", x, y);
+        await touch("touchEnd");
+      }
+      await expect.poll(heardCount).toBe(heard + 1);
+      expect([...at, await lastAnswer()]).toEqual([...at, answer === "deny" ? "deny" : "allow"]);
+      await ended(window, mindId, before);
+    }
+
+    // The keyboard: Return down 300 ms in, held past the wait as it repeats, then let go; Space
+    // down 300 ms in and let go after the wait.
+    const keyed: [string, string, "deny" | "once", "Enter" | "Space"][] = [
+      ["ask-command", "command", "deny", "Enter"],
+      ["ask-write", "write", "once", "Space"],
+      ["ask-skill-flag", "skill", "once", "Enter"],
+    ];
+    for (const [mode, kind, answer, key] of keyed) {
+      const at = [mode, key];
+      const before = (await outcomesOf(window, mindId)).length;
+      const heard = await heardCount();
+      const card = await askTimed(window, mode, "Do it with my own tools");
+      await expect(card).toHaveAttribute("data-kind", kind);
+      await inNote(window, "note-ask-input").focus();
+      await window.keyboard.press("Shift+Tab");
+      if (answer === "once") {
+        await window.keyboard.press((await stackedOf(card)) ? "ArrowDown" : "ArrowLeft");
+      }
+      await expect(card.getByTestId(`own-ask-${answer}`)).toBeFocused();
+      await untilAfterCard(window, 300);
+      await window.keyboard.down(key);
+      expect([...at, await lastDown(window)]).toEqual([
+        ...at,
+        expect.objectContaining({ type: "keydown", waiting: true }),
+      ]);
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      await untilAfterCard(window, 520);
+      if (key === "Enter") {
+        await window.keyboard.down(key);
+        await window.waitForTimeout(50);
+        await window.keyboard.down(key);
+      }
+      await window.keyboard.up(key);
+      await window.waitForTimeout(800);
+      expect([...at, await heardCount()]).toEqual([...at, heard]);
+      await expect(card.getByTestId(`own-ask-${answer}`)).toBeFocused();
+      await window.keyboard.press(key);
+      await expect.poll(heardCount).toBe(heard + 1);
+      expect([...at, await lastAnswer()]).toEqual([...at, answer === "deny" ? "deny" : "allow"]);
+      await ended(window, mindId, before);
+    }
   } finally {
     await app.close();
   }
