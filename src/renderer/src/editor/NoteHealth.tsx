@@ -7,6 +7,7 @@ import { ANALYSIS_TABLE_ATTRIBUTE, type CitationAttributes } from "../../../core
 import { liveVersions, tableShownIn } from "../../../shared/analysisTables";
 import { citationState } from "../../../shared/citations";
 import { keptBinding } from "../../../shared/figureRuns";
+import { verificationOf } from "../../../shared/verification";
 import {
   acceptAndCheck,
   type CheckProblem,
@@ -136,6 +137,7 @@ export function useHealth(
           tableShown: (table) =>
             tableShownIn(doc, table.toJSON(), "en", liveVersions(documents), keptInside),
           tableKept: (table) => keptBinding(doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
+          verification: verificationOf(doc),
         }),
       });
     };

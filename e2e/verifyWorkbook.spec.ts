@@ -22,9 +22,9 @@ import {
 /*
  * "Check someone else’s file…" on a workbook (#3278): its sheets are listed to choose from, and a
  * range of a sheet can be written; the sheet becomes a Note of one table whose card says how many
- * formulas were worked out again and moves to the cell whose saved result differs, while each row
- * with typed-in numbers is a claim checked against the Documents. The scripted model
- * (src/main/fakeChat/) finds a row supported when it shares three words with a line of a
+ * formulas were worked out again and moves to the cell whose saved result differs, while each
+ * typed-in number is a claim checked against the Documents (#3920). The scripted model
+ * (src/main/fakeChat/) finds a claim supported when it shares three words with a line of a
  * Document, contradicted when it also has a number the line doesn't. Set INCARNAMIND_SCREENSHOTS
  * to a folder to also save screenshots.
  */
@@ -41,7 +41,7 @@ const FINANCE = [
   "",
   "Rent for 2026 is 14000 and for 2027 14000.",
   "",
-  "Insurance for 2026 is 2200 and for 2027 2500.",
+  "Office insurance for 2026 is 2200 and for 2027 2500.",
   "",
 ].join("\n");
 
@@ -56,7 +56,7 @@ function budget(): Buffer {
     .text("A2", "Rent")
     .number("B2", 14000)
     .number("C2", 14000)
-    .text("A3", "Insurance")
+    .text("A3", "Office insurance")
     .number("B3", 2200)
     .number("C3", 2300)
     .text("A4", "Travel")
@@ -130,16 +130,16 @@ test("Verify a workbook: its sheet is chosen, its formulas are worked out again 
   await expect(differs).toContainText("Total · 2027: saved 23,800, worked out 22,800");
   await screenshot(window, "verify-workbook-card-en");
 
-  // Each row with typed-in numbers is a claim; the total row of formulas is not.
+  // Every eligible cell (including 3-word "Item: Office insurance" under fakeChat) is sorted as a claim (#3920); the total row of formulas is not.
   const ask = card.getByTestId("verify-ask");
-  await expect(ask.getByTestId("verify-check")).toHaveText("Check 3 claims");
+  await expect(ask.getByTestId("verify-check")).toHaveText("Check 7 claims");
   await pointAndClick(window, ask.getByTestId("verify-check"));
   const done = card.getByTestId("verify-done");
-  await expect(done).toContainText("Checked 3 claims · 3 need a look");
+  await expect(done).toContainText("Checked 7 claims · 5 need a look", { timeout: 20_000 });
   await verifyRows(window);
   await expect(done.getByTestId("verify-contradicted")).toContainText("1 contradicted");
-  await expect(done.getByTestId("verify-unsupported")).toContainText("1 unsupported");
-  await expect(done.getByTestId("verify-supported")).toContainText("1 supported");
+  await expect(done.getByTestId("verify-unsupported")).toContainText("3 unsupported");
+  await expect(done.getByTestId("verify-supported")).toContainText("3 supported");
   await screenshot(window, "verify-workbook-results-en");
 
   // The formula row goes to its cell.
@@ -188,7 +188,7 @@ test("Verify a workbook: a range checks only its cells, and a sheet with nothing
     "已重新计算 1 个公式 · 结果都一致",
   );
   await expect(card.getByTestId("verify-ask").getByTestId("verify-check")).toHaveText(
-    "核对 3 条说法",
+    "核对 4 条说法",
   );
 });
 
@@ -247,7 +247,7 @@ test("Verify a workbook: every sheet at once, its formulas with no saved result 
     "2 formulas worked out again · 2 with no saved result to compare",
   );
   await expect(card.getByTestId("verify-ask").getByTestId("verify-check")).toHaveText(
-    "Check 3 claims",
+    "Check 6 claims",
   );
 
   await setLanguage(window, "zh-CN");
