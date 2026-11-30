@@ -9227,6 +9227,7 @@ export const zhCN = {
   "ownAsk.covers.comma": "、",
   "ownAsk.covers.details": "详情",
   "ownAsk.covers.hide": "收起详情",
+  "ownAsk.covers.answer": "{answer}：",
   "ownAsk.answers": "回复 {agent}",
   "ownAsk.announce": "{agent} 请求：{title}。{value}。可选：{answers}。按 Shift+Tab 作答。",
   "ownAsk.doing.command": "正在运行 {value}",

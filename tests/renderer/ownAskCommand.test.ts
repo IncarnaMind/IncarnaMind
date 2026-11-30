@@ -199,6 +199,21 @@ describe("a command's runs", () => {
     const between = [...(value?.childNodes ?? [])].filter((node) => node.nodeType !== 1);
     expect(between.map((node) => node.textContent)).toEqual([" ", " ", "\n  "]);
   });
+
+  // protects=a backslash escapes only the one character after it: a space after an escaped backslash parts two runs, as the shell reads it, and an escaped space after one still joins (#3988); fails_when=every space after a backslash is taken as escaped, or a backslash pair is split
+  it("reads each backslash as escaping the one character after it", async () => {
+    const command = "printf %s a\\\\ b\\\\\\ c";
+    const value = (await card(asked(command, "Print it"))).querySelector(
+      '[data-testid="own-ask-value"]',
+    );
+    expect(value?.textContent).toBe(command);
+    expect([...(value?.children ?? [])].map((run) => run.textContent)).toEqual([
+      "printf",
+      "%s",
+      "a\\\\",
+      "b\\\\\\ c",
+    ]);
+  });
 });
 
 describe("what a lasting answer covers", () => {
@@ -239,7 +254,7 @@ describe("what a lasting answer covers", () => {
     expect(grants?.className).toBe("sr-only");
     const more = shown.querySelector<HTMLElement>('[data-testid="own-ask-covers-more"]');
     await act(() => more?.click());
-    expect(grants?.className).toBe("own-ask-grants");
+    expect(grants?.className).toBe("own-ask-grants own-ask-granted");
   });
 });
 

@@ -50,8 +50,11 @@
 // asks as "ask-command" does. For a command's card (#3942): "ask-list" a command that only reads,
 // naming the home folder as "~", as the AI writes it, "ask-bare" one with no words of the AI's,
 // "ask-twenty" a command of twenty lines, "ask-paths" one line of about 400 characters naming two
-// long paths, "ask-huge" one past 4,000 characters, and "ask-verbatim" one with a tab, two spaces
-// in a row, a path in Chinese and an emoji. A skill:
+// long paths, "ask-huge" one past 4,000 characters, "ask-verbatim" one with a tab, two spaces
+// in a row, a path in Chinese and an emoji, and one run wider than any box: "ask-escapes" of about
+// 600 characters of letters and escaped spaces, "ask-backslashes" of 600 backslashes and
+// "ask-token" a token of 5,000 letters; "ask-thirty-kept" the command of thirty lines with the
+// lasting answer of three parts "ask-command" offers. A skill:
 // "ask-skill" with short arguments, "ask-skill-long" long ones, "ask-skill-lines" on three lines,
 // "ask-skill-flag" "--publish", and "ask-skill-bare" with none.
 // A request sent while one runs (#3765) waits, as Claude Code holds it, and is echoed back as it is
@@ -1163,6 +1166,8 @@ async function run(message) {
  * What Claude Code's own tools would do in the folder it runs in, for the asking modes, each with
  * the answers Claude Code 2.1.331 suggested for that kind in real runs.
  */
+const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+
 const QUESTIONS = {
   command: {
     tool_name: "Bash",
@@ -1363,6 +1368,9 @@ const QUESTIONS = {
       },
     ],
   },
+  get "thirty-kept"() {
+    return { ...this.thirty, permission_suggestions: this.command.permission_suggestions };
+  },
   "thirty-pipe": {
     tool_name: "Bash",
     input: {
@@ -1394,6 +1402,24 @@ const QUESTIONS = {
     input: {
       command: "cut -f1,3\t~/文档/渡轮/晚点记录.tsv  | sort -u > ~/文档/渡轮/🚢-crossings.txt",
       description: "List each late crossing once",
+    },
+  },
+  escapes: {
+    tool_name: "Bash",
+    input: {
+      command: `cat ${Array.from({ length: 201 }, (_, at) => LETTERS[at % 26]).join("\\ ")}`,
+      description: "Print the file with the long name",
+    },
+  },
+  backslashes: {
+    tool_name: "Bash",
+    input: { command: `printf %s ${"\\".repeat(600)}`, description: "Print the backslashes" },
+  },
+  token: {
+    tool_name: "Bash",
+    input: {
+      command: `echo ${Array.from({ length: 5000 }, (_, at) => LETTERS[at % 26]).join("")}`,
+      description: "Print the long word",
     },
   },
   background: {

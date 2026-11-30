@@ -157,6 +157,101 @@ async function conversationFolder(): Promise<string> {
   return join(conversations, key ?? "");
 }
 
+test("on the User's own Codex, a command it offers both lasting answers for, its answer for this request and a rule for every session: what each covers; the rule's Details, opened, never read between two answers (under every answer when they are split or one under another, above them all with what each covers when they share one row) and start with that answer's own words, in English and Chinese; the answer pressed is the one Codex hears", async () => {
+  test.setTimeout(150_000);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownCodex: join(bin, "codex"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const mindId = await harbourNotes(window);
+    await setWindowSize(app, window, 900, 900);
+    let consented = false;
+    for (const [language, narrow, laid, separator] of [
+      ["en", null, "split", ": "],
+      ["en", 200, "stacked", ": "],
+      ["zh-CN", null, "row", "："],
+      ["zh-CN", 200, "split", "："],
+    ] as const) {
+      const at = [language, laid];
+      await setLanguage(window, language);
+      // A card too narrow for Deny and Allow once on one row, as a narrower Note's would be.
+      await window.evaluate((px) => {
+        let style = document.getElementById("own-ask-card-width");
+        if (!style) {
+          style = document.createElement("style");
+          style.id = "own-ask-card-width";
+          document.head.append(style);
+        }
+        style.textContent = px ? `[data-testid="own-ask-card"] { max-width: ${px}px; }` : "";
+      }, narrow);
+      const before = (await outcomesOf(window, mindId)).length;
+      await send(window, "conv-both", "Write the late crossings report");
+      if (!consented) {
+        const consent = window.getByTestId("consent-dialog");
+        await expect(consent).toBeVisible({ timeout: 20_000 });
+        await pointAndClick(window, consent.getByTestId("consent-allow"));
+        consented = true;
+      }
+      const card = await cardOf(window);
+      await expect(card.locator("[data-lasting]:not([hidden])")).toHaveCount(2);
+      await expect(card.getByTestId("own-ask-covers")).toHaveCount(2);
+      if (language === "en") {
+        await expect(card.getByTestId("own-ask-suggested")).toHaveText("Don’t ask again anywhere");
+      }
+      const answers = card.getByTestId("own-ask-answers");
+      await expect
+        .poll(() =>
+          answers.evaluate((row) =>
+            row.hasAttribute("data-stacked")
+              ? "stacked"
+              : row.hasAttribute("data-split")
+                ? "split"
+                : "row",
+          ),
+        )
+        .toBe(laid);
+      const more = card.getByTestId("own-ask-covers-more");
+      await expect(more).toHaveCount(1);
+      await pointAndClick(window, more);
+      await expect(more).toHaveAttribute("aria-expanded", "true");
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const opened = card.locator('[data-testid="own-ask-grants"]:not(.sr-only)');
+      await expect(opened).toHaveCount(1);
+      // The answers on the wrong side of the open Details text.
+      const astray = await card.evaluate((node, under) => {
+        const text = node
+          .querySelector('[data-testid="own-ask-grants"]:not(.sr-only)')
+          ?.getBoundingClientRect();
+        return [...node.querySelectorAll('[data-testid="own-ask-answers"] .approval-button')]
+          .filter((each) => each.getClientRects().length > 0)
+          .filter((each) => {
+            const at = each.getBoundingClientRect();
+            return !text || (under ? at.bottom > text.top + 0.5 : at.top < text.bottom - 0.5);
+          })
+          .map((each) => each.textContent);
+      }, laid !== "row");
+      expect.soft([...at, astray]).toEqual([...at, []]);
+      const label = (await card.getByTestId("own-ask-suggested").textContent()) ?? "";
+      expect
+        .soft([...at, ((await opened.textContent()) ?? "").startsWith(`${label}${separator}`)])
+        .toEqual([...at, true]);
+      await pointAndClick(
+        window,
+        card.getByTestId(language === "en" && !narrow ? "own-ask-suggested" : "own-ask-deny"),
+      );
+      await ended(window, mindId, before);
+    }
+    await setLanguage(window, "en");
+    const heard = await readFile(join(bin, "answers.jsonl"), "utf8");
+    expect(heard).toContain("acceptWithExecpolicyAmendment");
+  } finally {
+    await app.close();
+  }
+});
+
 test("on the User's own Codex: the first request asks in Codex's words; a command asks with Codex's own answers, runs once allowed and not when denied, which says in one line that it stopped; its answer for this request; a write that steers says so; Stop with a card open ends all it started; a setting that never asks is said once; Settings › Privacy lists what a request sends in Codex's own words", async () => {
   test.setTimeout(150_000);
   const { app, window } = await launchApp(dataDir, {

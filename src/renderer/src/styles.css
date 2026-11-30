@@ -4492,10 +4492,28 @@
      */
     &[data-unseen] {
       visibility: hidden;
-      & .own-ask-covers > :last-child {
+      & .own-ask-granted {
         visibility: visible;
       }
     }
+  }
+  /*
+   * More of the card below, a scroll away: its foot fades at the edge of the box it is in, as the box
+   * of the thing itself does (#3988), held there as the card scrolls under it.
+   */
+  .own-ask-card::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    display: block;
+    height: 24px;
+    margin-top: -24px;
+    background: linear-gradient(transparent, var(--color-sheet));
+    pointer-events: none;
+    opacity: 0;
+  }
+  .own-ask-card[data-more-below]::after {
+    opacity: 1;
   }
   /* Taking no press yet, just shown or drawn somewhere new on the card (#3988): they look it. */
   .own-ask-card[data-answers-wait] .own-ask-answers .approval-button {

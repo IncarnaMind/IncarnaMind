@@ -9888,6 +9888,7 @@ export const en = {
   "ownAsk.covers.comma": ", ",
   "ownAsk.covers.details": "Details",
   "ownAsk.covers.hide": "Hide details",
+  "ownAsk.covers.answer": "{answer}: ",
   "ownAsk.answers": "Reply to {agent}",
   "ownAsk.announce": "{agent} asks: {title}. {value}. Answers: {answers}. Shift+Tab to answer.",
   "ownAsk.doing.command": "Running {value}",
