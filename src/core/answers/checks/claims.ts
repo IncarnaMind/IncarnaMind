@@ -210,6 +210,7 @@ export const findClaimsPrompt = (
   sentences: readonly ({ number: number } & SortedText)[],
   slides: Readonly<Record<string, string>> = {},
   sheets: Readonly<Record<string, string>> = {},
+  framingSheets?: Readonly<Record<string, string>>,
 ): string => {
   const shownSlides = Object.fromEntries(
     [
@@ -219,12 +220,20 @@ export const findClaimsPrompt = (
       return held === undefined ? [] : [[String(slide), `${slideHeading(slide)}\n${held}`]];
     }),
   );
+  const referencedSheets = new Set(
+    sentences.flatMap((each) => (each.sheet === undefined ? [] : [String(each.sheet)])),
+  );
+  const crossSheetSource = framingSheets ?? sheets;
+  const allSheetPages = [
+    ...new Set([
+      ...referencedSheets,
+      ...(referencedSheets.size > 0 ? Object.keys(crossSheetSource) : []),
+    ]),
+  ].sort((a, b) => Number(a) - Number(b));
   const shownSheets = Object.fromEntries(
-    [
-      ...new Set(sentences.flatMap((each) => (each.sheet === undefined ? [] : [each.sheet]))),
-    ].flatMap((sheet) => {
-      const held = sheets[String(sheet)];
-      return held === undefined ? [] : [[String(sheet), held]];
+    allSheetPages.flatMap((page) => {
+      const held = referencedSheets.has(page) ? sheets[page] : crossSheetSource[page];
+      return held !== undefined && held !== "" ? [[page, held]] : [];
     }),
   );
   return JSON.stringify({

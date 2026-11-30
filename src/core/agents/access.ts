@@ -204,9 +204,11 @@ import {
 } from "./refusals";
 import type { AgentRequests, RequestNamed } from "./requests";
 import {
+  jsonResultSize,
   packWorkbookSheets,
   SHEET_PARTS_DONE_NOTICE,
   SHEET_RESULT_MAX_BYTES,
+  SHEET_RESULT_MAX_TOKENS,
   sheetContinuationNotice,
 } from "./sheetParts";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
@@ -2550,19 +2552,21 @@ export function createAgentAccess(
     });
   };
 
-  const utf8 = new TextEncoder();
-  const bytesOf = (value: unknown) => utf8.encode(JSON.stringify(value)).length;
-
   /**
-   * Names each part of a Passage shown once, as many sentences as fit `room` bytes, one at least: a
+   * Names each part of a Passage shown once, as many sentences as fit `roomBytes`/`roomTokens`, one at least: a
    * Passage shown around another sentence's words is another part, as it may not hold this one's.
    */
-  const fitted = (found: Awaited<ReturnType<typeof withPassages>>, room: number) => {
+  const fitted = (
+    found: Awaited<ReturnType<typeof withPassages>>,
+    roomBytes: number,
+    roomTokens: number,
+  ) => {
     const shown = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
     const refs = new Map<string, string>();
     const passages: AgentCheckPassage[] = [];
     const sentences: AgentCheckSentence[] = [];
-    let used = 0;
+    let usedBytes = 0;
+    let usedTokens = 0;
     for (const { sentence, passages: read, cites } of found) {
       const added: AgentCheckPassage[] = [];
       const named: string[] = [];
@@ -2586,17 +2590,33 @@ export function createAgentAccess(
         ];
         return { ...sentence, passages: named, ...(cited.length > 0 && { cited }) };
       };
-      const sizeOf = () => bytesOf(givenOf()) + added.reduce((sum, each) => sum + bytesOf(each), 0);
+      const sizeOf = () => {
+        const s = jsonResultSize(givenOf());
+        let bytes = s.bytes;
+        let tokens = s.tokens;
+        for (const each of added) {
+          const p = jsonResultSize(each);
+          bytes += p.bytes;
+          tokens += p.tokens;
+        }
+        return { bytes, tokens };
+      };
       let size = sizeOf();
-      if (sentences.length > 0 && used + size > room) break;
+      if (
+        sentences.length > 0 &&
+        (usedBytes + size.bytes > roomBytes || usedTokens + size.tokens > roomTokens)
+      ) {
+        break;
+      }
       // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
-      while (size > room && added.length > 0) {
+      while ((size.bytes > roomBytes || size.tokens > roomTokens) && added.length > 0) {
         const dropped = added.pop();
         if (dropped) named.splice(named.indexOf(dropped.ref), 1);
         size = sizeOf();
       }
       const given = givenOf();
-      used += size;
+      usedBytes += size.bytes;
+      usedTokens += size.tokens;
       sentences.push(given);
       for (const each of added) {
         refs.set(shown(each), each.ref);
@@ -2611,6 +2631,10 @@ export function createAgentAccess(
    * sentences gives back those of it that have no result yet, so none is left with no run.
    */
   let heldTask: string | null = null;
+  /** The direct (non-shared) check task this connection last received, for `sheetsFrom` continuations (#3974). */
+  let lastDirectTask: string | null = null;
+  /** Direct tasks whose sentences were trimmed to fit `#3941`, so `report_check` tells the AI more remain. */
+  const trimmedDirectTasks = new Set<string>();
   /** Every task this connection was given in a check IncarnaMind started, in the order given. */
   const tasksGiven: string[] = [];
   /** How many draws this connection made: each run's first is small, so its first marks come soon. */
@@ -2620,14 +2644,15 @@ export function createAgentAccess(
 
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
-   * their Passages; a draw too long for `room` bytes keeps those that fit and gives back the rest.
+   * their Passages; a draw too long for `roomBytes`/`roomTokens` keeps those that fit and gives back the rest.
    */
   const drawShared = async (
     pairing: AdmittedPairing,
     mindId: string,
     share: CheckShare,
     every: boolean,
-    room: number,
+    roomBytes: number,
+    roomTokens: number,
     includeUnchangedSheets = false,
   ): Promise<
     Judged<{
@@ -2666,12 +2691,16 @@ export function createAgentAccess(
       if (heldTask === task) heldTask = null;
       throw error;
     }
-    const sheetsBytes = sentSheets ? bytesOf(sentSheets) : 0;
-    const sentenceRoom =
-      sentSheets && sheetsBytes > room / 2
-        ? Math.max(0, Math.floor(room / 2))
-        : Math.max(0, room - sheetsBytes);
-    const fit = fitted(read, sentenceRoom);
+    const sheetsSize = sentSheets ? jsonResultSize(sentSheets) : { bytes: 0, tokens: 0 };
+    const sentenceRoomBytes =
+      sentSheets && sheetsSize.bytes > roomBytes / 2
+        ? Math.max(0, Math.floor(roomBytes / 2))
+        : Math.max(0, roomBytes - sheetsSize.bytes);
+    const sentenceRoomTokens =
+      sentSheets && sheetsSize.tokens > roomTokens / 2
+        ? Math.max(0, Math.floor(roomTokens / 2))
+        : Math.max(0, roomTokens - sheetsSize.tokens);
+    const fit = fitted(read, sentenceRoomBytes, sentenceRoomTokens);
     if (fit.sentences.length < drawn.value.sentences.length) {
       deps.trim(mindId, task, share, fit.sentences.length);
     }
@@ -5945,12 +5974,15 @@ export function createAgentAccess(
           const mind = noteToCheck(pairing, input?.mindId);
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
-          const sheetsFrom =
-            typeof input?.sheetsFrom === "number" &&
-            Number.isInteger(input.sheetsFrom) &&
-            input.sheetsFrom >= 0
-              ? input.sheetsFrom
-              : undefined;
+          if (
+            input?.sheetsFrom !== undefined &&
+            (typeof input.sheetsFrom !== "number" ||
+              !Number.isInteger(input.sheetsFrom) ||
+              input.sheetsFrom < 0)
+          ) {
+            throw new AgentRefusedError("invalid", "sheetsFrom must be a non-negative integer.");
+          }
+          const sheetsFrom = input?.sheetsFrom;
           if (sheetsFrom !== undefined) {
             const loaded = deps.checkSheets
               ? deps.checkSheets(
@@ -5982,7 +6014,7 @@ export function createAgentAccess(
             ): AgentCheckTask => ({
               mindId: mind.id,
               title: mindName(mind),
-              task: heldTask ?? "",
+              task: heldTask ?? lastDirectTask ?? "",
               sentences: [],
               how:
                 sheetsNext !== undefined
@@ -6008,12 +6040,18 @@ export function createAgentAccess(
             if (heldTask) deps.giveBack(heldTask, share);
             heldTask = null;
             const how = howToJudge(mind.folderId, true);
+            const sharedOverhead = jsonResultSize({
+              mindId: mind.id,
+              title: mindName(mind),
+              how,
+            });
             const drawn = await drawShared(
               pairing,
               mind.id,
               share,
               input?.again === true,
-              DRAWN_RESULT_BYTES - bytesOf(how) - bytesOf(mindName(mind)) - 500,
+              Math.max(0, DRAWN_RESULT_BYTES - sharedOverhead.bytes - 500),
+              Math.max(0, SHEET_RESULT_MAX_TOKENS - sharedOverhead.tokens - 200),
               true,
             );
             notStopped(hears);
@@ -6092,69 +6130,97 @@ export function createAgentAccess(
             ...(sheetsNext !== undefined && { sheetsNext }),
             ...(checked && { checked }),
           });
+          const packDirectSheets = (
+            howBase: string,
+            partSentences: AgentCheckSentence[],
+            left?: number,
+            checked?: AgentCheckedNote,
+          ): AgentCheckTask => {
+            if (!sheets || sheets.length === 0) {
+              return buildDirect(howBase, partSentences, sheets, undefined, left, checked);
+            }
+            const withSheetsNotice = (sheetsNext: number | undefined) =>
+              sheetsNext !== undefined
+                ? `${sheetContinuationNotice(sheetsNext)}\n\n${howBase}`
+                : howBase;
+            const packed = packWorkbookSheets({
+              sheets,
+              framingSheets: framingSheets ?? sheets,
+              from: undefined,
+              buildResult: (partSheets, sheetsNext) =>
+                buildDirect(
+                  withSheetsNotice(sheetsNext),
+                  partSentences,
+                  partSheets,
+                  sheetsNext,
+                  left,
+                  checked,
+                ),
+            });
+            return buildDirect(
+              withSheetsNotice(packed.sheetsNext),
+              partSentences,
+              packed.sheets,
+              packed.sheetsNext,
+              left,
+              checked,
+            );
+          };
           if (sentences.length > 0) {
-            const result =
-              sheets && sheets.length > 0
-                ? (() => {
-                    let keptSentences = sentences;
-                    let leftCount: number | undefined;
-                    // When a large workbook's sentences alone leave too little room for Part 1 of
-                    // `sheets`, keep the prefix that fits half the remaining budget and trim the task.
-                    const maxSentenceBytes = Math.max(
-                      2_000,
-                      Math.floor(
-                        (SHEET_RESULT_MAX_BYTES -
-                          bytesOf(baseHow) -
-                          bytesOf(mindName(mind)) -
-                          1_000) /
-                          2,
-                      ),
-                    );
-                    if (
-                      deps.trimTask &&
-                      keptSentences.length > 1 &&
-                      bytesOf(keptSentences) > maxSentenceBytes
-                    ) {
-                      let used = 2;
-                      let kept = 0;
-                      for (const sentence of keptSentences) {
-                        const cost = bytesOf(sentence) + 1;
-                        if (kept > 0 && used + cost > maxSentenceBytes) break;
-                        used += cost;
-                        kept += 1;
-                      }
-                      if (kept < keptSentences.length) {
-                        deps.trimTask(mind.id, task, kept);
-                        leftCount = keptSentences.length - kept;
-                        keptSentences = keptSentences.slice(0, kept);
-                      }
-                    }
-                    const packed = packWorkbookSheets({
-                      sheets,
-                      framingSheets: framingSheets ?? sheets,
-                      from: undefined,
-                      buildResult: (partSheets, sheetsNext) =>
-                        buildDirect(
-                          sheetsNext !== undefined
-                            ? `${sheetContinuationNotice(sheetsNext)}\n\n${baseHow}`
-                            : baseHow,
-                          keptSentences,
-                          partSheets,
-                          sheetsNext,
-                          leftCount,
-                        ),
-                    });
-                    return buildDirect(
-                      packed.sheetsNext !== undefined
-                        ? `${sheetContinuationNotice(packed.sheetsNext)}\n\n${baseHow}`
-                        : baseHow,
-                      keptSentences,
-                      packed.sheets,
-                      packed.sheetsNext,
-                      leftCount,
-                    );
-                  })()
-                : buildDirect(baseHow, sentences, sheets, undefined);
+            lastDirectTask = task;
+            let keptSentences = sentences;
+            let leftCount: number | undefined;
+            if (sheets && sheets.length > 0 && deps.trimTask && keptSentences.length > 1) {
+              // When a large workbook's sentences alone leave too little byte or token room for
+              // Part 1 of `sheets`, keep the prefix that fits half the remaining budget and trim.
+              const overhead = jsonResultSize({
+                mindId: mind.id,
+                title: mindName(mind),
+                task,
+                how: baseHow,
+              });
+              const maxSentenceBytes = Math.max(
+                2_000,
+                Math.floor((SHEET_RESULT_MAX_BYTES - overhead.bytes - 1_000) / 2),
+              );
+              const maxSentenceTokens = Math.max(
+                500,
+                Math.floor((SHEET_RESULT_MAX_TOKENS - overhead.tokens - 300) / 2),
+              );
+              const sentenceSize = jsonResultSize(keptSentences);
+              if (
+                sentenceSize.bytes > maxSentenceBytes ||
+                sentenceSize.tokens > maxSentenceTokens
+              ) {
+                let usedBytes = 2;
+                let usedTokens = 2;
+                let kept = 0;
+                for (const sentence of keptSentences) {
+                  const cost = jsonResultSize(sentence);
+                  if (
+                    kept > 0 &&
+                    (usedBytes + cost.bytes + 1 > maxSentenceBytes ||
+                      usedTokens + cost.tokens + 1 > maxSentenceTokens)
+                  ) {
+                    break;
+                  }
+                  usedBytes += cost.bytes + 1;
+                  usedTokens += cost.tokens + 1;
+                  kept += 1;
+                }
+                if (kept < keptSentences.length) {
+                  deps.trimTask(mind.id, task, kept);
+                  leftCount = keptSentences.length - kept;
+                  keptSentences = keptSentences.slice(0, kept);
+                  trimmedDirectTasks.add(task);
+                }
+              }
+            }
+            const directHow =
+              leftCount !== undefined && leftCount > 0
+                ? `${leftCount} more sentences remain after these: after calling report_check for this task, call check_mind_yourself again to judge the rest.\n\n${baseHow}`
+                : baseHow;
+            const result = packDirectSheets(directHow, keptSentences, leftCount);
             return {
               result,
               count: result.sentences.length,
@@ -6163,7 +6229,7 @@ export function createAgentAccess(
           }
           if (grant?.kind === "check" && grant.reply) {
             return {
-              result: buildDirect(t("agents.check.nothingLeft"), sentences, sheets, undefined),
+              result: packDirectSheets(t("agents.check.nothingLeft"), sentences),
               count: 0,
               documentIds: [],
               effects,
@@ -6173,14 +6239,7 @@ export function createAgentAccess(
           const { note, read } = await checkedNote(mind.id);
           notStopped(hears);
           return {
-            result: buildDirect(
-              t("agents.check.nothingLeft"),
-              sentences,
-              sheets,
-              undefined,
-              undefined,
-              note,
-            ),
+            result: packDirectSheets(t("agents.check.nothingLeft"), sentences, undefined, note),
             count: 0,
             documentIds: read,
             effects: [...effects, READ_DOCUMENTS],
@@ -6347,7 +6406,21 @@ export function createAgentAccess(
               : [];
           }),
         ];
+        if (!share && !again) {
+          if (lastDirectTask === task) lastDirectTask = null;
+          if (trimmedDirectTasks.delete(task)) {
+            lines.push(
+              "More unchecked sentences remain in this Note: call check_mind_yourself again to judge them.",
+            );
+          }
+        }
         // Only the task held now draws more, not a report again on an earlier one (#3946).
+        const reportOverhead = jsonResultSize({
+          marked,
+          unconfirmed,
+          unreported,
+          next: lines.join("\n"),
+        });
         const more =
           share && task === heldTask
             ? await drawShared(
@@ -6355,9 +6428,8 @@ export function createAgentAccess(
                 mind.id,
                 share,
                 false,
-                DRAWN_RESULT_BYTES -
-                  bytesOf({ marked, unconfirmed, unreported, next: lines.join("\n") }) -
-                  2_000,
+                Math.max(0, DRAWN_RESULT_BYTES - reportOverhead.bytes - 2_000),
+                Math.max(0, SHEET_RESULT_MAX_TOKENS - reportOverhead.tokens - 500),
               )
             : null;
         notStopped(hears);

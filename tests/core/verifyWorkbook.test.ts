@@ -2261,4 +2261,78 @@ describe("Verify a workbook", () => {
       )?.context ?? "";
     expect(afterContext).not.toContain("£ thousands");
   });
+
+  // protects=cross-sheet framing row past the 8,000-char preview cut on Notes reaches both resolveWorkbookBasisFromBlocks AND in-app findClaims/verifyClaims for Summary!B2 (#3974); fails_when=in-app sheetSaidOf or findClaimsPrompt drops cross-sheet framing rows that mark standing includes
+  test("cross-sheet framing row past the preview cut on Notes reaches in-app findClaims and verifyClaims for Summary (#3974)", async () => {
+    const sortPrompts: string[] = [];
+    const plans: Record<string, Plan> = {
+      "Revenue — Amount: 120": { verdict: "supported", quote: "Revenue is 120." },
+    };
+    const { core, sources, checkPrompts } = await setUp(plans, {
+      sort: (prompt) => {
+        sortPrompts.push(prompt);
+        return JSON.stringify(
+          Object.fromEntries(
+            listedSentences(prompt).map(({ number, text }) => [
+              number,
+              text.includes("Revenue") && text.includes("120") ? "claim" : "no",
+            ]),
+          ),
+        );
+      },
+    });
+    await addAndProcess(core, [
+      await writeSourceFile(sources, "CrossRef.md", "# Ref\n\nRevenue is 120 in £ thousands.\n"),
+    ]);
+
+    const book = new WorkbookBuilder();
+    const notes = book.sheet("Notes").text("A1", "Note").text("B1", "Detail");
+    for (let r = 2; r <= 155; r++) {
+      notes.text(`A${r}`, `Item ${r}`).text(`B${r}`, `General note ${r} ${"n".repeat(45)}`);
+    }
+    notes.text("A156", "Units").text("B156", "£ thousands");
+    book
+      .sheet("Summary")
+      .text("A1", "Metric")
+      .text("B1", "Amount")
+      .text("A2", "Revenue")
+      .number("B2", 120);
+
+    const path = await writeSourceFile(sources, "CrossSheetPastCut.xlsx", book.xlsx());
+    const ver = await core.verifyDocument({ path, allSheets: true });
+    if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+
+    const client = await connectToMind(core, ver.mind.id);
+    await client.settled();
+    const blocks = client.doc.getXmlFragment("blocks");
+    const verification = verificationOf(client.doc);
+    if (!verification) throw new Error("Verification missing.");
+
+    // Mark standing for Summary!B2 includes Notes Row 156.
+    const basis = resolveWorkbookBasisFromBlocks(blocks, verification, new Set());
+    const revSentence = everySentence(blocks, { headings: true }).find(
+      (each) => each.text === "120",
+    );
+    if (!revSentence) throw new Error("Summary!B2 sentence missing.");
+    const revContext =
+      basis.items.get(
+        workbookItemKey(revSentence.blockId, revSentence.occurrence, revSentence.text),
+      )?.context ?? "";
+    expect(revContext).toContain("Row 156: Units | £ thousands");
+
+    // In-app findClaims includes Notes Row 156 in the batch containing Summary!B2.
+    await core.findClaims({ requestId: "find-cross", mindId: ver.mind.id });
+    expect(
+      sortPrompts.some(
+        (prompt) => prompt.includes("120") && prompt.includes("Row 156: Units | £ thousands"),
+      ),
+    ).toBe(true);
+
+    // In-app verifyClaims sends Notes Row 156 alongside Summary!B2.
+    checkPrompts.length = 0;
+    await core.verifyClaims({ requestId: "check-cross", mindId: ver.mind.id });
+    expect(checkPrompts.some((prompt) => prompt.includes("Row 156: Units | £ thousands"))).toBe(
+      true,
+    );
+  });
 });

@@ -296,6 +296,23 @@ export function isWorkbookUnitLabelledRow(
   return false;
 }
 
+/**
+ * Whether a workbook row frames its sheet's and other sheets' figures (#3920, #3974):
+ * non-empty, and either a header row, a row with no non-qualifier numeric figure in `col > 0`,
+ * or a unit-labelled row. Shared by `prepareWorkbook`, `resolveWorkbookSheets` and `sheetText`.
+ */
+export function isWorkbookFramingRow(
+  row: { isHeader: boolean; cells: readonly WorkbookRowCell[] },
+  headings: readonly string[] = [],
+): boolean {
+  if (!row.cells.some((cell) => cell.text !== "")) return false;
+  return (
+    row.isHeader ||
+    !hasNonQualifierFigureInValueCol(row, headings) ||
+    isWorkbookUnitLabelledRow(row, headings)
+  );
+}
+
 /** Sheet page keys imported into the Note (`verification.pages`), distinguishing deleted tables from unimported sheets. */
 export const importedSheetPages = (
   pages: Readonly<Record<string, number>> | undefined,
@@ -451,12 +468,7 @@ function prepareWorkbook(
       const texts = row.cells.map((cell) => cell.text);
       if (isWorkbookSectionRow(texts)) currentSection = texts[0];
       const frame = [table.caption, section].filter(Boolean).join("\n");
-      const nonEmpty = texts.filter((each) => each !== "").length;
-      const isFramingRow =
-        nonEmpty > 0 &&
-        (row.isHeader ||
-          !hasNonQualifierFigureInValueCol(row, table.headings) ||
-          isWorkbookUnitLabelledRow(row, table.headings));
+      const isFramingRow = isWorkbookFramingRow(row, table.headings);
 
       const rowItems: IndexedItem[] = [];
 

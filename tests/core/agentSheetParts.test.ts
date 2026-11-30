@@ -104,4 +104,54 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       expect(joined).toContain(`Row 61: Units | £ thousands (sheet ${i})`);
     }
   });
+
+  test("enforces the 8,000-token bound on CJK framing rows even when UTF-8 bytes are under 32,000", () => {
+    // 1 CJK char = 1 estimated token = 3 UTF-8 bytes, so 10,000 CJK chars is 30,000 bytes (< 32,000)
+    // but 10,000 tokens (> 8,000): must page by token budget as well as byte budget.
+    const framingSheets = Array.from({ length: 10 }, (_, i) =>
+      [
+        `Sheet "附注${i + 1}":`,
+        ...Array.from(
+          { length: 25 },
+          (_, r) =>
+            `Row ${r + 1}: 财务报表附注说明第${i + 1}表第${r + 1}行${"金额单位万元".repeat(6)}`,
+        ),
+      ].join("\n"),
+    );
+    const collected: string[] = [];
+    let from: number | undefined;
+    let parts = 0;
+
+    while (parts < 20) {
+      parts += 1;
+      const build = (partSheets: string[], sheetsNext: number | undefined) => ({
+        mindId: "mind-zh",
+        task: "task-zh",
+        how: sheetsNext !== undefined ? sheetContinuationNotice(sheetsNext) : "All parts given.",
+        sentences: [],
+        ...(partSheets.length > 0 && { sheets: partSheets }),
+        ...(sheetsNext !== undefined && { sheetsNext }),
+      });
+      const packed = packWorkbookSheets({
+        sheets: framingSheets,
+        framingSheets,
+        from,
+        buildResult: build,
+      });
+      const result = build(packed.sheets, packed.sheetsNext);
+      const size = jsonResultSize(result);
+      expect(size.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
+      expect(size.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
+      collected.push(...packed.sheets);
+      if (packed.sheetsNext === undefined) break;
+      from = packed.sheetsNext;
+    }
+
+    expect(parts).toBeGreaterThan(1);
+    const joined = collected.join("\n");
+    for (let i = 1; i <= 10; i++) {
+      expect(joined).toContain(`Sheet "附注${i}":`);
+      expect(joined).toContain(`Row 25: 财务报表附注说明第${i}表第25行`);
+    }
+  });
 });

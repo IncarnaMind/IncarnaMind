@@ -24,6 +24,11 @@ import type { AgentCitation } from "../../src/core/agents/citations";
 import { createHandOverTurns } from "../../src/core/agents/handedFiles";
 import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
 import type { KeptRequest } from "../../src/core/agents/requests";
+import {
+  jsonResultSize,
+  SHEET_RESULT_MAX_BYTES,
+  SHEET_RESULT_MAX_TOKENS,
+} from "../../src/core/agents/sheetParts";
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import type { OutsideAnswer } from "../../src/core/answers";
 import { createElement } from "../../src/core/answers/blocks";
@@ -1814,5 +1819,46 @@ describe("an example the User asks their AI in (#3791)", () => {
     );
     expect([...lentForReplyCheck.mindIds]).toEqual([EXAMPLE]);
     expect(lentForReplyCheck.documentIds).toEqual(["credit-results"]);
+  });
+
+  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and bounds sheets even when sentences is empty (already-checked workbook) (#3974); fails_when=invalid sheetsFrom is coerced to undefined or an already-checked workbook returns unbounded sheets past #3941
+  it("rejects invalid sheetsFrom and bounds sheets on already-checked workbooks (#3974)", async () => {
+    const hugeSheets = Array.from({ length: 15 }, (_, i) =>
+      [
+        `Sheet "Notes ${i + 1}":`,
+        ...Array.from(
+          { length: 50 },
+          (_, r) => `Row ${r + 1}: Note ${i + 1}.${r + 1} ${"x".repeat(60)}`,
+        ),
+      ].join("\n"),
+    );
+    const access = accessChecking(vi.fn(), undefined, {
+      checkTask: () => ({
+        ok: true,
+        value: {
+          task: "wb-done",
+          sentences: [],
+          sheets: hugeSheets,
+          framingSheets: hugeSheets,
+        },
+      }),
+      checkRecord: async () => ({
+        models: [],
+        sentences: [],
+      }),
+    });
+
+    for (const bad of [-1, 1.5, Number.NaN]) {
+      await expect(
+        access.checkMindYourself({ mindId: "note", sheetsFrom: bad }),
+      ).rejects.toMatchObject({ problem: "invalid" });
+    }
+
+    const done = await access.checkMindYourself({ mindId: "note" });
+    const size = jsonResultSize(done);
+    expect(size.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
+    expect(size.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
+    expect(done.sheetsNext).toBeDefined();
+    expect(done.how).toContain("before judging");
   });
 });

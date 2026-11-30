@@ -92,6 +92,7 @@ import {
   fileCheckLines,
   isPerCellWorkbook,
   judgedWithOf,
+  liveSheetFramingText,
   liveSheetText,
   readingOf,
   saidOf,
@@ -367,7 +368,7 @@ export function createVerify(options: VerifyOptions) {
   }
 
   function sortingInput(mindId: string, verification: Verification) {
-    const { sentences, sheets } = content.read(mindId, (blocks) => ({
+    const { sentences, sheets, framingSheets } = content.read(mindId, (blocks) => ({
       sentences: fileCheckLines(blocks, verification).map((line) => {
         const slide = slideOf(line, verification);
         const sheet = sheetOf(line, verification);
@@ -378,10 +379,12 @@ export function createVerify(options: VerifyOptions) {
         };
       }),
       sheets: liveSheetText(blocks, verification),
+      framingSheets: liveSheetFramingText(blocks, verification),
     }));
     return {
       sentences,
       sheets,
+      framingSheets,
       snapshot: JSON.stringify([
         sentences.map(({ blockId, occurrence, text, said }) => [blockId, occurrence, text, said]),
         ...(sheets ? [sheets] : []),
@@ -406,7 +409,7 @@ export function createVerify(options: VerifyOptions) {
     if (!ready.ok) return ready.result;
     if (signal.aborted) return { kind: "cancelled" };
 
-    const { sentences, sheets, snapshot } = sortingInput(mindId, verification);
+    const { sentences, sheets, framingSheets, snapshot } = sortingInput(mindId, verification);
     const found = await claimsAmong(
       ready.prepared,
       sentences.map((each) => ({
@@ -419,6 +422,7 @@ export function createVerify(options: VerifyOptions) {
       {
         ...(verification.slides && { slides: verification.slides }),
         ...(sheets && { sheets }),
+        ...(framingSheets && { framingSheets }),
       },
     );
     if (found.kind !== "found") return found;
@@ -553,6 +557,7 @@ export function createVerify(options: VerifyOptions) {
       const sentences = everySentence(blocks, { headings: true });
       const tableCache = createTableCache();
       const liveSheets = liveSheetText(blocks, verification);
+      const framingSheets = liveSheetFramingText(blocks, verification);
       const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
       let resolvedBasis: ResolvedWorkbookBasis | undefined;
       let effectiveMindSkipped: ReadonlySet<string> | undefined;
@@ -639,7 +644,7 @@ export function createVerify(options: VerifyOptions) {
         );
         const previous = owners.find((mark) => mark.check.text === sentence.text)?.check.parts;
         const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
-        const said = saidOf(sentence, verification, liveSheets, tableCache);
+        const said = saidOf(sentence, verification, liveSheets, tableCache, framingSheets);
         const marked: ClaimCheckAttributes = {
           id: randomUUID(),
           request: requestId,

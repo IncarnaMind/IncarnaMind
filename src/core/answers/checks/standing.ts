@@ -271,23 +271,40 @@ export function sheetSaidOf(
   verification: Verification | null,
   liveSheets?: Readonly<Record<string, string>>,
   tableCache?: TableCache,
+  framingSheets?: Readonly<Record<string, string>>,
 ): (ReturnType<typeof checkText> & { onSheet: number }) | undefined {
   const sheet = sheetOf(sentence, verification);
   if (sheet === null) return undefined;
+  const blocks =
+    liveSheets === undefined || framingSheets === undefined ? rootFragment(sentence.element) : null;
   const resolvedSheets =
     liveSheets ??
     (verification
-      ? (() => {
-          const blocks = rootFragment(sentence.element);
-          return blocks ? liveSheetText(blocks, verification) : verification.sheets;
-        })()
+      ? blocks
+        ? liveSheetText(blocks, verification)
+        : verification.sheets
       : undefined);
-  const held = resolvedSheets?.[String(sheet)];
+  const sheetKey = String(sheet);
+  const held = resolvedSheets?.[sheetKey];
   if (held === undefined) return undefined;
+  const resolvedFraming =
+    framingSheets ??
+    (verification
+      ? blocks
+        ? liveSheetFramingText(blocks, verification)
+        : verification.sheets
+      : undefined);
+  const otherFraming = resolvedFraming
+    ? Object.entries(resolvedFraming)
+        .filter(([page, text]) => page !== sheetKey && text !== "")
+        .sort(([a], [b]) => Number(a) - Number(b))
+        .map(([, text]) => text)
+    : [];
   const row = tableClaim(sentence, workbookCellsOf(verification, tableCache), tableCache);
   if (row === "not-a-claim") return undefined;
   const said = row ?? checkText(sentence);
-  const context = said.context ? `${said.context}\n\n${held}` : held;
+  const sheetContext = [held, ...otherFraming].join("\n\n");
+  const context = said.context ? `${said.context}\n\n${sheetContext}` : sheetContext;
   return { ...said, context, onSheet: sheet };
 }
 
@@ -297,12 +314,13 @@ export function claimOf(
   verification: Verification | null,
   liveSheets?: Readonly<Record<string, string>>,
   tableCache?: TableCache,
+  framingSheets?: Readonly<Record<string, string>>,
 ): (ReturnType<typeof checkText> & { onSlide?: number; onSheet?: number }) | undefined {
   const row = tableClaim(sentence, workbookCellsOf(verification, tableCache), tableCache);
   if (row === "not-a-claim") return undefined;
   return (
     deckSaidOf(sentence, verification, tableCache) ??
-    sheetSaidOf(sentence, verification, liveSheets, tableCache) ??
+    sheetSaidOf(sentence, verification, liveSheets, tableCache, framingSheets) ??
     row ??
     checkText(sentence)
   );
@@ -318,10 +336,11 @@ export const saidOf = (
   verification: Verification | null,
   liveSheets?: Readonly<Record<string, string>>,
   tableCache?: TableCache,
+  framingSheets?: Readonly<Record<string, string>>,
 ): ReturnType<typeof checkText> & { onSlide?: number; onSheet?: number } =>
   deckSaidOf(sentence, verification, tableCache) ??
-  sheetSaidOf(sentence, verification, liveSheets, tableCache) ??
-  claimOf(sentence, verification, liveSheets, tableCache) ?? {
+  sheetSaidOf(sentence, verification, liveSheets, tableCache, framingSheets) ??
+  claimOf(sentence, verification, liveSheets, tableCache, framingSheets) ?? {
     claim: sentence.text,
     context: sentence.context,
   };

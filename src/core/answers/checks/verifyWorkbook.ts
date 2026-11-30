@@ -10,9 +10,9 @@ import { columnName, parseCellRef, type UnitText } from "../../../shared/units";
 import {
   isOnlyWorkedOutRow,
   isWorkbookClaimCell,
+  isWorkbookFramingRow,
   isWorkbookSectionRow,
   isWorkbookTextFigure,
-  isWorkbookUnitLabelledRow,
   WORKBOOK_FRAMING_HEADING,
   WORKBOOK_WORDS,
   type WorkbookRowCell,
@@ -237,7 +237,7 @@ export function sheetText(
   sheet: WorkbookSheet,
   range: CellRange | null,
   worked: ReadonlyMap<number, WorkedCell> = NOTHING_WORKED,
-  includeOmittedUnitRows = false,
+  includeOmittedFramingRows = false,
 ): string {
   const within = checkedRange(sheet, range);
   const byRow = new Map<number, Map<number, WorkbookCell>>();
@@ -250,6 +250,13 @@ export function sheetText(
   const columns = [...new Set([...byRow.values()].flatMap((row) => [...row.keys()]))].sort(
     (a, b) => a - b,
   );
+  const firstRow = rowNumbers[0];
+  const firstCells = firstRow === undefined ? [] : [...(byRow.get(firstRow)?.values() ?? [])];
+  const headed = isHeaderRow(firstCells);
+  const headings =
+    headed && firstRow !== undefined
+      ? columns.map((column) => cellText(byRow.get(firstRow)?.get(column), worked).trim())
+      : [];
   const header = range ? `Sheet "${sheet.name}" (${rangeName(range)}):` : `Sheet "${sheet.name}":`;
   const lines = [header];
   let size = header.length;
@@ -269,8 +276,8 @@ export function sheetText(
     lines.push(line);
     size += line.length + 1;
   }
-  if (includeOmittedUnitRows && cutAt >= 0) {
-    const extraUnits: string[] = [];
+  if (includeOmittedFramingRows && cutAt >= 0) {
+    const extraFraming: string[] = [];
     for (let index = cutAt; index < rowNumbers.length; index++) {
       const row = rowNumbers[index];
       if (row === undefined) continue;
@@ -286,12 +293,14 @@ export function sheetText(
       const texts = rowCells.map((cell) => cell.text);
       while (texts.length > 0 && texts.at(-1) === "") texts.pop();
       if (texts.length === 0) continue;
-      if (isWorkbookUnitLabelledRow({ cells: rowCells })) {
-        extraUnits.push(`Row ${row}: ${texts.join(" | ")}`);
+      if (
+        isWorkbookFramingRow({ isHeader: headed && row === firstRow, cells: rowCells }, headings)
+      ) {
+        extraFraming.push(`Row ${row}: ${texts.join(" | ")}`);
       }
     }
-    if (extraUnits.length > 0) {
-      lines.push(WORKBOOK_FRAMING_HEADING, ...extraUnits);
+    if (extraFraming.length > 0) {
+      lines.push(WORKBOOK_FRAMING_HEADING, ...extraFraming);
     }
   }
   return lines.join("\n");

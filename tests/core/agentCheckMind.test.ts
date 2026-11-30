@@ -2135,6 +2135,17 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(first.sheetsNext).toBeDefined();
     expect(first.how).toContain("before judging");
     expect(first.how).toContain(`sheetsFrom: ${first.sheetsNext}`);
+    expect(first.left ?? 0).toBeGreaterThan(0);
+    expect(first.how).toContain("call check_mind_yourself again to judge the rest");
+
+    // Invalid sheetsFrom is rejected rather than silently falling through.
+    for (const badFrom of [-1, 1.5]) {
+      const bad = (await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: handed.mindId, sheetsFrom: badFrom },
+      })) as { isError?: boolean };
+      expect(bad.isError).toBe(true);
+    }
 
     const collectedSheets: string[] = [...(first.sheets ?? [])];
     let cursor = first.sheetsNext;
@@ -2152,6 +2163,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
       expect(partSize.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
       expect(partSize.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
       expect(part.sentences).toEqual([]);
+      expect(part.task).toBe(first.task);
       collectedSheets.push(...(part.sheets ?? []));
       if (part.sheetsNext !== undefined) {
         expect(part.how).toContain("before judging");
@@ -2170,5 +2182,22 @@ describe("an outside agent has its Note checked (#3317)", () => {
       expect(allFraming).toContain(`Sheet "PL ${i}":`);
       expect(allFraming).toContain(`Row 32: Units | £ thousands (PL ${i})`);
     }
+
+    // Reporting the trimmed direct task tells the AI that more unchecked sentences remain.
+    const reported = structured<{ marked: number; next: string | null }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: handed.mindId,
+          task: first.task,
+          results: first.sentences.map((s) => ({
+            n: s.n,
+            verdict: "nothing to check",
+            explanation: "Framing note.",
+          })),
+        },
+      }),
+    );
+    expect(reported.next).toContain("call check_mind_yourself again");
   });
 });

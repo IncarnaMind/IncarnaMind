@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { packWorkbookSheets } from "../../src/core/agents/sheetParts";
 import { targetHash } from "../../src/shared/proposals";
 import {
   formatWorkbookColumnHeading,
@@ -1711,9 +1712,35 @@ describe("workbookTable shared rules (#3920)", () => {
         expect(framingLines).toEqual(basisFramingRows);
 
         // Every framing row in mark standing MUST be in what the AI is given (`liveText`),
-        // and vice versa (strict parity).
+        // and every line under WORKBOOK_FRAMING_HEADING in `liveText` MUST be in mark standing.
         for (const line of basisFramingRows) {
           expect(liveText).toContain(line);
+        }
+        const headingIdx = liveText.indexOf(WORKBOOK_FRAMING_HEADING);
+        if (headingIdx >= 0) {
+          const appendedLines = liveText
+            .slice(headingIdx + WORKBOOK_FRAMING_HEADING.length)
+            .split("\n")
+            .filter(Boolean);
+          for (const line of appendedLines) {
+            expect(basisFramingRows).toContain(line);
+          }
+        }
+        // End-to-end `packWorkbookSheets` parity: every framing row reaches the packed output.
+        const framingText = resolvedSheets?.["1"]?.framingText ?? "";
+        const packed = packWorkbookSheets({
+          sheets: [liveText],
+          framingSheets: framingText ? [framingText] : [],
+          from: undefined,
+          buildResult: (partSheets, sheetsNext) => ({
+            how: "Judge.",
+            sheets: partSheets,
+            ...(sheetsNext !== undefined && { sheetsNext }),
+          }),
+        });
+        const packedText = packed.sheets.join("\n");
+        for (const line of basisFramingRows) {
+          expect(packedText).toContain(line);
         }
         const unitLine = `Row ${unitRow}: Units | £ thousands`;
         expect(liveText).toContain('Sheet "PL":');
