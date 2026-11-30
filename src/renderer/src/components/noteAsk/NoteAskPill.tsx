@@ -28,6 +28,7 @@ import { useTabPlace } from "../tabs/tabItems";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { doingOf } from "./ownAskWords";
 import { ReplyCheckButton } from "./ReplyCheckButton";
+import { sendsAgain } from "./sendsAgain";
 
 /** The seconds appear once a request has run this long, as the User's AI app shows them. */
 const SECONDS_FROM = 3;
@@ -247,21 +248,6 @@ export function NoteAskPill({
   );
 }
 
-/** The ways a run fails that sending it again can mend. */
-const RETRIED: ReadonlySet<string> = new Set([
-  "plan-limit",
-  "timeout",
-  "stalled",
-  "compaction",
-  "failed",
-  "outside",
-  "unreadable",
-  "service",
-  "no-reply",
-  "folder",
-  "unmoved",
-]);
-
 /**
  * Why a request failed, in one line that wraps, with the one thing to do when there is one. In a
  * turn of the conversation, `turn` is that turn's record: the line is part of it, read out only as
@@ -282,8 +268,7 @@ export function FailureLine({
   const readOnly = ask.problem === "read-only";
   // A request that never started keeps its words in the input, where Send is: only a run that
   // stopped part way is sent again from its line.
-  const again =
-    ask.turnId !== null && RETRIED.has(ask.problem ?? "failed") ? askedAgain(ask, turn) : null;
+  const again = ask.turnId !== null && sendsAgain(ask.problem) ? askedAgain(ask, turn) : null;
   const retryMindId = ask.mindId || mindId;
   const action: ProblemAction | undefined = readOnly
     ? {

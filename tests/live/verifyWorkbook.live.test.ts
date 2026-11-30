@@ -108,39 +108,58 @@ describe("a workbook someone else built, live", () => {
         const versions = new Map(
           (await core.listDocuments()).map((one) => [one.id, one.contentHash]),
         );
-        const states = new Map(
-          claimSpans(readMind(client)).map((span) => [
-            span.sentence.text,
-            claimCheckShown(span.check, {
-              footing: "not-yet-known",
-              text: span.sentence.text,
-              versions,
-              folderId: null,
-              scope: null,
-            }).state,
-          ]),
-        );
+        const doc = readMind(client);
+        const spans = claimSpans(doc);
+        const statesByRow = new Map<string, string[]>();
+        doc.descendants((node, pos) => {
+          if (node.type.name !== "tableRow") return true;
+          const firstCell = node.firstChild;
+          if (!firstCell || firstCell.type.name === "tableHeader") return false;
+          const label = firstCell.textContent.trim();
+          const rowEnd = pos + node.nodeSize;
+          const rowStates = spans
+            .filter((span) => span.from >= pos && span.to <= rowEnd)
+            .map(
+              (span) =>
+                claimCheckShown(span.check, {
+                  footing: "not-yet-known",
+                  text: span.sentence.text,
+                  versions,
+                  folderId: null,
+                  scope: null,
+                }).state,
+            );
+          if (label) statesByRow.set(label, rowStates);
+          return false;
+        });
+        const expectedClaims = each.rows.reduce((sum, row) => sum + row.values.length, 0);
         const ok =
           found.kind === "found" &&
           checked.kind === "checked" &&
           checked.checked === checked.claims &&
-          checked.claims === each.rows.length;
+          checked.claims === expectedClaims;
         if (!ok) tally.void++;
         lines.push(
           `${each.id}: found ${JSON.stringify(found)}, checked ${JSON.stringify(checked)}, flagged ${flagged.join(",") || "none"}`,
         );
         for (const row of each.rows) {
-          const state = states.get(row.label) ?? "missing";
-          lines.push(`  ${row.kind} · ${row.label} (${row.values.join(", ")}): ${state}`);
+          const rowStates = statesByRow.get(row.label) ?? [];
+          const allSupported =
+            rowStates.length === row.values.length &&
+            rowStates.every((state) => state === "supported");
+          const anySupported = rowStates.some((state) => state === "supported");
+          lines.push(
+            `  ${row.kind} · ${row.label} (${row.values.join(", ")}): ${rowStates.join(", ") || "missing"}`,
+          );
           if (row.kind === "differs") {
             tally.differsRows++;
-            if (state === "supported") tally.differsSupported++;
+            if (allSupported) tally.differsSupported++;
           } else if (row.kind === "match") {
             tally.matchRows++;
-            if (state === "supported") tally.matchSupported++;
+            if (allSupported) tally.matchSupported++;
           } else {
             tally.noneRows++;
-            if (state === "supported") tally.noneSupported++;
+            if (anySupported) tally.noneSupported++;
           }
         }
         core.close();

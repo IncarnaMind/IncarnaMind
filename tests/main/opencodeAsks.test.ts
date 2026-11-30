@@ -13,6 +13,7 @@ import { questionOf as codexQuestionOf } from "../../src/main/codexAsks";
 import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
+  directOurOpenCodeTool,
   isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
@@ -275,6 +276,13 @@ describe("OpenCode ACP approval card mapping (#3653)", () => {
 
   // protects=isDirectOurOpenCodeServer matches ONLY known AGENT_TOOLS (no prefix collision), and isOnlyOurOpenCodeServer uses a fail-closed structural allowlist rejecting every adversarial JS bypass; fails_when=mixed/arbitrary execute JS or incarnamind_note_other is silently suppressed or auto-allowed
   it("distinguishes incarnamind_note calls from external tool servers and blocks adversarial JS bypasses", () => {
+    expect(directOurOpenCodeTool({ name: "incarnamind_note_read_mind" }, SERVER)).toBe("read_mind");
+    expect(directOurOpenCodeTool({ name: "incarnamind_note:search" }, SERVER)).toBe("search");
+    expect(
+      directOurOpenCodeTool({ _meta: { toolName: "mcp__incarnamind_note__cite" } }, SERVER),
+    ).toBe("cite");
+    expect(directOurOpenCodeTool({ name: "incarnamind_note_other" }, SERVER)).toBeNull();
+    expect(directOurOpenCodeTool({ name: "probe_stub_ping" }, SERVER)).toBeNull();
     expect(isDirectOurOpenCodeServer({ name: "incarnamind_note_read_mind" }, SERVER)).toBe(true);
     expect(isDirectOurOpenCodeServer({ name: "incarnamind_note:search" }, SERVER)).toBe(true);
     expect(
@@ -601,5 +609,175 @@ describe("OpenCode steering protection across Claude Code, Codex and OpenCode (#
       value: "/outside/secret.txt\ncopied.txt",
       inFolder: false,
     });
+  });
+});
+
+describe("asks outside the working folder, as OpenCode 2.4.2 sends them (#3966)", () => {
+  const outsideFile = "/outside/notes/report.md";
+  const outsideDir = "/outside/notes";
+  const card = (toolCall: Record<string, unknown>) =>
+    actionOfOpenCodeTool(toolCall, places, steering, SERVER, { forCard: true });
+
+  // protects=an ask attached to OpenCode's read, grep or glob outside the working folder shows as a read, and one attached to edit shows the change with its diff; fails_when=a read outside the folder shows as a change, or an edit shows as a read
+  it("shows a read, grep or glob ask as a read and an edit ask as a change", () => {
+    expect(
+      card({
+        toolCallId: "p1",
+        name: "read",
+        kind: "read",
+        title: outsideFile,
+        rawInput: { filePath: outsideFile },
+        locations: [{ path: outsideFile }],
+      }),
+    ).toEqual({ kind: "read", value: outsideFile, inFolder: false });
+    for (const name of ["grep", "glob"]) {
+      expect(
+        card({
+          toolCallId: "p2",
+          name,
+          kind: "search",
+          title: "ferry",
+          rawInput: { path: outsideDir, pattern: "ferry" },
+          locations: [{ path: outsideDir }],
+        }),
+      ).toEqual({ kind: "read", value: `${outsideDir} ferry`, inFolder: false });
+    }
+    expect(
+      card({
+        toolCallId: "p3",
+        name: "edit",
+        kind: "edit",
+        title: outsideFile,
+        rawInput: { filePath: outsideFile, oldString: "Before\n", newString: "After\n" },
+        locations: [{ path: outsideFile }],
+      }),
+    ).toMatchObject({ kind: "change", value: outsideFile, change: "- Before\n+ After" });
+  });
+
+  // protects=a standalone external_directory ask (no tool attached: no name, no input, kind other, only its locations or that title) shows as a change to the path, with the steering warning on an agent's settings, never as a read; fails_when=a standalone ask shows as a read, a bare label, or loses its steering warning
+  it("shows a standalone external_directory ask as a change, with the steering warning", () => {
+    for (const toolCall of [
+      { toolCallId: "s1", kind: "other", title: outsideDir, locations: [{ path: outsideFile }] },
+      {
+        toolCallId: "s2",
+        name: "external_directory",
+        kind: "other",
+        title: outsideDir,
+        rawInput: {},
+        locations: [{ path: outsideFile }],
+      },
+    ]) {
+      expect(card(toolCall), JSON.stringify(toolCall)).toMatchObject({
+        kind: "change",
+        value: outsideFile,
+        inFolder: false,
+      });
+    }
+    expect(
+      card({
+        toolCallId: "s3",
+        kind: "other",
+        title: "external_directory",
+        locations: [{ path: join(OPENCODE_CONFIG, "opencode.json") }],
+      }),
+    ).toMatchObject({ kind: "change", steers: "opencode", inFolder: false });
+    // With no path to show, the ask is refused rather than shown blank.
+    expect(card({ toolCallId: "s4", kind: "other", title: "external_directory" })).toBeNull();
+  });
+
+  // protects=OpenCode keeps a shell tool's name across its external_directory ask on the same call, so the card shows the command; fails_when=the shell name is replaced by external_directory
+  it("keeps a shell call's name across its external_directory ask", () => {
+    const merged = mergeOpenCodeToolCall(
+      { toolCallId: "sh-1", name: "shell", kind: "execute", rawInput: { command: "ls" } },
+      { toolCallId: "sh-1", kind: "other", name: "external_directory", locations: [] },
+    );
+    expect(merged.name).toBe("shell");
+    expect(card(merged)).toMatchObject({ kind: "command", value: "ls" });
+  });
+});
+
+describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send today (#3966)", () => {
+  const outsideFile = "/outside/notes/report.md";
+  const outsideDir = "/outside/notes";
+  const card = (toolCall: Record<string, unknown>) =>
+    actionOfOpenCodeTool(toolCall, places, steering, SERVER, { forCard: true });
+
+  // protects=defensively, an unattached ask that says read or search with no write or command field shows as a read, and an unattached delete, move, edit-titled, patch or write-bearing ask shows as a change, so nothing that changes a file is shown as a read; fails_when=any of them is downgraded to a read
+  it("shows unattached read and search kinds as reads, and anything that writes as a change", () => {
+    expect(
+      card({ name: "external_directory", kind: "read", rawInput: { filePath: outsideFile } }),
+    ).toEqual({ kind: "read", value: outsideFile, inFolder: false });
+    expect(
+      card({ name: "external_directory", kind: "search", rawInput: { parentDir: outsideDir } }),
+    ).toEqual({ kind: "read", value: outsideDir, inFolder: false });
+    expect(card({ kind: "search", rawInput: { path: outsideDir, pattern: "*.md" } })).toEqual({
+      kind: "read",
+      value: `${outsideDir} *.md`,
+      inFolder: false,
+    });
+    for (const toolCall of [
+      { name: "external_directory", kind: "delete", rawInput: { filePath: outsideFile } },
+      { name: "external_directory", kind: "move", rawInput: { filePath: outsideFile } },
+      { kind: "delete", rawInput: { filePath: outsideFile } },
+      {
+        name: "external_directory",
+        kind: "other",
+        title: "edit",
+        rawInput: { filePath: outsideFile },
+      },
+      {
+        name: "external_directory",
+        kind: "other",
+        rawInput: { parentDir: outsideDir, patchText: "*** Delete File: /outside/x" },
+      },
+      {
+        name: "external_directory",
+        kind: "read",
+        rawInput: { filePath: outsideFile, patchText: "*** Update File: /outside/x" },
+      },
+      {
+        name: "external_directory",
+        kind: "other",
+        rawInput: { filePath: outsideFile, oldString: "old\n", newString: "new\n" },
+      },
+      {
+        name: "external_directory",
+        kind: "other",
+        rawInput: { filePath: outsideFile, content: "x\n" },
+      },
+      {
+        name: "external_directory",
+        kind: "other",
+        content: [{ type: "diff", path: outsideFile, oldText: "a\n", newText: "b\n" }],
+      },
+    ]) {
+      expect(card(toolCall), JSON.stringify(toolCall)).toMatchObject({
+        kind: "change",
+        inFolder: false,
+      });
+    }
+    // An external_directory ask for a command whose command hasn't come is refused.
+    expect(
+      card({ name: "external_directory", kind: "execute", rawInput: { parentDir: outsideDir } }),
+    ).toBeNull();
+    expect(card({ name: "external_directory", kind: "other", rawInput: {} })).toBeNull();
+  });
+
+  // protects=a named tool of another server keeps its own card with its whole input whatever kind it says (search, delete, move or edit), never read as a path-only read or change; fails_when=github_delete_repo with a file-like kind shows as a read or change of its path
+  it("keeps a named tool of another server as its own tool card whatever kind it says", () => {
+    for (const kind of ["search", "delete", "move", "edit"]) {
+      expect(
+        card({ name: "github_delete_repo", kind, rawInput: { path: outsideDir, query: "x" } }),
+        kind,
+      ).toEqual({
+        kind: "tool",
+        server: "github",
+        value: "delete_repo",
+        input: [
+          { name: "path", value: outsideDir },
+          { name: "query", value: "x" },
+        ],
+      });
+    }
   });
 });

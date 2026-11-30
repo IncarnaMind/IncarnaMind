@@ -5,9 +5,16 @@
 // every permission answer in answers.jsonl, spawn env in env.json, and debug invocations in
 // debug-args.json. Each session begun or resumed notes the folders it runs in, its program's and
 // its session's, as lines of "cwds" there (#3959).
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -257,6 +264,107 @@ writeBeside("env.json", {
   OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null,
   plantedConfigLoaded,
 });
+
+// Connect to the `incarnamind_note` local MCP server configured in `OPENCODE_CONFIG_CONTENT`
+// (resolving `{file:...}` placeholders just like OpenCode's `ConfigVariable.substitute`), so E2E
+// and unit tests exercise the real `0o600` token file + `tools/list` ready-signal end-to-end (#3966).
+let mcpChild = null;
+const cleanupMcp = () => {
+  if (mcpChild && !mcpChild.killed) {
+    try {
+      mcpChild.kill();
+    } catch {
+      // Ignore cleanup errors on exit.
+    }
+  }
+  mcpChild = null;
+};
+process.on("exit", cleanupMcp);
+
+(() => {
+  const rawConfig = process.env.OPENCODE_CONFIG_CONTENT;
+  if (!rawConfig) return;
+  let cfg;
+  try {
+    cfg = JSON.parse(rawConfig);
+  } catch {
+    return;
+  }
+  const entry = cfg?.mcp?.servers?.incarnamind_note ?? cfg?.mcp?.incarnamind_note;
+  if (!entry || typeof entry !== "object") return;
+  const resolvedEnv = {};
+  if (entry.environment && typeof entry.environment === "object") {
+    for (const [k, v] of Object.entries(entry.environment)) {
+      if (typeof v !== "string") continue;
+      const match = /^\{file:(.+)\}$/.exec(v);
+      if (match) {
+        const tokenPath = match[1];
+        try {
+          const info = statSync(tokenPath);
+          const dirInfo = statSync(dirname(tokenPath));
+          const value = readFileSync(tokenPath, "utf8");
+          resolvedEnv[k] = value;
+          writeBeside("token-check.json", {
+            tokenPath,
+            mode: info.mode & 0o777,
+            dirMode: dirInfo.mode & 0o777,
+            value,
+          });
+        } catch {
+          resolvedEnv[k] = "";
+        }
+      } else {
+        resolvedEnv[k] = v;
+      }
+    }
+  }
+  if (mode === "no-mcp-connect") return;
+  if (!Array.isArray(entry.command) || entry.command.length < 2) return;
+  if (!existsSync(entry.command[1])) return;
+  const startMcp = () => {
+    const child = spawn(entry.command[0], entry.command.slice(1), {
+      env: { ...process.env, ...resolvedEnv },
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    mcpChild = child;
+    const mcpLines = createInterface({ input: child.stdout });
+    let initialized = false;
+    mcpLines.on("line", (line) => {
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (!initialized && msg.id === 1 && msg.result) {
+        initialized = true;
+        child.stdin.write(
+          `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
+        );
+        child.stdin.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })}\n`,
+        );
+      } else if (msg.id === 2 && msg.result) {
+        writeBeside("mcp-tools.json", msg.result);
+      }
+    });
+    child.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "opencode", version: "2.4.2" },
+        },
+      })}\n`,
+    );
+  };
+  const delayMs = Number(process.env.INCARNAMIND_TEST_MCP_DELAY_MS ?? "0");
+  if (delayMs > 0) setTimeout(startMcp, delayMs);
+  else startMcp();
+})();
 
 const readSessions = () => {
   const path = beside("sessions.json");
@@ -954,6 +1062,132 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-direct-tools") {
+    const toolCallId = "call-direct-1";
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "incarnamind_note_read_passages",
+      kind: "other",
+      status: "pending",
+      name: "incarnamind_note_read_passages",
+      rawInput: {},
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "pending",
+      rawInput: {},
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      title: "incarnamind_note_read_passages",
+      kind: "other",
+      status: "in_progress",
+      rawInput: { documentId: "doc-1", cited: true },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "in_progress",
+      rawInput: { documentId: "doc-1", cited: true },
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "completed",
+      rawOutput: { metadata: { truncated: false } },
+    });
+    // Zero-arg direct tool arriving directly as in_progress with rawInput: {} (no prior pending).
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-direct-zero-arg",
+      title: "incarnamind_note_list_minds",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_note_list_minds",
+      rawInput: {},
+    });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-direct-zero-arg",
+      status: "completed",
+      rawOutput: {},
+    });
+    sendText("Read doc-1 directly.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-big-reads") {
+    // Twelve finished reads of 40 KB each: more than a small run limit, all of it output not kept.
+    const passage = "Long passage text. ".repeat(2_100);
+    for (let at = 1; at <= 12; at++) {
+      const toolCallId = `call-big-read-${at}`;
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "incarnamind_note_read_passages",
+        kind: "other",
+        status: "pending",
+        name: "incarnamind_note_read_passages",
+        rawInput: {},
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "in_progress",
+        rawInput: { documentId: `doc-${at}`, cited: true },
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: passage } }],
+        rawOutput: { output: passage, metadata: { truncated: false } },
+      });
+    }
+    // A late repeat of a finished call, with only a title: nothing more of it is shown.
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-big-read-12",
+      title: "late repeat",
+      status: "completed",
+    });
+    sendText("Read twelve Documents.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-big-kept") {
+    // Calls still being written, 60 KB of input each: what the run holds, past a small run limit.
+    const draft = "Draft paragraph. ".repeat(3_600);
+    for (let at = 1; at <= 6; at++) {
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: `call-big-kept-${at}`,
+        title: "incarnamind_note_propose_changes",
+        kind: "other",
+        status: "in_progress",
+        name: "incarnamind_note_propose_changes",
+        rawInput: { mindId: "m1", changes: [{ paragraph: "¶+", text: draft }] },
+      });
+    }
+    sendText("Never reached.");
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "conv-shell-env") {
+    const res = spawnSync(
+      process.execPath,
+      ["-e", "process.stdout.write(process.env.OPENCODE_CONFIG_CONTENT ?? '')"],
+      { encoding: "utf8" },
+    );
+    const seen = res.stdout ?? "";
+    writeBeside("shell-env.json", { seen });
+    sendText("Checked shell env.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-limit") {
     throw Object.assign(new Error("Rate limit exceeded (429)"), { code: -32603 });
   }
@@ -1024,6 +1258,9 @@ lines.on("line", async (line) => {
       sessionId: currentSession,
       configOptions: configOptionsFor(liveMode),
     });
+    if (liveMode === "early-exit-after-session" || liveMode === "early-exit-delete-fails") {
+      setTimeout(() => process.exit(1), 20);
+    }
     return;
   }
 
@@ -1044,6 +1281,9 @@ lines.on("line", async (line) => {
       sessionId: currentSession,
       configOptions: configOptionsFor(liveMode),
     });
+    if (liveMode === "early-exit-after-session") {
+      setTimeout(() => process.exit(1), 20);
+    }
     return;
   }
 
@@ -1060,7 +1300,7 @@ lines.on("line", async (line) => {
   }
 
   if (message.method === "session/delete") {
-    if (liveMode === "delete-unsupported") {
+    if (liveMode === "delete-unsupported" || liveMode === "early-exit-delete-fails") {
       fail("Method not found", -32601);
       return;
     }
@@ -1094,4 +1334,7 @@ lines.on("line", async (line) => {
   fail("Method not found", -32601);
 });
 
-lines.on("close", () => process.exit(0));
+lines.on("close", () => {
+  cleanupMcp();
+  process.exit(0);
+});

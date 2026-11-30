@@ -49,6 +49,8 @@ export interface WorkbookCheck {
    * the formulas' alone, never a claim. Absent in a Note checked before.
    */
   typedBlocks?: readonly string[];
+  /** Each imported table cell's workbook address (`"Actual!B2"`), by paragraph Block id (#3920). */
+  cells?: Readonly<Record<string, string>>;
   /** Formulas worked out again and compared. */
   checked: number;
   /** Formulas worked out here whose result the file didn't save, so nothing to compare (#3412). */
@@ -150,6 +152,7 @@ function readWorkbook(value: unknown): WorkbookCheck | undefined {
     range: typeof value.range === "string" ? value.range : null,
     formulaBlocks: strings(value.formulaBlocks),
     ...(Array.isArray(value.typedBlocks) && { typedBlocks: strings(value.typedBlocks) }),
+    ...(isRecord(value.cells) && { cells: textsOf(value.cells) }),
     checked: count(value.checked),
     ...(value.unsaved !== undefined && { unsaved: count(value.unsaved) }),
     unchecked: count(value.unchecked),
@@ -206,6 +209,7 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
         ...(verification.workbook.typedBlocks && {
           typedBlocks: [...verification.workbook.typedBlocks],
         }),
+        ...(verification.workbook.cells && { cells: { ...verification.workbook.cells } }),
         differs: verification.workbook.differs.map((each) => ({ ...each })),
       },
     }),

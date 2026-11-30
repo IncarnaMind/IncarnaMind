@@ -51,7 +51,7 @@ import {
   opencodeStatus,
   opencodeVersion,
 } from "./opencode";
-import { deleteOpenCodeSessions, runOpenCodeConversation } from "./opencodeAcp";
+import { deleteOpenCodeSessions, runOpenCodeConversation, sweepOpenCodeRuns } from "./opencodeAcp";
 import { modelsIn } from "./ownAiModels";
 import {
   codexHomeOf,
@@ -309,6 +309,9 @@ export function createOwnAi({
   initializeMs = INITIALIZE_MS,
   settleMs = SETTLE_MS,
   moveMs = MOVE_MS,
+  opencodeToolsReadyMs,
+  opencodeToolsSettleMs,
+  opencodeScratchRoot,
 }: {
   command?: string | null;
   codexCommand?: string | null;
@@ -331,6 +334,12 @@ export function createOwnAi({
   settleMs?: number;
   /** How long a request waits for its conversation to move out of the data folder. */
   moveMs?: number;
+  /** How long an OpenCode run waits for its MCP server's initial `tools/list` (#3966). */
+  opencodeToolsReadyMs?: number;
+  /** Short settle tick after OpenCode's MCP server finishes `tools/list` (#3966). */
+  opencodeToolsSettleMs?: number;
+  /** Parent directory for OpenCode per-run scratch folders (tests override to isolate from tmpdir). */
+  opencodeScratchRoot?: string;
 } = {}): OwnAiRunner {
   const keptIn = conversations ?? formerConversations;
   const folderOf = (key: string) => {
@@ -821,6 +830,10 @@ export function createOwnAi({
         version,
         cwd,
         server: request.server,
+        ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
+        ...(opencodeToolsReadyMs !== undefined && { toolsReadyMs: opencodeToolsReadyMs }),
+        ...(opencodeToolsSettleMs !== undefined && { toolsSettleMs: opencodeToolsSettleMs }),
+        ...(opencodeScratchRoot !== undefined && { scratchRoot: opencodeScratchRoot }),
         instructions: request.instructions,
         prompt: request.prompt,
         session,
@@ -874,7 +887,7 @@ export function createOwnAi({
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
         signal,
-        maxBytes: MAX_RUN_BYTES,
+        maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
         ...(noted && { processes: noted }),
@@ -904,9 +917,12 @@ export function createOwnAi({
     return runOpenCodeOwn(request, path, request.conversation, request.own);
   }
 
-  // A run's folder that outlived its app holds what Codex logged of a Note.
+  // A run's folder that outlived its app holds what Codex logged of a Note or an OpenCode grant token.
   sweepCodexRuns().catch((error: unknown) =>
     console.warn("Could not look for Codex runs' folders left behind:", error),
+  );
+  sweepOpenCodeRuns(opencodeScratchRoot).catch((error: unknown) =>
+    console.warn("Could not look for OpenCode runs' folders left behind:", error),
   );
   // What a conversation's run started, noted while it ran, still running after a crash (#3653).
   const noted = keptIn ? join(keptIn, RUNNING) : undefined;

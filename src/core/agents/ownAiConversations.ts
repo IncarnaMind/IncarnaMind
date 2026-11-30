@@ -120,6 +120,8 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   "bad-config": "bad-config",
   folder: "folder",
   unmoved: "unmoved",
+  "tools-unavailable": "tools-unavailable",
+  "unusable-path": "unusable-path",
   other: "failed",
 };
 
@@ -178,7 +180,11 @@ export interface OwnAiConversationsOptions {
     pairingId: string,
     front: ConversationRun["front"],
     hears: ConversationHears,
-  ): { launch: AgentLaunch; end(): Promise<void> };
+  ): {
+    launch: AgentLaunch;
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    end(): Promise<void>;
+  };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
   /**
@@ -2129,6 +2135,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             .run({
               client,
               server: grant.launch,
+              ...(grant.waitForToolsListed && { waitForToolsListed: grant.waitForToolsListed }),
               tools: "all",
               own: { ask, meanwhile },
               instructions: INSTRUCTIONS,

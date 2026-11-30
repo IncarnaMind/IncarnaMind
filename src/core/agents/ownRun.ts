@@ -65,6 +65,8 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   // A check's sealed run registers no hook and excludes OpenCode.
   update: "failed",
   "bad-config": "failed",
+  "tools-unavailable": "failed",
+  "unusable-path": "failed",
   // A check works in a folder of the run's own, never a conversation's.
   folder: "failed",
   unmoved: "failed",

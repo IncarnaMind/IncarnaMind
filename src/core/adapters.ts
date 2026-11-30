@@ -1812,6 +1812,13 @@ export type OwnAiFailure =
    * moved out of it, or not yet: its files are still there (#3959).
    */
   | "unmoved"
+  /** The agent never finished loading IncarnaMind's Tools before the turn started (#3966). */
+  | "tools-unavailable"
+  /**
+   * A path IncarnaMind hands the agent holds characters it can't take (#3966): sending again
+   * doesn't help.
+   */
+  | "unusable-path"
   | "other";
 
 /**
@@ -1930,6 +1937,12 @@ export interface OwnAiRunner {
   run(request: {
     client: OwnAiClient;
     server: AgentLaunch;
+    /**
+     * Resolves once IncarnaMind's grant server finishes answering `tools/list` after this call
+     * subscribes, so agents whose MCP servers connect asynchronously can wait before sending a
+     * prompt (#3966).
+     */
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
     tools: readonly string[] | "all";
     /**
      * The agent works with its own tools too, on the User's own settings for it (#3653): beside
