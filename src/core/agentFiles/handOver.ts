@@ -666,6 +666,7 @@ export function createHandOver(deps: HandOverDeps) {
     if (checked) {
       // One the User changed since is theirs, a Note no version is the check of.
       if (noteAsLeft(checked)) {
+        runs.delete(checked.mindId);
         await step("check note", () =>
           deps.discard({ documentIds: [], mindIds: [checked.mindId], copies: [] }),
         );
@@ -1299,6 +1300,7 @@ export function createHandOver(deps: HandOverDeps) {
       mindId: string,
       waitMs: number,
       reach: ReadonlySet<string>,
+      signal?: AbortSignal,
     ): Promise<HandedCheck> {
       const earlier = runs.get(mindId);
       const found = store.ofMind(mindId);
@@ -1306,6 +1308,7 @@ export function createHandOver(deps: HandOverDeps) {
       const asItLands = deps.checksWritten();
       if (
         asItLands &&
+        !signal?.aborted &&
         ((earlier === undefined && found !== null && found.version.checkedAt === null) ||
           (earlier?.outcome && !SETTLED.has(earlier.outcome.kind)))
       ) {
@@ -1319,7 +1322,7 @@ export function createHandOver(deps: HandOverDeps) {
           ...(earlier?.options ?? { carryFrom: before?.mindId ?? null, keep: true }),
           reach,
         });
-      } else if (asItLands && earlier?.outcome !== null) {
+      } else if (asItLands && !signal?.aborted && earlier?.outcome !== null) {
         const { stale, checking } = deps.marks(mindId, reach);
         const remakes = idsKey(stale);
         if (stale.length > 0 && checking === 0 && remakes !== earlier?.remakes) {
@@ -1327,8 +1330,21 @@ export function createHandOver(deps: HandOverDeps) {
         }
       }
       const run = runs.get(mindId);
-      if (run && run.outcome === null) {
-        await Promise.race([run.done, deps.sleep(waitMs)]);
+      if (run && run.outcome === null && !signal?.aborted) {
+        let onAbort: (() => void) | undefined;
+        try {
+          const stopped = signal
+            ? [
+                new Promise<void>((resolve) => {
+                  onAbort = () => resolve();
+                  signal.addEventListener("abort", onAbort, { once: true });
+                }),
+              ]
+            : [];
+          await Promise.race([run.done, deps.sleep(waitMs), ...stopped]);
+        } finally {
+          if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+        }
       }
       const marks = deps.marks(mindId, reach);
       const formulas = marks.formulas;

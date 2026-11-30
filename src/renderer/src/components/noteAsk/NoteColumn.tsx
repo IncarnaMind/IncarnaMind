@@ -45,8 +45,8 @@ import { FailedStepsList, GroupedStepsList, StepLine } from "./StepRows";
 
 type Translate = ReturnType<typeof useT>;
 
-/** The Tools whose steps make or change a Note the User may open. */
-const MAKES = new Set(["create_mind", "propose_changes", "save_as_word"]);
+/** The Tools whose steps make or change a Note or file the User may open. */
+const MAKES = new Set(["create_mind", "propose_changes", "save_as_word", "hand_over_file"]);
 
 /** "claude-sonnet-5-5" as people say it: "Sonnet 5.5". */
 export const shortModel = (id: string): string => {
@@ -439,7 +439,7 @@ function Turn({
   const groupedFinished = groupNoteSteps(steps);
   const failedSteps = failedStepsOf(finishedSteps);
   const failedCallSteps = failedSteps.filter((step) => step.kind === "call");
-  const made = finishedSteps.filter((step) => madeKind(step) !== null);
+  const made = madeStepsOf(finishedSteps);
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle = (liveTurnMind && mindName(liveTurnMind)) || turn.mindTitle;
@@ -916,13 +916,36 @@ function NotSent({
   );
 }
 
-const madeKind = (step: NoteStep): "note" | "changed" | "file" | null => {
+const madeKind = (step: NoteStep): "note" | "changed" | "file" | "handed" | null => {
   if (step.kind !== "call" || !MAKES.has(step.tool) || step.done === false) return null;
   if (step.tool === "create_mind") return "note";
   if (step.tool === "propose_changes" && step.mindId && step.waiting) return "changed";
   if (step.tool === "save_as_word" && step.file) return "file";
+  if (step.tool === "hand_over_file" && step.handed) return "handed";
   return null;
 };
+
+/** What a turn made or changed, keeping one updated card per handed file across polls and versions (#3653). */
+export function madeStepsOf(steps: readonly NoteStep[]): NoteStep[] {
+  const result: NoteStep[] = [];
+  const handedIndex = new Map<string, number>();
+  for (const step of steps) {
+    const kind = madeKind(step);
+    if (kind === null) continue;
+    if (kind === "handed" && step.kind === "call" && step.handed) {
+      const existing = handedIndex.get(step.handed.fileId);
+      if (existing !== undefined) {
+        result[existing] = step;
+      } else {
+        handedIndex.set(step.handed.fileId, result.length);
+        result.push(step);
+      }
+      continue;
+    }
+    result.push(step);
+  }
+  return result;
+}
 
 /** What a reply made or changed, other than the Note in front, a card each. */
 function MadeCards({ steps }: { steps: readonly NoteStep[] }) {
@@ -944,6 +967,7 @@ function MadeCard({ step }: { step: NoteStep }) {
   const minds = useAppStore((state) => state.minds);
   if (step.kind !== "call" || !kind) return null;
   if (kind === "file") return step.file ? <SavedFileCard file={step.file} /> : null;
+  if (kind === "handed") return step.handed ? <SavedFileCard handed={step.handed} /> : null;
   const mindId =
     step.mindId ?? minds.find((each) => kind === "note" && each.title === step.summary)?.id;
   const live = mindId ? minds.find((each) => each.id === mindId) : undefined;

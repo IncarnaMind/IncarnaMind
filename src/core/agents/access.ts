@@ -91,6 +91,7 @@ import { withoutOverlap } from "../answers/documentText";
 import {
   type AgentActivity,
   type AgentCitationShown,
+  type AgentHandedFileInfo,
   type AgentNoteChange,
   type AgentOpened,
   type AgentSavedFile,
@@ -1607,6 +1608,8 @@ interface Done<T> {
   summary?: string;
   /** The file it saved in the Output location, for the step a Note's conversation shows (#3751). */
   saved?: AgentSavedFile;
+  /** The file it handed over to the Library, for the step a Note's conversation shows (#3653). */
+  handed?: AgentHandedFileInfo;
 }
 
 type ReachDeps = Pick<
@@ -2047,6 +2050,7 @@ export function createAgentAccess(
       rest: Partial<AgentActivity>,
       requestId?: string,
       saved?: AgentSavedFile,
+      handed?: AgentHandedFileInfo,
     ) => {
       const activity = {
         pairingId,
@@ -2065,7 +2069,7 @@ export function createAgentAccess(
       } catch (error) {
         deps.reportError(error);
       }
-      const heard = { ...activity, ...(saved && { saved }) };
+      const heard = { ...activity, ...(saved && { saved }), ...(handed && { handed }) };
       if (hears) hears.called(heard);
       else if (grant?.kind === "conversation") grant.called?.(heard);
     };
@@ -2101,6 +2105,7 @@ export function createAgentAccess(
         },
         done.requestId,
         done.saved,
+        done.handed,
       );
       return done.result;
     } catch (error) {
@@ -3654,6 +3659,7 @@ export function createAgentAccess(
     deps,
     t,
     call,
+    notStopped,
     reached: (pairing) => reachedFolders(deps, pairing),
     again: () => deps.admit(pairingId),
     documentsIn: (pairing) => new Set(scopeOf(pairing, undefined)),

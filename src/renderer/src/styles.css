@@ -4149,6 +4149,12 @@
     flex: none;
     gap: 4px;
   }
+  .note-column-saved-why {
+    margin: 0;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-meta);
+  }
   /* The end line: the reply's first words, and its one action at the line's right end. */
   .note-ask-end {
     justify-content: space-between;

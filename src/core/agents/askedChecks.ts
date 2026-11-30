@@ -11,6 +11,7 @@ import type { CheckShare } from "../answers/checks/judgedOutside";
 import {
   AGENT_TOOLS,
   type AgentActivity,
+  type AgentHandedFileInfo,
   type AgentSavedFile,
   type AgentToolName,
   type NoteChangeApplied,
@@ -118,6 +119,8 @@ export interface CallHears {
    * writes nothing (ADR-0034, #3885).
    */
   stopped(): boolean;
+  /** Fires as soon as the run is stopped or ends, so a waiting call wakes up at once (#3653). */
+  signal?: AbortSignal;
   /** The call ended, however it ended. */
   ended(): void;
   /**
@@ -127,11 +130,11 @@ export interface CallHears {
   applies?(): boolean;
 }
 
-/** A call of a run, as its activity row records it, and the file it saved for the User, if any. */
+/** A call of a run, as its activity row records it, and any file it saved or handed over. */
 export type RunCall = Pick<
   AgentActivity,
   "tool" | "summary" | "outcome" | "problem" | "count" | "effects" | "documentIds"
-> & { saved?: AgentSavedFile };
+> & { saved?: AgentSavedFile; handed?: AgentHandedFileInfo };
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */
 export type AskedInFront = NoteChangeApplied;

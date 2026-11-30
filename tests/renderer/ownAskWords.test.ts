@@ -14,6 +14,7 @@ import {
   ASKS_NOTHING,
   backgroundWords,
   doingOf,
+  failedCallText,
   lastingWords,
   ownDoingWords,
   saidInReply,
@@ -230,6 +231,54 @@ describe("the line above the input while the User's AI uses a tool of its own", 
           command: true,
         }),
       ).toBe(t("noteAsk.pill.background.command"));
+    },
+  );
+
+  // protects=hand_over_file has named and unnamed one-line doing, did, and failed wording in EN and ZH (#3653, #3952); fails_when=hand_over_file omits summary, lacks AGENT_STARTED, or falls back to generic failure text
+  test.each([
+    [
+      "en",
+      "Adding a file to your Library",
+      "Adding “Q3 Budget” to your Library",
+      "Added “Q3 Budget” to your Library",
+      "Couldn’t add “Q3 Budget” to your Library",
+      "Couldn’t add the file to your Library",
+    ],
+    [
+      "zh-CN",
+      "正在将文件加入资料库",
+      "正在将“Q3 Budget”加入资料库",
+      "将“Q3 Budget”加入了资料库",
+      "未能将“Q3 Budget”加入资料库",
+      "未能将文件加入资料库",
+    ],
+  ] as const)(
+    "formats hand_over_file one-line doing, did, and failed wording (%s)",
+    (language, started, doing, did, failedNamed, failedAny) => {
+      const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+        translate(language, key, params);
+      const base = { quiet: false, agent: "Claude Code", documentsFound: 0 };
+      expect(
+        doingOf(
+          { ...base, doing: { kind: "call", tool: "hand_over_file", summary: "", count: 0 } },
+          t,
+        ),
+      ).toBe(started);
+      expect(
+        doingOf({ ...base, doing: { kind: "writing", tool: "hand_over_file", text: "" } }, t),
+      ).toBe(started);
+      expect(
+        doingOf(
+          {
+            ...base,
+            doing: { kind: "call", tool: "hand_over_file", summary: "Q3 Budget", count: 1 },
+          },
+          t,
+        ),
+      ).toBe(doing);
+      expect(t(AGENT_DID.hand_over_file, { summary: "Q3 Budget" })).toBe(did);
+      expect(failedCallText("hand_over_file", "Q3 Budget", t)).toBe(failedNamed);
+      expect(failedCallText("hand_over_file", "", t)).toBe(failedAny);
     },
   );
 });

@@ -11,11 +11,18 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import type { NamedFile } from "../adapters";
 import type { HandOverInput } from "../agentFiles/handOver";
-import type { AgentSavedFile, AgentToolName, Effect, HandedFile } from "../api";
+import type {
+  AgentHandedFileInfo,
+  AgentSavedFile,
+  AgentToolName,
+  Effect,
+  HandedFile,
+} from "../api";
 import { NOT_IN_A_FOLDER_ID } from "../api";
 import { isInside } from "../documents/files";
 import type { AdmittedPairing } from "./access";
-import { AgentRefusedError, MAX_PATH_CHARS, text } from "./refusals";
+import type { CallHears } from "./askedChecks";
+import { AgentRefusedError, MAX_PATH_CHARS, StoppedCall, text } from "./refusals";
 
 /** The largest file one hand-over reads. */
 export const MAX_HANDED_BYTES = 50 * 1024 * 1024;
@@ -30,7 +37,7 @@ const HOUR_MS = 3_600_000;
 const MB = 1024 * 1024;
 
 /** A file's name without its folder or extension, at most a title's length. */
-const titleOf = (path: string): string => {
+export const handedTitleOf = (path: string): string => {
   const name = path.split(/[\\/]/).at(-1) ?? "";
   const dot = name.lastIndexOf(".");
   return (dot > 0 ? name.slice(0, dot) : name).trim().slice(0, MAX_TITLE_CHARS);
@@ -152,7 +159,12 @@ export interface HandedFileToolDeps {
   /** Keeps the bytes as the item's version, new or the same, and makes its check's Note. */
   handOver(input: HandOverInput): Promise<HandOverDone>;
   /** How the check of the Note stands, waiting up to `waitMs` for it to end, within `reach`. */
-  handedCheck(mindId: string, waitMs: number, reach: ReadonlySet<string>): Promise<HandedCheck>;
+  handedCheck(
+    mindId: string,
+    waitMs: number,
+    reach: ReadonlySet<string>,
+    signal?: AbortSignal,
+  ): Promise<HandedCheck>;
   doneSince(pairingId: string, tools: readonly AgentToolName[], since: string): number;
   folders(): { id: string; name: string }[];
   now(): string;
@@ -166,13 +178,19 @@ export interface HandedFileToolContext {
     tool: AgentToolName,
     summary: string,
     effects: Effect[],
-    run: (pairing: AdmittedPairing) => Promise<{
+    run: (
+      pairing: AdmittedPairing,
+      hears: CallHears | null,
+    ) => Promise<{
       result: T;
       count: number | null;
       documentIds: string[];
+      summary?: string;
       saved?: AgentSavedFile;
+      handed?: AgentHandedFileInfo;
     }>,
   ): Promise<T>;
+  notStopped(hears: CallHears | null): void;
   reached(pairing: AdmittedPairing): ReadonlySet<string>;
   /** The pairing as it is admitted now: what the User grants it may change while a call waits. */
   again(): AdmittedPairing;
@@ -240,7 +258,8 @@ export function createHandedFileTool(context: HandedFileToolContext) {
   ): Promise<AgentHandedFile & T> {
     let reserved: string | null = null;
     /** The hand-over in its item's turn, with the grant as it is then: it may have waited. */
-    const handedOver = async (planned: PlannedHandOver<T>) => {
+    const handedOver = async (planned: PlannedHandOver<T>, hears: CallHears | null) => {
+      context.notStopped(hears);
       const pairing = context.again();
       const known = deps.handedAt(pairing.id, planned.path);
       const reached = context.reached(pairing);
@@ -265,10 +284,20 @@ export function createHandedFileTool(context: HandedFileToolContext) {
       underWay.set(pairing.id, going + 1);
       reserved = pairing.id;
       const createdAt = known?.createdAt ?? (tool === "save_as_word" ? newItemDate() : deps.now());
+      context.notStopped(hears);
       const { file, documentIds } = await planned.give(folder, createdAt);
+      context.notStopped(hears);
       // Whatever path it was named by and whichever agent named it, one file is one Document.
       return deps.handOverTurns(`place\n${file.same ?? file.place}`, () =>
-        keptOrTakenBack(planned, pairing, folder, file, documentIds, known ? null : createdAt),
+        keptOrTakenBack(
+          planned,
+          pairing,
+          folder,
+          file,
+          documentIds,
+          known ? null : createdAt,
+          hears,
+        ),
       );
     };
     const keptOrTakenBack = async (
@@ -278,7 +307,9 @@ export function createHandedFileTool(context: HandedFileToolContext) {
       file: GivenFile,
       documentIds: readonly string[],
       newItemAt: string | null,
+      hears: CallHears | null,
     ) => {
+      context.notStopped(hears);
       const done = await deps.handOver({
         pairingId: pairing.id,
         agent: pairing.name,
@@ -290,6 +321,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         ...(tool === "save_as_word" && { written: true }),
         // The grant as it is when the hand-over's turn comes: the User may have taken it back.
         allowed: () => {
+          context.notStopped(hears);
           const now = context.again();
           if (!now.propose) throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
           const reach = context.reached(now);
@@ -306,6 +338,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         reach: () => context.documentsIn(context.again()),
       });
       try {
+        context.notStopped(hears);
         const check: HandedCheck =
           done.mindId === null
             ? {
@@ -320,7 +353,9 @@ export function createHandedFileTool(context: HandedFileToolContext) {
                 done.mindId,
                 context.waitMs,
                 context.documentsIn(context.again()),
+                hears?.signal,
               );
+        context.notStopped(hears);
         // What the agent reaches may have changed while the check ran, as check_mind reads it.
         const granted = context.again();
         if (done.mindId !== null && !context.noteReached(granted, done.mindId)) {
@@ -335,9 +370,21 @@ export function createHandedFileTool(context: HandedFileToolContext) {
               documents.every((id) => inScope.has(id)) ? claim : { ...claim, says: null },
           );
         const { also, saved } = await planned.kept();
+        context.notStopped(hears);
         done.settle();
+        const handed: AgentHandedFileInfo = {
+          fileId: done.file.id,
+          documentId: done.file.documentId,
+          mindId: done.mindId,
+          kind: done.file.kind,
+          title: done.file.title,
+          version: done.version,
+          status: check.status,
+          why: check.why,
+        };
         return {
           ...(saved && { saved }),
+          ...(tool === "hand_over_file" && { handed, summary: done.file.title }),
           result: {
             ...also,
             fileId: done.file.id,
@@ -356,16 +403,19 @@ export function createHandedFileTool(context: HandedFileToolContext) {
           ],
         };
       } catch (error) {
-        if (error instanceof AgentRefusedError) await done.undo();
+        if (error instanceof AgentRefusedError || error instanceof StoppedCall) await done.undo();
         throw error;
       }
     };
-    const asked = call(tool, summary, effects, async (called) => {
+    const asked = call(tool, summary, effects, async (called, hears) => {
+      context.notStopped(hears);
       if (!called.propose) {
         throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
       }
       const planned = plan(called);
-      return deps.handOverTurns(`item\n${called.id}\n${planned.path}`, () => handedOver(planned));
+      return deps.handOverTurns(`item\n${called.id}\n${planned.path}`, () =>
+        handedOver(planned, hears),
+      );
     });
     // Its place in the hour's count is the call's record from now on.
     return asked.finally(() => {
@@ -377,7 +427,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
     handOver,
 
     handOverFile(input: { path?: unknown; folderId?: unknown }): Promise<AgentHandedFile> {
-      const named = typeof input?.path === "string" ? titleOf(input.path) : "";
+      const named = typeof input?.path === "string" ? handedTitleOf(input.path) : "";
       return handOver("hand_over_file", named, [WRITES_LIBRARY], () => {
         const path = text(input?.path, "path", MAX_PATH_CHARS);
         const kind = kindOf(path);
@@ -406,7 +456,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
               throw new AgentRefusedError("invalid", t("agents.handOver.outsideConversation"));
             }
             // The file's own name is its title, as a Document's is.
-            const title = titleOf(path) || t("agents.handOver.untitled");
+            const title = handedTitleOf(path) || t("agents.handOver.untitled");
             return {
               file: {
                 place: read.path,

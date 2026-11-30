@@ -7407,7 +7407,8 @@ export function createCore(adapters: CoreAdapters): Core {
       handedAt: (pairingId, path) => handedFiles.atPath(pairingId, path),
       handedNote: newestHandedNote,
       handOver: (input) => handOver.handOver(input),
-      handedCheck: (mindId, waitMs, reach) => handOver.handedCheck(mindId, waitMs, reach),
+      handedCheck: (mindId, waitMs, reach, signal) =>
+        handOver.handedCheck(mindId, waitMs, reach, signal),
       wordFile: (source, at, reaches) => agentWordFiles.write(source, at, reaches),
       saveWordFile: (source, fileName, data, asks) =>
         agentWordFiles.save(

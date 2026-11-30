@@ -60,6 +60,7 @@ import {
 import { InvalidInputError, isRecord, TranslatableError } from "../errors";
 import type { Database } from "../storage";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
+import { handedTitleOf } from "./handedFiles";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
 
 /**
@@ -1342,6 +1343,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // `ask` runs only a pairing it has a client for.
     const client = clientOf(pairing) ?? "claude-code";
     const signal = AbortSignal.any([options.lifetime, stop.signal]);
+    const callStop = new AbortController();
+    const callSignal = AbortSignal.any([signal, callStop.signal]);
     // The request its AI works on now: the first, then each sent meanwhile as its AI takes it; none
     // between a request's end and the taking of the next (#3765). Widened with `as`, as this and
     // `lastEnd` change in the callbacks below, which the compiler's narrowing doesn't follow.
@@ -1513,6 +1516,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const namedIn = (tool: AgentToolName, input: Record<string, unknown>): string | null => {
       if (tool === "search") return typeof input.query === "string" ? input.query : null;
       if (tool === "create_mind") return typeof input.title === "string" ? input.title : null;
+      if (tool === "hand_over_file" && typeof input.path === "string") {
+        return handedTitleOf(input.path) || null;
+      }
       if (tool === "read_mind" || tool === "propose_changes") {
         return input.mindId === mindId ? options.titleOf(mindId) : null;
       }
@@ -2003,6 +2009,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     lost ??= options.heldBack(pairing, mindId);
     if (lost || signal.aborted) {
       over = true;
+      callStop.abort();
       running.delete(conversation.id);
       const next = carried(lost === null);
       unsent();
@@ -2077,6 +2084,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(other && call.outcome === "done" && { mindId: other }),
           ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
           ...(call.saved && call.outcome === "done" && { file: call.saved }),
+          ...(call.handed && call.outcome === "done" && { handed: call.handed }),
         });
       }
       tellWorking();
@@ -2094,6 +2102,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           // Applied in the Note while a request works on it: never between one's end and the next.
           asked: (change) => of.applied.push(change),
           stopped: () => signal.aborted || over,
+          signal: callSignal,
           applies: () => !windowless.has(of.turnId),
           called: (call) => heardCall(of, call),
           ended: () => {
@@ -2212,6 +2221,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     } finally {
       over = true;
+      callStop.abort();
       clearInterval(listening);
       offReach();
       if (pending !== null) clearTimeout(pending);

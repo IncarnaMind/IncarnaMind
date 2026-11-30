@@ -60,7 +60,14 @@
 // Each run of a Note's conversation notes the folder it runs in, a line of "cwds" beside the mode
 // file, as the fakes of Codex and OpenCode do (#3959).
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -743,6 +750,24 @@ async function run(message) {
         subtype: "success",
         is_error: false,
         result: readOr(`${modeFile}.reply`, "") || "I saved your note as a Word file.",
+      });
+      return;
+    }
+    if (mode === "hand-over-cards") {
+      // Runs save_as_word and/or hand_over_file from the conversation's own folder (#3653, #3963).
+      const plan = JSON.parse(readOr(`${modeFile}.handover.json`, "{}"));
+      if (plan.word) await use("save_as_word", { mindId });
+      for (const item of plan.files ?? []) {
+        const dest = join(process.cwd(), item.name);
+        copyFileSync(item.source, dest);
+        await use("hand_over_file", { path: dest });
+      }
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: readOr(`${modeFile}.reply`, "") || "Done.",
       });
       return;
     }
