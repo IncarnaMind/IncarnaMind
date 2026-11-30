@@ -13,7 +13,7 @@
  */
 import { type ChildProcess, spawn as spawnNode } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -39,6 +39,7 @@ import {
 } from "../../src/main/opencode";
 import {
   allowedOpenCodeCheckTool,
+  removeLiveOpenCodeCheckRuns,
   runOpenCodeCheck,
   sweepOpenCodeCheckRuns,
 } from "../../src/main/opencodeCheck";
@@ -937,6 +938,43 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     expect(await userStoreNow()).toEqual(before);
     expect(await filesHolding(MARKER_KEY)).toEqual([]);
     expect(lines.join("\n")).not.toContain(MARKER_KEY);
+  });
+
+  // protects=an app that exits during a check leaves no copy of the User's key on disk: the run's own removal can't finish once the app exits (#3967); fails_when=a quit mid-check leaves the run's store, holding the key, until the next start
+  it("an app exiting during a check removes the run's folder and its copy of the key at once", async () => {
+    await seedUserStore([keyFor("deepseek")]);
+    await mode("check-hang-with-db");
+    const stop = new AbortController();
+    let heldKey = 0;
+    let leftAtExit: string[] | null = null;
+    const holdingKey = () =>
+      readdirSync(scratchRoot, { recursive: true, withFileTypes: true }).filter(
+        (entry) =>
+          entry.isFile() && readFileSync(join(entry.parentPath, entry.name)).includes(MARKER_KEY),
+      ).length;
+    const running = makeOwnAi().run({
+      client: "opencode",
+      server: SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check note mind-1",
+      progress(step) {
+        if (step.kind !== "tool" || leftAtExit !== null) return;
+        heldKey = holdingKey();
+        removeLiveOpenCodeCheckRuns();
+        leftAtExit = readdirSync(scratchRoot);
+      },
+      signal: stop.signal,
+    });
+    await vi.waitFor(() => expect(leftAtExit).not.toBeNull());
+
+    expect(heldKey).toBe(1);
+    expect(leftAtExit).toEqual([]);
+    expect(await filesHolding(MARKER_KEY)).toEqual([]);
+    expect(process.listeners("exit")).toContain(removeLiveOpenCodeCheckRuns);
+    stop.abort();
+    await expect(running).rejects.toThrow();
+    expect(await readdir(scratchRoot)).toEqual([]);
   });
 
   it("startup crash sweep removes dead-PID scratch dirs (including scratch opencode.db) while ignoring symlinks and live PIDs", async () => {

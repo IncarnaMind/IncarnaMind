@@ -123,7 +123,7 @@ OpenCode 2 keeps its sign-ins in a `credential` table of its database and reads 
 - **What runs:** measured on OpenCode 2.4.2 with a plugin and a local MCP server in a test home's global config, each writing a marker when it started: `auth export`, `auth import` and `auth list` started neither, as a plain `acp` did. They get the sealed config all the same.
 - **The User's database:** measured on OpenCode 2.4.2 with a test key, its bytes, its WAL and its row counts are unchanged after a check, after a failed hand-over and after a Stop. SQLite opening it updates its modified time and its `-shm` file.
 
-This departs from decision 7's "never read or pass a vendor's sign-in, key or token". IncarnaMind's process holds the User's OpenCode keys in memory for the length of the hand-over, and the run's scratch database holds a copy of them for the length of the run. After a crash, that copy stays in the `0o700` scratch folder until the next start's sweep removes it. The rest of decision 7 stands: no key is shown, logged, or written to a file of IncarnaMind's.
+This departs from decision 7's "never read or pass a vendor's sign-in, key or token". IncarnaMind's process holds the User's OpenCode keys in memory for the length of the hand-over, and the run's scratch database holds a copy of them for the length of the run. An app that quits during a check removes that copy as it exits; after a crash, the copy stays in the `0o700` scratch folder until the next start's sweep removes it. The rest of decision 7 stands: no key is shown, logged, or written to a file of IncarnaMind's.
 
 ### Bounded OpenCode `v2.4.2` limits
 

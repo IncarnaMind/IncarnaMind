@@ -7,6 +7,7 @@
  * OpenCode's own `auth export` and `auth import`, OAuth sign-ins left out), `{file:...}` `0o600`
  * token indirection, and startup crash sweep.
  */
+import { rmSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,6 +56,27 @@ const lstatOrNull = (path: string) =>
     }
     return null;
   });
+
+const liveRuns = new Set<string>();
+let exitWatched = false;
+
+/**
+ * Removes the folders of the check runs still going, at once. Their stores hold a copy of the
+ * User's OpenCode keys, and a run's own removal can't finish once the app is exiting (#3967).
+ */
+export function removeLiveOpenCodeCheckRuns(): void {
+  for (const folder of liveRuns) {
+    try {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 3 });
+      liveRuns.delete(folder);
+    } catch (error) {
+      console.warn(
+        "Could not remove an OpenCode check run's folder as the app exits:",
+        errorCode(error),
+      );
+    }
+  }
+}
 
 /** Removes OpenCode check scratch folders whose app is gone, refusing symlinks (#3967). */
 export async function sweepOpenCodeCheckRuns(folder = tmpdir()): Promise<void> {
@@ -282,6 +304,11 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
   const scratch = await mkdtemp(
     join(run.scratchRoot ?? tmpdir(), `${CHECK_RUN_FOLDER_PREFIX}${process.pid}-`),
   );
+  liveRuns.add(scratch);
+  if (!exitWatched) {
+    exitWatched = true;
+    process.once("exit", removeLiveOpenCodeCheckRuns);
+  }
   const workDir = join(scratch, "work");
   const stateDir = join(scratch, "state");
   const dataDir = join(scratch, "data");
@@ -677,5 +704,6 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
     await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() =>
       console.warn("Could not remove the temporary folder of an OpenCode check run."),
     );
+    liveRuns.delete(scratch);
   }
 }
