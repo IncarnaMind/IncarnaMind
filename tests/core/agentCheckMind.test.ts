@@ -2469,6 +2469,108 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(structured<{ marked: number }>(await report(second)).marked).toBe(1);
   });
 
+  // protects=a connection taking up a task another connection of its pairing drew reads its sheets itself before its report lands, whether it is another conversation or the same one reconnected, which the store can't tell apart (#3974); fails_when=a report lands on sheet parts read by another connection, or a reconnected conversation can't finish its task
+  it("makes a connection taking up another connection's workbook task read its sheets itself (#3974)", async () => {
+    const sources = await createSourceFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      canvasFiles: createCanvasFiles(join(sources, "canvases")),
+    });
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Rev.md", "# Ref\n\nRevenue was £45,000,000 in FY24.\n"),
+    ]);
+    if (!doc) throw new Error("Missing Rev.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "Taken up", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const a = await connectLegacyAgent(launch);
+    const path = join(sources, "taken-up.xlsx");
+    writeFileSync(
+      path,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Line item", "Amount"],
+            ["Revenue", 45000],
+            ...Array.from({ length: 300 }, (_, r) => [
+              `Commentary row ${r + 1}: ${"c".repeat(80)}`,
+              "",
+            ]),
+            ["Units", "£ thousands"],
+          ],
+        },
+      ]),
+    );
+    const { mindId } = structured<{ mindId: string }>(
+      await a.callTool({ name: "hand_over_file", arguments: { path } }),
+    );
+    interface TaskOut {
+      task: string;
+      sentences: { n: number; cell?: string }[];
+      sheetsNext?: number;
+    }
+    const drawn = structured<TaskOut>(
+      await a.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+    const revenue = drawn.sentences.find((each) => each.cell === "PL!B2");
+    if (!revenue) throw new Error("Missing PL!B2.");
+    expect(drawn.sheetsNext).toBeDefined();
+    const readRest = async (agent: typeof a, from: number | undefined) => {
+      let cursor = from;
+      while (cursor !== undefined) {
+        cursor = structured<TaskOut>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId, sheetsFrom: cursor, task: drawn.task },
+          }),
+        ).sheetsNext;
+      }
+    };
+    const report = async (agent: typeof a) =>
+      structured<{ marked: number; next: string | null }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: drawn.task,
+            results: [{ n: revenue.n, verdict: "not found", explanation: "Judged." }],
+          },
+        }),
+      );
+    await readRest(a, drawn.sheetsNext);
+
+    // Another conversation that never drew the task, with A's reads complete.
+    const c = await connectLegacyAgent(launch);
+    expect(await report(c)).toMatchObject({
+      marked: 0,
+      next: expect.stringContaining("sheetsFrom: 0"),
+    });
+
+    // A conversation that read part of it, reconnected, with A's reads complete.
+    const b = await connectLegacyAgent(launch);
+    const partial = structured<TaskOut>(
+      await b.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+    );
+    expect(partial.task).toBe(drawn.task);
+    const bAgain = await connectLegacyAgent(launch);
+    expect(await report(bAgain)).toMatchObject({
+      marked: 0,
+      next: expect.stringContaining("sheetsFrom: 0"),
+    });
+
+    // The conversation that read it all, reconnected: it reads the sheets again, then lands.
+    const aAgain = await connectLegacyAgent(launch);
+    expect((await report(aAgain)).marked).toBe(0);
+    await readRest(aAgain, 0);
+    expect((await report(aAgain)).marked).toBe(1);
+  });
+
   it("CEO Item 3: 5,000-row Notes + PL caps cross-sheet Class 2 with reachable sheetsFrom, lands Supported on PL, and gates own-sheet unread commentary + skips (#3974)", async () => {
     const sources = await createSourceFolder();
     const { core } = await startAgentsCore(checkingModel({}), {
@@ -2887,7 +2989,8 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(h1Refused.marked).toBe(0);
     expect(h1Refused.next).toContain(`sheetsFrom: ${h1Part1.sheetsNext}`);
 
-    // Hole 3: Connection B on the SAME pairing reporting Connection A's task is ALSO REFUSED!
+    // Hole 3: Connection B on the SAME pairing reporting Connection A's task is ALSO REFUSED, and
+    // takes the task up with none of its sheets read.
     const h3Refused = structured<{ marked: number; next: string | null }>(
       await connB.callTool({
         name: "report_check",
@@ -2899,7 +3002,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
       }),
     );
     expect(h3Refused.marked).toBe(0);
-    expect(h3Refused.next).toContain(`sheetsFrom: ${h1Part1.sheetsNext}`);
+    expect(h3Refused.next).toContain("sheetsFrom: 0");
 
     // Connection B without `task` holds no task of its own -> refused in plain words.
     const connBNoTask = (await connB.callTool({
@@ -2909,7 +3012,8 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(connBNoTask.isError).toBe(true);
     expect(connBNoTask.content?.[0]?.text).toContain("without sheetsFrom first");
 
-    // Connection B on the SAME pairing passing `task: h1Part1.task` reads remaining parts -> Connection A's report now LANDS!
+    // Connection B on the SAME pairing passing `task: h1Part1.task` reads the remaining parts: they
+    // are B's reads, so Connection A's report still waits on them, and lands once A reads them.
     let cursor: number | undefined = h1Part1.sheetsNext;
     const seenParts: string[] = [...(h1Part1.sheets ?? [])];
     while (cursor !== undefined) {
@@ -2923,17 +3027,28 @@ describe("an outside agent has its Note checked (#3317)", () => {
       cursor = part.sheetsNext;
     }
     expect(seenParts.join("\n")).toContain("PL figures are stated in £ thousands.");
-    const h1Landed = structured<{ marked: number }>(
-      await connA.callTool({
+    const report = () =>
+      connA.callTool({
         name: "report_check",
         arguments: {
           mindId: h1Handed.mindId,
           task: h1Part1.task,
           results: [{ n: h1Rev.n, verdict: "supported", cites: [citeId] }],
         },
-      }),
-    );
-    expect(h1Landed.marked).toBe(1);
+      });
+    const stillUnread = structured<{ marked: number; next: string | null }>(await report());
+    expect(stillUnread.marked).toBe(0);
+    expect(stillUnread.next).toContain(`sheetsFrom: ${h1Part1.sheetsNext}`);
+    cursor = h1Part1.sheetsNext;
+    while (cursor !== undefined) {
+      cursor = structured<TaskOut>(
+        await connA.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: h1Handed.mindId, sheetsFrom: cursor },
+        }),
+      ).sheetsNext;
+    }
+    expect(structured<{ marked: number }>(await report()).marked).toBe(1);
 
     // Hole 2 exact repro: refusal -> edit workbook -> sheetsFrom answers "changed" -> retry
     // report_check on OLD task is STILL refused as "changed" (never lands!) -> fresh draw + reading

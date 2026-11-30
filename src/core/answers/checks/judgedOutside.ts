@@ -362,8 +362,8 @@ export interface SheetDeliveryStore<P = unknown> {
   isWorkbookTask(task: string): boolean;
   record(entry: SheetDeliveryRecord<P>): void;
   /**
-   * The connection's own record of the task; for a task it didn't draw, the newest record of it
-   * on `pairingId`, which a connection of the same pairing goes on with by naming the task.
+   * The connection's own record of the task. A connection of `pairingId` taking up a task another
+   * of its connections drew, as after a reconnect, is given its own record of it with nothing read.
    */
   forTask(connection: string, task: string, pairingId?: string): SheetDeliveryRecord<P> | undefined;
 }
@@ -621,37 +621,42 @@ const isLineSkipped = (
 export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): SheetDeliveryStore {
   const sheetDeliveries = new Map<string, SheetDeliveryRecord>();
   const keyOf = (connection: string, task: string) => `${connection}\u0000${task}`;
+  const record = (entry: SheetDeliveryRecord) => {
+    const key = keyOf(entry.connection, entry.task);
+    sheetDeliveries.delete(key);
+    sheetDeliveries.set(key, entry);
+    if (sheetDeliveries.size <= TASKS_KEPT) return;
+    // Each connection's newest record is the task it holds: losing it would leave its report
+    // nothing to read the sheets from (#3974).
+    const newestByHolder = new Map<string, string>();
+    for (const [key, each] of sheetDeliveries) {
+      newestByHolder.set(`${each.connection}\u0000${each.mindId}`, key);
+    }
+    const held = new Set(newestByHolder.values());
+    for (const key of [...sheetDeliveries.keys()]) {
+      if (sheetDeliveries.size <= TASKS_KEPT) return;
+      if (!held.has(key)) sheetDeliveries.delete(key);
+    }
+    for (const key of [...sheetDeliveries.keys()]) {
+      if (sheetDeliveries.size <= TASKS_KEPT) return;
+      sheetDeliveries.delete(key);
+    }
+  };
   return {
     isWorkbookTask: (task) => workbookTasks.has(task),
-    record: (entry) => {
-      const key = keyOf(entry.connection, entry.task);
-      sheetDeliveries.delete(key);
-      sheetDeliveries.set(key, entry);
-      if (sheetDeliveries.size <= TASKS_KEPT) return;
-      // Each connection's newest record is the task it holds: losing it would leave its report
-      // nothing to read the sheets from (#3974).
-      const newestByHolder = new Map<string, string>();
-      for (const [key, each] of sheetDeliveries) {
-        newestByHolder.set(`${each.connection}\u0000${each.mindId}`, key);
-      }
-      const held = new Set(newestByHolder.values());
-      for (const key of [...sheetDeliveries.keys()]) {
-        if (sheetDeliveries.size <= TASKS_KEPT) return;
-        if (!held.has(key)) sheetDeliveries.delete(key);
-      }
-      for (const key of [...sheetDeliveries.keys()]) {
-        if (sheetDeliveries.size <= TASKS_KEPT) return;
-        sheetDeliveries.delete(key);
-      }
-    },
+    record,
     forTask: (connection, task, pairingId) => {
       const own = sheetDeliveries.get(keyOf(connection, task));
       if (own || pairingId === undefined) return own;
-      let named: SheetDeliveryRecord | undefined;
-      for (const each of sheetDeliveries.values()) {
-        if (each.task === task && each.pairingId === pairingId) named = each;
-      }
-      return named;
+      const drawn = [...sheetDeliveries.values()].find(
+        (each) => each.task === task && each.pairingId === pairingId,
+      );
+      if (!drawn) return undefined;
+      // No reads carry over: the store can't tell a reconnect from another conversation of the
+      // same pairing, whose report must not land on reads it never made (#3974).
+      const taken: SheetDeliveryRecord = { ...drawn, connection, covered: [] };
+      record(taken);
+      return taken;
     },
   };
 }
