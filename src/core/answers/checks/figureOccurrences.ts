@@ -38,6 +38,7 @@ import {
   type CheckFigure,
   CITATION_NODE,
   INCLUDE_IN_CONTEXT_ATTRIBUTE,
+  NOTE_TAB_NODE,
   type TextStretch,
 } from "../../api";
 import { plainText } from "../../mindText";
@@ -603,46 +604,46 @@ function* blocksBefore(node: Y.XmlElement): Generator<Y.XmlElement> {
  * caption, which states its own cells' units, nor a Block the User left out of what a model is
  * sent. Lines are read up to a bound; the headings above always are.
  */
-function sectionsAbove(block: Y.XmlElement): SectionAbove[] {
+function sectionsAbove(
+  block: Y.XmlElement,
+  withLines = true,
+  skipHeading: Y.XmlElement | null = null,
+): SectionAbove[] {
   const sections: SectionAbove[] = [];
   let pending: string[] = [];
-  let under = Number.POSITIVE_INFINITY;
+  let under = block.nodeName === "heading" ? headingLevel(block) : Number.POSITIVE_INFINITY;
   let read = 0;
   for (const at of blocksBefore(block)) {
     if (under <= 1) break;
     if (at.nodeName === "heading") {
-      const level = Number(at.getAttribute("level")) || 1;
+      const level = headingLevel(at);
       if (level < under) {
         under = level;
-        sections.push({ heading: leftOut(at) ? "" : plainText(at).trim(), lines: pending });
-      } else read -= pending.reduce((sum, each) => sum + each.length, 0);
+        sections.push({
+          heading: at === skipHeading || leftOut(at) ? "" : plainText(at).trim(),
+          lines: pending,
+        });
+      } else if (withLines) read -= pending.reduce((sum, each) => sum + each.length, 0);
       // A sibling section's lines aren't the sentence's, and take nothing from the bound.
       pending = [];
       continue;
     }
-    if (read >= ABOVE_CHARACTERS || !saysOfText(at) || leftOut(at)) continue;
+    if (!withLines || read >= ABOVE_CHARACTERS || !saysOfText(at) || leftOut(at)) continue;
     const words = blockWords(at).slice(-(ABOVE_CHARACTERS - read));
     read += words.length;
     pending.push(words);
   }
   // Lines before the first heading open the whole Note.
-  return [...sections, { lines: pending }];
+  return withLines ? [...sections, { lines: pending }] : sections;
 }
 
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
 
 const headingLevel = (block: Y.XmlElement) => Number(block.getAttribute("level")) || 1;
 
-/**
- * What frames a Block by the Note's own structure (#3455), nearest first: the lead-in of each list
- * it is in, each heading it is under with that section's opening lines, and, under a heading, the
- * Note's lines before its first one ("# Report / All amounts below are in thousands. / ## North").
- * A table's cells take their table's. Not the lines of its own section, nor a sibling section's:
- * only their meaning could say whether they frame it.
- */
-export function framesAbove(node: Y.XmlElement): string[] {
-  const block = outsideTable(node);
-  const frames: string[] = [];
+/** Non-heading lead-in paragraphs framing `block` via enclosing lists, nearest first (#3455). */
+function listLeadIns(block: Y.XmlElement): string[] {
+  const leads: string[] = [];
   for (
     let at: Y.XmlElement | null = block;
     at;
@@ -655,8 +656,21 @@ export function framesAbove(node: Y.XmlElement): string[] {
       saysOfText(lead) &&
       !leftOut(lead)
     )
-      frames.push(blockWords(lead));
+      leads.push(blockWords(lead));
   }
+  return leads;
+}
+
+/**
+ * What frames a Block by the Note's own structure (#3455), nearest first: the lead-in of each list
+ * it is in, each heading it is under with that section's opening lines, and, under a heading, the
+ * Note's lines before its first one ("# Report / All amounts below are in thousands. / ## North").
+ * A table's cells take their table's. Not the lines of its own section, nor a sibling section's:
+ * only their meaning could say whether they frame it.
+ */
+export function framesAbove(node: Y.XmlElement): string[] {
+  const block = outsideTable(node);
+  const frames: string[] = listLeadIns(block);
   let under = block.nodeName === "heading" ? headingLevel(block) : Number.POSITIVE_INFINITY;
   let inOwn = under === Number.POSITIVE_INFINITY;
   // Only the lines it keeps are read: a Note's every line is passed for each of its lines.
@@ -832,6 +846,41 @@ export function figuresInSentence(sentence: SelectedSentence): FigureOccurrence[
   return inSentence(sentence, new Map(), documentFigureContext([{ text: sentence.context }]));
 }
 
+const MAX_OUTSIDE_CONTEXT = 200;
+const CONTEXT_SEP = " › ";
+
+function clipSingle(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  return max <= 1 ? "…" : `${flat.slice(0, max - 1).trimEnd()}…`;
+}
+
+/**
+ * Joins top-down framing segments within `max` characters, keeping the innermost (most specific)
+ * segment intact first and clipping when even that segment exceeds `max`.
+ */
+function clipContext(parts: readonly string[], max = MAX_OUTSIDE_CONTEXT): string | undefined {
+  const cleaned = parts.map((each) => each.replace(/\s+/g, " ").trim()).filter(Boolean);
+  if (cleaned.length === 0) return undefined;
+  const innermost = cleaned[cleaned.length - 1] ?? "";
+  if (innermost.length >= max) return clipSingle(innermost, max);
+  const kept = [innermost];
+  let len = innermost.length;
+  for (let i = cleaned.length - 2; i >= 0; i--) {
+    const part = cleaned[i] ?? "";
+    const needed = part.length + CONTEXT_SEP.length;
+    if (len + needed <= max) {
+      kept.unshift(part);
+      len += needed;
+    } else {
+      const room = max - len - CONTEXT_SEP.length;
+      if (room >= 4) kept.unshift(clipSingle(part, room));
+      break;
+    }
+  }
+  return kept.join(CONTEXT_SEP);
+}
+
 /**
  * The label of the row and the heading of the column that name a table's value cell, as they name
  * a figure in it. None for a row's own label or a Block outside a table.
@@ -842,9 +891,86 @@ export function cellHeadings(
 ): { row?: string; column?: string } {
   const table = tableContext(element, layouts);
   if (!table?.place.value) return {};
-  const row = table.place.column > 0 ? table.place.rowLabel : "";
+  const placed = table.layout.rows[table.place.row];
+  const rowParts =
+    table.place.column > 0
+      ? [placed?.section, table.place.rowLabel].filter(
+          (value, index, all): value is string => Boolean(value) && all.indexOf(value) === index,
+        )
+      : placed?.section
+        ? [placed.section]
+        : [];
+  const row = rowParts.join(" · ");
   const column = table.place.columnLabel.split("\n").join(" · ");
   return { ...(row && { row }), ...(column && { column }) };
+}
+
+/**
+ * A Note's leading `# Title` block when it is the Note's sole level-1 heading: `check_mind_yourself`
+ * already sends `title` at the top level, so repeating it on every sentence adds noise and alters
+ * Notes with no section headings (#3973). When a Note has multiple `#` headings, each stays.
+ */
+function soleTitleHeading(node: Y.XmlElement): Y.XmlElement | null {
+  const root = topBlockOf(node).parent;
+  if (!(root instanceof Y.XmlFragment)) return null;
+  const first = root.get(0);
+  const offset = first instanceof Y.XmlElement && first.nodeName === NOTE_TAB_NODE ? 1 : 0;
+  const candidate = root.get(offset);
+  if (
+    !(candidate instanceof Y.XmlElement) ||
+    candidate.nodeName !== "heading" ||
+    headingLevel(candidate) !== 1
+  )
+    return null;
+  for (let i = offset + 1; i < root.length; i++) {
+    const child = root.get(i);
+    if (child instanceof Y.XmlElement && child.nodeName === "heading" && headingLevel(child) === 1)
+      return null;
+  }
+  return candidate;
+}
+
+/**
+ * Structural context framing a sentence for an outside check (#3973), built from the same helpers
+ * as the built-in check (`sectionsAbove`, `listLeadIns`, `tableContext`, `cellHeadings`):
+ * enclosing heading chain, list lead-in(s), non-heading table caption, and table cell row/column
+ * headings. Long values are clipped to `MAX_OUTSIDE_CONTEXT` characters; absent fields are omitted.
+ */
+export function sentenceContext(
+  element: Y.XmlElement,
+  layouts: Map<Y.XmlElement, TableLayout>,
+  includeTable = true,
+): { heading?: string; lead?: string; table?: string; row?: string; column?: string } {
+  const block = outsideTable(element);
+  const heading = clipContext(
+    sectionsAbove(block, false, soleTitleHeading(block))
+      .reverse()
+      .map((section) => section.heading ?? ""),
+  );
+  const lead = clipContext(listLeadIns(block).reverse());
+  if (!includeTable) {
+    return { ...(heading && { heading }), ...(lead && { lead }) };
+  }
+  const cell = cellHeadings(element, layouts);
+  const row = cell.row ? clipSingle(cell.row, MAX_OUTSIDE_CONTEXT) : undefined;
+  const column = cell.column ? clipSingle(cell.column, MAX_OUTSIDE_CONTEXT) : undefined;
+  const tbl = tableContext(element, layouts);
+  const before = block.nodeName === "table" ? block.prevSibling : null;
+  const caption =
+    tbl &&
+    !tbl.place.header &&
+    tbl.layout.caption &&
+    !tbl.layout.captionFromHeading &&
+    !(before instanceof Y.XmlElement && leftOut(before))
+      ? clipContext([tbl.layout.caption])
+      : undefined;
+  return {
+    ...(heading && { heading }),
+    ...(lead && { lead }),
+    ...(caption && { table: caption }),
+    ...(row && { row }),
+    ...(column && { column }),
+  };
 }
 
 /** Whether these figures are a table's value cell's (`givesValue`). */

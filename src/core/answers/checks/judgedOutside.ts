@@ -52,9 +52,9 @@ import type { MindContent } from "../../mindContent";
 import { mindTextLanguage } from "../../mindText";
 import { explanationLanguage } from "./explanations";
 import {
-  cellHeadings,
   type FigureOccurrence,
   inValueCell,
+  sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
 import {
@@ -131,7 +131,18 @@ export interface CheckTask {
    * their words changed are refused.
    */
   task: string;
-  sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
+  sentences: {
+    n: number;
+    text: string;
+    heading?: string;
+    lead?: string;
+    table?: string;
+    cell?: string;
+    row?: string;
+    column?: string;
+  }[];
+  /** True when any open sentence carries heading, list lead-in, or table-caption context (#3973). */
+  framed?: boolean;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
@@ -777,17 +788,41 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               .sort(([a], [b]) => Number(a) - Number(b))
               .map(([, sheet]) => sheet)
           : undefined;
+        type SentenceContext = {
+          heading?: string;
+          lead?: string;
+          table?: string;
+          cell?: string;
+          row?: string;
+          column?: string;
+        };
+        const contextOf = (element: Y.XmlElement): SentenceContext =>
+          perCellWorkbook
+            ? workbookCellHeadings(element, workbookCells, tableCache)
+            : verification === null
+              ? sentenceContext(element, grids)
+              : !verification.sheets
+                ? sentenceContext(element, grids, false)
+                : {};
+        const givenSentences = sentences.map((sentence, index) => ({
+          n: numbers[index] ?? index + 1,
+          text: perCellWorkbook ? sentence.text : sentence.said,
+          ...contextOf(sentence.element),
+        }));
+        const hasFrame = (each: SentenceContext) =>
+          each.heading !== undefined || each.lead !== undefined || each.table !== undefined;
+        const framed =
+          givenSentences.some(hasFrame) ||
+          (draw !== undefined &&
+            !perCellWorkbook &&
+            !verification?.sheets &&
+            open.some((sentence) => hasFrame(contextOf(sentence.element))));
         return {
           ok: true,
           value: {
             task,
-            sentences: sentences.map((sentence, index) => ({
-              n: numbers[index] ?? index + 1,
-              text: perCellWorkbook ? sentence.text : sentence.said,
-              ...(perCellWorkbook
-                ? workbookCellHeadings(sentence.element, workbookCells, tableCache)
-                : verification === null && cellHeadings(sentence.element, grids)),
-            })),
+            sentences: givenSentences,
+            ...(framed && { framed: true }),
             ...(sheets && sheets.length > 0 && { sheets }),
             ...(draw && {
               drawn: {

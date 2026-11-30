@@ -569,6 +569,9 @@ export interface AgentMindCheck extends AgentCheckedNote {
 export interface AgentCheckSentence {
   n: number;
   text: string;
+  heading?: string;
+  lead?: string;
+  table?: string;
   cell?: string;
   row?: string;
   column?: string;
@@ -2477,9 +2480,16 @@ export function createAgentAccess(
   > => {
     const scope = task.drawn?.documentIds ?? [];
     const searchTextOf = (sentence: AgentCheckSentence) =>
-      sentence.cell
-        ? [sentence.row, sentence.column, sentence.text].filter(Boolean).join(" ")
-        : sentence.text;
+      [
+        sentence.heading,
+        sentence.lead,
+        sentence.table,
+        sentence.row,
+        sentence.column,
+        sentence.text,
+      ]
+        .filter(Boolean)
+        .join(" ");
     const found = await Promise.all(
       task.sentences.map((sentence) =>
         scope.length === 0
@@ -2609,11 +2619,13 @@ export function createAgentAccess(
     every: boolean,
     room: number,
     includeUnchangedSheets = false,
+    howOf?: (framed: boolean) => string,
   ): Promise<
     Judged<{
       task: string;
       sentences: AgentCheckSentence[];
       passages: AgentCheckPassage[];
+      how?: string;
       sheets?: string[];
     }>
   > => {
@@ -2630,6 +2642,7 @@ export function createAgentAccess(
     }
     draws += 1;
     const { task, sheets } = drawn.value;
+    const how = howOf?.(drawn.value.framed === true);
     const sheetsKey = sheets ? JSON.stringify(sheets) : null;
     const sentSheets =
       sheets && (includeUnchangedSheets || sheetsKey !== lastSheetsKey) ? sheets : undefined;
@@ -2644,12 +2657,23 @@ export function createAgentAccess(
       if (heldTask === task) heldTask = null;
       throw error;
     }
-    const fit = fitted(read, Math.max(0, room - (sentSheets ? bytesOf(sentSheets) : 0)));
+    const fit = fitted(
+      read,
+      Math.max(0, room - (how ? bytesOf(how) : 0) - (sentSheets ? bytesOf(sentSheets) : 0)),
+    );
     if (fit.sentences.length < drawn.value.sentences.length) {
       deps.trim(mindId, task, share, fit.sentences.length);
     }
     if (sentSheets) lastSheetsKey = sheetsKey;
-    return { ok: true, value: { task, ...fit, ...(sentSheets && { sheets: sentSheets }) } };
+    return {
+      ok: true,
+      value: {
+        task,
+        ...fit,
+        ...(how !== undefined && { how }),
+        ...(sentSheets && { sheets: sentSheets }),
+      },
+    };
   };
 
   /**
@@ -5912,19 +5936,19 @@ export function createAgentAccess(
           if (share) {
             if (heldTask) deps.giveBack(heldTask, share);
             heldTask = null;
-            const how = howToJudge(mind.folderId, true);
             const drawn = await drawShared(
               pairing,
               mind.id,
               share,
               input?.again === true,
-              DRAWN_RESULT_BYTES - bytesOf(how) - bytesOf(mindName(mind)) - 500,
+              DRAWN_RESULT_BYTES - bytesOf(mindName(mind)) - 500,
               true,
+              (framed) => howToJudge(mind.folderId, true, framed),
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
             workOut.checks(pairing.id, mind.id);
-            const { task, sentences, passages, sheets } = drawn.value;
+            const { task, sentences, passages, how, sheets } = drawn.value;
             // A Note with nothing to check is answered from its marks, below, as by the link.
             if (sentences.length > 0 || share.all.size > 0) {
               return {
@@ -5934,7 +5958,12 @@ export function createAgentAccess(
                   task,
                   sentences,
                   ...(sentences.length > 0
-                    ? { passages, left: share.left, how, ...(sheets && { sheets }) }
+                    ? {
+                        passages,
+                        left: share.left,
+                        how: how ?? howToJudge(mind.folderId, true),
+                        ...(sheets && { sheets }),
+                      }
                     : { how: t("agents.check.allGiven") }),
                 },
                 count: sentences.length,
@@ -5953,7 +5982,7 @@ export function createAgentAccess(
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
-          const { task, sentences, sheets } = found.value;
+          const { task, sentences, sheets, framed } = found.value;
           const given = {
             mindId: mind.id,
             title: mindName(mind),
@@ -5963,7 +5992,7 @@ export function createAgentAccess(
           };
           if (sentences.length > 0) {
             return {
-              result: { ...given, how: howToJudge(mind.folderId) },
+              result: { ...given, how: howToJudge(mind.folderId, false, framed === true) },
               count: sentences.length,
               documentIds: [],
             };

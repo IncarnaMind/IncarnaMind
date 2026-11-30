@@ -100,6 +100,15 @@ const passageOut = z.object({
 const checkSentence = z.object({
   n: z.number(),
   text: z.string(),
+  heading: z
+    .string()
+    .optional()
+    .describe("Enclosing Note heading(s) above this sentence, as context for what it is about."),
+  lead: z
+    .string()
+    .optional()
+    .describe("List lead-in paragraph(s) framing this list item, as context for what it is about."),
+  table: z.string().optional().describe("Non-heading caption of the table this cell sits in."),
   cell: z.string().optional().describe("A workbook table cell's address, e.g. Actual!B2."),
   row: z.string().optional().describe("A table cell's row label."),
   column: z.string().optional().describe("A table cell's column heading."),
