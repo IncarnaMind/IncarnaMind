@@ -339,7 +339,7 @@ export function createOwnAiWhenPlaced(
   return {
     choosesModes: (client) => any().choosesModes(client),
     installed: (client) => any().installed(client),
-    status: (client) => any().status(client),
+    status: (client, use) => any().status(client, use),
     async run(request) {
       if (!request.conversation) return any().run(request);
       const runner = withFolder();
@@ -1207,7 +1207,7 @@ export function createOwnAi({
       return handled && ok;
     },
 
-    async status(client): Promise<OwnAiStatus> {
+    async status(client, use): Promise<OwnAiStatus> {
       if (client === "codex") {
         const path = await codex();
         return path === null ? { kind: "missing" } : codexStatus(path);
@@ -1217,6 +1217,14 @@ export function createOwnAi({
         if (path === null) return { kind: "missing" };
         const identity = await identityOf(path);
         if (identity !== null && opencodePassed?.identity === identity) return { kind: "ready" };
+        // A plain `acp` starts the User's plugins and MCP servers, so a check's run is the first
+        // start of its server, sealed.
+        if (use === "check") {
+          const version = await opencodeVersion(path);
+          return version.kind === "ok"
+            ? { kind: "ready" }
+            : { kind: version.kind === "absent" ? "missing" : "unsupported" };
+        }
         const checked = await opencodeStatus(path, undefined, noted);
         if (checked.status.kind === "ready" && identity !== null && checked.version) {
           opencodePassed = { identity, version: checked.version };

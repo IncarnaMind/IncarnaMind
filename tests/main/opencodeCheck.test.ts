@@ -13,7 +13,7 @@
  */
 import { type ChildProcess, spawn as spawnNode } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -981,6 +981,53 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     await expect(running).rejects.toThrow();
     expect(await readdir(scratchRoot)).toEqual([]);
   });
+
+  // protects=a background check starts nothing of the User's OpenCode, its plugins and MCP servers included, before the check's own sealed start: its readiness is the version alone (#3967, ADR-0032); fails_when=a check's status starts OpenCode's ACP server under the User's own config
+  it("a background check asks OpenCode for its version only, and a conversation still for its ACP server", async () => {
+    await mode("check-ok");
+    const own = makeOwnAi();
+    starts = [];
+    expect(await own.status("opencode", "check")).toEqual({ kind: "ready" });
+    expect(starts.map((each) => each.args)).toEqual([["--version"]]);
+
+    starts = [];
+    expect(await own.status("opencode")).toEqual({ kind: "ready" });
+    expect(starts.map((each) => each.args[0])).toContain("acp");
+
+    await mode("old-version");
+    const older = makeOwnAi();
+    starts = [];
+    expect(await older.status("opencode", "check")).toEqual({ kind: "unsupported" });
+    expect(starts.map((each) => each.args)).toEqual([["--version"]]);
+  });
+
+  // protects=a check whose own end couldn't remove its folder, which holds a copy of the User's key, still has it removed as the app exits (#3967); fails_when=a failed removal stops the folder being tracked
+  it.skipIf(process.platform === "win32")(
+    "a run's folder its own end couldn't remove is removed as the app exits",
+    async () => {
+      await seedUserStore([keyFor("deepseek")]);
+      await mode("check-ok");
+      let end: Awaited<ReturnType<ReturnType<typeof makeOwnAi>["run"]>>;
+      try {
+        end = await makeOwnAi().run({
+          client: "opencode",
+          server: SERVER,
+          tools: CHECK_RUN_TOOLS,
+          instructions: INSTRUCTIONS,
+          prompt: "Check note mind-1",
+          started: () => chmodSync(scratchRoot, 0o500),
+          signal: new AbortController().signal,
+        });
+      } finally {
+        chmodSync(scratchRoot, 0o700);
+      }
+
+      expect(end).toEqual({ kind: "finished", reply: "Checked." });
+      expect(await readdir(scratchRoot)).toHaveLength(1);
+      removeLiveOpenCodeCheckRuns();
+      expect(await readdir(scratchRoot)).toEqual([]);
+    },
+  );
 
   it("startup crash sweep removes dead-PID scratch dirs (including scratch opencode.db) while ignoring symlinks and live PIDs", async () => {
     // Obtain a guaranteed-dead PID by spawning a short-lived process that exits immediately.

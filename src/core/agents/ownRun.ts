@@ -210,7 +210,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if (!(await runner.installed(client))) continue;
       // Nothing of the User's agent is started, its `--version` included, before the consent.
       if (!(await options.consented(pairing))) continue;
-      const status = await runner.status(client);
+      const status = await runner.status(client, "check");
       if (status.kind === "ready") return { pairing, client };
       if (status.kind === "missing" || status.kind === "unsupported") continue;
       if (status.kind === "signed-out") return { kind: "problem", pairing, problem: "signed-out" };

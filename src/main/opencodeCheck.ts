@@ -701,9 +701,14 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
   } finally {
     toolsWait.abort();
     lifecycle.abort();
-    await rm(scratch, { recursive: true, force: true, maxRetries: 3 }).catch(() =>
-      console.warn("Could not remove the temporary folder of an OpenCode check run."),
-    );
-    liveRuns.delete(scratch);
+    try {
+      await rm(scratch, { recursive: true, force: true, maxRetries: 3 });
+      liveRuns.delete(scratch);
+    } catch (error) {
+      console.warn(
+        "Could not remove the temporary folder of an OpenCode check run; the app tries again as it exits:",
+        errorCode(error),
+      );
+    }
   }
 }
