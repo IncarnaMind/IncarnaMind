@@ -739,6 +739,46 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-many-asks" || promptMode === "conv-big-ask") {
+    // Twenty reads it asks about one after another, each ask carrying 20 kB, each allowed and done;
+    // or one whose ask carries 120 kB.
+    const big = promptMode === "conv-big-ask";
+    for (let at = 0; at < (big ? 1 : 20); at++) {
+      const toolCallId = `call-ask-${at}`;
+      const rawInput = { filePath: `/outside/notes-${at}.md` };
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "read",
+        kind: "read",
+        status: "pending",
+        name: "read",
+        rawInput,
+      });
+      const answer = await ask("session/request_permission", {
+        sessionId: currentSession,
+        toolCall: {
+          toolCallId,
+          title: "read",
+          kind: "read",
+          name: "read",
+          rawInput,
+          content: [
+            {
+              type: "content",
+              content: { type: "text", text: "p".repeat(big ? 120_000 : 20_000) },
+            },
+          ],
+        },
+        options: STANDARD_OPTIONS,
+      });
+      if (!wasAllowed(answer)) return { stopReason: "cancelled" };
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    }
+    sendText("Read twenty files.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-command") {
     const toolCallId = `call-cmd-${randomUUID().slice(0, 8)}`;
     const rawInput = { command: "touch marker.txt", description: "Create the marker file" };

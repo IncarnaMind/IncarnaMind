@@ -4615,7 +4615,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
     expect(whole.end).toEqual({ kind: "finished", reply: "Checked." });
   });
 
-  // protects=a call's input as it streams is kept until its block ends or its whole message comes, and counts while it is, in any number of blocks; its whole message lets go of what streamed and names the call (#3955); fails_when=blocks of input that never end grow what IncarnaMind holds without bound, or a call's input counts twice once its whole message comes
+  // protects=a call's input as it streams is kept until its whole message comes, and counts while it is, in any number of blocks; its whole message lets go of what streamed and names the call, whether its block ends before or after it (#3955); fails_when=blocks of input that never end grow what IncarnaMind holds without bound, or a call's input counts twice once its whole message comes, as a 60 kB input under a 100 kB cap ending the run as too much
   it("counts a call's input as it streams, until its whole message comes", async () => {
     const block = (end: string) => `for (let n = 0; n < 200; n++) {
       part({ type: "content_block_start", index: n, content_block: { type: "tool_use", id: "toolu_" + n, name: "mcp__incarnamind__search", input: {} } });
@@ -4639,6 +4639,19 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_whole", content: "found" }] } });`);
     expect(whole.end).toEqual({ kind: "finished", reply: "Checked." });
     expect(whole.steps).toContainEqual({ kind: "tool", name: "search", input: { query } });
+
+    // The same, with its block's end before its whole message: the input still counts once.
+    const ended = await checked(`
+      part({ type: "message_start", message: {} });
+      part({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_ended", name: "mcp__incarnamind__search", input: {} } });
+      part({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: ${JSON.stringify(JSON.stringify({ query }))} } });
+      part({ type: "content_block_stop", index: 0 });
+      say({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_ended", name: "mcp__incarnamind__search", input: { query: ${JSON.stringify(query)} } }] } });
+      say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_ended", content: "found" }] } });`);
+    expect(ended.end).toEqual({ kind: "finished", reply: "Checked." });
+    expect(ended.steps.filter((step) => step.kind === "tool" && step.input)).toEqual([
+      { kind: "tool", name: "search", input: { query } },
+    ]);
   });
 
   /** A request in a Note's conversation whose Claude Code prints the lines `printing` makes, then its result. */

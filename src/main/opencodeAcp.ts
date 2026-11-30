@@ -533,12 +533,16 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       progress?.({ kind: "thinking", text: saying });
     };
 
+    // A question of OpenCode's, kept while it waits on the User: it counts until it is let go (#3955).
+    const asking = (id: unknown, params?: Record<string, unknown>) =>
+      kept.hold(`ask ${String(id)}`, params ? Buffer.byteLength(JSON.stringify(params)) : 0);
     let cancelledSent = false;
     const cancelSession = () => {
       if (cancelledSent) return;
       cancelledSent = true;
       for (const [id, waiting] of questions) {
         waiting.abort();
+        asking(id);
         rpc?.respond(id, { outcome: { outcome: "cancelled" } });
       }
       questions.clear();
@@ -555,6 +559,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       if (!rpc || sessionId === null || run.signal.aborted) return;
       for (const [qId, waiting] of questions) {
         waiting.abort();
+        asking(qId);
         rpc.respond(qId, { outcome: { outcome: "cancelled" } });
       }
       questions.clear();
@@ -855,6 +860,7 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       }
       const waiting = new AbortController();
       questions.set(id, waiting);
+      asking(id, params);
       helpers.cancelSettle();
       const { answer, ...asked } = question;
       own
@@ -885,7 +891,10 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           },
         )
         .finally(() => {
-          if (questions.get(id) === waiting) questions.delete(id);
+          if (questions.get(id) === waiting) {
+            questions.delete(id);
+            asking(id);
+          }
           if (helpers.isLive()) helpers.armSettle();
         });
     };
@@ -1089,13 +1098,14 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       end: cancelAndEnd,
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
-      // What IncarnaMind keeps whole of OpenCode's messages (#3955): a question while it waits.
-      // Each call's record counts while it is kept (`keepCall`), a helper's call too, each call of
-      // IncarnaMind's server as its step, each helper's id, and the steps and words of the
-      // conversation as they are told; the rest is read and let go: a call's end and what it
-      // returned, the thinking as it comes past a few thousand characters, a helper's status, what
-      // answers IncarnaMind's own requests, every other update, and another session's.
-      counted: (message) => text(message.method) === "session/request_permission",
+      // IncarnaMind keeps none of OpenCode's messages whole (#3955). A question counts while it
+      // waits on the User (`asking`), each call's record while it is kept (`keepCall`), a helper's
+      // call too, each call of IncarnaMind's server as its step, each helper's id, and the steps and
+      // words of the conversation as they are told; the rest is read and let go: a question once
+      // answered, a call's end and what it returned, the thinking as it comes past a few thousand
+      // characters, a helper's status, what answers IncarnaMind's own requests, every other
+      // update, and another session's.
+      counted: () => false,
       stallMs: run.stallMs,
       busy: () => {
         if (waitingForTools || questions.size > 0 || helpers.hasOpenShell()) return true;

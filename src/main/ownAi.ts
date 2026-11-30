@@ -1276,10 +1276,19 @@ export function createOwnAi({
         progress?.({ kind: "compacting" });
       };
       // Each call of IncarnaMind's server whose input is streaming, by its block in the message,
-      // held until its whole message comes (#3955).
+      // held until its whole message comes, which counts it in its place (#3955). `input` is the
+      // input its block's end told.
       const writing = new Map<
         number,
-        { id: string; name: string; json: string; bytes: number; told: string; at: number }
+        {
+          id: string;
+          name: string;
+          json: string;
+          bytes: number;
+          told: string;
+          at: number;
+          input?: Record<string, unknown>;
+        }
       >();
       const inputOf = (index: number) => `input ${index}`;
       const letGo = (index: number) => {
@@ -1291,7 +1300,7 @@ export function createOwnAi({
         for (const [index, call] of writing) {
           if (call.id === "" || call.id !== part.id) continue;
           letGo(index);
-          progress?.({ kind: "tool", name: call.name, input: object(part.input) });
+          if (!call.input) progress?.({ kind: "tool", name: call.name, input: object(part.input) });
         }
       };
       let thought = "";
@@ -1313,7 +1322,13 @@ export function createOwnAi({
         const block = object(event.content_block);
         const delta = object(event.delta);
         const index = typeof event.index === "number" ? event.index : -1;
-        if (event.type === "message_start") for (const each of [...writing.keys()]) letGo(each);
+        if (event.type === "message_start") {
+          // A call told at its block's end whose whole message never came is kept as its step.
+          for (const [each, call] of [...writing]) {
+            letGo(each);
+            if (call.input) kept.called(call.input);
+          }
+        }
         if (event.type === "content_block_start" && block.type === "tool_use" && ours(block.name)) {
           const name = String(block.name).slice(`mcp__${SERVER}__`.length);
           const id = typeof block.id === "string" ? block.id : "";
@@ -1342,9 +1357,14 @@ export function createOwnAi({
             tellThought(thought.trim());
           }
           const call = writing.get(index);
-          letGo(index);
           const input = call ? parsedInput(call.json) : null;
-          if (call && input) progress?.({ kind: "tool", name: call.name, input });
+          if (!call || !input) letGo(index);
+          else {
+            // Told now, its input still held: its whole message counts it, once (#3955).
+            call.input = input;
+            kept.called();
+            request.progress?.({ kind: "tool", name: call.name, input });
+          }
         } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string") {
           if (delta.thinking === "") return;
           thought = `${thought}${delta.thinking}`.slice(-MAX_THOUGHT_CHARS);

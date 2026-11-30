@@ -1605,6 +1605,18 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     );
   });
 
+  // protects=a question of OpenCode's counts while it waits on the User and is let go once answered, so asks answered one after another never add up to the run's limit, while one past it alone still ends the run (#3955); fails_when=twenty answered asks of 20 kB each end the run as too much under a 100 kB cap, though one at a time is kept, or a 120 kB question waiting is never counted
+  it("lets go of each question once it is answered", async () => {
+    await mode("conv-many-asks");
+    const run = converse({ maxRunBytes: 100_000 });
+    expect(await run.ended).toEqual({ kind: "finished", reply: "Read twenty files." });
+    expect(run.asked).toHaveLength(20);
+
+    await mode("conv-big-ask");
+    const waiting = converse({ maxRunBytes: 100_000, answer: () => new Promise(() => {}) });
+    expect(await waiting.ended).toEqual({ kind: "failed", reason: "too-much" });
+  });
+
   // protects=a limit reached while a helper still works ends the request with that limit's own problem, never as finished with the words said before, and ends the helper with the run so it writes nothing after (#3955); fails_when=the request is shown as finished with "Starting helper.", or the helper writes once the run has ended
   it("ends at a limit hit while a helper works, with the limit's problem, and stops the helper", async () => {
     await mode("conv-helper-open-then-bytes");
