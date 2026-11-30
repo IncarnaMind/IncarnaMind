@@ -8975,7 +8975,15 @@ export const en = {
   "agents.propose.tableTwice":
     "{name} changes a table another change in this call changes too: send the table once, whole, to its name.",
   "agents.propose.tableAndText":
-    "{name} is in a table: send a table alone, which replaces it there, and other text as a change of its own after the table.",
+    "{name} is in a table: send one table alone, which replaces it there, and other text as a change of its own after the table.",
+  "agents.propose.tableWidth":
+    "In {name}, a row has {sent} cells and the table has {expected} columns: send each row with {expected} cells, an empty one as | |.",
+  "agents.propose.tableHandle":
+    "In {name}, {handle} isn’t a footnote or Citation this table or cell holds, or comes twice: keep each [note:n] and [kept:n] once, in its cell, as read_mind gave it. To move one to another cell, send the table whole to its name.",
+  "agents.propose.tableParagraphs":
+    "{names} are one cell’s paragraphs: send that cell with each paragraph’s name before its words, as read_mind gave them, or change each paragraph by its name.",
+  "agents.propose.tableLarge":
+    "So many rows of the table {name} is in change at once that they can’t be told apart: change its rows or cells by their names, or send new rows after a cell.",
   "agents.propose.tableMerged":
     "The table {name} is in has merged cells, so its rows and columns stay as they are: change its cells’ words by their names.",
   "agents.propose.lost":

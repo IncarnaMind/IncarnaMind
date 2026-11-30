@@ -5041,7 +5041,10 @@ export function createAgentAccess(
         const mapWriteError = (error: unknown): never => {
           if (error instanceof ChangeRefused) {
             const line = error.left ? visuals.line(error.left) : "";
-            throw new AgentRefusedError("invalid", t(error.key, { name: error.paragraph, line }));
+            throw new AgentRefusedError(
+              "invalid",
+              t(error.key, { ...error.values, name: error.paragraph, line }),
+            );
           }
           if (!(error instanceof HeldParagraph)) throw error;
           throw new AgentRefusedError(

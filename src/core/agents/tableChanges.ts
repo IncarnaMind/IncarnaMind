@@ -2,12 +2,12 @@
  * What an outside agent's change sends about a table (#3958), read as the table it means: a
  * table sent to the table's name or to one of its cells replaces it there, row by row and cell
  * by cell, and rows sent after it are its rows. Only what differs changes: a cell the agent sent
- * as it read it stays as it is, with its Citations and checks.
+ * as it read it stays as it is, with its Citations and checks. Rows and columns pair by their
+ * words alone; what pairs with nothing is taken out or added, never guessed by its place.
  */
 import {
   delimiterRow,
   looksLikeTable,
-  rowCells,
   type TableAlign,
   tableCellRanges,
   tableStart,
@@ -16,10 +16,14 @@ import {
 export interface ReadCell {
   /** Its place among its row's children in the Note. */
   index: number;
-  /** As the agent read it, its paragraphs' names left out (`cellWords`). */
+  /** As the agent read it, its paragraphs' names and statuses left out. */
   shown: string;
   /** Its paragraphs' places in the reading's `paragraphs`. */
   at: readonly number[];
+  /** Its paragraphs' names, as `at` lists them. */
+  names: readonly string[];
+  /** Each of its paragraphs' words as read, as `at` lists them. */
+  parts: readonly string[];
 }
 
 export interface ReadRow {
@@ -34,11 +38,13 @@ export interface ReadTable {
   rows: readonly ReadRow[];
   /** A cell spans more than one row or column: its rows and columns stay as they are. */
   merged: boolean;
+  /** The statuses read after a cell's names ("(waiting)", whose words they are). */
+  labels: readonly string[];
 }
 
 /** What a change's text is, read as a table's rows. */
 export type TableText =
-  /** A table alone: its heading row, then its rows, each a row's cells' text. */
+  /** A table alone: its heading row, then its rows, each a row's cells' text as sent. */
   | { kind: "table"; rows: string[][]; align: TableAlign[] }
   /** Rows of a table alone, with no heading row under which they make one. */
   | { kind: "rows"; rows: string[][] }
@@ -47,6 +53,9 @@ export type TableText =
   | null;
 
 const PIPE_ROW = /^\s*\|.*\|\s*$/;
+
+const cellsOf = (line: string) =>
+  tableCellRanges(line).map(({ start, end }) => line.slice(start, end));
 
 /** A change's text as a table alone, rows alone, or a table among other text; null with no table rows. */
 export function tableTextOf(text: string): TableText {
@@ -58,10 +67,10 @@ export function tableTextOf(text: string): TableText {
   const kept = lines.slice(first, last + 1);
   const align = tableStart(kept, 0);
   if (align) {
-    const rows = [rowCells(kept[0] ?? "", align.length).cells];
+    const rows = [cellsOf(kept[0] ?? "")];
     for (const line of kept.slice(2)) {
       if (line.trim() === "" || !line.includes("|")) return { kind: "mixed", table: true };
-      rows.push(rowCells(line, align.length).cells);
+      rows.push(cellsOf(line));
     }
     return { kind: "table", rows, align };
   }
@@ -71,39 +80,108 @@ export function tableTextOf(text: string): TableText {
   if (piped.length < kept.length || madeAnywhere || kept.some((line) => delimiterRow(line))) {
     return { kind: "mixed", table: madeAnywhere };
   }
-  return {
-    kind: "rows",
-    rows: kept.map((line) => tableCellRanges(line).map(({ start, end }) => line.slice(start, end))),
-  };
+  return { kind: "rows", rows: kept.map(cellsOf) };
 }
 
 const FENCE = /^\s{0,3}(?:`{3,}|~{3,})/;
+const INLINE_CODE = /(`+)[^`]*?\1/g;
+
+/** Where each table in text starts and ends, by line, outside code. */
+function tablesIn(lines: readonly string[]): { start: number; end: number }[] {
+  const found: { start: number; end: number }[] = [];
+  let code = false;
+  for (let at = 0; at < lines.length; at++) {
+    if (FENCE.test(lines[at] ?? "")) code = !code;
+    if (code || !tableStart(lines, at)) continue;
+    let end = at + 2;
+    while (end < lines.length && (lines[end] ?? "").trim() !== "" && lines[end]?.includes("|")) {
+      end++;
+    }
+    found.push({ start: at, end });
+    at = end - 1;
+  }
+  return found;
+}
 
 /** Whether text holds lines that read as a table's rows outside any table they make, and outside code. */
 export function unmadeRows(text: string): boolean {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const inTables = new Set(
+    tablesIn(lines).flatMap(({ start, end }) =>
+      Array.from({ length: end - start }, (_, at) => start + at),
+    ),
+  );
   let code = false;
-  for (let at = 0; at < lines.length; at++) {
-    const line = lines[at] ?? "";
+  return lines.some((line, at) => {
     if (FENCE.test(line)) code = !code;
-    if (code) continue;
-    if (tableStart(lines, at)) {
-      at += 2;
-      while (at < lines.length && (lines[at] ?? "").trim() !== "" && lines[at]?.includes("|")) at++;
-      at--;
-      continue;
-    }
-    if (looksLikeTable(line)) return true;
-  }
-  return false;
+    return !code && !inTables.has(at) && looksLikeTable(line.replace(INLINE_CODE, ""));
+  });
+}
+
+/** Text holding one table, as the words before it, the table and the words after it; null for any other. */
+export function tablePartsOf(
+  text: string,
+): { before: string; table: string; after: string } | null {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const [table, second] = tablesIn(lines);
+  if (!table || second) return null;
+  const before = lines.slice(0, table.start).join("\n");
+  const after = lines.slice(table.end).join("\n");
+  if (unmadeRows(before) || unmadeRows(after)) return null;
+  return { before, table: lines.slice(table.start, table.end).join("\n"), after };
 }
 
 // A name the agent copied with a cell's words ("¶5 1,150"): the User's own ¶ reads as "\¶".
-const NAME_IN_CELL = /(^|[^\\])¶\d{1,5}[✓✗]?(?=\s|$)/g;
+const NAME_IN_CELL = /(^|[^\\])(¶\d{1,5})[✓✗]?(?=\s|$)/g;
 
-/** A cell's words as two readings of it compare: names left out, spaces as one. */
-export const cellWords = (cell: string): string =>
-  cell.replace(NAME_IN_CELL, "$1").replace(/\s+/g, " ").trim();
+const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * A sent cell's words split at the paragraph names the agent copied with them, each piece's
+ * statuses (`ReadTable.labels`) left out: the first piece has no name when words come before one.
+ */
+export function cellPieces(
+  cell: string,
+  labels: readonly string[],
+): { name: string | null; text: string }[] {
+  const pieces: { name: string | null; text: string }[] = [];
+  let name: string | null = null;
+  let from = 0;
+  const unlabelled = (text: string) => {
+    let rest = text.trim();
+    for (let found = true; found; ) {
+      found = false;
+      for (const label of labels) {
+        if (label === "" || !rest.startsWith(label)) continue;
+        rest = rest.slice(label.length).trim();
+        found = true;
+      }
+    }
+    return rest;
+  };
+  for (const match of cell.matchAll(NAME_IN_CELL)) {
+    const at = match.index + (match[1]?.length ?? 0);
+    pieces.push({ name, text: unlabelled(cell.slice(from, at)) });
+    name = match[2] ?? null;
+    from = match.index + match[0].length;
+  }
+  pieces.push({ name, text: unlabelled(cell.slice(from)) });
+  return pieces.filter((piece, at) => at > 0 || piece.name !== null || piece.text !== "");
+}
+
+/** A cell's words as the agent sent them, any names and statuses it copied with them left out. */
+export const cellText = (cell: string, labels: readonly string[]): string =>
+  cellPieces(cell, labels)
+    .map((piece) => piece.text)
+    .filter((text) => text !== "")
+    .join(" ");
+
+/** A sent cell's words as they compare with a cell's as read (`ReadCell.shown`). */
+export const cellWords = (cell: string, labels: readonly string[]): string =>
+  squash(cellText(cell, labels));
+
+/** A cell's paragraphs' words as read, as they compare with what is sent. */
+export const readWords = (parts: readonly string[]): string => squash(parts.join(" "));
 
 /** One of two sequences' items paired with the other's: in both, only the old one's, or only the new one's. */
 export type Pair =
@@ -111,10 +189,30 @@ export type Pair =
   | { old: number; next: null }
   | { old: null; next: number };
 
+/** Why a table's changes can't be written as sent, for the words that say what to send. */
+export class TableRefused extends Error {
+  constructor(
+    readonly reason: "twice" | "merged" | "width" | "large",
+    readonly paragraph: string,
+    readonly values: Readonly<Record<string, number>> = {},
+  ) {
+    super(`${paragraph}: ${reason}`);
+    this.name = "TableRefused";
+  }
+}
+
+// What one pairing may compare, rows by rows: a table sent whole with thousands of rows moved
+// around would take minutes and more memory than the app has.
+const MOST_COMPARED = 1_000_000;
+
+/** A key no other item's equals: what stands for an empty one, which pairs with nothing. */
+export const alone = (side: "old" | "next", item: number) => `\u0001${side}${item}`;
+
 /**
  * The items of two sequences paired, in order: those with equal keys first, as their longest
- * common run, then each stretch between them by the next key, and what is left by place, the old
- * ones before the new ones in each stretch.
+ * common run, then each stretch between them by the next key. What no key pairs is only the old
+ * one's or only the new one's, the old ones before the new ones in each stretch. Throws
+ * `TableRefused` "large" when a stretch is too long to compare.
  */
 export function pairUp(
   old: readonly number[],
@@ -123,38 +221,60 @@ export function pairUp(
 ): Pair[] {
   const [key, ...rest] = keys;
   if (!key) {
-    const paired: Pair[] = old.map((item, at) => {
-      const other = next[at];
-      return other === undefined ? { old: item, next: null } : { old: item, next: other };
-    });
-    return [...paired, ...next.slice(old.length).map((item) => ({ old: null, next: item }))];
+    return [
+      ...old.map((item): Pair => ({ old: item, next: null })),
+      ...next.map((item): Pair => ({ old: null, next: item })),
+    ];
   }
   const a = old.map((item) => key("old", item));
   const b = next.map((item) => key("next", item));
-  const width = b.length + 1;
-  // runs[i * width + j]: the longest common run of a from i and b from j.
-  const runs = new Array<number>((a.length + 1) * width).fill(0);
+  const pairs: Pair[] = [];
+  const both = (i: number, j: number) => {
+    const was = old[i];
+    const is = next[j];
+    if (was !== undefined && is !== undefined) pairs.push({ old: was, next: is });
+  };
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) {
+    both(head, head);
+    head++;
+  }
+  let tail = 0;
+  while (
+    tail < a.length - head &&
+    tail < b.length - head &&
+    a[a.length - 1 - tail] === b[b.length - 1 - tail]
+  ) {
+    tail++;
+  }
+  const lengthA = a.length - head - tail;
+  const lengthB = b.length - head - tail;
+  if ((lengthA + 1) * (lengthB + 1) > MOST_COMPARED) throw new TableRefused("large", "");
+  const width = lengthB + 1;
+  // runs[i * width + j]: the longest common run of the middles of a from i and b from j.
+  const runs = new Int32Array((lengthA + 1) * width);
   const run = (i: number, j: number) => runs[i * width + j] ?? 0;
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
+  for (let i = lengthA - 1; i >= 0; i--) {
+    for (let j = lengthB - 1; j >= 0; j--) {
       runs[i * width + j] =
-        a[i] === b[j] ? run(i + 1, j + 1) + 1 : Math.max(run(i + 1, j), run(i, j + 1));
+        a[head + i] === b[head + j]
+          ? run(i + 1, j + 1) + 1
+          : Math.max(run(i + 1, j), run(i, j + 1));
     }
   }
-  const pairs: Pair[] = [];
   let i = 0;
   let j = 0;
   let fromI = 0;
   let fromJ = 0;
   const stretch = (toI: number, toJ: number) => {
-    pairs.push(...pairUp(old.slice(fromI, toI), next.slice(fromJ, toJ), rest));
+    pairs.push(
+      ...pairUp(old.slice(head + fromI, head + toI), next.slice(head + fromJ, head + toJ), rest),
+    );
   };
-  while (i < a.length && j < b.length) {
-    const was = old[i];
-    const is = next[j];
-    if (a[i] === b[j] && was !== undefined && is !== undefined) {
+  while (i < lengthA && j < lengthB) {
+    if (a[head + i] === b[head + j]) {
       stretch(i, j);
-      pairs.push({ old: was, next: is });
+      both(head + i, head + j);
       i++;
       j++;
       fromI = i;
@@ -162,7 +282,8 @@ export function pairUp(
     } else if (run(i + 1, j) >= run(i, j + 1)) i++;
     else j++;
   }
-  stretch(a.length, b.length);
+  stretch(lengthA, lengthB);
+  for (let at = tail; at > 0; at--) both(a.length - at, b.length - at);
   return pairs;
 }
 
@@ -175,32 +296,51 @@ export interface TablePlan {
 }
 
 /**
- * How `read` becomes `rows`, the heading row first: columns paired by their heading, rows by all
- * their words, then by their first kept column's, then by place. The heading row is always the
- * heading row.
+ * How `read` becomes `rows`, the heading row first. Columns pair by all their words, then by
+ * their body's, then by their heading's; rows by the words of the columns kept, then by one of
+ * those columns' words at a time. The heading row is always the heading row. Words that pair
+ * with none are a row or column taken out and one added.
  */
 export function planTable(read: ReadTable, rows: readonly (readonly string[])[]): TablePlan {
-  const oldHeads = read.rows[0]?.cells.map((cell) => cell.shown) ?? [];
-  const newHeads = (rows[0] ?? []).map(cellWords);
+  const words = {
+    old: read.rows.map((row) => row.cells.map((cell) => cell.shown)),
+    next: rows.map((row) => row.map((cell) => cellWords(cell, read.labels))),
+  };
+  const keyOf = (value: string, side: "old" | "next", item: number) =>
+    value.replaceAll("\u0000", "") === "" ? alone(side, item) : value;
+  const column = (side: "old" | "next", at: number, from: number) =>
+    keyOf(
+      words[side]
+        .slice(from)
+        .map((row) => row[at] ?? "")
+        .join("\u0000"),
+      side,
+      at,
+    );
+  const widthOf = (side: "old" | "next") => Math.max(0, ...words[side].map((row) => row.length));
   const columns = pairUp(
-    oldHeads.map((_, at) => at),
-    newHeads.map((_, at) => at),
-    [(side, at) => (side === "old" ? (oldHeads[at] ?? "") : (newHeads[at] ?? ""))],
+    Array.from({ length: widthOf("old") }, (_, at) => at),
+    Array.from({ length: widthOf("next") }, (_, at) => at),
+    [
+      (side, at) => column(side, at, 0),
+      (side, at) => column(side, at, 1),
+      (side, at) => keyOf(words[side][0]?.[at] ?? "", side, at),
+    ],
   );
-  const firstKept = columns.find(
-    (pair): pair is { old: number; next: number } => pair.old !== null && pair.next !== null,
+  const kept = columns.flatMap((pair) =>
+    pair.old !== null && pair.next !== null ? [{ old: pair.old, next: pair.next }] : [],
   );
-  const oldWords = (row: number) => read.rows[row]?.cells.map((cell) => cell.shown) ?? [];
-  const newWords = (row: number) => (rows[row] ?? []).map(cellWords);
+  const cellKey = (side: "old" | "next", row: number, at: number) => words[side][row]?.[at] ?? "";
   const body = pairUp(
     read.rows.slice(1).map((_, at) => at + 1),
     rows.slice(1).map((_, at) => at + 1),
     [
-      (side, row) => (side === "old" ? oldWords(row) : newWords(row)).join("\u0000"),
       (side, row) =>
-        firstKept
-          ? ((side === "old" ? oldWords(row)[firstKept.old] : newWords(row)[firstKept.next]) ?? "")
-          : "",
+        keyOf(kept.map((pair) => cellKey(side, row, pair[side])).join("\u0000"), side, row),
+      ...kept.map(
+        (pair) => (side: "old" | "next", row: number) =>
+          keyOf(cellKey(side, row, pair[side]), side, row),
+      ),
     ],
   );
   return { columns, rows: [{ old: 0, next: 0 }, ...body] };
@@ -216,18 +356,6 @@ export function inPlace(plan: TablePlan): boolean {
   const rowsAdded = plan.rows.some((pair) => pair.old === null);
   const rowsRemoved = plan.rows.some((pair) => pair.next === null);
   return !(rowsAdded && columnsRemoved) && !(rowsRemoved && columnsAdded);
-}
-
-/** A cell's words as the agent sent them, any names it copied with them left out. */
-export const cellText = (cell: string): string => cell.replace(NAME_IN_CELL, "$1").trim();
-
-/** A row of `columns` cells: a missing one empty, the text of extra ones kept in the last (`rowCells`). */
-export function widthOf(cells: readonly string[], columns: number): string[] {
-  const extras = cells.slice(columns).filter((cell) => cell.trim() !== "");
-  const row = Array.from({ length: columns }, (_, at) => cells[at] ?? "");
-  if (extras.length > 0 && columns > 0)
-    row[columns - 1] = [row[columns - 1], ...extras].join(" | ");
-  return row;
 }
 
 /** One change to a table among an agent's changes, by the name it was sent to. */
@@ -248,19 +376,12 @@ export type TableOutcome =
   /** Only its cells' own changes: each change goes as it would to any paragraph. */
   | { kind: "cells" };
 
-/** Two of a call's changes change the same table as a whole, or as a whole and in its cells. */
-export class TableTwice extends Error {
-  constructor(readonly paragraph: string) {
-    super(`${paragraph} changes a table another change changes too.`);
-    this.name = "TableTwice";
-  }
-}
-
 /**
  * What one table's changes in a call come to (#3958). A table sent replaces it, and any of its
  * cells' removals go with it. Otherwise each row whose every named cell is removed is taken out,
  * and so is each column, or the table when every cell is; rows sent go in after their cell's row
- * or in its place, and a cell removed alone is emptied.
+ * or in its place, and a cell removed alone is emptied. Every row sent has as many cells as the
+ * table it makes or joins has columns, and a table with merged cells changes only cell by cell.
  */
 export function tableOutcome(read: ReadTable, asks: readonly TableAsk[]): TableOutcome {
   const whole = asks.filter(
@@ -268,20 +389,18 @@ export function tableOutcome(read: ReadTable, asks: readonly TableAsk[]): TableO
   );
   const parts = asks.filter((ask) => ask.kind === "rows" || ask.kind === "cell");
   const [first, second] = whole;
-  if (second) throw new TableTwice(second.name);
+  if (second) throw new TableRefused("twice", second.name);
+  const sized = (name: string, rows: readonly (readonly string[])[], columns: number) => {
+    const wrong = rows.find((row) => row.length !== columns);
+    if (wrong) throw new TableRefused("width", name, { expected: columns, sent: wrong.length });
+  };
   if (first) {
     const [other] = parts;
-    if (other) throw new TableTwice(other.name);
-    if (first.kind === "table") {
-      const columns = first.rows[0]?.length ?? 0;
-      return {
-        kind: "rows",
-        name: first.name,
-        rows: first.rows.map((row) => widthOf(row, columns)),
-        align: first.align,
-      };
-    }
-    return first;
+    if (other) throw new TableRefused("twice", other.name);
+    if (first.kind !== "table") return first;
+    if (read.merged) throw new TableRefused("merged", first.name);
+    sized(first.name, first.rows, first.rows[0]?.length ?? 0);
+    return { kind: "rows", name: first.name, rows: first.rows, align: first.align };
   }
   const removed = new Set(asks.flatMap((ask) => (ask.kind === "remove" ? [ask.paragraph] : [])));
   const gone = (cell: ReadCell) => cell.at.length > 0 && cell.at.every((at) => removed.has(at));
@@ -303,21 +422,28 @@ export function tableOutcome(read: ReadTable, asks: readonly TableAsk[]): TableO
     const inColumn = read.rows.flatMap((row) => row.cells.slice(column, column + 1));
     return inColumn.some(named) && inColumn.filter(named).every(gone);
   });
-  if (rowsSent.length === 0 && !rowGone.includes(true) && !columnGone.includes(true)) {
-    return { kind: "cells" };
-  }
+  const reshaping = asks.find(
+    (ask) =>
+      ask.kind === "rows" ||
+      (ask.kind === "remove" &&
+        read.rows.some(
+          (row, at) => rowGone[at] && row.cells.some((cell) => cell.at.includes(ask.paragraph)),
+        )),
+  );
+  if (read.merged && reshaping) throw new TableRefused("merged", reshaping.name);
+  if (!reshaping && !columnGone.includes(true)) return { kind: "cells" };
   const columns = columnGone.filter((each) => !each).length;
   const replaced = new Map<number, string[][]>();
   const after = new Map<number, string[][]>();
   for (const ask of rowsSent) {
-    const rows = ask.rows.map((row) => widthOf(row, columns));
+    sized(ask.name, ask.rows, columns);
     if (ask.replace) {
-      if (replaced.has(ask.row) || rowGone[ask.row]) throw new TableTwice(ask.name);
-      replaced.set(ask.row, rows);
-    } else after.set(ask.row, [...(after.get(ask.row) ?? []), ...rows]);
+      if (replaced.has(ask.row) || rowGone[ask.row]) throw new TableRefused("twice", ask.name);
+      replaced.set(ask.row, ask.rows);
+    } else after.set(ask.row, [...(after.get(ask.row) ?? []), ...ask.rows]);
   }
   const inReplaced = asks.find((ask) => ask.kind === "cell" && replaced.has(ask.row));
-  if (inReplaced) throw new TableTwice(inReplaced.name);
+  if (inReplaced) throw new TableRefused("twice", inReplaced.name);
   const rows: string[][] = [];
   read.rows.forEach((row, at) => {
     const sent = replaced.get(at);

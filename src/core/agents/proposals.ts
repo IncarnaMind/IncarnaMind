@@ -102,17 +102,21 @@ import {
 import { CITATION_TOKEN } from "./citations";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import {
+  cellPieces,
   cellText,
   cellWords,
   inPlace,
+  type Pair,
   planTable,
   type ReadCell,
   type ReadRow,
   type ReadTable,
+  readWords,
   type TableAsk,
   type TablePlan,
-  TableTwice,
+  TableRefused,
   tableOutcome,
+  tablePartsOf,
   tableTextOf,
   unmadeRows,
 } from "./tableChanges";
@@ -324,16 +328,57 @@ const inlineIdOf = (node: Y.XmlElement): string | null => {
  * (`takeBackOwnIn`), so the agent's rewrite keeps the one it read.
  */
 function heldIds(element: Y.XmlElement): { citations: string[]; footnotes: string[] } {
-  const ids = { citations: [] as string[], footnotes: [] as string[] };
+  const held = heldNodes(element);
+  const ids = (nodes: readonly Y.XmlElement[]) =>
+    nodes.flatMap((node) => {
+      const id = inlineIdOf(node);
+      return id === null ? [] : [id];
+    });
+  return { citations: ids(held.citations), footnotes: ids(held.footnotes) };
+}
+
+/** A paragraph's Citations and footnotes with an id, as `heldIds` lists them. */
+function heldNodes(element: Y.XmlElement): {
+  citations: Y.XmlElement[];
+  footnotes: Y.XmlElement[];
+} {
+  const held = { citations: [] as Y.XmlElement[], footnotes: [] as Y.XmlElement[] };
   for (const { node } of layout(element)) {
     if (!(node instanceof Y.XmlElement)) continue;
     if (readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert") continue;
-    const id = inlineIdOf(node);
-    if (id === null) continue;
-    if (node.nodeName === CITATION_NODE) ids.citations.push(id);
-    else if (node.nodeName === FOOTNOTE_NODE) ids.footnotes.push(id);
+    if (inlineIdOf(node) === null) continue;
+    if (node.nodeName === CITATION_NODE) held.citations.push(node);
+    else if (node.nodeName === FOOTNOTE_NODE) held.footnotes.push(node);
+  }
+  return held;
+}
+
+/**
+ * The ids a table's handles number, across all its cells in order (#3958): a handle a table
+ * sent whole or cell by cell carries names the one footnote or Citation it read, wherever the
+ * row it is in moves.
+ */
+function tableHeldIds(table: Y.XmlElement): { citations: string[]; footnotes: string[] } {
+  const ids = { citations: [] as string[], footnotes: [] as string[] };
+  for (const { element } of textBlocksOf(table)) {
+    const own = heldIds(element);
+    ids.citations.push(...own.citations);
+    ids.footnotes.push(...own.footnotes);
   }
   return ids;
+}
+
+/** The table a paragraph is a cell of, when the reading names it: one with an id (`namedNote`). */
+function namedTableOf(element: Y.XmlElement): Y.XmlElement | null {
+  const table = enclosingTable(element);
+  const id = table?.getAttribute(BLOCK_ID_ATTRIBUTE);
+  return typeof id === "string" && id !== "" ? table : null;
+}
+
+/** What a paragraph's handles number: its own Citations and footnotes, or its table's. */
+function numberingOf(element: Y.XmlElement): { citations: string[]; footnotes: string[] } {
+  const table = namedTableOf(element);
+  return table ? tableHeldIds(table) : heldIds(element);
 }
 
 /**
@@ -370,7 +415,7 @@ function readerOnceIn(
         const { from, to } = wholeOf(element, id);
         const selection = readSelection(changed, from, to);
         const now = held.get(id);
-        return selection.ok ? shownText(selection.selection, words, now && heldIds(now)) : "";
+        return selection.ok ? shownText(selection.selection, words, now && numberingOf(now)) : "";
       };
     }
     return read(blockId);
@@ -468,6 +513,14 @@ export function namedNote(
   const own = words.yours ? options.ownPending : undefined;
   const onceIn = own && own.size > 0 ? readerOnceIn(blocks, own, words) : null;
   const seen = new Set<string>();
+  const numbering = new Map<Y.XmlElement, { citations: string[]; footnotes: string[] }>();
+  const numberedIn = (element: Y.XmlElement) => {
+    const table = namedTableOf(element);
+    if (!table) return undefined;
+    const ids = numbering.get(table) ?? tableHeldIds(table);
+    numbering.set(table, ids);
+    return ids;
+  };
   let titled = false;
   const first = blocks.get(0);
   const opening = first instanceof Y.XmlElement && first.nodeName === NOTE_TAB_NODE;
@@ -543,7 +596,10 @@ export function namedNote(
         yours = changed === null ? "removed" : "changed";
       }
       text =
-        changed ?? (read.ok ? shownText(read.selection, words) : escapeNames(heldWords(element)));
+        changed ??
+        (read.ok
+          ? shownText(read.selection, words, numberedIn(element))
+          : escapeNames(heldWords(element)));
     }
     text = escapeOpening(text);
     if (text.trim() === "") continue;
@@ -597,6 +653,9 @@ export function namedNote(
       )
       .join("\u0001"),
   );
+  const labels = [words.waiting, words.busy, options.users?.wrote, options.users?.changed].filter(
+    (label): label is string => typeof label === "string" && label !== "",
+  );
   const emittedTables = new Set<Y.XmlElement>();
   const shown: { at: number; text: string }[] = [];
   const placeOf = new Map(paragraphs.map((paragraph, index) => [paragraph, index]));
@@ -615,7 +674,7 @@ export function namedNote(
     const at = tableNames.get(table) ?? null;
     const head = at === null ? undefined : paragraphs[at];
     if (head && at !== null) {
-      tables.set(head.blockId, { at, rows: rendered.rows, merged: rendered.merged });
+      tables.set(head.blockId, { at, rows: rendered.rows, merged: rendered.merged, labels });
     }
     const text = [head && [named(head), status(head)].filter(Boolean).join(" "), rendered.text]
       .filter(Boolean)
@@ -868,7 +927,7 @@ function namedTable(
   own: ReadonlySet<string> | undefined,
   placeOf: ReadonlyMap<NamedParagraph, number>,
 ): { text: string; rows: ReadRow[]; merged: boolean } {
-  const lines: string[] = [];
+  const rowLines: string[] = [];
   const rows: ReadRow[] = [];
   let merged = false;
   let columns = 0;
@@ -891,26 +950,29 @@ function namedTable(
       }
       merged ||= Number(cell.getAttribute("colspan") ?? 1) > 1;
       merged ||= Number(cell.getAttribute("rowspan") ?? 1) > 1;
-      const parts: string[] = [];
+      const lines: string[] = [];
       const at: number[] = [];
+      const names: string[] = [];
+      const parts: string[] = [];
       for (const { element } of textBlocksOf(cell)) {
         const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
         const paragraph = typeof id === "string" ? byId.get(id) : undefined;
         if (!paragraph) continue;
-        parts.push(line(paragraph));
+        lines.push(line(paragraph));
         at.push(placeOf.get(paragraph) ?? -1);
+        names.push(paragraph.name);
+        parts.push(escapeTableCell(paragraph.yours === "removed" ? "" : paragraph.text));
       }
-      const shown = escapeTableCell(parts.join(" "));
-      cells.push(shown);
-      read.push({ index: cellIndex, shown: cellWords(shown), at });
+      cells.push(escapeTableCell(lines.join(" ")));
+      read.push({ index: cellIndex, shown: readWords(parts), at, names, parts });
     }
     if (cells.length === 0) continue;
-    if (lines.length === 0) columns = cells.length;
-    lines.push(`| ${cells.join(" | ")} |`);
-    if (lines.length === 1) lines.push(`| ${Array(columns).fill("---").join(" | ")} |`);
+    if (rowLines.length === 0) columns = cells.length;
+    rowLines.push(`| ${cells.join(" | ")} |`);
+    if (rowLines.length === 1) rowLines.push(`| ${Array(columns).fill("---").join(" | ")} |`);
     rows.push({ index: rowIndex, cells: read });
   }
-  return { text: lines.join("\n"), rows, merged };
+  return { text: rowLines.join("\n"), rows, merged };
 }
 
 /** The top-level table an element is in; null when it is in none. */
@@ -1022,10 +1084,16 @@ export class ChangeRefused extends Error {
       | "agents.propose.tableTwice"
       | "agents.propose.tableAndText"
       | "agents.propose.tableMerged"
+      | "agents.propose.tableWidth"
+      | "agents.propose.tableHandle"
+      | "agents.propose.tableParagraphs"
+      | "agents.propose.tableLarge"
       | (typeof REFUSAL_WORDS)[keyof typeof REFUSAL_WORDS]["agent"],
     readonly paragraph: string,
     /** The picture or chart a replacement couldn't put in, which kept the old one (#3429). */
     readonly left: VisualRefused | null = null,
+    /** What else the words name: a handle, or how many cells a row has and should have. */
+    readonly values: Readonly<Record<string, string | number>> = {},
   ) {
     super(`${paragraph}: ${key}`);
     this.name = "ChangeRefused";
@@ -1238,7 +1306,12 @@ export function newBlocks(
     return heldKept(handles.length - 1);
   };
   const holdHandles = (part: string): string =>
-    keeps ? part.replace(HANDLE, (handle) => keep(handle) ?? handle) : part;
+    keeps
+      ? part.replace(
+          HANDLE,
+          (handle) => keep(handle) ?? (keeps.strict ? refuseHandle(name, handle) : handle),
+        )
+      : part;
   const tokens: { token: string; attributes: Attributes | null; held: number; back: number }[] = [];
   const held = new Map<string, number>();
   const hold = (token: string): string => {
@@ -1342,8 +1415,10 @@ export function newBlocks(
     const each = handles[Number(match[1])];
     if (!each) return { before, put: null };
     each.back = true;
+    // A footnote its own paragraph's rewrite takes out carries that removal; a copy kept elsewhere
+    // doesn't.
     const put: NodeJSON = each.footnote
-      ? nodeOf(each.footnote)
+      ? withoutProposal(nodeOf(each.footnote))
       : { type: CITATION_NODE, attrs: withoutNulls(each.citation ?? {}) };
     return { before, put: keeps?.copies ? withIdsOf(put, keeps.copies) : put };
   });
@@ -1624,7 +1699,16 @@ interface Keeps {
    * Citation or footnote under the paragraph's ids while the paragraph stays.
    */
   copies?: () => string;
+  /** A handle it can't keep is refused, never words: a table's, which names one thing once (#3958). */
+  strict?: boolean;
 }
+
+const withoutProposal = (node: NodeJSON): NodeJSON => ({
+  ...node,
+  attrs: Object.fromEntries(
+    Object.entries(node.attrs ?? {}).filter(([key]) => key !== PROPOSAL_ATTRIBUTE),
+  ),
+});
 
 /** `node` with an id of its own, and each Citation and footnote in it one of its own too. */
 function withIdsOf(node: NodeJSON, newId: () => string): NodeJSON {
@@ -1777,7 +1861,7 @@ function writeNamed(
   const tabled = tableChangesIn(blocks, note, asked);
   const changes = tabled.changes;
   const own = options.own;
-  if (!own || own.size === 0) return writeChanges(blocks, note, changes, options, tabled.tables);
+  if (!own || own.size === 0) return writeChanges(blocks, note, changes, options, tabled);
   const opened = openOwn(blocks, own);
   let wrote: Wrote<Written> | null = null;
   try {
@@ -1790,7 +1874,7 @@ function writeNamed(
       const element = elements.get(paragraph.blockId);
       if (element && takeBackOwnIn(blocks, element, own)) tookBack = true;
     }
-    wrote = writeChanges(blocks, note, changes, options, tabled.tables);
+    wrote = writeChanges(blocks, note, changes, options, tabled);
     // Written back as the User had it, a paragraph holds no new Proposal, yet taking the earlier
     // change out is what reaches the Note.
     if (tookBack && !wrote.changed && !refusalOf(wrote)) wrote = { ...wrote, changed: true };
@@ -1805,9 +1889,36 @@ function writeChanges(
   note: NamedNote,
   changes: readonly NamedChange[],
   options: ProposeOptions,
-  tables: readonly TableRows[] = [],
+  { tables, used }: Pick<ReturnType<typeof tableChangesIn>, "tables" | "used"> = {
+    tables: [],
+    used: new Map(),
+  },
 ): Wrote<Written> {
   const elements = namedElements(blocks);
+  // What a table holds is kept by handle once, wherever its changes send it (#3958).
+  const tableKeeps = new Map<Y.XmlElement, Keeps>();
+  const keepsOfTable = (table: Y.XmlElement): Keeps => {
+    const id = table.getAttribute(BLOCK_ID_ATTRIBUTE);
+    const keeps = tableKeeps.get(table) ?? {
+      selection: tableHeldNodes(table),
+      named: new Set(typeof id === "string" ? used.get(id) : []),
+      strict: true,
+    };
+    tableKeeps.set(table, keeps);
+    return keeps;
+  };
+  // Read before any change is written in them, as the agent read them.
+  for (const change of changes) {
+    const at = change.kind === "add" ? change.after : change.at;
+    const paragraph = at === null ? undefined : note.paragraphs[at];
+    const element = paragraph && elements.get(paragraph.blockId);
+    const table = element && (paragraph.table ? element : namedTableOf(element));
+    if (table) keepsOfTable(table);
+  }
+  for (const { at } of tables) {
+    const table = elements.get(note.paragraphs[at]?.blockId ?? "");
+    if (table) keepsOfTable(table);
+  }
   const elementAt = (index: number): { paragraph: NamedParagraph; element: Y.XmlElement } => {
     const paragraph = note.paragraphs[index];
     const element = paragraph ? elements.get(paragraph.blockId) : undefined;
@@ -1840,10 +1951,13 @@ function writeChanges(
     const { paragraph, element } = elementAt(change.at);
     if (paragraph.held) throw new HeldParagraph(paragraph, paragraph.held);
     if (paragraph.visual || paragraph.table) {
+      const keeps = paragraph.table ? keepsOfTable(element) : undefined;
+      if (keeps) keepsAt.set(change.at, keeps);
       replaces.push({
         element,
         name: paragraph.name,
         text: change.kind === "remove" ? "" : change.text,
+        ...(keeps && { keeps }),
       });
       continue;
     }
@@ -1944,26 +2058,51 @@ function writeChanges(
     else tallyCiting(placed, element, options.request, -1);
     replaceWhole(element, made.nodes);
   }
-  const reshaped = tables.map((each) => {
-    const { paragraph, element } = elementAt(each.at);
-    return writeTableRows(
-      blocks,
-      element,
-      paragraph,
-      each,
-      options,
-      placed,
-      (texts, header, align, name) => {
-        const made = newBlocks(pipeRow(texts, align), name, options);
+  // A table's new cells are made from their words, keeping by handle what the table holds.
+  const cellMaker =
+    (keeps: Keeps): CellMaker =>
+    (texts, header, align, name) => {
+      let attrs: NodeJSON["attrs"];
+      const content = texts.flatMap((text) => {
+        const made = newBlocks(pipeRow([text], [align]), name, options, null, keeps);
         citedAnew.push(...made.cited);
         leftOut.push(...made.refused);
-        const row = made.nodes[0]?.content?.[0];
-        return (row?.content ?? []).map((cell) => ({
-          ...cell,
-          type: header ? "tableHeader" : "tableCell",
-        }));
-      },
+        tallyBack(placed, made.kept, options.request);
+        const cell = made.nodes[0]?.content?.[0]?.content?.[0];
+        attrs ??= cell?.attrs;
+        return cell?.content ?? [];
+      });
+      return {
+        type: header ? "tableHeader" : "tableCell",
+        ...(attrs && { attrs }),
+        content: content.length > 0 ? content : [{ type: "paragraph" }],
+      };
+    };
+  const reshaped = tables.flatMap((each) => {
+    const { paragraph, element } = elementAt(each.at);
+    const keeps = keepsOfTable(element);
+    if (!each.whole) {
+      // Beside the cells it keeps, a new cell is a change of its own: what it keeps is a copy (#1933).
+      const copies = cellMaker({ ...keeps, copies: options.newId });
+      return [writeTableRows(blocks, element, paragraph, each, options, placed, keeps, copies)];
+    }
+    const others = [...pendingIn(element)].some(
+      (request) => request !== options.request && !options.own?.has(request),
     );
+    if (others) throw new HeldParagraph(paragraph, "waiting");
+    const around = (text: string) => {
+      if (text.trim() === "") return [];
+      const made = newBlocks(text, each.name, options, null, keeps);
+      citedAnew.push(...made.cited);
+      leftOut.push(...made.refused);
+      tallyBack(placed, made.kept, options.request);
+      return made.nodes;
+    };
+    tallyCiting(placed, element, options.request, -1);
+    const before = around(each.whole.before);
+    const table = replacedTable(element, each, placed, keeps, cellMaker(keeps));
+    replaceWhole(element, [...before, table, ...around(each.whole.after)]);
+    return [];
   });
   // A chart drawn from a table these changes correct is drawn again from it, as Update draws it.
   const corrected = new Map<unknown, Y.XmlElement>();
@@ -1996,7 +2135,9 @@ function writeChanges(
   }
   const additions = [...adds.entries()].map(([after, texts]) => {
     const anchor = after === null ? null : elementAt(after);
-    const keeps = after === null ? undefined : keepsAt.get(after);
+    const inTable =
+      anchor && (anchor.paragraph.table ? anchor.element : namedTableOf(anchor.element));
+    const keeps = after === null ? undefined : inTable ? keepsOfTable(inTable) : keepsAt.get(after);
     const name = `${anchor?.paragraph.name ?? "¶0"}+`;
     // Rows that make no table would land as words: a table's rows go after one of its cells.
     if (texts.some((text) => unmadeRows(withoutName(text)))) {
@@ -2038,6 +2179,63 @@ function writeChanges(
   };
 }
 
+/** A table's footnotes and Citations as its handles number them (`tableHeldIds`), to keep by handle. */
+function tableHeldNodes(table: Y.XmlElement): Pick<Selection, "citations" | "footnotes"> {
+  const held = { citations: [] as Attributes[], footnotes: [] as Y.XmlElement[] };
+  for (const { element } of textBlocksOf(table)) {
+    const own = heldNodes(element);
+    for (const node of own.citations) {
+      const { [PROPOSAL_ATTRIBUTE]: _waiting, ...attributes } = node.getAttributes();
+      held.citations.push({ ...attributes, [BLOCK_ID_ATTRIBUTE]: inlineIdOf(node) });
+    }
+    held.footnotes.push(...own.footnotes);
+  }
+  return held;
+}
+
+/** The handles of a table's numbering (`tableHeldIds`) that keep what an element of it holds. */
+function handlesHeldIn(element: Y.XmlElement, ids: TableIds): string[] {
+  return textBlocksOf(element).flatMap(({ element: paragraph }) => {
+    const own = heldIds(paragraph);
+    return [
+      ...own.footnotes.map((id) => handleKey("note", ids.footnotes.indexOf(id) + 1)),
+      ...own.citations.map((id) => handleKey("kept", ids.citations.indexOf(id) + 1)),
+    ];
+  });
+}
+
+type TableIds = ReturnType<typeof tableHeldIds>;
+
+/** The keys of the handles in `text` as its table numbers them; refuses one it numbers nothing by. */
+function handlesOf(text: string, ids: TableIds, name: string): string[] {
+  return [...text.matchAll(HANDLE)].map((match) => {
+    const n = Number(match[2]);
+    const known = match[1] === "note" ? ids.footnotes[n - 1] : ids.citations[n - 1];
+    if (known === undefined) refuseHandle(name, match[0]);
+    return handleKey(match[1] ?? "", n);
+  });
+}
+
+function refuseHandle(name: string, handle: string): never {
+  throw new ChangeRefused("agents.propose.tableHandle", name, null, { handle });
+}
+
+/**
+ * A cell paragraph's text with each handle its table numbers (`tableHeldIds`) numbered as the
+ * paragraph numbers its own, as its rewrite keeps them; null when one is another paragraph's.
+ */
+function ownHandles(text: string, table: TableIds, paragraph: TableIds): string | null {
+  let foreign = false;
+  const own = text.replace(HANDLE, (whole, kind: string, n: string) => {
+    const list = kind === "note" ? "footnotes" : "citations";
+    const id = table[list][Number(n) - 1];
+    const at = id === undefined ? -1 : paragraph[list].indexOf(id);
+    if (at < 0) foreign = true;
+    return at < 0 ? whole : handle(kind === "note" ? "note" : "kept", at + 1);
+  });
+  return foreign ? null : own;
+}
+
 /** The Note's named Blocks by id: its paragraphs and headings, pictures and charts, and the tables they are in. */
 function namedElements(blocks: Y.XmlFragment): Map<string, Y.XmlElement> {
   const elements = new Map<string, Y.XmlElement>();
@@ -2059,29 +2257,75 @@ interface TableRows {
   at: number;
   read: ReadTable;
   plan: TablePlan;
-  /** Its rows as the changes leave them, the heading row first. */
+  /** Its rows as the changes leave them, the heading row first, each cell as sent. */
   rows: readonly (readonly string[])[];
   align: readonly TableAlign[] | null;
   name: string;
+  /** Cells it keeps whose words are written anew, by "row,cell" of `read`: each paragraph's words. */
+  rebuilt: ReadonlyMap<string, readonly string[]>;
+  /** Replaced whole as one change, with the words sent before and after it. */
+  whole: { before: string; after: string } | null;
+}
+
+const TABLE_REFUSALS = {
+  twice: "agents.propose.tableTwice",
+  merged: "agents.propose.tableMerged",
+  width: "agents.propose.tableWidth",
+  large: "agents.propose.tableLarge",
+} as const;
+
+/** `TableRefused` in the words that say what to send. */
+function tableRefusal(error: unknown, name: string): unknown {
+  if (!(error instanceof TableRefused)) return error;
+  return new ChangeRefused(
+    TABLE_REFUSALS[error.reason],
+    error.paragraph || name,
+    null,
+    error.values,
+  );
 }
 
 /**
  * A call's changes with those that change a table as one (#3958) read as what they mean: each of
  * its cells' own changes, and the rows and columns `writeTableRows` adds and takes out. One taken
  * out whole is its name's removal; one whose rows and columns can't each change in place is
- * replaced whole, as a table sent to its name in words of another kind is.
+ * replaced whole. A handle carried in a table names what the table holds wherever it is sent,
+ * once (`tableHeldIds`); `used` are those that stay where they were, for no other to keep again.
  */
 function tableChangesIn(
   blocks: Y.XmlFragment,
   note: NamedNote,
   changes: readonly NamedChange[],
-): { changes: NamedChange[]; tables: TableRows[] } {
-  if (note.tables.size === 0) return { changes: [...changes], tables: [] };
+): { changes: NamedChange[]; tables: TableRows[]; used: Map<string, Set<string>> } {
+  const used = new Map<string, Set<string>>();
+  if (note.tables.size === 0) return { changes: [...changes], tables: [], used };
   const elements = namedElements(blocks);
-  const asked = new Map<number, { read: ReadTable; asks: TableAsk[]; removes: NamedChange[] }>();
+  const asked = new Map<
+    number,
+    {
+      id: string;
+      read: ReadTable;
+      asks: TableAsk[];
+      removes: NamedChange[];
+      before: string;
+      after: string;
+    }
+  >();
   const out: NamedChange[] = [];
-  const heading = (cells: readonly string[] | undefined) =>
-    (cells ?? []).map(cellWords).join("\u0000");
+  const idsOf = new Map<string, TableIds>();
+  const tableIds = (id: string) => {
+    const table = elements.get(id);
+    const ids = idsOf.get(id) ?? (table ? tableHeldIds(table) : { citations: [], footnotes: [] });
+    idsOf.set(id, ids);
+    return ids;
+  };
+  const usedIn = (id: string) => {
+    const keys = used.get(id) ?? new Set<string>();
+    used.set(id, keys);
+    return keys;
+  };
+  const heading = (cells: readonly string[] | undefined, labels: readonly string[]) =>
+    (cells ?? []).map((cell) => cellWords(cell, labels)).join("\u0000");
   for (const change of changes) {
     const index = change.kind === "add" ? change.after : change.at;
     const paragraph = index === null ? undefined : note.paragraphs[index];
@@ -2089,11 +2333,18 @@ function tableChangesIn(
     const table = element && (paragraph.table ? element : enclosingTable(element));
     const tableId = table?.getAttribute(BLOCK_ID_ATTRIBUTE);
     const read = typeof tableId === "string" ? note.tables.get(tableId) : undefined;
-    if (index === null || !paragraph || !read) {
+    if (index === null || !paragraph || !element || !read || typeof tableId !== "string") {
       out.push(change);
       continue;
     }
-    const entry = asked.get(read.at) ?? { read, asks: [], removes: [] };
+    const entry = asked.get(read.at) ?? {
+      id: tableId,
+      read,
+      asks: [],
+      removes: [],
+      before: "",
+      after: "",
+    };
     asked.set(read.at, entry);
     const row = paragraph.table
       ? read.rows.length - 1
@@ -2108,14 +2359,19 @@ function tableChangesIn(
       entry.removes.push(change);
       continue;
     }
-    const sent = tableTextOf(withoutName(change.text));
+    const text = withoutName(change.text);
+    const sent = tableTextOf(text);
     if (change.kind === "add") {
       // A table sent after one of its own cells under the same heading row is more of its rows.
       const rows =
         sent?.kind === "rows"
           ? sent.rows
           : sent?.kind === "table" &&
-              heading(sent.rows[0]) === heading(read.rows[0]?.cells.map((cell) => cell.shown))
+              heading(sent.rows[0], read.labels) ===
+                heading(
+                  read.rows[0]?.cells.map((cell) => cell.shown),
+                  read.labels,
+                )
             ? sent.rows.slice(1)
             : null;
       if (rows && row >= 0) entry.asks.push({ kind: "rows", name, row, replace: false, rows });
@@ -2125,128 +2381,159 @@ function tableChangesIn(
     if (sent?.kind === "table") {
       entry.asks.push({ kind: "table", name, rows: sent.rows, align: sent.align });
     } else if (paragraph.table) {
-      if (sent?.kind === "rows") throw new ChangeRefused("agents.propose.table", name);
-      entry.asks.push({ kind: "whole", name, text: change.text });
+      if (sent?.kind === "rows" || (sent?.kind === "mixed" && !sent.table) || unmadeRows(text)) {
+        throw new ChangeRefused("agents.propose.table", name);
+      }
+      const parts = sent?.kind === "mixed" ? tablePartsOf(text) : null;
+      const inner = parts && tableTextOf(parts.table);
+      if (sent?.kind === "mixed" && (!parts || inner?.kind !== "table")) {
+        throw new ChangeRefused("agents.propose.tableAndText", name);
+      }
+      if (parts && inner?.kind === "table") {
+        entry.asks.push({ kind: "table", name, rows: inner.rows, align: inner.align });
+        entry.before = parts.before;
+        entry.after = parts.after;
+      } else entry.asks.push({ kind: "whole", name, text: change.text });
     } else if (sent?.kind === "rows" && row >= 0) {
       entry.asks.push({ kind: "rows", name, row, replace: true, rows: sent.rows });
     } else if (sent?.kind === "mixed" && sent.table) {
       throw new ChangeRefused("agents.propose.tableAndText", name);
     } else {
+      // A cell's own rewrite keeps by handle only what its paragraph holds, as its own numbers.
+      const own = ownHandles(change.text, tableIds(tableId), heldIds(element));
+      const keys = handlesOf(change.text, tableIds(tableId), name);
+      if (own === null) {
+        const foreign = [...change.text.matchAll(HANDLE)].find(
+          (match) => ownHandles(match[0], tableIds(tableId), heldIds(element)) === null,
+        );
+        refuseHandle(name, foreign?.[0] ?? "");
+      }
+      for (const key of keys) usedIn(tableId).add(key);
       entry.asks.push({ kind: "cell", name, row });
-      out.push(change);
+      out.push({ ...change, text: own });
     }
   }
   const tables: TableRows[] = [];
-  for (const { read, asks, removes } of asked.values()) {
-    const outcome = (() => {
-      try {
-        return tableOutcome(read, asks);
-      } catch (error) {
-        if (error instanceof TableTwice) {
-          throw new ChangeRefused("agents.propose.tableTwice", error.paragraph);
-        }
-        throw error;
-      }
-    })();
-    if (outcome.kind === "cells") out.push(...removes);
-    else if (outcome.kind === "remove-table") out.push({ kind: "remove", at: read.at });
-    else if (outcome.kind === "whole") {
-      out.push({ kind: "rewrite", at: read.at, text: outcome.text });
-    } else if (read.merged) {
-      out.push(...mergedCellChanges(read, outcome.rows, outcome.name));
-    } else {
-      const plan = planTable(read, outcome.rows);
-      if (!inPlace(plan)) {
-        out.push({ kind: "rewrite", at: read.at, text: pipeTable(outcome.rows, outcome.align) });
+  for (const { id, read, asks, removes, before, after } of asked.values()) {
+    const named = asks.find((ask) => ask.kind !== "cell")?.name ?? asks[0]?.name ?? "";
+    let outcome: ReturnType<typeof tableOutcome>;
+    let plan: TablePlan;
+    try {
+      outcome = tableOutcome(read, asks);
+      if (outcome.kind !== "rows") {
+        if (outcome.kind === "cells") out.push(...removes);
+        else if (outcome.kind === "remove-table") out.push({ kind: "remove", at: read.at });
+        else out.push({ kind: "rewrite", at: read.at, text: outcome.text });
         continue;
       }
-      out.push(...cellChanges(read, plan, outcome.rows));
-      if (reshapes(read, plan, outcome.rows)) {
-        tables.push({ at: read.at, read, plan, ...outcome });
+      plan = planTable(read, outcome.rows);
+    } catch (error) {
+      throw tableRefusal(error, named);
+    }
+    const ids = tableIds(id);
+    const keys = [...outcome.rows.flat(), before, after].flatMap((text) =>
+      handlesOf(text, ids, outcome.name),
+    );
+    const twice = keys.find((key, at) => keys.indexOf(key) !== at);
+    if (twice) refuseHandle(outcome.name, `[${twice}]`);
+    if (!inPlace(plan) || before.trim() !== "") {
+      tables.push({
+        at: read.at,
+        read,
+        plan,
+        ...outcome,
+        rebuilt: new Map(),
+        whole: { before, after },
+      });
+      continue;
+    }
+    const rebuilt = new Map<string, readonly string[]>();
+    const tableElement = elements.get(id);
+    for (const rowPair of plan.rows) {
+      if (rowPair.old === null || rowPair.next === null) continue;
+      for (const columnPair of plan.columns) {
+        if (columnPair.old === null || columnPair.next === null) continue;
+        const cell = read.rows[rowPair.old]?.cells[columnPair.old];
+        const sentCell = outcome.rows[rowPair.next]?.[columnPair.next];
+        if (!cell || sentCell === undefined) continue;
+        const work = cellWork(cell, sentCell, read, note, elements, ids, outcome.name);
+        if (work.kind === "rebuilt") rebuilt.set(`${rowPair.old},${columnPair.old}`, work.texts);
+        else {
+          out.push(...work.changes);
+          for (const key of work.used) usedIn(id).add(key);
+        }
       }
     }
+    if (after.trim() !== "") out.push({ kind: "add", after: read.at, text: after });
+    const reshaped =
+      rebuilt.size > 0 ||
+      plan.rows.some((pair) => pair.old === null || pair.next === null) ||
+      plan.columns.some((pair) => pair.old === null || pair.next === null);
+    if (reshaped && tableElement) {
+      tables.push({ at: read.at, read, plan, ...outcome, rebuilt, whole: null });
+    }
   }
-  return { changes: out, tables };
-}
-
-/** A cell's own change, as its paragraphs take it: none when it is sent as it was read. */
-function cellChange(cell: ReadCell, sent: string): NamedChange[] {
-  const text = cellText(sent);
-  if (cellWords(text) === cell.shown) return [];
-  const [first, ...others] = cell.at;
-  if (first === undefined) return [];
-  return [
-    text === "" ? { kind: "remove", at: first } : { kind: "rewrite", at: first, text },
-    ...others.map((at): NamedChange => ({ kind: "remove", at })),
-  ];
-}
-
-/** Each kept cell's own change, by the columns and rows `plan` pairs. */
-function cellChanges(
-  read: ReadTable,
-  plan: TablePlan,
-  rows: readonly (readonly string[])[],
-): NamedChange[] {
-  return plan.rows.flatMap((row) =>
-    row.old === null || row.next === null
-      ? []
-      : plan.columns.flatMap((column) => {
-          const cell = column.old === null ? undefined : read.rows[row.old]?.cells[column.old];
-          const sent = column.next === null ? undefined : rows[row.next]?.[column.next];
-          return cell && sent !== undefined ? cellChange(cell, sent) : [];
-        }),
-  );
-}
-
-/** Whether `plan` adds or takes out a row or column, or writes in a cell with no words yet. */
-function reshapes(read: ReadTable, plan: TablePlan, rows: readonly (readonly string[])[]): boolean {
-  if (plan.rows.some((row) => row.old === null || row.next === null)) return true;
-  if (plan.columns.some((column) => column.old === null || column.next === null)) return true;
-  return emptyCellsWritten(read, plan, rows).length > 0;
-}
-
-/** The cells with no words that `rows` writes words in: by row and cell of `read`, with their words. */
-function emptyCellsWritten(
-  read: ReadTable,
-  plan: TablePlan,
-  rows: readonly (readonly string[])[],
-): { row: number; cell: number; text: string }[] {
-  return plan.rows.flatMap((row) =>
-    row.old === null || row.next === null
-      ? []
-      : plan.columns.flatMap((column) => {
-          if (column.old === null || column.next === null || row.old === null) return [];
-          const cell = read.rows[row.old]?.cells[column.old];
-          const text = cellText(rows[row.next ?? 0]?.[column.next] ?? "");
-          return cell && cell.at.length === 0 && text !== ""
-            ? [{ row: row.old, cell: column.old, text }]
-            : [];
-        }),
-  );
+  return { changes: out, tables, used };
 }
 
 /**
- * A table with merged cells, changed only in its cells' words: each sent cell is the one in its
- * place. Rows or columns added or taken out, or words for a cell with none, are refused.
+ * What becomes of a cell a table sent keeps, by its words as sent: nothing when they are as read,
+ * its paragraphs' own changes when each keeps only what it holds, or its words written anew
+ * (`rebuilt`) when it had none or they keep what another cell holds. A cell of more than one
+ * paragraph is sent with their names, as read, for each to keep its own words.
  */
-function mergedCellChanges(
+function cellWork(
+  cell: ReadCell,
+  sent: string,
   read: ReadTable,
-  rows: readonly (readonly string[])[],
+  note: NamedNote,
+  elements: ReadonlyMap<string, Y.XmlElement>,
+  ids: TableIds,
   name: string,
-): NamedChange[] {
-  const fits =
-    rows.length === read.rows.length &&
-    rows.every((row, at) => {
-      const cells = read.rows[at]?.cells ?? [];
-      return (
-        row.slice(cells.length).every((cell) => cellText(cell) === "") &&
-        cells.every((cell, column) => cell.at.length > 0 || cellText(row[column] ?? "") === "")
-      );
+):
+  | { kind: "changes"; changes: NamedChange[]; used: string[] }
+  | { kind: "rebuilt"; texts: string[] } {
+  const keysOf = (text: string) => handlesOf(text, ids, name);
+  if (cellWords(sent, read.labels) === cell.shown) {
+    return { kind: "changes", changes: [], used: keysOf(cell.shown) };
+  }
+  const pieces = cellPieces(sent, read.labels);
+  const text = cellText(sent, read.labels);
+  if (text === "") {
+    return {
+      kind: "changes",
+      changes: cell.at.map((at): NamedChange => ({ kind: "remove", at })),
+      used: [],
+    };
+  }
+  if (cell.at.length === 0) return { kind: "rebuilt", texts: [text] };
+  const sameNames =
+    pieces.length === cell.names.length &&
+    pieces.every((piece, at) => piece.name === cell.names[at]);
+  if (cell.at.length > 1 && !sameNames) {
+    throw new ChangeRefused("agents.propose.tableParagraphs", cell.names[0] ?? name, null, {
+      names: cell.names.join(", "),
     });
-  if (!fits) throw new ChangeRefused("agents.propose.tableMerged", name);
-  return read.rows.flatMap((row, at) =>
-    row.cells.flatMap((cell, column) => cellChange(cell, rows[at]?.[column] ?? "")),
-  );
+  }
+  const texts = cell.at.length === 1 ? [text] : pieces.map((piece) => piece.text);
+  const own = texts.map((each, at) => {
+    const paragraph = note.paragraphs[cell.at[at] ?? -1];
+    const element = paragraph && elements.get(paragraph.blockId);
+    return element ? ownHandles(each, ids, heldIds(element)) : null;
+  });
+  if (own.some((each) => each === null)) return { kind: "rebuilt", texts };
+  return {
+    kind: "changes",
+    changes: own.flatMap((each, at): NamedChange[] => {
+      const paragraph = cell.at[at];
+      if (paragraph === undefined || each === null) return [];
+      if (readWords([texts[at] ?? ""]) === readWords([cell.parts[at] ?? ""])) return [];
+      return each === ""
+        ? [{ kind: "remove", at: paragraph }]
+        : [{ kind: "rewrite", at: paragraph, text: each }];
+    }),
+    used: texts.flatMap(keysOf),
+  };
 }
 
 const delimiterOf = (align: TableAlign) =>
@@ -2256,16 +2543,92 @@ const delimiterOf = (align: TableAlign) =>
 const pipeRow = (texts: readonly string[], align: readonly TableAlign[] | null) =>
   `| ${texts.join(" | ")} |\n| ${texts.map((_, at) => delimiterOf(align?.[at] ?? null)).join(" | ")} |`;
 
-/** Rows as a pipe table, the first its heading row. */
-function pipeTable(rows: readonly (readonly string[])[], align: readonly TableAlign[] | null) {
-  const [heading = [], ...body] = rows;
-  return [pipeRow(heading, align), ...body.map((row) => `| ${row.join(" | ")} |`)].join("\n");
+/**
+ * A cell moved to a new place as one change with its old place's removal: its words and all they
+ * hold as they were, its paragraphs with ids of their own.
+ */
+function movedCell(cell: Y.XmlElement, type: "tableHeader" | "tableCell"): NodeJSON {
+  const renewed = (node: NodeJSON): NodeJSON => {
+    if (node.type === CITATION_NODE || node.type === FOOTNOTE_NODE) return node;
+    const attrs = Object.fromEntries(
+      Object.entries(node.attrs ?? {}).filter(
+        ([key]) => key !== BLOCK_ID_ATTRIBUTE && key !== PROPOSAL_ATTRIBUTE,
+      ),
+    );
+    return {
+      ...node,
+      attrs,
+      ...(node.content && { content: node.content.map(renewed) }),
+    };
+  };
+  return { ...renewed(nodeOf(cell)), type };
+}
+
+/** Makes a new cell from its paragraphs' words as sent, keeping by handle what its table holds. */
+type CellMaker = (
+  texts: readonly string[],
+  header: boolean,
+  align: TableAlign,
+  name: string,
+) => NodeJSON;
+
+/** A cell of `read` by its row and place there, as the Note holds it. */
+function readCellAt(table: Y.XmlElement, read: ReadTable, row: number, cell: number) {
+  const rowElement = table.get(read.rows[row]?.index ?? -1);
+  if (!(rowElement instanceof Y.XmlElement)) return null;
+  const element = rowElement.get(read.rows[row]?.cells[cell]?.index ?? -1);
+  return element instanceof Y.XmlElement ? element : null;
 }
 
 /**
- * Adds and takes out a table's rows and columns as `work` plans them (#3958), each its own change
- * for the User to decide, and writes words in its cells that had none: what the cells it keeps
- * hold stays as it is. `cells` makes new cells' Blocks from their words.
+ * A table sent whole that can't change row by row and column by column in place, as the table
+ * that replaces it: each cell sent as one read is that cell moved, with all it holds, and each
+ * other is made from its words (`make`).
+ */
+function replacedTable(
+  table: Y.XmlElement,
+  work: TableRows,
+  placed: CitingNodes,
+  keeps: Keeps,
+  make: CellMaker,
+): NodeJSON {
+  const { read, rows, align, name } = work;
+  const ids = tableHeldIds(table);
+  const unused = read.rows.flatMap((row, at) =>
+    row.cells.map((cell, place) => ({ shown: cell.shown, row: at, place })),
+  );
+  return {
+    type: "table",
+    content: rows.map((row, at) => ({
+      type: "tableRow",
+      content: row.map((sent, column) => {
+        const header = at === 0;
+        const words = cellWords(sent, read.labels);
+        const found = unused.findIndex((each) => each.shown === words);
+        const source = found >= 0 ? unused[found] : undefined;
+        const element = source && readCellAt(table, read, source.row, source.place);
+        if (source && element) {
+          unused.splice(found, 1);
+          for (const key of handlesHeldIn(element, ids)) keeps.named.add(key);
+          tallyCiting(placed, element, "", 1);
+          return movedCell(element, header ? "tableHeader" : "tableCell");
+        }
+        const pieces = cellPieces(sent, read.labels);
+        const texts = pieces.some((piece) => piece.name !== null)
+          ? pieces.map((piece) => piece.text)
+          : [cellText(sent, read.labels)];
+        return make(texts, header, align?.[column] ?? null, name);
+      }),
+    })),
+  };
+}
+
+/**
+ * Adds and takes out a table's rows and columns as `work` plans them (#3958), each row and each
+ * cell of a column its own change for the User to decide, and writes anew the cells `work`
+ * rebuilds: what the cells it keeps hold stays as it is. A row or column sent as one taken out,
+ * elsewhere, moves there, each of its parts one change with all it holds. `make` makes new cells
+ * from their words.
  */
 function writeTableRows(
   blocks: Y.XmlFragment,
@@ -2274,12 +2637,8 @@ function writeTableRows(
   work: TableRows,
   options: ProposeOptions,
   placed: CitingNodes,
-  cells: (
-    texts: readonly string[],
-    header: boolean,
-    align: readonly TableAlign[] | null,
-    name: string,
-  ) => NodeJSON[],
+  keeps: Keeps,
+  make: CellMaker,
 ): Y.XmlElement {
   const { read, plan, rows, name } = work;
   const own = options.own;
@@ -2287,26 +2646,32 @@ function writeTableRows(
     (request) => request !== options.request && !own?.has(request),
   );
   if (others) throw new HeldParagraph(paragraph, "waiting");
-  const proposal = (kind: "insert" | "delete", element?: Y.XmlElement) =>
-    blockProposal(
-      { id: options.newId(), request: options.request },
-      kind,
-      element ? targetText(element) : "",
-    );
-  const remove = (element: Y.XmlElement | null) => {
+  const ids = tableHeldIds(table);
+  // What one change takes out is in one piece, and each of its parts records all it takes out,
+  // whichever comes first (`outOfDateProposals`).
+  const remove = (
+    element: Y.XmlElement | null,
+    id: string,
+    all = element ? targetText(element) : "",
+  ) => {
     if (!element) return;
     if (own) takeBackOwnIn(blocks, element, own);
     tallyCiting(placed, element, options.request, -1);
-    setProposal(element, proposal("delete", element));
+    setProposal(element, blockProposal({ id, request: options.request }, "delete", all));
   };
   const insertAfter = (
     parent: Y.XmlElement,
     previous: Y.XmlElement | null,
     node: NodeJSON,
+    id: string,
+    all = "",
   ): Y.XmlElement => {
     const element = createElement({
       ...node,
-      attrs: { ...node.attrs, [PROPOSAL_ATTRIBUTE]: proposal("insert") },
+      attrs: {
+        ...node.attrs,
+        [PROPOSAL_ATTRIBUTE]: blockProposal({ id, request: options.request }, "insert", all),
+      },
     });
     parent.insert(previous ? parent.toArray().indexOf(previous) + 1 : 0, [element]);
     return element;
@@ -2315,65 +2680,127 @@ function writeTableRows(
     const element = table.get(row.index);
     return element instanceof Y.XmlElement ? element : null;
   });
-  const cellAt = (row: number, cell: number) => {
-    const index = read.rows[row]?.cells[cell]?.index;
-    const element = index === undefined ? undefined : rowElements[row]?.get(index);
-    return element instanceof Y.XmlElement ? element : null;
-  };
+  const cellAt = (row: number, cell: number) => readCellAt(table, read, row, cell);
   const headingAlign = plan.columns.map((column) => {
     if (column.next !== null && work.align) return work.align[column.next] ?? null;
     const align = column.old === null ? undefined : cellAt(0, column.old)?.getAttribute("align");
     return align === "left" || align === "center" || align === "right" ? align : null;
   });
-  for (const { row, cell, text } of emptyCellsWritten(read, plan, rows)) {
-    const element = cellAt(row, cell);
-    const column = plan.columns.findIndex((each) => each.old === cell);
-    const [made] = cells([text], row === 0, [headingAlign[column] ?? null], name);
-    if (!element || !made) continue;
-    const empty = element.toArray().filter((child) => child instanceof Y.XmlElement);
+  const sentWords = (row: number, column: number) =>
+    cellWords(rows[row]?.[column] ?? "", read.labels);
+  const madeCell = (row: number, column: number, header: boolean) =>
+    make(
+      [cellText(rows[row]?.[column] ?? "", read.labels)],
+      header,
+      headingAlign[plan.columns.findIndex((each) => each.next === column)] ?? null,
+      name,
+    );
+  const moved = (from: Y.XmlElement | null, header: boolean): NodeJSON => {
+    if (!from) throw new Error(`A cell of ${name} to move isn't in the Note.`);
+    for (const key of handlesHeldIn(from, ids)) keeps.named.add(key);
+    tallyCiting(placed, from, "", 1);
+    return movedCell(from, header ? "tableHeader" : "tableCell");
+  };
+
+  for (const [at, texts] of work.rebuilt) {
+    const [row = -1, place = -1] = at.split(",").map(Number);
+    const element = cellAt(row, place);
+    if (!element) throw new Error(`A cell of ${name} to write isn't in the Note.`);
+    const column = plan.columns.findIndex((each) => each.old === place);
+    const made = make(texts, row === 0, headingAlign[column] ?? null, name);
+    const id = options.newId();
+    const old = element.toArray().filter((child) => child instanceof Y.XmlElement);
+    const all = old.map((child) => targetText(child)).join("");
     let previous: Y.XmlElement | null = null;
-    for (const node of made.content ?? []) previous = insertAfter(element, previous, node);
-    for (const child of empty) setProposal(child, proposal("delete", child));
+    for (const node of made.content ?? []) previous = insertAfter(element, previous, node, id, all);
+    for (const child of old) remove(child, id, all);
   }
-  const added = plan.columns.flatMap((column, at) => (column.old === null ? [at] : []));
+
+  // Rows or columns all kept, a row or column taken out and one added with its words is a move:
+  // each cell's removal and its new place are one change, in one piece (`outOfDateProposals`).
+  const moves = (
+    pairs: readonly Pair[],
+    across: readonly Pair[],
+    same: (old: number, next: number, other: { old: number; next: number }) => boolean,
+  ) => {
+    const from = new Map<number, number>();
+    if (!across.every((pair) => pair.old !== null && pair.next !== null)) return from;
+    const kept = across as readonly { old: number; next: number }[];
+    const gone = pairs.flatMap((pair) => (pair.next === null ? [pair.old] : []));
+    const taken = new Set<number>();
+    for (const pair of pairs) {
+      if (pair.old !== null) continue;
+      const old = gone.find(
+        (each) => !taken.has(each) && kept.every((other) => same(each, pair.next, other)),
+      );
+      if (old === undefined) continue;
+      taken.add(old);
+      from.set(pair.next, old);
+    }
+    return from;
+  };
+  const rowMoves = moves(
+    plan.rows,
+    plan.columns,
+    (old, next, column) =>
+      sentWords(next, column.next) === read.rows[old]?.cells[column.old]?.shown,
+  );
+  const columnMoves = moves(
+    plan.columns,
+    plan.rows,
+    (old, next, row) => sentWords(row.next, next) === read.rows[row.old]?.cells[old]?.shown,
+  );
+
   for (const pair of plan.rows) {
     if (pair.old === null || pair.next === null) continue;
     const element = rowElements[pair.old];
     if (!element) continue;
-    const made = added.length
-      ? cells(
-          added.map((at) => cellText(rows[pair.next ?? 0]?.[plan.columns[at]?.next ?? 0] ?? "")),
-          pair.old === 0,
-          added.map((at) => headingAlign[at] ?? null),
-          name,
-        )
-      : [];
+    const movedHere = new Map([...columnMoves.values()].map((old) => [old, options.newId()]));
     let previous: Y.XmlElement | null = null;
-    let next = 0;
     for (const column of plan.columns) {
       if (column.old !== null) {
         previous = cellAt(pair.old, column.old);
-        if (column.next === null) remove(previous);
+        if (column.next === null) {
+          remove(previous, movedHere.get(column.old) ?? options.newId());
+        }
         continue;
       }
-      const node = made[next++];
-      if (node) previous = insertAfter(element, previous, node);
+      const from = columnMoves.get(column.next);
+      const source = from === undefined ? null : cellAt(pair.old, from);
+      const node = source
+        ? moved(source, pair.old === 0)
+        : madeCell(pair.next, column.next, pair.old === 0);
+      const id = (from !== undefined && movedHere.get(from)) || options.newId();
+      previous = insertAfter(element, previous, node, id, source ? targetText(source) : "");
     }
   }
+  const rowIds = new Map([...rowMoves.values()].map((old) => [old, options.newId()]));
   let previous: Y.XmlElement | null = null;
   for (const pair of plan.rows) {
     if (pair.old !== null) {
       previous = rowElements[pair.old] ?? previous;
-      if (pair.next === null) remove(rowElements[pair.old] ?? null);
+      if (pair.next === null) {
+        remove(rowElements[pair.old] ?? null, rowIds.get(pair.old) ?? options.newId());
+      }
       continue;
     }
-    const texts = plan.columns.map((column) =>
-      cellText(column.next === null ? "" : (rows[pair.next]?.[column.next] ?? "")),
-    );
-    previous = insertAfter(table, previous, {
-      type: "tableRow",
-      content: cells(texts, false, headingAlign, name),
+    const from = rowMoves.get(pair.next);
+    const content = plan.columns.flatMap((column) => {
+      if (column.next === null) return [];
+      if (from !== undefined && column.old !== null) {
+        return [moved(cellAt(from, column.old), false)];
+      }
+      return [madeCell(pair.next, column.next, false)];
     });
+    const id = (from !== undefined && rowIds.get(from)) || options.newId();
+    const source = from === undefined ? null : rowElements[from];
+    previous = insertAfter(
+      table,
+      previous,
+      { type: "tableRow", content },
+      id,
+      source ? targetText(source) : "",
+    );
   }
   return table;
 }

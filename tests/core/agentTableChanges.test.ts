@@ -14,9 +14,12 @@ import {
   type NamedNote,
   namedNote,
   proposeNamed,
+  settledOf,
 } from "../../src/core/agents/proposals";
 import {
   CITATION_NODE,
+  CLAIM_CHECK_MARK,
+  FOOTNOTE_NODE,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -28,7 +31,7 @@ import {
   pendingProposals,
   readProposalAttribute,
 } from "../../src/shared/proposals";
-import { type Citable, optionsWith, QUOTES } from "../helpers/agentChanges";
+import { type Citable, optionsWith, QUOTES, tides } from "../helpers/agentChanges";
 
 const schema = getSchema(noteExtensions());
 
@@ -96,9 +99,15 @@ const WORDS = {
   busy: "(busy)",
 };
 
-const KNOWN = new Set(["c1", "c2"]);
+const KNOWN = new Set(["c1", "c2", "c3", "n1", "n2", "n9"]);
 
-/** A Block's or cell's words as they will be, each Citation the Note had as ‹c1› by its id. */
+const taken = (element: Y.XmlElement) =>
+  readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "delete";
+
+/**
+ * A Block's or cell's words as they will be: each Citation and footnote the Note had as ‹c1› or
+ * ‹n1› by its id, a new footnote by its words, checked words in « », a cell's paragraphs apart.
+ */
 function cellWords(element: Y.XmlElement): string {
   const words: string[] = [];
   const visit = (node: Y.XmlElement) => {
@@ -110,16 +119,25 @@ function cellWords(element: Y.XmlElement): string {
         }[]) {
           if (typeof run.insert !== "string") continue;
           if (hasMarkIn(PROPOSAL_DELETE_MARK, run.attributes)) continue;
-          words.push(run.insert);
+          words.push(hasMarkIn(CLAIM_CHECK_MARK, run.attributes) ? `«${run.insert}»` : run.insert);
         }
       } else if (child instanceof Y.XmlElement) {
+        if (taken(child)) continue;
         const id = child.getAttribute("id");
-        if (child.nodeName !== CITATION_NODE) visit(child);
-        else words.push(`‹${typeof id === "string" && KNOWN.has(id) ? id : "new"}›`);
+        const known = typeof id === "string" && KNOWN.has(id) ? id : null;
+        if (child.nodeName === CITATION_NODE) words.push(`‹${known ?? "new"}›`);
+        else if (child.nodeName === FOOTNOTE_NODE) words.push(`‹${known ?? cellWords(child)}›`);
+        else visit(child);
       }
     }
   };
-  visit(element);
+  if (element.nodeName !== "tableCell" && element.nodeName !== "tableHeader") visit(element);
+  else
+    return element
+      .toArray()
+      .filter((child): child is Y.XmlElement => child instanceof Y.XmlElement && !taken(child))
+      .map(cellWords)
+      .join(" / ");
   return words.join("").trim();
 }
 
@@ -421,8 +439,8 @@ describe("an outside agent's changes to a table (#3958)", () => {
     expect(blocks.toJSON()).toBe(before);
   });
 
-  // protects=a table with merged cells keeps its rows and columns: its cells' words change in place, a new row is refused in words; fails_when=a merged table is rebuilt and loses its merged cells
-  it("changes a merged table's cells in place, and refuses a new row there", () => {
+  // protects=a table with merged cells keeps its rows and columns: a cell's words change by its name, and the table sent whole or a new row is refused in words, since rows sent back can't say which cells are merged; fails_when=a merged table is rebuilt and loses its merged cells, or lands with a cell too many in a row
+  it("changes a merged table's cells by name, and refuses it sent whole or a new row", () => {
     const merged: JSONContent[] = [
       {
         type: "table",
@@ -430,36 +448,49 @@ describe("an outside agent's changes to a table (#3958)", () => {
         content: [
           {
             type: "tableRow",
-            content: [{ ...cell("tableHeader", "Pilot"), attrs: { colspan: 2, rowspan: 1 } }],
+            content: [
+              cell("tableHeader", "Item"),
+              { ...cell("tableHeader", "2024"), attrs: { colspan: 2, rowspan: 1 } },
+            ],
           },
-          row("tableCell", ["Shops"], ["6"]),
+          row("tableCell", [], ["H1"], ["H2"]),
+          row("tableCell", ["Licence"], ["1,150"], ["1,200 ", cite("moona001", "c1")]),
         ],
       },
     ];
-    const sent =
-      (rows: string[][]) =>
+    expect(namedNote(noteOf(merged).blocks, WORDS).text).toBe(
+      [
+        "¶1",
+        "| ¶2 Item | ¶3 2024 |",
+        "| --- | --- |",
+        "|  | ¶4 H1 | ¶5 H2 |",
+        "| ¶6 Licence | ¶7 1,150 | ¶8 1,200 [cite:moona001] |",
+      ].join("\n"),
+    );
+    expect(
+      proposed(merged, (named) => [{ kind: "rewrite", at: named("¶7"), text: "1,160" }]).accepted,
+    ).toEqual(["table", "| Item | 2024 |", "|  | H1 | H2 |", "| Licence | 1,160 | 1,200 ‹c1› |"]);
+    for (const changes of [
       (named: (name: string) => number): NamedChange[] => [
-        { kind: "rewrite", at: named("¶1"), text: pipe(...rows) },
-      ];
-    expect(
-      proposed(
-        merged,
-        sent([
-          ["Pilot", ""],
-          ["Shops", "14"],
-        ]),
-      ).waiting,
-    ).toEqual(["table", "| Pilot |", "| Shops | ~14 |"]);
-    expect(
-      proposed(
-        merged,
-        sent([
-          ["Pilot", ""],
-          ["Shops", "6"],
-          ["Tablets", "40"],
-        ]),
-      ).refused,
-    ).toMatchObject({ key: "agents.propose.tableMerged" });
+        {
+          kind: "rewrite",
+          at: named("¶1"),
+          text: "| Item | 2024 |\n| --- | --- |\n|  | H1 | H2 |\n| Licence | 1,160 | 1,200 [cite:moona001] |",
+        },
+      ],
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "add", after: named("¶8"), text: "| Tablets | 40 | 42 |" },
+      ],
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "remove", at: named("¶6") },
+        { kind: "remove", at: named("¶7") },
+        { kind: "remove", at: named("¶8") },
+      ],
+    ]) {
+      const { refused, before, blocks } = proposed(merged, changes);
+      expect(refused).toMatchObject({ key: "agents.propose.tableMerged" });
+      expect(blocks.toJSON()).toBe(before);
+    }
   });
 
   // protects=a table of 210 rows is taken out by its name in one change, gains three rows after its last cell as three changes, and has two cells rewritten as two; fails_when=a change for each cell is needed or rows are written as a second table
@@ -498,5 +529,473 @@ describe("an outside agent's changes to a table (#3958)", () => {
         { kind: "rewrite", at: named(last), text: "200 loaves" },
       ]).proposals,
     ).toBe(2);
+  });
+});
+
+const footnote = (id: string, text: string): JSONContent => ({
+  type: FOOTNOTE_NODE,
+  attrs: { id },
+  content: [{ type: "text", text }],
+});
+const checked = (text: string): JSONContent => ({
+  type: "text",
+  text,
+  marks: [{ type: CLAIM_CHECK_MARK, attrs: { id: "k1", state: "found", text } }],
+});
+
+/**
+ * A table whose cells hold what a change must keep: a footnote and a Citation, checked words and a
+ * footnote, and a Citation the agent may only keep; then a paragraph.
+ */
+const HELD: JSONContent[] = [
+  {
+    type: "table",
+    attrs: { id: "t4" },
+    content: [
+      row("tableHeader", ["Item"], ["Figure"]),
+      row(
+        "tableCell",
+        ["Licence"],
+        ["1,150 a year", footnote("n1", "Licence note"), " ", cite("moona001", "c1")],
+      ),
+      row("tableCell", ["Payback"], [checked("14 months"), footnote("n2", "Payback note")]),
+      row(
+        "tableCell",
+        ["Budget"],
+        ["48,000 ", { type: CITATION_NODE, attrs: { ...tides, id: "c3" } }],
+      ),
+    ],
+  },
+  paragraph("The rollout starts in January."),
+];
+const H: [string, string] = ["Item", "Figure"];
+const L: [string, string] = ["Licence", "1,150 a year[note:1] [cite:moona001]"];
+const P: [string, string] = ["Payback", "14 months[note:2]"];
+const B: [string, string] = ["Budget", "48,000 [kept:2]"];
+const HELD_ROWS = ["| Item | Figure |", "| Licence | 1,150 a year‹n1› ‹c1› |"];
+const PAYBACK = "| Payback | «14 months»‹n2› |";
+const BUDGET = "| Budget | 48,000 ‹c3› |";
+
+/** Two paragraphs in one cell, the second with a footnote. */
+const TWO: JSONContent[] = [
+  {
+    type: "table",
+    attrs: { id: "t5" },
+    content: [
+      row("tableHeader", ["Item"], ["Figure"]),
+      {
+        type: "tableRow",
+        content: [
+          cell("tableCell", "Licence"),
+          {
+            type: "tableCell",
+            attrs: { colspan: 1, rowspan: 1 },
+            content: [
+              paragraph("1,150 a year"),
+              paragraph("paid in March", footnote("n9", "March note")),
+            ],
+          },
+        ],
+      },
+    ],
+  },
+];
+
+const table =
+  (text: string) =>
+  (named: (name: string) => number): NamedChange[] => [{ kind: "rewrite", at: named("¶1"), text }];
+
+describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
+  // protects=read_mind numbers a table's footnotes and Citations across all its cells, so no two cells read the same handle; fails_when=each cell numbers its own and two cells read [note:1]
+  it("numbers a table's footnotes and Citations across its cells", () => {
+    expect(namedNote(noteOf(HELD).blocks, WORDS).text).toBe(
+      [
+        "¶1",
+        "| ¶2 Item | ¶3 Figure |",
+        "| --- | --- |",
+        "| ¶4 Licence | ¶5 1,150 a year[note:1] [cite:moona001] |",
+        "| ¶6 Payback | ¶7 14 months[note:2] |",
+        "| ¶8 Budget | ¶9 48,000 [kept:2] |",
+        "",
+        "¶10 The rollout starts in January.",
+      ].join("\n"),
+    );
+  });
+
+  // protects=every way a table sent to its name moves, adds or takes out rows and columns keeps each footnote, Citation and checked words of a cell sent back with them, under their ids, in the cell they were sent in; fails_when=a footnote turns into the text [note:1], moves to another cell, or a check or Citation is lost
+  it.each([
+    [
+      "rows put in another order",
+      table(pipe(H, L, B, P)),
+      ["table", ...HELD_ROWS, BUDGET, PAYBACK],
+    ],
+    [
+      "a row added and a column taken out",
+      table(pipe([H[1]], [L[1]], [P[1]], [B[1]], ["11 people"])),
+      [
+        "table",
+        "| Figure |",
+        "| 1,150 a year‹n1› ‹c1› |",
+        "| «14 months»‹n2› |",
+        "| 48,000 ‹c3› |",
+        "| 11 people |",
+      ],
+    ],
+    [
+      "the first row taken out and the next one's first cell renamed",
+      table(pipe(H, ["Payback period", P[1]], B)),
+      ["table", "| Item | Figure |", "| Payback period | «14 months»‹n2› |", BUDGET],
+    ],
+    [
+      "a column put in the middle",
+      table(
+        pipe(
+          ["Item", "Source", "Figure"],
+          ["Licence", "Finance", L[1]],
+          ["Payback", "", P[1]],
+          ["Budget", "North", B[1]],
+        ),
+      ),
+      [
+        "table",
+        "| Item | Source | Figure |",
+        "| Licence | Finance | 1,150 a year‹n1› ‹c1› |",
+        "| Payback |  | «14 months»‹n2› |",
+        "| Budget | North | 48,000 ‹c3› |",
+      ],
+    ],
+    [
+      "words before the table",
+      table(`Figures for 2025:\n\n${pipe(H, L, P, B)}`),
+      ["paragraph: Figures for 2025:", "table", ...HELD_ROWS, PAYBACK, BUDGET],
+    ],
+    [
+      "a line after the table",
+      table(`${pipe(H, L, P, B)}\n\nSource: the plan.`),
+      ["table", ...HELD_ROWS, PAYBACK, BUDGET, "paragraph: Source: the plan."],
+    ],
+    [
+      "a footnote moved to another cell",
+      table(
+        pipe(H, ["Licence", "1,150 a year [cite:moona001]"], P, [
+          "Budget",
+          "48,000[note:1] [kept:2]",
+        ]),
+      ),
+      [
+        "table",
+        "| Item | Figure |",
+        "| Licence | 1,150 a year ‹c1› |",
+        PAYBACK,
+        "| Budget | 48,000‹Licence note› ‹new› |",
+      ],
+    ],
+  ])("keeps what each cell holds with %s", (_, changes, table) => {
+    const { refused, accepted } = proposed(HELD, changes);
+    expect(refused).toBeNull();
+    expect(accepted.filter((line) => line !== "paragraph: The rollout starts in January.")).toEqual(
+      table,
+    );
+  });
+
+  // protects=a table sent back as read holds no change, and one cell changed in it is one change of that cell, a backslash before a pipe read and sent back as it was; fails_when=an unchanged table gains changes or the backslash cell is rewritten
+  it("changes only the cells whose words changed", () => {
+    expect(proposed(HELD, table(pipe(H, L, P, B))).proposals).toBe(0);
+    const pipes: JSONContent[] = [
+      {
+        type: "table",
+        attrs: { id: "t6" },
+        content: [
+          row("tableHeader", ["Path"], ["Size"]),
+          row("tableCell", ["C:\\|share"], ["10"]),
+          row("tableCell", ["D"], ["20"]),
+        ],
+      },
+    ];
+    const sent = namedNote(noteOf(pipes).blocks, WORDS)
+      .text.split("\n")
+      .filter((line) => line.startsWith("|"))
+      .join("\n")
+      .replace(/¶\d+ ?/g, "")
+      .replace("20", "21");
+    const changed = proposed(pipes, table(sent));
+    expect(changed.proposals).toBe(1);
+    expect(changed.accepted).toEqual([
+      "table",
+      "| Path | Size |",
+      "| C:\\|share | 10 |",
+      "| D | 21 |",
+    ]);
+  });
+
+  // protects=a cell of two paragraphs is changed by its paragraphs' names, sent back with them or by each name, and sent as one paragraph is refused in words; fails_when=its paragraphs are joined into one and the second one's footnote is lost
+  it("changes a cell of two paragraphs by their names, and refuses it joined", () => {
+    expect(namedNote(noteOf(TWO).blocks, WORDS).text).toContain(
+      "| ¶4 Licence | ¶5 1,150 a year ¶6 paid in March[note:1] |",
+    );
+    const joined = proposed(TWO, table(pipe(H, ["Licence", "1,250 a year paid in March[note:1]"])));
+    expect(joined.refused).toMatchObject({
+      key: "agents.propose.tableParagraphs",
+      paragraph: "¶5",
+      values: { names: "¶5, ¶6" },
+    });
+    expect(joined.blocks.toJSON()).toBe(joined.before);
+    const kept = ["table", "| Item | Figure |", "| Licence | 1,250 a year / paid in March‹n9› |"];
+    for (const changes of [
+      table(pipe(H, ["Licence", "¶5 1,250 a year ¶6 paid in March[note:1]"])),
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶5"), text: "1,250 a year" },
+      ],
+    ]) {
+      const { refused, proposals, accepted } = proposed(TWO, changes);
+      expect(refused).toBeNull();
+      expect(proposals).toBe(1);
+      expect(accepted).toEqual(kept);
+    }
+    expect(
+      proposed(TWO, table(pipe(H, ["Licence", "1,150 a year paid in March[note:1]"]))).proposals,
+    ).toBe(0);
+  });
+
+  // protects=rows of the wrong width are refused with the counts, by every way rows are sent, with nothing written; fails_when=a row is joined, padded, or lands empty with "applied"
+  it.each([
+    ["a table sent to its name", table(pipe(H, ["Licence", "1,150", "a year"])), "¶1", 2, 3],
+    [
+      "rows after a cell, one a cell too many",
+      (named: (name: string) => number): NamedChange[] => [
+        {
+          kind: "add",
+          after: named("¶9"),
+          text: "| Staff | 11 people |\n| Tablets | 40 | leased |",
+        },
+      ],
+      "¶9+",
+      2,
+      3,
+    ],
+    [
+      "a row after a cell a cell short",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "add", after: named("¶9"), text: "| Staff |" },
+      ],
+      "¶9+",
+      2,
+      1,
+    ],
+    [
+      "rows for a cell's own row",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶9"), text: "| Budget | 48,000 | spent |" },
+      ],
+      "¶9",
+      2,
+      3,
+    ],
+  ])("refuses rows of the wrong width in %s", (_, changes, name, expected, sent) => {
+    const { refused, before, blocks } = proposed(HELD, changes);
+    expect(refused).toMatchObject({
+      key: "agents.propose.tableWidth",
+      paragraph: name,
+      values: { expected, sent },
+    });
+    expect(blocks.toJSON()).toBe(before);
+  });
+
+  // protects=rows sent alone as a cell's rewrite stand in for that cell's row, its cells' footnotes and Citations kept; fails_when=they land as a paragraph of pipes in the cell
+  it("puts rows sent to a cell in place of its row", () => {
+    const { refused, waiting, accepted } = proposed(HELD, (named) => [
+      {
+        kind: "rewrite",
+        at: named("¶9"),
+        text: "| Budget | £48,000 [kept:2] |\n| Staff | 11 people |",
+      },
+    ]);
+    expect(refused).toBeNull();
+    expect(waiting.slice(3, 6)).toEqual([
+      PAYBACK,
+      "| Budget | ~£48,000 ‹c3› |",
+      "+| Staff | 11 people |",
+    ]);
+    expect(accepted.slice(3, 6)).toEqual([
+      PAYBACK,
+      "| Budget | £48,000 ‹c3› |",
+      "| Staff | 11 people |",
+    ]);
+  });
+
+  // protects=a handle that isn't the table's, comes twice, or belongs to another cell sent to a cell's name is refused in words that name it, by every way a table is changed; fails_when=it lands as the text [note:7], or a footnote is copied into a second cell
+  it.each([
+    [
+      "a table with a footnote it doesn't hold",
+      table(pipe(H, L, P, ["Budget", "48,000[note:7] [kept:2]"])),
+      "¶1",
+      "[note:7]",
+    ],
+    [
+      "a table with one footnote in two cells",
+      table(pipe(H, L, P, ["Budget", "48,000[note:1] [kept:2]"])),
+      "¶1",
+      "[note:1]",
+    ],
+    [
+      "a cell given another cell's footnote",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "rewrite", at: named("¶9"), text: "48,000[note:2] [kept:2]" },
+      ],
+      "¶9",
+      "[note:2]",
+    ],
+    [
+      "a row after a cell with a footnote another cell keeps",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "add", after: named("¶9"), text: "| Staff | 11 people[note:2] |" },
+      ],
+      "¶9+",
+      "[note:2]",
+    ],
+    [
+      "a row after a cell with a Citation the table doesn't hold",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "add", after: named("¶9"), text: "| Staff | 11 people [kept:9] |" },
+      ],
+      "¶9+",
+      "[kept:9]",
+    ],
+  ])("refuses %s, naming the handle", (_, changes, name, handle) => {
+    const { refused, before, blocks } = proposed(HELD, changes);
+    expect(refused).toMatchObject({
+      key: "agents.propose.tableHandle",
+      paragraph: name,
+      values: { handle },
+    });
+    expect(blocks.toJSON()).toBe(before);
+  });
+
+  // protects=Reject puts the table back exactly as it was, and Undo of an Accept puts back exactly what was waiting, for a row, a column and a cell added, taken out or moved; fails_when=a footnote, Citation or check is not back where it was
+  it.each([
+    ["a row added", table(pipe(H, L, P, B, ["Staff", "11 people"]))],
+    ["a row taken out", table(pipe(H, L, B))],
+    ["rows moved", table(pipe(H, B, L, P))],
+    [
+      "a column added",
+      table(pipe(["Item", "Figure", "Source"], [...L, "Finance"], [...P, ""], [...B, "North"])),
+    ],
+    ["a column taken out", table(pipe([H[1]], [L[1]], [P[1]], [B[1]]))],
+    ["a cell changed", table(pipe(H, L, ["Payback", "15 months[note:2]"], B))],
+    [
+      "a footnote moved",
+      table(
+        pipe(H, ["Licence", "1,150 a year [cite:moona001]"], P, [
+          "Budget",
+          "48,000[note:1] [kept:2]",
+        ]),
+      ),
+    ],
+    ["the table rebuilt", table(pipe([H[1]], [L[1]], [P[1]], [B[1]], ["11 people"]))],
+  ])("takes back %s exactly, by Reject and by Undo", (_, changes) => {
+    const { doc, blocks } = noteOf(HELD);
+    const before = blocks.toJSON();
+    const read = namedNote(blocks, WORDS);
+    doc.transact(() =>
+      proposeNamed(
+        blocks,
+        read,
+        changes((name) => nameAt(read, name)),
+        optionsWith(() => `id-${++ids}`),
+      ),
+    );
+    const waiting = blocks.toJSON();
+    expect(waiting).not.toBe(before);
+    const undo = new Y.UndoManager(blocks, { trackedOrigins: new Set(["user"]) });
+    doc.transact(() => decideProposals(blocks, () => true, "accept"), "user");
+    expect(pendingProposals(blocks)).toHaveLength(0);
+    undo.undo();
+    expect(blocks.toJSON()).toBe(waiting);
+    doc.transact(() => decideProposals(blocks, () => true, "reject"), "user");
+    expect(blocks.toJSON()).toBe(before);
+  });
+
+  // protects=a change built on an older reading of a table sees the User's later words in any of its cells, and not words outside it; fails_when=the table's reading stays the same when a cell changes
+  it("reads the User's words in a table's cells as the table's", () => {
+    const { doc, blocks } = noteOf(HELD);
+    const kept = () => settledOf(blocks, "pairing", () => true).kept.get("t4");
+    const first = kept();
+    expect(first?.users).toContain("Payback");
+    const outside = blocks.get(1) as Y.XmlElement;
+    doc.transact(() => (outside.get(0) as Y.XmlText).insert(0, "Still: "));
+    expect(kept()).toEqual(first);
+    const budget = ((blocks.get(0) as Y.XmlElement).get(3) as Y.XmlElement).get(0) as Y.XmlElement;
+    doc.transact(() => ((budget.get(0) as Y.XmlElement).get(0) as Y.XmlText).insert(0, "About "));
+    expect(kept()?.users).not.toBe(first?.users);
+  });
+
+  // protects=a table too large to pair row by row when most rows change is refused in words, while one row changed in it is one change; fails_when=pairing runs past its bound or pairs rows by place
+  it("refuses a table too large to pair when most of its rows change", () => {
+    const big: JSONContent[] = [
+      {
+        type: "table",
+        attrs: { id: "t7" },
+        content: [
+          row("tableHeader", ["Store"], ["Waste"]),
+          ...Array.from({ length: 1001 }, (_, at) =>
+            row("tableCell", [`Store ${at + 1}`], [`${at}`]),
+          ),
+        ],
+      },
+    ];
+    const rows = (changed: (at: number) => boolean) =>
+      pipe(
+        ["Store", "Waste"],
+        ...Array.from({ length: 1001 }, (_, at) => [
+          `Store ${at + 1}`,
+          changed(at) ? `${at} kg` : `${at}`,
+        ]),
+      );
+    const all = proposed(big, table(rows(() => true)));
+    expect(all.refused).toMatchObject({ key: "agents.propose.tableLarge", paragraph: "¶1" });
+    expect(all.blocks.toJSON()).toBe(all.before);
+    expect(proposed(big, table(rows((at) => at === 500))).proposals).toBe(1);
+  }, 60_000);
+
+  // protects=table markup inside inline code or a code block is words, not table rows, so a line with it after a paragraph is written as it was sent; fails_when=it is refused as rows outside a table
+  it("writes table markup in code as words", () => {
+    for (const text of [
+      "Write `<td>` for each cell.",
+      "A row under its heading is `| --- | --- |`.",
+      "```\n| a | b |\n```",
+    ]) {
+      const { refused, proposals } = proposed(HELD, (named) => [
+        { kind: "add", after: named("¶10"), text },
+      ]);
+      expect(refused, text).toBeNull();
+      expect(proposals, text).toBe(1);
+    }
+  });
+
+  // protects=words sent to the name of a table inside a list item replace that table there; fails_when=the words land beside the table
+  it("replaces a table in a list item with words sent to its name", () => {
+    const listed: JSONContent[] = [
+      {
+        type: "bulletList",
+        content: [
+          {
+            type: "listItem",
+            content: [
+              paragraph("Figures:"),
+              {
+                type: "table",
+                attrs: { id: "t8" },
+                content: [row("tableHeader", ["A"], ["B"]), row("tableCell", ["1"], ["2"])],
+              },
+            ],
+          },
+        ],
+      },
+      paragraph("After."),
+    ];
+    expect(
+      proposed(listed, (named) => [{ kind: "rewrite", at: named("¶2"), text: "No figures yet." }])
+        .accepted,
+    ).toEqual(["bulletList: Figures:No figures yet.", "paragraph: After."]);
   });
 });
