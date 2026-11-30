@@ -14,7 +14,8 @@
 // subagent whose thread's turn starts and ends on the same connection; "conv-never" is set never
 // to ask; "conv-full" has full access; "conv-limit" ends as a plan's limit does; "resume-broken"
 // fails to resume with an error of its own; "delete-unsupported" knows no `thread/delete`. Anything
-// else replies "Done.".
+// else replies "Done.". Each thread started or resumed notes the folders it runs in, its program's
+// and its thread's, as lines of "cwds" there (#3959).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -447,6 +448,7 @@ lines.on("line", async (line) => {
     }
     thread = params.threadId ?? randomUUID();
     cwd = params.cwd ?? cwd;
+    if (modeFile !== "") appendFileSync(beside("cwds"), `${process.cwd()}\n${cwd}\n`);
     if (message.method === "thread/start") {
       keepThreads([...threads(), thread]);
       writeFileSync(beside("folders.json"), JSON.stringify({ ...folders(), [thread]: cwd }));
