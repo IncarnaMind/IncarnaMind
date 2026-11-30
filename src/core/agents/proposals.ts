@@ -2436,6 +2436,19 @@ function tableChangesIn(
     );
     const twice = keys.find((key, at) => keys.indexOf(key) !== at);
     if (twice) refuseHandle(outcome.name, `[${twice}]`);
+    // Each cell kept says what becomes of it, so a cell of more than one paragraph sent without
+    // their names is refused however the table is written.
+    const works = plan.rows.flatMap((rowPair) =>
+      plan.columns.flatMap((columnPair) => {
+        if (rowPair.old === null || rowPair.next === null) return [];
+        if (columnPair.old === null || columnPair.next === null) return [];
+        const cell = read.rows[rowPair.old]?.cells[columnPair.old];
+        const sentCell = outcome.rows[rowPair.next]?.[columnPair.next];
+        if (!cell || sentCell === undefined) return [];
+        const work = cellWork(cell, sentCell, read, note, elements, ids, outcome.name);
+        return [{ at: `${rowPair.old},${columnPair.old}`, work }];
+      }),
+    );
     if (!inPlace(plan) || before.trim() !== "") {
       tables.push({
         at: read.at,
@@ -2449,19 +2462,11 @@ function tableChangesIn(
     }
     const rebuilt = new Map<string, readonly string[]>();
     const tableElement = elements.get(id);
-    for (const rowPair of plan.rows) {
-      if (rowPair.old === null || rowPair.next === null) continue;
-      for (const columnPair of plan.columns) {
-        if (columnPair.old === null || columnPair.next === null) continue;
-        const cell = read.rows[rowPair.old]?.cells[columnPair.old];
-        const sentCell = outcome.rows[rowPair.next]?.[columnPair.next];
-        if (!cell || sentCell === undefined) continue;
-        const work = cellWork(cell, sentCell, read, note, elements, ids, outcome.name);
-        if (work.kind === "rebuilt") rebuilt.set(`${rowPair.old},${columnPair.old}`, work.texts);
-        else {
-          out.push(...work.changes);
-          for (const key of work.used) usedIn(id).add(key);
-        }
+    for (const { at, work } of works) {
+      if (work.kind === "rebuilt") rebuilt.set(at, work.texts);
+      else {
+        out.push(...work.changes);
+        for (const key of work.used) usedIn(id).add(key);
       }
     }
     if (after.trim() !== "") out.push({ kind: "add", after: read.at, text: after });

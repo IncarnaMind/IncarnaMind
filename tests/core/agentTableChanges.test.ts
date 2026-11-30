@@ -740,6 +740,20 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
       values: { names: "¶5, ¶6" },
     });
     expect(joined.blocks.toJSON()).toBe(joined.before);
+    // So it is when the table is written whole, here with words before it.
+    const whole = (cell: string) => table(`Figures:\n\n${pipe(H, ["Licence", cell])}`);
+    const rebuilt = proposed(TWO, whole("1,250 a year paid in March[note:1]"));
+    expect(rebuilt.refused).toMatchObject({
+      key: "agents.propose.tableParagraphs",
+      paragraph: "¶5",
+    });
+    expect(rebuilt.blocks.toJSON()).toBe(rebuilt.before);
+    expect(proposed(TWO, whole("¶5 1,250 a year ¶6 paid in March[note:1]")).accepted).toEqual([
+      "paragraph: Figures:",
+      "table",
+      "| Item | Figure |",
+      "| Licence | 1,250 a year / paid in March‹n9› |",
+    ]);
     const kept = ["table", "| Item | Figure |", "| Licence | 1,250 a year / paid in March‹n9› |"];
     for (const changes of [
       table(pipe(H, ["Licence", "¶5 1,250 a year ¶6 paid in March[note:1]"])),
