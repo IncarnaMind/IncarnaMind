@@ -1698,6 +1698,8 @@ export const en = {
     "A figure here could be read more than one way, so it wasn’t checked.",
   "claim.reason.readings-unsettled": "“{detail}” could be read several ways, so it wasn’t checked.",
   "claim.reason.library-unsettled": "Only your Library’s counts, names and kinds can be checked.",
+  "claim.reason.evidence-unkept":
+    "IncarnaMind couldn’t keep the evidence for this sentence. Try again.",
   "claim.reason.too-long": "Too long to check in one piece.",
   "claim.reason.working-not-sent":
     "Checked when you run Check: the background check doesn’t send its working.",
@@ -8877,8 +8879,6 @@ export const en = {
     "1 sentence was too long to check in one piece and was marked not checked.",
   "agents.check.sentenceTooLong.other":
     "{count} sentences were too long to check in one piece and were marked not checked.",
-  "agents.check.sheetsClipped":
-    "Some workbook sheet context didn’t fit: read_passages reads the workbook.",
   "agents.check.reportLeft":
     "This report was shortened ({count} more items not listed): call check_mind_yourself for any remaining sentences.",
   "agents.analysis.left":
@@ -8950,6 +8950,8 @@ export const en = {
   // An outside agent has a figure worked out by IncarnaMind (#3363).
   "agents.problem.no-python":
     "This computer can’t run code for IncarnaMind, so run_analysis isn’t available. Work a figure out from numbers passages state with calculate; a figure only code could work out stays not found.",
+  "agents.problem.repeated":
+    "This report was refused twice for the same reason, so the check stopped. Don’t send it again.",
   // An outside agent has a note it wrote checked (#3317).
   "agents.check.notYours":
     "Only a note this agent wrote with create_mind can be checked. It didn’t write this one.",
@@ -8973,6 +8975,18 @@ export const en = {
   // An outside agent checks a note it wrote with its own model (#3342).
   "agents.check.taskChanged":
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
+  "agents.check.evidenceCite.unit": "the citation on “{document}” (unit {from})",
+  "agents.check.evidenceCite.units": "the citation on “{document}” (units {from}–{to})",
+  "agents.check.evidenceCite.incomplete": "the citation on “{document}” (incomplete unit range)",
+  "agents.check.evidenceCite.plain": "the citation on “{document}”",
+  "agents.check.evidenceUnkept":
+    "Sentence {n} wasn’t marked because {cite} couldn’t be kept; cite that passage again with cite or run_analysis, then report sentence {n} again.",
+  "agents.check.evidenceUnkept.ended":
+    "Sentence {n} was marked not checked because {cite} couldn’t be kept; continue with any remaining sentences.",
+  "agents.check.unknownSentence.one": "Sentence {sentences} is not in this check.",
+  "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
+  "agents.check.nextDrawFailed":
+    "Your report landed, but searching Documents for the next sentences failed; call check_mind_yourself to continue.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
   "agents.check.nothingLeft":
     "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
@@ -8991,6 +9005,25 @@ export const en = {
   "agents.check.taskHolds.one": "task {task} gave sentence {sentences}",
   "agents.check.allGiven":
     "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line.",
+  "agents.check.sheetsMore":
+    "Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read every remaining part before judging.",
+  "agents.check.sheetsDone":
+    "All workbook sheet parts have been given; judge the sentences and call report_check.",
+  "agents.check.reportNothingLeft":
+    "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
+  "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
+  "agents.check.sheetsFromNoTask":
+    "You don’t hold an active workbook check task for this note: call check_mind_yourself without sheetsFrom first.",
+  "agents.check.sheetsTaskMismatch":
+    "Task {task} doesn’t belong to this note: call check_mind_yourself on this note to get its task.",
+  "agents.check.readSheetPartsFirst":
+    "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
+  "agents.check.sheetsOmitted":
+    "Sheet “{sheet}”: commentary rows {rows} not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} to read them.",
+  "agents.check.sheetsOmittedMore.one":
+    "1 more sheet has commentary rows not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read them.",
+  "agents.check.sheetsOmittedMore.other":
+    "{count} more sheets have commentary rows not given (past the 4-part cap); call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext) to read them.",
   // Why a change given with a sentence wasn't kept (#3715). One that its verdict takes none of asks
   // for nothing more, so that the line never reads as a reason to report a sentence otherwise.
   "agents.check.changeTakesNone":
@@ -9153,7 +9186,37 @@ export const en = {
   "agents.propose.formula":
     "In {name}, a Citation sits between two dollar signs, which read as a formula: write it outside them.",
   "agents.propose.table":
-    "The text for {name} has lines that read as a table’s rows but make no table.",
+    "The text for {name} has lines that read as a table’s rows but make no table: send a table with its heading row and a | --- | row under it, or rows alone after one of a table’s cells.",
+  "agents.propose.tableTwice":
+    "{name} changes a table another change in this call changes too: send the table once, whole, to its name.",
+  "agents.propose.tableAndText":
+    "{name} is in a table: send one table alone, which replaces it there, and other text as a change of its own after the table.",
+  "agents.propose.tableWidth":
+    "In {name}, a row has {sent} cells and the table has {expected} columns: send each row with {expected} cells, an empty one as | |.",
+  "agents.propose.tableHandle":
+    "In {name}, {handle} isn’t a footnote or Citation this table or cell holds, or comes twice: keep each footnote’s and Citation’s handle once, in its cell, as read_mind gave it. To move one to another cell, send the table whole to its name.",
+  "agents.propose.tableParagraphs":
+    "{names} are one cell’s paragraphs: send that cell with each paragraph’s name before its words, as read_mind gave them, or change each paragraph by its name.",
+  "agents.propose.tableLarge":
+    "So many rows of the table {name} is in change at once that they can’t be told apart: change its rows or cells by their names, or send new rows after a cell.",
+  "agents.propose.figureHandle":
+    "In {name}, {handle} isn’t a calculated figure this paragraph or table holds, or comes twice: keep each [figure:n] once, where read_mind gave it, or leave it out to take the figure out.",
+  "agents.propose.tableFigureHandle":
+    "In {name}, {handle} isn’t a calculated figure this table or cell holds, or comes twice: keep each [figure:n] once, in its cell, as read_mind gave it, or leave it out to take the figure out. To move one to another cell, send the table whole to its name.",
+  "agents.propose.figureShown":
+    "In {name}, {handle} shows another figure than the calculated figure it names: keep it as {kept}, as read_mind gave it, or leave it out to take the figure out.",
+  "agents.propose.figureWords":
+    "In {name}, {figure} is a calculated figure: keep its {handle} where read_mind gave it, or leave both out to take it out. Written as words, it would no longer be calculated.",
+  "agents.propose.tableAlign":
+    "In {name}, only the table’s alignment differs from what read_mind gave, and propose_changes doesn’t write alignment: the User sets it in the table. Send --- under each heading, as read_mind gave it.",
+  "agents.propose.tableGone":
+    "{name} is in a table, row or column you took out, so it is gone: read the note again with named before you change that table.",
+  "agents.propose.tableHeading":
+    "{name} is in the table’s heading row, which a table keeps: change its cells’ words by their names, or send the table whole to its name with the heading row it should have.",
+  "agents.propose.tableRowTwice":
+    "{name} is a cell of a table’s row, and the rows sent to it take that row’s place, yet one of them is a row the table has already: send only the rows that take that row’s place, or the table whole to its name.",
+  "agents.propose.tableMerged":
+    "The table {name} is in has merged cells, so its rows and columns stay as they are: change its cells’ words by their names.",
   "agents.propose.lost":
     "In {name}, a Citation sits where it can’t stay one, such as in a formula or a link’s address: write it after the words it cites.",
   "agents.propose.visualAdded":
@@ -9416,6 +9479,7 @@ export const en = {
   "agents.reason.waiting": "a paragraph had changes waiting",
   "agents.reason.too-many": "it had reached its limit for the hour",
   "agents.reason.no-python": "this computer can’t run code for it",
+  "agents.reason.repeated": "the same report was refused twice",
   "agents.connect.title": "Let {agent} read your Documents?",
   "agents.connect.body":
     "It can read the Folders you share, with the Folders inside them, and the notes, meetings and Canvases in them, with each meeting’s Transcript and the speakers’ names it holds; with Not in a Folder, also the notes and Canvases it writes there. All your Documents and notes means every Folder, those you make later too, and what is in no Folder, your notes there included, but not the examples: once you ask it something in an example or press Check there with it, it reads that example’s note, with anything you typed in it, and the example’s own Documents, for as long as IncarnaMind keeps that request. A Folder that keeps its work inside it is never part of that, and is shared only on its own. Listing them sends each Folder’s name, internal id and place among them, the name, kind and internal id of each Document in it, each note’s name, internal id and last-change time, with when a meeting started, and each Canvas’s title, internal id, version and last-change time; reading a Canvas sends its HTML and its files’ names, kinds and sizes. IncarnaMind can also run code for it on this computer: over a sheet or CSV file in those Folders, sending it what the code gives, and over the names, kinds, Folders and Tags of what it may read, sending it only the numbers. Everything it lists or reads goes to the AI model {agent} uses, under that service’s terms; some plans may train on it. When you ask it to organize Documents, it can read their opening text and the names and ids of Tags used on Documents in its shared Folders. Its suggestions wait for your confirmation.",
@@ -9554,8 +9618,12 @@ export const en = {
   // A check run on the User's own command-line AI in the background (#3606).
   "agents.asked.stop": "Stop",
   "agents.asked.checkAgain": "Check again",
+  "agents.asked.tryAgain": "Try again",
   "agents.asked.short.failed": "{agent} stopped",
+  "agents.asked.short.unkept": "Partly checked",
   "agents.asked.short.unavailable": "Couldn’t check",
+  "agents.asked.problem.timeout":
+    "{agent} took longer than 30 minutes, so the check stopped. Try again.",
   "agents.ownCheck.openSettings": "Open Settings",
   "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "agents.ownCheck.problem.signed-out.other":
@@ -9585,6 +9653,21 @@ export const en = {
     "{agent} stopped: “Keep everything on this computer” is on.",
   "agents.ownCheck.problem.taken-back":
     "{agent} stopped: running it in the background was turned off in Settings › Privacy.",
+  "agents.ownCheck.problem.refused":
+    "This check stopped because the same report couldn’t be accepted. Try again.",
+  "agents.ownCheck.problem.evidence-unkept":
+    "IncarnaMind couldn’t keep the evidence for part of this check. The other marks stand.",
+  "agents.ownCheck.problem.evidence-unkept.one":
+    "IncarnaMind couldn’t keep the evidence for 1 sentence. The other marks stand.",
+  "agents.ownCheck.problem.evidence-unkept.many":
+    "IncarnaMind couldn’t keep the evidence for {count} sentences. The other marks stand.",
+  "agents.ownCheck.problem.partly-checked":
+    "Part of this check didn’t finish. The other marks stand. Try again.",
+  "agents.ownCheck.problem.partly-checked.one":
+    "1 sentence wasn’t checked. The other marks stand. Try again.",
+  "agents.ownCheck.problem.partly-checked.many":
+    "{count} sentences weren’t checked. The other marks stand. Try again.",
+  "agents.ownCheck.problem.changed": "The note changed while {agent} was checking it. Try again.",
   "agents.ownCheck.problem.failed": "{agent} stopped before it finished. Try again.",
   // A check run on Codex stopped by its watch, or ended by its service with no category (#3639).
   "agents.ownCheck.problem.outside":
@@ -10000,6 +10083,7 @@ export const en = {
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
+  "noteAsk.problem.refused": "{agent} stopped because the same report couldn’t be accepted.",
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
   "noteAsk.problem.background-stopped":
     "{agent} was still working in the background, so that work was stopped.",

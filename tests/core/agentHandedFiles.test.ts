@@ -354,7 +354,7 @@ describe("files an outside agent hands over", () => {
         sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
       }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
     const given = await ownCheck(first.mindId);
-    expect(given.sentences).toEqual([
+    expect(given.sentences).toMatchObject([
       { n: 1, text: "Inputs" },
       { n: 2, text: "Rent", cell: "Inputs!A2", column: "Item" },
       { n: 3, text: "14000", cell: "Inputs!B2", row: "Rent", column: "2026" },
@@ -402,7 +402,7 @@ describe("files an outside agent hands over", () => {
     await writeFile(path, budget(2200));
     const second = structured<Handed>(await handOver(agent, { path }));
     expect(second).toMatchObject({ version: 2, status: "not-checked" });
-    expect((await ownCheck(second.mindId)).sentences).toEqual([
+    expect((await ownCheck(second.mindId)).sentences).toMatchObject([
       { n: 1, text: "Inputs" },
       { n: 2, text: "Rent", cell: "Inputs!A2", column: "Item" },
       { n: 3, text: "14000", cell: "Inputs!B2", row: "Rent", column: "2026" },

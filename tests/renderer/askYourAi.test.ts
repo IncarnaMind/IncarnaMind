@@ -11,6 +11,7 @@ import {
   type AgentActivity,
   type AgentPairing,
   type AskAgentInput,
+  type AskedCheckEnd,
   type AssistantPlace,
   type ChatReadiness,
   DEFAULT_ASSISTANT,
@@ -37,6 +38,8 @@ const bridge = {
   calls: [] as ((activity: AgentActivity) => void)[],
   /** What the core tells the windows when a check run in the background ends (#3606). */
   ends: [] as ((end: OwnAiCheckEnd) => void)[],
+  /** What the core tells the windows when a check asked in the agent's own chat ends (#3961). */
+  askedEnds: [] as ((end: AskedCheckEnd) => void)[],
   /** What the core tells the windows as that check's marks land (#3946). */
   counts: [] as ((progress: OwnAiCheckProgress) => void)[],
   on: (event: string, listener: (activity: AgentActivity) => void) => {
@@ -44,6 +47,9 @@ const bridge = {
     // Each event's listeners are kept by the type the core hands them.
     if (event === "agents.ownCheck") {
       bridge.ends.push(listener as unknown as (end: OwnAiCheckEnd) => void);
+    }
+    if (event === "agents.askedCheckEnded") {
+      bridge.askedEnds.push(listener as unknown as (end: AskedCheckEnd) => void);
     }
     if (event === "agents.ownCheckProgress") {
       bridge.counts.push(listener as unknown as (progress: OwnAiCheckProgress) => void);
@@ -730,7 +736,12 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     await called(codex, "search", { documentIds: ["harbour-report"] });
     expect(part("checks-asked")?.dataset.state).toBe("working");
 
+    // A partial report batch keeps the line working until the core ends the ask (#3961).
     await called(codex, "report_check", { mindId: MIND });
+    expect(part("checks-asked")?.dataset.state).toBe("working");
+    await act(async () => {
+      for (const listener of bridge.askedEnds) listener({ pairingId: codex.id, mindId: MIND });
+    });
     expect(part("checks-asked")).toBeNull();
     expect(container.textContent).toBe("");
   });
@@ -745,6 +756,9 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     await called(claude, "report_check", { mindId: MIND, outcome: "refused" });
     expect(part("checks-asked")?.textContent).toBe("Checking this note in Claude Code.");
     await called(claude, "report_check", { mindId: MIND });
+    await act(async () => {
+      for (const listener of bridge.askedEnds) listener({ pairingId: claude.id, mindId: MIND });
+    });
     expect(part("checks-asked")).toBeNull();
   });
 

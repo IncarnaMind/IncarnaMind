@@ -1609,6 +1609,7 @@ export const zhCN = {
   "claim.reason.two-readings.unknown": "这里的数字有多种读法，所以未核对。",
   "claim.reason.readings-unsettled": "“{detail}”有多种读法，所以未核对。",
   "claim.reason.library-unsettled": "只能核对资料库的数量、名称和类型。",
+  "claim.reason.evidence-unkept": "IncarnaMind 未能保留这句话的依据。请再试一次。",
   "claim.reason.too-long": "这句话太长，无法一次核对。",
   "claim.reason.working-not-sent": "运行“核对”时才会核对：后台核对不发送这个数字的算法。",
   "claim.recheck.edited": "核对之后，这句话改过了。",
@@ -8308,7 +8309,6 @@ export const zhCN = {
     "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
   "agents.check.sentenceTooLong.one": "有 1 句话太长，无法一次核对，已标为未核对。",
   "agents.check.sentenceTooLong.other": "有 {count} 句话太长，无法一次核对，已标为未核对。",
-  "agents.check.sheetsClipped": "部分工作表上下文放不下：调用 read_passages 可读取工作簿内容。",
   "agents.check.reportLeft":
     "该报告已缩短（还有 {count} 项未列出）：请调用 check_mind_yourself 获取剩余句子。",
   "agents.analysis.left":
@@ -8370,6 +8370,7 @@ export const zhCN = {
   "agents.problem.too-many": "这个智能体在过去一小时内已新建 {max} 篇笔记，达到上限。稍后再试。",
   "agents.problem.no-python":
     "这台电脑无法为 IncarnaMind 运行代码，因此不能使用 run_analysis。段落中有数字的，用 calculate 推算；只能靠代码推算的数字，判为 not found。",
+  "agents.problem.repeated": "这份核对结果因同一原因两次未能通过，核对已停止，不要再次发送。",
   "agents.check.notYours": "只能核对这个智能体用 create_mind 写的笔记，这篇不是它写的。",
   "agents.check.noDocuments": "这篇笔记所在的文件夹里没有可对照的文档。",
   "agents.check.noDocuments.unfiled":
@@ -8388,6 +8389,18 @@ export const zhCN = {
   "agents.check.stopped.plan-limit": "核对因达到 AI 模型套餐的限额而停止。",
   "agents.check.taskChanged":
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
+  "agents.check.evidenceCite.unit": "“{document}”上的引用（第 {from} 单元）",
+  "agents.check.evidenceCite.units": "“{document}”上的引用（第 {from}–{to} 单元）",
+  "agents.check.evidenceCite.incomplete": "“{document}”上的引用（范围不完整）",
+  "agents.check.evidenceCite.plain": "“{document}”上的引用",
+  "agents.check.evidenceUnkept":
+    "第 {n} 句尚未标记，因为{cite}无法保留；请用 cite 或 run_analysis 重新引用该段落，再重新交回第 {n} 句。",
+  "agents.check.evidenceUnkept.ended":
+    "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
+  "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
+  "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
+  "agents.check.nextDrawFailed":
+    "这次交回的结果已写入，但搜索文档以加载下一批句子失败；请调用 check_mind_yourself 继续。",
   "agents.check.results": "请提供 results：每个句子一条结果，最多 {max} 条。",
   "agents.check.nothingLeft":
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",
@@ -8405,6 +8418,24 @@ export const zhCN = {
   "agents.check.taskHolds.one": "task {task} 给出的是第 {sentences} 句",
   "agents.check.allGiven":
     "这篇笔记的句子都已交给同时核对它的其他运行，没有留给你的句子了。回复一句简短的话即可。",
+  "agents.check.sheetsMore":
+    "工作簿内容还有后续部分：请先用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完剩余部分后再做判断。",
+  "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
+  "agents.check.reportNothingLeft":
+    "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
+  "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",
+  "agents.check.sheetsFromNoTask":
+    "你目前没有这篇笔记进行中的工作簿核对任务：请先不带 sheetsFrom 调用 check_mind_yourself。",
+  "agents.check.sheetsTaskMismatch":
+    "task {task} 不属于这篇笔记：请先对这篇笔记调用 check_mind_yourself 获取它的 task。",
+  "agents.check.readSheetPartsFirst":
+    "提交判断前请先读完工作簿的其余部分：请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完后再调用 report_check。",
+  "agents.check.sheetsOmitted":
+    "工作表“{sheet}”：说明行 {rows} 未给出（已达 4 部分上限）；如需阅读，请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself。",
+  "agents.check.sheetsOmittedMore.one":
+    "另有 1 个工作表的说明行未给出（已达 4 部分上限）；如需阅读，请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取）。",
+  "agents.check.sheetsOmittedMore.other":
+    "另有 {count} 个工作表的说明行未给出（已达 4 部分上限）；如需阅读，请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取）。",
   "agents.check.changeTakesNone":
     "第 {sentences} 句的修改没有保留：这个结论的句子不需要修改。这句无需再做什么。",
   "agents.check.changeSame":
@@ -8522,7 +8553,38 @@ export const zhCN = {
   "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",
   "agents.propose.formula":
     "{name} 中有引用位于两个美元符号之间，会被当作公式：把它写在美元符号之外。",
-  "agents.propose.table": "{name} 的文字中有几行像表格行，却组不成表格。",
+  "agents.propose.table":
+    "{name} 的文字中有几行像表格行，却组不成表格：发送带表头行、下方有 | --- | 行的表格，或在表格的某个单元格之后只发送这些行。",
+  "agents.propose.tableTwice":
+    "{name} 与这次调用中的另一处修改改动了同一张表格：把整张表格发送一次，发给表格的名称。",
+  "agents.propose.tableAndText":
+    "{name} 在表格中：只发送一张表格即可在原处替换它，其他文字请在表格之后另作一处修改。",
+  "agents.propose.tableWidth":
+    "{name} 中有一行是 {sent} 个单元格，而表格有 {expected} 列：每行都发送 {expected} 个单元格，空单元格写作 | |。",
+  "agents.propose.tableHandle":
+    "{name} 中的 {handle} 不是这张表格或这个单元格里的脚注或引用，或者出现了两次：每个脚注和引用的标记只保留一次，按 read_mind 给出的样子留在它的单元格里。要把它移到另一个单元格，请把整张表格发给表格的名称。",
+  "agents.propose.tableParagraphs":
+    "{names} 是同一个单元格中的几个段落：发送这个单元格时，在每段文字前保留 read_mind 给出的段落名称，或按名称逐段修改。",
+  "agents.propose.tableLarge":
+    "{name} 所在的表格一次改动的行太多，无法分辨对应关系：请按名称修改行或单元格，或在某个单元格之后发送新行。",
+  "agents.propose.figureHandle":
+    "{name} 中的 {handle} 不是这个段落或这张表格里的计算得出的数字，或者出现了两次：每个 [figure:n] 只保留一次，留在 read_mind 给出的位置；要去掉这个数字，就不写这个 [figure:n]。",
+  "agents.propose.tableFigureHandle":
+    "{name} 中的 {handle} 不是这张表格或这个单元格里的计算得出的数字，或者出现了两次：每个 [figure:n] 只保留一次，按 read_mind 给出的样子留在它的单元格里；要去掉这个数字，就不写这个 [figure:n]。要把它移到另一个单元格，请把整张表格发给表格的名称。",
+  "agents.propose.figureShown":
+    "{name} 中的 {handle} 显示的数值与它所指的计算得出的数字不符：请按 read_mind 给出的样子写成 {kept}；要去掉这个数字，就不写它。",
+  "agents.propose.figureWords":
+    "{name} 中的 {figure} 是计算得出的数字：请把它的 {handle} 留在 read_mind 给出的位置；要去掉它，就两者都不写。写成文字后，它就不再是计算得出的数字。",
+  "agents.propose.tableAlign":
+    "{name} 中只有表格的对齐方式与 read_mind 给出的不同，而 propose_changes 不修改对齐方式：对齐方式由用户在表格中设置。请像 read_mind 给出的那样，在每个标题下写 ---。",
+  "agents.propose.tableGone":
+    "{name} 在你删掉的表格、行或列里，已经不在了：改这张表格前，请用 named 重新读取这篇笔记。",
+  "agents.propose.tableHeading":
+    "{name} 在表格的表头行中，表格会保留这一行：按名称修改其中单元格的文字，或把整张表格连同应有的表头行发给表格的名称。",
+  "agents.propose.tableRowTwice":
+    "{name} 是表格某一行中的单元格，发给它的行会替换这一行，但其中一行是表格里已有的行：只发送替换这一行的行，或把整张表格发给表格的名称。",
+  "agents.propose.tableMerged":
+    "{name} 所在的表格有合并的单元格，行和列保持不变：按名称修改单元格中的文字。",
   "agents.propose.lost":
     "{name} 中有引用放在了公式或链接地址这类无法保留引用的地方：把它写在所引用的文字之后。",
   "agents.propose.visualAdded":
@@ -8796,6 +8858,7 @@ export const zhCN = {
   "agents.reason.waiting": "有段落的修订待处理",
   "agents.reason.too-many": "已达到一小时内的上限",
   "agents.reason.no-python": "这台电脑无法为它运行代码",
+  "agents.reason.repeated": "同一份核对结果两次未能通过",
   "agents.connect.title": "允许{agent}读取你的文档？",
   "agents.connect.body":
     "它可以读取你共享的文件夹及其中的文件夹，以及其中的笔记、会议和页面，包括每场会议的转写稿及其中的发言人名字；选了“不在文件夹中”时，还能读取它自己写在那里的笔记和页面。“全部文档和笔记”指每个文件夹（包括你以后新建的）和不在文件夹中的内容（包括你在那里的笔记），但不包括示例：你在某个示例里向它提问，或在那里用它核对后，它才会读取那个示例的笔记（包括你在里面写的内容）和示例自带的文档；IncarnaMind 保留这次请求多久，它就能读多久。只在本文件夹内工作的文件夹从不在其中，只能单独共享。列出时会发送每个文件夹的名称、内部 ID 和它在其中的位置、其中每个文档的名称、类型和内部 ID、每篇笔记的名称、内部 ID 和最后修改时间（会议笔记还有会议开始的时间），以及每个页面的标题、内部 ID、版本号和最后修改时间；读取页面时会发送页面的 HTML，以及其中文件的名称、类型和大小。IncarnaMind 还可以在这台电脑上为它运行代码：对这些文件夹中的表格或 CSV 文件运行时，发送代码给出的结果；对它可读取内容的名称、类型、文件夹和标签运行时，只发送算出的数字。它列出和读取的内容都会发送给{agent}所用的 AI 模型，适用该服务的条款；某些套餐可能会用这些内容训练模型。你让它整理文档时，它可以读取文档开头的文字，以及共享文件夹内文档上已有标签的名称和内部 ID。它提出的建议由你确认。",
@@ -8919,8 +8982,11 @@ export const zhCN = {
   "agents.asked.short.quiet": "{agent}还没有动静",
   "agents.asked.stop": "停止",
   "agents.asked.checkAgain": "再次核对",
+  "agents.asked.tryAgain": "重试",
   "agents.asked.short.failed": "{agent}已停止",
+  "agents.asked.short.unkept": "部分未核对",
   "agents.asked.short.unavailable": "无法核对",
+  "agents.asked.problem.timeout": "{agent} 超过 30 分钟仍未完成，核对已停止。再试一次。",
   "agents.ownCheck.openSettings": "打开设置",
   "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "agents.ownCheck.problem.signed-out.other":
@@ -8944,6 +9010,18 @@ export const zhCN = {
   "agents.ownCheck.problem.reading": "文档仍在读取中，请过一分钟再点“核对”。",
   "agents.ownCheck.problem.local-mode": "{agent} 已停止：已开启“所有内容都留在这台电脑上”。",
   "agents.ownCheck.problem.taken-back": "{agent} 已停止：已在“设置 › 隐私”中关闭后台运行。",
+  "agents.ownCheck.problem.refused": "这次核对已停止，因为同一份报告无法接受。再试一次。",
+  "agents.ownCheck.problem.evidence-unkept":
+    "IncarnaMind 未能保留部分句子的依据。其余标记保持不变。",
+  "agents.ownCheck.problem.evidence-unkept.one":
+    "IncarnaMind 未能保留 1 句的依据。其余标记保持不变。",
+  "agents.ownCheck.problem.evidence-unkept.many":
+    "IncarnaMind 未能保留 {count} 句的依据。其余标记保持不变。",
+  "agents.ownCheck.problem.partly-checked": "部分核对未能完成。其余标记保持不变。再试一次。",
+  "agents.ownCheck.problem.partly-checked.one": "有 1 句未能核对。其余标记保持不变。再试一次。",
+  "agents.ownCheck.problem.partly-checked.many":
+    "有 {count} 句未能核对。其余标记保持不变。再试一次。",
+  "agents.ownCheck.problem.changed": "核对期间笔记已改动，{agent} 已停止。再试一次。",
   "agents.ownCheck.problem.failed": "{agent} 未完成就停止了。再试一次。",
   "agents.ownCheck.problem.outside":
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
@@ -9325,6 +9403,7 @@ export const zhCN = {
   "noteAsk.problem.stalled": "{agent} 三分钟没有回应，已停止。",
   "noteAsk.problem.compaction": "{agent} 压缩这篇笔记的对话十分钟仍未完成，已停止。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
+  "noteAsk.problem.refused": "{agent} 已停止，因为同一份报告无法接受。",
   "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
   "noteAsk.problem.background-stopped": "{agent} 的后台任务仍在运行，已停止。",
   "noteAsk.problem.isolation": "{agent} 带有你所在组织设置的钩子或插件，无法在这里运行。",

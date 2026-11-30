@@ -15,6 +15,7 @@ import { mindCheckOf } from "../../../shared/mindCheck";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
 import {
   importedSheetPages,
+  liveWorkbookSheets,
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
   type WorkbookCellInput,
@@ -22,6 +23,7 @@ import {
   type WorkbookTableInput,
   workbookCellRowNumber,
   workbookCellSpans,
+  workbookFramingSheets,
   workbookItemKey,
 } from "../../../shared/workbookTable";
 import {
@@ -80,9 +82,6 @@ function rootFragment(element: Y.XmlElement): Y.XmlFragment | null {
   return at instanceof Y.XmlFragment ? at : null;
 }
 
-const ROW_LINE = /^Row (\d+): /;
-const OMITTED_ROWS_FOOTER = /^… \(\d+ more rows omitted\)$/;
-
 /**
  * Extracts every table in `blocks` into the shared pure `WorkbookTableInput[]` shape so core and
  * renderer compute bit-identical per-cell bases and skip keys (#3920).
@@ -99,19 +98,23 @@ export function workbookTablesFromBlocks(
     const before = child.prevSibling;
     const caption =
       before instanceof Y.XmlElement && before.nodeName !== "table" ? wordsOf(before).trim() : "";
+    const beforeId =
+      before instanceof Y.XmlElement ? before.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
+    const fallbackSheetPage =
+      typeof beforeId === "string" ? (verification.pages[beforeId] ?? null) : null;
     const rowEls = child
       .toArray()
       .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-    const first = rowEls[0];
-    const firstCell = first?.toArray()[0];
-    const headed = firstCell instanceof Y.XmlElement && firstCell.nodeName === "tableHeader";
-    const headings =
-      headed && first
-        ? first.toArray().map((cell) => {
-            const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
-            return para instanceof Y.XmlElement ? wordsOf(para).trim() : "";
-          })
-        : [];
+    const headerRowEl = rowEls.find((each) => {
+      const firstCell = each.toArray()[0];
+      return firstCell instanceof Y.XmlElement && firstCell.nodeName === "tableHeader";
+    });
+    const headings = headerRowEl
+      ? headerRowEl.toArray().map((cell) => {
+          const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
+          return para instanceof Y.XmlElement ? wordsOf(para).trim() : "";
+        })
+      : [];
     const rows: WorkbookRowInput[] = [];
     for (const rowEl of rowEls) {
       if (rowEl.nodeName !== "tableRow") continue;
@@ -160,7 +163,12 @@ export function workbookTablesFromBlocks(
       }
       rows.push({ excelRow, sheetPage, isHeader, cells });
     }
-    tables.push({ caption, headings, rows });
+    tables.push({
+      caption,
+      headings,
+      rows,
+      ...(fallbackSheetPage !== null && { sheetPage: fallbackSheetPage }),
+    });
   }
   return tables;
 }
@@ -183,9 +191,9 @@ export function resolveWorkbookBasisFromBlocks(
 }
 
 /**
- * Each sheet's text patched with the live table rows currently in `blocks`, preserving cover or
- * notes sheets, sheet headers and omitted-row footers, including inserted TipTap rows and
- * dropping deleted imported rows (#3920).
+ * Each sheet's text patched from the same resolved table rows that `resolveWorkbookBasisFromBlocks`
+ * stands on (#3920, #3974): preserves unimported cover/notes sheets, keeps the general preview
+ * bounded, includes every framing row (even past the preview cut) and drops deleted imported rows.
  */
 export function liveSheetText(
   blocks: Y.XmlFragment,
@@ -193,140 +201,27 @@ export function liveSheetText(
 ): Record<string, string> | undefined {
   const stored = verification.sheets;
   if (!stored) return undefined;
-  const cellsMap = verification.workbook?.cells;
-  if (!cellsMap) return { ...stored };
-  interface LivePageRows {
-    byExcelRow: Map<number, string | null>;
-    leadingInserted: string[];
-    insertedAfter: Map<number, string[]>;
-  }
-  const byPage = new Map<string, LivePageRows>();
-  for (const child of blocks.toArray()) {
-    if (!(child instanceof Y.XmlElement) || child.nodeName !== "table") continue;
-    let tablePage: number | undefined;
-    const tableRows: { excelRow: number | null; liveLine: string | null }[] = [];
-    for (const row of child.toArray()) {
-      if (!(row instanceof Y.XmlElement) || row.nodeName !== "tableRow") continue;
-      let excelRow: number | null = null;
-      const texts: string[] = [];
-      for (const cell of row.toArray()) {
-        const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
-        const id = para instanceof Y.XmlElement ? para.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-        if (typeof id === "string") {
-          if (tablePage === undefined) tablePage = verification.pages[id];
-          if (excelRow === null) {
-            const ref = cellsMap[id];
-            if (ref) excelRow = workbookCellRowNumber(ref);
-          }
-        }
-        texts.push(para instanceof Y.XmlElement ? wordsOf(para).trim() : "");
-      }
-      while (texts.length > 0 && texts.at(-1) === "") texts.pop();
-      const liveLine =
-        texts.length === 0
-          ? null
-          : excelRow !== null
-            ? `Row ${excelRow}: ${texts.join(" | ")}`
-            : texts.join(" | ");
-      tableRows.push({ excelRow, liveLine });
-    }
-    if (tablePage === undefined) {
-      const before = child.prevSibling;
-      const beforeId =
-        before instanceof Y.XmlElement ? before.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-      if (typeof beforeId === "string") tablePage = verification.pages[beforeId];
-    }
-    if (tablePage === undefined) continue;
-    const key = String(tablePage);
-    let pageRows = byPage.get(key);
-    if (!pageRows) {
-      pageRows = {
-        byExcelRow: new Map(),
-        leadingInserted: [],
-        insertedAfter: new Map(),
-      };
-      byPage.set(key, pageRows);
-    }
-    let lastExcelRow: number | null = null;
-    for (const row of tableRows) {
-      if (row.excelRow !== null) {
-        pageRows.byExcelRow.set(row.excelRow, row.liveLine);
-        lastExcelRow = row.excelRow;
-      } else if (row.liveLine !== null) {
-        if (lastExcelRow === null) {
-          pageRows.leadingInserted.push(row.liveLine);
-        } else {
-          const list = pageRows.insertedAfter.get(lastExcelRow);
-          if (list) list.push(row.liveLine);
-          else pageRows.insertedAfter.set(lastExcelRow, [row.liveLine]);
-        }
-      }
-    }
-  }
-  const imported = importedSheetPages(verification.pages);
-  const result: Record<string, string> = {};
-  for (const [page, text] of Object.entries(stored)) {
-    const pageRows = byPage.get(page);
-    if (!pageRows) {
-      if (!imported?.has(page)) result[page] = text;
-      continue;
-    }
-    const lines: string[] = [];
-    const emittedAfter = new Set<number>();
-    let emittedLeading = false;
-    let skipContinuation = false;
-    const flushRemainingInserted = () => {
-      if (!emittedLeading) {
-        emittedLeading = true;
-        lines.push(...pageRows.leadingInserted);
-      }
-      for (const [anchor, inserted] of pageRows.insertedAfter) {
-        if (!emittedAfter.has(anchor)) {
-          emittedAfter.add(anchor);
-          lines.push(...inserted);
-        }
-      }
-    };
-    for (const line of text.split("\n")) {
-      const match = ROW_LINE.exec(line);
-      if (match?.[1]) {
-        if (!emittedLeading) {
-          emittedLeading = true;
-          lines.push(...pageRows.leadingInserted);
-        }
-        const rowNum = Number(match[1]);
-        if (pageRows.byExcelRow.has(rowNum)) {
-          const replacement = pageRows.byExcelRow.get(rowNum);
-          if (replacement !== null && replacement !== undefined) lines.push(replacement);
-          const inserted = pageRows.insertedAfter.get(rowNum);
-          if (inserted) {
-            lines.push(...inserted);
-            emittedAfter.add(rowNum);
-          }
-        }
-        skipContinuation = true;
-      } else if (skipContinuation) {
-        if (OMITTED_ROWS_FOOTER.test(line)) {
-          flushRemainingInserted();
-          skipContinuation = false;
-          lines.push(line);
-        } else if (line.startsWith('Sheet "')) {
-          skipContinuation = false;
-          lines.push(line);
-        }
-      } else {
-        if (OMITTED_ROWS_FOOTER.test(line)) flushRemainingInserted();
-        lines.push(line);
-        if (line.startsWith('Sheet "') && !emittedLeading) {
-          emittedLeading = true;
-          lines.push(...pageRows.leadingInserted);
-        }
-      }
-    }
-    flushRemainingInserted();
-    result[page] = lines.join("\n");
-  }
-  return result;
+  if (!verification.workbook?.cells) return { ...stored };
+  return liveWorkbookSheets(
+    workbookTablesFromBlocks(blocks, verification),
+    stored,
+    importedSheetPages(verification.pages),
+  );
+}
+
+/** Each sheet's resolved framing rows only, for bounded delivery when full previews exceed the Tool result bound (#3974). */
+export function liveSheetFramingText(
+  blocks: Y.XmlFragment,
+  verification: Verification,
+): Record<string, string> | undefined {
+  const stored = verification.sheets;
+  if (!stored) return undefined;
+  if (!verification.workbook?.cells) return { ...stored };
+  return workbookFramingSheets(
+    workbookTablesFromBlocks(blocks, verification),
+    stored,
+    importedSheetPages(verification.pages),
+  );
 }
 
 /** The slide a deck's line is on, as the file holds it (#3455); null for a line of no slide. */
@@ -376,23 +271,40 @@ export function sheetSaidOf(
   verification: Verification | null,
   liveSheets?: Readonly<Record<string, string>>,
   tableCache?: TableCache,
+  framingSheets?: Readonly<Record<string, string>>,
 ): (ReturnType<typeof checkText> & { onSheet: number }) | undefined {
   const sheet = sheetOf(sentence, verification);
   if (sheet === null) return undefined;
+  const blocks =
+    liveSheets === undefined || framingSheets === undefined ? rootFragment(sentence.element) : null;
   const resolvedSheets =
     liveSheets ??
     (verification
-      ? (() => {
-          const blocks = rootFragment(sentence.element);
-          return blocks ? liveSheetText(blocks, verification) : verification.sheets;
-        })()
+      ? blocks
+        ? liveSheetText(blocks, verification)
+        : verification.sheets
       : undefined);
-  const held = resolvedSheets?.[String(sheet)];
+  const sheetKey = String(sheet);
+  const held = resolvedSheets?.[sheetKey];
   if (held === undefined) return undefined;
+  const resolvedFraming =
+    framingSheets ??
+    (verification
+      ? blocks
+        ? liveSheetFramingText(blocks, verification)
+        : verification.sheets
+      : undefined);
+  const otherFraming = resolvedFraming
+    ? Object.entries(resolvedFraming)
+        .filter(([page, text]) => page !== sheetKey && text !== "")
+        .sort(([a], [b]) => Number(a) - Number(b))
+        .map(([, text]) => text)
+    : [];
   const row = tableClaim(sentence, workbookCellsOf(verification, tableCache), tableCache);
   if (row === "not-a-claim") return undefined;
   const said = row ?? checkText(sentence);
-  const context = said.context ? `${said.context}\n\n${held}` : held;
+  const sheetContext = [held, ...otherFraming].join("\n\n");
+  const context = said.context ? `${said.context}\n\n${sheetContext}` : sheetContext;
   return { ...said, context, onSheet: sheet };
 }
 
@@ -402,12 +314,13 @@ export function claimOf(
   verification: Verification | null,
   liveSheets?: Readonly<Record<string, string>>,
   tableCache?: TableCache,
+  framingSheets?: Readonly<Record<string, string>>,
 ): (ReturnType<typeof checkText> & { onSlide?: number; onSheet?: number }) | undefined {
   const row = tableClaim(sentence, workbookCellsOf(verification, tableCache), tableCache);
   if (row === "not-a-claim") return undefined;
   return (
     deckSaidOf(sentence, verification, tableCache) ??
-    sheetSaidOf(sentence, verification, liveSheets, tableCache) ??
+    sheetSaidOf(sentence, verification, liveSheets, tableCache, framingSheets) ??
     row ??
     checkText(sentence)
   );
@@ -423,10 +336,11 @@ export const saidOf = (
   verification: Verification | null,
   liveSheets?: Readonly<Record<string, string>>,
   tableCache?: TableCache,
+  framingSheets?: Readonly<Record<string, string>>,
 ): ReturnType<typeof checkText> & { onSlide?: number; onSheet?: number } =>
   deckSaidOf(sentence, verification, tableCache) ??
-  sheetSaidOf(sentence, verification, liveSheets, tableCache) ??
-  claimOf(sentence, verification, liveSheets, tableCache) ?? {
+  sheetSaidOf(sentence, verification, liveSheets, tableCache, framingSheets) ??
+  claimOf(sentence, verification, liveSheets, tableCache, framingSheets) ?? {
     claim: sentence.text,
     context: sentence.context,
   };
@@ -454,7 +368,7 @@ export function standsOn(
     const item = basis?.items.get(
       workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
     );
-    if (item) return { claim: item.claim, context: item.context };
+    if (item) return { claim: item.claim, context: item.basisHash };
   }
   const workbook = workbookCellsOf(verification, tableCache);
   const row = tableClaim(sentence, workbook, tableCache);

@@ -30,14 +30,20 @@ import { originMaps } from "../../../shared/blockOrigins";
 import { citationState } from "../../../shared/citations";
 import { type MessageKey, type MessageParams, translate } from "../../../shared/i18n";
 import {
+  cellsInColumnsOf,
   decideProposals,
-  INLINE_NODES,
+  followsOf,
+  holdsTarget,
   NODE_CHARACTER,
   proposalRequestOf,
   type ResolvedProposal,
   readProposalAttribute,
   readProposalRef,
-  targetHash,
+  spanOf,
+  TABLE_PARTS,
+  type TableGrid,
+  type TargetReading,
+  targetTextIn,
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
 
@@ -125,21 +131,41 @@ export function keepShownChange(view: EditorView): void {
 const citationKey = (node: ProseMirrorNode) =>
   `${String(node.attrs.documentId)}\u0000${String(node.attrs.quote)}`;
 
-/** A node's text as a Proposal's target reads it (`targetText` in src/shared/proposals.ts). */
-function targetTextOf(node: ProseMirrorNode): string {
-  if (node.isText) return node.text ?? "";
-  if (INLINE_NODES.has(node.type.name)) return NODE_CHARACTER;
-  let text = "";
-  node.forEach((child) => {
-    text += targetTextOf(child);
+const EDITOR_READING: TargetReading<ProseMirrorNode> = {
+  text: (node) => (node.isText ? (node.text ?? "") : null),
+  name: (node) => node.type.name,
+  children: (node) => node.children,
+};
+
+/** A node's text as a Proposal's target reads it, read as the core reads the Note's (`targetTextIn`). */
+const targetTextOf = (node: ProseMirrorNode, figures = true): string =>
+  targetTextIn(node, EDITOR_READING, figures);
+
+/** Whether a Block holds words or an inline node (`holdsContent` in src/shared/proposals.ts). */
+function holdsContentOf(node: ProseMirrorNode): boolean {
+  let found = false;
+  node.descendants((child) => {
+    found ||= child.isInline;
+    return !found;
   });
-  return text;
+  return found;
 }
 
 /** The end of the Block a position is in: the textblock around it, or the Block that ends there. */
 function blockEndAt(doc: ProseMirrorNode, pos: number): number {
   const $pos = doc.resolve(Math.min(pos, doc.content.size));
   return $pos.parent.isTextblock ? $pos.after() : pos;
+}
+
+/**
+ * Where a Proposal's line goes after a node it adds or removes: after a Block, or at the end of
+ * the last cell of a table's row or in a cell, as between a table's rows or cells it has no place
+ * to show.
+ */
+function lineAfter(doc: ProseMirrorNode, node: ProseMirrorNode, pos: number): number {
+  if (node.type.name === "tableRow") return pos + node.nodeSize - 2;
+  if (TABLE_PARTS.has(node.type.name)) return pos + node.nodeSize - 1;
+  return node.isBlock ? pos + node.nodeSize : blockEndAt(doc, pos);
 }
 
 /**
@@ -193,8 +219,11 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
   const found = new Map<string, PendingProposal>();
   const removedCitations = new Map<string, string[]>();
   const addedCitations = new Map<string, Set<string>>();
-  /** Per Proposal: the text it records, the text it removes now, and where each removed part is. */
-  const targets = new Map<string, { target: string | null; text: string; parts: number[][] }>();
+  /** Per Proposal: the text it records, the text it removes now (also as read before figures counted), and where each removed part is. */
+  const targets = new Map<
+    string,
+    { target: string | null; text: string; before: string; parts: number[][] }
+  >();
   const entry = (ref: { id: string; request: string; target?: string }) => {
     let proposal = found.get(ref.id);
     if (!proposal) {
@@ -214,18 +243,26 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
         theirs: ref.id.startsWith(WORD_CHANGE_ID),
       };
       found.set(ref.id, proposal);
-      targets.set(ref.id, { target: null, text: "", parts: [] });
+      targets.set(ref.id, { target: null, text: "", before: "", parts: [] });
     }
     const target = targets.get(ref.id);
     if (target && target.target === null && ref.target !== undefined) target.target = ref.target;
     return proposal;
   };
-  /** A part of what it removes, in the order met. */
-  const removes = (id: string, text: string, from: number, to: number) => {
+  /** A part of what it removes, in the order met; a table's row or cell has no place to keep. */
+  const removes = (
+    id: string,
+    text: string,
+    before: string,
+    from: number,
+    to: number,
+    placed = true,
+  ) => {
     const target = targets.get(id);
     if (!target) return;
     target.text += text;
-    target.parts.push([from, to]);
+    target.before += before;
+    if (placed) target.parts.push([from, to]);
   };
   const extend = (
     proposal: PendingProposal,
@@ -264,10 +301,16 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
     });
   };
 
+  const tables: number[] = [];
+  /** Per Proposal: those it was made from (`ProposalAttribute.follows`). */
+  const follows = new Map<string, string[]>();
   doc.descendants((node, pos) => {
     const attribute = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
+    if (!attribute && node.type.name === "table") tables.push(pos);
     if (attribute) {
       const proposal = entry(attribute);
+      const made = followsOf(node.attrs[PROPOSAL_ATTRIBUTE]);
+      if (made.length > 0) follows.set(attribute.id, made);
       extend(proposal, pos, pos + node.nodeSize, attribute.kind);
       // An inline node reads as one character, whatever it holds (a footnote, its text).
       const text = node.isInline
@@ -276,9 +319,16 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
       if (attribute.kind === "insert") proposal.added += text;
       else {
         proposal.removed += text;
-        removes(attribute.id, targetTextOf(node), pos, pos + node.nodeSize);
+        removes(
+          attribute.id,
+          targetTextOf(node),
+          targetTextOf(node, false),
+          pos,
+          pos + node.nodeSize,
+          !TABLE_PARTS.has(node.type.name),
+        );
       }
-      proposal.blockEnd = node.isBlock ? pos + node.nodeSize : blockEndAt(doc, pos);
+      proposal.blockEnd = lineAfter(doc, node, pos);
       if (node.isBlock) proposal.block = attribute.kind;
       noteCitations(node, attribute.request, attribute.kind, attribute.id);
       // A whole Block's words are its own: nothing inside it is another Proposal.
@@ -296,17 +346,22 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
       if (name === PROPOSAL_INSERT_MARK) proposal.added += node.text ?? "";
       else {
         proposal.removed += node.text ?? "";
-        removes(ref.id, node.text ?? "", pos, pos + node.nodeSize);
+        removes(ref.id, node.text ?? "", node.text ?? "", pos, pos + node.nodeSize);
       }
     }
     return false;
   });
 
-  for (const [id, { target, text, parts }] of targets) {
+  for (const [id, { target, text, before, parts }] of targets) {
     if (target === null) continue;
     const apart = parts.some((part, index) => index > 0 && part[0] !== parts[index - 1]?.[1]);
     const proposal = found.get(id);
-    if (proposal) proposal.outOfDate = apart || targetHash(text) !== target;
+    if (proposal) proposal.outOfDate = apart || !holdsTarget(target, text, before);
+  }
+  for (const pos of tables) columnPlacesIn(doc, pos, found, targets);
+  for (const [id, made] of follows) {
+    const proposal = found.get(id);
+    if (proposal && made.some((each) => found.get(each)?.outOfDate)) proposal.outOfDate = true;
   }
 
   for (const proposal of found.values()) {
@@ -316,6 +371,65 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
     ).length;
   }
   return [...found.values()].sort((a, b) => a.from - b.from);
+}
+
+/**
+ * The User's own cells in the place of a column a change takes out or puts in, by the rule the
+ * core decides with (`cellsInColumnsOf`): one an Accept would take out that the User filled puts
+ * the change out of date, and every other one is drawn with the column's cells it goes with.
+ */
+function columnPlacesIn(
+  doc: ProseMirrorNode,
+  tablePos: number,
+  found: ReadonlyMap<string, PendingProposal>,
+  targets: ReadonlyMap<string, { target: string | null }>,
+): void {
+  const table = doc.nodeAt(tablePos);
+  if (!table) return;
+  const cellsAt: number[][] = [];
+  const grid: TableGrid[number][] = [];
+  table.forEach((row, rowOffset) => {
+    const rowPos = tablePos + 1 + rowOffset;
+    const at: number[] = [];
+    const cells: TableGrid[number]["cells"][number][] = [];
+    row.forEach((cell, cellOffset) => {
+      at.push(rowPos + 1 + cellOffset);
+      cells.push({
+        ref: readProposalAttribute(cell.attrs[PROPOSAL_ATTRIBUTE]),
+        filled: holdsContentOf(cell),
+        span: spanOf(cell.attrs.colspan),
+      });
+    });
+    cellsAt.push(at);
+    grid.push({ ref: readProposalAttribute(row.attrs[PROPOSAL_ATTRIBUTE]), cells });
+  });
+  const { places, outOfDate } = cellsInColumnsOf(grid);
+  for (const place of places) {
+    const proposal = found.get(place.ref.id);
+    const from = cellsAt[place.row]?.[place.cell];
+    const cell = from === undefined ? null : doc.nodeAt(from);
+    // A merged cell there is narrowed, not taken out: it stays with its words.
+    if (
+      !proposal ||
+      from === undefined ||
+      !cell ||
+      place.within !== null ||
+      (place.on === "accept" && place.filled)
+    )
+      continue;
+    const range = {
+      from,
+      to: from + cell.nodeSize,
+      node: place.on === "accept" ? ("delete" as const) : ("insert" as const),
+    };
+    proposal.ranges.push(range);
+    proposal.from = Math.min(proposal.from, range.from);
+    proposal.to = Math.max(proposal.to, range.to);
+  }
+  for (const id of outOfDate) {
+    const proposal = found.get(id);
+    if (proposal && targets.get(id)?.target !== null) proposal.outOfDate = true;
+  }
 }
 
 /**

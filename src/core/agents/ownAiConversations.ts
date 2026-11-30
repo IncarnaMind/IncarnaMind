@@ -2602,13 +2602,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return hydrateTurns(rows, pairings);
     },
 
-    /** Lightweight lookup of a live landed turn's originating Note id, with no Citation check (#3889). */
+    /**
+     * Lightweight lookup of the Note a turn `turnForCheck` gives was asked in, with no Citation
+     * check (#3889): a turn kept when the run's limit stopped its background work too (#3976).
+     */
     mindIdOfTurn(turnId: string): string | null {
       const row = db.get<{ mind_id: string }>(
         `SELECT t.mind_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
-         WHERE t.id = ? AND t.deleted_at IS NULL AND t.outcome = 'landed'`,
+         WHERE t.id = ? AND t.deleted_at IS NULL
+           AND (t.outcome = 'landed' OR (t.outcome = 'failed' AND t.problem = 'background-stopped'))`,
         [turnId],
       );
       return row?.mind_id || null;

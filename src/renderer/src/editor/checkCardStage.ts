@@ -54,7 +54,7 @@ export function cardStageOf({
   if (progress) return { kind: "checking", ...progress };
   if (health.checking.length > 0) return { kind: "checking", words: null, done: 0, total: 0 };
   if (state === null) return null;
-  if (!wholeCheck && state.notChecked > 0) {
+  if ((!wholeCheck || problem) && state.notChecked > 0) {
     const inRow = checkRows(health).some(({ row }) => row !== "toCheck");
     return { kind: "not-checked", sentences: state.notChecked, inRow };
   }

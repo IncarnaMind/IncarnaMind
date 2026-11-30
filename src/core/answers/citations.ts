@@ -977,6 +977,18 @@ function onlyGrew(
   );
 }
 
+/** Whether `units` are a multi-Unit row span on the one sheet a Citation names (#3961). */
+function isRowsSpan(
+  units: readonly PageText[],
+  location: CitationLocation | null | undefined,
+): boolean {
+  return (
+    location?.kind === "rows" &&
+    units.length > MAX_CITED_PAGES &&
+    units.every((unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === location.sheet)
+  );
+}
+
 function checkInVersion(
   documents: RecheckDocuments,
   input: Rechecked,
@@ -988,6 +1000,22 @@ function checkInVersion(
   const range = { pageFrom: input.pageFrom, pageTo: input.pageTo };
   const quote = cleanQuote(input.quote);
   const pages = version.inRange(range);
+  if (isRowsSpan(pages, input.location)) {
+    if (pages.every((page) => page.text.trim() === "")) {
+      return { check: "cant-check", checkReason: "no-text" };
+    }
+    const found = quoteForRecheck(
+      pages,
+      quote,
+      version.matching,
+      input.location,
+      true,
+      documents.speakersOf?.(input.documentId) ?? null,
+    );
+    if (!found) return NOT_ON_PAGES;
+    const unsure = unsureWordsCovered(pages, found);
+    return unsure.length > 0 ? { check: "cant-check", checkReason: "unsure-word", unsure } : FOUND;
+  }
   const result = checkCitation({
     quote,
     range,
@@ -1176,9 +1204,12 @@ function recheckInCurrent(
   const range = inRange(cited);
   const [first, second] = range;
   const whole = cited.pageFrom === null || cited.pageTo === null;
+  const rowsSpan = isRowsSpan(range, input.location);
   if (
     range.length > 0 &&
-    (whole || (range.length <= MAX_CITED_PAGES && (!first || !second || sameRun(first, second)))) &&
+    (whole ||
+      rowsSpan ||
+      (range.length <= MAX_CITED_PAGES && (!first || !second || sameRun(first, second)))) &&
     quote !== ""
   ) {
     const speaker = input.location?.kind === "time" ? input.location.speaker : undefined;
@@ -1197,11 +1228,21 @@ function recheckInCurrent(
     );
     if (found) {
       const unsure = unsureWordsCovered(range, found);
-      return result(
+      const checked = result(
         unsure.length > 0 ? { check: "cant-check", checkReason: "unsure-word", unsure } : FOUND,
         cited,
         found,
       );
+      const inputLocation = input.location;
+      const unchangedSpan =
+        rowsSpan &&
+        inputLocation?.kind === "rows" &&
+        !!input.contentHash &&
+        input.contentHash === contentHash &&
+        checked.location?.kind === "rows" &&
+        checked.location.sheet === inputLocation.sheet &&
+        checked.location.from === inputLocation.from;
+      return unchangedSpan && inputLocation ? { ...checked, location: inputLocation } : checked;
     }
   }
   return result({ check: "not-found", checkReason: "quote-not-on-pages" }, cited);
