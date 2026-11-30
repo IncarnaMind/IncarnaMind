@@ -196,16 +196,24 @@ function Sheets({
   const name = document.name;
   const { workbook, units } = loaded;
   const sheets = workbook.sheets;
+  const locationSheet =
+    target.citation?.location?.kind === "rows" ? target.citation.location.sheet : null;
+  const locationFrom =
+    target.citation?.location?.kind === "rows" ? target.citation.location.from : null;
   const from = target.pageFrom ?? 1;
   const to = target.pageTo ?? from;
   const found = useMemo(() => {
     const quotes = quotesOf({ quote: target.quote, quotes: target.quotes });
+    const searchUnits =
+      target.pageFrom === undefined && locationSheet !== null
+        ? units.filter((unit) => (unit.label?.sheet ?? null) === locationSheet)
+        : units;
     let sheet: string | null = null;
     const cells = new Set<string>();
     /** Which quotes each cell is of, when several quotes of one chip are marked. */
     const quoteOf = new Map<string, number[]>();
     for (const [index, quote] of quotes.entries()) {
-      const one = findCells(units, quote, target.pageFrom, target.pageTo);
+      const one = findCells(searchUnits, quote, target.pageFrom, target.pageTo);
       if (!one) continue;
       sheet ??= one.sheet;
       if (one.sheet !== sheet) continue;
@@ -215,9 +223,10 @@ function Sheets({
       }
     }
     return sheet === null ? null : { sheet, cells, quoteOf };
-  }, [units, target.quote, target.quotes, target.pageFrom, target.pageTo]);
-  const citedUnit = units.find((unit) => unit.page === from);
-  const citedSheet = found?.sheet ?? citedUnit?.label?.sheet ?? null;
+  }, [units, locationSheet, target.quote, target.quotes, target.pageFrom, target.pageTo]);
+  const citedUnit =
+    target.pageFrom !== undefined ? units.find((unit) => unit.page === target.pageFrom) : undefined;
+  const citedSheet = found?.sheet ?? locationSheet ?? citedUnit?.label?.sheet ?? null;
   const [active, setActive] = useState(() =>
     citedSheet === null
       ? (workbook.layout?.activeSheet ?? 0)
@@ -233,12 +242,14 @@ function Sheets({
   useLayoutEffect(() => {
     if (appliedRequest.current === target.request) return;
     appliedRequest.current = target.request;
-    if (target.pageFrom === undefined && !found) return;
+    if (target.pageFrom === undefined && !found && locationSheet === null && locationFrom === null)
+      return;
     const index = sheets.findIndex((sheet) => sheet.name === (citedSheet ?? ""));
-    if (index >= 0) setActive(index);
+    if (index < 0) return;
+    setActive(index);
     const refs = found
       ? cellsOn(found).map((ref) => parseCellRef(ref))
-      : [{ row: citedUnit?.label?.from ?? 1, column: 0 }];
+      : [{ row: citedUnit?.label?.from ?? locationFrom ?? 1, column: 0 }];
     const rows = refs.map((ref) => ref?.row ?? 1);
     const columns = refs.map((ref) => ref?.column ?? 0);
     setScrollTo({
@@ -248,7 +259,16 @@ function Sheets({
       right: Math.max(...columns),
       request: target.request,
     });
-  }, [target.request, target.pageFrom, found, citedSheet, citedUnit, sheets]);
+  }, [
+    target.request,
+    target.pageFrom,
+    found,
+    locationSheet,
+    locationFrom,
+    citedSheet,
+    citedUnit,
+    sheets,
+  ]);
 
   const sheet = sheets[active];
   // A sheet's own header row, among its first ten: the range's chip and table bring it along (#118).
