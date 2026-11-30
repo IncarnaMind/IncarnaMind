@@ -8379,7 +8379,7 @@ export const zhCN = {
   "agents.propose.tableWidth":
     "{name} 中有一行是 {sent} 个单元格，而表格有 {expected} 列：每行都发送 {expected} 个单元格，空单元格写作 | |。",
   "agents.propose.tableHandle":
-    "{name} 中的 {handle} 不是这张表格或这个单元格里的脚注或引用，或者出现了两次：每个 [note:n] 和 [kept:n] 只保留一次，按 read_mind 给出的样子留在它的单元格里。要把它移到另一个单元格，请把整张表格发给表格的名称。",
+    "{name} 中的 {handle} 不是这张表格或这个单元格里的脚注或引用，或者出现了两次：每个脚注和引用的标记只保留一次，按 read_mind 给出的样子留在它的单元格里。要把它移到另一个单元格，请把整张表格发给表格的名称。",
   "agents.propose.tableParagraphs":
     "{names} 是同一个单元格中的几个段落：发送这个单元格时，在每段文字前保留 read_mind 给出的段落名称，或按名称逐段修改。",
   "agents.propose.tableLarge":

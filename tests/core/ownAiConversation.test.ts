@@ -8906,7 +8906,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     const [words = "", name = ""] = answers;
     expect(name).toMatch(/^¶\d+$/);
     expect(words).toBe(
-      `${name} is in a table, row or column you took out, so it is gone: read the Note again with named before you change that table.`,
+      `${name} is in a table, row or column you took out, so it is gone: read the note again with named before you change that table.`,
     );
     expect(readings[0]).toMatch(/^¶\d+✗$/m);
     expect(readings[0]).not.toContain("|");
