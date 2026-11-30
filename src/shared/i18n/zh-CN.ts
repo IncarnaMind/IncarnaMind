@@ -8275,6 +8275,10 @@ export const zhCN = {
   "agents.check.moreDirect":
     "这篇笔记里还有未核对的句子，请再次调用 check_mind_yourself 继续核对。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",
+  "agents.check.sheetsFromNoTask":
+    "你目前没有这篇笔记进行中的工作簿核对任务：请先不带 sheetsFrom 调用 check_mind_yourself。",
+  "agents.check.sheetsTaskMismatch":
+    "task {task} 不属于这篇笔记：请先对这篇笔记调用 check_mind_yourself 获取它的 task。",
   "agents.check.readSheetPartsFirst":
     "提交判断前请先读完工作簿的其余部分：请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完后再调用 report_check。",
   "agents.check.sheetsOmitted":

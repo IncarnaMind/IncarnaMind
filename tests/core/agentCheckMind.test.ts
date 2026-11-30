@@ -2812,15 +2812,22 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(h3Refused.marked).toBe(0);
     expect(h3Refused.next).toContain(`sheetsFrom: ${h1Part1.sheetsNext}`);
 
-    // Connection B reads remaining parts (including row 502) -> Connection A's report now LANDS!
-    // (Also proves two-connection / shared-run helper reads count toward the same core task record!)
+    // Connection B without `task` holds no task of its own -> refused in plain words.
+    const connBNoTask = (await connB.callTool({
+      name: "check_mind_yourself",
+      arguments: { mindId: h1Handed.mindId, sheetsFrom: h1Part1.sheetsNext },
+    })) as { isError?: boolean; content?: { text?: string }[] };
+    expect(connBNoTask.isError).toBe(true);
+    expect(connBNoTask.content?.[0]?.text).toContain("without sheetsFrom first");
+
+    // Connection B on the SAME pairing passing `task: h1Part1.task` reads remaining parts -> Connection A's report now LANDS!
     let cursor: number | undefined = h1Part1.sheetsNext;
     const seenParts: string[] = [...(h1Part1.sheets ?? [])];
     while (cursor !== undefined) {
       const part: TaskOut = structured<TaskOut>(
         await connB.callTool({
           name: "check_mind_yourself",
-          arguments: { mindId: h1Handed.mindId, sheetsFrom: cursor },
+          arguments: { mindId: h1Handed.mindId, sheetsFrom: cursor, task: h1Part1.task },
         }),
       );
       seenParts.push(...(part.sheets ?? []));
@@ -2968,5 +2975,87 @@ describe("an outside agent has its Note checked (#3317)", () => {
       }),
     );
     expect(wholeClaimReport.marked).toBe(0);
+
+    // No held task: calling sheetsFrom on a Note before drawing a task refuses in plain words.
+    const untouchedPath = join(sources, "untouched-wb.xlsx");
+    writeFileSync(
+      untouchedPath,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Item", "FY24"],
+            ["Revenue", 45_000],
+            ...Array.from({ length: 400 }, (_, i) => [`Note ${i + 1}: ${"u".repeat(85)}`, ""]),
+          ],
+        },
+        {
+          name: "Data",
+          rows: [
+            ["Item", "Value"],
+            ["Unrelated metric", 500],
+          ],
+        },
+      ]),
+    );
+    const untouchedHanded = structured<{ mindId: string }>(
+      await connA.callTool({ name: "hand_over_file", arguments: { path: untouchedPath } }),
+    );
+    const noTaskErr = (await connA.callTool({
+      name: "check_mind_yourself",
+      arguments: { mindId: untouchedHanded.mindId, sheetsFrom: 0 },
+    })) as { isError?: boolean; content?: { text?: string }[] };
+    expect(noTaskErr.isError).toBe(true);
+    expect(noTaskErr.content?.[0]?.text).toContain("without sheetsFrom first");
+
+    // "changed" test (outside claim's basis): edit an unrelated numeric cell on Data (Data!B2: 500 -> 501,
+    // strictly outside PL!B2's basis) -> sheetsFrom answers "changed" -> retrying report_check on the
+    // old task is STILL refused as "changed"!
+    const outPart1 = structured<TaskOut>(
+      await connA.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: untouchedHanded.mindId },
+      }),
+    );
+    expect(outPart1.sheetsNext).toBeDefined();
+    const outRev = outPart1.sentences.find((s) => s.cell === "PL!B2");
+    if (!outRev) throw new Error("Missing PL!B2 on untouched-wb.");
+
+    const outClient = await connectToMind(core, untouchedHanded.mindId);
+    await outClient.settled();
+    outClient.doc.transact(() => {
+      const blocks = outClient.doc.getXmlFragment("blocks");
+      const findAndReplace = (node: Y.XmlFragment | Y.XmlElement): boolean => {
+        for (const child of node.toArray()) {
+          if (child instanceof Y.XmlText && child.toString() === "500") {
+            child.delete(0, child.length);
+            child.insert(0, "501");
+            return true;
+          }
+          if (child instanceof Y.XmlElement && findAndReplace(child)) return true;
+        }
+        return false;
+      };
+      expect(findAndReplace(blocks)).toBe(true);
+    });
+    await outClient.settled();
+
+    const outChangedSheets = (await connA.callTool({
+      name: "check_mind_yourself",
+      arguments: { mindId: untouchedHanded.mindId, sheetsFrom: outPart1.sheetsNext },
+    })) as { isError?: boolean; content?: { text?: string }[] };
+    expect(outChangedSheets.isError).toBe(true);
+    expect(outChangedSheets.content?.[0]?.text).toContain("changed");
+
+    const outChangedReport = (await connA.callTool({
+      name: "report_check",
+      arguments: {
+        mindId: untouchedHanded.mindId,
+        task: outPart1.task,
+        results: [{ n: outRev.n, verdict: "supported", cites: [citeId] }],
+      },
+    })) as { isError?: boolean; content?: { text?: string }[] };
+    expect(outChangedReport.isError).toBe(true);
+    expect(outChangedReport.content?.[0]?.text).toContain("changed");
   });
 });

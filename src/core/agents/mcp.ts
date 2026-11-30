@@ -665,6 +665,12 @@ export function createAgentServer(
           .describe(
             "Row offset from sheetsNext to read the next part of a large workbook's sheets before judging.",
           ),
+        task: z
+          .string()
+          .optional()
+          .describe(
+            "Optional task id from check_mind_yourself or report_check when reading remaining sheet parts with sheetsFrom.",
+          ),
       }),
       outputSchema: z.object({
         mindId: z.string(),

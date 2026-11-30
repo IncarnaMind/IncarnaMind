@@ -13,6 +13,15 @@ import {
   sheetNameOfCellRef,
   sheetNameOfHeader,
 } from "../../src/core/agents/sheetParts";
+import {
+  MAX_ROW_UTF8_BYTES,
+  ROW_TRUNCATED_MARK,
+  resolveWorkbookBasis,
+  resolveWorkbookSheets,
+  utf8ByteLength,
+  type WorkbookTableInput,
+  workbookItemKey,
+} from "../../src/shared/workbookTable";
 
 describe("workbook sheet result bound and paging (#3974)", () => {
   test("returns full sheets unchanged when the whole result fits inside the #3941 bound", () => {
@@ -343,5 +352,185 @@ describe("workbook sheet result bound and paging (#3974)", () => {
     expect(part2.deliveredEnd).toBe(plan.autoEnd);
     expect(part2.sheets.join("\n")).toContain("Row 2: S2 note 1");
     expect(part2.sheets.join("\n")).toContain("Row 6: S2 note 5");
+  });
+
+  // protects=Item 5 row-for-row parity: plan.autoEnd required range matches resolveWorkbookBasis framing rows row-for-row across table caption, 4,000-byte UTF-8 row budget, and unit word-list ordering (#3974); fails_when=a row appears in basis but not plan.autoEnd or vice versa, or unit word-list ordering / 4,000-byte truncation / table caption diverges
+  test("row-for-row parity between plan.autoEnd and resolveWorkbookBasis covering caption, 4,000-byte row budget, and unit word-list ordering (#3974)", () => {
+    const hugeNoteCell = `Long qualifier ${"q".repeat(4_500)}`;
+    const makeCell = (
+      blockId: string,
+      text: string,
+      opts?: { isTyped?: boolean; cellRef?: string },
+    ) => ({
+      blockId,
+      text,
+      isFormula: false,
+      isTyped: opts?.isTyped ?? false,
+      ...(opts?.cellRef && { cellRef: opts.cellRef }),
+      sentences: text ? [{ blockId, occurrence: 0, text }] : [],
+    });
+
+    const plTable: WorkbookTableInput = {
+      caption: "Consolidated P&L — FY24",
+      headings: ["Item", "FY24", "Comment"],
+      sheetPage: 1,
+      rows: [
+        {
+          excelRow: 1,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            makeCell("pl-r1-c0", "Management summary"),
+            makeCell("pl-r1-c1", ""),
+            makeCell("pl-r1-c2", ""),
+          ],
+        },
+        {
+          excelRow: 2,
+          sheetPage: 1,
+          isHeader: true,
+          cells: [
+            makeCell("pl-r2-c0", "Item"),
+            makeCell("pl-r2-c1", "FY24"),
+            makeCell("pl-r2-c2", "Comment"),
+          ],
+        },
+        {
+          excelRow: 3,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            makeCell("pl-r3-c0", "Revenue", { cellRef: "PL!A3" }),
+            makeCell("pl-r3-c1", "45000", { isTyped: true, cellRef: "PL!B3" }),
+            makeCell("pl-r3-c2", hugeNoteCell, { cellRef: "PL!C3" }),
+          ],
+        },
+        {
+          excelRow: 4,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            makeCell("pl-r4-c0", "Basis note: unaudited"),
+            makeCell("pl-r4-c1", ""),
+            makeCell("pl-r4-c2", ""),
+          ],
+        },
+        {
+          excelRow: 5,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            makeCell("pl-r5-c0", "Units: £ thousands"),
+            makeCell("pl-r5-c1", ""),
+            makeCell("pl-r5-c2", ""),
+          ],
+        },
+      ],
+    };
+
+    // Notes sheet: 1,300 commentary rows (~130 KB > 96 KB cap) with a late unit-labelled row at Row 1301
+    // that unit word-list ordering promotes ahead of non-unit commentary inside Class 2 so it lands
+    // inside the 96 KB canonical prefix, while trailing non-unit commentary falls past the cap.
+    const notesRows: WorkbookTableInput["rows"][number][] = [
+      {
+        excelRow: 1,
+        sheetPage: 2,
+        isHeader: true,
+        cells: [makeCell("n-r1-c0", "Notes to Accounts")],
+      },
+    ];
+    for (let r = 2; r <= 1_300; r++) {
+      notesRows.push({
+        excelRow: r,
+        sheetPage: 2,
+        isHeader: false,
+        cells: [makeCell(`n-r${r}-c0`, `Note ${r - 1}: Disclosure ${r - 1} ${"n".repeat(75)}`)],
+      });
+    }
+    notesRows.push({
+      excelRow: 1_301,
+      sheetPage: 2,
+      isHeader: false,
+      cells: [makeCell("n-r1301-c0", "All figures are stated in £ thousands")],
+    });
+    const notesTable: WorkbookTableInput = {
+      caption: "Notes",
+      headings: ["Notes to Accounts"],
+      sheetPage: 2,
+      rows: notesRows,
+    };
+
+    const tables = [plTable, notesTable];
+    const storedSheets: Record<string, string> = {
+      "1": [
+        'Sheet "PL":',
+        "Row 1: Management summary",
+        "Row 2: Item | FY24 | Comment",
+        "Row 3: Revenue | 45000 | Long qualifier",
+        "… (2 more rows omitted)",
+      ].join("\n"),
+      "2": ['Sheet "Notes":', "Row 1: Notes to Accounts", "… (1300 more rows omitted)"].join("\n"),
+    };
+    const importedPages = new Set(["1", "2"]);
+
+    // 1. Build basis via resolveWorkbookBasis and inspect PL!B3.
+    const basis = resolveWorkbookBasis(tables, storedSheets, new Set(), importedPages);
+    const revItem = basis.items.get(workbookItemKey("pl-r3-c1", 0, "45000"));
+    expect(revItem).toBeDefined();
+    if (!revItem) throw new Error("Missing PL!B3 basis item.");
+
+    // Table caption and 4,000-byte UTF-8 row budget hold on rowText and context.
+    expect(revItem.rowText).toContain("Consolidated P&L — FY24");
+    expect(revItem.rowText).toContain(ROW_TRUNCATED_MARK);
+    expect(utf8ByteLength(revItem.rowText)).toBeLessThanOrEqual(MAX_ROW_UTF8_BYTES);
+    expect(revItem.context).toContain("Consolidated P&L — FY24");
+    expect(revItem.context).toContain(ROW_TRUNCATED_MARK);
+
+    // Extract every (sheetHeader, rowLine) framing row from revItem.context.
+    const basisRows: string[] = [];
+    let currentHeader = "";
+    for (const line of revItem.context.split("\n")) {
+      if (line.startsWith('Sheet "')) {
+        currentHeader = line;
+      } else if (currentHeader !== "" && /^Row \d+: /.test(line)) {
+        basisRows.push(`${currentHeader}\u0000${line}`);
+      }
+    }
+
+    // 2. Build plan.autoEnd from the exact same workbook via resolveWorkbookSheets + buildSheetFramingPlan.
+    const resolved = resolveWorkbookSheets(tables, storedSheets, importedPages);
+    if (!resolved) throw new Error("Missing resolved sheets.");
+    const sheetFraming = Object.entries(resolved)
+      .sort(([a], [b]) => Number(a) - Number(b))
+      .map(([, each]) => ({
+        headerLine: each.headerLine,
+        class1Lines: each.class1Lines,
+        class2Lines: each.class2Lines,
+      }));
+    const plan = buildSheetFramingPlan(sheetFraming, ["PL"]);
+    expect(plan.omittedCrossSheet.length).toBeGreaterThan(0);
+
+    const planAutoRows = plan.entries
+      .slice(0, plan.autoEnd)
+      .map((entry) => `${entry.header}\u0000${entry.line}`);
+
+    // Row-for-row exact equality (same exact rows in basis and plan.autoEnd!).
+    expect([...planAutoRows].sort()).toEqual([...basisRows].sort());
+    expect(planAutoRows).toHaveLength(basisRows.length);
+
+    // Unit word-list ordering promoted Row 1301 ahead of non-unit Notes commentary in BOTH!
+    const unitKey = 'Sheet "Notes":\u0000Row 1301: All figures are stated in £ thousands';
+    const note1Key = `Sheet "Notes":\u0000Row 2: Note 1: Disclosure 1 ${"n".repeat(75)}`;
+    expect(planAutoRows.indexOf(unitKey)).toBeGreaterThan(-1);
+    expect(planAutoRows.indexOf(unitKey)).toBeLessThan(planAutoRows.indexOf(note1Key));
+    expect(basisRows.indexOf(unitKey)).toBeGreaterThan(-1);
+    expect(basisRows.indexOf(unitKey)).toBeLessThan(basisRows.indexOf(note1Key));
+
+    // Omitted rows past plan.autoEnd appear in NEITHER basis nor plan.autoEnd!
+    for (const omittedEntry of plan.entries.slice(plan.autoEnd)) {
+      const key = `${omittedEntry.header}\u0000${omittedEntry.line}`;
+      expect(basisRows).not.toContain(key);
+      expect(planAutoRows).not.toContain(key);
+    }
   });
 });

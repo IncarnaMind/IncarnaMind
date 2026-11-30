@@ -8853,6 +8853,10 @@ export const en = {
   "agents.check.moreDirect":
     "More unchecked sentences remain in this note: call check_mind_yourself again to judge them.",
   "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
+  "agents.check.sheetsFromNoTask":
+    "You don’t hold an active workbook check task for this note: call check_mind_yourself without sheetsFrom first.",
+  "agents.check.sheetsTaskMismatch":
+    "Task {task} doesn’t belong to this note: call check_mind_yourself on this note to get its task.",
   "agents.check.readSheetPartsFirst":
     "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
   "agents.check.sheetsOmitted":

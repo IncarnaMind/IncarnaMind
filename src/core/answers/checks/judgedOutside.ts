@@ -343,6 +343,7 @@ const lineId = (sentence: Pick<Line, "blockId" | "occurrence" | "text" | "said">
 export interface SheetDeliveryRecord<P = unknown> {
   mindId: string;
   task: string;
+  pairingId?: string;
   framingSheets: readonly string[];
   plan?: P;
   sheetsKey: string;
@@ -356,9 +357,7 @@ export interface SheetDeliveryStore<P = unknown> {
   isWorkbookTask(task: string): boolean;
   record(entry: SheetDeliveryRecord<P>): void;
   forTask(task: string): SheetDeliveryRecord<P> | undefined;
-  activeForMind(mindId: string): SheetDeliveryRecord<P> | undefined;
   markStale(task: string): void;
-  clearActive(mindId: string): void;
 }
 
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
@@ -700,12 +699,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   const given = new Map<string, GivenTask>();
   const workbookTasks = new Set<string>();
   const sheetDeliveries = new Map<string, SheetDeliveryRecord>();
-  const activeSheetTaskByMind = new Map<string, string>();
   const sheetDelivery: SheetDeliveryStore = {
     isWorkbookTask: (task) => workbookTasks.has(task),
     record: (entry) => {
       sheetDeliveries.set(entry.task, entry);
-      activeSheetTaskByMind.set(entry.mindId, entry.task);
       while (sheetDeliveries.size > TASKS_KEPT) {
         const oldest = sheetDeliveries.keys().next().value;
         if (oldest === undefined) break;
@@ -713,21 +710,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       }
     },
     forTask: (task) => sheetDeliveries.get(task),
-    activeForMind: (mindId) => {
-      const task = activeSheetTaskByMind.get(mindId);
-      return task ? sheetDeliveries.get(task) : undefined;
-    },
     markStale: (task) => {
       const existing = sheetDeliveries.get(task);
-      if (existing) {
-        existing.stale = true;
-        if (activeSheetTaskByMind.get(existing.mindId) === task) {
-          activeSheetTaskByMind.delete(existing.mindId);
-        }
-      }
-    },
-    clearActive: (mindId) => {
-      activeSheetTaskByMind.delete(mindId);
+      if (existing) existing.stale = true;
     },
   };
   const workbookSnapshots = createWorkbookSnapshotPool();

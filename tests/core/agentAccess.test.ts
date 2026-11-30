@@ -32,7 +32,10 @@ import {
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import type { OutsideAnswer } from "../../src/core/answers";
 import { createElement } from "../../src/core/answers/blocks";
-import { newCheckShare } from "../../src/core/answers/checks/judgedOutside";
+import {
+  newCheckShare,
+  type SheetDeliveryRecord,
+} from "../../src/core/answers/checks/judgedOutside";
 import type { OutsideCheck } from "../../src/core/answers/checks/mindCheck";
 import { recheckCitation } from "../../src/core/answers/citations";
 import {
@@ -1860,5 +1863,99 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(size.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
     expect(done.sheetsNext).toBeDefined();
     expect(done.how).toContain("before judging");
+
+    // Holding no active task for the Note (already checked, sentences = []) refuses sheetsFrom in plain words.
+    await expect(access.checkMindYourself({ mindId: "note", sheetsFrom: 0 })).rejects.toMatchObject(
+      {
+        problem: "invalid",
+      },
+    );
+  });
+
+  // protects=reportCheck fails closed when pendingSheets.mindId !== mind.id AND when !deps.sheetDelivery sees an unknown/undelivered task (#3974); fails_when=a mismatched mindId skips the framing gate or an absent sheetDelivery store lands a workbook verdict ungated
+  it("fails closed on sheetDelivery mindId mismatch and absent sheetDelivery store (#3974)", async () => {
+    const landJudged = vi.fn(() => ({
+      ok: true as const,
+      value: { marked: 1, unconfirmed: [], unreported: [], changesNotKept: [], explainIn: null },
+    }));
+    const noteA: Mind = {
+      id: "note-a",
+      title: "Note A",
+      autoTitle: "",
+      kind: "note",
+      createdAt: AT,
+      updatedAt: AT,
+      folderId: "coast",
+    };
+    const noteB: Mind = { ...noteA, id: "note-b", title: "Note B" };
+    const deliveries = new Map<string, SheetDeliveryRecord>([
+      [
+        "task-a",
+        {
+          mindId: "note-a",
+          task: "task-a",
+          pairingId: "pairing",
+          framingSheets: ['Sheet "PL":\nRow 1: Item | Amount'],
+          sheetsKey: "k",
+          requiredEnd: 10,
+          totalEntries: 10,
+          covered: [[0, 1]],
+          stale: false,
+        },
+      ],
+    ]);
+    const accessMismatch = accessChecking(vi.fn(), undefined, {
+      minds: () => [noteA, noteB],
+      landJudged,
+      sheetDelivery: {
+        isWorkbookTask: (task) => deliveries.has(task),
+        record: (entry) => {
+          deliveries.set(entry.task, entry);
+        },
+        forTask: (task) => deliveries.get(task),
+        markStale: (task) => {
+          const d = deliveries.get(task);
+          if (d) d.stale = true;
+        },
+      },
+    });
+    await expect(
+      accessMismatch.reportCheck({
+        mindId: "note-b",
+        task: "task-a",
+        results: [{ n: 1, verdict: "not found" }],
+      }),
+    ).rejects.toMatchObject({ problem: "invalid" });
+    expect(landJudged).not.toHaveBeenCalled();
+
+    // Without deps.sheetDelivery, an unknown/undelivered task MUST fail closed (never land ungated).
+    const accessNoStore = accessChecking(vi.fn(), undefined, {
+      landJudged,
+      checkTask: () => ({
+        ok: true,
+        value: {
+          task: "plain-task",
+          sentences: [{ n: 1, text: "Revenue was 100." }],
+        },
+      }),
+    });
+    const blocked = await accessNoStore.reportCheck({
+      mindId: "note",
+      task: "undelivered-wb-task",
+      results: [{ n: 1, verdict: "not found" }],
+    });
+    expect(blocked.marked).toBe(0);
+    expect(blocked.next).toContain("sheetsFrom: 0");
+    expect(landJudged).not.toHaveBeenCalled();
+
+    // A non-workbook task drawn on that same connection still lands normally.
+    const drawnPlain = await accessNoStore.checkMindYourself({ mindId: "note" });
+    const landedPlain = await accessNoStore.reportCheck({
+      mindId: "note",
+      task: drawnPlain.task,
+      results: [{ n: 1, verdict: "not found" }],
+    });
+    expect(landedPlain.marked).toBe(1);
+    expect(landJudged).toHaveBeenCalledTimes(1);
   });
 });

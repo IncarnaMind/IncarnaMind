@@ -133,7 +133,7 @@ function pushLines(
   }
 }
 
-function flattenFramingSheets(framingSheets: readonly string[]): SheetLineEntry[] {
+export function flattenFramingSheets(framingSheets: readonly string[]): SheetLineEntry[] {
   const entries: SheetLineEntry[] = [];
   for (const sheet of framingSheets) {
     const lines = sheet.split("\n").filter((line) => line !== "");
@@ -150,6 +150,17 @@ function flattenFramingSheets(framingSheets: readonly string[]): SheetLineEntry[
     pushLines(entries, header, sheetName, body);
   }
   return entries;
+}
+
+/** Stable per-sheet occurrence keys for framing entries so shared draws never omit uncovered rows (#3974). */
+export function sheetEntryKeys(entries: readonly SheetLineEntry[]): string[] {
+  const counts = new Map<string, number>();
+  return entries.map((entry) => {
+    const base = `${entry.header}\u0000${entry.line}`;
+    const occ = counts.get(base) ?? 0;
+    counts.set(base, occ + 1);
+    return `${base}\u0000${occ}`;
+  });
 }
 
 function formatEntries(entries: readonly SheetLineEntry[]): string[] {
