@@ -1103,104 +1103,60 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
   }
 });
 
-/** A question of each kind the fake Claude Code asks: a long command first. */
-const everyKind = [
-  "ask-twenty",
-  "ask-command",
-  "ask-write",
-  "ask-change",
-  "ask-read",
-  "ask-web",
-  "ask-search",
-  "ask-tool",
-];
+/** A question of each kind the fake Claude Code asks, with what its card is. */
+const everyKind = {
+  "ask-twenty": "a twenty-line command",
+  "ask-command": "a command",
+  "ask-write": "a file to write",
+  "ask-change": "a change to a file",
+  "ask-read": "a file to read",
+  "ask-web": "a web page",
+  "ask-search": "a search",
+  "ask-tool": "a tool",
+};
 
-test("an answer is drawn, and Tab reaches it, only with what the card would do in view: each kind of card at 900 × 560 with the conversation open upward, and where even the Note's height is too little; a height held by the pointer yields while a card asks", async () => {
-  const { app, window } = await launched();
-  try {
-    await setWindowSize(app, window, 1440, 900);
-    const { mindId } = await harbourNotes(window);
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+for (const [mode, kind] of Object.entries(everyKind)) {
+  test(`an answer is drawn, and Tab reaches it, only with what the card would do in view, for ${kind}: at 900 × 560 with the conversation open upward, and folded or open where even the Note's height is too little`, async () => {
+    const { app, window } = await launched();
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      const { mindId } = await harbourNotes(window);
+      await setWindowSize(app, window, 900, 560);
+      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
 
-    // In the conversation open upward: what it would do is in view whenever an answer is, at 900 ×
-    // 560 and where even the Note's height is too little.
-    const panel = group(window).getByTestId("note-ask-panel");
-    for (const mode of everyKind) {
-      const before = (await outcomesOf(window, mindId)).length;
+      // In the conversation open upward, at 900 × 560 and where even the Note's height is too little.
+      let before = (await outcomesOf(window, mindId)).length;
       await ask(window, mode, "Work out the weekday delays");
       await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
-      const card = panel.getByTestId("own-ask-card");
+      let card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
       await expect(card).toBeVisible();
-      expect([mode, (await drawnOf(card)).named]).toEqual([mode, true]);
-      expect([mode, await answersWithoutWhatRuns(window, card)]).toEqual([mode, []]);
+      expect((await drawnOf(card)).named).toBe(true);
+      expect(await answersWithoutWhatRuns(window, card)).toEqual([]);
       await pushNoteTop(window, 250);
-      expect([mode, "limit", (await drawnOf(card)).named]).toEqual([mode, "limit", true]);
-      expect([mode, "limit", await answersWithoutWhatRuns(window, card)]).toEqual([
-        mode,
-        "limit",
-        [],
-      ]);
+      expect(["limit", (await drawnOf(card)).named]).toEqual(["limit", true]);
+      expect(["limit", await answersWithoutWhatRuns(window, card)]).toEqual(["limit", []]);
       await pushNoteTop(window, 0);
       await card.evaluate((node) => node.scrollIntoView({ block: "end" }));
       await pointAndClick(window, card.getByTestId("own-ask-deny"));
       await ended(window, mindId, before);
       await fromConversationMenu(window, group(window), "note-ask-fold");
-    }
 
-    // A card that appears in the open conversation where even the Note's height is too little shows
-    // from its top, what it would do in view before its answers.
-    await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
-    await pushNoteTop(window, 250);
-    for (const mode of ["ask-twenty", "ask-write"]) {
-      const before = (await outcomesOf(window, mindId)).length;
-      const card = await ask(window, mode, "Work out the weekday delays");
-      await expect(panel.getByTestId("own-ask-card")).toBeVisible();
-      expect([mode, (await drawnOf(card)).named]).toEqual([mode, true]);
-      expect([mode, await answersWithoutWhatRuns(window, card)]).toEqual([mode, []]);
+      // Folded, where even the Note's height is too little.
+      before = (await outcomesOf(window, mindId)).length;
+      await pushNoteTop(window, 250);
+      card = await ask(window, mode, "Work out the weekday delays");
+      expect(["folded", (await drawnOf(card)).named]).toEqual(["folded", true]);
+      expect(["folded", await answersWithoutWhatRuns(window, card)]).toEqual(["folded", []]);
       await pushNoteTop(window, 0);
-      await card.evaluate((node) => node.scrollIntoView({ block: "end" }));
       await pointAndClick(window, card.getByTestId("own-ask-deny"));
       await ended(window, mindId, before);
-      await pushNoteTop(window, 250);
+    } finally {
+      await app.close();
     }
-    await pushNoteTop(window, 0);
-    await fromConversationMenu(window, group(window), "note-ask-fold");
+  });
+}
 
-    // Held at its height while the pointer is on its top row, the open conversation still grows
-    // over the Note while a card asks, so the card shows whole, and is held at that height again
-    // once it is answered.
-    await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
-    const body = panel.getByTestId("note-conversation-body");
-    const heightOf = () => body.evaluate((node) => node.getBoundingClientRect().height);
-    await panel.getByTestId("note-ask-panel-head").hover();
-    await expect(panel).toHaveAttribute("data-held", "");
-    const held = await heightOf();
-    const before = (await outcomesOf(window, mindId)).length;
-    await nextRun("ask-twenty");
-    await inNote(window, "note-ask-input").focus();
-    await window.keyboard.type("Work out the weekday delays");
-    await window.keyboard.press("Enter");
-    const card = panel.getByTestId("own-ask-card");
-    await expect(card).toBeVisible({ timeout: 20_000 });
-    await expect(panel).toHaveAttribute("data-held", "");
-    await expect.poll(() => unseenOf(card)).toEqual([]);
-    const grown = await heightOf();
-    expect(grown).toBeGreaterThan(held + 1);
-    await window.keyboard.press("Shift+Tab");
-    await expect(card.getByTestId("own-ask-deny")).toBeFocused();
-    await expect(card).not.toHaveAttribute("data-answers-wait");
-    await window.keyboard.press("Enter");
-    await ended(window, mindId, before);
-    await expect(panel).toHaveAttribute("data-held", "");
-    await expect.poll(heightOf).toBeCloseTo(held, 0);
-    await fromConversationMenu(window, group(window), "note-ask-fold");
-  } finally {
-    await app.close();
-  }
-});
-
-test("where even the Note's height is too little for a card, it gives up its purpose's lines, then a line of its heading, then a line of its box, then its lasting answers, then scrolls as one piece from its top; an answer is drawn, and Tab reaches it, only with what the card would do in view, for each kind of card", async () => {
+test("where even the Note's height is too little for a card, it gives up its purpose's lines, then a line of its heading, then a line of its box, then its lasting answers, then scrolls as one piece from its top, its answers never drawn without what it would do; one that appears in the open conversation there shows from its top; a height held by the pointer yields while a card asks", async () => {
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -1233,17 +1189,54 @@ test("where even the Note's height is too little for a card, it gives up its pur
     await pointAndClick(window, card.getByTestId("own-ask-deny"));
     await ended(window, mindId, before);
 
-    // Each kind of card in that window.
-    for (const mode of everyKind) {
+    // A card that appears in the open conversation where even the Note's height is too little shows
+    // from its top, what it would do in view before its answers.
+    const panel = group(window).getByTestId("note-ask-panel");
+    await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    await pushNoteTop(window, 250);
+    for (const mode of ["ask-twenty", "ask-write"]) {
       before = (await outcomesOf(window, mindId)).length;
-      await pushNoteTop(window, 250);
       card = await ask(window, mode, "Work out the weekday delays");
+      await expect(panel.getByTestId("own-ask-card")).toBeVisible();
       expect([mode, (await drawnOf(card)).named]).toEqual([mode, true]);
       expect([mode, await answersWithoutWhatRuns(window, card)]).toEqual([mode, []]);
       await pushNoteTop(window, 0);
+      await card.evaluate((node) => node.scrollIntoView({ block: "end" }));
       await pointAndClick(window, card.getByTestId("own-ask-deny"));
       await ended(window, mindId, before);
+      await pushNoteTop(window, 250);
     }
+    await pushNoteTop(window, 0);
+    await fromConversationMenu(window, group(window), "note-ask-fold");
+
+    // Held at its height while the pointer is on its top row, the open conversation still grows
+    // over the Note while a card asks, so the card shows whole, and is held at that height again
+    // once it is answered.
+    await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+    const body = panel.getByTestId("note-conversation-body");
+    const heightOf = () => body.evaluate((node) => node.getBoundingClientRect().height);
+    await panel.getByTestId("note-ask-panel-head").hover();
+    await expect(panel).toHaveAttribute("data-held", "");
+    const held = await heightOf();
+    before = (await outcomesOf(window, mindId)).length;
+    await nextRun("ask-twenty");
+    await inNote(window, "note-ask-input").focus();
+    await window.keyboard.type("Work out the weekday delays");
+    await window.keyboard.press("Enter");
+    card = panel.getByTestId("own-ask-card");
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    await expect(panel).toHaveAttribute("data-held", "");
+    await expect.poll(() => unseenOf(card)).toEqual([]);
+    const grown = await heightOf();
+    expect(grown).toBeGreaterThan(held + 1);
+    await window.keyboard.press("Shift+Tab");
+    await expect(card.getByTestId("own-ask-deny")).toBeFocused();
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+    await window.keyboard.press("Enter");
+    await ended(window, mindId, before);
+    await expect(panel).toHaveAttribute("data-held", "");
+    await expect.poll(heightOf).toBeCloseTo(held, 0);
+    await fromConversationMenu(window, group(window), "note-ask-fold");
   } finally {
     await app.close();
   }
