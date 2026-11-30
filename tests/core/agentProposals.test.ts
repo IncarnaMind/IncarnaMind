@@ -325,6 +325,9 @@ describe("an outside agent's proposed changes (#352)", () => {
     expect(refusal(await propose())).toContain("Your own change");
     await client.settled();
     expect(pendingProposals(client.blocks)).toEqual([]);
+    expect(citationsIn(client)).toEqual([
+      expect.objectContaining({ documentName: "Tides", quote: SPRING, check: "found" }),
+    ]);
     expect(await asItReads(agent, mind.id)).toContain("Spring tides");
     expect(steps).toHaveLength(1);
     expect(await core.undoAgentChange(steps[0] ?? "")).toBe("done");
@@ -562,7 +565,9 @@ describe("an outside agent's proposed changes (#352)", () => {
     expect(checked.citations).toEqual([expect.objectContaining({ check: "found" })]);
     await client.settled();
     decide(client, undoOf(client), () => true, "accept");
-    expect(citationsIn(client)).toEqual([expect.objectContaining({ quote: SPRING })]);
+    expect(citationsIn(client)).toEqual([
+      expect.objectContaining({ documentName: "Tides", quote: SPRING, check: "found" }),
+    ]);
   });
 
   it("are refused, with nothing written, what their pairing doesn't allow, and allowed once it does", async () => {
@@ -951,7 +956,9 @@ describe("an outside agent's proposed changes (#352)", () => {
       citations: [],
     });
     await client.settled();
-    expect(citationsIn(client)).toHaveLength(1);
+    expect(citationsIn(client)).toEqual([
+      expect.objectContaining({ documentName: "Tides", quote: SPRING, check: "found" }),
+    ]);
 
     // Tides' Folder is no longer shared: the same token cites nothing.
     await core.updateAgent(pairing.id, { folderIds: [notes.id] });

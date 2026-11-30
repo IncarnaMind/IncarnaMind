@@ -271,7 +271,8 @@ const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
 
 const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">) =>
   SETTLED.has(check.state) ||
-  (check.state === "not-checked" && check.reason === "library-unsettled");
+  (check.state === "not-checked" &&
+    (check.reason === "library-unsettled" || check.reason === "too-long"));
 
 const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   always ||
@@ -542,7 +543,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
         const sentences = draw ? notHeld.slice(0, draw.most) : open;
         let task = nameOf(sentences);
-        let numbers = sentences.map((_, index) => index + 1);
+        const linePosition = new Map(lines.map((each, index) => [lineId(each), index + 1]));
+        let numbers = sentences.map((each, index) => linePosition.get(lineId(each)) ?? index + 1);
         if (draw) {
           const { share } = draw;
           for (const each of open) share.all.add(lineId(each));
@@ -632,6 +634,120 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       });
     },
 
+    /** Keeps only the sentences of `task` whose numbers are in `ns` (for bounded pages, #3941). */
+    keepOnly(mindId: string, task: string, ns: readonly number[]): void {
+      const known = given.get(task);
+      if (known?.mindId !== mindId) return;
+      const keepSet = new Set(ns);
+      const nextSentences: GivenSentence[] = [];
+      const nextNumbers: number[] = [];
+      for (const [index, number] of known.numbers.entries()) {
+        const sentence = known.sentences[index];
+        if (!sentence || !keepSet.has(number)) continue;
+        nextSentences.push(sentence);
+        nextNumbers.push(number);
+      }
+      given.set(task, { ...known, sentences: nextSentences, numbers: nextNumbers });
+    },
+
+    /**
+     * Marks sentences that exceed one bounded check result as Not checked ("too-long") and removes
+     * them from `task`, so no cut sentence is ever handed to a model or given a verdict (#3941).
+     */
+    markTooLong(
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agent: string,
+      task: string,
+      ns: readonly number[],
+      agentLibraryVersion?: string | null,
+      share?: CheckShare,
+    ): Judged<number> {
+      if (ns.length === 0) return { ok: true, value: 0 };
+      options.requireMind(mindId);
+      const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      if (!scope.ok) return scope;
+      const skipped = skippedOf(mindId);
+      const at = options.now().toISOString();
+      const request = randomUUID();
+      const targetSet = new Set(ns);
+      const result: ClaimCheckResult = {
+        verdict: "not-checked",
+        reason: "too-long",
+        detail: null,
+        versions: [],
+        excluded: [],
+      };
+      const marked = content.edit(mindId, (blocks): Judged<number> => {
+        const { verification, lines } = linesOf(blocks);
+        if (share) unlandMoved(share, blocks, lines, skipped, scope.reader);
+        const open = pending(blocks, lines, skipped, scope.reader);
+        const sentences = sentencesOf(task, mindId, lines, open);
+        if (!sentences) return { ok: false, reason: "changed" };
+        const kept = given.get(task);
+        const linePosition = new Map(lines.map((each, index) => [lineId(each), index + 1]));
+        const numbers =
+          kept?.mindId === mindId
+            ? kept.numbers
+            : sentences.map((each, index) => linePosition.get(lineId(each)) ?? index + 1);
+        let count = 0;
+        for (const [index, sentence] of sentences.entries()) {
+          const n = numbers[index] ?? index + 1;
+          if (!targetSet.has(n)) continue;
+          if (share && share.held.get(lineId(sentence)) !== task) continue;
+          const mark: ClaimCheckAttributes = {
+            id: randomUUID(),
+            request,
+            action: "check-against-documents",
+            state: "checking",
+            reason: null,
+            detail: null,
+            providerId: null,
+            modelId: agent,
+            text: sentence.text,
+            evidence: null,
+            says: null,
+            unsupported: null,
+            calculation: null,
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+            scope: scope.check.marked,
+            versions: [],
+            excluded: [],
+            checkedAt: at,
+            outside: true,
+            ...(verification && { judgedWith: judgedWithOf(sentence, verification) }),
+          };
+          markSentence(
+            sentence.element,
+            sentence.from,
+            sentence.to,
+            options.withResult(mark, result, at, blocks, mindId, sentence.said),
+          );
+          if (share) share.landed.add(lineId(sentence));
+          count++;
+        }
+        if (kept?.mindId === mindId) {
+          const restSentences: GivenSentence[] = [];
+          const restNumbers: number[] = [];
+          for (const [index, n] of kept.numbers.entries()) {
+            const s = kept.sentences[index];
+            if (!s || targetSet.has(n)) continue;
+            restSentences.push(s);
+            restNumbers.push(n);
+          }
+          given.set(task, { ...kept, sentences: restSentences, numbers: restNumbers });
+        }
+        if (share) {
+          const entry = share.tasks.get(task);
+          if (entry) entry.numbers = entry.numbers.filter((n) => !targetSet.has(n));
+        }
+        return { ok: true, value: count };
+      });
+      if (marked.ok && marked.value > 0) options.retainEvidence(mindId);
+      return marked;
+    },
+
     /**
      * How far a shared check has come on the Note as it is now (#3946): of its sentences still in
      * the Note, how many carry a result it landed.
@@ -700,8 +816,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         // its mark; an explanation in another language is asked for again once in a check (#3886).
         const kept = given.get(task);
         const explainAsked = kept?.mindId === mindId ? kept.explainAsked : null;
+        const linePosition = new Map(lines.map((each, index) => [lineId(each), index + 1]));
         const numbers =
-          kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
+          kept?.mindId === mindId
+            ? kept.numbers
+            : sentences.map((each, index) => linePosition.get(lineId(each)) ?? index + 1);
         const numberOf = (index: number) => numbers[index] ?? index + 1;
         const unconfirmed: number[] = [];
         const explainAgain: number[] = [];

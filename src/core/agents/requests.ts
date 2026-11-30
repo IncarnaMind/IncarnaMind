@@ -35,6 +35,8 @@ export interface RequestNamed {
   open: string[];
   folders: string[];
   documents: string[];
+  /** Character offset in `text` where a long selection starts, so only it is ever shortened (#3941). */
+  selectionStart?: number;
 }
 
 /** A request as IncarnaMind keeps it, with the name its line gave (a Note's, else a Document's) and the text the agent reads. */
@@ -62,6 +64,9 @@ function namedOf(json: string | null): RequestNamed | null {
           open: idsOf(value.open),
           folders: idsOf(value.folders),
           documents: idsOf(value.documents),
+          ...(typeof value.selectionStart === "number" &&
+            Number.isInteger(value.selectionStart) &&
+            value.selectionStart >= 0 && { selectionStart: value.selectionStart }),
         }
       : null;
   } catch {

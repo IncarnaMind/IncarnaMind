@@ -1605,6 +1605,7 @@ export const zhCN = {
   "claim.reason.two-readings.unknown": "这里的数字有多种读法，所以未核对。",
   "claim.reason.readings-unsettled": "“{detail}”有多种读法，所以未核对。",
   "claim.reason.library-unsettled": "只能核对资料库的数量、名称和类型。",
+  "claim.reason.too-long": "这句话太长，无法一次核对。",
   "claim.reason.working-not-sent": "运行“核对”时才会核对：后台核对不发送这个数字的算法。",
   "claim.recheck.edited": "核对之后，这句话改过了。",
   "claim.recheck.new-version": "核对时用到的文档有了新版本。",
@@ -8172,39 +8173,63 @@ export const zhCN = {
   "agents.problem.wallShared": "“{folder}”只在本文件夹内工作，不能和其他文件夹共用一个智能体",
   "agents.problem.not-found": "共享给此智能体的文件夹中没有这个段落、文档、笔记或引用。",
   "agents.written.left.one":
-    "为免结果过长，还有 1 个需要查看的引用没有列出：请调用 check_citations，written 设为“{written}”，from 设为 {from}。",
+    "为免结果过长，还有 1 个需要查看的引用没有列出：请调用 check_citations，written 设为“{written}”、from 设为 {from}，或调用 read_mind（mindId 设为“{written}”）。",
   "agents.written.left.other":
+    "为免结果过长，还有 {count} 个需要查看的引用没有列出：请调用 check_citations，written 设为“{written}”、from 设为 {from}，或调用 read_mind（mindId 设为“{written}”）。",
+  "agents.written.leftCanvas.one":
+    "为免结果过长，还有 1 个需要查看的引用没有列出：请调用 check_citations，written 设为“{written}”，from 设为 {from}。",
+  "agents.written.leftCanvas.other":
     "为免结果过长，还有 {count} 个需要查看的引用没有列出：请调用 check_citations，written 设为“{written}”，from 设为 {from}。",
-  "agents.written.nothingLeft":
-    "没有可列出的内容了：需要查看的引用都已在那次写入的结果里。写入的编号只在本连接此后的 20 次写入内有效。",
+  "agents.written.leftDraft.one":
+    "为免结果过长，还有 1 个未添加的引用没有列出：请用草稿文本调用 check_citations 查看。",
+  "agents.written.leftDraft.other":
+    "为免结果过长，还有 {count} 个未添加的引用没有列出：请用草稿文本调用 check_citations 查看。",
+  "agents.written.unattachedNote.one":
+    "为免结果过长，还有 1 个未添加的引用没有列出（未保存在笔记中）：请调用 read_mind（mindId 设为“{mindId}”）查看已写入的内容，或用草稿文本调用 check_citations。",
+  "agents.written.unattachedNote.other":
+    "为免结果过长，还有 {count} 个未添加的引用没有列出（未保存在笔记中）：请调用 read_mind（mindId 设为“{mindId}”）查看已写入的内容，或用草稿文本调用 check_citations。",
+  "agents.written.nothingLeftNote":
+    "这篇笔记里没有更多需要查看的引用（未确认的行内引用不会保存在笔记中）：请调用 read_mind 并把 mindId 设为“{mindId}”读取笔记。",
+  "agents.written.nothingLeftCanvas":
+    "这个页面里没有更多需要查看的引用：请调用 read_canvas 并把 canvasId 设为“{canvasId}”读取页面。",
   "agents.check.left.one":
     "为免结果过长，还有 1 个引用没有列出：请用同样的文本再次调用 check_citations，from 设为 {from}。",
   "agents.check.left.other":
     "为免结果过长，还有 {count} 个引用没有列出：请用同样的文本再次调用 check_citations，from 设为 {from}。",
+  "agents.check.uncitedLeft.one": "还有 1 句未附引用的句子没有列出。",
+  "agents.check.uncitedLeft.other": "还有 {count} 句未附引用的句子没有列出。",
+  "agents.write.uncitedLeft.one":
+    "还有 1 句未附引用的句子没有列出：调用 read_mind（mindId 设为“{mindId}”）可读取笔记。",
+  "agents.write.uncitedLeft.other":
+    "还有 {count} 句未附引用的句子没有列出：调用 read_mind（mindId 设为“{mindId}”）可读取笔记。",
   "agents.mind.left":
     "这不是整篇笔记：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
   "agents.canvas.left":
     "这不是整个页面：其 {total} 个字符中还有 {count} 个未读。请把 offset 设为 {offset} 接着读。",
   "agents.request.clipped": "为免结果过长，请求的最后 {count} 个字符不在这里：{rest}",
-  "agents.request.restInNote":
-    "这些是它所针对的笔记中的文字：用 read_mind 并把 mindId 设为“{mindId}”即可读取。",
+  "agents.request.selectionClipped":
+    "为免结果过长，此处仅显示所选文字的前 {shown} 个字符（共 {total} 个字符，上面最后一行之后还有 {count} 个字符）：{rest}",
+  "agents.request.restInNote": "调用 read_mind（mindId 设为“{mindId}”）即可在笔记中读取其余部分。",
   "agents.request.restInDocument":
-    "这些是当前打开的文档中的文字：用 read_passages 并把 documentId 设为“{documentId}”即可读取。",
+    "调用 read_passages（documentId 设为“{documentId}”）即可在文档中读取其余部分。",
   "agents.request.restNowhere": "请向用户询问其余的请求内容。",
   "agents.mind.listLeft.one":
-    "为免结果过长，还有 1 篇较早的笔记没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
+    "为免结果过长，还有 1 篇笔记没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.mind.listLeft.other":
-    "为免结果过长，还有 {count} 篇较早的笔记没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
+    "为免结果过长，还有 {count} 篇笔记没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.mind.afterUnknown":
-    "列表中没有这个编号的笔记：请先不带 after 调用 list_minds，再传入其提示中给出的编号。",
+    "列表中没有对应的分页游标：请先不带 after 调用 list_minds，再传入其提示中给出的游标。",
   "agents.create.tooLong":
     "markdown 超过 {max} 个字符。请先用 create_mind 写入前 {max} 个字符，再用 propose_changes（¶+）添加其余部分，每处修改最多 {change} 个字符。",
   "agents.handOver.left.one":
     "为免结果过长，还有 1 项核对结果没有列出：调用 read_mind 并把 mindId 设为“{mindId}”可查看完整的核对笔记。",
   "agents.handOver.left.other":
     "为免结果过长，还有 {count} 项核对结果没有列出：调用 read_mind 并把 mindId 设为“{mindId}”可查看完整的核对笔记。",
-  "agents.handOver.leftNoNote.one": "为免结果过长，还有 1 项核对结果没有列出。",
-  "agents.handOver.leftNoNote.other": "为免结果过长，还有 {count} 项核对结果没有列出。",
+  "agents.handOver.leftNoNote.one":
+    "为免结果过长，还有 1 项核对结果没有列出：请在 IncarnaMind 中打开该文件的核对结果查看。",
+  "agents.handOver.leftNoNote.other":
+    "为免结果过长，还有 {count} 项核对结果没有列出：请在 IncarnaMind 中打开该文件的核对结果查看其余内容。",
+  "agents.deck.fromShape": "fromShape 必须是非负整数。",
   "agents.deck.left.one":
     "这不是整份幻灯片：共 {total} 张，还剩 1 张（第 {first} 张）。请调用 read_deck，slides 设为 [{first}]。",
   "agents.deck.left.other":
@@ -8216,28 +8241,50 @@ export const zhCN = {
   "agents.deck.shapeClipped":
     "第 {slide} 张幻灯片的某个形状或演讲者备注已截断以控制长度：调用 read_passages 可读取全文。",
   "agents.deck.proposeLeft.one":
-    "为免结果过长，还有 1 条提醒没有列出（{overflow} 处超出文本框、{unfound} 个未找到的引用）。",
+    "为免结果过长，还有 1 条提醒没有列出（{overflow} 处超出文本框、{unfound} 个未找到的引用）：请在 IncarnaMind 中查看待确认的幻灯片修改，或减少单次修改的页数。",
   "agents.deck.proposeLeft.other":
-    "为免结果过长，还有 {count} 条提醒没有列出（{overflow} 处超出文本框、{unfound} 个未找到的引用）。",
+    "为免结果过长，还有 {count} 条提醒没有列出（{overflow} 处超出文本框、{unfound} 个未找到的引用）：请在 IncarnaMind 中查看待确认的幻灯片修改，或减少单次修改的页数。",
   "agents.search.left.one":
-    "本页还有 1 个段落放不下：请缩小搜索范围，或调用 read_passages 读取文档。",
+    "本页还有 1 个段落放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
   "agents.search.left.other":
-    "本页还有 {count} 个段落放不下：请缩小搜索范围，或调用 read_passages 读取文档。",
+    "本页还有 {count} 个段落放不下：请把 from 设为 {from} 再次调用 search，或缩小搜索范围、调用 read_passages 读取文档。",
   "agents.search.clipped":
     "该段落已截断以控制长度：请调用 read_passages 并把 passageId 设为“{passageId}”分段读取。",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
-  "agents.write.refusedLeft.one": "为免结果过长，还有 1 项未写入的内容没有列出。",
-  "agents.write.refusedLeft.other": "为免结果过长，还有 {count} 项未写入的内容没有列出。",
+  "agents.write.refusedLeft.one":
+    "为免结果过长，还有 1 项未写入的内容没有列出：请在 IncarnaMind 中打开保存的文件查看每一项说明。",
+  "agents.write.refusedLeft.other":
+    "为免结果过长，还有 {count} 项未写入的内容没有列出：请在 IncarnaMind 中打开保存的文件查看每一项说明。",
+  "agents.write.refusedLeftNote.one":
+    "为免结果过长，还有 1 项未写入的内容没有列出：调用 read_mind（mindId 设为“{mindId}”）可在笔记中看到对应的说明行。",
+  "agents.write.refusedLeftNote.other":
+    "为免结果过长，还有 {count} 项未写入的内容没有列出：调用 read_mind（mindId 设为“{mindId}”）可在笔记中看到每一项的说明行。",
+  "agents.write.refusedLeftCanvas.one":
+    "为免结果过长，还有 1 项未写入的内容没有列出：调用 read_canvas（canvasId 设为“{canvasId}”）可读取页面。",
+  "agents.write.refusedLeftCanvas.other":
+    "为免结果过长，还有 {count} 项未写入的内容没有列出：调用 read_canvas（canvasId 设为“{canvasId}”）可读取页面。",
   "agents.mind.listDocsTrimmed": "部分文件夹中的文档多于这里列出的数量：可通过 search 查找。",
-  "agents.mind.listFoldersLeft.one": "还有 1 个文件夹放不下，未在此列出。",
-  "agents.mind.listFoldersLeft.other": "还有 {count} 个文件夹放不下，未在此列出。",
+  "agents.mind.listFoldersLeft.one":
+    "还有 1 个文件夹放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
+  "agents.mind.listFoldersLeft.other":
+    "还有 {count} 个文件夹放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
+  "agents.mind.listFoldersNotesLeft.one":
+    "还有 1 个文件夹（含 {minds} 篇笔记）放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
+  "agents.mind.listFoldersNotesLeft.other":
+    "还有 {count} 个文件夹（含 {minds} 篇笔记）放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.check.claimsLeft.one": "还有 1 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.sentencesLeft.one":
-    "共 {total} 句，还剩 1 句：请调用 check_mind_yourself，from 设为 {from}。",
+    "共 {total} 句，还剩 1 句：请先用 report_check 提交这些结果，再调用 check_mind_yourself。",
   "agents.check.sentencesLeft.other":
-    "共 {total} 句，还剩 {count} 句：请调用 check_mind_yourself，from 设为 {from}。",
+    "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再调用 check_mind_yourself。",
+  "agents.check.sentencesLeftAgain.one":
+    "共 {total} 句，还剩 1 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
+  "agents.check.sentencesLeftAgain.other":
+    "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
+  "agents.check.sentenceTooLong.one": "有 1 句话太长，无法一次核对，已标为未核对。",
+  "agents.check.sentenceTooLong.other": "有 {count} 句话太长，无法一次核对，已标为未核对。",
   "agents.check.sheetsClipped": "部分工作表上下文放不下：调用 read_passages 可读取工作簿内容。",
   "agents.check.reportLeft":
     "该报告已缩短（还有 {count} 项未列出）：请调用 check_mind_yourself 获取剩余句子。",
@@ -9421,9 +9468,9 @@ export const zhCN = {
     "关于我在 IncarnaMind 中的笔记{title}里的{quote}：\n\n{instruction}",
   "agents.ask.line.selection.ask": "关于我在 IncarnaMind 中的文档{document}里的{quote}：",
   "agents.ask.request.selection":
-    "我这条消息说的是我在 IncarnaMind 中的笔记{title}（mindId：{mindId}）。下面是我在笔记里选中的文字，每段一行：\n\n{selection}\n\n{task}",
+    "我这条消息说的是我在 IncarnaMind 中的笔记{title}（mindId：{mindId}）。{task}\n\n下面是我在笔记里选中的文字，每段一行：\n\n{selection}",
   "agents.ask.request.selectionDocument":
-    "我这条消息说的是我在 IncarnaMind 中选中的这段文字{where}：\n\n{selection}\n\n请回答我的消息里关于这段文字的问题，依据它所在的文档，需要时也参考我的其他文档。",
+    "我这条消息说的是我在 IncarnaMind 中选中的这段文字{where}。请回答我的消息里关于这段文字的问题，依据它所在的文档，需要时也参考我的其他文档。\n\n{selection}",
   "agents.ask.request.selection.where": "（{where}）",
   "agents.ask.selection.explain": "请在对话中给我解释这段文字，需要时参考我的文档。笔记不要改动。",
   "agents.ask.selection.improve": "请润色这段文字，让它更清楚、更好读，意思不变。{how}",

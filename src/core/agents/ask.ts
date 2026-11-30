@@ -666,10 +666,13 @@ export function createAgentAsk(options: AgentAskOptions) {
     pairing: AgentPairing,
     note: { title: string; mindId: string } | null,
     ask: AskedSelection,
+    looking?: Looking,
   ): AgentRequestText {
     const { say } = options;
     // The line's quote ends inside the line's own sentence, not on a full stop of its own.
     const quote = quotedName(shortQuote(ask.text).replace(/[.。]$/u, ""));
+    const scopeFolders = looking?.folders.map((each) => each.id) ?? [];
+    const scopeDocuments = looking?.documents.map((each) => each.id) ?? [];
     if (ask.documentId !== undefined) {
       const name = options.nameOf("document", ask.documentId);
       if (name === null) throw new NotFoundError({ key: "error.agent.cantAskDocument" });
@@ -681,13 +684,19 @@ export function createAgentAsk(options: AgentAskOptions) {
         },
         say,
       );
+      const prefix = say("agents.ask.request.selectionDocument", {
+        where: where ? say("agents.ask.request.selection.where", { where }) : "",
+        selection: "",
+      });
       return {
         line: say("agents.ask.line.selection.ask", { document: quotedName(name), quote }),
-        request: say("agents.ask.request.selectionDocument", {
-          where: where ? say("agents.ask.request.selection.where", { where }) : "",
-          selection: ask.text,
-        }),
-        named: { open: [ask.documentId], folders: [], documents: [] },
+        request: `${prefix}${ask.text}`,
+        named: {
+          open: [ask.documentId],
+          folders: scopeFolders,
+          documents: scopeDocuments,
+          selectionStart: prefix.length,
+        },
         sentences: [],
       };
     }
@@ -697,14 +706,21 @@ export function createAgentAsk(options: AgentAskOptions) {
       pairing.propose ? "agents.ask.selection.propose" : "agents.ask.selection.reply",
     );
     const [line, task] = selectionTask(ask, title, quote, how, say);
+    const prefix = say("agents.ask.request.selection", {
+      title,
+      mindId: note.mindId,
+      selection: "",
+      task,
+    });
     return {
       line,
-      request: say("agents.ask.request.selection", {
-        title,
-        mindId: note.mindId,
-        selection: ask.text,
-        task,
-      }),
+      request: `${prefix}${ask.text}`,
+      named: {
+        open: looking?.open.map((each) => each.id) ?? [],
+        folders: scopeFolders,
+        documents: scopeDocuments,
+        selectionStart: prefix.length,
+      },
       sentences: [],
     };
   }
@@ -761,7 +777,9 @@ export function createAgentAsk(options: AgentAskOptions) {
         }
       }
       const looking =
-        ask.kind === "question" ? lookingAt(pairingId, mindId, onScreen, scope) : undefined;
+        ask.kind === "question" || ask.kind === "selection"
+          ? lookingAt(pairingId, mindId, onScreen, scope)
+          : undefined;
       if ((ask.kind === "organize" || documentId !== undefined) && mindId !== null)
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       const deckEditRequest = (edit: Extract<AgentAsk, { kind: "deck-edit" }>) => {
@@ -784,22 +802,25 @@ export function createAgentAsk(options: AgentAskOptions) {
           slide: edit.slide,
           instruction: edit.instruction,
         });
-        const parts = [
+        const headParts = [
           options.say("agents.ask.deckEdit.deck", { name, id: edit.documentId }),
           options.say("agents.ask.deckEdit.target", { target }),
-          ...(edit.text
-            ? [options.say("agents.ask.deckEdit.currentText", { text: edit.text })]
-            : []),
           options.say("agents.ask.deckEdit.request", { instruction: edit.instruction }),
           options.say("agents.ask.deckEdit.rule"),
         ];
+        const current = edit.text
+          ? options.say("agents.ask.deckEdit.currentText", { text: edit.text })
+          : "";
+        const prefix = headParts.join("\n\n");
+        const fullText = current ? `${prefix}\n\n${current}` : prefix;
         return {
           line,
-          request: parts.join("\n\n"),
+          request: fullText,
           named: {
             open: [edit.documentId],
             documents: [edit.documentId],
             folders: [],
+            ...(current !== "" && { selectionStart: prefix.length + 2 }),
           } as RequestNamed,
           sentences: [] as { sentence: string; checkId: string | null }[],
         };
@@ -808,7 +829,7 @@ export function createAgentAsk(options: AgentAskOptions) {
         ask.kind === "organize"
           ? sortingRequest(pairing, ask.target)
           : ask.kind === "selection"
-            ? selectionRequest(pairing, note, ask)
+            ? selectionRequest(pairing, note, ask, looking)
             : ask.kind === "deck-edit"
               ? deckEditRequest(ask)
               : agentRequest(

@@ -34,6 +34,9 @@ import {
   type AgentAccess,
   AgentRefusedError,
   MAX_AROUND,
+  MAX_CHANGE_CHARS,
+  MAX_CHANGES,
+  MAX_DRAFT_CHARS,
   MAX_SEARCH_PAGE,
   READ_PART_TOKENS,
 } from "./access";
@@ -260,6 +263,7 @@ export function createAgentServer(
         query: z.string().describe("Words to look for."),
         folderIds,
         page: z.number().int().min(1).max(MAX_SEARCH_PAGE).optional(),
+        from: z.number().int().min(0).optional(),
         cited: z
           .boolean()
           .optional()
@@ -269,6 +273,7 @@ export function createAgentServer(
         passages: z.array(passageOut),
         page: z.number(),
         more: z.boolean(),
+        nextFrom: z.number().optional(),
         notShared,
         examplesNote,
         left,
@@ -553,8 +558,7 @@ export function createAgentServer(
     tool("propose_changes"),
     {
       title: "Change a Note",
-      description:
-        "Write/change Note after read_mind (named). ¶3 rewrites/removes, ¶3+ after, ¶+ continues, ¶0+ top/empty. Cite in one call (skip cite): put each sentence's `[cite:…]` token from search/read_passages (`cited: true`), existing `[cite:…]`, or `[cite:passageId: exact quote]` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version and lastParagraph (use it with + to append), read_mind reads it back.",
+      description: `Write/change Note after read_mind (named). ¶3 rewrites/removes, ¶3+ after, ¶+ continues, ¶0+ top/empty. Up to ${MAX_CHANGES} changes/call, ${MAX_CHANGE_CHARS.toLocaleString("en")} chars/change. Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown as create_mind. Applies at once unless waiting; returns version and lastParagraph (use it with + to append), read_mind reads it back.`,
       inputSchema: z.object({
         mindId: z.string(),
         version: z.string().describe("version from read_mind (named) or propose_changes."),
@@ -600,8 +604,7 @@ export function createAgentServer(
     tool("create_mind"),
     {
       title: "Write a new Note",
-      description:
-        'Write a new Note (report, meeting summary, draft), marked yours; use for a new Note or outside a Note\'s conversation with no Note named, not chat only. Cite in one call (skip cite): put each sentence\'s `[cite:…]` token from search/read_passages (`cited: true`), existing `[cite:…]`, or `[cite:passageId: exact quote]` after your words; keep claims faithful to each cited sentence\'s exact figures, dates and conditions. Markdown: headings; compared figures in a table (labels col 1, figure + `[cite:…]` per cell); for change over periods or against a limit, add a ```chart block right under it, {"kind": "bar", "title": "…"} (or "line"), "leaveOut": ["Total"] to skip rows. Keep short answers short. Picture: ![alt](full path or data: URL) on its own line. Tabs only if asked: ```tab block of title. Returns unconfirmed Citations and uncited sentences (read_mind reads it). Refused unless write allowed.',
+      description: `Write a new Note (report, meeting summary, draft), marked yours; use for a new Note or outside a Note's conversation with no Note named, not chat only. Up to ${MAX_DRAFT_CHARS.toLocaleString("en")} chars (append more with propose_changes). Cite in one call (skip cite): put each sentence's \`[cite:…]\` token from search/read_passages (\`cited: true\`), existing \`[cite:…]\`, or \`[cite:passageId: exact quote]\` after your words; keep claims faithful to each cited sentence's exact figures, dates and conditions. Markdown: headings; compared figures in a table (labels col 1, figure + \`[cite:…]\` per cell); for change over periods or against a limit, add a \`\`\`chart block right under it, {"kind": "bar", "title": "…"} (or "line"), "leaveOut": ["Total"] to skip rows. Keep short answers short. Picture: ![alt](full path or data: URL) on its own line. Tabs only if asked: \`\`\`tab block of title. Returns unconfirmed Citations and uncited sentences (read_mind reads it). Refused unless write allowed.`,
       inputSchema: z.object({
         title: z.string().describe("The Note's name."),
         markdown: z.string().describe("Its text."),
@@ -665,7 +668,6 @@ export function createAgentServer(
       inputSchema: z.object({
         mindId: z.string(),
         again: z.boolean().optional().describe("Every sentence, results or not, to judge again."),
-        from: z.number().optional(),
       }),
       outputSchema: z.object({
         mindId: z.string(),

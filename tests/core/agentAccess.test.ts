@@ -133,6 +133,8 @@ function accessAnswering(
     trim: () => {
       throw new Error("Not called.");
     },
+    keepTaskOnly: () => undefined,
+    markTooLong: () => ({ ok: true, value: 0 }),
     checkRuns: createCheckRuns(),
     workings: createAgentWorkings(),
     handOverTurns: createHandOverTurns(),

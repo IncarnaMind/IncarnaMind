@@ -13,6 +13,10 @@ export interface ResultBound {
 }
 
 export const RESULT_TOKENS = 8_000;
+/**
+ * The hard cap that holds the line across every script: `estimateTokens` undercounts Russian,
+ * Hindi, Thai, emoji and id-heavy text several times over, while UTF-8 bytes stay exact (#3941).
+ */
 export const RESULT_BYTES = 32_000;
 
 export const DEFAULT_RESULT_BOUND: ResultBound = {

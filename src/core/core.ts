@@ -7370,6 +7370,9 @@ export function createCore(adapters: CoreAdapters): Core {
         checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion, share),
       giveBack: (task, share) => checks.giveBackOutside(task, share),
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
+      keepTaskOnly: (mindId, task, ns) => checks.keepTaskOnlyOutside(mindId, task, ns),
+      markTooLong: (mindId, documentIds, agent, task, ns, libVersion, share) =>
+        checks.markTooLongOutside(mindId, documentIds, agent, task, ns, libVersion, share),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       show: (place) => events.emit("agents.citationShown", place),

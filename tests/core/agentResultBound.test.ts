@@ -22,15 +22,32 @@ import {
   resultSize,
   safeSlice,
 } from "../../src/core/agents/resultBound";
+import { createAgentWorkings, keepStoredReport } from "../../src/core/agents/workings";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
+import {
+  ALL_SHARED_ID,
+  CLAIM_CHECK_MARK,
+  type ClaimCheckAttributes,
+  NOT_IN_A_FOLDER_ID,
+} from "../../src/core/api";
 import { createNodeDeckFiles } from "../../src/core/decks/places";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { claimCheckShown } from "../../src/shared/claimChecks";
+import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { citingModel } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import {
+  addAndProcess,
+  createSourceFolder,
+  linkAndProcess,
+  waitForDocuments,
+  writeSourceFile,
+} from "../helpers/documents";
 import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
+import { connectToMind } from "../helpers/mindClient";
+import { readMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 import { called, mindIdOf, runner, written } from "../helpers/ownRunShared";
 import { para, plainDeck, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
@@ -585,7 +602,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           arguments: { written: "no-such-write", from: 0 },
         }),
       );
-      expect(unknownWritten).toContain("20");
+      expect(unknownWritten).not.toContain("20");
+      expect(unknownWritten.length).toBeGreaterThan(10);
 
       // Wrong citation still gives enough quote + passage excerpt to fix it
       const wrongInline = `[cite:${firstPassageId}: wrong quote that is not in the passage]`;
@@ -611,13 +629,15 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
             `create_mind(bad=${badEvery})`,
           ),
         );
-        const needing = await restOf(agent, made, `${language}:check_citations(written)`);
         const bad = badEvery === 0 ? 0 : Math.ceil(300 / badEvery);
-        expect(needing).toHaveLength(bad);
         expect(made.found).toBe(300 - bad);
-        for (const each of needing) {
+        for (const each of made.citations) {
           expect(each.check).not.toBe("found");
           expect(each.cite).toMatch(/^\[cite:/);
+        }
+        if (bad > made.citations.length) {
+          expect(made.left).toContain("read_mind");
+          expect(made.left).toContain(made.mindId);
         }
 
         const mind = await core.createMind({ title: `Changed ${badEvery}`, folderId: folder.id });
@@ -643,20 +663,24 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         expect(told.markdown).toBeUndefined();
         expect(told.nextOffset).toBeUndefined();
         expect(told.version).toBeTruthy();
-        expect(
-          (await restOf(agent, told, `${language}:check_citations(written)`)).length + told.found,
-        ).toBeGreaterThanOrEqual(299);
+        expect(told.found).toBeGreaterThanOrEqual(Math.max(0, 300 - bad - 1));
+        if (bad > told.citations.length) {
+          expect(told.left).toContain("read_mind");
+          expect(told.left).toContain(mind.id);
+        }
 
         if (badEvery !== 3) {
-          const saved = structured<Told & { fileId: string }>(
+          const saved = structured<Told & { fileId: string; mindId: string | null }>(
             await call(
               "save_as_word",
               { title: `Word ${badEvery}`, markdown, folderId: folder.id },
               `save_as_word(bad=${badEvery})`,
             ),
           );
-          const savedRest = await restOf(agent, saved, `${language}:check_citations(written)`);
-          expect(savedRest.length + saved.found).toBe(300);
+          expect(saved.found).toBe(300 - bad);
+          if (bad > saved.citations.length) {
+            expect(saved.left).toContain("check_citations");
+          }
         }
       }
 
@@ -742,7 +766,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         );
       }
 
-      // 7. check_mind_yourself & report_check (200-sentence Note)
+      // 7. check_mind_yourself & report_check (200-sentence Note, report each page before drawing next)
       const twoHundred = Array.from({ length: 200 }, (_, i) =>
         language === "en"
           ? `Claim ${i + 1}: northern depot shipped ${4_800 + i} cartons in quarter three.`
@@ -755,43 +779,40 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           folderId: folder.id,
         }),
       );
-      let checkFrom = 1;
-      let seenSentences = 0;
-      let taskToken = "";
+      const seenNs = new Set<number>();
+      let unconfirmedCount = 0;
       for (;;) {
         const page = structured<{
           task: string;
           sentences: { n: number; text: string }[];
           more?: string;
+        }>(await call("check_mind_yourself", { mindId: checkId }, "check_mind_yourself(200)"));
+        if (page.sentences.length === 0) break;
+        for (const s of page.sentences) seenNs.add(s.n);
+        const reported = structured<{
+          marked: number;
+          unconfirmed: number[];
+          unreported: number[];
         }>(
           await call(
-            "check_mind_yourself",
-            { mindId: checkId, ...(checkFrom > 1 && { from: checkFrom }) },
-            "check_mind_yourself(200)",
+            "report_check",
+            {
+              mindId: checkId,
+              task: page.task,
+              results: page.sentences.map((s) => ({
+                n: s.n,
+                verdict: s.n === 1 ? "supported" : "not found",
+                cites: s.n === 1 ? ["[cite:bad00000]"] : [],
+              })),
+            },
+            "report_check(200)",
           ),
         );
-        taskToken = page.task;
-        seenSentences += page.sentences.length;
+        unconfirmedCount += reported.unconfirmed.length;
         if (!page.more) break;
-        checkFrom = parseFrom(page.more);
       }
-      expect(seenSentences).toBeGreaterThanOrEqual(200);
-      const reported = structured<{ marked: number; unconfirmed: number[]; unreported: number[] }>(
-        await call(
-          "report_check",
-          {
-            mindId: checkId,
-            task: taskToken,
-            results: Array.from({ length: 200 }, (_, i) => ({
-              n: i + 1,
-              verdict: "supported",
-              cites: ["[cite:bad00000]"],
-            })),
-          },
-          "report_check(200)",
-        ),
-      );
-      expect(reported.unconfirmed.length).toBeGreaterThan(0);
+      expect(seenNs.size).toBe(200);
+      expect(unconfirmedCount).toBeGreaterThan(0);
 
       // 8. run_analysis (50k-char report paged by runId + offset, plus reach re-check)
       const firstRun = structured<{
@@ -1500,15 +1521,17 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       }
     }
 
-    // 60,000-char single-sentence Note stays within RESULT_BYTES and RESULT_TOKENS
+    // 60,000-char single-sentence Note stays within bound, is NEVER cut, and lands as too-long (#3941)
     const hugeOne = `Station 1 logged 11 high tides, ${"read by hand at dawn and dusk along the pier, ".repeat(1_300)}end.`;
     let maxBytes = 0;
     let maxTokens = 0;
+    let handedSentences = -1;
     const oneRun = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
       const call = await called(agent, "check_mind_yourself", { mindId });
       maxBytes = call.bytes;
       maxTokens = resultSize(call.given).tokens;
+      handedSentences = call.given.sentences?.length ?? 0;
       return { kind: "finished", reply: "" };
     });
     const one = await written(oneRun.adapter, [hugeOne]);
@@ -1517,6 +1540,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(maxBytes).toBeGreaterThan(0);
     expect(maxBytes).toBeLessThanOrEqual(RESULT_BYTES);
     expect(maxTokens).toBeLessThanOrEqual(RESULT_TOKENS);
+    expect(handedSentences).toBe(0);
 
     if (MEASURE) {
       console.log("\n=== AFTER MAX TOOL SIZES ===");
@@ -1524,5 +1548,893 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         console.log(`${k.padEnd(42)} chars=${v.chars} bytes=${v.bytes} tokens=${v.tokens}`);
       }
     }
+  });
+
+  // Helper to read all ClaimCheck marks from a Note.
+  async function claimChecksOf(
+    core: Awaited<ReturnType<typeof startAgentsCore>>["core"],
+    mindId: string,
+  ): Promise<ClaimCheckAttributes[]> {
+    const client = await connectToMind(core, mindId);
+    const doc = readMind(client);
+    const seen = new Map<string, ClaimCheckAttributes>();
+    doc.descendants((node) => {
+      for (const mark of node.marks) {
+        if (mark.type.name === CLAIM_CHECK_MARK) {
+          const attrs = mark.attrs as ClaimCheckAttributes;
+          seen.set(attrs.id, attrs);
+        }
+      }
+    });
+    return [...seen.values()];
+  }
+
+  // Finding 1 probe: read a part, report it, call check_mind_yourself again — 200 sentences (~400 chars each), EN & ZH
+  it("judges every sentence of a 200-sentence Note exactly once when reporting between check_mind_yourself parts (EN & ZH)", {
+    timeout: 180_000,
+  }, async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const sources = await createSourceFolder();
+      const docPath = await writeSourceFile(sources, "Depot.md", minutes(language, 1, 2_000));
+      const { core } = await startAgentsCore(replyingModel("ok"));
+      if (language !== "en") await core.updateSettings({ user: { language } });
+      const [doc] = await addAndProcess(core, [docPath]);
+      const folder = await core.createLibraryGroup({ name: "Ops", description: "Ops" });
+      if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+
+      const filler =
+        language === "en"
+          ? "northbound freight logs recorded steady volume across every terminal bay, crane schedule, cold-store dock, manifest ledger, customs bond, yard gate, pallet scan, and carrier route for the audited quarter"
+          : "北区仓库第三季度逐条登记了全部泊位发运台账、起重机调度记录、冷库入库明细、关务保税单据、堆场大门扫码清单、托盘核对台账以及各承运线路的季度运营复盘数据与现场巡检核实情况";
+      const lines = Array.from({ length: 200 }, (_, i) =>
+        language === "en"
+          ? `Sentence ${i + 1}: ${filler}, entry #${i + 1}, repeated audit details ${filler.slice(0, 140)}.`
+          : `第${i + 1}句：${filler}，编号${i + 1}，补充核对记录${filler.slice(0, 80)}。`,
+      );
+      const made = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "200 Long Sentences",
+            markdown: lines.join("\n\n"),
+            folderId: folder.id,
+          },
+        }),
+      );
+
+      const judged = new Map<number, number>();
+      let batches = 0;
+      for (;;) {
+        const res = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: made.mindId },
+        });
+        expectWithinBound(res, `${language}:finding1:check`);
+        const page = structured<{
+          task: string;
+          sentences: { n: number; text: string }[];
+          more?: string;
+        }>(res);
+        if (page.sentences.length === 0) {
+          expect(page.more).toBeUndefined();
+          break;
+        }
+        batches++;
+        for (const s of page.sentences) {
+          judged.set(s.n, (judged.get(s.n) ?? 0) + 1);
+          expect(s.text).toContain(language === "en" ? `Sentence ${s.n}:` : `第${s.n}句：`);
+        }
+        if (judged.size < 200) {
+          expect(page.more).toBeTruthy();
+          expect(page.more).not.toMatch(/\bfrom\s+\d+/);
+        } else {
+          expect(page.more).toBeUndefined();
+        }
+        const repRes = await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: made.mindId,
+            task: page.task,
+            results: page.sentences.map((s) => ({
+              n: s.n,
+              verdict: "not found",
+              cites: [],
+            })),
+          },
+        });
+        expectWithinBound(repRes, `${language}:finding1:report`);
+        const rep = structured<{ marked: number; unreported: number[] }>(repRes);
+        expect(rep.marked).toBe(page.sentences.length);
+        expect(rep.unreported).toEqual([]);
+      }
+      expect(batches).toBeGreaterThan(2);
+      expect(judged.size).toBe(200);
+      for (let n = 1; n <= 200; n++) {
+        expect(judged.get(n), `sentence ${n}`).toBe(1);
+      }
+
+      // Fresh call after completion says nothing is left (0 sentences, no more).
+      const afterDone = structured<{ sentences: { n: number }[]; more?: string }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: made.mindId },
+        }),
+      );
+      expect(afterDone.sentences).toEqual([]);
+      expect(afterDone.more).toBeUndefined();
+
+      // Re-checking with again: true also advances cleanly through all 200 sentences once each.
+      const rejudged = new Map<number, number>();
+      for (;;) {
+        const res = await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: made.mindId, again: true },
+        });
+        expectWithinBound(res, `${language}:finding1:again`);
+        const page = structured<{
+          task: string;
+          sentences: { n: number; text: string }[];
+          more?: string;
+        }>(res);
+        if (page.sentences.length === 0) break;
+        for (const s of page.sentences) rejudged.set(s.n, (rejudged.get(s.n) ?? 0) + 1);
+        const rep = structured<{ marked: number; unreported: number[] }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: made.mindId,
+              task: page.task,
+              results: page.sentences.map((s) => ({ n: s.n, verdict: "not found", cites: [] })),
+            },
+          }),
+        );
+        expect(rep.marked).toBe(page.sentences.length);
+        expect(rep.unreported).toEqual([]);
+        if (!page.more) break;
+      }
+      expect(rejudged.size).toBe(200);
+      for (let n = 1; n <= 200; n++) expect(rejudged.get(n), `recheck ${n}`).toBe(1);
+
+      await agent.close();
+    }
+  });
+
+  // Finding 2 probe: a sentence longer than the bound is NEVER cut and NEVER judged on own-check OR shared-draw paths, landing as not-checked ("too-long") in EN & ZH
+  it("never cuts or judges a sentence longer than the bound on own-check or shared-draw paths, marking it too-long (EN & ZH)", {
+    timeout: 180_000,
+  }, async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const longSentence =
+        language === "en"
+          ? `Long claim: ${"depot freight ledger entry verified along the northern quay, ".repeat(1_014)}final mark.`
+          : `超长陈述：${"北区仓库第三季度在北码头逐托盘登记核对了发运明细与冷库温控台账记录，".repeat(250)}结语。`;
+      if (language === "en") expect(longSentence.length).toBeGreaterThan(59_000);
+      else expect(longSentence.length).toBeGreaterThan(8_000);
+      const shortSentence =
+        language === "en"
+          ? "Short sibling claim: the southern crane opened in March."
+          : "短陈述：南区起重机在三月投入使用。";
+
+      // Path A: direct own-check (check_mind_yourself + report_check)
+      const sources = await createSourceFolder();
+      const docPath = await writeSourceFile(sources, "Depot.md", minutes(language, 1, 2_000));
+      const { core } = await startAgentsCore(replyingModel("ok"));
+      if (language !== "en") await core.updateSettings({ user: { language } });
+      const [doc] = await addAndProcess(core, [docPath]);
+      const folder = await core.createLibraryGroup({ name: "Ops", description: "Ops" });
+      if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      const made = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Oversized Sentence",
+            markdown: `${longSentence}\n\n${shortSentence}`,
+            folderId: folder.id,
+          },
+        }),
+      );
+      const checkRes = await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: made.mindId },
+      });
+      expectWithinBound(checkRes, `${language}:finding2:own-check`);
+      const given = structured<{
+        task: string;
+        sentences: { n: number; text: string }[];
+        more?: string;
+      }>(checkRes);
+      // Only the short sibling sentence (n=2) is handed; the oversized sentence (n=1) is NEVER handed cut.
+      expect(given.sentences).toEqual([{ n: 2, text: shortSentence }]);
+      expect(given.more).toBeTruthy();
+
+      // Attempting to judge sentence 1 (too-long) MUST NOT land a verdict; sentence 2 lands cleanly.
+      const report = structured<{ marked: number; unreported: number[] }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: made.mindId,
+            task: given.task,
+            results: [
+              { n: 1, verdict: "not found", cites: [] },
+              { n: 2, verdict: "not found", cites: [] },
+            ],
+          },
+        }),
+      );
+      expect(report.marked).toBe(1);
+      expect(report.unreported).toEqual([]);
+
+      // Inspect the Note's actual ClaimCheck marks: sentence 1 is not-checked with reason "too-long".
+      const marks = await claimChecksOf(core, made.mindId);
+      const tooLongMark = marks.find((each) => each.reason === "too-long");
+      expect(tooLongMark).toBeTruthy();
+      expect(
+        tooLongMark
+          ? claimCheckShown(tooLongMark, {
+              footing: "not-yet-known",
+              text: longSentence,
+              versions: new Map(),
+              folderId: folder.id,
+              scope: null,
+            })
+          : null,
+      ).toEqual({
+        state: "not-checked",
+        reason: "too-long",
+      });
+      expect(translate(language, "claim.reason.too-long")).toBe(
+        language === "en" ? "Too long to check in one piece." : "这句话太长，无法一次核对。",
+      );
+
+      // Next call sees nothing left (does not loop on the too-long sentence).
+      const afterOwn = structured<{ sentences: { n: number }[]; more?: string }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: made.mindId },
+        }),
+      );
+      expect(afterOwn.sentences).toEqual([]);
+      expect(afterOwn.more).toBeUndefined();
+      await agent.close();
+
+      // Path B: shared-draw (core.checkWithOwnAi)
+      const handed: { n: number; text: string }[] = [];
+      let tooLongRefused = false;
+      const sharedRun = runner(async (sharedAgent, request) => {
+        const mindId = mindIdOf(request);
+        const first = await called(sharedAgent, "check_mind_yourself", { mindId });
+        expect(first.bytes).toBeLessThanOrEqual(RESULT_BYTES);
+        expect(resultSize(first.given).tokens).toBeLessThanOrEqual(RESULT_TOKENS);
+        const sentences = first.given.sentences ?? [];
+        handed.push(...sentences.map(({ n, text }) => ({ n, text })));
+        if (sentences.length > 0 && first.given.task) {
+          // Attempting to judge the too-long sentence (n=1) is refused on the shared path.
+          const badRep = await called(sharedAgent, "report_check", {
+            mindId,
+            task: first.given.task,
+            results: [{ n: 1, verdict: "not found", cites: [] }],
+          });
+          tooLongRefused = badRep.refused;
+          const rep = await called(sharedAgent, "report_check", {
+            mindId,
+            task: first.given.task,
+            results: sentences.map((s) => ({ n: s.n, verdict: "not found", cites: [] })),
+          });
+          expect(rep.refused).toBe(false);
+          expect(rep.bytes).toBeLessThanOrEqual(RESULT_BYTES);
+          expect(resultSize(rep.given).tokens).toBeLessThanOrEqual(RESULT_TOKENS);
+        }
+        return { kind: "finished", reply: "" };
+      });
+      const shared = await written(sharedRun.adapter, [longSentence, shortSentence]);
+      if (language !== "en") await shared.core.updateSettings({ user: { language } });
+      await shared.core.checkWithOwnAi(shared.mindId);
+      await shared.ended();
+      expect(tooLongRefused).toBe(true);
+      expect(handed).toEqual([{ n: 2, text: shortSentence }]);
+      const sharedMarks = await claimChecksOf(shared.core, shared.mindId);
+      const sharedTooLong = sharedMarks.find((each) => each.reason === "too-long");
+      expect(sharedTooLong).toBeTruthy();
+      expect(
+        sharedTooLong
+          ? claimCheckShown(sharedTooLong, {
+              footing: "not-yet-known",
+              text: longSentence,
+              versions: new Map(),
+              folderId: null,
+              scope: null,
+            })
+          : null,
+      ).toEqual({
+        state: "not-checked",
+        reason: "too-long",
+      });
+    }
+  });
+
+  // Finding 3 probe: check_citations(written) has no stored replay, checks live scope on every call, masks unshared Documents, refuses unshared Notes, and works across reconnects (EN & ZH)
+  it("checks live scope on check_citations(written) with no stored replay, masks unshared Documents, refuses unshared Notes, and works across reconnects (EN & ZH)", {
+    timeout: 180_000,
+  }, async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      const { core } = await startAgentsCore(replyingModel("ok"));
+      if (language !== "en") await core.updateSettings({ user: { language } });
+
+      const secretDir = await createSourceFolder();
+      const secretLines = Array.from({ length: 160 }, (_, i) =>
+        language === "en"
+          ? `Classified alpha record ${i + 1}: secret bunker ${i + 1} holds ${9_000 + i} sealed crates under vault manifest code ALPHA-SEC-${String(i + 1).padStart(4, "0")} at northern quay dock.`
+          : `机密甲级档案第${i + 1}条：秘密地堡第${i + 1}号存放${9_000 + i}箱密封物资，北码头库房清单编号ALPHA-SEC-${String(i + 1).padStart(4, "0")}，严禁外泄。`,
+      );
+      const secretPath = await writeSourceFile(
+        secretDir,
+        "SecretLedger.md",
+        `# Secret Ledger\n\n${secretLines.join("\n\n")}\n`,
+      );
+      const [secretDoc] = await linkAndProcess(core, secretDir);
+      if (!secretDoc) throw new Error("Secret Document wasn't added.");
+
+      const secretFolder = await core.createLibraryGroup({ name: "Secret", description: "Secret" });
+      const notesFolder = await core.createLibraryGroup({ name: "Notes", description: "Notes" });
+      const otherFolder = await core.createLibraryGroup({ name: "Other", description: "Other" });
+      await core.assignDocumentGroup(secretDoc.id, secretFolder.id);
+      await core.setAgentsEnabled(true);
+
+      const { launch, pairing } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [secretFolder.id, notesFolder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+
+      // Mint 120 tokens via cite (which persist as CITATION_NODEs even after the Document changes),
+      // and capture a passageId for bad inline cites.
+      const allPassages: { passageId: string; text: string }[] = [];
+      let pFrom: string | null | undefined;
+      do {
+        const pPage = structured<{
+          passages: { passageId: string; text: string }[];
+          next: string | null;
+        }>(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { documentId: secretDoc.id, ...(pFrom && { from: pFrom }) },
+          }),
+        );
+        allPassages.push(...pPage.passages);
+        pFrom = pPage.next;
+      } while (pFrom);
+      const secretPassageId = allPassages[0]?.passageId ?? "";
+      expect(secretPassageId).toBeTruthy();
+
+      const citeInputs = secretLines.map((line) => {
+        const holder = allPassages.find((p) => p.text.includes(line));
+        if (!holder) throw new Error(`Passage missing line: ${line}`);
+        return { passageId: holder.passageId, quote: line };
+      });
+      const tokens: string[] = [];
+      for (let i = 0; i < citeInputs.length; i += 20) {
+        const minted = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: { citations: citeInputs.slice(i, i + 20) },
+          }),
+        );
+        for (const each of minted.citations) {
+          if (each.cite) tokens.push(each.cite);
+        }
+      }
+      expect(tokens).toHaveLength(160);
+
+      // (a) 120 bad inline citations into Secret: write reports what fits + truthful read_mind/draft pointer (no stored replay).
+      const badInlineBody = Array.from(
+        { length: 120 },
+        (_, i) => `Claim ${i + 1} [cite:${secretPassageId}: wrong secret quote number ${i + 1}].`,
+      ).join("\n\n");
+      const badInlineRes = await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Bad Inline 120", markdown: badInlineBody, folderId: notesFolder.id },
+      });
+      expectWithinBound(badInlineRes, `${language}:finding3:badInline`);
+      const badInlineOut = structured<Told & { mindId: string }>(badInlineRes);
+      expect(badInlineOut.citations.length).toBeLessThan(120);
+      expect(badInlineOut.left).toContain("read_mind");
+      expect(badInlineOut.left).toContain(badInlineOut.mindId);
+
+      // (b) 160 stored CITATION_NODEs whose Document in Secret changed so quotes are no longer found -> stored not-found Citations.
+      await writeFile(
+        secretPath,
+        `# Secret Ledger\n\n${secretLines
+          .map((line) => line.replace(/sealed crates|密封物资/g, "REDACTED"))
+          .join("\n\n")}\n`,
+        "utf8",
+      );
+      await core.reconcileDocuments();
+      await waitForDocuments(core, (docs) => {
+        const updated = docs.find((d) => d.id === secretDoc.id);
+        expect(updated?.status).toBe("ready");
+        expect(updated?.contentHash).not.toBe(secretDoc.contentHash);
+      });
+      const storedBody = tokens.map((tok, i) => `Stored claim ${i + 1} ${tok}.`).join("\n\n");
+      const storedRes = await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Stored Secret 160", markdown: storedBody, folderId: notesFolder.id },
+      });
+      expectWithinBound(storedRes, `${language}:finding3:stored160`);
+      const storedOut = structured<Told & { mindId: string }>(storedRes);
+      expect(storedOut.citations.length).toBeGreaterThan(0);
+      expect(storedOut.citations.length).toBeLessThan(160);
+      expect(storedOut.left).toBeTruthy();
+      const { written: writtenId, from: nextFrom } = parseWrittenAndFrom(storedOut.left ?? "");
+      expect(writtenId).toBe(storedOut.mindId);
+
+      // Reconnect a brand new MCP client while Secret is still shared -> live paging works (no 20-write store error!).
+      await agent.close();
+      const reconnected = await connectLegacyAgent(launch);
+      const livePageRes = await reconnected.callTool({
+        name: "check_citations",
+        arguments: { written: storedOut.mindId, from: nextFrom },
+      });
+      expectWithinBound(livePageRes, `${language}:finding3:reconnect`);
+      const livePage = structured<{
+        citations: { document: string | null; quote: string | null }[];
+      }>(livePageRes);
+      expect(livePage.citations.length).toBeGreaterThan(0);
+      expect(livePage.citations[0]?.document).toContain("SecretLedger");
+
+      // Unshare "Secret": read_passages now refuses SecretLedger.md, and check_citations leaks ZERO name/location/quote!
+      await core.updateAgent(pairing.id, { folderIds: [notesFolder.id] });
+      const readSecretRefused = await reconnected.callTool({
+        name: "read_passages",
+        arguments: { documentId: secretDoc.id },
+      });
+      expect((readSecretRefused as { isError?: boolean }).isError).toBe(true);
+
+      // On the bad-inline Note: returns empty citations + truthful read_mind pointer, zero Secret info.
+      const afterUnshareInline = await reconnected.callTool({
+        name: "check_citations",
+        arguments: { written: badInlineOut.mindId, from: 49 },
+      });
+      expectWithinBound(afterUnshareInline, `${language}:finding3:unshareInline`);
+      expect(resultText(afterUnshareInline)).not.toContain("SecretLedger");
+      expect(resultText(afterUnshareInline)).not.toContain("bunker");
+      expect(resultText(afterUnshareInline)).not.toContain("秘密地堡");
+      const inlineChecked = structured<{ citations: unknown[]; left?: string }>(afterUnshareInline);
+      expect(inlineChecked.citations).toEqual([]);
+      expect(inlineChecked.left).toContain("read_mind");
+
+      // On the 120-stored Note: every returned citation is masked (document: null, location: null, quote: null).
+      const afterUnshareStored = await reconnected.callTool({
+        name: "check_citations",
+        arguments: { written: storedOut.mindId, from: nextFrom },
+      });
+      expectWithinBound(afterUnshareStored, `${language}:finding3:unshareStored`);
+      const maskedText = resultText(afterUnshareStored);
+      expect(maskedText).not.toContain("SecretLedger");
+      expect(maskedText).not.toContain("bunker");
+      expect(maskedText).not.toContain("秘密地堡");
+      const maskedOut = structured<{
+        citations: {
+          check: string;
+          document: string | null;
+          location: string | null;
+          quote: string | null;
+        }[];
+      }>(afterUnshareStored);
+      expect(maskedOut.citations.length).toBeGreaterThan(0);
+      for (const each of maskedOut.citations) {
+        expect(each.check).toBe("unknown");
+        expect(each.document).toBeNull();
+        expect(each.location).toBeNull();
+        expect(each.quote).toBeNull();
+      }
+
+      // Unshare the Note's own Folder -> check_citations refuses!
+      await core.updateAgent(pairing.id, { folderIds: [otherFolder.id] });
+      const unsharedNote = await reconnected.callTool({
+        name: "check_citations",
+        arguments: { written: storedOut.mindId, from: 0 },
+      });
+      expect((unsharedNote as { isError?: boolean }).isError).toBe(true);
+      expect(resultText(unsharedNote)).not.toContain("SecretLedger");
+
+      await reconnected.close();
+    }
+  });
+
+  // Finding 4 probes: (a) 260 Notes with mid-paging rename of unshown Note & edit of cursor Note; (b) 100 Folders nested 5 deep with 100-char names (EN & ZH), 1 Note each
+  it("lists all Notes without skips or repeats when Notes change mid-paging and reaches every overflow Folder (EN & ZH)", {
+    timeout: 180_000,
+  }, async () => {
+    for (const language of ["en", "zh-CN"] as const) {
+      // Probe (a): 260 Notes, rename an unshown Note AND edit the cursor Note mid-paging -> 260/260, 0 skips, 0 repeats
+      const { core } = await startAgentsCore(replyingModel("ok"));
+      if (language !== "en") await core.updateSettings({ user: { language } });
+      const folder = await core.createLibraryGroup({ name: "Ops", description: "Ops" });
+      const createdIds: string[] = [];
+      for (let i = 0; i < 260; i++) {
+        const title =
+          language === "en"
+            ? `Operations review log for northern depot bay and cold-store wing ${String(i).padStart(3, "0")}`
+            : `北区仓库与冷库翼楼的每周运营复盘与现场巡检详细记录第${String(i).padStart(3, "0")}份`;
+        const mind = await core.createMind({ title, folderId: folder.id });
+        createdIds.push(mind.id);
+      }
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+
+      const page1Res = await agent.callTool({ name: "list_minds", arguments: {} });
+      expectWithinBound(page1Res, `${language}:finding4a:page1`);
+      const page1 = structured<{
+        folders: { id: string; minds: { id: string }[] }[];
+        left?: string;
+      }>(page1Res);
+      const listedIds: string[] = page1.folders.flatMap((f) => f.minds.map((m) => m.id));
+      expect(listedIds.length).toBeGreaterThan(0);
+      expect(listedIds.length).toBeLessThan(260);
+      expect(page1.left).toBeTruthy();
+
+      // Mutate BOTH the cursor Note (last on page 1) AND an unshown Note (createdIds[0], oldest) so updatedAt changes!
+      const cursorNoteId = listedIds[listedIds.length - 1] ?? "";
+      const unshownNoteId = createdIds.find((id) => !listedIds.includes(id)) ?? "";
+      expect(unshownNoteId).toBeTruthy();
+      await core.renameMind(cursorNoteId, "Renamed Cursor Note Mid-Paging");
+      await core.renameMind(unshownNoteId, "Renamed Unshown Note Mid-Paging");
+
+      let after: string | undefined = parseAfter(page1.left ?? "");
+      let pages = 1;
+      while (after) {
+        const nextRes = await agent.callTool({ name: "list_minds", arguments: { after } });
+        expectWithinBound(nextRes, `${language}:finding4a:page${pages + 1}`);
+        const next = structured<{
+          folders: { id: string; minds: { id: string }[] }[];
+          left?: string;
+        }>(nextRes);
+        for (const m of next.folders.flatMap((f) => f.minds)) listedIds.push(m.id);
+        pages++;
+        after = next.left ? parseAfter(next.left) : undefined;
+        expect(pages).toBeLessThan(30);
+      }
+      expect(listedIds).toHaveLength(260);
+      expect(new Set(listedIds)).toEqual(new Set(createdIds));
+      await agent.close();
+
+      // Probe (b): 100 Folders nested 5 deep with 100-char names (EN & ZH), 1 Note each -> all 100 Folders & 100 Notes reached
+      const { core: deepCore } = await startAgentsCore(replyingModel("ok"));
+      if (language !== "en") await deepCore.updateSettings({ user: { language } });
+      const allFolderIds: string[] = [];
+      const allNoteIds: string[] = [];
+      for (let chain = 0; chain < 20; chain++) {
+        let parentId: string | null = null;
+        for (let depth = 0; depth < 5; depth++) {
+          const idx = chain * 5 + depth;
+          const prefix =
+            language === "en"
+              ? `Folder-${String(idx).padStart(3, "0")}-`
+              : `文件夹编号${String(idx).padStart(3, "0")}-`;
+          const pad =
+            language === "en"
+              ? "NorthernDepotQuarterlyOperationsArchive".repeat(4)
+              : "北区仓库季度运营复盘冷库冷链巡检档案明细汇总记录".repeat(5);
+          const name = `${prefix}${pad}`.slice(0, 100);
+          const createdFolder = await deepCore.createLibraryGroup({
+            name,
+            description: "",
+            parentId,
+          });
+          allFolderIds.push(createdFolder.id);
+          const note = await deepCore.createMind({
+            title: language === "en" ? `Note in folder ${idx}` : `文件夹${idx}里的笔记`,
+            folderId: createdFolder.id,
+          });
+          allNoteIds.push(note.id);
+          parentId = createdFolder.id;
+        }
+      }
+      await deepCore.setAgentsEnabled(true);
+      const { launch: deepLaunch } = await deepCore.connectAgent({
+        name: "Claude Code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const deepAgent = await connectLegacyAgent(deepLaunch);
+      const seenFolders: string[] = [];
+      const seenNotes: string[] = [];
+      let deepAfter: string | undefined;
+      let deepPages = 0;
+      for (;;) {
+        const res = await deepAgent.callTool({
+          name: "list_minds",
+          arguments: deepAfter ? { after: deepAfter } : {},
+        });
+        expectWithinBound(res, `${language}:finding4b:page${deepPages + 1}`);
+        const page = structured<{
+          folders: { id: string; minds: { id: string }[] }[];
+          left?: string;
+        }>(res);
+        for (const f of page.folders) {
+          seenFolders.push(f.id);
+          for (const m of f.minds) seenNotes.push(m.id);
+        }
+        deepPages++;
+        if (!page.left) break;
+        deepAfter = parseAfter(page.left);
+        expect(deepPages).toBeLessThan(30);
+      }
+      expect(deepPages).toBeGreaterThan(1);
+      const userFolders = seenFolders.filter((id) => id !== NOT_IN_A_FOLDER_ID);
+      expect(userFolders).toHaveLength(100);
+      expect(new Set(userFolders)).toEqual(new Set(allFolderIds));
+      expect(seenNotes).toHaveLength(100);
+      expect(new Set(seenNotes)).toEqual(new Set(allNoteIds));
+      await deepAgent.close();
+    }
+  });
+
+  // Finding 5 probe: read_request keeps User's task and scope whole BEFORE the selection, only ever shortening the selection with safeSlice (EN & ZH, 9k ZH shorten + 20k max)
+  it("keeps the User's task and scope intact before the selection when read_request shortens long selections (EN & ZH)", {
+    timeout: 120_000,
+  }, async () => {
+    const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    for (const language of ["en", "zh-CN"] as const) {
+      const sources = await createSourceFolder();
+      const docPath = await writeSourceFile(sources, "Depot.md", minutes(language, 1, 2_000));
+      const { core } = await startAgentsCore(replyingModel("ok"));
+      if (language !== "en") await core.updateSettings({ user: { language } });
+      const [doc] = await addAndProcess(core, [docPath]);
+      const folder = await core.createLibraryGroup({
+        name: language === "en" ? "Scope Folder Alpha" : "范围文件夹甲",
+        description: "Ops",
+      });
+      if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { launch, pairing } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      const mind = await core.createMind({ title: "Selection Note", folderId: folder.id });
+
+      const scope = {
+        folderIds: [folder.id],
+        tagIds: [],
+        documentIds: doc ? [doc.id] : [],
+      };
+
+      // Probe (a): 9,000-char ZH shorten selection with scope; also run same shape in EN at 20,000 chars (MAX_ASKED_SELECTION)
+      const sel9k =
+        language === "zh-CN"
+          ? `😀${"北区仓库第三季度发运四千八百一十二箱货物，冷库扩建资本预算获批。".repeat(300)}`.slice(
+              0,
+              9_000,
+            )
+          : `😀${"Northern depot shipped 4,812 cartons in Q3 and cold-store capital budget passed. ".repeat(260)}`.slice(
+              0,
+              20_000,
+            );
+      await core.askAgent({
+        pairingId: pairing.id,
+        mindId: mind.id,
+        ask: { kind: "selection", action: "shorten", text: sel9k },
+        scope,
+      });
+      const resA = await agent.callTool({ name: "read_request", arguments: {} });
+      expectWithinBound(resA, `${language}:finding5:shorten`);
+      const reqA = structured<{ request: string }>(resA).request;
+      expect(LONE_SURROGATE.test(reqA)).toBe(false);
+      const expectedTask = translate(language, "agents.ask.selection.shorten", {
+        how: translate(language, "agents.ask.selection.propose"),
+      });
+      expect(reqA).toContain(expectedTask);
+      expect(reqA).toContain(folder.id);
+      if (doc) expect(reqA).toContain(doc.id);
+      const taskPos = reqA.indexOf(expectedTask);
+      const scopePos = reqA.indexOf(folder.id);
+      const selPos = reqA.indexOf("😀");
+      expect(taskPos).toBeGreaterThanOrEqual(0);
+      expect(scopePos).toBeGreaterThan(taskPos);
+      expect(selPos).toBeGreaterThan(scopePos);
+      if (language === "zh-CN") {
+        expect(reqA).toContain("read_mind");
+        expect(reqA).toContain(mind.id);
+      }
+
+      // Probe (b): max admitted 20,000-char selection with emoji pairs throughout (Note + Document)
+      const maxSel = (
+        language === "zh-CN"
+          ? "😀北区仓库季度运营复盘记录与冷库扩建预算明细。"
+          : "😀Northern depot quarterly review & cold-store expansion details. "
+      )
+        .repeat(1_000)
+        .slice(0, 20_000);
+      const safeMaxSel = safeSlice(maxSel, 20_000);
+      await core.askAgent({
+        pairingId: pairing.id,
+        mindId: mind.id,
+        ask: { kind: "selection", action: "shorten", text: safeMaxSel },
+        scope,
+      });
+      const resMaxNote = await agent.callTool({ name: "read_request", arguments: {} });
+      expectWithinBound(resMaxNote, `${language}:finding5:maxNote`);
+      const reqMaxNote = structured<{ request: string }>(resMaxNote).request;
+      expect(LONE_SURROGATE.test(reqMaxNote)).toBe(false);
+      expect(reqMaxNote).toContain(expectedTask);
+      expect(reqMaxNote).toContain(folder.id);
+      expect(reqMaxNote.indexOf(expectedTask)).toBeLessThan(reqMaxNote.indexOf("😀"));
+      expect(reqMaxNote.indexOf(folder.id)).toBeLessThan(reqMaxNote.indexOf("😀"));
+      if (language === "zh-CN") {
+        expect(reqMaxNote).toContain("read_mind");
+        expect(reqMaxNote).toContain(mind.id);
+      }
+
+      if (doc) {
+        await core.askAgent({
+          pairingId: pairing.id,
+          mindId: null,
+          ask: { kind: "selection", action: "ask", text: safeMaxSel, documentId: doc.id },
+          scope,
+        });
+        const resMaxDoc = await agent.callTool({ name: "read_request", arguments: {} });
+        expectWithinBound(resMaxDoc, `${language}:finding5:maxDoc`);
+        const reqMaxDoc = structured<{ request: string }>(resMaxDoc).request;
+        expect(LONE_SURROGATE.test(reqMaxDoc)).toBe(false);
+        expect(reqMaxDoc).toContain(doc.id);
+        expect(reqMaxDoc).toContain(folder.id);
+        expect(reqMaxDoc.indexOf(doc.id)).toBeLessThan(reqMaxDoc.indexOf("😀"));
+        if (language === "zh-CN") {
+          expect(reqMaxDoc).toContain("read_passages");
+        }
+      }
+      await agent.close();
+    }
+  });
+
+  // Small items probe: write limits in Tool descriptions, clipped search paging (from/nextFrom), byte-cap on Russian/Hindi/Thai/emoji/id-heavy text, localized deck refusal, workings memory cap
+  it("states write limits in Tool descriptions, pages clipped search hits without skipping, bounds byte cap on non-Latin/emoji/id text, localizes deck refusals, and caps workings memory", {
+    timeout: 120_000,
+  }, async () => {
+    // 1. Byte cap enforces RESULT_BYTES on Russian, Hindi, Thai, emoji, and id-heavy text even when token estimate is lower.
+    const scripts = [
+      { name: "Russian", unit: "Северный склад отгрузил 4812 коробок в третьем квартале. " },
+      { name: "Hindi", unit: "उत्तरी गोदाम ने तीसरी तिमाही में 4812 डिब्बे भेजे। " },
+      { name: "Thai", unit: "คลังสินค้าภาคเหนือจัดส่งกล่องสินค้าจำนวน 4812 กล่องในไตรมาสสาม " },
+      { name: "Emoji", unit: "🚢📦🏗️❄️📊 " },
+      { name: "UUID/ID", unit: "9f8c7b6a-5e4d-4321-89ab-cdef01234567 " },
+    ];
+    for (const { name, unit } of scripts) {
+      let text = "";
+      while (Buffer.byteLength(JSON.stringify({ text }), "utf8") <= RESULT_BYTES) {
+        text += unit;
+      }
+      const size = resultSize({ text });
+      expect(size.bytes, name).toBeGreaterThan(RESULT_BYTES);
+      expect(resultFits({ text }), name).toBe(false);
+    }
+
+    // 2. workings.reports bounds memory by total character size (evicts oldest reports past 5M chars).
+    const workings = createAgentWorkings();
+    const bigReport = "x".repeat(2_000_000);
+    for (let i = 0; i < 4; i++) {
+      keepStoredReport(workings.reports, `run-${i}`, {
+        pairingId: "p1",
+        read: { documentIds: [], folderIds: [], mindIds: [] },
+        report: `${i}:${bigReport}`,
+      });
+    }
+    expect(workings.reports.has("run-0")).toBe(false);
+    expect(workings.reports.has("run-1")).toBe(false);
+    expect(workings.reports.has("run-2")).toBe(true);
+    expect(workings.reports.has("run-3")).toBe(true);
+
+    // 3. Tool descriptions state 50 changes / 20,000 chars per change / 100,000 chars per new Note,
+    //    clipped search pages with from/nextFrom without skipping, and ZH deck fromShape refusal is localized.
+    const sources = await createSourceFolder();
+    const docFiles: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      const shortSentences = `石英。`.repeat(450);
+      docFiles.push(
+        await writeSourceFile(
+          sources,
+          `SearchDoc-${i}.md`,
+          `# 检索引擎测试文档 ${i}\n\n${shortSentences}\n`,
+        ),
+      );
+    }
+    const deckPath = join(sources, "SmallDeck.pptx");
+    await writeFile(deckPath, numberedDeck(2, "zh-CN", 2));
+    docFiles.push(deckPath);
+
+    const { core } = await startAgentsCore(replyingModel("ok"), {
+      deckFiles: createNodeDeckFiles(),
+    });
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const added = await addAndProcess(core, docFiles);
+    const folder = await core.createLibraryGroup({ name: "SearchOps", description: "Ops" });
+    for (const d of added) await core.assignDocumentGroup(d.id, folder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const tools = await agent.listTools();
+    const proposeDesc =
+      tools.tools.find((each) => each.name === "propose_changes")?.description ?? "";
+    const createDesc = tools.tools.find((each) => each.name === "create_mind")?.description ?? "";
+    expect(proposeDesc).toContain("50");
+    expect(proposeDesc).toContain("20,000");
+    expect(createDesc).toContain("100,000");
+
+    // Search paging with from/nextFrom never skips clipped passages.
+    const allHitIds: string[] = [];
+    let searchFrom: number | undefined;
+    let searchPages = 0;
+    let clippedPageSeen = false;
+    for (;;) {
+      const res = await agent.callTool({
+        name: "search",
+        arguments: {
+          query: "石英",
+          cited: true,
+          ...(searchFrom !== undefined && { from: searchFrom }),
+        },
+      });
+      expectWithinBound(res, `small:search:page${searchPages + 1}`);
+      const out = structured<{
+        passages: { passageId: string }[];
+        more: boolean;
+        nextFrom?: number;
+        left?: string;
+      }>(res);
+      for (const p of out.passages) allHitIds.push(p.passageId);
+      if (out.left) {
+        clippedPageSeen = true;
+        expect(out.nextFrom).toBeTruthy();
+        expect(out.left).toContain(String(out.nextFrom));
+      }
+      searchPages++;
+      if (!out.nextFrom) break;
+      searchFrom = out.nextFrom;
+      if (searchPages >= 6) break;
+    }
+    expect(clippedPageSeen).toBe(true);
+    expect(searchPages).toBeGreaterThan(1);
+    expect(new Set(allHitIds).size).toBe(allHitIds.length);
+    expect(allHitIds.length).toBeGreaterThan(8);
+
+    // Deck fromShape refusal in zh-CN is localized in Chinese (not English-only).
+    const deck = added.find((d) => d.name.startsWith("SmallDeck"));
+    if (!deck) throw new Error("SmallDeck missing");
+    const badFromShape = refusalText(
+      await agent.callTool({
+        name: "read_deck",
+        arguments: { documentId: deck.id, slides: [1], fromShape: -1 },
+      }),
+    );
+    expect(badFromShape).toBe(translate("zh-CN", "agents.deck.fromShape"));
+
+    await agent.close();
   });
 });

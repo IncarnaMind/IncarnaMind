@@ -97,6 +97,7 @@ import {
   type AgentToolName,
   ALL_SHARED_ID,
   BLOCK_ID_ATTRIBUTE,
+  CITATION_NODE,
   type Citation,
   type CitationLocation,
   type CitationRecheck,
@@ -141,6 +142,7 @@ import {
   type AgentCanvasText,
   type CanvasesInput,
   type CanvasToolDeps,
+  canvasReached,
   createCanvasTools,
 } from "./canvases";
 import {
@@ -235,6 +237,8 @@ export interface AgentSearchInput {
   folderIds?: string[];
   /** Which page of results, from 1. */
   page?: number;
+  /** 0-based hit offset to continue from when an earlier page was trimmed to fit (#3941). */
+  from?: number;
   /** Prefix each complete sentence with a pairing-scoped `[cite:…]` handle for one-call Note writing (#3753). */
   cited?: boolean;
 }
@@ -258,8 +262,10 @@ export interface AgentPassage {
 export interface AgentSearchResult {
   passages: AgentPassage[];
   page: number;
-  /** There are more results on the next page. */
+  /** There are more results on the next page or from `nextFrom`. */
   more: boolean;
+  /** Present when hits on this page didn't fit (#3941): pass as `from` so none are skipped. */
+  nextFrom?: number;
   /** Present when the User has more than the agent reaches (`holdsMore`): one line, naming nothing. */
   notShared?: string;
   /** Present when built-in example Documents exist in the Library but aren't lent to this connection (#3918). */
@@ -535,8 +541,6 @@ export interface AgentCheckMindInput {
 export interface AgentCheckYourselfInput extends AgentCheckMindInput {
   /** Every sentence, its result or not: the agent judges the Note again. */
   again?: boolean;
-  /** First 1-based sentence number to return, when a long Note's task comes in parts (#3941). */
-  from?: number;
 }
 
 /** A claim of a checked Note that needs a look, isn't checked or can be cited. */
@@ -842,11 +846,11 @@ export const MIND_PAGE_CHARS = 20_000;
 /** The longest search, quote, Question or draft accepted, in characters. */
 const MAX_QUERY_CHARS = 1_000;
 const MAX_QUOTE_CHARS = 2_000;
-const MAX_DRAFT_CHARS = 100_000;
+export const MAX_DRAFT_CHARS = 100_000;
 /** The most changes one `propose_changes` call makes. */
 export const MAX_CHANGES = 50;
 /** The longest text of one change, in characters. */
-const MAX_CHANGE_CHARS = 20_000;
+export const MAX_CHANGE_CHARS = 20_000;
 /** The most versions of a Note a pairing was told that a change may still be built on. */
 const MAX_TOLD = 8;
 /** The longest name of a Note an agent writes. */
@@ -887,8 +891,6 @@ const READY_QUOTE_CHARS = 300;
 const EXPLANATION_CHARS = 1_000;
 /** The longest Location a result names: a heading's path, a page, a time. */
 const LOCATION_CHARS = 200;
-/** How many writes on one connection keep the Citations they didn't list, for `check_citations`. */
-const MAX_UNLISTED_WRITES = 20;
 
 const FOR_CHAT =
   "In external chat outside IncarnaMind, replace each found token with its document name and location if given. Keep the exact tokens in Notes, Note-conversation replies, and check drafts.";
@@ -1115,6 +1117,18 @@ export interface AgentAccessDeps {
   giveBack(task: string, share: CheckShare): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
   trim(mindId: string, task: string, share: CheckShare, kept: number): void;
+  /** Keeps only the listed sentence numbers on an own-check task (for bounded pages, #3941). */
+  keepTaskOnly(mindId: string, task: string, ns: readonly number[]): void;
+  /** Marks sentences that exceed one bounded result as Not checked ("too-long") (#3941). */
+  markTooLong(
+    mindId: string,
+    documentIds: ReadonlySet<string>,
+    agent: string,
+    task: string,
+    ns: readonly number[],
+    libraryVersion?: string | null,
+    share?: CheckShare,
+  ): Judged<number>;
   /**
    * What a Note's checks found, sentence by sentence, as its check record lists them for an agent
    * that reaches `reach` and the Library lists at `libraryVersion` (null when it has no grant).
@@ -1348,13 +1362,15 @@ function bestSentence(text: string, terms: readonly string[]): string | null {
 }
 
 /**
- * The sentences of `texts` that make a claim with no Citation `counts`, at most `MAX_UNCITED`,
- * each without the mark of a list item or quote it is in. Headings and table rows aren't
- * sentences that make claims of their own.
+ * The sentences of `texts` that make a claim with no Citation `counts`, returning at most
+ * `MAX_UNCITED` and how many more were omitted. Headings and table rows aren't claims of their own.
  */
-function uncitedIn(texts: readonly string[], counts: (token: string) => boolean): string[] {
+function uncitedIn(
+  texts: readonly string[],
+  counts: (token: string) => boolean,
+): { listed: string[]; more: number } {
   const CITED = "\u0000";
-  return texts
+  const all = texts
     .flatMap((each) =>
       sentencesOf(
         marksBeforeTheirStop(
@@ -1370,9 +1386,11 @@ function uncitedIn(texts: readonly string[], counts: (token: string) => boolean)
         ),
       ),
     )
-    .filter((sentence) => !sentence.includes(CITED) && makesAClaim(sentence))
-    .slice(0, MAX_UNCITED)
-    .map((sentence) => clip(sentence, 200));
+    .filter((sentence) => !sentence.includes(CITED) && makesAClaim(sentence));
+  return {
+    listed: all.slice(0, MAX_UNCITED).map((sentence) => clip(sentence, 200)),
+    more: Math.max(0, all.length - MAX_UNCITED),
+  };
 }
 
 /**
@@ -2065,20 +2083,6 @@ export function createAgentAccess(
   });
   const leftOut = (refused: readonly VisualRefused[]): VisualLeftOut[] =>
     refused.map((each) => ({ item: each.item, reason: reasonOf(each) }));
-  /**
-   * What each write on this connection didn't list of its Citations that need a look, by the Note,
-   * Canvas or file it wrote: `check_citations` with `written` lists them, so the AI never sends its
-   * text again (#3941). The latest writes only: an agent reads the rest of a write at once.
-   */
-  const unlisted = new Map<string, AgentCheckedCitation[]>();
-  const rememberUnlisted = (written: string, citations: AgentCheckedCitation[]) => {
-    unlisted.delete(written);
-    unlisted.set(written, citations);
-    for (const oldest of unlisted.keys()) {
-      if (unlisted.size <= MAX_UNLISTED_WRITES) break;
-      unlisted.delete(oldest);
-    }
-  };
   /** Whatever of `citations` from `from` fits beside the rest of `build`'s result, then the line for the rest. */
   const listWhileFits = <R extends object>(
     citations: readonly AgentCheckedCitation[],
@@ -2086,31 +2090,85 @@ export function createAgentAccess(
     leftLine: (count: number, next: number) => string,
     build: (listed: AgentCheckedCitation[], left: string | undefined) => R,
   ): R =>
-    fitWhile(citations.length - from, (count) => {
+    fitWhile(Math.max(0, citations.length - from), (count) => {
       const next = from + count;
       return build(
         citations.slice(from, next),
         next < citations.length ? leftLine(citations.length - next, next) : undefined,
       );
     }).result;
-  const writtenLeft = (written: string) => (count: number, next: number) =>
-    t(count === 1 ? "agents.written.left.one" : "agents.written.left.other", {
-      count,
-      written,
-      from: next,
-    });
+  type WrittenTarget =
+    | { kind: "note"; id: string }
+    | { kind: "canvas"; id: string }
+    | { kind: "word"; mindId: string | null };
+  const writtenLeft = (target: WrittenTarget) => (count: number, next: number) => {
+    if (target.kind === "word" && target.mindId === null) {
+      return t(count === 1 ? "agents.written.leftDraft.one" : "agents.written.leftDraft.other", {
+        count,
+      });
+    }
+    const id = target.kind === "word" ? (target.mindId ?? "") : target.id;
+    return target.kind === "canvas"
+      ? t(count === 1 ? "agents.written.leftCanvas.one" : "agents.written.leftCanvas.other", {
+          count,
+          written: id,
+          from: next,
+        })
+      : t(count === 1 ? "agents.written.left.one" : "agents.written.left.other", {
+          count,
+          written: id,
+          from: next,
+        });
+  };
+  const refusedLeftLine = (target: WrittenTarget, omitted: number) => {
+    if (omitted <= 0) return undefined;
+    if (target.kind === "note") {
+      return t(
+        omitted === 1 ? "agents.write.refusedLeftNote.one" : "agents.write.refusedLeftNote.other",
+        { count: omitted, mindId: target.id },
+      );
+    }
+    if (target.kind === "canvas") {
+      return t(
+        omitted === 1
+          ? "agents.write.refusedLeftCanvas.one"
+          : "agents.write.refusedLeftCanvas.other",
+        { count: omitted, canvasId: target.id },
+      );
+    }
+    return target.mindId !== null
+      ? t(
+          omitted === 1 ? "agents.write.refusedLeftNote.one" : "agents.write.refusedLeftNote.other",
+          { count: omitted, mindId: target.mindId },
+        )
+      : t(omitted === 1 ? "agents.write.refusedLeft.one" : "agents.write.refusedLeft.other", {
+          count: omitted,
+        });
+  };
+  const unattachedLeftLine = (target: WrittenTarget, count: number) => {
+    if (count <= 0) return undefined;
+    const mindId =
+      target.kind === "note" ? target.id : target.kind === "word" ? target.mindId : null;
+    return mindId !== null
+      ? t(
+          count === 1 ? "agents.written.unattachedNote.one" : "agents.written.unattachedNote.other",
+          {
+            count,
+            mindId,
+          },
+        )
+      : t(count === 1 ? "agents.written.leftDraft.one" : "agents.written.leftDraft.other", {
+          count,
+        });
+  };
   /**
    * What a write says of its Citations: the found ones counted, and each that needs a look listed
-   * in order, short, while the result fits; `written` names what it wrote, for the rest.
+   * in order, short, while the result fits; `target` names where to read any that didn't fit.
+   * For Notes/Word files, only Citations stored in the Note point to `check_citations({ written })`;
+   * unattached ones (stripped inline quotes or unknown tokens) point truthfully to `read_mind` / draft.
    */
-  const refusedLeftLine = (omitted: number) =>
-    omitted > 0
-      ? t(omitted === 1 ? "agents.write.refusedLeft.one" : "agents.write.refusedLeft.other", {
-          count: omitted,
-        })
-      : undefined;
   const tellCitations = <R extends object, Refused = VisualLeftOut>(
-    written: string,
+    target: WrittenTarget,
     citations: readonly AgentCheckedCitation[],
     refused: readonly Refused[],
     build: (told: AgentToldCitations, keptRefused: Refused[]) => R,
@@ -2118,11 +2176,27 @@ export function createAgentAccess(
   ): R => {
     const needing = citations.filter(needsLook).map(brief);
     const found = citations.length - needing.length;
+    const allStored = target.kind === "canvas";
+    const isStored = (each: AgentCheckedCitation) =>
+      allStored || (each.check !== "unknown" && each.check !== "found" && each.text === undefined);
+    const citeLeftFor = (listedCount: number): string | undefined => {
+      if (listedCount >= needing.length) return undefined;
+      const shownStored = allStored
+        ? listedCount
+        : needing.slice(0, listedCount).filter(isStored).length;
+      const omitted = needing.slice(listedCount);
+      const storedRemaining = allStored ? omitted.length : omitted.filter(isStored).length;
+      const unattachedRemaining = omitted.length - storedRemaining;
+      return joinLeft(
+        storedRemaining > 0 ? writtenLeft(target)(storedRemaining, shownStored) : undefined,
+        unattachedLeftLine(target, unattachedRemaining),
+      );
+    };
     const withAll = (listed: AgentCheckedCitation[], keptRefused: Refused[], citeLeft?: string) => {
       const left = joinLeft(
         extraLeft,
         citeLeft,
-        refusedLeftLine(refused.length - keptRefused.length),
+        refusedLeftLine(target, refused.length - keptRefused.length),
       );
       return build({ citations: listed, found, ...(left !== undefined && { left }) }, keptRefused);
     };
@@ -2130,34 +2204,25 @@ export function createAgentAccess(
     const keptRefusedCount = resultFits(withAll(needing.slice(0, minCitations), [...refused]))
       ? refused.length
       : fitWhile(refused.length, (r) =>
-          withAll(
-            needing.slice(0, minCitations),
-            refused.slice(0, r),
-            needing.length > minCitations
-              ? writtenLeft(written)(needing.length - minCitations, minCitations)
-              : undefined,
-          ),
+          withAll(needing.slice(0, minCitations), refused.slice(0, r), citeLeftFor(minCitations)),
         ).count;
     const keptRefused = refused.slice(0, keptRefusedCount);
-    let cut = false;
-    let result = listWhileFits(needing, 0, writtenLeft(written), (listed, left) => {
-      cut = left !== undefined;
-      return withAll(listed, keptRefused, left);
-    });
+    const { result: fittedResult } = fitWhile(needing.length, (n) =>
+      withAll(needing.slice(0, n), keptRefused, citeLeftFor(n)),
+    );
+    let result = fittedResult;
     if (!resultFits(result)) {
-      cut = needing.length > 0;
-      const citeLeft = cut ? writtenLeft(written)(needing.length, 0) : undefined;
+      const citeLeft = citeLeftFor(0);
       result = fitWhile(keptRefused.length, (r) =>
         withAll([], keptRefused.slice(0, r), citeLeft),
       ).result;
     }
-    if (cut) rememberUnlisted(written, needing);
     return result;
   };
   /** A Canvas's Citations as a write tells them: one IncarnaMind never gave this agent is listed. */
   const tellCanvas = (published: AgentCanvasPublished): AgentCanvasTold =>
     tellCitations(
-      published.canvasId,
+      { kind: "canvas", id: published.canvasId },
       published.citations.map(
         (each): AgentCheckedCitation => ({
           cite: each.cite,
@@ -2784,8 +2849,10 @@ export function createAgentAccess(
   };
 
   /**
-   * Names each part of a Passage shown once, as many sentences as fit the shared bound (#3941): a
+   * Names each part of a Passage shown once, as many whole sentences as fit the bound (#3941): a
    * Passage shown around another sentence's words is another part, as it may not hold this one's.
+   * A sentence too long alone even without Passages is never cut — its number is returned in
+   * `tooLong` to be marked Not checked when `!allowEmpty`.
    */
   const fitted = (
     found: Awaited<ReturnType<typeof withPassages>>,
@@ -2796,6 +2863,8 @@ export function createAgentAccess(
     const refs = new Map<string, string>();
     const passages: AgentCheckPassage[] = [];
     const sentences: AgentCheckSentence[] = [];
+    const tooLong: number[] = [];
+    let consumed = 0;
     for (const { sentence, passages: read, cites } of found) {
       const added: AgentCheckPassage[] = [];
       const named: string[] = [];
@@ -2809,7 +2878,7 @@ export function createAgentAccess(
         refOf.set(passage, ref);
       }
       // Each [cite:…] goes with the Passage showing its quote, none with one not sent (#3946).
-      const givenOf = (body = sentence.text): AgentCheckSentence => {
+      const givenOf = (): AgentCheckSentence => {
         const cited = [
           ...new Set(
             cites
@@ -2817,7 +2886,7 @@ export function createAgentAccess(
               .map(({ token }) => token),
           ),
         ];
-        return { ...sentence, text: body, passages: named, ...(cited.length > 0 && { cited }) };
+        return { ...sentence, passages: named, ...(cited.length > 0 && { cited }) };
       };
       let given = givenOf();
       if (
@@ -2835,19 +2904,19 @@ export function createAgentAccess(
         }
         if (!resultFits(build([given], added))) {
           if (allowEmpty) break;
-          const kept = fitWhile(sentence.text.length, (chars) =>
-            build([givenOf(`${safeSlice(sentence.text, chars)}…`)], []),
-          ).count;
-          given = givenOf(`${safeSlice(sentence.text, kept)}…`);
+          tooLong.push(sentence.n);
+          consumed += 1;
+          continue;
         }
       }
       sentences.push(given);
+      consumed += 1;
       for (const each of added) {
         refs.set(shown(each), each.ref);
         passages.push(each);
       }
     }
-    return { sentences, passages };
+    return { sentences, passages, tooLong, consumed };
   };
 
   /**
@@ -2859,10 +2928,13 @@ export function createAgentAccess(
   const tasksGiven: string[] = [];
   /** How many draws this connection made: each run's first is small, so its first marks come soon. */
   let draws = 0;
+  /** Sentence numbers already judged in an overflowing `again: true` pass on this connection, by mindId. */
+  const recheckDone = new Map<string, Set<number>>();
 
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
-   * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the rest.
+   * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
+   * rest. Sentences too long even alone are marked Not checked ("too-long") instead of being cut.
    */
   const drawShared = async (
     pairing: AdmittedPairing,
@@ -2890,72 +2962,95 @@ export function createAgentAccess(
         share,
         most,
       });
-    const drawn = take(draws === 0 ? FIRST_DRAW : NEXT_DRAW);
-    if (!drawn.ok || drawn.value.sentences.length === 0) {
-      return drawn.ok
-        ? { ok: true, value: { task: drawn.value.task, sentences: [], passages: [] } }
-        : drawn;
-    }
-    draws += 1;
-    const { task, sheets } = drawn.value;
-    heldTask = task;
-    tasksGiven.push(task);
-    let read: Awaited<ReturnType<typeof withPassages>>;
-    try {
-      read = await withPassages(mindId, drawn.value);
-    } catch (error) {
-      // A draw that can't be sent leaves its sentences to another run (#3946).
-      deps.giveBack(task, share);
-      if (heldTask === task) heldTask = null;
-      throw error;
-    }
-    let keptSheets = sheets;
-    if (keptSheets && keptSheets.length > 0 && read[0]) {
-      const sample = { ...read[0].sentence, passages: [] as string[] };
-      const probe = (useSheets: string[] | undefined) =>
-        build({
-          task,
-          sentences: [sample],
-          passages: [],
-          left: share.left + drawn.value.sentences.length - 1,
-          ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
-        });
-      if (!resultFits(probe(keptSheets))) {
-        const joined = keptSheets.join("\n\n");
-        const fittedSheets = fitWhile(joined.length, (chars) =>
-          probe(chars > 0 ? [`${safeSlice(joined, chars)}…`] : []),
-        );
-        keptSheets = fittedSheets.count > 0 ? [`${safeSlice(joined, fittedSheets.count)}…`] : [];
+    for (;;) {
+      const drawn = take(draws === 0 ? FIRST_DRAW : NEXT_DRAW);
+      if (!drawn.ok || drawn.value.sentences.length === 0) {
+        return drawn.ok
+          ? { ok: true, value: { task: drawn.value.task, sentences: [], passages: [] } }
+          : drawn;
       }
-    }
-    const fit = fitted(
-      read,
-      (sentences, passages) =>
-        build({
+      draws += 1;
+      const { task, sheets } = drawn.value;
+      heldTask = task;
+      tasksGiven.push(task);
+      let read: Awaited<ReturnType<typeof withPassages>>;
+      try {
+        read = await withPassages(mindId, drawn.value);
+      } catch (error) {
+        // A draw that can't be sent leaves its sentences to another run (#3946).
+        deps.giveBack(task, share);
+        if (heldTask === task) heldTask = null;
+        throw error;
+      }
+      let keptSheets = sheets;
+      if (keptSheets && keptSheets.length > 0 && read[0]) {
+        const sample = { ...read[0].sentence, passages: [] as string[] };
+        const probe = (useSheets: string[] | undefined) =>
+          build({
+            task,
+            sentences: [sample],
+            passages: [],
+            left: share.left + drawn.value.sentences.length - 1,
+            ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
+          });
+        if (!resultFits(probe(keptSheets))) {
+          const joined = keptSheets.join("\n\n");
+          const fittedSheets = fitWhile(joined.length, (chars) =>
+            probe(chars > 0 ? [`${safeSlice(joined, chars)}…`] : []),
+          );
+          keptSheets =
+            fittedSheets.count > 0 ? [`${safeSlice(joined, fittedSheets.count)}…`] : undefined;
+        }
+      }
+      const fit = fitted(
+        read,
+        (sentences, passages) =>
+          build({
+            task,
+            sentences,
+            passages,
+            left: share.left + (drawn.value.sentences.length - sentences.length),
+            ...(keptSheets && keptSheets.length > 0 && { sheets: keptSheets }),
+          }),
+        allowEmpty,
+      );
+      if (fit.consumed < drawn.value.sentences.length) {
+        deps.trim(mindId, task, share, fit.consumed);
+      }
+      if (fit.tooLong.length > 0) {
+        const markedLong = deps.markTooLong(
+          mindId,
+          checkReach(pairing),
+          pairing.name,
           task,
-          sentences,
-          passages,
-          left: share.left + (drawn.value.sentences.length - sentences.length),
-          ...(keptSheets && keptSheets.length > 0 && { sheets: keptSheets }),
-        }),
-      allowEmpty,
-    );
-    if (fit.sentences.length === 0) {
-      deps.giveBack(task, share);
+          fit.tooLong,
+          libraryVersionOf(pairing, mindId),
+          share,
+        );
+        if (!markedLong.ok) {
+          deps.giveBack(task, share);
+          if (heldTask === task) heldTask = null;
+          return markedLong;
+        }
+      }
+      if (fit.sentences.length > 0) {
+        return {
+          ok: true,
+          value: {
+            task,
+            sentences: fit.sentences,
+            passages: fit.passages,
+            ...(keptSheets && keptSheets.length > 0 && { sheets: keptSheets }),
+          },
+        };
+      }
+      if (fit.tooLong.length === 0) {
+        deps.giveBack(task, share);
+        if (heldTask === task) heldTask = null;
+        return { ok: true, value: { task, sentences: [], passages: [] } };
+      }
       if (heldTask === task) heldTask = null;
-      return { ok: true, value: { task, sentences: [], passages: [] } };
     }
-    if (fit.sentences.length < drawn.value.sentences.length) {
-      deps.trim(mindId, task, share, fit.sentences.length);
-    }
-    return {
-      ok: true,
-      value: {
-        task,
-        ...fit,
-        ...(keptSheets && keptSheets.length > 0 && { sheets: keptSheets }),
-      },
-    };
   };
 
   /**
@@ -4367,6 +4462,10 @@ export function createAgentAccess(
       return call("search", query, [READ_DOCUMENTS], async (pairing) => {
         const words = text(input?.query, "query", MAX_QUERY_CHARS);
         const page = whole(input?.page, "page", 1, MAX_SEARCH_PAGE, 1);
+        const start =
+          input?.from !== undefined
+            ? whole(input.from, "from", 0, SEARCH_PAGE_SIZE * MAX_SEARCH_PAGE, 0)
+            : SEARCH_PAGE_SIZE * (page - 1);
         let documentIds = scopeOf(pairing, input?.folderIds);
         const refresh = deps.refreshLiveTranscripts(documentIds);
         if (refresh) {
@@ -4392,11 +4491,15 @@ export function createAgentAccess(
           };
         }
         // Enough for this page and one more result, to know if there is a next page.
-        const wanted = SEARCH_PAGE_SIZE * page + 1;
+        const wanted = start + SEARCH_PAGE_SIZE + 1;
         const searched = await deps.search(
           words,
           documentIds,
-          { maxPassages: wanted, maxDocuments: wanted, candidates: 30 * page },
+          {
+            maxPassages: wanted,
+            maxDocuments: wanted,
+            candidates: Math.max(30 * page, wanted * 3),
+          },
           signal,
         );
         // What the agent reaches may have changed during the search: only what it reaches now is told.
@@ -4406,37 +4509,45 @@ export function createAgentAccess(
         const ranked = [...found].sort(
           (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
         );
-        const shown = ranked.slice(SEARCH_PAGE_SIZE * (page - 1), SEARCH_PAGE_SIZE * page);
+        const shown = ranked.slice(start, start + SEARCH_PAGE_SIZE);
         const terms = keywordTerms(words);
         const cited = input?.cited === true;
         const passages = shown.map((passage) => asResult(granted, passage, terms, cited));
         // Told with every page: only the agent can tell whether its Passages answer the User.
         const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
-        const hasMorePages = ranked.length > SEARCH_PAGE_SIZE * page;
+        const hasMorePages = ranked.length > start + SEARCH_PAGE_SIZE;
         const buildSearch = (
           kept: AgentPassage[],
           omitted: number,
           clippedId?: string,
-        ): AgentSearchResult => ({
-          passages: kept,
-          page,
-          more: hasMorePages || omitted > 0,
-          ...(line !== null && { notShared: line }),
-          ...(omitted > 0 || clippedId !== undefined
-            ? {
-                left: joinLeft(
-                  clippedId !== undefined
-                    ? t("agents.search.clipped", { passageId: clippedId })
-                    : undefined,
-                  omitted > 0
-                    ? t(omitted === 1 ? "agents.search.left.one" : "agents.search.left.other", {
-                        count: omitted,
-                      })
-                    : undefined,
-                ),
-              }
-            : {}),
-        });
+        ): AgentSearchResult => {
+          const nextFrom =
+            omitted > 0 || (input?.from !== undefined && hasMorePages)
+              ? start + kept.length
+              : undefined;
+          return {
+            passages: kept,
+            page,
+            more: hasMorePages || omitted > 0,
+            ...(nextFrom !== undefined && { nextFrom }),
+            ...(line !== null && { notShared: line }),
+            ...(omitted > 0 || clippedId !== undefined
+              ? {
+                  left: joinLeft(
+                    clippedId !== undefined
+                      ? t("agents.search.clipped", { passageId: clippedId })
+                      : undefined,
+                    omitted > 0 && nextFrom !== undefined
+                      ? t(omitted === 1 ? "agents.search.left.one" : "agents.search.left.other", {
+                          count: omitted,
+                          from: nextFrom,
+                        })
+                      : undefined,
+                  ),
+                }
+              : {}),
+          };
+        };
         const fitted = fitWhile(passages.length, (count) =>
           buildSearch(passages.slice(0, count), passages.length - count),
         );
@@ -5126,22 +5237,203 @@ export function createAgentAccess(
     },
 
     checkCitations(input) {
-      return call("check_citations", "", [READ_DOCUMENTS], (pairing) => {
+      return call("check_citations", "", [READ_DOCUMENTS], async (pairing) => {
         const from = whole(input?.from, "from", 0, Number.MAX_SAFE_INTEGER, 0);
         if (input?.written !== undefined) {
           const written = text(input.written, "written", 200);
-          const kept = unlisted.get(written);
-          if (!kept) throw new AgentRefusedError("invalid", t("agents.written.nothingLeft"));
-          return {
-            result: listWhileFits(kept, from, writtenLeft(written), (listed, left) => ({
-              citations: listed,
-              uncited: [],
-              forChat: FOR_CHAT,
-              ...(left !== undefined && { left }),
-            })),
-            count: Math.max(0, kept.length - from),
-            documentIds: [],
+          const checkLiveNote = (mind: Mind) => {
+            const inScope = new Set(scopeOf(pairing, undefined));
+            const own = deps.citations.documentsOf(pairing.id);
+            const live = deps.liveDocuments();
+            const attrsList: Record<string, unknown>[] = [];
+            const walk = (container: Y.XmlFragment | Y.XmlElement) => {
+              for (const child of container.toArray()) {
+                if (!(child instanceof Y.XmlElement)) continue;
+                if (child.nodeName === CITATION_NODE) attrsList.push(child.getAttributes());
+                else walk(child);
+              }
+            };
+            deps.mindBlocks(mind.id, (blocks) => {
+              walk(blocks);
+            });
+            const needing: AgentCheckedCitation[] = [];
+            for (const attrs of attrsList) {
+              const kept = citationOf(attrs);
+              const docId = liveDocumentOf(kept, live)?.id ?? kept.documentId;
+              const allowed =
+                inScope.has(docId) || (!grant && deps.citedOutside(docId) && own.has(docId));
+              if (!allowed) {
+                needing.push({
+                  cite: "[kept]",
+                  check: "unknown",
+                  document: null,
+                  location: null,
+                  quote: null,
+                  changed: false,
+                });
+                continue;
+              }
+              const now = deps.recheck({
+                documentId: docId,
+                quote: kept.quote,
+                pageFrom: kept.pageFrom,
+                pageTo: kept.pageTo,
+                location: kept.location,
+              });
+              const check =
+                now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
+              const changed = now.contentHash !== null && now.contentHash !== kept.contentHash;
+              if (check === "found" && !changed) continue;
+              const cite =
+                kept.passageId !== "" && kept.quote !== ""
+                  ? citeTag(mint(pairing, { ...kept, documentId: docId }).token)
+                  : "[cite:not-found]";
+              needing.push(
+                brief({
+                  cite,
+                  check,
+                  document: withShownName({ ...kept, documentId: docId }, live).documentName,
+                  location: label(
+                    now.location ?? kept.location,
+                    now.pageFrom,
+                    now.pageTo,
+                    docId,
+                    kept.quote,
+                  ),
+                  quote: kept.quote,
+                  changed,
+                }),
+              );
+            }
+            if (from >= needing.length) {
+              return {
+                result: {
+                  citations: [],
+                  uncited: [],
+                  forChat: FOR_CHAT,
+                  left: t("agents.written.nothingLeftNote", { mindId: mind.id }),
+                },
+                count: 0,
+                documentIds: [],
+              };
+            }
+            return {
+              result: listWhileFits(
+                needing,
+                from,
+                writtenLeft({ kind: "note", id: mind.id }),
+                (listed, left) => ({
+                  citations: listed,
+                  uncited: [],
+                  forChat: FOR_CHAT,
+                  ...(left !== undefined && { left }),
+                }),
+              ),
+              count: Math.max(0, needing.length - from),
+              documentIds: [],
+            };
           };
+          const noteMind = deps.minds().find((each) => each.id === written);
+          if (noteMind) {
+            if (!reaches(pairing, noteMind)) {
+              throw new NotReachedError(t("agents.problem.not-found"));
+            }
+            return checkLiveNote(noteMind);
+          }
+          const canvas = deps.canvases.get(written);
+          if (canvas) {
+            if (!canvasReached(canvas, pairing, reachedFolders(deps, pairing))) {
+              throw new NotReachedError(t("agents.problem.not-found"));
+            }
+            const version = await deps.canvases.version(canvas.id);
+            const nowPairing = deps.admit(pairingId);
+            if (
+              !canvasReached(
+                deps.canvases.get(canvas.id) ?? canvas,
+                nowPairing,
+                reachedFolders(deps, nowPairing),
+              )
+            ) {
+              throw new AgentRefusedError("outside-scope", t("agents.problem.reachChanged"));
+            }
+            const inScope = new Set(scopeOf(nowPairing, undefined));
+            const live = deps.liveDocuments();
+            const needing: AgentCheckedCitation[] = [];
+            for (const token of citedTokens(version.html)) {
+              const kept = deps.citations.find(nowPairing.id, token);
+              if (!kept || !usable(inScope, kept.documentId)) {
+                needing.push({
+                  cite: citeTag(token),
+                  check: "unknown",
+                  document: null,
+                  location: null,
+                  quote: null,
+                  changed: false,
+                });
+                continue;
+              }
+              const now = deps.recheck({
+                documentId: kept.documentId,
+                quote: kept.quote,
+                pageFrom: kept.pageFrom,
+                pageTo: kept.pageTo,
+                location: kept.location,
+              });
+              const check =
+                now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
+              const changed = now.contentHash !== null && now.contentHash !== kept.contentHash;
+              if (check === "found" && !changed) continue;
+              needing.push(
+                brief({
+                  cite: citeTag(token),
+                  check,
+                  document: withShownName(kept, live).documentName,
+                  location: label(
+                    now.location ?? kept.location,
+                    now.pageFrom,
+                    now.pageTo,
+                    kept.documentId,
+                    kept.quote,
+                  ),
+                  quote: kept.quote,
+                  changed,
+                }),
+              );
+            }
+            if (from >= needing.length) {
+              return {
+                result: {
+                  citations: [],
+                  uncited: [],
+                  forChat: FOR_CHAT,
+                  left: t("agents.written.nothingLeftCanvas", { canvasId: canvas.id }),
+                },
+                count: 0,
+                documentIds: [],
+              };
+            }
+            return {
+              result: listWhileFits(
+                needing,
+                from,
+                writtenLeft({ kind: "canvas", id: canvas.id }),
+                (listed, left) => ({
+                  citations: listed,
+                  uncited: [],
+                  forChat: FOR_CHAT,
+                  ...(left !== undefined && { left }),
+                }),
+              ),
+              count: Math.max(0, needing.length - from),
+              documentIds: [],
+            };
+          }
+          const handedMindId = deps.handedNote(written);
+          if (handedMindId !== null) {
+            const handedMind = mindInScope(pairing, handedMindId);
+            return checkLiveNote(handedMind);
+          }
+          throw new NotReachedError(t("agents.problem.not-found"));
         }
         const draft = text(input?.text, "text", MAX_DRAFT_CHARS);
         const inScope = new Set(scopeOf(pairing, undefined));
@@ -5255,19 +5547,34 @@ export function createAgentAccess(
             }
             return tag.raw;
           })[0] ?? draft;
-        const uncited = uncitedIn([draftForUncited], (token) => token !== "00000001");
+        const { listed: uncited, more: uncitedMore } = uncitedIn(
+          [draftForUncited],
+          (token) => token !== "00000001",
+        );
+        const uncitedLeft =
+          uncitedMore > 0
+            ? t(
+                uncitedMore === 1
+                  ? "agents.check.uncitedLeft.one"
+                  : "agents.check.uncitedLeft.other",
+                { count: uncitedMore },
+              )
+            : undefined;
         const checkLeft = (count: number, next: number) =>
           t(count === 1 ? "agents.check.left.one" : "agents.check.left.other", {
             count,
             from: next,
           });
         return {
-          result: listWhileFits(citations.map(brief), from, checkLeft, (listed, left) => ({
-            citations: listed,
-            uncited,
-            forChat: FOR_CHAT,
-            ...(left !== undefined && { left }),
-          })),
+          result: listWhileFits(citations.map(brief), from, checkLeft, (listed, citeLeft) => {
+            const left = joinLeft(citeLeft, uncitedLeft);
+            return {
+              citations: listed,
+              uncited,
+              forChat: FOR_CHAT,
+              ...(left !== undefined && { left }),
+            };
+          }),
           count: citations.length,
           documentIds: [],
         };
@@ -5492,89 +5799,128 @@ export function createAgentAccess(
         const examplesLine = hasUnlentExamples(deps, pairing, reached)
           ? t("agents.read.examplesNotShared")
           : null;
-        // Newest first across Folders: what doesn't fit, and what an earlier list named, waits (#3941).
-        const order = folders
-          .flatMap((folder) => folder.minds)
-          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
-        const start = after === null ? 0 : order.findIndex((each) => each.id === after) + 1;
-        if (after !== null && start === 0) {
-          throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
-        }
         const full: AgentMindList = {
           folders,
           ...(line !== null && { notShared: line }),
           ...(examplesLine !== null && { examplesNote: examplesLine }),
         };
+        const createdById = new Map(minds.map((mind) => [mind.id, mind.createdAt]));
+        const compareStableNote = (a: { id: string }, b: { id: string }) =>
+          (createdById.get(b.id) ?? "").localeCompare(createdById.get(a.id) ?? "") ||
+          a.id.localeCompare(b.id);
+        const afterNote = (id: string, cAt: string, cId: string) => {
+          const at = createdById.get(id) ?? "";
+          return at < cAt || (at === cAt && id > cId);
+        };
+        const noteCursor = (id: string) => `n:${createdById.get(id) ?? ""}|${id}`;
+        const folderKey = (id: string) => (id === NOT_IN_A_FOLDER_ID ? "\uffff" : id);
+        const stableFolders = [...folders]
+          .sort((a, b) => folderKey(a.id).localeCompare(folderKey(b.id)))
+          .map((folder) => ({ ...folder, minds: [...folder.minds].sort(compareStableNote) }));
+        const allNotes = folders.flatMap((folder) => folder.minds).sort(compareStableNote);
         if (after === null && resultFits(full)) {
           return {
             result: full,
-            count: order.length,
+            count: allNotes.length,
             documentIds: [],
           };
         }
-        const remaining = order.length - start;
-        const noteLeft = (rest: number, count: number) =>
+        const noteLeft = (rest: number, cursor: string) =>
           rest > 0
             ? t(rest === 1 ? "agents.mind.listLeft.one" : "agents.mind.listLeft.other", {
                 count: rest,
-                after: order[start + count - 1]?.id ?? "",
+                after: cursor,
               })
             : undefined;
-        let result: AgentMindList;
-        if (after !== null) {
-          // Follow-up pages carry only the Folders that hold the older Notes, no repeated Documents.
-          const buildMore = (count: number): AgentMindList => {
-            const shown = new Set(order.slice(start, start + count).map((each) => each.id));
-            const rest = remaining - count;
-            const left = noteLeft(rest, count);
+        const folderLeft = (restFolders: number, restNotes: number, cursor: string) => {
+          if (restFolders <= 0) return undefined;
+          return restNotes > 0
+            ? t(
+                restFolders === 1
+                  ? "agents.mind.listFoldersNotesLeft.one"
+                  : "agents.mind.listFoldersNotesLeft.other",
+                { count: restFolders, minds: restNotes, after: cursor },
+              )
+            : t(
+                restFolders === 1
+                  ? "agents.mind.listFoldersLeft.one"
+                  : "agents.mind.listFoldersLeft.other",
+                { count: restFolders, after: cursor },
+              );
+        };
+        const pageFoldersFrom = (
+          tail: typeof stableFolders,
+          noteCursorInFirst?: { createdAt: string; id: string },
+        ): AgentMindList => {
+          const first = tail[0];
+          if (!first) {
             return {
-              folders: folders
-                .map((folder) => ({
-                  id: folder.id,
-                  name: folder.name,
-                  ...(folder.path !== undefined && { path: folder.path }),
-                  documents: folder.documents,
-                  documentList: [],
-                  minds: folder.minds.filter((each) => shown.has(each.id)),
-                }))
-                .filter((folder) => folder.minds.length > 0),
+              folders: [],
               ...(line !== null && { notShared: line }),
               ...(examplesLine !== null && { examplesNote: examplesLine }),
-              ...(left !== undefined && { left }),
             };
-          };
-          result = fitWhile(remaining, buildMore).result;
-        } else {
-          const build = (
+          }
+          // Continue remaining Notes of the first Folder when a single Folder overflowed earlier.
+          if (noteCursorInFirst) {
+            const firstNotes = first.minds.filter((each) =>
+              afterNote(each.id, noteCursorInFirst.createdAt, noteCursorInFirst.id),
+            );
+            if (firstNotes.length > 0) {
+              const restFolders = tail.slice(1);
+              const restFolderNotes = restFolders.reduce((s, f) => s + f.minds.length, 0);
+              const buildFirstMore = (count: number): AgentMindList => {
+                const kept = firstNotes.slice(0, count);
+                const restInFirst = firstNotes.length - count;
+                const last = kept.at(-1);
+                const left =
+                  restInFirst > 0 && last
+                    ? noteLeft(
+                        restInFirst + restFolderNotes,
+                        `fn:${first.id}|${createdById.get(last.id) ?? ""}|${last.id}`,
+                      )
+                    : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`);
+                return {
+                  folders: [
+                    {
+                      id: first.id,
+                      name: first.name,
+                      ...(first.path !== undefined && { path: first.path }),
+                      documents: first.documents,
+                      documentList: [],
+                      minds: kept,
+                    },
+                  ],
+                  ...(line !== null && { notShared: line }),
+                  ...(examplesLine !== null && { examplesNote: examplesLine }),
+                  ...(left !== undefined && { left }),
+                };
+              };
+              return fitWhile(firstNotes.length, buildFirstMore).result;
+            }
+            return pageFoldersFrom(tail.slice(1));
+          }
+          const buildFolderChunk = (
             folderCount: number,
-            noteCount: number,
             documentsEach: number,
             keepCanvases: boolean,
           ): AgentMindList => {
-            const shown = new Set(order.slice(0, noteCount).map((each) => each.id));
-            const keptFolders = folders.slice(0, folderCount);
-            const docsTrimmed = keptFolders.some((f) => f.documentList.length > documentsEach);
-            const omittedFolders = folders.length - keptFolders.length;
+            const kept = tail.slice(0, folderCount);
+            const rest = tail.slice(folderCount);
+            const restNotes = rest.reduce((s, f) => s + f.minds.length, 0);
+            const docsTrimmed = kept.some((f) => f.documentList.length > documentsEach);
+            const lastFolder = kept.at(-1);
             const left = joinLeft(
-              noteLeft(order.length - noteCount, noteCount),
+              lastFolder ? folderLeft(rest.length, restNotes, `f:${lastFolder.id}`) : undefined,
               docsTrimmed ? t("agents.mind.listDocsTrimmed") : undefined,
-              omittedFolders > 0
-                ? t(
-                    omittedFolders === 1
-                      ? "agents.mind.listFoldersLeft.one"
-                      : "agents.mind.listFoldersLeft.other",
-                    { count: omittedFolders },
-                  )
-                : undefined,
             );
             return {
-              folders: keptFolders.map((folder) => ({
+              folders: kept.map((folder) => ({
                 id: folder.id,
                 name: folder.name,
                 ...(folder.path !== undefined && { path: folder.path }),
                 documents: folder.documents,
                 documentList: folder.documentList.slice(0, documentsEach),
-                minds: folder.minds.filter((each) => shown.has(each.id)),
+                minds: folder.minds,
                 ...(keepCanvases && folder.canvases && { canvases: folder.canvases }),
               })),
               ...(line !== null && { notShared: line }),
@@ -5582,17 +5928,153 @@ export function createAgentAccess(
               ...(left !== undefined && { left }),
             };
           };
-          const keepCanvases = resultFits(build(folders.length, 0, 0, true));
-          const folderCount = keepCanvases
-            ? folders.length
-            : fitWhile(folders.length, (fc) => build(fc, 0, 0, false)).count;
-          const reservedNotes = Math.min(order.length, 20);
-          const documentsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
-            build(folderCount, reservedNotes, each, keepCanvases),
-          ).count;
-          result = fitWhile(order.length, (count) =>
-            build(folderCount, count, documentsEach, keepCanvases),
-          ).result;
+          const fittedFolders = fitWhile(tail.length, (fc) => buildFolderChunk(fc, 0, false));
+          if (fittedFolders.count > 0) {
+            const keepCanvases = resultFits(buildFolderChunk(fittedFolders.count, 0, true));
+            const docsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
+              buildFolderChunk(fittedFolders.count, each, keepCanvases),
+            ).count;
+            return buildFolderChunk(fittedFolders.count, docsEach, keepCanvases);
+          }
+          // Even the first Folder with all of its Notes exceeded the bound: page its Notes first.
+          const restFolders = tail.slice(1);
+          const restFolderNotes = restFolders.reduce((s, f) => s + f.minds.length, 0);
+          const buildOne = (noteCount: number, documentsEach: number): AgentMindList => {
+            const kept = first.minds.slice(0, noteCount);
+            const restInFirst = first.minds.length - noteCount;
+            const last = kept.at(-1);
+            const docsTrimmed = first.documentList.length > documentsEach;
+            const left = joinLeft(
+              restInFirst > 0 && last
+                ? noteLeft(
+                    restInFirst + restFolderNotes,
+                    `fn:${first.id}|${createdById.get(last.id) ?? ""}|${last.id}`,
+                  )
+                : folderLeft(restFolders.length, restFolderNotes, `f:${first.id}`),
+              docsTrimmed ? t("agents.mind.listDocsTrimmed") : undefined,
+            );
+            return {
+              folders: [
+                {
+                  id: first.id,
+                  name: first.name,
+                  ...(first.path !== undefined && { path: first.path }),
+                  documents: first.documents,
+                  documentList: first.documentList.slice(0, documentsEach),
+                  minds: kept,
+                },
+              ],
+              ...(line !== null && { notShared: line }),
+              ...(examplesLine !== null && { examplesNote: examplesLine }),
+              ...(left !== undefined && { left }),
+            };
+          };
+          const reserved = Math.min(first.minds.length, 20);
+          const docsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) => buildOne(reserved, each)).count;
+          return fitWhile(first.minds.length, (count) => buildOne(count, docsEach)).result;
+        };
+
+        let result: AgentMindList;
+        if (after !== null) {
+          if (after.startsWith("n:")) {
+            const sep = after.indexOf("|", 2);
+            if (sep < 0) throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            const cAt = after.slice(2, sep);
+            const cId = after.slice(sep + 1);
+            if (cAt === "" || cId === "") {
+              throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            }
+            const remaining = allNotes.filter((each) => afterNote(each.id, cAt, cId));
+            const buildMore = (count: number): AgentMindList => {
+              const shown = new Set(remaining.slice(0, count).map((each) => each.id));
+              const rest = remaining.length - count;
+              const last = remaining[count - 1];
+              const left = last ? noteLeft(rest, noteCursor(last.id)) : undefined;
+              return {
+                folders: folders
+                  .map((folder) => ({
+                    id: folder.id,
+                    name: folder.name,
+                    ...(folder.path !== undefined && { path: folder.path }),
+                    documents: folder.documents,
+                    documentList: [],
+                    minds: folder.minds
+                      .filter((each) => shown.has(each.id))
+                      .sort(compareStableNote),
+                  }))
+                  .filter((folder) => folder.minds.length > 0),
+                ...(line !== null && { notShared: line }),
+                ...(examplesLine !== null && { examplesNote: examplesLine }),
+                ...(left !== undefined && { left }),
+              };
+            };
+            result = fitWhile(remaining.length, buildMore).result;
+          } else if (after.startsWith("f:")) {
+            const afterFolderId = after.slice(2);
+            if (afterFolderId === "") {
+              throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            }
+            const afterKey = folderKey(afterFolderId);
+            const tail = stableFolders.filter((f) => folderKey(f.id) > afterKey);
+            result = pageFoldersFrom(tail);
+          } else if (after.startsWith("fn:")) {
+            const parts = after.slice(3).split("|");
+            const [folderId, cAt, cId] = parts;
+            if (parts.length !== 3 || !folderId || !cAt || !cId) {
+              throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+            }
+            const key = folderKey(folderId);
+            const tail = stableFolders.filter((f) => folderKey(f.id) >= key);
+            if (tail[0]?.id === folderId) {
+              result = pageFoldersFrom(tail, { createdAt: cAt, id: cId });
+            } else {
+              result = pageFoldersFrom(tail.filter((f) => folderKey(f.id) > key));
+            }
+          } else {
+            throw new AgentRefusedError("invalid", t("agents.mind.afterUnknown"));
+          }
+        } else {
+          const buildAllFolders = (
+            noteCount: number,
+            documentsEach: number,
+            keepCanvases: boolean,
+          ): AgentMindList => {
+            const shown = new Set(allNotes.slice(0, noteCount).map((each) => each.id));
+            const docsTrimmed = folders.some((f) => f.documentList.length > documentsEach);
+            const last = allNotes[noteCount - 1];
+            const left = joinLeft(
+              last ? noteLeft(allNotes.length - noteCount, noteCursor(last.id)) : undefined,
+              docsTrimmed ? t("agents.mind.listDocsTrimmed") : undefined,
+            );
+            return {
+              folders: folders.map((folder) => ({
+                id: folder.id,
+                name: folder.name,
+                ...(folder.path !== undefined && { path: folder.path }),
+                documents: folder.documents,
+                documentList: folder.documentList.slice(0, documentsEach),
+                minds: folder.minds.filter((each) => shown.has(each.id)).sort(compareStableNote),
+                ...(keepCanvases && folder.canvases && { canvases: folder.canvases }),
+              })),
+              ...(line !== null && { notShared: line }),
+              ...(examplesLine !== null && { examplesNote: examplesLine }),
+              ...(left !== undefined && { left }),
+            };
+          };
+          const allFoldersFit = resultFits(buildAllFolders(Math.min(allNotes.length, 1), 0, false));
+          if (allFoldersFit) {
+            const keepCanvases = resultFits(buildAllFolders(Math.min(allNotes.length, 1), 0, true));
+            const reservedNotes = Math.min(allNotes.length, 20);
+            const documentsEach = fitWhile(MAX_LISTED_DOCUMENTS, (each) =>
+              buildAllFolders(reservedNotes, each, keepCanvases),
+            ).count;
+            result = fitWhile(allNotes.length, (count) =>
+              buildAllFolders(count, documentsEach, keepCanvases),
+            ).result;
+          } else {
+            // Too many Folders to show on one page: page Folders whole in stable key order.
+            result = pageFoldersFrom(stableFolders);
+          }
         }
         return {
           result,
@@ -5618,7 +6100,6 @@ export function createAgentAccess(
         const cited: string[] = [];
         const own = wrote(pairing, mind.id);
         // Read in a later chat, its words alone don't say that none of them is checked (#3432).
-        // Continuation pages (offset > 0) skip recomputing the full Note's check task (#3941).
         const left =
           offset === 0 && own && isKnownKind(mind.kind)
             ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
@@ -6291,37 +6772,53 @@ export function createAgentAccess(
           const clipped = clip(sentence, 200);
           return at ? `${at}: ${clipped}` : clipped;
         });
+        const uncitedMore = Math.max(0, written.uncited.length - MAX_UNCITED);
+        const uncitedLeft =
+          uncitedMore > 0
+            ? t(
+                uncitedMore === 1
+                  ? "agents.write.uncitedLeft.one"
+                  : "agents.write.uncitedLeft.other",
+                { count: uncitedMore, mindId: mind.id },
+              )
+            : undefined;
         return {
-          result: tellCitations(mind.id, citations, leftOut(written.refused), (told, refused) => ({
-            mindId: mind.id,
-            status: applied ? ("applied" as const) : ("waiting" as const),
-            waiting: applied ? 0 : written.waiting + written.earlier,
-            ...((held || written.holds === "most") && {
-              why: t(
-                written.earlier > 0
-                  ? "agents.propose.heldMostTextWithEarlier"
-                  : "agents.propose.heldMostText",
-              ),
+          result: tellCitations(
+            { kind: "note", id: mind.id },
+            citations,
+            leftOut(written.refused),
+            (told, refused) => ({
+              mindId: mind.id,
+              status: applied ? ("applied" as const) : ("waiting" as const),
+              waiting: applied ? 0 : written.waiting + written.earlier,
+              ...((held || written.holds === "most") && {
+                why: t(
+                  written.earlier > 0
+                    ? "agents.propose.heldMostTextWithEarlier"
+                    : "agents.propose.heldMostText",
+                ),
+              }),
+              ...(written.holds === "window" && {
+                why: t(
+                  written.earlier > 0
+                    ? "agents.propose.windowGoneWithEarlier"
+                    : "agents.propose.windowGone",
+                ),
+              }),
+              ...(!held &&
+                front !== null &&
+                !askedHere && { why: t("agents.propose.outsideSelection") }),
+              waitingInNote: written.waitingInNote,
+              version: written.now.version,
+              lastParagraph,
+              ...told,
+              // As the change's bar counts them, from what was written, each named by its paragraph.
+              uncited,
+              refused,
+              next: leftToCheck(unchecked, false),
             }),
-            ...(written.holds === "window" && {
-              why: t(
-                written.earlier > 0
-                  ? "agents.propose.windowGoneWithEarlier"
-                  : "agents.propose.windowGone",
-              ),
-            }),
-            ...(!held &&
-              front !== null &&
-              !askedHere && { why: t("agents.propose.outsideSelection") }),
-            waitingInNote: written.waitingInNote,
-            version: written.now.version,
-            lastParagraph,
-            ...told,
-            // As the change's bar counts them, from what was written, each named by its paragraph.
-            uncited,
-            refused,
-            next: leftToCheck(unchecked, false),
-          })),
+            uncitedLeft,
+          ),
           // An activity row of changes that applied at once counts none waiting: null says so.
           count: applied ? null : written.waiting,
           documentIds: [
@@ -6402,9 +6899,22 @@ export function createAgentAccess(
         opened({ kind: "mind", mindId: mind.id });
         const listed = deps.minds().find((each) => each.id === mind.id);
         const left = deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id));
+        const { listed: uncited, more: uncitedMore } = uncitedIn(
+          [proseOf(written)],
+          (token) => tokens.get(token)?.cited?.citable === true,
+        );
+        const uncitedLeft =
+          uncitedMore > 0
+            ? t(
+                uncitedMore === 1
+                  ? "agents.write.uncitedLeft.one"
+                  : "agents.write.uncitedLeft.other",
+                { count: uncitedMore, mindId: mind.id },
+              )
+            : undefined;
         return {
           result: tellCitations(
-            mind.id,
+            { kind: "note", id: mind.id },
             [...[...tokens.values()].map((each) => each.report), ...inline.extraReports],
             leftOut(made.refused),
             (told, refused) => ({
@@ -6412,13 +6922,11 @@ export function createAgentAccess(
               title: (listed && mindName(listed)) || title,
               folder: folder.name,
               ...told,
-              uncited: uncitedIn(
-                [proseOf(written)],
-                (token) => tokens.get(token)?.cited?.citable === true,
-              ),
+              uncited,
               refused,
               next: leftToCheck(left.ok ? left.value.sentences.length : 0, true),
             }),
+            uncitedLeft,
           ),
           count: 1,
           documentIds: [
@@ -6552,95 +7060,161 @@ export function createAgentAccess(
           }
           const scopeMindId =
             grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          const every = input?.again === true;
+          if (!every) recheckDone.delete(mind.id);
           const found = deps.checkTask(
             mind.id,
             checkReach(pairing),
-            input?.again === true,
+            every,
             libraryVersionOf(pairing, scopeMindId),
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
-          const from = whole(input?.from, "from", 1, Number.MAX_SAFE_INTEGER, 1);
-          const { task, sentences, sheets } = found.value;
+          const { task, sentences: allSentences, sheets } = found.value;
+          const doneInAgain = every ? recheckDone.get(mind.id) : undefined;
+          const pendingSentences = doneInAgain
+            ? allSentences.filter((each) => !doneInAgain.has(each.n))
+            : allSentences;
+          if (every && doneInAgain && pendingSentences.length === 0) {
+            recheckDone.delete(mind.id);
+          }
           const title = mindName(mind);
-          if (sentences.length > 0) {
+          let tooLongNotice: string | undefined;
+          if (pendingSentences.length > 0) {
             const how = howToJudge(mind.folderId);
-            const start = Math.min(sentences.length, from - 1);
-            const tail = sentences.slice(start);
-            // Fit workbook sheet context first so sentences always get room (#3941).
-            let keptSheets = from === 1 ? sheets : undefined;
-            let sheetsClipped = false;
+            const tooLongText = (count: number) =>
+              count > 0
+                ? t(
+                    count === 1
+                      ? "agents.check.sentenceTooLong.one"
+                      : "agents.check.sentenceTooLong.other",
+                    { count },
+                  )
+                : undefined;
+            const leftKey = (rest: number) =>
+              every
+                ? rest === 1
+                  ? "agents.check.sentencesLeftAgain.one"
+                  : "agents.check.sentencesLeftAgain.other"
+                : rest === 1
+                  ? "agents.check.sentencesLeft.one"
+                  : "agents.check.sentencesLeft.other";
             const buildTask = (
-              count: number,
+              list: typeof pendingSentences,
+              rest: number,
+              totalCount: number,
               useSheets: string[] | undefined,
               clippedSheets: boolean,
+              longCount: number,
             ): AgentCheckTask => {
-              const rest = tail.length - count;
-              const nextFrom = start + count + 1;
               const more = joinLeft(
                 clippedSheets ? t("agents.check.sheetsClipped") : undefined,
-                rest > 0
-                  ? t(
-                      rest === 1
-                        ? "agents.check.sentencesLeft.one"
-                        : "agents.check.sentencesLeft.other",
-                      { count: rest, total: sentences.length, from: nextFrom },
-                    )
-                  : undefined,
+                tooLongText(longCount),
+                rest > 0 ? t(leftKey(rest), { count: rest, total: totalCount }) : undefined,
               );
               return {
                 mindId: mind.id,
                 title,
                 task,
                 how,
-                sentences: tail.slice(0, count),
+                sentences: list,
                 ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
                 ...(more !== undefined && { more }),
               };
             };
-            const minSentences = Math.min(tail.length, 10);
-            if (keptSheets && !resultFits(buildTask(minSentences, keptSheets, false))) {
-              sheetsClipped = true;
-              const joined = keptSheets.join("\n\n");
-              const fittedSheets = fitWhile(joined.length, (chars) =>
-                buildTask(minSentences, chars > 0 ? [`${safeSlice(joined, chars)}…`] : [], true),
+            // Sentences too long to fit whole even alone are never cut: mark Not checked ("too-long").
+            const tooLongNs: number[] = [];
+            const eligible: typeof pendingSentences = [];
+            for (const sentence of pendingSentences) {
+              if (
+                !resultFits(
+                  buildTask(
+                    [sentence],
+                    pendingSentences.length - 1,
+                    pendingSentences.length,
+                    undefined,
+                    false,
+                    tooLongNs.length + 1,
+                  ),
+                )
+              ) {
+                tooLongNs.push(sentence.n);
+              } else {
+                eligible.push(sentence);
+              }
+            }
+            if (tooLongNs.length > 0) {
+              const markedLong = deps.markTooLong(
+                mind.id,
+                checkReach(pairing),
+                pairing.name,
+                task,
+                tooLongNs,
+                libraryVersionOf(pairing, scopeMindId),
               );
-              keptSheets =
-                fittedSheets.count > 0 ? [`${safeSlice(joined, fittedSheets.count)}…`] : [];
+              if (!markedLong.ok) throw notJudged(markedLong.reason, mind);
+              if (doneInAgain) {
+                for (const n of tooLongNs) doneInAgain.add(n);
+              }
+              tooLongNotice = tooLongText(tooLongNs.length);
             }
-            let result = fitWhile(tail.length, (count) =>
-              buildTask(count, keptSheets, sheetsClipped),
-            ).result;
-            if (result.sentences.length === 0 && tail[0]) {
-              const first = tail[0];
-              result = fitWhile(first.text.length, (chars) => {
-                const rest = tail.length - 1;
-                const more = joinLeft(
-                  sheetsClipped ? t("agents.check.sheetsClipped") : undefined,
-                  rest > 0
-                    ? t(
-                        rest === 1
-                          ? "agents.check.sentencesLeft.one"
-                          : "agents.check.sentencesLeft.other",
-                        { count: rest, total: sentences.length, from: start + 2 },
-                      )
-                    : undefined,
+            if (eligible.length > 0) {
+              let keptSheets = !doneInAgain ? sheets : undefined;
+              let sheetsClipped = false;
+              const minSentences = Math.min(eligible.length, 10);
+              if (
+                keptSheets &&
+                !resultFits(
+                  buildTask(
+                    eligible.slice(0, minSentences),
+                    eligible.length - minSentences,
+                    eligible.length,
+                    keptSheets,
+                    false,
+                    tooLongNs.length,
+                  ),
+                )
+              ) {
+                sheetsClipped = true;
+                const joined = keptSheets.join("\n\n");
+                const fittedSheets = fitWhile(joined.length, (chars) =>
+                  buildTask(
+                    eligible.slice(0, minSentences),
+                    eligible.length - minSentences,
+                    eligible.length,
+                    chars > 0 ? [`${safeSlice(joined, chars)}…`] : [],
+                    true,
+                    tooLongNs.length,
+                  ),
                 );
-                return {
-                  mindId: mind.id,
-                  title,
-                  task,
-                  how,
-                  sentences: [{ ...first, text: `${safeSlice(first.text, chars)}…` }],
-                  ...(more !== undefined && { more }),
-                };
-              }).result;
+                keptSheets =
+                  fittedSheets.count > 0 ? [`${safeSlice(joined, fittedSheets.count)}…`] : [];
+              }
+              const fittedResult = fitWhile(eligible.length, (count) =>
+                buildTask(
+                  eligible.slice(0, count),
+                  eligible.length - count,
+                  eligible.length,
+                  keptSheets,
+                  sheetsClipped,
+                  tooLongNs.length,
+                ),
+              );
+              const result = fittedResult.result;
+              deps.keepTaskOnly(
+                mind.id,
+                task,
+                result.sentences.map((each) => each.n),
+              );
+              if (every && fittedResult.count < eligible.length && !recheckDone.has(mind.id)) {
+                recheckDone.set(mind.id, new Set(tooLongNs));
+              }
+              return {
+                result,
+                count: result.sentences.length,
+                documentIds: [],
+              };
             }
-            return {
-              result,
-              count: result.sentences.length,
-              documentIds: [],
-            };
           }
           const given = {
             mindId: mind.id,
@@ -6648,9 +7222,11 @@ export function createAgentAccess(
             task,
             sentences: [] as AgentCheckTask["sentences"],
           };
+          const doneHow =
+            joinLeft(tooLongNotice, t("agents.check.nothingLeft")) ?? t("agents.check.nothingLeft");
           if (grant?.kind === "check" && grant.reply) {
             return {
-              result: { ...given, how: t("agents.check.nothingLeft") },
+              result: { ...given, how: doneHow },
               count: 0,
               documentIds: [],
               effects,
@@ -6662,7 +7238,7 @@ export function createAgentAccess(
           return {
             result: fitChecked(note, listed, (fitted) => ({
               ...given,
-              how: t("agents.check.nothingLeft"),
+              how: doneHow,
               checked: fitted,
             })),
             count: 0,
@@ -6795,9 +7371,29 @@ export function createAgentAccess(
           throw notJudged(landed.reason, mind);
         }
         const { marked, unconfirmed, unreported, changesNotKept, explainIn } = landed.value;
-        // Told to report again what didn't land, the agent keeps the ask until nothing is left.
+        const trackedAgain = recheckDone.get(mind.id);
+        if (trackedAgain) {
+          const unconfirmedSet = new Set(unconfirmed);
+          for (const each of judged) {
+            if (!unconfirmedSet.has(each.n)) trackedAgain.add(each.n);
+          }
+        }
+        // Told to report again what didn't land, or with more bounded pages to judge, keep the ask.
         const again = unconfirmed.length > 0 || unreported.length > 0;
-        if (!again && explainIn === null) deps.askedChecks.end(pairing.id, mind.id);
+        const morePending =
+          !share &&
+          deps.askedChecks.holds(pairing.id, mind.id) &&
+          (trackedAgain !== undefined ||
+            (() => {
+              const leftNow = deps.checkTask(
+                mind.id,
+                inScope,
+                false,
+                libraryVersionOf(pairing, scopeMindId),
+              );
+              return leftNow.ok && leftNow.value.sentences.length > 0;
+            })());
+        if (!again && explainIn === null && !morePending) deps.askedChecks.end(pairing.id, mind.id);
         const lines = [
           ...(again
             ? [
@@ -7008,7 +7604,7 @@ export function createAgentAccess(
       const saved = await wordFileTool.saveAsWord(input);
       if (saved.mindId !== null) opened({ kind: "mind", mindId: saved.mindId });
       const result = tellCitations(
-        saved.fileId,
+        { kind: "word", mindId: saved.mindId },
         saved.citations,
         saved.refused,
         (told, refused) => ({ ...saved, ...told, refused }),
@@ -7109,11 +7705,32 @@ export function createAgentAccess(
           looking && chosen.named?.organize
             ? sortingRequest(pairing, chosen.named.organize, looking)
             : null;
+        const scopeText = looking ? lookingText(looking, t) : "";
+        const selStart =
+          !organized && chosen.named?.selectionStart !== undefined
+            ? Math.min(chosen.text.length, chosen.named.selectionStart)
+            : null;
+        // Task and scope always precede the selection so shortening only ever cuts the selection (#3941).
+        const selectionHeader = (() => {
+          if (selStart === null) return null;
+          const head = chosen.text.slice(0, selStart).trimEnd();
+          if (scopeText === "") return head;
+          if (chosen.mindId !== null) {
+            const leadAt = head.lastIndexOf("\n\n");
+            if (leadAt !== -1) {
+              return [head.slice(0, leadAt), scopeText, head.slice(leadAt + 2)]
+                .filter((part) => part !== "")
+                .join("\n\n");
+            }
+          }
+          return [head, scopeText].filter((part) => part !== "").join("\n\n");
+        })();
+        const selectionBody = selStart !== null ? chosen.text.slice(selStart) : null;
         const request = organized
           ? organized.text
-          : [chosen.text, looking ? lookingText(looking, t) : ""]
-              .filter((part) => part !== "")
-              .join("\n\n");
+          : selectionHeader !== null && selectionBody !== null
+            ? [selectionHeader, selectionBody].filter((part) => part !== "").join("\n\n")
+            : [chosen.text, scopeText].filter((part) => part !== "").join("\n\n");
         const read = deps.requests.markRead(chosen.id, request);
         if (!read) return none;
         askedFromIncarnaMind = true;
@@ -7125,7 +7742,6 @@ export function createAgentAccess(
             : chosen.named?.organize
               ? chosen.title
               : (looking?.open[0]?.name ?? "");
-        // A request is read once, so what doesn't fit says where the rest of its words are (#3941).
         const openDocument = looking?.open[0]?.id;
         const rest =
           chosen.mindId !== null
@@ -7133,17 +7749,45 @@ export function createAgentAccess(
             : openDocument !== undefined
               ? t("agents.request.restInDocument", { documentId: openDocument })
               : t("agents.request.restNowhere");
-        const { result } = fitWhile(request.length, (chars) => ({
-          mindId: chosen.mindId,
-          title,
-          request:
-            chars === request.length
-              ? request
-              : `${request.slice(0, chars)}…\n\n${t("agents.request.clipped", {
-                  count: request.length - chars,
-                  rest,
-                })}`,
-        }));
+        let result: { mindId: string | null; title: string; request: string };
+        if (resultFits({ mindId: chosen.mindId, title, request })) {
+          result = { mindId: chosen.mindId, title, request };
+        } else if (selectionHeader !== null && selectionBody !== null) {
+          result = fitWhile(selectionBody.length, (chars) => {
+            const shown = safeSlice(selectionBody, chars);
+            const omitted = selectionBody.length - shown.length;
+            const body =
+              omitted === 0
+                ? selectionBody
+                : `${shown}…\n\n${t("agents.request.selectionClipped", {
+                    shown: shown.length,
+                    total: selectionBody.length,
+                    count: omitted,
+                    rest,
+                  })}`;
+            return {
+              mindId: chosen.mindId,
+              title,
+              request: `${selectionHeader}\n\n${body}`,
+            };
+          }).result;
+        } else {
+          result = fitWhile(request.length, (chars) => {
+            const shown = safeSlice(request, chars);
+            const omitted = request.length - shown.length;
+            return {
+              mindId: chosen.mindId,
+              title,
+              request:
+                omitted === 0
+                  ? request
+                  : `${shown}…\n\n${t("agents.request.clipped", {
+                      count: omitted,
+                      rest,
+                    })}`,
+            };
+          }).result;
+        }
         return {
           result,
           count: 1,
@@ -7156,11 +7800,11 @@ export function createAgentAccess(
   };
 }
 
-/** A Note's name as the User's line may give it: without its quotation marks or case. */
 /** Notes as `list_minds` lists them: the latest changed first. */
 const newestFirst = (minds: readonly Mind[]): Mind[] =>
   [...minds].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
+/** A Note's name as the User's line may give it: without its quotation marks or case. */
 const comparableName = (name: string) =>
   name
     .normalize("NFC")

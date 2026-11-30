@@ -284,7 +284,6 @@ function boundDeckResult(
   const [first, ...afterFirst] = effectiveSlides;
   if (fitted.count > 0 || !first) return fitted.result;
 
-  // Even the first slide alone exceeds the bound: return as many of its shapes as fit (#3941).
   const restSlides = afterFirst.map((each) => each.slide);
   const nextSlides = restSlides.length > 500 ? restSlides.slice(0, 500) : restSlides;
   const shapeLeft = (omittedShapes: number, nextShape: number | null, clippedShape: boolean) => {
@@ -486,7 +485,7 @@ export function createDeckEditTools(context: DeckEditToolContext) {
           !Number.isInteger(input.fromShape) ||
           input.fromShape < 0
         ) {
-          throw new AgentRefusedError("invalid", "fromShape must be a non-negative integer.");
+          throw new AgentRefusedError("invalid", context.t("agents.deck.fromShape"));
         }
         fromShape = input.fromShape;
       }

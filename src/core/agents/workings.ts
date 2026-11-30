@@ -63,6 +63,24 @@ export const createAgentWorkings = (): AgentWorkings => ({
 
 /** The most kept, of every pairing: the oldest go first. */
 const KEPT = 500;
+/** Total characters kept across stored analysis reports in memory, evicting oldest first (#3941). */
+const MAX_REPORT_CHARS = 5 * 1024 * 1024;
+
+export function keepStoredReport(
+  reports: Map<string, StoredReport>,
+  id: string,
+  entry: StoredReport,
+): void {
+  reports.set(id, entry);
+  let keptChars = 0;
+  for (const each of reports.values()) keptChars += each.report.length;
+  for (const [old, each] of reports) {
+    if (reports.size <= KEPT && keptChars <= MAX_REPORT_CHARS) break;
+    if (old === id) continue;
+    keptChars -= each.report.length;
+    reports.delete(old);
+  }
+}
 
 export interface WorkOutDeps {
   /** Runs `run_analysis`'s code; absent where this computer can't run Python for IncarnaMind. */
@@ -238,15 +256,11 @@ export function createWorkOut(deps: WorkOutDeps) {
     const fullReport = `Run ${id}\n${report}`;
     const stored = workings.made.get(id);
     if (stored) {
-      workings.reports.set(id, {
+      keepStoredReport(workings.reports, id, {
         pairingId: to.pairingId,
         read: stored.read,
         report: fullReport,
       });
-      for (const old of workings.reports.keys()) {
-        if (workings.reports.size <= KEPT) break;
-        workings.reports.delete(old);
-      }
     }
     return { result: { id, report: fullReport }, documentIds };
   }

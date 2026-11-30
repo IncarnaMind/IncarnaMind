@@ -5537,6 +5537,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   it("marks AI-inserted charts and analysis tables unchecked in an already-checked Note and keeps uncovered blocks across report_check", async () => {
     let createdId = "";
     let paragraphTask = "";
+    let paragraphN = 1;
     let citedFerry = "";
     const run = runner(async (agent, request) => {
       if (request.prompt.includes("create checked note")) {
@@ -5585,10 +5586,11 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             changes: [{ paragraph: "¶1+", text: FARES }],
           },
         });
-        const task = structured<{ task: string }>(
+        const task = structured<{ task: string; sentences: { n: number }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
         );
         paragraphTask = task.task;
+        paragraphN = task.sentences[0]?.n ?? 1;
         return { kind: "finished", reply: "Added paragraph." };
       }
       if (request.prompt.includes("insert table and chart")) {
@@ -5624,7 +5626,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           arguments: {
             mindId: createdId,
             task: paragraphTask,
-            results: [{ n: 1, verdict: "not found", explanation: "Not in the report." }],
+            results: [{ n: paragraphN, verdict: "not found", explanation: "Not in the report." }],
           },
         });
         return { kind: "finished", reply: "Reported paragraph." };
@@ -6043,6 +6045,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     }) => {
       let noteId = "";
       let savedTask = "";
+      let savedN = 1;
       let citedA = "";
       const run = runner(async (agent, request) => {
         if (!citedA) {
@@ -6102,6 +6105,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           expect(task.sentences).toHaveLength(1);
           savedTask = task.task;
+          savedN = task.sentences[0]?.n ?? 1;
           // Wrong calculation figure -> worked is null -> lands no mark, must stay unchecked!
           const reported = structured<{
             marked: number;
@@ -6115,7 +6119,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
                 task: savedTask,
                 results: [
                   {
-                    n: 1,
+                    n: savedN,
                     verdict: "supported",
                     cites: [citedA],
                     working: {
@@ -6129,7 +6133,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             }),
           );
           expect(reported.marked).toBe(0);
-          expect(reported.unconfirmed).toEqual([1]);
+          expect(reported.unconfirmed).toEqual([savedN]);
           expect(reported.unreported).toEqual([]);
           return { kind: "finished", reply: "Stopped after unconfirmed calculation." };
         }
@@ -6146,7 +6150,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               task: savedTask,
               results: [
                 {
-                  n: 1,
+                  n: savedN,
                   verdict: "supported",
                   cites: [citedA],
                   working: {
@@ -6319,6 +6323,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
           );
           expect(tA.sentences).toHaveLength(1);
           taskA = tA.task;
+          const nA = tA.sentences[0]?.n ?? 1;
           // Now an accepted outside write appends AI sentence B to that SAME paragraph (¶2) without changing A.
           const read2 = structured<{ version: string }>(
             await agent.callTool({
@@ -6343,7 +6348,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               arguments: {
                 mindId: aiAppendNoteId,
                 task: taskA,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                results: [{ n: nA, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
@@ -6364,7 +6369,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               arguments: {
                 mindId: aiAppendNoteId,
                 task: tB.task,
-                results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+                results: [{ n: tB.sentences[0]?.n ?? 1, verdict: "supported", cites: [citedA] }],
               },
             }),
           );
@@ -6427,7 +6432,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
             arguments: {
               mindId: userTypeNoteId,
               task: taskUser,
-              results: [{ n: 1, verdict: "supported", cites: [citedA] }],
+              results: [{ n: tU.sentences[0]?.n ?? 1, verdict: "supported", cites: [citedA] }],
             },
           }),
         );
@@ -6757,7 +6762,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
         );
-        expect(given.sentences).toEqual([{ n: 1, text: secondSentence }]);
+        expect(given.sentences).toEqual([{ n: 2, text: secondSentence }]);
         const reported = structured<{
           marked: number;
           unconfirmed: number[];
@@ -6771,7 +6776,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
               task: given.task,
               results: [
                 {
-                  n: 1,
+                  n: 2,
                   verdict: "library unsettled",
                   explanation: "The Library lists do not hold document topics.",
                 },
