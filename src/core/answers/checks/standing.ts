@@ -14,6 +14,7 @@ import {
 import { mindCheckOf } from "../../../shared/mindCheck";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
 import {
+  importedSheetPages,
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
   type WorkbookCellInput,
@@ -177,6 +178,7 @@ export function resolveWorkbookBasisFromBlocks(
     workbookTablesFromBlocks(blocks, verification),
     verification.sheets,
     skipped ?? skippedIn(blocks),
+    importedSheetPages(verification.pages),
   );
 }
 
@@ -261,11 +263,12 @@ export function liveSheetText(
       }
     }
   }
+  const imported = importedSheetPages(verification.pages);
   const result: Record<string, string> = {};
   for (const [page, text] of Object.entries(stored)) {
     const pageRows = byPage.get(page);
     if (!pageRows) {
-      result[page] = text;
+      if (!imported?.has(page)) result[page] = text;
       continue;
     }
     const lines: string[] = [];

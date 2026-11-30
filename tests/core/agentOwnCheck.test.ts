@@ -4141,8 +4141,15 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       editText("1000000", "1000");
       await client.settled();
 
-      // Win 3: Pure-text Findings sheet — editing Finding Row 2 does NOT invalidate Finding Row 3!
+      // Win 3: Under the unified framing rule, editing a pure-text Findings row invalidates sibling
+      // text rows too (and restoring it restores standing)!
       editText("Supplier holds ISO 27001 certification", "Supplier holds ISO 9001 certification");
+      await client.settled();
+      expect(
+        stateByText(await shownClaimsOf(mindId, client), "Audit confirmed SOC 2 compliance")?.shown
+          .state,
+      ).toBe("needs-recheck");
+      editText("Supplier holds ISO 9001 certification", "Supplier holds ISO 27001 certification");
       await client.settled();
       expect(
         stateByText(await shownClaimsOf(mindId, client), "Audit confirmed SOC 2 compliance")?.shown
@@ -4514,8 +4521,16 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         revAccept: true,
       });
 
-      // Editing 4-cell Findings row (Findings!B3) leaves PL completely standing!
+      // Under the unified framing rule, editing any non-figure row (including 4-cell Findings!B3 or
+      // 3-cell Findings!C4) invalidates PL immediately, and restoring it restores standing!
       replaceCell("Findings!B3", "Closed");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "needs-recheck",
+        costs: "needs-recheck",
+        revAccept: false,
+      });
+      replaceCell("Findings!B3", "Open");
       await client.settled();
       expect(await plStates()).toEqual({
         rev: "contradicted",
@@ -4523,8 +4538,16 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         revAccept: true,
       });
 
-      // Documented gap: editing 3-cell unknown-word row on Findings (Findings!C4) leaves PL standing!
+      // Flipped from the removed 3+-cell gap: editing Findings!C4 to "Figures reported in millions of pounds"
+      // now invalidates PL rev & costs immediately!
       replaceCell("Findings!C4", "Figures reported in millions of pounds");
+      await client.settled();
+      expect(await plStates()).toEqual({
+        rev: "needs-recheck",
+        costs: "needs-recheck",
+        revAccept: false,
+      });
+      replaceCell("Findings!C4", "Figures reported in thousands of pounds");
       await client.settled();
       expect(await plStates()).toEqual({
         rev: "contradicted",
@@ -4847,6 +4870,206 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           ]),
         ),
       ).toBe(CHANGED_MSG);
+    });
+
+    it("unified cross-sheet framing invalidates supported PL!B2 across all 5 cross-sheet unit probes and drops deleted imported Cover tables (#3920)", async () => {
+      const { core, folder, sources, agent, askCheck, citeQuote, shownClaimsOf } =
+        await workbookEnv("# Financials\n\nRevenue is 120. Costs are 80.\n");
+      const cite = await citeQuote("Revenue 120", "Revenue is 120. Costs are 80.");
+
+      const addPl = (book: WorkbookBuilder) =>
+        book
+          .sheet("P&L")
+          .text("A1", "Item")
+          .text("B1", "FY25")
+          .text("A2", "Revenue")
+          .number("B2", 120)
+          .text("A3", "Costs")
+          .number("B3", 80);
+
+      const runProbe = async (options: {
+        name: string;
+        book: WorkbookBuilder;
+        editUnit: { cellRef: string; next: string };
+        editFigure?: { cellRef: string; next: string };
+      }) => {
+        const path = await writeSourceFile(sources, `${options.name}.xlsx`, options.book.xlsx());
+        const ver = await core.verifyDocument({ path, folderId: folder.id, allSheets: true });
+        if (!ver.ok) throw new Error(`${options.name} not verified: ${ver.reason}`);
+        const mindId = ver.mind.id;
+        await askCheck(mindId);
+        const given = await task(agent, mindId);
+        const rev = given.sentences.find((each) => each.cell === "P&L!B2");
+        if (!rev) throw new Error(`${options.name}: P&L!B2 missing.`);
+        await report(agent, mindId, given.task, [
+          { n: rev.n, verdict: "supported", cites: [cite] },
+        ]);
+
+        const client = await connectToMind(core, mindId);
+        const blocks = client.doc.getXmlFragment("blocks");
+        const replaceByRef = (cellRef: string, nextText: string) => {
+          const map = verificationOf(client.doc)?.workbook?.cells ?? {};
+          const blockId = Object.entries(map).find(([, ref]) => ref === cellRef)?.[0];
+          if (!blockId) throw new Error(`${options.name}: missing blockId for ${cellRef}`);
+          client.doc.transact(() => {
+            for (const node of blocks.createTreeWalker(() => true)) {
+              if (
+                node instanceof Y.XmlElement &&
+                node.getAttribute(BLOCK_ID_ATTRIBUTE) === blockId
+              ) {
+                const textNode = node.toArray()[0];
+                if (textNode instanceof Y.XmlText) {
+                  const delta = textNode.toDelta() as { attributes?: Record<string, unknown> }[];
+                  textNode.delete(0, textNode.length);
+                  textNode.insert(0, nextText, delta[0]?.attributes);
+                }
+                break;
+              }
+            }
+          });
+        };
+        const revState = async () =>
+          (await shownClaimsOf(mindId, client)).find((c) => c.sentence.text === "120")?.shown.state;
+
+        expect(await revState(), `${options.name}: baseline`).toBe("supported");
+        if (options.editFigure) {
+          replaceByRef(options.editFigure.cellRef, options.editFigure.next);
+          await client.settled();
+          expect(await revState(), `${options.name}: figure edit must stay supported`).toBe(
+            "supported",
+          );
+        }
+        replaceByRef(options.editUnit.cellRef, options.editUnit.next);
+        await client.settled();
+        expect(await revState(), `${options.name}: unit edit must invalidate`).toBe(
+          "needs-recheck",
+        );
+        return { mindId, client };
+      };
+
+      // Probe 1: Notes with "Note 1 | Figures are in £ thousands" + "Note 2 | Average employees | 45"
+      const p1 = new WorkbookBuilder();
+      p1.sheet("Notes")
+        .text("A1", "Note 1")
+        .text("B1", "Figures are in £ thousands")
+        .text("A2", "Note 2")
+        .text("B2", "Average employees")
+        .number("C2", 45);
+      addPl(p1);
+      await runProbe({
+        name: "Probe1",
+        book: p1,
+        editFigure: { cellRef: "Notes!C2", next: "50" },
+        editUnit: { cellRef: "Notes!B1", next: "Figures are in £ millions" },
+      });
+
+      // Probe 2: Notes with "Note 1 | Amounts in £ thousands" + "Note 2 | Tax rate | 25%"
+      const p2 = new WorkbookBuilder();
+      p2.sheet("Notes")
+        .text("A1", "Note 1")
+        .text("B1", "Amounts in £ thousands")
+        .text("A2", "Note 2")
+        .text("B2", "Tax rate")
+        .text("C2", "25%");
+      addPl(p2);
+      await runProbe({
+        name: "Probe2",
+        book: p2,
+        editFigure: { cellRef: "Notes!C2", next: "30%" },
+        editUnit: { cellRef: "Notes!B1", next: "Amounts in £ millions" },
+      });
+
+      // Probe 3: Cover with "Company | Acme Ltd", "Company number | 01234567", "Presentation currency | GBP thousands"
+      const p3 = new WorkbookBuilder();
+      p3.sheet("Cover")
+        .text("A1", "Company")
+        .text("B1", "Acme Ltd")
+        .text("A2", "Company number")
+        .text("B2", "01234567")
+        .text("A3", "Presentation currency")
+        .text("B3", "GBP thousands");
+      addPl(p3);
+      const { mindId: p3MindId, client: p3Client } = await runProbe({
+        name: "Probe3",
+        book: p3,
+        editUnit: { cellRef: "Cover!B3", next: "GBP millions" },
+      });
+
+      p3Client.doc.transact(() => {
+        const blocks = p3Client.doc.getXmlFragment("blocks");
+        const arr = blocks.toArray();
+        const firstTableIdx = arr.findIndex(
+          (node) => node instanceof Y.XmlElement && node.nodeName === "table",
+        );
+        if (firstTableIdx >= 0) blocks.delete(firstTableIdx, 1);
+      });
+      await p3Client.settled();
+      await askCheck(p3MindId);
+      const afterDeleteCover = structured<Task & { sheets?: string[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: p3MindId } }),
+      );
+      expect(afterDeleteCover.sheets?.join("\n")).not.toContain("GBP thousands");
+      expect(afterDeleteCover.sheets?.join("\n")).not.toContain("GBP millions");
+
+      // Probe 4: 附注 with "附注1 | 金额单位：万元" + "附注2 | 员工人数 | 45"
+      const p4 = new WorkbookBuilder();
+      p4.sheet("附注")
+        .text("A1", "附注1")
+        .text("B1", "金额单位：万元")
+        .text("A2", "附注2")
+        .text("B2", "员工人数")
+        .number("C2", 45);
+      addPl(p4);
+      await runProbe({
+        name: "Probe4",
+        book: p4,
+        editFigure: { cellRef: "附注!C2", next: "50" },
+        editUnit: { cellRef: "附注!B1", next: "金额单位：亿元" },
+      });
+
+      // Probe 5: Notes without a figure — all 3 shapes
+      const p5Shapes: [
+        string,
+        (s: ReturnType<WorkbookBuilder["sheet"]>) => void,
+        string,
+        string,
+      ][] = [
+        [
+          "Probe5a",
+          (s) =>
+            s
+              .number("A1", 1)
+              .text("B1", "Basis of preparation")
+              .text("C1", "Figures are presented in £ thousands"),
+          "Notes!C1",
+          "Figures are presented in £ millions",
+        ],
+        [
+          "Probe5b",
+          (s) => s.number("A1", 1).text("B1", "Units").text("C1", "£ thousands"),
+          "Notes!C1",
+          "£ millions",
+        ],
+        [
+          "Probe5c",
+          (s) =>
+            s
+              .text("A1", "Note 1")
+              .text("B1", "Units")
+              .text("C1", "£ thousands")
+              .text("A2", "Note 2")
+              .text("B2", "Accounting policy")
+              .text("C2", "IFRS"),
+          "Notes!C1",
+          "£ millions",
+        ],
+      ];
+      for (const [name, fill, cellRef, next] of p5Shapes) {
+        const b = new WorkbookBuilder();
+        fill(b.sheet("Notes"));
+        addPl(b);
+        await runProbe({ name, book: b, editUnit: { cellRef, next } });
+      }
     });
   });
 });

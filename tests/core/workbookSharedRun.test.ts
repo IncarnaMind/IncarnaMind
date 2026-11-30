@@ -282,10 +282,10 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       .sheet("Actual")
       .text("A1", "Item")
       .text("B1", "Actual FY26")
+      .text("C1", "Year")
       .text("A2", "Revenue")
       .number("B2", 101)
-      .text("A3", "Note")
-      .text("B3", "Excludes one-off items");
+      .number("C2", 2026);
 
     const core = startCore(await createTempDataFolder(), {
       createChatModel: scriptedModels(scriptedModel(() => ({ text: "" }))).createChatModel,
@@ -377,15 +377,15 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
         );
       }
 
-      // Transfer Actual!B2 to another task in share.held, then edit undrawn own-sheet framing row Actual!B3:
-      // all 6 drawn sentences keep their exact text & said (so sentencesOf passes), Actual!B2's own-sheet
-      // basisHash changes while Budget!B2's stays intact.
+      // Transfer Actual!B2 to another task in share.held, then edit undrawn row-qualifier Actual!C2 (2026 -> 2027):
+      // all 6 drawn sentences keep their exact text & said (so sentencesOf passes), Actual!B2's row-level
+      // basisHash changes while Budget!B2 (on another figure sheet) stays completely intact.
       for (const [line, holder] of share.held) {
         if (holder === drawn.value.task && line.includes("\u0000101\u0000")) {
           share.held.set(line, "other-task");
         }
       }
-      replaceCellText(client, "Excludes one-off items", "Includes one-off items");
+      replaceCellText(client, "2026", "2027");
 
       const cite = {
         passageId: "p1",

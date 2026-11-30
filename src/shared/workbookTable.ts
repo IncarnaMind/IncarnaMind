@@ -32,11 +32,12 @@ const QUALIFIER_COLUMN_HEADING =
   /\b(?:year|yr|period|quarter|month|date|scale|multiplier|currency|ccy|basis|status|factor)\b|(?:年度|年份|期间|季度|月份|日期|币种|货币|状态|口径|系数|倍数)/iu;
 
 /**
- * English and Chinese unit, scale, currency or basis label on a row's leftmost non-empty cell
- * (standalone label or colon-prefixed single cell like `Units: £ thousands` or `单位：万元`) (#3920).
+ * English and Chinese unit, scale, currency or basis label on any cell of a row
+ * (standalone label, colon-prefixed cell like `Units: £ thousands` or `单位：万元`, or
+ * a unit statement like `Figures are presented in £ thousands`) (#3920).
  */
 export const WORKBOOK_UNIT_LABEL =
-  /^(?:(?:(?:reporting\s+|monetary\s+)?(?:units?|currency|ccy|scale(?:\s+factor)?|denomination|multiplier|factor|basis)|(?:金额|货币|计数)?单位|币种|货币|量纲|口径)(?:\s*[:：]|$)|(?:denominated\s+in|(?:all\s+)?(?:amounts?|figures?)\s+in)(?:\s|[:：]|$))/iu;
+  /^(?:(?:(?:reporting\s+|monetary\s+|presentation\s+)?(?:units?|currency|ccy|scale(?:\s+factor)?|denomination|multiplier|factor|basis(?:\s+of\s+preparation)?)|(?:金额|货币|计数)?单位|币种|货币|量纲|口径)(?:\s*[:：]|$)|(?:denominated\s+in|(?:all\s+)?(?:amounts?|figures?)(?:\s+are)?(?:\s+(?:presented|reported|stated|expressed))?\s+in)(?:\s|[:：]|$))/iu;
 
 /**
  * Standalone currency or scale symbol/code cell (`£k`, `£m`, `£bn`, `¥k`, `¥m`, `$k`, `$m`, `$bn`,
@@ -248,13 +249,6 @@ export interface ResolvedWorkbookBasis {
 const isNumericCell = (cell: WorkbookRowCell): boolean =>
   cell.isTyped || cell.isFormula || isWorkbookTextFigure(cell.text);
 
-const leftmostTextOf = (row: Pick<WorkbookRowInput, "cells">): string => {
-  for (const cell of row.cells) {
-    if (cell.text !== "") return cell.text;
-  }
-  return "";
-};
-
 const hasNonQualifierFigureInValueCol = (
   row: Pick<WorkbookRowInput, "cells">,
   headings: readonly string[],
@@ -268,27 +262,30 @@ const hasNonQualifierFigureInValueCol = (
 
 /**
  * Whether a workbook row states units, currency, scale or reporting basis (#3920):
- * - Leftmost non-empty cell matches `WORKBOOK_UNIT_LABEL` (EN/ZH label or `单位：万元` form), OR
- * - Any cell holds a standalone `WORKBOOK_UNIT_SYMBOL` (`£k`, `¥m`, `%`, `万元`, `GBP`, …) on a
- *   non-header row (or figureless sheet's row) with no non-qualifier figure in `col > 0` or `<= 2`
- *   non-empty cells. Inline unit columns on 3+ cell numeric data rows (e.g. `Operating profit | 45 | 48 | £k`)
- *   are NOT sheet-wide unit-labelled rows.
+ * - ANY cell matches `WORKBOOK_UNIT_LABEL` (EN/ZH label, `单位：万元`, `Presentation currency`,
+ *   `Figures are presented in …`), figures or not, OR
+ * - ANY cell holds a standalone `WORKBOOK_UNIT_SYMBOL` (`£k`, `¥m`, `%`, `万元`, `GBP`, …) on a
+ *   row with no non-qualifier figure in `col > 0` (so inline per-row `Unit` columns beside
+ *   numeric figures like `Operating profit | 45 | 48 | £k` stay row-local).
  */
 export function isWorkbookUnitLabelledRow(
-  row: Pick<WorkbookRowInput, "cells" | "isHeader">,
+  row: Pick<WorkbookRowInput, "cells">,
   headings: readonly string[] = [],
-  tableHasDataFigures = true,
 ): boolean {
-  const leftmost = leftmostTextOf(row);
-  if (leftmost !== "" && WORKBOOK_UNIT_LABEL.test(leftmost)) return true;
-  if (row.isHeader && tableHasDataFigures) return false;
-  const nonEmpty = row.cells.filter((cell) => cell.text !== "").length;
-  if (nonEmpty === 0) return false;
-  if (!hasNonQualifierFigureInValueCol(row, headings) || nonEmpty <= 2) {
+  if (row.cells.some((cell) => cell.text !== "" && WORKBOOK_UNIT_LABEL.test(cell.text))) {
+    return true;
+  }
+  if (!hasNonQualifierFigureInValueCol(row, headings)) {
     return row.cells.some((cell) => cell.text !== "" && WORKBOOK_UNIT_SYMBOL.test(cell.text));
   }
   return false;
 }
+
+/** Sheet page keys imported into the Note (`verification.pages`), distinguishing deleted tables from unimported sheets. */
+export const importedSheetPages = (
+  pages: Readonly<Record<string, number>> | undefined,
+): ReadonlySet<string> | undefined =>
+  pages ? new Set(Object.values(pages).map(String)) : undefined;
 
 function rowLiveLine(row: WorkbookRowInput): string | null {
   const texts = row.cells.map((cell) => cell.text);
@@ -317,10 +314,8 @@ interface IndexedRow {
   row: WorkbookRowInput;
   tableIndex: number;
   rowIndex: number;
-  /** Frames every other row on its own sheet, above or below (#3920). */
-  isOwnSheetFraming: boolean;
-  /** Frames every row on every other sheet (#3920). */
-  isCrossSheetFraming: boolean;
+  /** Frames every other row on its own sheet and every row on every other sheet (#3920). */
+  isFramingRow: boolean;
   liveLine: string | null;
   items: IndexedItem[];
 }
@@ -329,10 +324,9 @@ interface IndexedTable {
   tableIndex: number;
   table: WorkbookTableInput;
   sheetPage: number | null;
-  hasDataFigures: boolean;
   rows: IndexedRow[];
   byExcelRow: Map<number, IndexedRow>;
-  /** Cross-sheet framing lines from this table alone (unit-labelled rows, or `<= 2` cell rows on a figureless sheet). */
+  /** Framing lines from this table for every other sheet (#3920). */
   crossSheetFramingText: string;
 }
 
@@ -350,8 +344,8 @@ function buildCrossSheetFramingText(
   byExcelRow: ReadonlyMap<number, IndexedRow>,
   storedSheets: Readonly<Record<string, string>> | undefined,
 ): string {
-  const hasCross = tableRows.some((row) => row.isCrossSheetFraming && row.liveLine !== null);
-  if (!hasCross) return "";
+  const hasFraming = tableRows.some((row) => row.isFramingRow && row.liveLine !== null);
+  if (!hasFraming) return "";
   const pageKey = sheetPage !== null ? String(sheetPage) : null;
   const stored = pageKey !== null ? storedSheets?.[pageKey] : undefined;
   if (stored !== undefined) {
@@ -365,7 +359,7 @@ function buildCrossSheetFramingText(
         const tracked = byExcelRow.get(rowNum);
         if (tracked) {
           seenExcelRows.add(rowNum);
-          if (tracked.isCrossSheetFraming && tracked.liveLine !== null) {
+          if (tracked.isFramingRow && tracked.liveLine !== null) {
             lines.push(tracked.liveLine);
           }
         }
@@ -381,7 +375,7 @@ function buildCrossSheetFramingText(
     }
     for (const tracked of tableRows) {
       if (
-        tracked.isCrossSheetFraming &&
+        tracked.isFramingRow &&
         (tracked.row.excelRow === null || !seenExcelRows.has(tracked.row.excelRow)) &&
         tracked.liveLine !== null
       ) {
@@ -391,7 +385,7 @@ function buildCrossSheetFramingText(
     return lines.join("\n");
   }
   const body = tableRows.flatMap((each) =>
-    each.isCrossSheetFraming && each.liveLine !== null ? [each.liveLine] : [],
+    each.isFramingRow && each.liveLine !== null ? [each.liveLine] : [],
   );
   return [table.caption, ...body].filter(Boolean).join("\n");
 }
@@ -399,6 +393,7 @@ function buildCrossSheetFramingText(
 function prepareWorkbook(
   tables: readonly WorkbookTableInput[],
   storedSheets: Readonly<Record<string, string>> | undefined,
+  importedPages?: ReadonlySet<string>,
 ): PreparedWorkbook {
   const indexedTables: IndexedTable[] = [];
   const rowsByPage = new Map<string, Map<number, IndexedRow>>();
@@ -407,11 +402,10 @@ function prepareWorkbook(
   tables.forEach((table, tableIndex) => {
     let currentSection: string | undefined;
     let sheetPage: number | null = null;
-    let hasDataFigures = false;
     for (const row of table.rows) {
-      if (sheetPage === null && row.sheetPage !== null) sheetPage = row.sheetPage;
-      if (!row.isHeader && hasNonQualifierFigureInValueCol(row, table.headings)) {
-        hasDataFigures = true;
+      if (sheetPage === null && row.sheetPage !== null) {
+        sheetPage = row.sheetPage;
+        break;
       }
     }
     const tableRows: IndexedRow[] = [];
@@ -423,19 +417,11 @@ function prepareWorkbook(
       if (isWorkbookSectionRow(texts)) currentSection = texts[0];
       const frame = [table.caption, section].filter(Boolean).join("\n");
       const nonEmpty = texts.filter((each) => each !== "").length;
-      const hasTyped = row.cells.some((cell) => cell.isTyped);
-      const hasFormula = row.cells.some((cell) => cell.isFormula);
-      const rowHasDataFigure =
-        !row.isHeader && hasNonQualifierFigureInValueCol(row, table.headings);
-      const isUnitLabelled = isWorkbookUnitLabelledRow(row, table.headings, hasDataFigures);
-      const isCrossSheetFraming =
-        isUnitLabelled || (!hasDataFigures && nonEmpty > 0 && nonEmpty <= 2);
-      const isOwnSheetFraming =
-        row.isHeader ||
-        isWorkbookSectionRow(texts) ||
-        (row.cells.length > 1 && nonEmpty === 1 && !hasTyped && !hasFormula) ||
-        isCrossSheetFraming ||
-        (hasDataFigures && nonEmpty > 0 && !rowHasDataFigure);
+      const isFramingRow =
+        nonEmpty > 0 &&
+        (row.isHeader ||
+          !hasNonQualifierFigureInValueCol(row, table.headings) ||
+          isWorkbookUnitLabelledRow(row, table.headings));
 
       const rowItems: IndexedItem[] = [];
 
@@ -470,8 +456,7 @@ function prepareWorkbook(
         row,
         tableIndex,
         rowIndex,
-        isOwnSheetFraming,
-        isCrossSheetFraming,
+        isFramingRow,
         liveLine: rowLiveLine(row),
         items: rowItems,
       };
@@ -503,7 +488,6 @@ function prepareWorkbook(
       tableIndex,
       table,
       sheetPage,
-      hasDataFigures,
       rows: tableRows,
       byExcelRow,
       crossSheetFramingText,
@@ -512,7 +496,7 @@ function prepareWorkbook(
 
   const unimportedCoverParts = storedSheets
     ? Object.entries(storedSheets)
-        .filter(([page]) => !tablePages.has(page))
+        .filter(([page]) => !tablePages.has(page) && !(importedPages?.has(page) ?? false))
         .map(([page, text]) => ({ sortKey: Number(page), text }))
         .sort((a, b) => a.sortKey - b.sortKey)
     : [];
@@ -548,7 +532,7 @@ function buildRowFraming(
   coverText: string,
 ): string {
   const includeRow = (tracked: IndexedRow): boolean =>
-    tracked !== excludedRow && tracked.isOwnSheetFraming;
+    tracked !== excludedRow && tracked.isFramingRow;
 
   const sheetPage = excludedRow?.row.sheetPage ?? tableInfo.sheetPage;
   const pageKey = sheetPage !== null ? String(sheetPage) : null;
@@ -643,7 +627,7 @@ function resolveFileAlone(
 
     for (const indexedRow of tableInfo.rows) {
       if (indexedRow.items.length === 0) continue;
-      const framing = indexedRow.isOwnSheetFraming
+      const framing = indexedRow.isFramingRow
         ? buildRowFraming(prepared, tableInfo, indexedRow, coverText)
         : sharedDataFraming;
 
@@ -688,8 +672,9 @@ export function resolveWorkbookBasisWithActiveSkips(
   tables: readonly WorkbookTableInput[],
   storedSheets: Readonly<Record<string, string>> | undefined,
   activeSkippedItems: ReadonlySet<string>,
+  importedPages?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  return resolveFileAlone(prepareWorkbook(tables, storedSheets), (item) =>
+  return resolveFileAlone(prepareWorkbook(tables, storedSheets, importedPages), (item) =>
     activeSkippedItems.has(item.key),
   );
 }
@@ -703,6 +688,7 @@ export function resolveWorkbookBasis(
   tables: readonly WorkbookTableInput[],
   storedSheets: Readonly<Record<string, string>> | undefined,
   skipped: ReadonlySet<string>,
+  importedPages?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
   const hashesByIndexKey = new Map<string, Set<string>>();
   for (const entry of skipped) {
@@ -717,7 +703,7 @@ export function resolveWorkbookBasis(
     set.add(parsed.basisHash);
   }
   return resolveFileAlone(
-    prepareWorkbook(tables, storedSheets),
+    prepareWorkbook(tables, storedSheets, importedPages),
     (item, basisHash) => hashesByIndexKey.get(item.cellIndexKey)?.has(basisHash) === true,
   );
 }
@@ -731,12 +717,16 @@ export function resolveWorkbookBasisForCarry(
   tables: readonly WorkbookTableInput[],
   storedSheets: Readonly<Record<string, string>> | undefined,
   fromSkippedByCell: ReadonlyMap<string, ReadonlySet<string>>,
+  importedPages?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  return resolveFileAlone(prepareWorkbook(tables, storedSheets), (item, basisHash) => {
-    if (!item.cell.cellRef) return false;
-    const cellKey = `${item.cell.cellRef}\u0000${item.sentenceIndex}`;
-    return fromSkippedByCell.get(cellKey)?.has(basisHash) === true;
-  });
+  return resolveFileAlone(
+    prepareWorkbook(tables, storedSheets, importedPages),
+    (item, basisHash) => {
+      if (!item.cell.cellRef) return false;
+      const cellKey = `${item.cell.cellRef}\u0000${item.sentenceIndex}`;
+      return fromSkippedByCell.get(cellKey)?.has(basisHash) === true;
+    },
+  );
 }
 
 /**

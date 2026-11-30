@@ -22,6 +22,7 @@ import { isClaim } from "../../../shared/sentences";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import {
   hashWorkbookTables,
+  importedSheetPages,
   parseWorkbookSkipKey,
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
@@ -731,7 +732,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : undefined;
         const resolvedBasis =
           handoutTables && verification
-            ? resolveWorkbookBasis(handoutTables, verification.sheets, skipped)
+            ? resolveWorkbookBasis(
+                handoutTables,
+                verification.sheets,
+                skipped,
+                importedSheetPages(verification.pages),
+              )
             : undefined;
         const open = every
           ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
@@ -914,9 +920,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           perCellWorkbook && verification
             ? workbookTablesFromBlocks(blocks, verification)
             : undefined;
+        const importedPages = verification ? importedSheetPages(verification.pages) : undefined;
         const liveResolved =
           liveTables && verification
-            ? resolveWorkbookBasis(liveTables, verification.sheets, skipped)
+            ? resolveWorkbookBasis(liveTables, verification.sheets, skipped, importedPages)
             : undefined;
         if (share) unlandMoved(share, blocks, lines, skipped, scope.reader, liveResolved);
         const open = pending(blocks, lines, skipped, scope.reader, liveResolved);
@@ -962,12 +969,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             liveTables,
             verification.sheets,
             effectiveSkipped,
+            importedPages,
           );
           handoutEval = kept?.workbook
             ? resolveWorkbookBasisWithActiveSkips(
                 kept.workbook.tables,
                 verification.sheets,
                 effectiveSkipped,
+                importedPages,
               )
             : liveEval;
           for (const itemKey of reportedCellItems) {

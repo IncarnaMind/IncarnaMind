@@ -56,6 +56,7 @@ import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
 import {
+  importedSheetPages,
   isOnlyWorkedOutRow,
   isWorkbookClaimCell,
   isWorkbookSectionRow,
@@ -345,6 +346,7 @@ function eachSentence(
           workbookTablesFromDoc(doc, verification, workbook),
           verification?.sheets,
           skipped,
+          importedSheetPages(verification?.pages),
         )
       : null;
   const formulaIds = workbook ? new Set(workbook.formulaBlocks) : null;

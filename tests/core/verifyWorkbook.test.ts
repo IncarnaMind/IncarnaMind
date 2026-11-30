@@ -874,8 +874,8 @@ describe("Verify a workbook", () => {
       expect(v2Sent.has("Keep1 — Amount: 10")).toBe(false);
       expect(v2Sent.has("Keep2 — Amount: 20")).toBe(false);
 
-      // Hand over v3 with non-unit section banner changed on "Plan": all 5 rows on "Plan"
-      // re-check while unchanged "Sibling" still carries!
+      // Hand over v3 with non-unit section banner changed on "Plan": under the unified framing rule
+      // (#3920), any non-figure row frames both its own sheet and sibling sheets!
       await writeSourceFile(workDir, "Carry.xlsx", fiveRowBook(555, "Admin costs:").xlsx());
       const v3 = structured<Handed>(await handOver(agent, { path, folderId: env.coast.id }));
       expect(v3.status).toBe("checked");
@@ -887,8 +887,8 @@ describe("Verify a workbook", () => {
       expect(v3Sent.has("Row3 — Amount: 300")).toBe(true);
       expect(v3Sent.has("Row4 — Amount: 400")).toBe(true);
       expect(v3Sent.has("Row5 — Amount: 555")).toBe(true);
-      expect(v3Sent.has("Keep1 — Amount: 10")).toBe(false);
-      expect(v3Sent.has("Keep2 — Amount: 20")).toBe(false);
+      expect(v3Sent.has("Keep1 — Amount: 10")).toBe(true);
+      expect(v3Sent.has("Keep2 — Amount: 20")).toBe(true);
 
       // Hand over v4 with a unit-labelled symbol banner "(£m)" on "Plan": per file-alone cross-sheet
       // unit framing (#3920), BOTH "Plan" AND "Sibling" re-check!
@@ -1852,43 +1852,35 @@ describe("Verify a workbook", () => {
       ["310", "supported"],
     ]);
 
-    // P0-1a: Edit claimed Revenue B2 (1200 -> 1250, keeping mark as Accept does):
+    // P0-1a: Edit claimed numeric Revenue B2 (1200 -> 1250, keeping mark as Accept does):
     // Costs | 310 MUST stay standing (NOT pushed into framing -> needs-recheck)!
-    // P0-1b: Edit 1-row Findings!B2 ("SOC2 passed" -> "SOC2 pending"):
-    // P&L Costs | 310 MUST stay standing (Findings NOT pushed into coverParts)!
-    client.doc.transact(() => {
-      for (const [oldText, newText] of [
-        ["1200", "1250"],
-        ["SOC2 passed", "SOC2 pending"],
-      ] as const) {
+    const editCell = (oldText: string, newText: string) => {
+      client.doc.transact(() => {
         const target = everySentence(blocks, { headings: true }).find((e) => e.text === oldText);
         const textNode = target?.element.toArray()[0];
         if (!(textNode instanceof Y.XmlText)) throw new Error(`Missing "${oldText}"`);
         const delta = textNode.toDelta() as { attributes?: Record<string, unknown> }[];
         textNode.delete(0, textNode.length);
         textNode.insert(0, newText, delta[0]?.attributes);
-      }
-    });
+      });
+    };
+    editCell("1200", "1250");
     await client.settled();
 
-    const afterP0Edits = readHealthAndRecord();
-    const costsClaim = afterP0Edits.shownClaims.find((c) => c.sentence.text === "310");
-    expect(costsClaim?.shown.state).toBe("supported");
+    const afterNumericEdit = readHealthAndRecord();
+    const costsAfterNumeric = afterNumericEdit.shownClaims.find((c) => c.sentence.text === "310");
+    expect(costsAfterNumeric?.shown.state).toBe("supported");
+
+    // P0-1b: Under the unified framing rule (#3920), editing a non-figure Findings row invalidates P&L!
+    editCell("SOC2 passed", "SOC2 pending");
+    await client.settled();
+    const afterFindingsEdit = readHealthAndRecord();
+    const costsAfterFindings = afterFindingsEdit.shownClaims.find((c) => c.sentence.text === "310");
+    expect(costsAfterFindings?.shown.state).toBe("needs-recheck");
 
     // Restore B2 & Findings!B2 so we test P1-1 cleanly from 0 unchecked.
-    client.doc.transact(() => {
-      for (const [oldText, newText] of [
-        ["1250", "1200"],
-        ["SOC2 pending", "SOC2 passed"],
-      ] as const) {
-        const target = everySentence(blocks, { headings: true }).find((e) => e.text === oldText);
-        const textNode = target?.element.toArray()[0];
-        if (!(textNode instanceof Y.XmlText)) throw new Error(`Missing "${oldText}"`);
-        const delta = textNode.toDelta() as { attributes?: Record<string, unknown> }[];
-        textNode.delete(0, textNode.length);
-        textNode.insert(0, newText, delta[0]?.attributes);
-      }
-    });
+    editCell("1250", "1200");
+    editCell("SOC2 pending", "SOC2 passed");
     await client.settled();
     expect(readHealthAndRecord().health.toCheck).toEqual([]);
 

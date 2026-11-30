@@ -39,6 +39,7 @@ import {
 } from "../../../shared/verification";
 import { writeBrief } from "../../../shared/verificationBrief";
 import {
+  importedSheetPages,
   parseWorkbookSkipKey,
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
@@ -557,12 +558,14 @@ export function createVerify(options: VerifyOptions) {
       let effectiveMindSkipped: ReadonlySet<string> | undefined;
       if (isPerCellWorkbook(verification)) {
         const wbTables = workbookTablesFromBlocks(blocks, verification);
+        const importedPages = importedSheetPages(verification.pages);
         const previous = settings ? readMindCheck(settings) : null;
         const previousSkipped = previous?.skipped ?? [];
         const existingResolved = resolveWorkbookBasis(
           wbTables,
           verification.sheets,
           new Set(previousSkipped),
+          importedPages,
         );
         const claimedKeys = new Set(
           claims.map((claim) => workbookItemKey(claim.blockId, claim.occurrence ?? 0, claim.text)),
@@ -583,6 +586,7 @@ export function createVerify(options: VerifyOptions) {
           wbTables,
           verification.sheets,
           effectiveSkipped,
+          importedPages,
         );
         const nonCellPrevious = previousSkipped.filter(
           (entry) => parseWorkbookSkipKey(entry) === null,
@@ -1022,6 +1026,7 @@ export function createVerify(options: VerifyOptions) {
             workbookTablesFromBlocks(blocks, to),
             to.sheets,
             fromSkippedByCell,
+            importedSheetPages(to.pages),
           )
         : undefined;
       if (resolvedTo) carriedSkips = [...resolvedTo.validSkipKeys];

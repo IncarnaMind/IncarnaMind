@@ -742,7 +742,6 @@ describe("workbookTable shared rules (#3920)", () => {
           { id: "d", text: "£k" },
         ]),
         ["Item", "2024", "2025", "Unit"],
-        true,
       ),
     ).toBe(false);
     expect(
@@ -752,7 +751,6 @@ describe("workbookTable shared rules (#3920)", () => {
           { id: "b", text: "1200", isTyped: true },
         ]),
         ["Item", "Amount"],
-        true,
       ),
     ).toBe(false);
     expect(
@@ -762,9 +760,26 @@ describe("workbookTable shared rules (#3920)", () => {
           { id: "b", text: "50", isTyped: true },
         ]),
         ["项目", "金额"],
-        true,
       ),
     ).toBe(false);
+    // Unit-label cells in any column (not only col 0) match even alongside a figure.
+    expect(
+      isWorkbookUnitLabelledRow(
+        mkRow(2, 1, [
+          { id: "a", text: "Note 1" },
+          { id: "b", text: "Figures are presented in £ thousands" },
+          { id: "c", text: "45", isTyped: true },
+        ]),
+      ),
+    ).toBe(true);
+    expect(
+      isWorkbookUnitLabelledRow(
+        mkRow(3, 1, [
+          { id: "a", text: "Presentation currency" },
+          { id: "b", text: "GBP thousands" },
+        ]),
+      ),
+    ).toBe(true);
 
     // Case (a): unit row BELOW figures invalidates rows above it (file-alone, zero skips needed!).
     const plWithBelow = (unit: string): WorkbookTableInput[] => [
@@ -932,20 +947,19 @@ describe("workbookTable shared rules (#3920)", () => {
         new Set(),
       ).items.get(workbookItemKey("p2b", 0, "120"))?.basisHash,
     ).not.toBe(basePlHash);
-    // Editing 4-cell Findings row does NOT invalidate P&L!
+    // Under the unified rule, any non-figure row (including 3+ and 4-cell Findings rows) frames P&L!
     expect(
       resolveWorkbookBasis(multiSheet({ findingStatus: "Closed" }), undefined, new Set()).items.get(
         workbookItemKey("p2b", 0, "120"),
       )?.basisHash,
-    ).toBe(basePlHash);
-    // Documented boundary: 3-cell row on figureless sheet with unknown non-unit words does NOT invalidate P&L.
+    ).not.toBe(basePlHash);
     expect(
       resolveWorkbookBasis(
         multiSheet({ threeCellGap: "Figures reported in millions of pounds" }),
         undefined,
         new Set(),
       ).items.get(workbookItemKey("p2b", 0, "120"))?.basisHash,
-    ).toBe(basePlHash);
+    ).not.toBe(basePlHash);
 
     // Headerless row: editing ANY col 2 value (1000, 500, 百万) invalidates col 1 ("120").
     const headerless = (col2: string, isTyped = true): WorkbookTableInput[] => [
@@ -983,28 +997,294 @@ describe("workbookTable shared rules (#3920)", () => {
     expect(hashWorkbookTables(snapA)).not.toBe(hashWorkbookTables(snapB));
   });
 
-  test("2-cell non-unit banner above 4-col Findings invalidates Findings itself and P&L while 4-cell rows stay isolated", () => {
-    const mkCell = (id: string, text: string, isTyped = false) => ({
-      blockId: id,
-      text,
-      isFormula: false,
-      isTyped,
-      sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
-    });
-    const build = (opts: { banner?: string; leaseStatus?: string }): WorkbookTableInput[] => [
+  const mkCell = (id: string, text: string, isTyped = false, isFormula = false) => ({
+    blockId: id,
+    text,
+    isFormula,
+    isTyped,
+    sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
+  });
+
+  const plTable = (sheetPage: number): WorkbookTableInput => ({
+    caption: "P&L",
+    headings: ["Item", "FY25"],
+    rows: [
+      {
+        excelRow: 1,
+        sheetPage,
+        isHeader: true,
+        cells: [mkCell("pl-h1", "Item"), mkCell("pl-h2", "FY25")],
+      },
+      {
+        excelRow: 2,
+        sheetPage,
+        isHeader: false,
+        cells: [mkCell("pl-a2", "Revenue"), mkCell("pl-b2", "120", true)],
+      },
+      {
+        excelRow: 3,
+        sheetPage,
+        isHeader: false,
+        cells: [mkCell("pl-a3", "Costs"), mkCell("pl-b3", "80", true)],
+      },
+    ],
+  });
+
+  test('Probe 1 — Notes: "Note 1 | Figures are in £ thousands" + "Note 2 | Average employees | 45"', () => {
+    const build = (unitText: string, employees: string): WorkbookTableInput[] => [
+      {
+        caption: "Notes",
+        headings: [],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("n1a", "Note 1"), mkCell("n1b", unitText), mkCell("n1c", "")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("n2a", "Note 2"),
+              mkCell("n2b", "Average employees"),
+              mkCell("n2c", employees, true),
+            ],
+          },
+        ],
+      },
+      plTable(2),
+    ];
+    const base = resolveWorkbookBasis(
+      build("Figures are in £ thousands", "45"),
+      undefined,
+      new Set(),
+    );
+    const baseRev = base.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash;
+
+    // Editing thousands -> millions invalidates PL!B2.
+    const afterUnit = resolveWorkbookBasis(
+      build("Figures are in £ millions", "45"),
+      undefined,
+      new Set(),
+    );
+    expect(afterUnit.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).not.toBe(baseRev);
+
+    // Editing ordinary figure 45 -> 50 does NOT change PL!B2.
+    const afterEmployees = resolveWorkbookBasis(
+      build("Figures are in £ thousands", "50"),
+      undefined,
+      new Set(),
+    );
+    expect(afterEmployees.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).toBe(baseRev);
+  });
+
+  test('Probe 2 — Notes: "Note 1 | Amounts in £ thousands" + "Note 2 | Tax rate | 25%"', () => {
+    const build = (unitText: string, taxRate: string): WorkbookTableInput[] => [
+      {
+        caption: "Notes",
+        headings: [],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("n1a", "Note 1"), mkCell("n1b", unitText), mkCell("n1c", "")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("n2a", "Note 2"),
+              mkCell("n2b", "Tax rate"),
+              mkCell("n2c", taxRate, true),
+            ],
+          },
+        ],
+      },
+      plTable(2),
+    ];
+    const base = resolveWorkbookBasis(build("Amounts in £ thousands", "25%"), undefined, new Set());
+    const baseRev = base.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash;
+
+    const afterUnit = resolveWorkbookBasis(
+      build("Amounts in £ millions", "25%"),
+      undefined,
+      new Set(),
+    );
+    expect(afterUnit.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).not.toBe(baseRev);
+
+    // Editing 25% -> 30% does NOT change PL!B2.
+    const afterTax = resolveWorkbookBasis(
+      build("Amounts in £ thousands", "30%"),
+      undefined,
+      new Set(),
+    );
+    expect(afterTax.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).toBe(baseRev);
+  });
+
+  test('Probe 3 — Cover: "Company | Acme Ltd", "Company number | 01234567", "Presentation currency | GBP thousands" (with and without header)', () => {
+    for (const firstRowIsHeader of [false, true]) {
+      const build = (company: string, currency: string): WorkbookTableInput[] => [
+        {
+          caption: "Cover",
+          headings: firstRowIsHeader ? ["Company", company] : [],
+          rows: [
+            {
+              excelRow: 1,
+              sheetPage: 1,
+              isHeader: firstRowIsHeader,
+              cells: [mkCell("c1a", "Company"), mkCell("c1b", company)],
+            },
+            {
+              excelRow: 2,
+              sheetPage: 1,
+              isHeader: false,
+              cells: [mkCell("c2a", "Company number"), mkCell("c2b", "01234567")],
+            },
+            {
+              excelRow: 3,
+              sheetPage: 1,
+              isHeader: false,
+              cells: [mkCell("c3a", "Presentation currency"), mkCell("c3b", currency)],
+            },
+          ],
+        },
+        plTable(2),
+      ];
+      const base = resolveWorkbookBasis(build("Acme Ltd", "GBP thousands"), undefined, new Set());
+      const baseRev = base.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash;
+
+      // Editing GBP thousands -> GBP millions invalidates PL!B2 in both modes.
+      const afterCurrency = resolveWorkbookBasis(
+        build("Acme Ltd", "GBP millions"),
+        undefined,
+        new Set(),
+      );
+      expect(afterCurrency.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).not.toBe(
+        baseRev,
+      );
+
+      // Row 1 (even when imported as isHeader: true) is included in cross-sheet framing.
+      const afterHeader = resolveWorkbookBasis(
+        build("Acme Holdings Ltd", "GBP thousands"),
+        undefined,
+        new Set(),
+      );
+      expect(afterHeader.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).not.toBe(
+        baseRev,
+      );
+    }
+  });
+
+  test('Probe 4 — 附注: "附注1 | 金额单位：万元" + "附注2 | 员工人数 | 45"', () => {
+    const build = (unitText: string, headcount: string): WorkbookTableInput[] => [
+      {
+        caption: "附注",
+        headings: [],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("z1a", "附注1"), mkCell("z1b", unitText), mkCell("z1c", "")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell("z2a", "附注2"),
+              mkCell("z2b", "员工人数"),
+              mkCell("z2c", headcount, true),
+            ],
+          },
+        ],
+      },
+      plTable(2),
+    ];
+    const base = resolveWorkbookBasis(build("金额单位：万元", "45"), undefined, new Set());
+    const baseRev = base.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash;
+
+    const afterUnit = resolveWorkbookBasis(build("金额单位：亿元", "45"), undefined, new Set());
+    expect(afterUnit.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).not.toBe(baseRev);
+
+    // Editing 45 -> 50 does NOT change PL!B2.
+    const afterHeadcount = resolveWorkbookBasis(
+      build("金额单位：万元", "50"),
+      undefined,
+      new Set(),
+    );
+    expect(afterHeadcount.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).toBe(baseRev);
+  });
+
+  test("Probe 5 — Notes without a figure: 3-cell basis/units shapes invalidate P&L", () => {
+    const shapes: [string, string[], string[]][] = [
+      [
+        "1 | Basis of preparation | Figures are presented in £ thousands",
+        ["1", "Basis of preparation", "Figures are presented in £ thousands"],
+        ["1", "Basis of preparation", "Figures are presented in £ millions"],
+      ],
+      ["1 | Units | £ thousands", ["1", "Units", "£ thousands"], ["1", "Units", "£ millions"]],
+      [
+        "Note 1 | Units | £ thousands",
+        ["Note 1", "Units", "£ thousands"],
+        ["Note 1", "Units", "£ millions"],
+      ],
+    ];
+    for (const [label, beforeCells, afterCells] of shapes) {
+      const build = (rowCells: string[]): WorkbookTableInput[] => [
+        {
+          caption: "Notes",
+          headings: [],
+          rows: [
+            {
+              excelRow: 1,
+              sheetPage: 1,
+              isHeader: false,
+              cells: rowCells.map((text, idx) =>
+                mkCell(`s-${idx}`, text, idx === 0 && /^\d+$/.test(text)),
+              ),
+            },
+          ],
+        },
+        plTable(2),
+      ];
+      const base = resolveWorkbookBasis(build(beforeCells), undefined, new Set());
+      const after = resolveWorkbookBasis(build(afterCells), undefined, new Set());
+      expect(after.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash, label).not.toBe(
+        base.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash,
+      );
+    }
+  });
+
+  test("6-sheet workbook ordinary figure edits produce 0 cross-sheet fallout", () => {
+    interface Overrides {
+      budgetC3?: string;
+      budgetA2?: string;
+      actualB2?: string;
+      indentedD4?: string;
+      indentedC7?: string;
+      noHeaderC1?: string;
+      mixedC2?: string;
+      mixedD4?: string;
+    }
+    const buildProofA = (o: Overrides = {}): WorkbookTableInput[] => [
       {
         caption: "Findings",
-        headings: ["Item", "Status", "Owner", "Notes"],
+        headings: ["Finding", "Status", "Owner", "Source"],
         rows: [
           {
             excelRow: 1,
             sheetPage: 1,
             isHeader: true,
             cells: [
-              mkCell("h1", "Item"),
-              mkCell("h2", "Status"),
-              mkCell("h3", "Owner"),
-              mkCell("h4", "Notes"),
+              mkCell("f1a", "Finding"),
+              mkCell("f1b", "Status"),
+              mkCell("f1c", "Owner"),
+              mkCell("f1d", "Source"),
             ],
           },
           {
@@ -1012,79 +1292,266 @@ describe("workbookTable shared rules (#3920)", () => {
             sheetPage: 1,
             isHeader: false,
             cells: [
-              mkCell("b1", "Convention"),
-              mkCell("b2", opts.banner ?? "Reported in thousands of pounds"),
-              mkCell("b3", ""),
-              mkCell("b4", ""),
-            ],
-          },
-          {
-            excelRow: 3,
-            sheetPage: 1,
-            isHeader: false,
-            cells: [
-              mkCell("r3a", "Lease"),
-              mkCell("r3b", opts.leaseStatus ?? "Open"),
-              mkCell("r3c", "Legal"),
-              mkCell("r3d", "Audit p.4"),
-            ],
-          },
-          {
-            excelRow: 4,
-            sheetPage: 1,
-            isHeader: false,
-            cells: [
-              mkCell("r4a", "Tax"),
-              mkCell("r4b", "Closed"),
-              mkCell("r4c", "Finance"),
-              mkCell("r4d", "Audit p.9"),
+              mkCell("f2a", "Primary cold-chain supplier holds ISO 27001 certification."),
+              mkCell("f2b", "Active"),
+              mkCell("f2c", "Compliance"),
+              mkCell("f2d", "Audit Report p. 4"),
             ],
           },
         ],
       },
       {
-        caption: "P&L",
-        headings: ["Item", "Amount"],
+        caption: "Budget",
+        headings: ["Line (£m)", "Q1", "Q2"],
         rows: [
           {
             excelRow: 1,
             sheetPage: 2,
             isHeader: true,
-            cells: [mkCell("ph1", "Item"), mkCell("ph2", "Amount")],
+            cells: [mkCell("b1a", "Line (£m)"), mkCell("b1b", "Q1"), mkCell("b1c", "Q2")],
           },
           {
             excelRow: 2,
             sheetPage: 2,
             isHeader: false,
-            cells: [mkCell("p2a", "Revenue"), mkCell("p2b", "120", true)],
+            cells: [
+              mkCell("b2a", o.budgetA2 ?? "Revenue"),
+              mkCell("b2b", "110", true),
+              mkCell("b2c", "125", true),
+            ],
+          },
+          {
+            excelRow: 3,
+            sheetPage: 2,
+            isHeader: false,
+            cells: [
+              mkCell("b3a", "Operating costs"),
+              mkCell("b3b", "72", true),
+              mkCell("b3c", o.budgetC3 ?? "76", true),
+            ],
+          },
+        ],
+      },
+      {
+        caption: "Actual",
+        headings: ["Line (£m)", "Q1", "Q2"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 3,
+            isHeader: true,
+            cells: [mkCell("a1a", "Line (£m)"), mkCell("a1b", "Q1"), mkCell("a1c", "Q2")],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 3,
+            isHeader: false,
+            cells: [
+              mkCell("a2a", "Revenue"),
+              mkCell("a2b", o.actualB2 ?? "110", true),
+              mkCell("a2c", "118", true),
+            ],
+          },
+        ],
+      },
+      {
+        caption: "Indented",
+        headings: ["Section", "Line (£m)", "FY2025", "FY2026"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 4,
+            isHeader: true,
+            cells: [
+              mkCell("i1a", "Section"),
+              mkCell("i1b", "Line (£m)"),
+              mkCell("i1c", "FY2025"),
+              mkCell("i1d", "FY2026"),
+            ],
+          },
+          {
+            excelRow: 4,
+            sheetPage: 4,
+            isHeader: false,
+            cells: [
+              mkCell("i4a", ""),
+              mkCell("i4b", "Cost of sales"),
+              mkCell("i4c", "420", true),
+              mkCell("i4d", o.indentedD4 ?? "450", true),
+            ],
+          },
+          {
+            excelRow: 7,
+            sheetPage: 4,
+            isHeader: false,
+            cells: [
+              mkCell("i7a", ""),
+              mkCell("i7b", "Staff payroll"),
+              mkCell("i7c", o.indentedC7 ?? "115", true),
+              mkCell("i7d", "138", true),
+            ],
+          },
+        ],
+      },
+      {
+        caption: "NoHeader",
+        headings: [],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 5,
+            isHeader: false,
+            cells: [
+              mkCell("nh1a", "Revenue (£m)"),
+              mkCell("nh1b", "110", true),
+              mkCell("nh1c", o.noHeaderC1 ?? "165", true),
+            ],
+          },
+        ],
+      },
+      {
+        caption: "MixedAndUnits",
+        headings: ["Line", "2025", "2026", "Unit"],
+        rows: [
+          {
+            excelRow: 1,
+            sheetPage: 6,
+            isHeader: true,
+            cells: [
+              mkCell("m1a", "Line"),
+              mkCell("m1b", "2025"),
+              mkCell("m1c", "2026"),
+              mkCell("m1d", "Unit"),
+            ],
+          },
+          {
+            excelRow: 2,
+            sheetPage: 6,
+            isHeader: false,
+            cells: [
+              mkCell("m2a", "Core revenue"),
+              mkCell("m2b", "100", true),
+              mkCell("m2c", o.mixedC2 ?? "110", false, true),
+              mkCell("m2d", "£m"),
+            ],
+          },
+          {
+            excelRow: 4,
+            sheetPage: 6,
+            isHeader: false,
+            cells: [
+              mkCell("m4a", "Operating profit"),
+              mkCell("m4b", "40", true),
+              mkCell("m4c", "45", true),
+              mkCell("m4d", o.mixedD4 ?? "£k"),
+            ],
           },
         ],
       },
     ];
 
-    const base = resolveWorkbookBasis(build({}), undefined, new Set());
-    const baseLease = base.items.get(workbookItemKey("r3b", 0, "Open"))?.basisHash;
-    const baseTax = base.items.get(workbookItemKey("r4b", 0, "Closed"))?.basisHash;
-    const baseRev = base.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash;
+    const base = resolveWorkbookBasis(buildProofA(), undefined, new Set());
+    const sheetCheckKeys: Record<string, string> = {
+      Findings: workbookItemKey("f2b", 0, "Active"),
+      Budget: workbookItemKey("b2b", 0, "110"),
+      Actual: workbookItemKey("a2c", 0, "118"),
+      Indented: workbookItemKey("i4c", 0, "420"),
+      NoHeader: workbookItemKey("nh1b", 0, "110"),
+      MixedAndUnits: workbookItemKey("m4b", 0, "40"),
+    };
+    const edits: { name: string; ownSheet: string; override: Overrides }[] = [
+      { name: "Budget!C3 (76->80)", ownSheet: "Budget", override: { budgetC3: "80" } },
+      {
+        name: "Budget!A2 (Revenue->Turnover)",
+        ownSheet: "Budget",
+        override: { budgetA2: "Turnover" },
+      },
+      { name: "Actual!B2 (110->100)", ownSheet: "Actual", override: { actualB2: "100" } },
+      { name: "Indented!D4 (450->485)", ownSheet: "Indented", override: { indentedD4: "485" } },
+      { name: "Indented!C7 (115->124)", ownSheet: "Indented", override: { indentedC7: "124" } },
+      { name: "NoHeader!C1 (165->150)", ownSheet: "NoHeader", override: { noHeaderC1: "150" } },
+      {
+        name: "MixedAndUnits!C2 (110->120)",
+        ownSheet: "MixedAndUnits",
+        override: { mixedC2: "120" },
+      },
+      { name: "MixedAndUnits!D4 (£k->£m)", ownSheet: "MixedAndUnits", override: { mixedD4: "£m" } },
+    ];
+    for (const edit of edits) {
+      const after = resolveWorkbookBasis(buildProofA(edit.override), undefined, new Set());
+      for (const [sheet, key] of Object.entries(sheetCheckKeys)) {
+        if (sheet === edit.ownSheet) continue;
+        expect(after.items.get(key)?.basisHash, `${edit.name} -> ${sheet}`).toBe(
+          base.items.get(key)?.basisHash,
+        );
+      }
+    }
+  });
 
-    // Editing the 2-cell non-unit-labelled banner invalidates both Findings rows and P&L!
-    const afterBanner = resolveWorkbookBasis(
-      build({ banner: "Reported in millions of pounds" }),
-      undefined,
-      new Set(),
+  test("residual gap: unit prose embedded inside a numeric data row without a unit-label cell does not frame other sheets", () => {
+    const build = (prose: string): WorkbookTableInput[] => [
+      {
+        caption: "Notes",
+        headings: [],
+        rows: [
+          {
+            excelRow: 2,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [mkCell("g1", "Note 2"), mkCell("g2", prose), mkCell("g3", "120", true)],
+          },
+        ],
+      },
+      plTable(2),
+    ];
+    const base = resolveWorkbookBasis(build("Revenue (in £ thousands)"), undefined, new Set());
+    const after = resolveWorkbookBasis(build("Revenue (in £ millions)"), undefined, new Set());
+    expect(after.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).toBe(
+      base.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash,
     );
-    expect(afterBanner.items.get(workbookItemKey("r3b", 0, "Open"))?.basisHash).not.toBe(baseLease);
-    expect(afterBanner.items.get(workbookItemKey("r4b", 0, "Closed"))?.basisHash).not.toBe(baseTax);
-    expect(afterBanner.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash).not.toBe(baseRev);
+  });
 
-    // Editing a 4-cell Findings row isolates to that row (keeps sibling Findings row & P&L intact).
-    const afterLeaseEdit = resolveWorkbookBasis(
-      build({ leaseStatus: "Resolved" }),
-      undefined,
+  test("deleted imported Cover table is not resurrected from storedSheets, while unimported Cover sheet is kept", () => {
+    const storedSheets: Record<string, string> = {
+      "1": 'Sheet "Cover"\nRow 1: Units | £ thousands',
+      "2": 'Sheet "UnimportedNotes"\nRow 1: Prepared under IFRS',
+      "3": 'Sheet "P&L"\nRow 1: Item | FY25\nRow 2: Revenue | 120',
+    };
+    const coverTable: WorkbookTableInput = {
+      caption: "Cover",
+      headings: [],
+      rows: [
+        {
+          excelRow: 1,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [mkCell("cov-a1", "Units"), mkCell("cov-b1", "£ thousands")],
+        },
+      ],
+    };
+    const pl = plTable(3);
+    // Page 1 (Cover) and Page 3 (P&L) were imported into the Note; Page 2 (UnimportedNotes) was not.
+    const importedPages = new Set(["1", "3"]);
+
+    const withCover = resolveWorkbookBasis(
+      [coverTable, pl],
+      storedSheets,
       new Set(),
+      importedPages,
     );
-    expect(afterLeaseEdit.items.get(workbookItemKey("r4b", 0, "Closed"))?.basisHash).toBe(baseTax);
-    expect(afterLeaseEdit.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash).toBe(baseRev);
+    const withCoverDeleted = resolveWorkbookBasis([pl], storedSheets, new Set(), importedPages);
+
+    const beforeCtx = withCover.items.get(workbookItemKey("pl-b2", 0, "120"))?.context ?? "";
+    const afterCtx = withCoverDeleted.items.get(workbookItemKey("pl-b2", 0, "120"))?.context ?? "";
+    expect(beforeCtx).toContain("£ thousands");
+    expect(beforeCtx).toContain("Prepared under IFRS");
+    // Deleted imported Cover table is NOT resurrected from storedSheets["1"]!
+    expect(afterCtx).not.toContain("£ thousands");
+    // Truly unimported Cover/Notes sheet (page "2") IS kept!
+    expect(afterCtx).toContain("Prepared under IFRS");
+    expect(withCoverDeleted.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash).not.toBe(
+      withCover.items.get(workbookItemKey("pl-b2", 0, "120"))?.basisHash,
+    );
   });
 
   test("numbered row on 2-col Notes invalidates Row 2 on Notes itself as well as P&L", () => {
