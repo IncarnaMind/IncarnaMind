@@ -36,10 +36,16 @@ import { createNodeDeckFiles } from "../../src/core/decks/places";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
-import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
+import {
+  agentsAdapter,
+  buildAgentShim,
+  connectLegacyAgent,
+  resultText,
+  startAgentsCore,
+} from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { citingModel } from "../helpers/citations";
-import { createTempDataFolder } from "../helpers/core";
+import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -2629,10 +2635,13 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         expect(first.request.indexOf(expectedRule)).toBeLessThan(
           first.request.indexOf(unit.slice(0, 12)),
         );
-        // Notice accurately points to read_request, never falsely read_passages.
+        // Notice accurately points to read_request, never falsely read_passages, never "for this question" or "the 1 folders" or "list_minds".
         expect(first.left).toContain("read_request");
         expect(first.left).not.toContain("read_passages");
         expect(first.request).not.toContain("read_passages");
+        expect(first.request).not.toContain("for this question");
+        expect(first.request).not.toContain("the 1 folders");
+        expect(first.request).not.toContain("list_minds");
         // User's instruction (to its very last character) and shape text (when present) are readable whole.
         expect(joined).toContain(instEnd);
         if (withShapeText) expect(joined).toContain(shapeText);
@@ -2674,7 +2683,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(probe2.first.request).toContain(shortSelection);
       expect(probe2.first.request).not.toMatch(/first 0 of|前 0 个/);
       expect(probe2.first.left).toContain("read_request");
-      expect(probe2.first.request).toContain("list_minds");
+      expect(probe2.first.request).not.toContain("list_minds");
       for (const f of folders) expect(probe2.joined).toContain(f.id);
       for (const dId of extraDocIds) expect(probe2.joined).toContain(dId);
 
@@ -2720,6 +2729,12 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         answer: monster,
         why: monster,
         status: "done",
+        found: 7,
+        after: "n:2026-11-30T00:00:00.000Z|cursor-id",
+        next: "doc-next-cursor",
+        nextFrom: 12345,
+        requestId: "44444444-4444-4444-4444-444444444444",
+        left: "Keep this cursor intact.",
         items: Array.from({ length: 400 }, (_, i) => ({
           id: `id-${i}`,
           name: `Folder-${i}-${"x".repeat(120)}`,
@@ -2731,7 +2746,30 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(bounded.id).toBe(sample.id);
       expect(bounded.mindId).toBe(sample.mindId);
       expect(bounded.status).toBe("done");
+      expect(bounded.found).toBe(7);
+      expect(bounded.after).toBe(sample.after);
+      expect(bounded.next).toBe(sample.next);
+      expect(bounded.nextFrom).toBe(12345);
+      expect(bounded.requestId).toBe(sample.requestId);
+      expect(String(bounded.left)).toContain("Keep this cursor intact.");
+      expect(String(bounded.left)).toContain("Shortened");
+      expect(String(bounded.left)).toContain("title");
     }
+    // Numeric `left` (check_mind_yourself / report_check) is never overwritten: notice goes in `more` or `next`.
+    const numericLeftSample = {
+      mindId: "22222222-2222-2222-2222-222222222222",
+      title: monster,
+      task: "task-1",
+      sentences: [],
+      left: 42,
+    };
+    const boundedCheck = ensureResultFits(numericLeftSample) as typeof numericLeftSample & {
+      more?: string;
+    };
+    expect(resultFits(boundedCheck)).toBe(true);
+    expect(boundedCheck.left).toBe(42);
+    expect(boundedCheck.more).toContain("title");
+    expect(boundedCheck.more).toContain("Shortened");
 
     // 2. Live list_sorting and list_minds with 100 long-named Chinese Folders (>35KB) and 220 Tags never overflow bound.
     const sources = await createSourceFolder();
@@ -2756,6 +2794,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     const agent = await connectLegacyAgent(launch);
     const sortingRes = await agent.callTool({ name: "list_sorting", arguments: {} });
     expectWithinBound(sortingRes, "rulingA:list_sorting(220folders+220tags)");
+    const sortingData = structured<{ left?: string }>(sortingRes);
+    expect(sortingData.left).toContain("Shortened");
     const listMindsRes = await agent.callTool({ name: "list_minds", arguments: {} });
     expectWithinBound(listMindsRes, "rulingA:list_minds(220folders)");
     await agent.close();
@@ -2877,6 +2917,464 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       const page = structured<{ sentences: { n: number; text: string }[] }>(res);
       expect(page.sentences.length, `len=${len} must not return empty page`).toBeGreaterThan(0);
     }
+
+    await agent.close();
+  });
+
+  // Item 1: Note names over the bound (9,000 Chinese / 60,000 English chars), alone and among other Notes,
+  // never produce empty list_minds folders/minds or 1-char read_mind pages; full names stay readable via read_mind.
+  it("lists and reads Notes with 9,000-char Chinese and 60,000-char English names at normal page sizes", {
+    timeout: 180_000,
+  }, async () => {
+    for (const cfg of [
+      {
+        language: "zh-CN" as const,
+        longTitle: `标题头${"北".repeat(8_994)}标题尾`,
+        body: `${"北区仓库季度运营盘点记录显示吞吐量保持稳定增长，各班次记录清晰可核对。".repeat(360)}正文尾标`,
+        minPageChars: 5_000,
+        maxPages: 6,
+      },
+      {
+        language: "en" as const,
+        longTitle: `TITLEHEAD-${"LongTitleSegment".repeat(3_748)}-TITLETAIL`,
+        body: `${"Quarterly harbour cargo tonnage and berth turnaround records stayed on schedule. ".repeat(320)}BODYTAIL`,
+        minPageChars: 15_000,
+        maxPages: 8,
+      },
+    ]) {
+      const { core } = await startAgentsCore(replyingModel("ok"));
+      if (cfg.language !== "en") await core.updateSettings({ user: { language: cfg.language } });
+      // Build a 6-deep nested chain of 100-char Folders (>600-char path) to exercise Folder path clipping too.
+      let folder = await core.createLibraryGroup({
+        name:
+          cfg.language === "zh-CN" ? `一级文件夹${"南".repeat(95)}` : `Level1_${"x".repeat(93)}`,
+        description: "Ops",
+      });
+      const chainIds = [folder.id];
+      for (let depth = 2; depth <= 6; depth++) {
+        folder = await core.createLibraryGroup({
+          name:
+            cfg.language === "zh-CN"
+              ? `第${depth}层${"北".repeat(96)}`
+              : `Level${depth}_${"y".repeat(93)}`,
+          description: "Ops",
+          parentId: folder.id,
+        });
+        chainIds.push(folder.id);
+      }
+      // First check the oversized-name Note ALONE in its Folder.
+      const aloneNote = await core.createMind({ title: cfg.longTitle, folderId: folder.id });
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: chainIds,
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      const aloneListRaw = await agent.callTool({ name: "list_minds", arguments: {} });
+      expectWithinBound(aloneListRaw, `${cfg.language}:list_minds(alone-long-title)`);
+      const aloneList = structured<{
+        folders: {
+          id: string;
+          name: string;
+          path?: string;
+          minds: { id: string; title: string }[];
+        }[];
+      }>(aloneListRaw);
+      const deepest = aloneList.folders.find((f) => f.id === folder.id);
+      expect(deepest?.minds.map((m) => m.id)).toContain(aloneNote.id);
+      expect(deepest?.minds[0]?.title.length ?? 0).toBeLessThanOrEqual(201);
+      expect(deepest?.path?.length ?? 0).toBeLessThanOrEqual(401);
+
+      // Write substantial body into the Note and verify read_mind (plain & named) reads at normal page sizes.
+      const namedBefore = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: aloneNote.id, named: true },
+        }),
+      );
+      const half = Math.ceil(cfg.body.length / 2);
+      structured(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: aloneNote.id,
+            version: namedBefore.version,
+            changes: [
+              { paragraph: "¶0+", text: cfg.body.slice(0, half) },
+              { paragraph: "¶+", text: cfg.body.slice(half) },
+            ],
+          },
+        }),
+      );
+      for (const named of [false, true]) {
+        let offset: number | null = 0;
+        let joined = "";
+        let pages = 0;
+        let firstPageChars = 0;
+        while (offset !== null) {
+          const raw = await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: aloneNote.id, offset, ...(named && { named: true }) },
+          });
+          expectWithinBound(
+            raw,
+            `${cfg.language}:read_mind(long-title,named=${named},p${pages + 1})`,
+          );
+          const part = structured<{ title: string; markdown: string; nextOffset: number | null }>(
+            raw,
+          );
+          expect(part.title.length).toBeLessThanOrEqual(201);
+          if (pages === 0) firstPageChars = part.markdown.length;
+          joined += part.markdown;
+          offset = part.nextOffset;
+          pages += 1;
+          expect(pages).toBeLessThanOrEqual(cfg.maxPages);
+        }
+        expect(
+          firstPageChars,
+          `${cfg.language} named=${named} page 1 chars`,
+        ).toBeGreaterThanOrEqual(cfg.minPageChars);
+        // Plain read_mind includes `# <full title>` in markdown so the full Note name stays readable across pages.
+        if (!named) {
+          expect(joined).toContain(cfg.longTitle.slice(0, 40));
+          expect(joined).toContain(cfg.longTitle.slice(-40));
+        }
+        expect(joined).toContain(cfg.body.slice(-20));
+      }
+
+      // Now add sibling Notes alongside the oversized-name Note and verify list_minds lists ALL of them.
+      const siblings: string[] = [aloneNote.id];
+      for (let i = 0; i < 5; i++) {
+        const s = await core.createMind({ title: `Sibling ${i + 1}`, folderId: folder.id });
+        siblings.push(s.id);
+      }
+      const seen = new Set<string>();
+      let after: string | undefined;
+      for (let guard = 0; guard < 10; guard++) {
+        const raw = await agent.callTool({
+          name: "list_minds",
+          arguments: after ? { after } : {},
+        });
+        expectWithinBound(raw, `${cfg.language}:list_minds(among-others,p${guard + 1})`);
+        const data = structured<{
+          folders: { minds: { id: string }[] }[];
+          left?: string;
+        }>(raw);
+        for (const f of data.folders) for (const m of f.minds) seen.add(m.id);
+        if (!data.left?.includes("after")) break;
+        after = parseAfter(data.left);
+      }
+      for (const id of siblings) expect(seen.has(id), `listed ${id}`).toBe(true);
+      await agent.close();
+    }
+  });
+
+  // Items 2 & 3: read_request continuations derive from SQLite (survive app restart and 40 other pairings'
+  // paged requests) and enforce the same live reach check on every page (unsharing a deck's Folder refuses page 2).
+  it("serves read_request continuations across restart and 40 other paged requests, and refuses unshared deck continuations", {
+    timeout: 180_000,
+  }, async () => {
+    const sources = await createSourceFolder();
+    const deckPath = join(sources, "PilotDeck.pptx");
+    await writeFile(deckPath, numberedDeck(2, "zh-CN"));
+    const dataDir = await createTempDataFolder();
+    const deckFiles = createNodeDeckFiles();
+    const keychain = createMemoryKeychain();
+    const boot = async () =>
+      startCore(dataDir, {
+        createChatModel: () => replyingModel("ok"),
+        deckFiles,
+        keychain,
+        agents: await agentsAdapter(dataDir),
+      });
+
+    const core1 = await boot();
+    await core1.updateSettings({ user: { language: "zh-CN" } });
+    const [deck] = await addAndProcess(core1, [deckPath]);
+    if (!deck) throw new Error("Deck missing");
+    const folder = await core1.createLibraryGroup({ name: "Pilot", description: "Pilot" });
+    await core1.assignDocumentGroup(deck.id, folder.id);
+    await core1.setAgentsEnabled(true);
+    const connA = await core1.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const connB = await core1.connectAgent({
+      name: "Codex",
+      folderIds: [folder.id],
+      propose: true,
+    });
+
+    const instEnd = "重启后仍可读的结尾标记";
+    const shapeSecret = "机密幻灯片文本框内容尾标";
+    const longInst = `${"请核对全部季度指标并保持版式统一。".repeat(520).slice(0, 8_920)}${instEnd}`;
+    await core1.askAgent({
+      pairingId: connA.pairing.id,
+      mindId: null,
+      ask: {
+        kind: "deck-edit",
+        documentId: deck.id,
+        slide: 1,
+        shapeId: "3",
+        shapeName: "Summary Box",
+        text: shapeSecret,
+        instruction: longInst,
+      },
+    });
+    const agentA1 = await connectLegacyAgent(connA.launch);
+    const page1 = structured<{
+      request: string;
+      requestId?: string;
+      nextFrom?: number;
+      left?: string;
+    }>(await agentA1.callTool({ name: "read_request", arguments: {} }));
+    expect(page1.requestId).toBeTruthy();
+    expect(page1.nextFrom).toBeTypeOf("number");
+    expect(page1.request).not.toContain(instEnd);
+    await agentA1.close();
+
+    // 40 other paged requests from pairing B in between!
+    const agentB = await connectLegacyAgent(connB.launch);
+    for (let i = 0; i < 40; i++) {
+      await core1.askAgent({
+        pairingId: connB.pairing.id,
+        mindId: null,
+        ask: {
+          kind: "deck-edit",
+          documentId: deck.id,
+          slide: 1,
+          shapeId: "3",
+          shapeName: "Summary Box",
+          text: `Other ${i}`,
+          instruction: `${"其他助手的长指令内容。".repeat(820)}#${i}`,
+        },
+      });
+      const b1 = structured<{ requestId?: string; nextFrom?: number }>(
+        await agentB.callTool({ name: "read_request", arguments: {} }),
+      );
+      expect(b1.requestId).toBeTruthy();
+    }
+    await agentB.close();
+
+    // True app restart: close core1 and start a brand new core2 on the same SQLite dataDir!
+    await core1.close();
+    const core2 = await boot();
+    const agentA2 = await connectLegacyAgent(connA.launch);
+
+    // Continuation page 2 is still served exact after 40 other paged requests + restart!
+    let nextFrom: number | undefined = page1.nextFrom;
+    let rebuilt = page1.request;
+    let pages = 1;
+    while (nextFrom !== undefined && page1.requestId && pages < 8) {
+      const nextRaw = await agentA2.callTool({
+        name: "read_request",
+        arguments: { requestId: page1.requestId, from: nextFrom },
+      });
+      expectWithinBound(nextRaw, `restart:p${pages + 1}`);
+      const nextPage = structured<{ request: string; nextFrom?: number }>(nextRaw);
+      rebuilt += nextPage.request;
+      nextFrom = nextPage.nextFrom;
+      pages += 1;
+    }
+    expect(nextFrom).toBeUndefined();
+    expect(rebuilt).toContain(instEnd);
+    expect(rebuilt).toContain(shapeSecret);
+
+    // Item 3: Unsharing the deck's Folder refuses the continuation page (never leaks slide text!).
+    await core2.updateAgent(connA.pairing.id, { folderIds: [] });
+    const refusedRaw = await agentA2.callTool({
+      name: "read_request",
+      arguments: { requestId: page1.requestId, from: page1.nextFrom },
+    });
+    const refused = refusalText(refusedRaw);
+    expect(refused).not.toContain(shapeSecret);
+    expect(refused).not.toContain(instEnd);
+
+    await agentA2.close();
+    await core2.close();
+  });
+
+  // Item 5: again:true with two identical sentences on one page reports the omitted earlier copy in
+  // unreported and never judges the later copy twice; a copy inserted above mid-pass is never marked done.
+  it("reports omitted identical sentences in again:true and keeps copies inserted above mid-pass pending", {
+    timeout: 180_000,
+  }, async () => {
+    const sources = await createSourceFolder();
+    const docPath = await writeSourceFile(sources, "Depot.md", minutes("en", 1, 2_000));
+    const { core } = await startAgentsCore(replyingModel("ok"));
+    const [doc] = await addAndProcess(core, [docPath]);
+    const folder = await core.createLibraryGroup({ name: "Ops", description: "Ops" });
+    if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    // Scenario A: two identical sentences on one page.
+    const dup = "South quay handled 18 cargo barges during March.";
+    const noteA = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Duplicate Copies",
+          markdown: `${dup}\n\n${dup}\n\nNorth crane opened in April.`,
+          folderId: folder.id,
+        },
+      }),
+    );
+    // Initial check marks all 3 sentences so every sentence carries a previous pass verdict.
+    const initA = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteA.mindId } }),
+    );
+    expect(initA.sentences).toHaveLength(3);
+    await agent.callTool({
+      name: "report_check",
+      arguments: {
+        mindId: noteA.mindId,
+        task: initA.task,
+        results: initA.sentences.map((s) => ({ n: s.n, verdict: "not found", cites: [] })),
+      },
+    });
+
+    // Start again:true; report ONLY the later identical copy (n=2) and n=3, omitting earlier copy n=1.
+    const againA1 = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: noteA.mindId, again: true },
+      }),
+    );
+    expect(againA1.sentences).toHaveLength(3);
+    const repPartial = structured<{ marked: number; unreported: number[] }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: noteA.mindId,
+          task: againA1.task,
+          results: [
+            { n: 2, verdict: "not found", cites: [] },
+            { n: 3, verdict: "not found", cites: [] },
+          ],
+        },
+      }),
+    );
+    expect(repPartial.unreported).toEqual([1]);
+
+    // Next check_mind_yourself({ again: true }) must hand ONLY the omitted earlier copy (n=1), NOT n=2 again.
+    const againA2 = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: noteA.mindId, again: true },
+      }),
+    );
+    expect(againA2.sentences.map((s) => s.n)).toEqual([1]);
+    const repRest = structured<{ marked: number; unreported: number[] }>(
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: noteA.mindId,
+          task: againA2.task,
+          results: [{ n: 1, verdict: "not found", cites: [] }],
+        },
+      }),
+    );
+    expect(repRest.unreported).toEqual([]);
+
+    // Scenario B: copy inserted above mid-pass during an overflowing again:true pass.
+    const repeatedLine = `SharedMetric: ${(SENTENCES.en[0] ?? "").replace(/\.$/, "")}, ${"detail verified across quarterly depot audit records".repeat(6)}.`;
+    const sentences80 = Array.from({ length: 80 }, (_, i) =>
+      i === 0
+        ? repeatedLine
+        : `Row_${String(i + 1).padStart(3, "0")}: ${(SENTENCES.en[i % 5] ?? "").replace(/\.$/, "")}, ${"detail verified across quarterly depot audit records".repeat(6)}.`,
+    );
+    const noteB = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Inserted Copy Mid-Pass",
+          markdown: sentences80.join("\n\n"),
+          folderId: folder.id,
+        },
+      }),
+    );
+    for (;;) {
+      const p = structured<{
+        task: string;
+        sentences: { n: number }[];
+        more?: string;
+      }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteB.mindId } }),
+      );
+      if (p.sentences.length === 0) break;
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: noteB.mindId,
+          task: p.task,
+          results: p.sentences.map((s) => ({ n: s.n, verdict: "not found", cites: [] })),
+        },
+      });
+      if (!p.more) break;
+    }
+
+    // Start again:true, finish page 1 (which includes repeatedLine), then insert an identical copy at ¶0+!
+    const bp1 = structured<{ task: string; sentences: { n: number }[]; more?: string }>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: noteB.mindId, again: true },
+      }),
+    );
+    expect(bp1.more).toBeTruthy();
+    await agent.callTool({
+      name: "report_check",
+      arguments: {
+        mindId: noteB.mindId,
+        task: bp1.task,
+        results: bp1.sentences.map((s) => ({ n: s.n, verdict: "not found", cites: [] })),
+      },
+    });
+    const namedB = structured<{ version: string }>(
+      await agent.callTool({ name: "read_mind", arguments: { mindId: noteB.mindId, named: true } }),
+    );
+    await agent.callTool({
+      name: "propose_changes",
+      arguments: {
+        mindId: noteB.mindId,
+        version: namedB.version,
+        changes: [{ paragraph: "¶0+", text: repeatedLine }],
+      },
+    });
+
+    // Continue again:true to completion and assert the newly inserted copy (n=1) IS handed to be judged!
+    const judgedLater: string[] = [];
+    for (let guard = 0; guard < 10; guard++) {
+      const bp = structured<{
+        task: string;
+        sentences: { n: number; text: string }[];
+        more?: string;
+      }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: noteB.mindId, again: true },
+        }),
+      );
+      if (bp.sentences.length === 0) break;
+      for (const s of bp.sentences) judgedLater.push(s.text);
+      await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: noteB.mindId,
+          task: bp.task,
+          results: bp.sentences.map((s) => ({ n: s.n, verdict: "not found", cites: [] })),
+        },
+      });
+      if (!bp.more) break;
+    }
+    expect(judgedLater).toContain(repeatedLine);
 
     await agent.close();
   });

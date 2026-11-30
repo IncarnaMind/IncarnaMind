@@ -8209,9 +8209,19 @@ export const zhCN = {
   "agents.request.left":
     "未包含完整请求：还剩 {count} 个字符。调用 read_request 并把 requestId 设为“{requestId}”、from 设为 {from} 即可读取其余内容。",
   "agents.request.scopeMore":
-    "调用 read_request 并把 requestId 设为“{requestId}”、from 设为 {from} 查看其余内容，或调用 list_minds",
+    "调用 read_request 并把 requestId 设为“{requestId}”、from 设为 {from} 查看其余内容",
   "agents.request.fromUnknown":
     "找不到对应的请求续页：请不带 requestId 和 from 调用 read_request 读取待处理请求。",
+  "agents.result.shortened": "为免结果过长，已缩短以下字段：{fields}。{where}",
+  "agents.result.whereNote": "调用 read_mind 可读取完整笔记，或在 IncarnaMind 中查看完整名称。",
+  "agents.result.whereDocument":
+    "调用 read_passages（演示文稿用 read_deck）可读取完整文档，或在 IncarnaMind 中查看完整名称。",
+  "agents.result.whereCanvas": "调用 read_canvas 可读取完整页面，或在 IncarnaMind 中查看。",
+  "agents.result.whereApp": "请在 IncarnaMind 中查看完整内容。",
+  "agents.mind.listCantFit.one":
+    "有 1 篇笔记即使缩短后也超出结果大小限制：请在 IncarnaMind 中打开，或用 read_mind 按 mindId 读取。",
+  "agents.mind.listCantFit.other":
+    "有 {count} 篇笔记即使缩短后也超出结果大小限制：请在 IncarnaMind 中查看，或用 read_mind 按 mindId 读取。",
   "agents.mind.listLeft.one":
     "为免结果过长，还有 1 篇笔记没有列出：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.mind.listLeft.other":
@@ -9454,8 +9464,22 @@ export const zhCN = {
   "agents.ask.request.scope": "只在 IncarnaMind 的以下文件夹和文档范围内查找：{items}。",
   "agents.ask.request.scopePartial":
     "只在 IncarnaMind 的以下文件夹和文档范围内查找：{items}（另有 {count} 项未在此列出；{how}）。",
-  "agents.ask.request.scopeCountOnly":
+  "agents.ask.request.scopeCountOnly.folder":
+    "只在 IncarnaMind 中选定的这个文件夹范围内查找（{how}）。",
+  "agents.ask.request.scopeCountOnly.document":
+    "只在 IncarnaMind 中选定的这篇文档范围内查找（{how}）。",
+  "agents.ask.request.scopeCountOnly.other":
     "只在 IncarnaMind 中选定的 {count} 个文件夹和文档范围内查找（{how}）。",
+  "agents.ask.request.scopeForRequest":
+    "本次请求只在 IncarnaMind 的以下文件夹和文档范围内查找：{items}。",
+  "agents.ask.request.scopeForRequestPartial":
+    "本次请求只在 IncarnaMind 的以下文件夹和文档范围内查找：{items}（另有 {count} 项未在此列出；{how}）。",
+  "agents.ask.request.scopeForRequestCountOnly.folder":
+    "本次请求只在 IncarnaMind 中选定的这个文件夹范围内查找（{how}）。",
+  "agents.ask.request.scopeForRequestCountOnly.document":
+    "本次请求只在 IncarnaMind 中选定的这篇文档范围内查找（{how}）。",
+  "agents.ask.request.scopeForRequestCountOnly.other":
+    "本次请求只在 IncarnaMind 中选定的 {count} 个文件夹和文档范围内查找（{how}）。",
   "agents.ask.request.item": "{name}（{idName}：{id}）",
   "agents.ask.request.check":
     "我这条消息说的是我在 IncarnaMind 中的笔记{title}（mindId：{mindId}）。请对照我的文档，逐句核对这篇笔记：先用 check_mind_yourself，再用 report_check 交回你的结果。最后告诉我哪些句子需要留意。",

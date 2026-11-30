@@ -691,14 +691,14 @@ export function createAgents(options: AgentsOptions) {
     workings: createAgentWorkings(),
     handOverTurns: createHandOverTurns(),
     versions: new Map(),
-    pagedRequests: new Map(),
     passageCites: createPassageCiteRegistry(),
     citations,
     requests: {
       ofPairing: requests.ofPairing,
+      byId: requests.byId,
       forMind: requests.forMind,
-      markRead: (id, text) => {
-        const read = requests.markRead(id, text);
+      markRead: (id, text, named) => {
+        const read = requests.markRead(id, text, named);
         if (read) options.requested(shownRequest(read));
         return read;
       },

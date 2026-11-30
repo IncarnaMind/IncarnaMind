@@ -477,6 +477,7 @@ export function createAgentSorting(
     });
     let shownFolders = folders;
     let shownTags = tags;
+    const trimmedLists: string[] = [];
     if (!resultFits(makeEnvelope(shownFolders, shownTags), bound)) {
       const fFit = fitWhile(folders.length, (n) => makeEnvelope(folders.slice(0, n), []), bound);
       shownFolders = folders.slice(0, fFit.count);
@@ -486,6 +487,8 @@ export function createAgentSorting(
         bound,
       );
       shownTags = tags.slice(0, tFit.count);
+      if (shownFolders.length < folders.length) trimmedLists.push("folders");
+      if (shownTags.length < tags.length) trimmedLists.push("tags");
     }
     const base = resultSize(makeEnvelope(shownFolders, shownTags));
     let size = { tokens: base.tokens, bytes: base.bytes };
@@ -553,6 +556,10 @@ export function createAgentSorting(
       documents.push(doc);
       size = { tokens: size.tokens + cost.tokens + 1, bytes: size.bytes + cost.bytes + 1 };
     }
+    const listNotice =
+      trimmedLists.length > 0
+        ? `Shortened ${trimmedLists.join(", ")} to fit the result size limit. See all Folders and Tags in IncarnaMind.`
+        : undefined;
     return ensureResultFits(
       {
         ...extra,
@@ -561,6 +568,7 @@ export function createAgentSorting(
         folders: shownFolders,
         tags: shownTags,
         next: slice.length > documents.length ? (documents.at(-1)?.id ?? null) : null,
+        ...(listNotice !== undefined && { left: listNotice }),
       },
       bound,
     );

@@ -109,7 +109,7 @@ export interface CheckTask {
    * their words changed are refused.
    */
   task: string;
-  sentences: { n: number; text: string; row?: string; column?: string }[];
+  sentences: { n: number; text: string; id?: string; row?: string; column?: string }[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
   /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
@@ -319,6 +319,10 @@ interface GivenTask {
   sentences: readonly GivenSentence[];
   /** Each sentence's number, in `sentences`' order: from 1, or on from a shared check's last draw. */
   numbers: readonly number[];
+  /** True when the task was created with `again: true` to re-judge already-checked sentences (#3941). */
+  every: boolean;
+  /** Numbers of sentences in this task that have already landed in this pass (#3941). */
+  landedNs: Set<number>;
   /** The sentences whose explanation this check asked for again in the Note's language (#3886). */
   explainAsked: Set<string>;
 }
@@ -451,6 +455,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     mindId: string,
     sentences: readonly Line[],
     numbers: readonly number[],
+    every = false,
   ) => {
     given.delete(task);
     given.set(task, {
@@ -462,6 +467,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         said,
       })),
       numbers,
+      every,
+      landedNs: new Set(),
       explainAsked: new Set(),
     });
     for (const oldest of given.keys()) {
@@ -559,7 +566,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           share.left = notHeld.length - sentences.length;
         }
         const grids = new Map<Y.XmlElement, TableLayout>();
-        keep(task, mindId, sentences, numbers);
+        keep(task, mindId, sentences, numbers, every);
         const sheets = verification?.sheets
           ? Object.entries(verification.sheets)
               .sort(([a], [b]) => Number(a) - Number(b))
@@ -572,6 +579,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             sentences: sentences.map((sentence, index) => ({
               n: numbers[index] ?? index + 1,
               text: sentence.said,
+              id: lineId(sentence),
               // A file's row is given whole with its headings.
               ...(verification === null && cellHeadings(sentence.element, grids)),
             })),
@@ -925,9 +933,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           marked++;
           landedResult.add(each.n);
         }
-        const unreported = sentences.flatMap((sentence, index) =>
-          reported.has(numberOf(index)) || !stillOpen(sentence) ? [] : [numberOf(index)],
-        );
+        if (kept?.mindId === mindId) {
+          for (const n of landedResult) kept.landedNs.add(n);
+        }
+        const unreported = sentences.flatMap((sentence, index) => {
+          const n = numberOf(index);
+          if (reported.has(n)) return [];
+          if (kept?.mindId === mindId && kept.every) {
+            return kept.landedNs.has(n) ? [] : [n];
+          }
+          return stillOpen(sentence) ? [n] : [];
+        });
         for (const [index, sentence] of sentences.entries()) {
           if (share && landedResult.has(numberOf(index))) share.landed.add(lineId(sentence));
         }

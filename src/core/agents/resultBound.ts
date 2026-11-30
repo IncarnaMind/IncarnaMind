@@ -83,8 +83,11 @@ export function fitWhile<R extends object>(
   return { result: build(low), count: low };
 }
 
-/** Keys holding IDs, cursors or enum labels that must stay intact while oversized prose/names shrink. */
-const KEPT_KEYS = new Set([
+/**
+ * Keys holding IDs, cursors, continuation handles, counts or enum labels that `ensureResultFits`
+ * must never shorten (#3941).
+ */
+const PROTECTED_KEYS = new Set([
   "id",
   "mindId",
   "documentId",
@@ -108,53 +111,62 @@ const KEPT_KEYS = new Set([
   "lastParagraph",
   "group",
   "cell",
+  "after",
+  "next",
+  "nextSlides",
+  "nextOffset",
+  "nextFrom",
+  "nextFromShape",
+  "from",
+  "written",
+  "shown",
+  "verdict",
+  "left",
 ]);
-
-const HARD_KEPT_KEYS = new Set(["status", "kind", "check", "result", "shown"]);
 
 function mapValue(
   value: unknown,
   key: string | null,
+  parentKey: string | null,
   stringCap: number | null,
   arrayCap: number | null,
-  keepIds: boolean,
+  cutFields: Set<string>,
 ): unknown {
   if (typeof value === "string") {
     if (stringCap === null) return value;
-    const exempt = keepIds ? KEPT_KEYS : HARD_KEPT_KEYS;
-    if (key !== null && exempt.has(key)) return value;
+    if (key !== null && PROTECTED_KEYS.has(key)) return value;
     if (value.length <= stringCap) return value;
+    cutFields.add(key ?? parentKey ?? "text");
     return stringCap === 0 ? "…" : `${safeSlice(value, stringCap)}…`;
   }
   if (Array.isArray(value)) {
-    const sliced = arrayCap === null || value.length <= arrayCap ? value : value.slice(0, arrayCap);
-    return sliced.map((item) => mapValue(item, null, stringCap, arrayCap, keepIds));
+    const trimmed = arrayCap !== null && value.length > arrayCap;
+    if (trimmed) cutFields.add(key ?? parentKey ?? "items");
+    const sliced = trimmed ? value.slice(0, arrayCap) : value;
+    return sliced.map((item) =>
+      mapValue(item, null, key ?? parentKey, stringCap, arrayCap, cutFields),
+    );
   }
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = mapValue(v, k, stringCap, arrayCap, keepIds);
+      out[k] = mapValue(v, k, key ?? parentKey, stringCap, arrayCap, cutFields);
     }
     return out;
   }
   return value;
 }
 
-function maxLengths(
-  value: unknown,
-  key: string | null,
-  keepIds: boolean,
-): { str: number; arr: number } {
+function maxLengths(value: unknown, key: string | null): { str: number; arr: number } {
   if (typeof value === "string") {
-    const exempt = keepIds ? KEPT_KEYS : HARD_KEPT_KEYS;
-    if (key !== null && exempt.has(key)) return { str: 0, arr: 0 };
+    if (key !== null && PROTECTED_KEYS.has(key)) return { str: 0, arr: 0 };
     return { str: value.length, arr: 0 };
   }
   if (Array.isArray(value)) {
     let str = 0;
     let arr = value.length;
     for (const item of value) {
-      const sub = maxLengths(item, null, keepIds);
+      const sub = maxLengths(item, null);
       if (sub.str > str) str = sub.str;
       if (sub.arr > arr) arr = sub.arr;
     }
@@ -164,7 +176,7 @@ function maxLengths(
     let str = 0;
     let arr = 0;
     for (const [k, v] of Object.entries(value)) {
-      const sub = maxLengths(v, k, keepIds);
+      const sub = maxLengths(v, k);
       if (sub.str > str) str = sub.str;
       if (sub.arr > arr) arr = sub.arr;
     }
@@ -173,39 +185,69 @@ function maxLengths(
   return { str: 0, arr: 0 };
 }
 
+/** Where the full value lives when `ensureResultFits` had to shorten a field (#3941). */
+export function defaultCutNotice(
+  fields: readonly string[],
+  target: Record<string, unknown>,
+): string {
+  const list = fields.join(", ");
+  const where =
+    "mindId" in target || "folders" in target
+      ? "Read the full Note with read_mind or see the full name in IncarnaMind."
+      : "documentId" in target ||
+          "passageId" in target ||
+          "passages" in target ||
+          "slides" in target
+        ? "Read the full Document with read_passages (or read_deck for slides), or see the full name in IncarnaMind."
+        : "canvasId" in target
+          ? "Read the full Canvas with read_canvas or see it in IncarnaMind."
+          : "See the full item in IncarnaMind.";
+  return `Shortened ${list} to fit the result size limit. ${where}`;
+}
+
+function withCutNotice<R extends object>(
+  shaped: R,
+  cutFields: ReadonlySet<string>,
+  describeCut: (fields: readonly string[], target: Record<string, unknown>) => string,
+): R {
+  if (cutFields.size === 0) return shaped;
+  const rec = shaped as Record<string, unknown>;
+  const notice = describeCut([...cutFields], rec);
+  const slot = typeof rec.left === "number" ? ("sentences" in rec ? "more" : "next") : "left";
+  const prior = typeof rec[slot] === "string" && rec[slot] !== "" ? (rec[slot] as string) : null;
+  return { ...rec, [slot]: prior ? `${prior} ${notice}` : notice } as R;
+}
+
 /**
  * Guarantees a Tool result stays within `bound` even when a fixed field (a huge Document name,
  * Note title, Folder name, or long list of Folders/Tags) exceeds the bound on its own (#3941).
- * Preserves the exact schema shape and touches nothing when `result` already fits.
+ * Never shortens counts, cursors, `from`/`nextFrom`, IDs, or `requestId`; names every field it
+ * shortens in the result along with where the whole lives, and touches nothing when `result` fits.
  */
 export function ensureResultFits<R extends object>(
   result: R,
   bound: ResultBound = DEFAULT_RESULT_BOUND,
+  describeCut: (
+    fields: readonly string[],
+    target: Record<string, unknown>,
+  ) => string = defaultCutNotice,
 ): R {
   if (resultFits(result, bound)) return result;
-  const { str: maxStr, arr: maxArr } = maxLengths(result, null, true);
+  const build = (stringCap: number | null, arrayCap: number | null): R => {
+    const cutFields = new Set<string>();
+    const mapped = mapValue(result, null, null, stringCap, arrayCap, cutFields) as R;
+    return withCutNotice(mapped, cutFields, describeCut);
+  };
+  const { str: maxStr, arr: maxArr } = maxLengths(result, null);
   if (maxStr > 0) {
-    const byStrings = fitWhile(
-      maxStr,
-      (cap) => mapValue(result, null, cap, null, true) as R,
-      bound,
-    );
+    const byStrings = fitWhile(maxStr, (cap) => build(cap, null), bound);
     if (resultFits(byStrings.result, bound)) return byStrings.result;
   }
   if (maxArr > 0) {
-    const byArrays = fitWhile(
-      maxArr,
-      (cap) => mapValue(result, null, Math.min(maxStr, 256), cap, true) as R,
-      bound,
-    );
+    const byArrays = fitWhile(maxArr, (cap) => build(Math.min(maxStr, 256), cap), bound);
     if (resultFits(byArrays.result, bound)) return byArrays.result;
-    const byArraysTight = fitWhile(
-      maxArr,
-      (cap) => mapValue(result, null, 0, cap, true) as R,
-      bound,
-    );
+    const byArraysTight = fitWhile(maxArr, (cap) => build(0, cap), bound);
     if (resultFits(byArraysTight.result, bound)) return byArraysTight.result;
   }
-  const { str: anyStr } = maxLengths(result, null, false);
-  return fitWhile(anyStr, (cap) => mapValue(result, null, cap, 0, false) as R, bound).result;
+  return build(0, 0);
 }

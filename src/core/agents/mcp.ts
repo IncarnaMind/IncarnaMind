@@ -398,6 +398,7 @@ export function createAgentServer(
         shown: z.literal(true),
         document: z.string(),
         location,
+        left,
       }),
       // It opens a window on the User's screen, and changes nothing.
       annotations: { ...READ_ONLY, idempotentHint: false },
@@ -428,6 +429,7 @@ export function createAgentServer(
         next: z.string().nullable(),
         tagsOnly: z.literal(true).optional(),
         note: z.string().optional(),
+        left,
       }),
       annotations: READ_ONLY,
     },
