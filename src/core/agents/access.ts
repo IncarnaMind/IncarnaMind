@@ -203,6 +203,12 @@ import {
   whole,
 } from "./refusals";
 import type { AgentRequests, RequestNamed } from "./requests";
+import {
+  packWorkbookSheets,
+  SHEET_PARTS_DONE_NOTICE,
+  SHEET_RESULT_MAX_BYTES,
+  sheetContinuationNotice,
+} from "./sheetParts";
 import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
@@ -504,6 +510,8 @@ export interface AgentCheckMindInput {
 export interface AgentCheckYourselfInput extends AgentCheckMindInput {
   /** Every sentence, its result or not: the agent judges the Note again. */
   again?: boolean;
+  /** Row offset from `sheetsNext` to read the next part of a large workbook's sheets before judging (#3974). */
+  sheetsFrom?: number;
 }
 
 /** A claim of a checked Note that needs a look, isn't checked or can be cited. */
@@ -598,6 +606,8 @@ export interface AgentCheckTask {
   left?: number;
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
+  /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
+  sheetsNext?: number;
   /** With no sentence left, the results the Note holds (#3465). */
   checked?: AgentCheckedNote;
 }
@@ -651,6 +661,8 @@ export interface AgentReported {
   left?: number;
   /** Updated workbook sheet context when the sheets changed since the last draw (#3920). */
   sheets?: string[];
+  /** When present, pass as `sheetsFrom` to `check_mind_yourself` to read remaining sheet parts before judging (#3974). */
+  sheetsNext?: number;
 }
 
 /** Code to run over a sheet's or CSV file's rows, or the Library's lists, as `run_analysis` takes it. */
@@ -824,10 +836,10 @@ const NEXT_DRAW = 10;
 /** The Passages a search for a drawn sentence's words gives it, beside those its Citations quote. */
 const SEARCHED_PASSAGES = 3;
 /**
- * The most of a drawn task's result, in UTF-8 bytes: Claude Code keeps a tool's result of about
- * 50 KB in a file, which a sealed check may not read (#3946).
+ * The most of a drawn task's result, in UTF-8 bytes: matches `#3941` Tool result bound so no
+ * agent app truncates or saves the result to a file (#3946, #3974).
  */
-const DRAWN_RESULT_BYTES = 36_000;
+const DRAWN_RESULT_BYTES = SHEET_RESULT_MAX_BYTES;
 /** The most Documents `list_minds` names in one Folder; `documents` counts them all. */
 export const MAX_LISTED_DOCUMENTS = 50;
 /** How many times `check_mind` reads its record while what the agent reaches changes under it. */
@@ -1056,6 +1068,12 @@ export interface AgentAccessDeps {
     libraryVersion?: string | null,
     draw?: { share: CheckShare; most: number },
   ): Judged<CheckTask>;
+  /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
+  checkSheets?(
+    mindId: string,
+    documentIds: ReadonlySet<string>,
+    libraryVersion?: string | null,
+  ): Judged<{ sheets: string[]; framingSheets: string[] }>;
   /** Marks a task's sentences with what the agent `agent` judged of them. */
   landJudged(
     mindId: string,
@@ -1070,6 +1088,8 @@ export interface AgentAccessDeps {
   giveBack(task: string, share: CheckShare): void;
   /** Keeps a drawn task's first `kept` sentences and gives the rest back to its share. */
   trim(mindId: string, task: string, share: CheckShare, kept: number): void;
+  /** Keeps a direct task's first `kept` sentences when a large workbook is bounded (#3974). */
+  trimTask?(mindId: string, task: string, kept: number): void;
   /**
    * What a Note's checks found, sentence by sentence, as its check record lists them for an agent
    * that reaches `reach` and the Library lists at `libraryVersion` (null when it has no grant).
@@ -2615,6 +2635,7 @@ export function createAgentAccess(
       sentences: AgentCheckSentence[];
       passages: AgentCheckPassage[];
       sheets?: string[];
+      framingSheets?: string[];
     }>
   > => {
     const take = (most: number) =>
@@ -2629,10 +2650,11 @@ export function createAgentAccess(
         : drawn;
     }
     draws += 1;
-    const { task, sheets } = drawn.value;
+    const { task, sheets, framingSheets } = drawn.value;
     const sheetsKey = sheets ? JSON.stringify(sheets) : null;
     const sentSheets =
       sheets && (includeUnchangedSheets || sheetsKey !== lastSheetsKey) ? sheets : undefined;
+    const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
     heldTask = task;
     tasksGiven.push(task);
     let read: Awaited<ReturnType<typeof withPassages>>;
@@ -2644,12 +2666,25 @@ export function createAgentAccess(
       if (heldTask === task) heldTask = null;
       throw error;
     }
-    const fit = fitted(read, Math.max(0, room - (sentSheets ? bytesOf(sentSheets) : 0)));
+    const sheetsBytes = sentSheets ? bytesOf(sentSheets) : 0;
+    const sentenceRoom =
+      sentSheets && sheetsBytes > room / 2
+        ? Math.max(0, Math.floor(room / 2))
+        : Math.max(0, room - sheetsBytes);
+    const fit = fitted(read, sentenceRoom);
     if (fit.sentences.length < drawn.value.sentences.length) {
       deps.trim(mindId, task, share, fit.sentences.length);
     }
     if (sentSheets) lastSheetsKey = sheetsKey;
-    return { ok: true, value: { task, ...fit, ...(sentSheets && { sheets: sentSheets }) } };
+    return {
+      ok: true,
+      value: {
+        task,
+        ...fit,
+        ...(sentSheets && { sheets: sentSheets }),
+        ...(sentFramingSheets && { framingSheets: sentFramingSheets }),
+      },
+    };
   };
 
   /**
@@ -5908,6 +5943,66 @@ export function createAgentAccess(
         async (pairing, hears) => {
           notStopped(hears);
           const mind = noteToCheck(pairing, input?.mindId);
+          const scopeMindId =
+            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
+          const sheetsFrom =
+            typeof input?.sheetsFrom === "number" &&
+            Number.isInteger(input.sheetsFrom) &&
+            input.sheetsFrom >= 0
+              ? input.sheetsFrom
+              : undefined;
+          if (sheetsFrom !== undefined) {
+            const loaded = deps.checkSheets
+              ? deps.checkSheets(
+                  mind.id,
+                  checkReach(pairing),
+                  libraryVersionOf(pairing, scopeMindId),
+                )
+              : (() => {
+                  const found = deps.checkTask(
+                    mind.id,
+                    checkReach(pairing),
+                    false,
+                    libraryVersionOf(pairing, scopeMindId),
+                  );
+                  return found.ok
+                    ? {
+                        ok: true as const,
+                        value: {
+                          sheets: found.value.sheets ?? [],
+                          framingSheets: found.value.framingSheets ?? found.value.sheets ?? [],
+                        },
+                      }
+                    : found;
+                })();
+            if (!loaded.ok) throw notJudged(loaded.reason, mind);
+            const buildPart = (
+              partSheets: string[],
+              sheetsNext: number | undefined,
+            ): AgentCheckTask => ({
+              mindId: mind.id,
+              title: mindName(mind),
+              task: heldTask ?? "",
+              sentences: [],
+              how:
+                sheetsNext !== undefined
+                  ? sheetContinuationNotice(sheetsNext)
+                  : SHEET_PARTS_DONE_NOTICE,
+              ...(partSheets.length > 0 && { sheets: partSheets }),
+              ...(sheetsNext !== undefined && { sheetsNext }),
+            });
+            const packed = packWorkbookSheets({
+              sheets: loaded.value.sheets,
+              framingSheets: loaded.value.framingSheets,
+              from: sheetsFrom,
+              buildResult: buildPart,
+            });
+            return {
+              result: buildPart(packed.sheets, packed.sheetsNext),
+              count: 0,
+              documentIds: [],
+            };
+          }
           const share = grant?.kind === "check" ? grant.share : undefined;
           if (share) {
             if (heldTask) deps.giveBack(heldTask, share);
@@ -5924,27 +6019,51 @@ export function createAgentAccess(
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind);
             workOut.checks(pairing.id, mind.id);
-            const { task, sentences, passages, sheets } = drawn.value;
+            const { task, sentences, passages, sheets, framingSheets } = drawn.value;
             // A Note with nothing to check is answered from its marks, below, as by the link.
             if (sentences.length > 0 || share.all.size > 0) {
+              const buildShared = (
+                partSheets: string[] | undefined,
+                sheetsNext: number | undefined,
+              ): AgentCheckTask => ({
+                mindId: mind.id,
+                title: mindName(mind),
+                task,
+                sentences,
+                ...(sentences.length > 0
+                  ? {
+                      passages,
+                      left: share.left,
+                      how:
+                        sheetsNext !== undefined
+                          ? `${sheetContinuationNotice(sheetsNext)}\n\n${how}`
+                          : how,
+                      ...(partSheets && partSheets.length > 0 && { sheets: partSheets }),
+                      ...(sheetsNext !== undefined && { sheetsNext }),
+                    }
+                  : { how: t("agents.check.allGiven") }),
+              });
+              const result =
+                sentences.length > 0 && sheets && sheets.length > 0
+                  ? (() => {
+                      const packed = packWorkbookSheets({
+                        sheets,
+                        framingSheets: framingSheets ?? sheets,
+                        from: undefined,
+                        buildResult: (partSheets, sheetsNext) =>
+                          buildShared(partSheets, sheetsNext),
+                      });
+                      return buildShared(packed.sheets, packed.sheetsNext);
+                    })()
+                  : buildShared(sheets, undefined);
               return {
-                result: {
-                  mindId: mind.id,
-                  title: mindName(mind),
-                  task,
-                  sentences,
-                  ...(sentences.length > 0
-                    ? { passages, left: share.left, how, ...(sheets && { sheets }) }
-                    : { how: t("agents.check.allGiven") }),
-                },
+                result,
                 count: sentences.length,
                 documentIds: [...new Set(passages.map((each) => each.documentId))],
                 effects: [...effects, READ_DOCUMENTS],
               };
             }
           }
-          const scopeMindId =
-            grant?.kind === "check" && grant.reply ? grant.reply.scopeMindId : mind.id;
           const found = deps.checkTask(
             mind.id,
             checkReach(pairing),
@@ -5953,24 +6072,98 @@ export function createAgentAccess(
           );
           if (!found.ok) throw notJudged(found.reason, mind);
           workOut.checks(pairing.id, mind.id);
-          const { task, sentences, sheets } = found.value;
-          const given = {
+          const { task, sentences, sheets, framingSheets } = found.value;
+          const baseHow = howToJudge(mind.folderId);
+          const buildDirect = (
+            howText: string,
+            partSentences: AgentCheckSentence[],
+            partSheets: string[] | undefined,
+            sheetsNext: number | undefined,
+            left?: number,
+            checked?: AgentCheckedNote,
+          ): AgentCheckTask => ({
             mindId: mind.id,
             title: mindName(mind),
             task,
-            sentences,
-            ...(sheets && { sheets }),
-          };
+            sentences: partSentences,
+            how: howText,
+            ...(left !== undefined && left > 0 && { left }),
+            ...(partSheets && partSheets.length > 0 && { sheets: partSheets }),
+            ...(sheetsNext !== undefined && { sheetsNext }),
+            ...(checked && { checked }),
+          });
           if (sentences.length > 0) {
+            const result =
+              sheets && sheets.length > 0
+                ? (() => {
+                    let keptSentences = sentences;
+                    let leftCount: number | undefined;
+                    // When a large workbook's sentences alone leave too little room for Part 1 of
+                    // `sheets`, keep the prefix that fits half the remaining budget and trim the task.
+                    const maxSentenceBytes = Math.max(
+                      2_000,
+                      Math.floor(
+                        (SHEET_RESULT_MAX_BYTES -
+                          bytesOf(baseHow) -
+                          bytesOf(mindName(mind)) -
+                          1_000) /
+                          2,
+                      ),
+                    );
+                    if (
+                      deps.trimTask &&
+                      keptSentences.length > 1 &&
+                      bytesOf(keptSentences) > maxSentenceBytes
+                    ) {
+                      let used = 2;
+                      let kept = 0;
+                      for (const sentence of keptSentences) {
+                        const cost = bytesOf(sentence) + 1;
+                        if (kept > 0 && used + cost > maxSentenceBytes) break;
+                        used += cost;
+                        kept += 1;
+                      }
+                      if (kept < keptSentences.length) {
+                        deps.trimTask(mind.id, task, kept);
+                        leftCount = keptSentences.length - kept;
+                        keptSentences = keptSentences.slice(0, kept);
+                      }
+                    }
+                    const packed = packWorkbookSheets({
+                      sheets,
+                      framingSheets: framingSheets ?? sheets,
+                      from: undefined,
+                      buildResult: (partSheets, sheetsNext) =>
+                        buildDirect(
+                          sheetsNext !== undefined
+                            ? `${sheetContinuationNotice(sheetsNext)}\n\n${baseHow}`
+                            : baseHow,
+                          keptSentences,
+                          partSheets,
+                          sheetsNext,
+                          leftCount,
+                        ),
+                    });
+                    return buildDirect(
+                      packed.sheetsNext !== undefined
+                        ? `${sheetContinuationNotice(packed.sheetsNext)}\n\n${baseHow}`
+                        : baseHow,
+                      keptSentences,
+                      packed.sheets,
+                      packed.sheetsNext,
+                      leftCount,
+                    );
+                  })()
+                : buildDirect(baseHow, sentences, sheets, undefined);
             return {
-              result: { ...given, how: howToJudge(mind.folderId) },
-              count: sentences.length,
+              result,
+              count: result.sentences.length,
               documentIds: [],
             };
           }
           if (grant?.kind === "check" && grant.reply) {
             return {
-              result: { ...given, how: t("agents.check.nothingLeft") },
+              result: buildDirect(t("agents.check.nothingLeft"), sentences, sheets, undefined),
               count: 0,
               documentIds: [],
               effects,
@@ -5980,7 +6173,14 @@ export function createAgentAccess(
           const { note, read } = await checkedNote(mind.id);
           notStopped(hears);
           return {
-            result: { ...given, how: t("agents.check.nothingLeft"), checked: note },
+            result: buildDirect(
+              t("agents.check.nothingLeft"),
+              sentences,
+              sheets,
+              undefined,
+              undefined,
+              note,
+            ),
             count: 0,
             documentIds: read,
             effects: [...effects, READ_DOCUMENTS],
@@ -6163,16 +6363,47 @@ export function createAgentAccess(
         notStopped(hears);
         const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
         if (next) lines.push(t("agents.check.more"));
-        return {
-          result: {
+        const buildReported = (
+          partSheets: string[] | undefined,
+          sheetsNext: number | undefined,
+        ): AgentReported => {
+          const nextLines =
+            sheetsNext !== undefined ? [...lines, sheetContinuationNotice(sheetsNext)] : lines;
+          const nextPayload =
+            next && share
+              ? {
+                  task: next.task,
+                  sentences: next.sentences,
+                  passages: next.passages,
+                  left: share.left,
+                  ...(partSheets && partSheets.length > 0 && { sheets: partSheets }),
+                  ...(sheetsNext !== undefined && { sheetsNext }),
+                }
+              : undefined;
+          return {
             mindId: mind.id,
             title: mindName(mind),
             marked,
             unconfirmed,
             unreported,
-            next: lines.length > 0 ? lines.join("\n") : null,
-            ...(next && share && { ...next, left: share.left }),
-          },
+            next: nextLines.length > 0 ? nextLines.join("\n") : null,
+            ...nextPayload,
+          };
+        };
+        const reported =
+          next && share && next.sheets && next.sheets.length > 0
+            ? (() => {
+                const packed = packWorkbookSheets({
+                  sheets: next.sheets,
+                  framingSheets: next.framingSheets ?? next.sheets,
+                  from: undefined,
+                  buildResult: (partSheets, sheetsNext) => buildReported(partSheets, sheetsNext),
+                });
+                return buildReported(packed.sheets, packed.sheetsNext);
+              })()
+            : buildReported(next?.sheets, undefined);
+        return {
+          result: reported,
           count: marked,
           documentIds: [
             ...new Set([

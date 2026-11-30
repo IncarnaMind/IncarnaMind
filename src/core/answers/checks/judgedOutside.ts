@@ -27,6 +27,7 @@ import {
   type ResolvedWorkbookBasis,
   resolveWorkbookBasis,
   resolveWorkbookBasisWithActiveSkips,
+  resolveWorkbookSheets,
   unmarkedRowAboveChanged,
   type WorkbookTableInput,
   workbookItemKey,
@@ -134,6 +135,8 @@ export interface CheckTask {
   sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
   sheets?: string[];
+  /** Framing-row-only sheet text from the same resolved rows, used when full previews pass the Tool result bound (#3974). */
+  framingSheets?: string[];
   /** Drawn from a share: each sentence's Citations, in `sentences`' order, and the Documents its check searches. */
   drawn?: { cited: readonly CitedQuote[][]; documentIds: readonly string[] };
 }
@@ -339,6 +342,38 @@ function inOtherLanguage(explanation: string | null, language: Language | null):
   if (explanation === null || language === null) return false;
   const written = explanationLanguage(explanation);
   return written !== null && written !== language;
+}
+
+function workbookSheetsOf(
+  blocks: Y.XmlFragment,
+  verification: Verification | null,
+  handoutTables?: readonly WorkbookTableInput[],
+): { sheets: string[]; framingSheets: string[] } {
+  if (!verification) return { sheets: [], framingSheets: [] };
+  const resolvedSheets =
+    handoutTables && verification.sheets
+      ? resolveWorkbookSheets(
+          handoutTables,
+          verification.sheets,
+          importedSheetPages(verification.pages),
+        )
+      : undefined;
+  const liveSheets = resolvedSheets
+    ? Object.fromEntries(Object.entries(resolvedSheets).map(([page, each]) => [page, each.text]))
+    : liveSheetText(blocks, verification);
+  if (!liveSheets) return { sheets: [], framingSheets: [] };
+  const sortedPages = Object.keys(liveSheets).sort((a, b) => Number(a) - Number(b));
+  const sheets = sortedPages.flatMap((page) => {
+    const text = liveSheets[page];
+    return text !== undefined ? [text] : [];
+  });
+  const framingSheets = resolvedSheets
+    ? sortedPages.flatMap((page) => {
+        const text = resolvedSheets[page]?.framingText;
+        return text !== undefined && text !== "" ? [text] : [];
+      })
+    : sheets;
+  return { sheets, framingSheets };
 }
 
 export interface HandoutWorkbook {
@@ -771,12 +806,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : undefined,
         );
         const workbookCells = workbookCellsOf(verification, tableCache);
-        const liveSheets = verification ? liveSheetText(blocks, verification) : undefined;
-        const sheets = liveSheets
-          ? Object.entries(liveSheets)
-              .sort(([a], [b]) => Number(a) - Number(b))
-              .map(([, sheet]) => sheet)
-          : undefined;
+        const { sheets, framingSheets } = workbookSheetsOf(blocks, verification, handoutTables);
         return {
           ok: true,
           value: {
@@ -788,7 +818,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 ? workbookCellHeadings(sentence.element, workbookCells, tableCache)
                 : verification === null && cellHeadings(sentence.element, grids)),
             })),
-            ...(sheets && sheets.length > 0 && { sheets }),
+            ...(sheets.length > 0 && { sheets }),
+            ...(framingSheets.length > 0 && { framingSheets }),
             ...(draw && {
               drawn: {
                 cited: sentences.map((sentence) => sentence.cited),
@@ -797,6 +828,25 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }),
           },
         };
+      });
+    },
+
+    /** Reads a workbook Note's resolved sheets and framing rows without drawing or altering tasks (#3974). */
+    sheetsOf(
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agentLibraryVersion?: string | null,
+    ): Judged<{ sheets: string[]; framingSheets: string[] }> {
+      options.requireMind(mindId);
+      const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      if (!scope.ok) return scope;
+      return content.read(mindId, (blocks) => {
+        const verification = blocks.doc ? verificationOf(blocks.doc) : null;
+        const handoutTables =
+          verification && isPerCellWorkbook(verification)
+            ? workbookTablesFromBlocks(blocks, verification)
+            : undefined;
+        return { ok: true, value: workbookSheetsOf(blocks, verification, handoutTables) };
       });
     },
 
@@ -845,6 +895,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         share.left += 1;
       }
       entry.numbers = entry.numbers.slice(0, kept);
+      given.set(task, {
+        ...known,
+        sentences: known.sentences.slice(0, kept),
+        numbers: known.numbers.slice(0, kept),
+      });
+    },
+
+    /** Keeps a direct task's first `kept` sentences when bounded delivery splits a large workbook (#3974). */
+    trimTask(task: string, mindId: string, kept: number): void {
+      const known = given.get(task);
+      if (known?.mindId !== mindId) return;
       given.set(task, {
         ...known,
         sentences: known.sentences.slice(0, kept),

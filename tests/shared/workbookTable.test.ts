@@ -9,10 +9,14 @@ import {
   isWorkbookSectionRow,
   isWorkbookTextFigure,
   isWorkbookUnitLabelledRow,
+  liveWorkbookSheets,
   parseWorkbookSkipKey,
   resolveWorkbookBasis,
+  resolveWorkbookSheets,
   unmarkedRowAboveChanged,
+  WORKBOOK_FRAMING_HEADING,
   type WorkbookRowCell,
+  type WorkbookRowInput,
   type WorkbookTableInput,
   workbookCellClaim,
   workbookCellRowNumber,
@@ -1610,5 +1614,206 @@ describe("workbookTable shared rules (#3920)", () => {
       baseNote2,
     );
     expect(after.items.get(workbookItemKey("p2b", 0, "120"))?.basisHash).not.toBe(baseRev);
+  });
+
+  // protects=every framing row in resolveWorkbookBasis is also given in liveWorkbookSheets and vice versa across 50/500/5000 rows with unit line first/middle/last, while keeping general preview bounded (#3974); fails_when=a framing row past the 8,000-char preview cut appears in mark standing but not in live sheet text or vice versa, or non-framing rows past the cut bloat the preview
+  test("parity between liveWorkbookSheets and resolveWorkbookBasis for 50, 500 and 5,000 rows with unit line first, middle and last (#3974)", () => {
+    const MAX_PREVIEW_CHARS = 8_000;
+    const mkCell = (id: string, text: string, isTyped = false, cellRef?: string) => ({
+      blockId: id,
+      ...(cellRef && { cellRef }),
+      text,
+      isFormula: false,
+      isTyped,
+      sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
+    });
+
+    const buildSheet = (totalRows: number, unitPos: "first" | "middle" | "last") => {
+      const unitRow =
+        unitPos === "first" ? 2 : unitPos === "middle" ? Math.floor(totalRows / 2) : totalRows;
+      const rows: WorkbookRowInput[] = [];
+      const rawLines: string[] = [];
+      const headerRow = {
+        excelRow: 1,
+        sheetPage: 1,
+        isHeader: true,
+        cells: [mkCell("r1a", "Line item"), mkCell("r1b", "Amount")],
+      };
+      rows.push(headerRow);
+      rawLines.push("Row 1: Line item | Amount");
+
+      for (let r = 2; r <= totalRows; r++) {
+        if (r === unitRow) {
+          rows.push({
+            excelRow: r,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell(`r${r}a`, "Units", false, `PL!A${r}`),
+              mkCell(`r${r}b`, "£ thousands", false, `PL!B${r}`),
+            ],
+          });
+          rawLines.push(`Row ${r}: Units | £ thousands`);
+        } else {
+          const label = `Operating expense line item number ${String(r).padStart(4, "0")} (${"x".repeat(25)})`;
+          const val = String(10_000 + r);
+          rows.push({
+            excelRow: r,
+            sheetPage: 1,
+            isHeader: false,
+            cells: [
+              mkCell(`r${r}a`, label, false, `PL!A${r}`),
+              mkCell(`r${r}b`, val, true, `PL!B${r}`),
+            ],
+          });
+          rawLines.push(`Row ${r}: ${label} | ${val}`);
+        }
+      }
+
+      // Build the exact 8,000-char capped stored preview that `sheetText` produces at import time.
+      const header = 'Sheet "PL":';
+      const previewLines = [header];
+      let size = header.length;
+      for (const line of rawLines) {
+        if (size + line.length + 1 > MAX_PREVIEW_CHARS) {
+          previewLines.push(`… (${rawLines.length - (previewLines.length - 1)} more rows omitted)`);
+          break;
+        }
+        previewLines.push(line);
+        size += line.length + 1;
+      }
+      const storedSheets = { "1": previewLines.join("\n") };
+      const tables: WorkbookTableInput[] = [
+        { caption: "PL", headings: ["Line item", "Amount"], rows },
+      ];
+      return { tables, storedSheets, unitRow };
+    };
+
+    for (const totalRows of [50, 500, 5_000] as const) {
+      for (const unitPos of ["first", "middle", "last"] as const) {
+        const { tables, storedSheets, unitRow } = buildSheet(totalRows, unitPos);
+        const imported = new Set(["1"]);
+        const live = liveWorkbookSheets(tables, storedSheets, imported);
+        const resolvedSheets = resolveWorkbookSheets(tables, storedSheets, imported);
+        const basis = resolveWorkbookBasis(tables, storedSheets, new Set(), imported);
+
+        const sampleDataRow = unitRow === 2 ? 3 : 2;
+        const sampleItem = basis.items.get(
+          workbookItemKey(`r${sampleDataRow}b`, 0, String(10_000 + sampleDataRow)),
+        );
+        expect(sampleItem).toBeDefined();
+        const basisContext = sampleItem?.context ?? "";
+        const liveText = live?.["1"] ?? "";
+        const framingLines = resolvedSheets?.["1"]?.framingLines ?? [];
+
+        // Extract every `Row N: ...` framing line from the mark's basis context.
+        const basisFramingRows = basisContext.split("\n").filter((line) => /^Row \d+: /.test(line));
+        expect(framingLines).toEqual(basisFramingRows);
+
+        // Every framing row in mark standing MUST be in what the AI is given (`liveText`),
+        // and vice versa (strict parity).
+        for (const line of basisFramingRows) {
+          expect(liveText).toContain(line);
+        }
+        const unitLine = `Row ${unitRow}: Units | £ thousands`;
+        expect(liveText).toContain('Sheet "PL":');
+        expect(liveText).toContain(unitLine);
+        expect(basisContext).toContain(unitLine);
+
+        // General preview stays bounded: for 500 and 5,000 rows, non-framing rows past the cut
+        // are omitted while the past-cut unit line is still delivered under WORKBOOK_FRAMING_HEADING.
+        if (totalRows >= 500) {
+          expect(liveText).toContain("more rows omitted");
+          expect(liveText.length).toBeLessThanOrEqual(MAX_PREVIEW_CHARS + 500);
+          const omittedDataRow = unitRow === totalRows ? totalRows - 1 : totalRows;
+          expect(liveText).not.toContain(`Row ${omittedDataRow}:`);
+          if (unitPos !== "first") {
+            expect(liveText).toContain(WORKBOOK_FRAMING_HEADING);
+          }
+        }
+      }
+    }
+  });
+
+  // protects=a row deleted from an imported sheet is not sent while a row merely omitted by the 8,000-char preview is sent (#3974); fails_when=deleted imported framing row leaks from stored preview or preview-omitted live framing row is dropped
+  test("deleted imported framing row is not sent, while preview-omitted live framing row is sent (#3974)", () => {
+    const mkCell = (id: string, text: string, isTyped = false) => ({
+      blockId: id,
+      text,
+      isFormula: false,
+      isTyped,
+      sentences: text ? [{ blockId: id, occurrence: 0, text }] : [],
+    });
+
+    const rows: WorkbookTableInput["rows"] = [
+      {
+        excelRow: 1,
+        sheetPage: 1,
+        isHeader: true,
+        cells: [mkCell("r1a", "Item"), mkCell("r1b", "Amount")],
+      },
+      // Row 2 ("Units | £ millions") was in stored preview, then DELETED from the live table!
+      // Rows 3..250 are data rows.
+      ...Array.from({ length: 248 }, (_, index) => {
+        const r = index + 3;
+        return {
+          excelRow: r,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            mkCell(`r${r}a`, `Line item ${r} ${"z".repeat(45)}`),
+            mkCell(`r${r}b`, String(r), true),
+          ],
+        };
+      }),
+      // Row 251 ("Units | £ thousands") is LIVE in the table but omitted by the 8,000-char preview!
+      {
+        excelRow: 251,
+        sheetPage: 1,
+        isHeader: false,
+        cells: [mkCell("r251a", "Units"), mkCell("r251b", "£ thousands")],
+      },
+    ];
+
+    const storedSheets = {
+      "1": [
+        'Sheet "PL":',
+        "Row 1: Item | Amount",
+        "Row 2: Units | £ millions",
+        `Row 3: Line item 3 ${"z".repeat(45)} | 3`,
+        "… (248 more rows omitted)",
+      ].join("\n"),
+    };
+    const tables: WorkbookTableInput[] = [{ caption: "PL", headings: ["Item", "Amount"], rows }];
+    const imported = new Set(["1"]);
+
+    const live = liveWorkbookSheets(tables, storedSheets, imported);
+    const basis = resolveWorkbookBasis(tables, storedSheets, new Set(), imported);
+    const row3Context = basis.items.get(workbookItemKey("r3b", 0, "3"))?.context ?? "";
+
+    // Deleted imported Row 2 is absent from both live sheet text and mark standing.
+    expect(live?.["1"]).not.toContain("£ millions");
+    expect(row3Context).not.toContain("£ millions");
+
+    // Preview-omitted live Row 251 IS present in both live sheet text and mark standing.
+    expect(live?.["1"]).toContain(WORKBOOK_FRAMING_HEADING);
+    expect(live?.["1"]).toContain("Row 251: Units | £ thousands");
+    expect(row3Context).toContain("Row 251: Units | £ thousands");
+
+    // Deleting live Row 251 too removes it from both.
+    const tablesWithout251: WorkbookTableInput[] = [
+      { caption: "PL", headings: ["Item", "Amount"], rows: rows.slice(0, -1) },
+    ];
+    const liveAfterDelete = liveWorkbookSheets(tablesWithout251, storedSheets, imported);
+    const basisAfterDelete = resolveWorkbookBasis(
+      tablesWithout251,
+      storedSheets,
+      new Set(),
+      imported,
+    );
+    expect(liveAfterDelete?.["1"]).not.toContain("£ thousands");
+    expect(basisAfterDelete.items.get(workbookItemKey("r3b", 0, "3"))?.context ?? "").not.toContain(
+      "£ thousands",
+    );
   });
 });

@@ -8,6 +8,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import {
+  jsonResultSize,
+  SHEET_RESULT_MAX_BYTES,
+  SHEET_RESULT_MAX_TOKENS,
+} from "../../src/core/agents/sheetParts";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
@@ -1942,16 +1947,41 @@ describe("an outside agent has its Note checked (#3317)", () => {
     const longHanded = structured<{ mindId: string }>(
       await agent.callTool({ name: "hand_over_file", arguments: { path: longNotesPath } }),
     );
-    const longTask = structured<{ sheets?: string[]; sentences: { n: number; text: string }[] }>(
+    const longTask = structured<{
+      how: string;
+      sheets?: string[];
+      sheetsNext?: number;
+      sentences: { n: number; text: string }[];
+    }>(
       await agent.callTool({
         name: "check_mind_yourself",
         arguments: { mindId: longHanded.mindId },
       }),
     );
-    expect(longTask.sheets).toHaveLength(2);
-    expect(longTask.sheets?.[0]).toContain("more rows omitted");
-    expect(longTask.sheets?.[0]?.length ?? 0).toBeLessThanOrEqual(8_100);
+    const longTaskSize = jsonResultSize(longTask);
+    expect(longTaskSize.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
+    expect(longTaskSize.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
+    expect(longTask.sheets?.length ?? 0).toBeGreaterThanOrEqual(1);
     expect(longTask.sentences.map((s) => s.text).join("\n")).not.toContain("Note line 1:");
+    const longCollected = [...(longTask.sheets ?? [])];
+    let longNext = longTask.sheetsNext;
+    while (longNext !== undefined) {
+      const part = structured<{ how: string; sheets?: string[]; sheetsNext?: number }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: longHanded.mindId, sheetsFrom: longNext },
+        }),
+      );
+      const partSize = jsonResultSize(part);
+      expect(partSize.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
+      expect(partSize.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
+      longCollected.push(...(part.sheets ?? []));
+      longNext = part.sheetsNext;
+    }
+    const allLongSheets = longCollected.join("\n");
+    expect(allLongSheets).toContain('Sheet "Notes":');
+    expect(allLongSheets).toContain("Row 250: Note line 250:");
+    expect(allLongSheets).toContain('Sheet "Summary":');
 
     const { mindId: noteId } = structured<{ mindId: string }>(
       await agent.callTool({
@@ -2027,6 +2057,118 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(inAppText.length).toBeGreaterThan(0);
     for (const phrase of ownOnlyPhrases) {
       expect(inAppText).not.toContain(phrase);
+    }
+  });
+
+  // protects=a 20-sheet workbook with long notes sheets and past-cut unit lines stays strictly inside the #3941 Tool result bound on every call, delivers every framing row across parts, and instructs the AI to read remaining parts before judging (#3974); fails_when=any tool result passes the #3941 token/byte bound, any framing row is silently dropped, or the continuation notice omits reading remaining parts before judging
+  it("pages framing rows of a 20-sheet workbook with long notes sheets inside the #3941 Tool result bound (#3974)", async () => {
+    const sources = await createSourceFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      canvasFiles: createCanvasFiles(join(sources, "canvases")),
+    });
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Reference.md", "# Ref\n\nAll figures are in £ thousands.\n"),
+    ]);
+    if (!doc) throw new Error("Missing Reference.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "TwentySheets", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+
+    const twentyPath = join(sources, "twenty-sheets.xlsx");
+    writeFileSync(
+      twentyPath,
+      xlsxOf([
+        // 10 long Notes sheets (~55 KB of framing rows alone).
+        ...Array.from({ length: 10 }, (_, idx) => ({
+          name: `Notes ${idx + 1}`,
+          rows: Array.from({ length: 60 }, (_, rowIdx) => [
+            `Notes ${idx + 1} line ${rowIdx + 1}: ${"n".repeat(70)}`,
+          ]),
+        })),
+        // 10 P&L sheets, each longer than the 8,000-char preview cap with its unit line at Row 32.
+        ...Array.from({ length: 10 }, (_, idx) => ({
+          name: `PL ${idx + 1}`,
+          rows: [
+            ["Line item", "Amount"],
+            ...Array.from({ length: 30 }, (_, rowIdx) => [
+              `Expense S${idx + 1} R${rowIdx + 2} ${"d".repeat(250)}`,
+              100 + rowIdx,
+            ]),
+            ["Units", `£ thousands (PL ${idx + 1})`],
+          ],
+        })),
+      ]),
+    );
+
+    const handed = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: twentyPath } }),
+    );
+
+    interface PagedTask {
+      mindId: string;
+      title: string;
+      task: string;
+      how: string;
+      sentences: { n: number; text: string }[];
+      sheets?: string[];
+      sheetsNext?: number;
+      left?: number;
+    }
+
+    const first = structured<PagedTask>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: handed.mindId },
+      }),
+    );
+    const firstSize = jsonResultSize(first);
+    expect(firstSize.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
+    expect(firstSize.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
+    expect(first.sheetsNext).toBeDefined();
+    expect(first.how).toContain("before judging");
+    expect(first.how).toContain(`sheetsFrom: ${first.sheetsNext}`);
+
+    const collectedSheets: string[] = [...(first.sheets ?? [])];
+    let cursor = first.sheetsNext;
+    let partCount = 1;
+    while (cursor !== undefined) {
+      partCount += 1;
+      expect(partCount).toBeLessThanOrEqual(25);
+      const part = structured<PagedTask>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: handed.mindId, sheetsFrom: cursor },
+        }),
+      );
+      const partSize = jsonResultSize(part);
+      expect(partSize.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
+      expect(partSize.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
+      expect(part.sentences).toEqual([]);
+      collectedSheets.push(...(part.sheets ?? []));
+      if (part.sheetsNext !== undefined) {
+        expect(part.how).toContain("before judging");
+        expect(part.how).toContain(`sheetsFrom: ${part.sheetsNext}`);
+        expect(part.sheetsNext).toBeGreaterThan(cursor);
+      }
+      cursor = part.sheetsNext;
+    }
+
+    expect(partCount).toBeGreaterThan(1);
+    const allFraming = collectedSheets.join("\n");
+    for (let i = 1; i <= 10; i++) {
+      expect(allFraming).toContain(`Sheet "Notes ${i}":`);
+      expect(allFraming).toContain(`Row 1: Notes ${i} line 1:`);
+      expect(allFraming).toContain(`Row 60: Notes ${i} line 60:`);
+      expect(allFraming).toContain(`Sheet "PL ${i}":`);
+      expect(allFraming).toContain(`Row 32: Units | £ thousands (PL ${i})`);
     }
   });
 });

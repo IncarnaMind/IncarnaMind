@@ -1763,6 +1763,11 @@ export function createChecks(options: ChecksOptions) {
       withScopeMind(mindId, () =>
         judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw),
       ),
+    checkSheetsOutside: (
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agentLibraryVersion?: string | null,
+    ) => withScopeMind(mindId, () => judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion)),
     landJudgedOutside: (
       mindId: string,
       reach: ReadonlySet<string>,
@@ -1778,6 +1783,8 @@ export function createChecks(options: ChecksOptions) {
     giveBackOutside: (task: string, share: CheckShare) => judgedOutside.giveBack(task, share),
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
+    trimTaskOutside: (mindId: string, task: string, kept: number) =>
+      judgedOutside.trimTask(task, mindId, kept),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
     toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),

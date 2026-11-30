@@ -877,7 +877,7 @@ export function createVerify(options: VerifyOptions) {
         for (const sheet of model.sheets) {
           if (sheet.rows.length === 0) continue;
           const page = units.find((unit) => unit.label?.sheet === sheet.name)?.page ?? 1;
-          sheetTexts[String(page)] = sheetText(sheet, null);
+          sheetTexts[String(page)] = sheetText(sheet, null, undefined, true);
         }
       }
       const formulaBlocks: string[] = [];

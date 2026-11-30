@@ -643,6 +643,14 @@ export function createAgentServer(
       inputSchema: z.object({
         mindId: z.string(),
         again: z.boolean().optional().describe("Every sentence, results or not, to judge again."),
+        sheetsFrom: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "Row offset from sheetsNext to read the next part of a large workbook's sheets before judging.",
+          ),
       }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -657,6 +665,14 @@ export function createAgentServer(
           .optional()
           .describe(
             "For a workbook, each sheet's text (titles, units, notes and headings) as context.",
+          ),
+        sheetsNext: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "When present, pass as sheetsFrom to check_mind_yourself to read the remaining workbook sheet parts before judging.",
           ),
         checked: checkedNote.optional().describe("With no sentence left, the Note's results."),
       }),
@@ -750,6 +766,14 @@ export function createAgentServer(
           .optional()
           .describe(
             "Updated workbook sheet text (titles, units, notes and headings) when the workbook changed since the last draw.",
+          ),
+        sheetsNext: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "When present, pass as sheetsFrom to check_mind_yourself to read the remaining workbook sheet parts before judging.",
           ),
       }),
       // It marks the Note's sentences and changes none of its words; nothing goes to a model.

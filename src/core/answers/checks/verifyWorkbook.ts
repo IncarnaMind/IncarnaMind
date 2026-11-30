@@ -12,6 +12,8 @@ import {
   isWorkbookClaimCell,
   isWorkbookSectionRow,
   isWorkbookTextFigure,
+  isWorkbookUnitLabelledRow,
+  WORKBOOK_FRAMING_HEADING,
   WORKBOOK_WORDS,
   type WorkbookRowCell,
   workbookCellSpans,
@@ -235,6 +237,7 @@ export function sheetText(
   sheet: WorkbookSheet,
   range: CellRange | null,
   worked: ReadonlyMap<number, WorkedCell> = NOTHING_WORKED,
+  includeOmittedUnitRows = false,
 ): string {
   const within = checkedRange(sheet, range);
   const byRow = new Map<number, Map<number, WorkbookCell>>();
@@ -250,17 +253,46 @@ export function sheetText(
   const header = range ? `Sheet "${sheet.name}" (${rangeName(range)}):` : `Sheet "${sheet.name}":`;
   const lines = [header];
   let size = header.length;
-  for (const row of rowNumbers) {
+  let cutAt = -1;
+  for (let index = 0; index < rowNumbers.length; index++) {
+    const row = rowNumbers[index];
+    if (row === undefined) continue;
     const cells = columns.map((column) => cellText(byRow.get(row)?.get(column), worked).trim());
     while (cells.length > 0 && cells.at(-1) === "") cells.pop();
     if (cells.length === 0) continue;
     const line = `Row ${row}: ${cells.join(" | ")}`;
     if (size + line.length + 1 > MAX_SHEET_TEXT_CHARS) {
       lines.push(`… (${rowNumbers.length - (lines.length - 1)} more rows omitted)`);
+      cutAt = index;
       break;
     }
     lines.push(line);
     size += line.length + 1;
+  }
+  if (includeOmittedUnitRows && cutAt >= 0) {
+    const extraUnits: string[] = [];
+    for (let index = cutAt; index < rowNumbers.length; index++) {
+      const row = rowNumbers[index];
+      if (row === undefined) continue;
+      const rowMap = byRow.get(row);
+      const rowCells: WorkbookRowCell[] = columns.map((column) => {
+        const cell = rowMap?.get(column);
+        return {
+          text: cellText(cell, worked).trim(),
+          isFormula: cell?.formula !== null && cell !== undefined,
+          isTyped: cell !== undefined && isTyped(cell),
+        };
+      });
+      const texts = rowCells.map((cell) => cell.text);
+      while (texts.length > 0 && texts.at(-1) === "") texts.pop();
+      if (texts.length === 0) continue;
+      if (isWorkbookUnitLabelledRow({ cells: rowCells })) {
+        extraUnits.push(`Row ${row}: ${texts.join(" | ")}`);
+      }
+    }
+    if (extraUnits.length > 0) {
+      lines.push(WORKBOOK_FRAMING_HEADING, ...extraUnits);
+    }
   }
   return lines.join("\n");
 }

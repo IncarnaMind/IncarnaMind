@@ -7366,10 +7366,13 @@ export function createCore(adapters: CoreAdapters): Core {
         ),
       checkTask: (mindId, documentIds, every, libVersion, draw) =>
         checks.checkTaskOutside(mindId, documentIds, every, libVersion, draw),
+      checkSheets: (mindId, documentIds, libVersion) =>
+        checks.checkSheetsOutside(mindId, documentIds, libVersion),
       landJudged: (mindId, documentIds, agent, task, judged, libVersion, share) =>
         checks.landJudgedOutside(mindId, documentIds, agent, task, judged, libVersion, share),
       giveBack: (task, share) => checks.giveBackOutside(task, share),
       trim: (mindId, task, share, kept) => checks.trimOutside(mindId, task, share, kept),
+      trimTask: (mindId, task, kept) => checks.trimTaskOutside(mindId, task, kept),
       checkRecord: (mindId, reach, libVersion) =>
         checkRecord.build(mindId, reach, libVersion ?? null),
       show: (place) => events.emit("agents.citationShown", place),

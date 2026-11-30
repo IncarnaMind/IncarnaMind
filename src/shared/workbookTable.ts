@@ -219,6 +219,21 @@ export interface WorkbookTableInput {
   caption: string;
   headings: readonly string[];
   rows: readonly WorkbookRowInput[];
+  /** Sheet page fallback when a table has no rows carrying a `sheetPage` (e.g. only inserted rows). */
+  sheetPage?: number | null;
+}
+
+/** Heading before framing rows omitted by a sheet's general preview (#3974). */
+export const WORKBOOK_FRAMING_HEADING = "Rows the figures are read by:";
+
+export interface ResolvedWorkbookSheet {
+  page: string;
+  /** Sheet text with bounded general preview plus every framing row (in place or under `WORKBOOK_FRAMING_HEADING`). */
+  text: string;
+  /** Sheet header plus every resolved framing row for this sheet (used when full previews exceed the Tool result bound). */
+  framingText: string;
+  /** Exact resolved framing lines for this sheet, in order. */
+  framingLines: readonly string[];
 }
 
 export interface WorkbookItemBasis {
@@ -250,7 +265,7 @@ const isNumericCell = (cell: WorkbookRowCell): boolean =>
   cell.isTyped || cell.isFormula || isWorkbookTextFigure(cell.text);
 
 const hasNonQualifierFigureInValueCol = (
-  row: Pick<WorkbookRowInput, "cells">,
+  row: { cells: readonly WorkbookRowCell[] },
   headings: readonly string[],
 ): boolean =>
   row.cells.some(
@@ -269,7 +284,7 @@ const hasNonQualifierFigureInValueCol = (
  *   numeric figures like `Operating profit | 45 | 48 | £k` stay row-local).
  */
 export function isWorkbookUnitLabelledRow(
-  row: Pick<WorkbookRowInput, "cells">,
+  row: { cells: readonly WorkbookRowCell[] },
   headings: readonly string[] = [],
 ): boolean {
   if (row.cells.some((cell) => cell.text !== "" && WORKBOOK_UNIT_LABEL.test(cell.text))) {
@@ -334,7 +349,63 @@ interface PreparedWorkbook {
   tables: IndexedTable[];
   storedSheets: Readonly<Record<string, string>> | undefined;
   rowsByPage: Map<string, Map<number, IndexedRow>>;
+  tablesByPage: Map<string, IndexedTable[]>;
   unimportedCoverParts: { sortKey: number; text: string }[];
+}
+
+function collectFramingLines(
+  stored: string | undefined,
+  rows: readonly IndexedRow[],
+  byRow: ReadonlyMap<number, IndexedRow> | undefined,
+  excludedRow: IndexedRow | null,
+  includeFooter: boolean,
+): { lines: string[]; framingLines: string[] } {
+  const includeRow = (tracked: IndexedRow): boolean =>
+    tracked !== excludedRow && tracked.isFramingRow && tracked.liveLine !== null;
+
+  if (stored !== undefined) {
+    const lines: string[] = [];
+    const framingLines: string[] = [];
+    const seenRows = new Set<IndexedRow>();
+    let skipContinuation = false;
+    for (const line of stored.split("\n")) {
+      const match = ROW_LINE.exec(line);
+      if (match?.[1]) {
+        const rowNum = Number(match[1]);
+        const tracked = byRow?.get(rowNum);
+        if (tracked) {
+          seenRows.add(tracked);
+          if (includeRow(tracked) && tracked.liveLine !== null) {
+            lines.push(tracked.liveLine);
+            framingLines.push(tracked.liveLine);
+          }
+        }
+        skipContinuation = true;
+      } else if (skipContinuation) {
+        if (OMITTED_ROWS_FOOTER.test(line)) {
+          skipContinuation = false;
+          if (includeFooter) lines.push(line);
+        } else if (line.startsWith('Sheet "')) {
+          skipContinuation = false;
+          lines.push(line);
+        }
+      } else if (!OMITTED_ROWS_FOOTER.test(line) || includeFooter) {
+        lines.push(line);
+      }
+    }
+    for (const tracked of rows) {
+      if (!seenRows.has(tracked) && includeRow(tracked) && tracked.liveLine !== null) {
+        lines.push(tracked.liveLine);
+        framingLines.push(tracked.liveLine);
+      }
+    }
+    return { lines, framingLines };
+  }
+
+  const framingLines = rows.flatMap((tracked) =>
+    includeRow(tracked) && tracked.liveLine !== null ? [tracked.liveLine] : [],
+  );
+  return { lines: framingLines, framingLines };
 }
 
 function buildCrossSheetFramingText(
@@ -348,46 +419,9 @@ function buildCrossSheetFramingText(
   if (!hasFraming) return "";
   const pageKey = sheetPage !== null ? String(sheetPage) : null;
   const stored = pageKey !== null ? storedSheets?.[pageKey] : undefined;
-  if (stored !== undefined) {
-    const lines: string[] = [];
-    const seenExcelRows = new Set<number>();
-    let skipContinuation = false;
-    for (const line of stored.split("\n")) {
-      const match = ROW_LINE.exec(line);
-      if (match?.[1]) {
-        const rowNum = Number(match[1]);
-        const tracked = byExcelRow.get(rowNum);
-        if (tracked) {
-          seenExcelRows.add(rowNum);
-          if (tracked.isFramingRow && tracked.liveLine !== null) {
-            lines.push(tracked.liveLine);
-          }
-        }
-        skipContinuation = true;
-      } else if (skipContinuation) {
-        if (OMITTED_ROWS_FOOTER.test(line) || line.startsWith('Sheet "')) {
-          skipContinuation = false;
-          lines.push(line);
-        }
-      } else {
-        lines.push(line);
-      }
-    }
-    for (const tracked of tableRows) {
-      if (
-        tracked.isFramingRow &&
-        (tracked.row.excelRow === null || !seenExcelRows.has(tracked.row.excelRow)) &&
-        tracked.liveLine !== null
-      ) {
-        lines.push(tracked.liveLine);
-      }
-    }
-    return lines.join("\n");
-  }
-  const body = tableRows.flatMap((each) =>
-    each.isFramingRow && each.liveLine !== null ? [each.liveLine] : [],
-  );
-  return [table.caption, ...body].filter(Boolean).join("\n");
+  const { lines } = collectFramingLines(stored, tableRows, byExcelRow, null, true);
+  if (stored !== undefined) return lines.join("\n");
+  return [table.caption, ...lines].filter(Boolean).join("\n");
 }
 
 function prepareWorkbook(
@@ -397,13 +431,14 @@ function prepareWorkbook(
 ): PreparedWorkbook {
   const indexedTables: IndexedTable[] = [];
   const rowsByPage = new Map<string, Map<number, IndexedRow>>();
+  const tablesByPage = new Map<string, IndexedTable[]>();
   const tablePages = new Set<string>();
 
   tables.forEach((table, tableIndex) => {
     let currentSection: string | undefined;
-    let sheetPage: number | null = null;
+    let sheetPage: number | null = table.sheetPage ?? null;
     for (const row of table.rows) {
-      if (sheetPage === null && row.sheetPage !== null) {
+      if (row.sheetPage !== null) {
         sheetPage = row.sheetPage;
         break;
       }
@@ -463,8 +498,9 @@ function prepareWorkbook(
       tableRows.push(indexedRow);
 
       if (row.excelRow !== null) byExcelRow.set(row.excelRow, indexedRow);
-      if (row.sheetPage !== null) {
-        const pageKey = String(row.sheetPage);
+      const rowPage = row.sheetPage ?? sheetPage;
+      if (rowPage !== null) {
+        const pageKey = String(rowPage);
         tablePages.add(pageKey);
         if (row.excelRow !== null) {
           let byRow = rowsByPage.get(pageKey);
@@ -484,14 +520,22 @@ function prepareWorkbook(
       byExcelRow,
       storedSheets,
     );
-    indexedTables.push({
+    const indexedTable: IndexedTable = {
       tableIndex,
       table,
       sheetPage,
       rows: tableRows,
       byExcelRow,
       crossSheetFramingText,
-    });
+    };
+    indexedTables.push(indexedTable);
+    if (sheetPage !== null) {
+      const pageKey = String(sheetPage);
+      tablePages.add(pageKey);
+      const list = tablesByPage.get(pageKey);
+      if (list) list.push(indexedTable);
+      else tablesByPage.set(pageKey, [indexedTable]);
+    }
   });
 
   const unimportedCoverParts = storedSheets
@@ -505,6 +549,7 @@ function prepareWorkbook(
     tables: indexedTables,
     storedSheets,
     rowsByPage,
+    tablesByPage,
     unimportedCoverParts,
   };
 }
@@ -531,49 +576,185 @@ function buildRowFraming(
   excludedRow: IndexedRow | null,
   coverText: string,
 ): string {
-  const includeRow = (tracked: IndexedRow): boolean =>
-    tracked !== excludedRow && tracked.isFramingRow;
-
   const sheetPage = excludedRow?.row.sheetPage ?? tableInfo.sheetPage;
   const pageKey = sheetPage !== null ? String(sheetPage) : null;
   const stored = pageKey !== null ? prepared.storedSheets?.[pageKey] : undefined;
   const byRow = pageKey !== null ? prepared.rowsByPage.get(pageKey) : undefined;
+  const { lines } = collectFramingLines(stored, tableInfo.rows, byRow, excludedRow, true);
+  return [lines.join("\n"), coverText].filter(Boolean).join("\n\n");
+}
 
-  if (stored !== undefined) {
+/**
+ * Resolves each sheet's live text and framing rows from the same `prepareWorkbook` pass used by
+ * `resolveWorkbookBasis*` (#3974):
+ * - Preserves unimported cover/notes sheets verbatim and omits deleted imported tables.
+ * - Patches rows inside the stored preview, drops deleted imported rows, and inserts TipTap rows.
+ * - Appends every framing row omitted by the preview cap under `WORKBOOK_FRAMING_HEADING` so the
+ *   general preview stays bounded while every framing row reaches the AI.
+ */
+export function resolveWorkbookSheets(
+  tables: readonly WorkbookTableInput[],
+  storedSheets: Readonly<Record<string, string>> | undefined,
+  importedPages?: ReadonlySet<string>,
+): Record<string, ResolvedWorkbookSheet> | undefined {
+  if (!storedSheets) return undefined;
+  const prepared = prepareWorkbook(tables, storedSheets, importedPages);
+  const result: Record<string, ResolvedWorkbookSheet> = {};
+
+  for (const [page, storedText] of Object.entries(storedSheets)) {
+    const pageTables = prepared.tablesByPage.get(page);
+    if (!pageTables || pageTables.length === 0) {
+      if (!importedPages?.has(page)) {
+        const framingLines = storedText
+          .split("\n")
+          .filter(
+            (line) =>
+              line !== "" &&
+              !line.startsWith('Sheet "') &&
+              !OMITTED_ROWS_FOOTER.test(line) &&
+              line !== WORKBOOK_FRAMING_HEADING,
+          );
+        result[page] = { page, text: storedText, framingText: storedText, framingLines };
+      }
+      continue;
+    }
+
+    const byExcelRow = new Map<number, IndexedRow>();
+    const leadingInserted: IndexedRow[] = [];
+    const insertedAfter = new Map<number, IndexedRow[]>();
+    const allRows: IndexedRow[] = [];
+
+    for (const tableInfo of pageTables) {
+      let lastExcelRow: number | null = null;
+      for (const tracked of tableInfo.rows) {
+        allRows.push(tracked);
+        if (tracked.row.excelRow !== null) {
+          byExcelRow.set(tracked.row.excelRow, tracked);
+          lastExcelRow = tracked.row.excelRow;
+        } else if (tracked.liveLine !== null) {
+          if (lastExcelRow === null) {
+            leadingInserted.push(tracked);
+          } else {
+            const list = insertedAfter.get(lastExcelRow);
+            if (list) list.push(tracked);
+            else insertedAfter.set(lastExcelRow, [tracked]);
+          }
+        }
+      }
+    }
+
     const lines: string[] = [];
-    const seenRows = new Set<IndexedRow>();
+    const emittedRows = new Set<IndexedRow>();
+    const emittedAfter = new Set<number>();
+    let emittedLeading = false;
     let skipContinuation = false;
-    for (const line of stored.split("\n")) {
+    const emitRow = (tracked: IndexedRow) => {
+      emittedRows.add(tracked);
+      if (tracked.liveLine !== null) lines.push(tracked.liveLine);
+    };
+    const flushRemainingInserted = () => {
+      if (!emittedLeading) {
+        emittedLeading = true;
+        for (const inserted of leadingInserted) emitRow(inserted);
+      }
+      for (const [anchor, insertedList] of insertedAfter) {
+        if (!emittedAfter.has(anchor)) {
+          emittedAfter.add(anchor);
+          for (const inserted of insertedList) emitRow(inserted);
+        }
+      }
+    };
+
+    for (const line of storedText.split("\n")) {
       const match = ROW_LINE.exec(line);
       if (match?.[1]) {
+        if (!emittedLeading) {
+          emittedLeading = true;
+          for (const inserted of leadingInserted) emitRow(inserted);
+        }
         const rowNum = Number(match[1]);
-        const tracked = byRow?.get(rowNum);
+        const tracked = byExcelRow.get(rowNum);
         if (tracked) {
-          seenRows.add(tracked);
-          if (includeRow(tracked) && tracked.liveLine !== null) lines.push(tracked.liveLine);
+          emitRow(tracked);
+          const insertedList = insertedAfter.get(rowNum);
+          if (insertedList) {
+            for (const inserted of insertedList) emitRow(inserted);
+            emittedAfter.add(rowNum);
+          }
         }
         skipContinuation = true;
       } else if (skipContinuation) {
-        if (OMITTED_ROWS_FOOTER.test(line) || line.startsWith('Sheet "')) {
+        if (OMITTED_ROWS_FOOTER.test(line)) {
+          flushRemainingInserted();
+          skipContinuation = false;
+          lines.push(line);
+        } else if (line.startsWith('Sheet "')) {
           skipContinuation = false;
           lines.push(line);
         }
       } else {
+        if (OMITTED_ROWS_FOOTER.test(line)) flushRemainingInserted();
         lines.push(line);
+        if (line.startsWith('Sheet "') && !emittedLeading) {
+          emittedLeading = true;
+          for (const inserted of leadingInserted) emitRow(inserted);
+        }
       }
     }
-    for (const tracked of tableInfo.rows) {
-      if (!seenRows.has(tracked) && includeRow(tracked) && tracked.liveLine !== null) {
-        lines.push(tracked.liveLine);
+    flushRemainingInserted();
+
+    const extraFraming = allRows.filter(
+      (tracked) => tracked.isFramingRow && tracked.liveLine !== null && !emittedRows.has(tracked),
+    );
+    if (extraFraming.length > 0) {
+      lines.push(WORKBOOK_FRAMING_HEADING);
+      for (const tracked of extraFraming) {
+        if (tracked.liveLine !== null) lines.push(tracked.liveLine);
       }
     }
-    return [lines.join("\n"), coverText].filter(Boolean).join("\n\n");
+
+    const { lines: framingOut, framingLines } = collectFramingLines(
+      storedText,
+      allRows,
+      byExcelRow,
+      null,
+      false,
+    );
+    result[page] = {
+      page,
+      text: lines.join("\n"),
+      framingText: framingLines.length > 0 ? framingOut.join("\n") : "",
+      framingLines,
+    };
   }
 
-  const liveLines = tableInfo.rows.flatMap((tracked) =>
-    includeRow(tracked) && tracked.liveLine !== null ? [tracked.liveLine] : [],
+  return result;
+}
+
+/** Each sheet's live text with bounded general preview and every framing row (#3974). */
+export function liveWorkbookSheets(
+  tables: readonly WorkbookTableInput[],
+  storedSheets: Readonly<Record<string, string>> | undefined,
+  importedPages?: ReadonlySet<string>,
+): Record<string, string> | undefined {
+  const resolved = resolveWorkbookSheets(tables, storedSheets, importedPages);
+  if (!resolved) return undefined;
+  return Object.fromEntries(Object.entries(resolved).map(([page, each]) => [page, each.text]));
+}
+
+/** Each sheet's resolved framing rows only (for bounded delivery when full previews exceed the Tool result bound). */
+export function workbookFramingSheets(
+  tables: readonly WorkbookTableInput[],
+  storedSheets: Readonly<Record<string, string>> | undefined,
+  importedPages?: ReadonlySet<string>,
+): Record<string, string> | undefined {
+  const resolved = resolveWorkbookSheets(tables, storedSheets, importedPages);
+  if (!resolved) return undefined;
+  return Object.fromEntries(
+    Object.entries(resolved).flatMap(([page, each]) =>
+      each.framingText !== "" ? [[page, each.framingText]] : [],
+    ),
   );
-  return [liveLines.join("\n"), coverText].filter(Boolean).join("\n\n");
 }
 
 function rowNeighboursFor(item: IndexedItem): string {
