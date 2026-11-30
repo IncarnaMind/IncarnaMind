@@ -101,11 +101,12 @@ function sizeWords(t: Translate, size: NonNullable<NoteAction["size"]>) {
 }
 
 /**
- * Whether the answers need more than one row: measured as one row, whatever they show now. Then
- * they stand one under another, as Claude Code lists them.
+ * Whether the answers need more than one row, all of them (`whole`) and only those that are not
+ * lasting (`short`): measured as one row, whatever they show now. Then they stand one under
+ * another, as Claude Code lists them.
  */
 function useStacked(toolbar: RefObject<HTMLDivElement | null>, key: string) {
-  const [stacked, setStacked] = useState(false);
+  const [stacked, setStacked] = useState({ whole: false, short: false });
   useMeasured(
     toolbar,
     () => {
@@ -121,11 +122,16 @@ function useStacked(toolbar: RefObject<HTMLDivElement | null>, key: string) {
       element.parentElement.append(row);
       const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
       const buttons = [...row.querySelectorAll("button")];
-      const needed =
-        buttons.reduce((sum, each) => sum + each.getBoundingClientRect().width, 0) +
-        gap * Math.max(0, buttons.length - 1);
+      for (const each of buttons) each.hidden = false;
+      const needed = (some: HTMLButtonElement[]) =>
+        some.reduce((sum, each) => sum + each.getBoundingClientRect().width, 0) +
+        gap * Math.max(0, some.length - 1);
+      const next = {
+        whole: needed(buttons) > element.clientWidth + 0.5,
+        short: needed(buttons.filter((each) => !each.dataset.lasting)) > element.clientWidth + 0.5,
+      };
       row.remove();
-      setStacked(needed > element.clientWidth + 0.5);
+      setStacked((was) => (was.whole === next.whole && was.short === next.short ? was : next));
     },
     key,
   );
@@ -149,12 +155,13 @@ const ANSWERS_WAIT_MS = 400;
 /**
  * What a card gives up, in turn, where the box it is in is short of room (#3942): 1 a command's
  * purpose to one line, 2 the heading and that line on one row, 3 the box of the thing itself to two
- * lines, 4 the answers to one row, 5 what a lasting answer covers to one line.
+ * lines, 4 its lasting answers, with what they cover. An answer is never cut: one that grants
+ * something lasting is read whole or not offered, and Deny and Allow once remain.
  */
-type Tight = 0 | 1 | 2 | 3 | 4 | 5;
-const COMMAND_STEPS: readonly Tight[] = [0, 1, 2, 3, 4, 5];
-const BOX_STEPS: readonly Tight[] = [0, 3, 4, 5];
-const NO_STEPS: readonly Tight[] = [0, 4, 5];
+type Tight = 0 | 1 | 2 | 3 | 4;
+const COMMAND_STEPS: readonly Tight[] = [0, 1, 2, 3, 4];
+const BOX_STEPS: readonly Tight[] = [0, 3, 4];
+const NO_STEPS: readonly Tight[] = [0, 4];
 
 /** Sets a style property on `element` only when it changes: it is set again on every scroll. */
 function setStyle(element: HTMLElement, name: string, value: string) {
@@ -391,7 +398,7 @@ export function QuestionCard({
   const namedLine = useRef<HTMLParagraphElement>(null);
   const shownBox = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
-  const stackedWhole = useStacked(
+  const stackedAt = useStacked(
     toolbar,
     `${question.id}\u0000${language}\u0000${lasting.label}\u0000${untilEnd.label}`,
   );
@@ -402,9 +409,11 @@ export function QuestionCard({
     shownBox,
     namedLine,
     actions,
-    `${question.id}\u0000${open}\u0000${change}\u0000${stackedWhole}\u0000${language}`,
+    `${question.id}\u0000${open}\u0000${change}\u0000${stackedAt.whole}\u0000${stackedAt.short}\u0000${language}`,
   );
-  const stacked = stackedWhole && fit.tight < 4;
+  const lastingGone = fit.tight >= 4;
+  const isLasting = (kind: NoteAnswer) => kind === "suggested" || kind === "request";
+  const stacked = lastingGone ? stackedAt.short : stackedAt.whole;
   const purposeLine = useRef<HTMLParagraphElement>(null);
   const purposeTip = useTip(purposeLine);
   // Gone while it has the focus, answered or taken back, it leaves the focus in the Note's input:
@@ -421,7 +430,9 @@ export function QuestionCard({
   // On one row Deny comes first and Allow once last, as the app's approval cards put them; one under
   // another, as the AI lists them: Allow once, its "for this request", its "don't ask again", Deny.
   const answers = stacked ? [...question.answers].reverse() : question.answers;
-  const [at, setAt] = useState<NoteAnswer>("deny");
+  const drawn = answers.filter((kind) => !(lastingGone && isLasting(kind)));
+  const [chosenAt, setAt] = useState<NoteAnswer>("deny");
+  const at = drawn.includes(chosenAt) ? chosenAt : "deny";
   const buttons = useRef(new Map<NoteAnswer, HTMLButtonElement>());
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
@@ -438,16 +449,10 @@ export function QuestionCard({
           : 0;
     if (step === 0) return;
     event.preventDefault();
-    const next = answers[(answers.indexOf(at) + step + answers.length) % answers.length] ?? at;
+    const next = drawn[(drawn.indexOf(at) + step + drawn.length) % drawn.length] ?? at;
     setAt(next);
     buttons.current.get(next)?.focus();
   };
-  const labelOf = (kind: NoteAnswer) =>
-    kind === "suggested"
-      ? lasting.label
-      : kind === "request"
-        ? untilEnd.label
-        : t(`ownAsk.answer.${kind}`);
   const answer = (chosen: NoteAnswer) => {
     if (waiting) return;
     focusNoteAsk(mindId);
@@ -650,13 +655,8 @@ export function QuestionCard({
         {!stacked &&
           (["suggested", "request"] as const).map((kind) => {
             const { id, words } = grantsOf(kind);
-            return words && question.answers.includes(kind) ? (
-              <Covers
-                key={`${question.id}${kind}`}
-                id={id}
-                words={words}
-                oneLine={fit.tight >= 5}
-              />
+            return words && !lastingGone && question.answers.includes(kind) ? (
+              <Covers key={`${question.id}${kind}`} id={id} words={words} />
             ) : null;
           })}
         <div
@@ -671,7 +671,7 @@ export function QuestionCard({
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setAt("deny");
           }}
-          data-count={answers.length}
+          data-count={drawn.length}
           className="own-ask-answers"
         >
           {answers.map((kind) => (
@@ -682,10 +682,13 @@ export function QuestionCard({
                   else buttons.current.delete(kind);
                 }}
                 type="button"
-                title={fit.tight >= 4 ? labelOf(kind) : undefined}
+                hidden={lastingGone && isLasting(kind)}
+                data-lasting={isLasting(kind) || undefined}
                 tabIndex={fit.reachable && kind === at ? 0 : -1}
                 data-testid={`own-ask-${kind}`}
-                aria-describedby={grantsOf(kind).words ? grantsOf(kind).id : undefined}
+                aria-describedby={
+                  grantsOf(kind).words && !lastingGone ? grantsOf(kind).id : undefined
+                }
                 onFocus={() => setAt(kind)}
                 onMouseDown={(event) => {
                   if (waiting) event.preventDefault();
@@ -699,13 +702,17 @@ export function QuestionCard({
                       : ""
                 }`}
               >
-                <span className="own-ask-answer-words">{labelOf(kind)}</span>
+                {kind === "suggested"
+                  ? lasting.label
+                  : kind === "request"
+                    ? untilEnd.label
+                    : t(`ownAsk.answer.${kind}`)}
               </button>
               {stacked &&
                 (() => {
                   const { id, words } = grantsOf(kind);
-                  return words ? (
-                    <Covers key={question.id} id={id} words={words} oneLine={false} />
+                  return words && !lastingGone ? (
+                    <Covers key={question.id} id={id} words={words} />
                   ) : null;
                 })()}
             </Fragment>
@@ -720,15 +727,13 @@ export function QuestionCard({
  * What a lasting answer covers, in a few words, under its button; every part of it whole, each with
  * where it is kept, one press away, and always to a screen reader, as the button's description.
  */
-function Covers({ id, words, oneLine }: { id: string; words: LastingWords; oneLine: boolean }) {
+function Covers({ id, words }: { id: string; words: LastingWords }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <div data-testid="own-ask-covers" className="own-ask-covers">
       <p className="own-ask-grants">
-        <span title={(oneLine && words.covers) || undefined} className="own-ask-covers-words">
-          {words.covers}
-        </span>
+        {words.covers}
         {words.more && (
           <>
             {" · "}

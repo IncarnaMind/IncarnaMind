@@ -457,12 +457,14 @@ const answerableAt = (card: Locator) =>
       const lines = [0.5, 1.5].every((share) =>
         drawn(box, shown.left + 24, shown.top + pad + share * line),
       );
-      const answers = [...node.querySelectorAll('[data-testid="own-ask-answers"] button')].every(
-        (button) => {
+      const answers = [
+        ...node.querySelectorAll<HTMLButtonElement>('[data-testid="own-ask-answers"] button'),
+      ]
+        .filter((button) => button.getClientRects().length > 0)
+        .every((button) => {
           const at = button.getBoundingClientRect();
           return drawn(button, (at.left + at.right) / 2, (at.top + at.bottom) / 2);
-        },
-      );
+        });
       if (lines && answers) found.push(Math.round(view.scrollTop));
     }
     view.scrollTop = 0;
@@ -1101,7 +1103,7 @@ test("a tool's many inputs, shown, scroll in a box of their own that ends at the
   }
 });
 
-test("an answer is drawn, and Tab reaches it, only with what the card would do in view: each kind of card at 900 × 560 with the conversation open upward, and where even the Note's height is too little, the card giving up its purpose's lines, then a line of its heading, then a line of its box, then the answers' second row and the second line of what one covers, then scrolling as one piece from its top", async () => {
+test("an answer is drawn, and Tab reaches it, only with what the card would do in view: each kind of card at 900 × 560 with the conversation open upward, and where even the Note's height is too little, the card giving up its purpose's lines, then a line of its heading, then a line of its box, then its lasting answers, then scrolling as one piece from its top", async () => {
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -1194,7 +1196,7 @@ test("an answer is drawn, and Tab reaches it, only with what the card would do i
 
     // A window too short for the card even over the whole Note: as the Note's top comes down, the
     // twenty-line command's card gives up the purpose's second line, then the heading's own line,
-    // then a line of its box, then the rest of its steps, and then scrolls as one piece; its answers
+    // then a line of its box, then its lasting answers, and then scrolls as one piece; its answers
     // never show without it.
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-twenty", "Work out the weekday delays");
@@ -1207,7 +1209,7 @@ test("an answer is drawn, and Tab reaches it, only with what the card would do i
       was = tight;
       expect([by, await answersWithoutWhatRuns(window, card)]).toEqual([by, []]);
     }
-    expect(was).toBe(5);
+    expect(was).toBe(4);
     expect(await purposeByKeyboard(window, card)).toBe(
       "Work out each weekday crossing's average delay and write a table to late.md",
     );
@@ -1347,37 +1349,126 @@ test("each question waiting is a card of its own: a second command opens at its 
   }
 });
 
-test("a command's card can be answered in the smallest window at 125% and 150%, folded and open: what a lasting answer covers to one line and the answers to one row before the card scrolls; at a group's least width who asks stays whole, only the purpose is cut, and the whole purpose is a focus away", async () => {
-  test.setTimeout(240_000);
+test("a command's card can be answered in the smallest window at 125% and 150%, folded and open: where the row can't hold a lasting answer whole it isn't offered, Deny and Allow once whole and taking a press, and it comes back as the window grows; at a group's least width who asks stays whole, only the purpose is cut, and the whole purpose is a focus away", async () => {
+  test.setTimeout(300_000);
   const { app, window } = await launched();
   const zoom = (factor: number) =>
     app.evaluate(({ BrowserWindow }, by) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(by);
     }, factor);
+  /** The answers drawn on the card, each marked where its label is cut. */
+  const answersDrawn = (card: Locator) =>
+    card
+      .getByTestId("own-ask-answers")
+      .evaluate((toolbar) =>
+        [...toolbar.querySelectorAll("button")]
+          .filter((each) => each.getClientRects().length > 0)
+          .map(
+            (each) => `${each.textContent}${each.scrollWidth > each.clientWidth ? " (cut)" : ""}`,
+          ),
+      );
+  const lastAnswer = async () =>
+    (
+      JSON.parse(
+        (await readFile(join(bin, "mode.answers"), "utf8")).trim().split("\n").at(-1) ?? "{}",
+      ) as { behavior?: string }
+    ).behavior;
+  /** Scrolls the box the card is in to where the command's first two lines and its answers show. */
+  const toAnswerable = async (card: Locator) => {
+    const [first] = await answerableAt(card);
+    expect(first).toBeDefined();
+    await card.evaluate((node, top) => {
+      let view = node.parentElement;
+      while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY))
+        view = view.parentElement;
+      if (view) view.scrollTop = top ?? 0;
+    }, first);
+  };
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
     await setWindowSize(app, window, 900, 560);
-    for (const factor of [1.25, 1.5]) {
-      await zoom(factor);
-      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / factor));
+
+    // At 100%, the lasting answer is offered, its words whole and what it covers with it.
+    let before = (await outcomesOf(window, mindId)).length;
+    let card = await ask(window, "ask-thirty", "Print the board");
+    let drawn = await answersDrawn(card);
+    expect([drawn.length, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([3, []]);
+    await expect(card.getByTestId("own-ask-suggested")).toBeVisible();
+    await expect(card.getByTestId("own-ask-covers")).toBeVisible();
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
+
+    // At 150%, in English and Chinese, folded and open: Deny and Allow once only, whole, each
+    // taking a press with the command's first two lines in view.
+    await zoom(1.5);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.5));
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
       for (const place of ["folded", "open"] as const) {
-        const before = (await outcomesOf(window, mindId)).length;
-        let card = await ask(window, "ask-thirty", "Print the board");
+        before = (await outcomesOf(window, mindId)).length;
+        card = await ask(window, "ask-thirty", "Print the board");
         if (place === "open") {
           await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
           card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
           await expect(card).toBeVisible();
         }
-        const at = [factor, place];
-        await expect(card.getByTestId("own-ask-covers")).toBeVisible();
-        expect([...at, (await answerableAt(card)).length > 0]).toEqual([...at, true]);
+        const at = [language, place];
+        expect([...at, await answersDrawn(card)]).toEqual([
+          ...at,
+          language === "en" ? ["Deny", "Allow once"] : ["拒绝", "允许一次"],
+        ]);
+        await expect(card.getByTestId("own-ask-covers")).toHaveCount(0);
         expect([...at, await answersWithoutWhatRuns(window, card)]).toEqual([...at, []]);
         await expect(card.getByTestId("own-ask-deny")).toHaveAttribute("tabindex", "0");
-        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await toAnswerable(card);
+        const pressed = place === "folded" ? "deny" : "once";
+        await pointAndClick(window, card.getByTestId(`own-ask-${pressed}`));
         await ended(window, mindId, before);
+        expect([...at, await lastAnswer()]).toEqual([...at, pressed === "deny" ? "deny" : "allow"]);
         if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
       }
+    }
+    await setLanguage(window, "en");
+
+    // As the window grows, the lasting answer comes back, and the focus stays where it was.
+    before = (await outcomesOf(window, mindId)).length;
+    card = await ask(window, "ask-thirty", "Print the board");
+    expect(await answersDrawn(card)).toEqual(["Deny", "Allow once"]);
+    const input = inNote(window, "note-ask-input");
+    await input.focus();
+    const sized = await app.browserWindow(window);
+    await sized.evaluate((win) => win.setContentSize(1440, 900));
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(960);
+    await expect(card.getByTestId("own-ask-suggested")).toBeVisible();
+    await expect(card.getByTestId("own-ask-covers")).toBeVisible();
+    drawn = await answersDrawn(card);
+    expect([drawn.length, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([3, []]);
+    await expect(input).toBeFocused();
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
+    await sized.evaluate((win) => win.setContentSize(900, 560));
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.5));
+
+    // At 125%, folded and open: what it would do and every answer drawn shown together at some
+    // scroll, and never an answer without it.
+    await zoom(1.25);
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(Math.round(560 / 1.25));
+    for (const place of ["folded", "open"] as const) {
+      before = (await outcomesOf(window, mindId)).length;
+      card = await ask(window, "ask-thirty", "Print the board");
+      if (place === "open") {
+        await pointAndClick(window, group(window).getByTestId("note-ask-handle-toggle"));
+        card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
+        await expect(card).toBeVisible();
+      }
+      expect([place, (await answerableAt(card)).length > 0]).toEqual([place, true]);
+      expect([place, await answersWithoutWhatRuns(window, card)]).toEqual([place, []]);
+      drawn = await answersDrawn(card);
+      expect([place, drawn.filter((each) => each.endsWith("(cut)"))]).toEqual([place, []]);
+      await pointAndClick(window, card.getByTestId("own-ask-deny"));
+      await ended(window, mindId, before);
+      if (place === "open") await fromConversationMenu(window, group(window), "note-ask-fold");
     }
     await zoom(1);
     await setWindowSize(app, window, 1440, 900);
@@ -1395,8 +1486,8 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     await expect.poll(() => divider.getAttribute("aria-valuenow")).toBe(least);
     await pointAndClick(window, groups.first().getByTestId("mind-tab"));
     await expect(groups.first()).toHaveAttribute("data-focused");
-    const before = (await outcomesOf(window, mindId)).length;
-    const card = await ask(window, "ask-twenty", "Work out the weekday delays");
+    before = (await outcomesOf(window, mindId)).length;
+    card = await ask(window, "ask-twenty", "Work out the weekday delays");
     const cutOf = (part: Locator) =>
       part.evaluate((node) => {
         const at = node.getBoundingClientRect();
@@ -1419,7 +1510,7 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
       }
     }
     // Down to where the heading and the purpose share a row, and past it.
-    expect([steps.has(0), Math.max(...steps)]).toEqual([true, 5]);
+    expect([steps.has(0), Math.max(...steps)]).toEqual([true, 4]);
     expect(await purposeByKeyboard(window, card)).toBe(
       "Work out each weekday crossing's average delay and write a table to late.md",
     );

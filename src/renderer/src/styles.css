@@ -6997,30 +6997,6 @@
       margin-left: 0;
     }
   }
-  .own-ask-card:where([data-tight="4"], [data-tight="5"]) .own-ask-answers {
-    /* Deny and Allow once stay whole: a lasting answer's words are what give. */
-    .approval-button:not(.approval-button--ghost, .approval-button--primary) {
-      flex: 0 1 auto;
-      min-width: 3em;
-    }
-    .own-ask-answer-words {
-      display: block;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-  }
-  .own-ask-card:where([data-tight="5"]) .own-ask-covers > .own-ask-grants:first-child {
-    display: flex;
-    white-space: nowrap;
-    .own-ask-covers-words {
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .own-ask-link {
-      flex: none;
-    }
-  }
   .choice-card:not([data-open]) .choice-question {
     display: -webkit-box;
     -webkit-box-orient: vertical;
