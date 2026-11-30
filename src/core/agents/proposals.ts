@@ -2621,29 +2621,59 @@ function replacedTable(
 ): NodeJSON {
   const { read, rows, align, name } = work;
   const ids = tableHeldIds(table);
-  const unused = read.rows.flatMap((row, at) =>
-    row.cells.map((cell, place) => ({ shown: cell.shown, row: at, place })),
+  const cells = read.rows.flatMap((row, at) =>
+    row.cells.map((cell, place) => ({ cell, row: at, place })),
   );
+  const sent = rows.map((row) =>
+    row.map((text) => {
+      const pieces = cellPieces(text, read.labels);
+      const names = pieces.flatMap((piece) => (piece.name === null ? [] : [piece.name]));
+      return { text, pieces, names: names.join(" "), words: cellWords(text, read.labels) };
+    }),
+  );
+  type Source = (typeof cells)[number];
+  // A cell sent with its names is the cell they name; one sent without is the cell read with its
+  // words only when no other cell, read or sent, has the same words: never the first (#3958).
+  const claimed = new Set<Source>();
+  const source: (Source | undefined)[][] = sent.map((row) =>
+    row.map((each) => {
+      if (each.names === "") return undefined;
+      const named = cells.find(
+        (one) => !claimed.has(one) && one.cell.names.join(" ") === each.names,
+      );
+      if (named) claimed.add(named);
+      return named;
+    }),
+  );
+  const unnamed = sent.flat().filter((each) => each.names === "");
+  for (const [at, row] of sent.entries()) {
+    const sources = source[at];
+    for (const [column, each] of row.entries()) {
+      if (each.names !== "" || !sources) continue;
+      const same = cells.filter((one) => !claimed.has(one) && one.cell.shown === each.words);
+      const [only] = same;
+      if (!only || same.length > 1) continue;
+      if (unnamed.filter((other) => other.words === each.words).length > 1) continue;
+      claimed.add(only);
+      sources[column] = only;
+    }
+  }
   return {
     type: "table",
-    content: rows.map((row, at) => ({
+    content: sent.map((row, at) => ({
       type: "tableRow",
-      content: row.map((sent, column) => {
+      content: row.map((each, column) => {
         const header = at === 0;
-        const words = cellWords(sent, read.labels);
-        const found = unused.findIndex((each) => each.shown === words);
-        const source = found >= 0 ? unused[found] : undefined;
-        const element = source && readCellAt(table, read, source.row, source.place);
-        if (source && element) {
-          unused.splice(found, 1);
+        const from = source[at]?.[column];
+        const element = from && readCellAt(table, read, from.row, from.place);
+        if (from && element && from.cell.shown === each.words) {
           for (const key of handlesHeldIn(element, ids)) keeps.named.add(key);
           tallyCiting(placed, element, "", 1);
           return movedCell(element, header ? "tableHeader" : "tableCell");
         }
-        const pieces = cellPieces(sent, read.labels);
-        const texts = pieces.some((piece) => piece.name !== null)
-          ? pieces.map((piece) => piece.text)
-          : [cellText(sent, read.labels)];
+        const texts = each.pieces.some((piece) => piece.name !== null)
+          ? each.pieces.map((piece) => piece.text).filter((text) => text !== "")
+          : [cellText(each.text, read.labels)];
         return make(texts, header, align?.[column] ?? null, name);
       }),
     })),
@@ -2707,7 +2737,11 @@ function writeTableRows(
     const element = table.get(row.index);
     return element instanceof Y.XmlElement ? element : null;
   });
-  const cellAt = (row: number, cell: number) => readCellAt(table, read, row, cell);
+  // Found before any cell is put in: a cell put in before another moves it along its row.
+  const grid = read.rows.map((row, at) =>
+    row.cells.map((_, place) => readCellAt(table, read, at, place)),
+  );
+  const cellAt = (row: number, cell: number) => grid[row]?.[cell] ?? null;
   const headingAlign = plan.columns.map((column) => {
     if (column.next !== null && work.align) return work.align[column.next] ?? null;
     const align = column.old === null ? undefined : cellAt(0, column.old)?.getAttribute("align");

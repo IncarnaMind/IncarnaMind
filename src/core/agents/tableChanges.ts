@@ -444,16 +444,22 @@ export function tableOutcome(read: ReadTable, asks: readonly TableAsk[]): TableO
   }
   const inReplaced = asks.find((ask) => ask.kind === "cell" && replaced.has(ask.row));
   if (inReplaced) throw new TableRefused("twice", inReplaced.name);
+  // A cell kept with some of its paragraphs taken out is sent with its names, those left empty.
+  const kept = (cell: ReadCell) => {
+    if (gone(cell)) return "";
+    if (!cell.at.some((at) => removed.has(at))) return cell.shown;
+    return cell.names
+      .map((name, at) =>
+        removed.has(cell.at[at] ?? -1) ? name : `${name} ${cell.parts[at] ?? ""}`,
+      )
+      .join(" ");
+  };
   const rows: string[][] = [];
   read.rows.forEach((row, at) => {
     const sent = replaced.get(at);
     if (sent) rows.push(...sent);
     else if (!rowGone[at]) {
-      rows.push(
-        row.cells.flatMap((cell, column) =>
-          columnGone[column] ? [] : [gone(cell) ? "" : cell.shown],
-        ),
-      );
+      rows.push(row.cells.flatMap((cell, column) => (columnGone[column] ? [] : [kept(cell)])));
     }
     rows.push(...(after.get(at) ?? []));
   });

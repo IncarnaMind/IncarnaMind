@@ -802,6 +802,94 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
     ).toBe(0);
   });
 
+  // protects=one paragraph of a cell taken out in the same call as a row added, or as a column taken out and a row added, is taken out with its footnote, the cell's other paragraph kept; fails_when=the row lands and the paragraph stays, answered applied
+  it.each([
+    [
+      "a row added",
+      (named: (name: string) => number): NamedChange[] => [
+        { kind: "remove", at: named("¶6") },
+        { kind: "add", after: named("¶5"), text: "| Staff | 11 |" },
+      ],
+      ["table", "| Item | Figure |", "| Licence | ~1,150 a year |", "+| Staff | 11 |"],
+      ["table", "| Item | Figure |", "| Licence | 1,150 a year |", "| Staff | 11 |"],
+    ],
+    [
+      "a column taken out and a row added",
+      (named: (name: string) => number): NamedChange[] => [
+        ...["¶2", "¶4", "¶6"].map((name): NamedChange => ({ kind: "remove", at: named(name) })),
+        { kind: "add", after: named("¶5"), text: "| 11 |" },
+      ],
+      [
+        "-table",
+        "| Item | Figure |",
+        "| Licence | 1,150 a year / paid in March‹n9› |",
+        "+table",
+        "| Figure |",
+        "| 1,150 a year |",
+        "| 11 |",
+      ],
+      ["table", "| Figure |", "| 1,150 a year |", "| 11 |"],
+    ],
+  ])(
+    "takes one paragraph of a cell out with %s in the same call",
+    (_, changes, waiting, accepted) => {
+      const result = proposed(TWO, changes);
+      expect(result.refused).toBeNull();
+      expect(result.waiting).toEqual(waiting);
+      expect(result.accepted).toEqual(accepted);
+    },
+  );
+
+  // protects=a cell sent with its name keeps what that cell holds, a check mark too, when a new cell with the same words is put before it, in place and written whole; fails_when=the new cell takes the check of the cell its words match first
+  it.each([
+    ["in place", ""],
+    ["written whole", "Before:\n\n"],
+  ])("keeps a checked cell's check with the cell its name names, %s", (_, before) => {
+    const okay: JSONContent[] = [
+      {
+        type: "table",
+        attrs: { id: "t9" },
+        content: [
+          row("tableHeader", ["Item"], ["State"]),
+          row("tableCell", ["A"], [checked("OK")]),
+          row("tableCell", ["B"], ["Late"]),
+        ],
+      },
+    ];
+    expect(namedNote(noteOf(okay).blocks, WORDS).text).toContain("| ¶4 A | ¶5 OK |");
+    const sent = pipe(["Item", "State"], ["Z", "OK"], ["¶4 A", "¶5 OK"], ["B", "Late"]);
+    const { refused, accepted } = proposed(okay, table(`${before}${sent}`));
+    expect(refused).toBeNull();
+    expect(accepted).toEqual([
+      ...(before ? ["paragraph: Before:"] : []),
+      "table",
+      "| Item | State |",
+      "| Z | OK |",
+      "| A | «OK» |",
+      "| B | Late |",
+    ]);
+  });
+
+  // protects=two columns put in, one between two and one at the end, land where they were sent, each cell beside the cells it was sent beside; fails_when=the second goes in before the cell it was sent after
+  it("puts two columns in where they were sent", () => {
+    const sent = pipe(
+      ["Item", "X", "Figure", "Y"],
+      ["Licence", "x1", L[1], "y1"],
+      ["Payback", "x2", P[1], "y2"],
+      ["Budget", "x3", B[1], "y3"],
+    );
+    const { refused, waiting, accepted } = proposed(HELD, table(sent));
+    expect(refused).toBeNull();
+    expect(waiting.slice(0, 5)).toEqual([
+      "table",
+      "| Item | +X | Figure | +Y |",
+      "| Licence | +x1 | 1,150 a year‹n1› ‹c1› | +y1 |",
+      "| Payback | +x2 | «14 months»‹n2› | +y2 |",
+      "| Budget | +x3 | 48,000 ‹c3› | +y3 |",
+    ]);
+    expect(accepted).toEqual(waiting.map((line) => line.replace(/\+/g, "")));
+  });
+
   // protects=rows of the wrong width are refused with the counts, by every way rows are sent, with nothing written; fails_when=a row is joined, padded, or lands empty with "applied"
   it.each([
     ["a table sent to its name", table(pipe(H, ["Licence", "1,150", "a year"])), "¶1", 2, 3],
