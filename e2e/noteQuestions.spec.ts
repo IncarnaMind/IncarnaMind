@@ -1363,9 +1363,8 @@ test("each question waiting is a card of its own: a second command opens at its 
 
 /** How many answers the stand-in for Claude Code has heard. */
 const heardCount = async () =>
-  (await readFile(join(bin, "mode.answers"), "utf8").catch(() => ""))
-    .split("\n")
-    .filter(Boolean).length;
+  (await readFile(join(bin, "mode.answers"), "utf8").catch(() => "")).split("\n").filter(Boolean)
+    .length;
 
 type Waits = {
   cardAt: number | null;

@@ -101,9 +101,7 @@ async function card(
     path
   );
   await act(() =>
-    root?.render(
-      createElement(QuestionCard, { question, agent, mindId: "mind", conversationId }),
-    ),
+    root?.render(createElement(QuestionCard, { question, agent, mindId: "mind", conversationId })),
   );
   return container;
 }
@@ -231,7 +229,9 @@ describe("a press across the wait", () => {
     { kind: "other", value: "AskUserQuestion" },
   ];
   const ANSWERS = ["deny", "suggested", "request", "once"] as const;
-  const cases = KINDS.flatMap((action) => ANSWERS.map((answer) => [action.kind, answer, action] as const));
+  const cases = KINDS.flatMap((action) =>
+    ANSWERS.map((answer) => [action.kind, answer, action] as const),
+  );
 
   /** A card asking every answer, with its wait under way. */
   async function waiting(action: NoteAction) {
@@ -255,7 +255,10 @@ describe("a press across the wait", () => {
     return found;
   };
   const send = async (target: HTMLElement, type: string, fields: Record<string, unknown> = {}) => {
-    const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), fields);
+    const event = Object.assign(
+      new window.Event(type, { bubbles: true, cancelable: true }),
+      fields,
+    );
     await act(async () => {
       target.dispatchEvent(event);
     });
@@ -263,7 +266,7 @@ describe("a press across the wait", () => {
   };
   const key = (target: HTMLElement, type: string, name: string, repeat = false) =>
     send(target, type, { key: name, repeat });
-  const after = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+  const elapse = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
   /** A click as a press gives it, counting one press, or as a key gives it, counting none. */
   const pressed = (target: HTMLElement) => send(target, "click", { detail: 1 });
   const keyed = (target: HTMLElement) => send(target, "click", { detail: 0 });
@@ -271,9 +274,9 @@ describe("a press across the wait", () => {
   // protects=a press, by pointer or touch, that began while a card's answers took none never answers when it ends after, for every answer of every kind of card, and a fresh press after does; fails_when=a press that came down in the card's first moments, before it could be read, answers it as it lifts
   test.each(cases)("%s, %s: by a press", async (_kind, answer, action) => {
     const shown = await waiting(action);
-    await after(300);
+    await elapse(300);
     await send(button(shown, answer), "pointerdown");
-    await after(200);
+    await elapse(200);
     expect(shown.querySelector("[data-answers-wait]")).toBeNull();
     await pressed(button(shown, answer));
     expect(answered).toEqual([]);
@@ -285,10 +288,10 @@ describe("a press across the wait", () => {
   // protects=Return held down from a card's wait never answers as it repeats after, for every answer of every kind of card, and a fresh press of it after does; fails_when=a key pressed before the card could be read answers it once its wait ends
   test.each(cases)("%s, %s: by Return held", async (_kind, answer, action) => {
     const shown = await waiting(action);
-    await after(300);
+    await elapse(300);
     expect((await key(button(shown, answer), "keydown", "Enter")).defaultPrevented).toBe(true);
     await keyed(button(shown, answer));
-    await after(200);
+    await elapse(200);
     const repeated = await key(button(shown, answer), "keydown", "Enter", true);
     expect(repeated.defaultPrevented).toBe(true);
     await keyed(button(shown, answer));
@@ -302,9 +305,9 @@ describe("a press across the wait", () => {
   // protects=Space pressed in a card's wait and let go after it never answers, for every answer of every kind of card, and a fresh press of it after does; fails_when=a key pressed before the card could be read answers it as it lifts
   test.each(cases)("%s, %s: by Space let go after", async (_kind, answer, action) => {
     const shown = await waiting(action);
-    await after(300);
+    await elapse(300);
     expect((await key(button(shown, answer), "keydown", " ")).defaultPrevented).toBe(true);
-    await after(200);
+    await elapse(200);
     await key(button(shown, answer), "keyup", " ");
     await keyed(button(shown, answer));
     expect(answered).toEqual([]);
