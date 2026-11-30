@@ -1573,6 +1573,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           }
           unrepaired = unrepairedByRun.get(effectiveRunKey);
         };
+        /**
+         * Whether a verdict landed on the sentence since this run's first refusal of its evidence:
+         * that verdict stands, and the refusal is over (#3961).
+         */
+        const keptNewer = (id: string, sentence: Line, n: number): boolean => {
+          const prior = unrepaired?.get(id);
+          if (!prior) return false;
+          marksBefore ??= markedSentences(blocks);
+          if (!hasNewerSettledMark(marksBefore, sentence, prior.priorMarks)) return false;
+          clearUnrepaired(id);
+          runPrevInvalid?.delete(id);
+          landedResult.add(n);
+          return true;
+        };
         let marked = 0;
         const writeUnkeptMark = (
           n: number,
@@ -1742,16 +1756,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const badEvidence = rawEvidenceProblem(fullMark);
           if (badEvidence) {
             if (runPrevInvalid?.get(id) === badEvidence.reason) {
-              const prior = unrepaired?.get(id);
-              if (prior) {
-                marksBefore ??= markedSentences(blocks);
-                if (hasNewerSettledMark(marksBefore, sentence, prior.priorMarks)) {
-                  clearUnrepaired(id);
-                  runPrevInvalid.delete(id);
-                  landedResult.add(each.n);
-                  continue;
-                }
-              }
+              if (keptNewer(id, sentence, each.n)) continue;
               planned.push({
                 kind: "unkept",
                 each,
@@ -1863,6 +1868,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           if (!batchKept && options.keepEvidence && item.versions.length > 0) {
             const keptOne = options.keepEvidence(mindId, item.versions);
             if (!keptOne.ok) {
+              if (keptNewer(item.id, item.sentence, item.each.n)) continue;
               writeUnkeptMark(
                 item.each.n,
                 item.sentence,
