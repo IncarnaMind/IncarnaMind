@@ -3,11 +3,12 @@
  * `opencode acp --log-level none` in an empty `0o700` scratch folder using OpenCode's default
  * model, verified by offline `mcp list` + `debug agents` preflight, held to the 6 Check tools via
  * `incarnamind_check` agent permissions and a fail-closed runtime ACP guard, with isolated
- * `XDG_DATA_HOME` / `OPENCODE_DB` / `XDG_STATE_HOME` inside scratch (symlinking only the User's
+ * `XDG_DATA_HOME` / `OPENCODE_DB` / `XDG_STATE_HOME` inside scratch (linking only the User's
  * existing `auth.json`), `{file:...}` `0o600` token indirection, and startup crash sweep.
  */
 import {
   chmod,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -91,6 +92,29 @@ export async function sweepOpenCodeCheckRuns(folder = tmpdir()): Promise<void> {
       );
     }),
   );
+}
+
+/**
+ * Gives a check run the User's OpenCode sign-in, never a copy of it: a symbolic link, or a hard
+ * link where Windows refuses one without Developer Mode. False when neither can be made.
+ */
+async function linkSignIn(userAuth: string, runAuth: string): Promise<boolean> {
+  try {
+    await symlink(userAuth, runAuth);
+    return true;
+  } catch (error) {
+    console.info(
+      "OpenCode check: no symbolic link to the sign-in, so a hard link:",
+      errorCode(error),
+    );
+  }
+  try {
+    await link(userAuth, runAuth);
+    return true;
+  } catch (error) {
+    console.warn("OpenCode check couldn't link the sign-in:", errorCode(error));
+    return false;
+  }
 }
 
 function toolNameOf(toolCall: Record<string, unknown>): string {
@@ -314,8 +338,11 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
       : rawUserData;
     const userAuth = join(userDataDir, "auth.json");
     const userAuthInfo = await stat(userAuth).catch(() => null);
-    if (userAuthInfo?.isFile()) {
-      await symlink(userAuth, join(opencodeDataDir, "auth.json"));
+    if (
+      userAuthInfo?.isFile() &&
+      !(await linkSignIn(userAuth, join(opencodeDataDir, "auth.json")))
+    ) {
+      return { kind: "failed", reason: "sign-in-unlinked" };
     }
 
     const scratchEnv: Record<string, string> = {

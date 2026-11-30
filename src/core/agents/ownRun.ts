@@ -70,6 +70,7 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   unmoved: "failed",
   other: "failed",
   "too-much": "too-much",
+  "sign-in-unlinked": "sign-in-unlinked",
 };
 
 export interface OwnAiChecksOptions {

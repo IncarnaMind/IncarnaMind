@@ -18,7 +18,14 @@
  * when the first agent connects.
  */
 import { type Duplex, PassThrough } from "node:stream";
-import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import {
+  type CallToolResult,
+  McpServer,
+  type RegisteredTool,
+  type StandardSchemaWithJSON,
+  type ToolAnnotations,
+  type ToolCallback,
+} from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import {
@@ -247,6 +254,27 @@ export function createAgentServer(
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
   const tool = (name: AgentToolName) => name;
+  // A run's grant lists only the Tools it may call: the rest would only refuse (#3967).
+  const listed = access.tools;
+  const registerTool = <
+    OutputArgs extends StandardSchemaWithJSON,
+    InputArgs extends StandardSchemaWithJSON | undefined = undefined,
+  >(
+    name: AgentToolName,
+    config: {
+      title: string;
+      description: string;
+      inputSchema?: InputArgs;
+      outputSchema?: OutputArgs;
+      annotations?: ToolAnnotations;
+      _meta?: Record<string, unknown>;
+    },
+    cb: ToolCallback<InputArgs>,
+  ): RegisteredTool => {
+    const registered = server.registerTool(name, config, cb);
+    if (listed && !listed.includes(name)) registered.remove();
+    return registered;
+  };
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
   const answer = async (name: AgentToolName, run: () => Promise<object>) => {
     let result: object;
@@ -262,7 +290,7 @@ export function createAgentServer(
     return ok(result);
   };
 
-  server.registerTool(
+  registerTool(
     tool("search"),
     {
       title: "Search Documents",
@@ -294,7 +322,7 @@ export function createAgentServer(
     (input, ctx) => answer("search", () => access.search(input, ctx.mcpReq.signal)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("read_passages"),
     {
       title: "Read Passages",
@@ -326,7 +354,7 @@ export function createAgentServer(
     (input) => answer("read_passages", () => access.readPassages(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("cite"),
     {
       title: "Cite quotes",
@@ -362,7 +390,7 @@ export function createAgentServer(
     (input) => answer("cite", () => access.cite(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("check_citations"),
     {
       title: "Check Citations",
@@ -393,7 +421,7 @@ export function createAgentServer(
     (input) => answer("check_citations", () => access.checkCitations(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("show_citation"),
     {
       title: "Show in IncarnaMind",
@@ -418,7 +446,7 @@ export function createAgentServer(
   );
 
   const choice = z.object({ id: z.string(), name: z.string() });
-  server.registerTool(
+  registerTool(
     tool("list_sorting"),
     {
       title: "List Documents to organize",
@@ -447,7 +475,7 @@ export function createAgentServer(
     },
     ({ after }) => answer("list_sorting", () => access.listSorting(after)),
   );
-  server.registerTool(
+  registerTool(
     tool("propose_sorting"),
     {
       title: "Suggest Folders and Tags",
@@ -473,7 +501,7 @@ export function createAgentServer(
     ({ proposals }) => answer("propose_sorting", () => access.proposeSorting(proposals)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("list_minds"),
     {
       title: "List Notes",
@@ -521,7 +549,7 @@ export function createAgentServer(
     (input) => answer("list_minds", () => access.listMinds(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("read_mind"),
     {
       title: "Read a Note",
@@ -548,7 +576,7 @@ export function createAgentServer(
     (input) => answer("read_mind", () => access.readMind(input)),
   );
 
-  const askTool = server.registerTool(
+  const askTool = registerTool(
     tool("ask"),
     {
       title: "Ask IncarnaMind",
@@ -570,7 +598,7 @@ export function createAgentServer(
     (input, ctx) => answer("ask", () => access.ask(input, ctx.mcpReq.signal)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("propose_changes"),
     {
       title: "Change a Note",
@@ -616,7 +644,7 @@ export function createAgentServer(
     (input) => answer("propose_changes", () => access.proposeChanges(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("create_mind"),
     {
       title: "Write a new Note",
@@ -650,7 +678,7 @@ export function createAgentServer(
     (input) => answer("create_mind", () => access.createMind(input)),
   );
 
-  const checkMindTool = server.registerTool(
+  const checkMindTool = registerTool(
     tool("check_mind"),
     {
       title: "IncarnaMind's own check of a Note you wrote",
@@ -675,7 +703,7 @@ export function createAgentServer(
     (input) => answer("check_mind", () => access.checkMind(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("check_mind_yourself"),
     {
       title: "Check a Note with your own model",
@@ -708,7 +736,7 @@ export function createAgentServer(
     (input) => answer("check_mind_yourself", () => access.checkMindYourself(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("report_check"),
     {
       title: "Hand back your check of a Note",
@@ -806,7 +834,7 @@ export function createAgentServer(
     (input) => answer("report_check", () => access.reportCheck(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("run_analysis"),
     {
       title: "Run code over a file or the Library's lists",
@@ -861,7 +889,7 @@ export function createAgentServer(
     openWorldHint: false,
   } as const;
 
-  server.registerTool(
+  registerTool(
     tool("publish_canvas"),
     {
       title: "Publish a Canvas",
@@ -879,7 +907,7 @@ export function createAgentServer(
     (input) => answer("publish_canvas", () => access.publishCanvas(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("read_canvas"),
     {
       title: "Read a Canvas",
@@ -904,7 +932,7 @@ export function createAgentServer(
     (input) => answer("read_canvas", () => access.readCanvas(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("update_canvas"),
     {
       title: "Change a Canvas",
@@ -958,7 +986,7 @@ export function createAgentServer(
     openWorldHint: true,
   } as const;
 
-  server.registerTool(
+  registerTool(
     tool("hand_over_file"),
     {
       title: "Hand over a file you made",
@@ -974,7 +1002,7 @@ export function createAgentServer(
     (input) => answer("hand_over_file", () => access.handOverFile(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("save_as_word"),
     {
       title: "Save as a Word file",
@@ -998,7 +1026,7 @@ export function createAgentServer(
     (input) => answer("save_as_word", () => access.saveAsWord(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("read_deck"),
     {
       title: "Read a deck",
@@ -1015,7 +1043,7 @@ export function createAgentServer(
     (input) => answer("read_deck", () => access.readDeck(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("propose_deck_changes"),
     {
       title: "Propose deck changes",
@@ -1047,7 +1075,7 @@ export function createAgentServer(
     (input) => answer("propose_deck_changes", () => access.proposeDeckChanges(input)),
   );
 
-  server.registerTool(
+  registerTool(
     tool("read_request"),
     {
       title: "Read the User's request",

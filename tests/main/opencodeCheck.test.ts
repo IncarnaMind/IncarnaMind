@@ -13,6 +13,7 @@ import { type ChildProcess, spawn as spawnNode } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   chmod,
+  link,
   mkdir,
   mkdtemp,
   readdir,
@@ -50,6 +51,20 @@ const shell = vi.hoisted(() => ({
   OPENCODE_CONFIG_DIR: undefined as string | undefined,
   OPENCODE_CONFIG_CONTENT: undefined as string | undefined,
 }));
+// The links a run makes to the User's sign-in, refused where a test says, as Windows refuses a
+// symbolic link without Developer Mode and a hard link across drives.
+const refused = vi.hoisted(() => ({ symlink: false, link: false }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const refuse = (code: string) => Promise.reject(Object.assign(new Error(code), { code }));
+  return {
+    ...real,
+    symlink: (...args: Parameters<typeof real.symlink>) =>
+      refused.symlink ? refuse("EPERM") : real.symlink(...args),
+    link: (...args: Parameters<typeof real.link>) =>
+      refused.link ? refuse("EXDEV") : real.link(...args),
+  };
+});
 vi.mock("../../src/main/processes", () => ({
   createLoginShellProcesses: () => ({
     spawn: launch,
@@ -99,6 +114,8 @@ beforeEach(async () => {
   shell.XDG_CONFIG_HOME = join(bin, "xdg-config");
   shell.XDG_DATA_HOME = join(bin, "xdg-data");
   shell.OPENCODE_CONFIG_CONTENT = undefined;
+  refused.symlink = false;
+  refused.link = false;
   starts = [];
   spawnedChildren = [];
   launch.mockImplementation(
@@ -605,6 +622,84 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     expect(await readdir(scratchRoot)).toEqual([]);
   });
 
+  // protects=the check gets the User's sign-in by a link and never a copy, a hard link where a symbolic one is refused, and stops in plain words where neither can be made (#3967); fails_when=a link refused crashes the run, the run goes on without the sign-in, or removing the run's folder harms the User's file
+  it.each([
+    ["a symbolic link", false, false],
+    ["a hard link where a symbolic link is refused", true, false],
+    ["neither", true, true],
+  ] as const)("gives the check the User's sign-in by %s", async (_way, noSymlink, noLink) => {
+    const userDataOpencode = join(shell.XDG_DATA_HOME, "opencode");
+    await mkdir(userDataOpencode, { recursive: true });
+    const userAuth = join(userDataOpencode, "auth.json");
+    const signIn = JSON.stringify({ deepseek: { type: "api", key: "test-only" } });
+    await writeFile(userAuth, signIn);
+    refused.symlink = noSymlink;
+    refused.link = noLink;
+
+    await mode("check-needs-sign-in");
+    const end = await makeOwnAi().run({
+      client: "opencode",
+      server: SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check note mind-1",
+      signal: new AbortController().signal,
+    });
+
+    if (noLink) {
+      expect(end).toEqual({ kind: "failed", reason: "sign-in-unlinked" });
+      expect(starts.some((each) => each.args[0] === "acp")).toBe(false);
+    } else {
+      expect(end).toEqual({ kind: "finished", reply: "Done." });
+      const env = await jsonFile<Record<string, unknown>>("env.json");
+      expect(env.authSeen).toBe(signIn);
+      expect(env.authSymlinkTarget).toBe(noSymlink ? null : userAuth);
+    }
+    // Removing the run's folder leaves the User's own file whole, its only name its own.
+    expect(await readdir(scratchRoot)).toEqual([]);
+    expect(await readFile(userAuth, "utf8")).toBe(signIn);
+    if (process.platform !== "win32") expect((await stat(userAuth)).nlink).toBe(1);
+  });
+
+  // protects=without a sign-in OpenCode can read, the check goes ahead only to bring OpenCode's own answer back as signed out, never a check that marked nothing (#3967); fails_when=a missing, unreadable or folder auth.json ends as a finished check
+  it.each([
+    ["missing", async (_auth: string): Promise<void> => undefined],
+    [
+      "unreadable",
+      async (auth: string): Promise<void> => {
+        await writeFile(auth, "{}");
+        await chmod(auth, 0o000);
+      },
+    ],
+    [
+      "a folder",
+      async (auth: string): Promise<void> => {
+        await mkdir(auth);
+      },
+    ],
+  ] as const)("says OpenCode isn't signed in when its sign-in is %s", async (state, make) => {
+    if (state === "unreadable" && (process.platform === "win32" || process.getuid?.() === 0))
+      return;
+    const userDataOpencode = join(shell.XDG_DATA_HOME, "opencode");
+    await mkdir(userDataOpencode, { recursive: true });
+    const userAuth = join(userDataOpencode, "auth.json");
+    await make(userAuth);
+
+    await mode("check-needs-sign-in");
+    const end = await makeOwnAi().run({
+      client: "opencode",
+      server: SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check note mind-1",
+      signal: new AbortController().signal,
+    });
+    expect(end).toEqual({ kind: "failed", reason: "signed-out" });
+    expect(starts.some((each) => each.args[0] === "acp")).toBe(true);
+    expect(await readdir(scratchRoot)).toEqual([]);
+    if (state === "unreadable") await chmod(userAuth, 0o600);
+  });
+
   it("startup crash sweep removes dead-PID scratch dirs (including scratch opencode.db) while ignoring symlinks and live PIDs", async () => {
     // Obtain a guaranteed-dead PID by spawning a short-lived process that exits immediately.
     const dead = spawnNode(process.execPath, ["-e", "process.exit(0)"]);
@@ -628,6 +723,11 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     await writeFile(join(deadScratch, ".incarnamind-opencode-check-run"), "", { mode: 0o600 });
     await writeFile(join(deadScratch, "data", "opencode", "opencode.db"), "CRASHED_SCRATCH_DB");
     await symlink(userAuth, join(deadScratch, "data", "opencode", "auth.json"));
+    // A run that could only hard-link the sign-in: its name goes, the User's file stays whole.
+    const deadHardScratch = join(scratchRoot, `incarnamind-opencode-check-${deadPid}-hard`);
+    await mkdir(join(deadHardScratch, "data", "opencode"), { recursive: true, mode: 0o700 });
+    await writeFile(join(deadHardScratch, ".incarnamind-opencode-check-run"), "", { mode: 0o600 });
+    await link(userAuth, join(deadHardScratch, "data", "opencode", "auth.json"));
 
     const liveScratch = join(scratchRoot, `incarnamind-opencode-check-${process.pid}-live`);
     await mkdir(liveScratch, { recursive: true, mode: 0o700 });
@@ -649,6 +749,11 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     await sweepOpenCodeCheckRuns(scratchRoot);
 
     expect(existsSync(deadScratch)).toBe(false);
+    expect(existsSync(deadHardScratch)).toBe(false);
+    expect(await readFile(userAuth, "utf8")).toBe(
+      JSON.stringify({ deepseek: { type: "api", key: "keep" } }),
+    );
+    if (process.platform !== "win32") expect((await stat(userAuth)).nlink).toBe(1);
     expect(existsSync(liveScratch)).toBe(true);
     expect(existsSync(symlinkTarget)).toBe(true);
     expect(existsSync(dirLink)).toBe(true);

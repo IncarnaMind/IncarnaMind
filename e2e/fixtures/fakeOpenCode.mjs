@@ -333,6 +333,13 @@ try {
 } catch {
   // No auth.json symlink in this run.
 }
+// The sign-in OpenCode reads, as it reads it: null when it can't.
+let authSeen = null;
+try {
+  if (authPath) authSeen = readFileSync(authPath, "utf8");
+} catch {
+  // No readable sign-in in this run.
+}
 writeBeside("env.json", {
   args,
   OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
@@ -347,6 +354,7 @@ writeBeside("env.json", {
   XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
   XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? null,
   authSymlinkTarget,
+  authSeen,
   plantedConfigLoaded,
 });
 
@@ -2760,7 +2768,8 @@ lines.on("line", async (line) => {
   }
 
   if (message.method === "session/new") {
-    if (liveMode === "no-models") {
+    // As OpenCode answers with no sign-in it can read.
+    if (liveMode === "no-models" || (liveMode === "check-needs-sign-in" && authSeen === null)) {
       fail("CatalogNotReady: no models are available", -32603);
       return;
     }

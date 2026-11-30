@@ -756,6 +756,8 @@ export interface AgentAnswer {
 export interface AgentAccess {
   /** Result-size bound for the connected AI program (#3941). */
   readonly resultBound?: ResultBound;
+  /** The Tools a run's grant lets it call; every Tool when absent. */
+  readonly tools?: readonly AgentToolName[];
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
   readPassages(input: AgentReadInput): Promise<AgentReadResult>;
   cite(input: AgentCiteInput): Promise<AgentCiteResult>;
@@ -4590,6 +4592,7 @@ export function createAgentAccess(
 
   return {
     resultBound: bound,
+    ...(grant && { tools: grant.tools }),
     search(input, signal) {
       const query = typeof input?.query === "string" ? input.query : "";
       return call<AgentSearchResult>("search", query, [READ_DOCUMENTS], async (pairing) => {

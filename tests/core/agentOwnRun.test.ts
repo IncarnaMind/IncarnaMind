@@ -284,29 +284,41 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
   // protects=the run's grant reaches only the check's Tools, for that Note, and dies with the run; fails_when=the background run can read or write other Notes, call other Tools, or its launch still works afterwards
   it("refuses the run every other Tool and Note, and its launch once it ended", async () => {
     let tried: string[] = [];
+    let elsewhereRefused = "";
     const run = runner(async (agent, request) => {
-      const other = await agent.callTool({ name: "list_minds", arguments: {} });
-      const write = await agent.callTool({
-        name: "create_mind",
-        arguments: { title: "Planted", markdown: "Planted." },
-      });
-      const elsewhere = await agent.callTool({
-        name: "check_mind_yourself",
-        arguments: { mindId: "another-note" },
-      });
-      // It would open the Note in the User's window: never one of a run's Tools.
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const shown = await agent.callTool({ name: "show_citation", arguments: { note: mindId } });
-      tried = [refusal(other), refusal(write), refusal(elsewhere), refusal(shown)];
+      // Not even offered to the run: show_citation would open the Note in the User's window.
+      const calls = [
+        { name: "list_minds", arguments: {} },
+        { name: "create_mind", arguments: { title: "Planted", markdown: "Planted." } },
+        { name: "show_citation", arguments: { note: mindId } },
+      ];
+      tried = await Promise.all(
+        calls.map((call) =>
+          agent.callTool(call).then(
+            () => `${call.name} answered`,
+            (error: unknown) => (error instanceof Error ? error.message : String(error)),
+          ),
+        ),
+      );
+      elsewhereRefused = refusal(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: "another-note" },
+        }),
+      );
       return checks(agent, request);
     });
     const { core, mindId, ended } = await written(run.adapter);
     await core.checkWithOwnAi(mindId);
     expect((await ended())?.outcome).toBe("landed");
-    expect(tried).toEqual(
-      Array(4).fill(
-        "This check can only check its own note, with check_mind_yourself, search, read_passages, cite, run_analysis and report_check.",
-      ),
+    expect(tried).toEqual([
+      expect.stringMatching(/list_minds not found/),
+      expect.stringMatching(/create_mind not found/),
+      expect.stringMatching(/show_citation not found/),
+    ]);
+    expect(elsewhereRefused).toBe(
+      "This check can only check its own note, with check_mind_yourself, search, read_passages, cite, run_analysis and report_check.",
     );
     expect((await core.listMinds()).map((mind) => mind.title)).not.toContain("Planted");
 
@@ -1313,6 +1325,75 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
       await fallbackStarted.core.checkWithOwnAi(fallbackStarted.mindId, oc2.pairing.id),
     ).toEqual({ kind: "link" });
     expect(unsupportedRun.runs).toEqual([]);
+  });
+
+  // protects=a check run is offered only the Tools its grant lets it call, so a sealed run on OpenCode is never shown one it would be stopped for (#3967); fails_when=the check run's tool list shows every Tool
+  it("lists only the check's Tools to a check run", async () => {
+    let listed: string[] = [];
+    const run = runner(async (agent, request) => {
+      listed = (await agent.listTools()).tools.map((each) => each.name);
+      return checks(agent, request);
+    });
+    const started = await written(run.adapter);
+    await started.core.checkWithOwnAi(started.mindId);
+    expect((await started.ended())?.outcome).toBe("landed");
+    expect([...listed].sort()).toEqual([
+      "check_mind_yourself",
+      "cite",
+      "read_passages",
+      "report_check",
+      "run_analysis",
+      "search",
+    ]);
+    const own = await connectLegacyAgent(started.claude.launch);
+    expect((await own.listTools()).tools.length).toBeGreaterThan(listed.length);
+  });
+
+  // protects=an OpenCode check with no sign-in it can read comes back as signed out, and one that ends without a report says nothing was marked, never that it checked (#3967); fails_when=either ends as landed
+  it("says an OpenCode check without a sign-in isn't signed in, and never that it checked", async () => {
+    const answering = (act: OwnAiRunner["run"]): OwnAiRunner => ({
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      choosesModes: () => false,
+      run: act,
+    });
+    const openCode = async (adapter: OwnAiRunner) => {
+      const started = await written(adapter);
+      const oc = await started.core.connectAgent({
+        name: "OpenCode",
+        client: "opencode",
+        folderIds: [started.coast.id],
+        propose: false,
+      });
+      started.core.on("consent.requested", (request) => {
+        void started.core.respondToConsent(request.requestId, true);
+      });
+      return { ...started, oc };
+    };
+
+    // OpenCode refuses the session before anything reaches a model.
+    const refused = await openCode(
+      answering(async () => ({ kind: "failed", reason: "signed-out" })),
+    );
+    expect(await refused.core.checkWithOwnAi(refused.mindId, refused.oc.pairing.id)).toMatchObject({
+      kind: "problem",
+      problem: "signed-out",
+      pairing: { client: "opencode" },
+    });
+
+    // It answers in words and calls nothing.
+    const worded = await openCode(
+      answering(async (request) => {
+        request.started?.();
+        return { kind: "finished", reply: "Checked." };
+      }),
+    );
+    expect((await worded.core.checkWithOwnAi(worded.mindId, worded.oc.pairing.id)).kind).toBe(
+      "started",
+    );
+    expect(await worded.ended()).toMatchObject({ outcome: "failed", problem: "no-marks" });
+    expect(await worded.marks()).toEqual([]);
   });
 
   // protects=parallel OpenCode check runs each get their own grant token and independent waitForToolsListed signal (all sharing one CheckShare), so out-of-order sibling tools/list calls never cross-unblock or starve each other (#3967); fails_when=parallel OpenCode runs share one token or B's tools/list wakes A prematurely

@@ -1821,6 +1821,8 @@ export type OwnAiFailure =
    * doesn't help.
    */
   | "unusable-path"
+  /** A sealed check couldn't be given the agent's sign-in: no link to it could be made (#3967). */
+  | "sign-in-unlinked"
   | "other";
 
 /**

@@ -13568,6 +13568,8 @@ export type OwnAiCheckProblem =
   | "service"
   /** It printed more of one request than IncarnaMind keeps, and was stopped (#3955). */
   | "too-much"
+  /** The sealed check couldn't be given the agent's sign-in (#3967). */
+  | "sign-in-unlinked"
   | "failed";
 
 /**
@@ -13693,7 +13695,7 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | Exclude<OwnAiCheckProblem, "reading">
+  | Exclude<OwnAiCheckProblem, "reading" | "sign-in-unlinked">
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"
