@@ -965,6 +965,50 @@ describe("what a table's cells hold, kept where each cell goes (#3958)", () => {
     expect(shape(blocks)).toEqual(waiting);
   });
 
+  // protects=a table sent to the name of a table this run took out is a new one in its place, the old one taken out, and Accept leaves one table as sent with its Citations; fails_when=its rows are written into the table taken out, whose change then can't be accepted, or a second table is left
+  it("writes a table sent to the name of one the run took out as a new one in its place", () => {
+    const { doc, blocks } = noteOf(FIGURES);
+    const words = { ...WORDS, yours: "✓", yoursRemoved: "✗" };
+    const write = (read: NamedNote, request: string, changes: NamedChange[], own: Set<string>) =>
+      doc.transact(() =>
+        proposeNamed(blocks, read, changes, {
+          ...optionsWith(() => `id-${++ids}`),
+          request,
+          own,
+        }),
+      );
+    const first = namedNote(blocks, words);
+    write(first, "r1", [{ kind: "remove", at: nameAt(first, "¶2") }], new Set());
+    const read = namedNote(blocks, words, { ownPending: new Set(["r1"]) });
+    write(read, "r2", [{ kind: "rewrite", at: nameAt(read, "¶2"), text: SENT }], new Set(["r1"]));
+    const kept = [
+      "| Item | Figure |",
+      "| Licence | 1,150 a year ‹c1› |",
+      "| Payback | 14 months ‹c2› |",
+    ];
+    expect(shape(blocks)).toEqual([
+      "heading: Key figures",
+      "-table",
+      ...kept,
+      "| Budget | 48,000 |",
+      "+table",
+      ...kept,
+      "| Budget | £48,000 |",
+      "| Staff | 11 people ‹new› |",
+      "paragraph: The rollout starts in January.",
+    ]);
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+    expect(pendingProposals(blocks)).toEqual([]);
+    expect(shape(blocks)).toEqual([
+      "heading: Key figures",
+      "table",
+      ...kept,
+      "| Budget | £48,000 |",
+      "| Staff | 11 people ‹new› |",
+      "paragraph: The rollout starts in January.",
+    ]);
+  });
+
   // protects=Reject puts the table back exactly as it was, and Undo of an Accept puts back exactly what was waiting, for a row, a column and a cell added, taken out or moved; fails_when=a footnote, Citation or check is not back where it was
   it.each([
     ["a row added", table(pipe(H, L, P, B, ["Staff", "11 people"]))],

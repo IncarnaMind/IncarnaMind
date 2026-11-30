@@ -2469,7 +2469,9 @@ function tableChangesIn(
         return [{ at: `${rowPair.old},${columnPair.old}`, work }];
       }),
     );
-    if (!inPlace(plan) || before.trim() !== "") {
+    // A table this run took out reads as gone, so one sent to its name is a new one in its place.
+    const taken = note.paragraphs[read.at]?.yours === "removed";
+    if (!inPlace(plan) || before.trim() !== "" || taken) {
       tables.push({
         at: read.at,
         read,
