@@ -362,6 +362,8 @@ interface Numbers extends Readonly<NumberedFootnotes> {
   form: CitationForm;
   /** The live Documents, and the text kept of those unlinked, its checks were settled with. */
   live: CitationLive;
+  /** Each Citation's group by its key, as its decoration holds it. */
+  groups: ReadonlyMap<string, CitationGroup>;
 }
 
 const numbersKey = new PluginKey<Numbers>("citationNumbers");
@@ -372,11 +374,18 @@ const REDRAW = "redrawFootnotes";
 /** A transaction with this meta numbers again for another citation style (`setCitationForm`). */
 const FORM = "citationForm";
 
+/**
+ * The Citations, footnotes and figures numbered afresh. With `before`, a Citation whose number
+ * and group stay as they were keeps its decoration as it was, so it isn't drawn again: an edit
+ * in a Block of several Citations numbers the whole Note again, and every Citation in it would
+ * redraw on each key (#3943).
+ */
 function numbersOf(
   doc: ProseMirrorNode,
   generation: number,
   form: CitationForm,
   live: CitationLive,
+  before?: Numbers,
 ): Numbers {
   const { citations, footnotes, figures, tables } = numberFootnotes(doc, form, live);
   const node = (pos: number, attrs: Record<string, string>, spec: Record<string, number>) =>
@@ -385,11 +394,19 @@ function numbersOf(
   for (const { shownBy, key } of citations) {
     keysByLead.set(shownBy, [...(keysByLead.get(shownBy) ?? []), key]);
   }
+  const groups = new Map<string, CitationGroup>();
   const decorations = DecorationSet.create(doc, [
     ...citations.map(({ pos, number, key, shownBy }, place) => {
       const shows = shownBy === place;
       const members = shows ? (keysByLead.get(place) ?? [key]) : [];
-      const citationGroup: CitationGroup = { key, shows, members };
+      const was = before?.groups.get(key);
+      const citationGroup: CitationGroup =
+        was?.shows === shows &&
+        was.members.length === members.length &&
+        was.members.every((member, at) => member === members[at])
+          ? was
+          : { key, shows, members };
+      groups.set(key, citationGroup);
       return Decoration.node(
         pos,
         pos + (doc.nodeAt(pos)?.nodeSize ?? 1),
@@ -419,7 +436,7 @@ function numbersOf(
       node(pos, { [TABLE_NUMBER_ATTRIBUTE]: String(number) }, { tableNumber: number, generation }),
     ),
   ]);
-  return { citations, footnotes, figures, tables, decorations, generation, form, live };
+  return { citations, footnotes, figures, tables, decorations, generation, form, live, groups };
 }
 
 /**
@@ -498,7 +515,7 @@ export function citationNumbersPlugin(
         const typedIn = textBlockEdited(tr);
         // Typing between two Citations can join or part their chip, or a note style's note.
         if (typedIn === null || citationsIn(tr.doc.nodeAt(typedIn)) > 1) {
-          return numbersOf(tr.doc, numbers.generation, numbers.form, live());
+          return numbersOf(tr.doc, numbers.generation, numbers.form, live(), numbers);
         }
         // Typing: the Citations and footnotes move along, numbered as they were.
         return {
@@ -510,6 +527,7 @@ export function citationNumbersPlugin(
           generation: numbers.generation,
           form: numbers.form,
           live: numbers.live,
+          groups: numbers.groups,
         };
       },
     },

@@ -2,18 +2,23 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Editor } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { prosemirrorToYXmlFragment, ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   helpersOf,
   LIBRARY_ATTRIBUTES_TO_MARKS,
+  LIBRARY_FORCE_RERENDER,
   LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE,
+  LIBRARY_REBUILD,
   LIBRARY_RECOVER_SELECTION_ENDPOINT,
   LIBRARY_UNDO_VIEW,
   libraryIsMisresolvedTextPosition,
   libraryMarksToAttributes,
   libraryUpdateYText,
+  PATCHED_FORCE_RERENDER,
+  PATCHED_REBUILD,
   PATCHED_UNDO_VIEW,
   partsOf,
   patchBuild,
@@ -30,9 +35,10 @@ import { stubEditorDom } from "../helpers/editorDom";
  * patches/y-tiptap.mjs, run at install, sets our functions in both builds of the editor's Yjs
  * sync: the format step that keeps an edit off marks it didn't change (#2988), the two that keep
  * each check under a key of its own (#2996), the undo plugin's view so a history a tab keeps
- * outlives each editor (#3115), and selection recovery so in-place remote edits keep Yjs's mapped
- * caret instead of overwriting it with the stale pre-edit offset (#3839). It stops the install for
- * a build it doesn't know.
+ * outlives each editor (#3115), selection recovery so in-place remote edits keep Yjs's mapped
+ * caret instead of overwriting it with the stale pre-edit offset (#3839), and the two rebuilds from
+ * Yjs, after a change and when a view starts, so each block built the same keeps its node (#3943).
+ * It stops the install for a build it doesn't know.
  */
 
 const root = join(__dirname, "..", "..");
@@ -57,6 +63,8 @@ const build = (diff = "simpleDiff", map = "map", y = "Y") =>
     libraryIsMisresolvedTextPosition(y),
     LIBRARY_IS_MISRESOLVED_AFTER_STRUCTURAL_CHANGE,
     LIBRARY_UNDO_VIEW,
+    LIBRARY_REBUILD,
+    LIBRARY_FORCE_RERENDER,
     "const hashedMarkNameRegex = 1;",
     "",
   ].join("\n");
@@ -84,12 +92,17 @@ describe("each build the package ships", () => {
     expect(patched.text).not.toContain(libraryIsMisresolvedTextPosition(y));
     expect(patched.text).toContain(PATCHED_UNDO_VIEW);
     expect(patched.text).not.toContain(LIBRARY_UNDO_VIEW);
+    expect(patched.text).toContain(PATCHED_REBUILD);
+    expect(patched.text).not.toContain(LIBRARY_REBUILD);
+    expect(patched.text).toContain(PATCHED_FORCE_RERENDER);
+    expect(patched.text).not.toContain(LIBRARY_FORCE_RERENDER);
+    expect(patched.text.match(/ _keepingBlocks \(held, build\) \{/g)).toHaveLength(1);
     expect(patched.text).toMatch(/^import \* as Y from 'yjs';/);
     expect(patched.text).toMatch(/const hashedMarkNameRegex = 1;\n$/);
     expect(patchBuild(patched.text, parts)).toEqual({ status: "already", text: patched.text });
   });
 
-  test("a build patched for #2988 only gets #2996, #3115 and #3839", () => {
+  test("a build patched for #2988 only gets #2996, #3115, #3839 and #3943", () => {
     const earlier = build().replace(
       libraryUpdateYText("simpleDiff"),
       patchedUpdateYText("simpleDiff", parts.format),
@@ -99,10 +112,12 @@ describe("each build the package ships", () => {
     expect(patched.text).toContain(parts.attributesToMarks);
     expect(patched.text).toContain(parts.marksToAttributes);
     expect(patched.text).toContain(parts.recoverSelectionEndpoint);
+    expect(patched.text).toContain(PATCHED_REBUILD);
+    expect(patched.text).toContain(PATCHED_FORCE_RERENDER);
     expect(patched.text.match(/const formatChanges = /g)).toHaveLength(1);
   });
 
-  test("a build patched for #2988, #2996 and #3115 only gets #3839's selection recovery", () => {
+  test("a build patched for #2988, #2996 and #3115 only gets #3839's selection recovery and #3943's rebuilds", () => {
     const earlier = build()
       .replace(libraryUpdateYText("simpleDiff"), patchedUpdateYText("simpleDiff", parts.format))
       .replace(LIBRARY_ATTRIBUTES_TO_MARKS, parts.attributesToMarks)
@@ -120,7 +135,9 @@ describe("each build the package ships", () => {
         .replace(
           libraryIsMisresolvedTextPosition("Y"),
           patchedIsMisresolvedTextPosition("Y", parts.hasDeletedYjsAncestor),
-        ),
+        )
+        .replace(LIBRARY_REBUILD, PATCHED_REBUILD)
+        .replace(LIBRARY_FORCE_RERENDER, PATCHED_FORCE_RERENDER),
     );
   });
 
@@ -191,7 +208,7 @@ describe("each build the package ships", () => {
 
 describe("the installed package", () => {
   const message =
-    "y-tiptap isn't patched for #2988, #2996, #3115 and #3839: run npm ci, which runs patches/y-tiptap.mjs.";
+    "y-tiptap isn't patched for #2988, #2996, #3115, #3839 and #3943: run npm ci, which runs patches/y-tiptap.mjs.";
   test("is the version the patch is for", () => {
     const { version } = JSON.parse(readFileSync(join(library, "package.json"), "utf8"));
     expect(version).toBe(VERSION);
@@ -429,6 +446,89 @@ describe("the installed package", () => {
       undoEditor.destroy();
       undoManager.destroy();
       undoDoc.destroy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // protects=the patched rebuilds from Yjs, after a change and when a plugin added starts the view again: a block built the same, a list and its items included, keeps the node the editor has, the changed one is built anew, the caret stays where Yjs maps it, and the User's next edits in a kept block and a kept list item reach Yjs as typed (#3943); fails_when=a change from Yjs or a plugin added makes every block of the Note new, the binding maps a kept block's types to nodes the editor no longer has so an edit in it is lost or misplaced, or the caret moves; no_claim=what the editor draws, which the speed spec measures.
+  test("a change from Yjs, or a view started again, keeps the node of each block built the same", () => {
+    stubEditorDom();
+    try {
+      const doc = new Y.Doc();
+      const seed = new Editor({ element: null, extensions: noteExtensions() });
+      const paragraph = (id: string, text: string) => ({
+        type: "paragraph",
+        attrs: { id },
+        content: [{ type: "text", text }],
+      });
+      prosemirrorToYXmlFragment(
+        seed.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            paragraph("k1", "Kept as it was."),
+            paragraph("c1", "Changed by the other copy."),
+            {
+              type: "bulletList",
+              content: [
+                { type: "listItem", content: [paragraph("l1", "First point.")] },
+                { type: "listItem", content: [paragraph("l2", "Second point.")] },
+              ],
+            },
+            paragraph("k2", "Where the caret is."),
+          ],
+        }),
+        doc.getXmlFragment(MIND_CONTENT_FIELD),
+      );
+      seed.destroy();
+      const editor = new Editor({
+        element: document.createElement("div"),
+        extensions: [
+          ...noteExtensions(),
+          Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+        ],
+      });
+      const before = editor.state.doc;
+      const caret = before.content.size - 1 - " is.".length;
+      editor.commands.setTextSelection(caret);
+      doc.transact(() => {
+        const changed = doc.getXmlFragment(MIND_CONTENT_FIELD).get(1);
+        const text = changed instanceof Y.XmlElement ? changed.get(0) : null;
+        if (!(text instanceof Y.XmlText)) throw new Error("Missing the changed block's text.");
+        text.insert(0, "Now ");
+      }, Symbol("another-copy"));
+      const after = editor.state.doc;
+      expect(after.child(1).textContent).toBe("Now Changed by the other copy.");
+      expect(after.child(1)).not.toBe(before.child(1));
+      for (const at of [0, 2, 3]) expect(after.child(at)).toBe(before.child(at));
+      expect(editor.state.selection.from).toBe(caret + "Now ".length);
+      const binding = ySyncPluginKey.getState(editor.state)?.binding;
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      expect(binding?.mapping.get(blocks.get(2))).toBe(after.child(2));
+
+      // A plugin added starts the binding's view again, which builds the whole Note from Yjs.
+      editor.registerPlugin(new Plugin({ key: new PluginKey("added") }));
+      for (const at of [0, 1, 2, 3]) expect(editor.state.doc.child(at)).toBe(after.child(at));
+      expect(editor.state.selection.from).toBe(caret + "Now ".length);
+
+      const textOf = (block: unknown): string =>
+        block instanceof Y.XmlElement
+          ? block
+              .toArray()
+              .map((child) => (child instanceof Y.XmlText ? child.toString() : textOf(child)))
+              .join("")
+          : "";
+      editor.commands.insertContentAt(1, "Still ");
+      let at = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (node.attrs.id === "l2") at = pos + 1 + "Second".length;
+      });
+      editor.commands.insertContentAt(at, " and last");
+      expect(textOf(blocks.get(0))).toBe("Still Kept as it was.");
+      expect(textOf(blocks.get(2))).toBe("First point.Second and last point.");
+      expect(textOf(blocks.get(3))).toBe("Where the caret is.");
+      editor.destroy();
+      doc.destroy();
     } finally {
       vi.unstubAllGlobals();
     }

@@ -648,7 +648,7 @@ export function CitationView({
   }, [cardShown]);
 
   // The User's own "Checked by me" (#1933): in a Note they can change, not in a footnote's text.
-  const { records } = useContext(SignOffsContext);
+  const records = useContext(SignOffsContext);
   const personId = usePersonId();
   const versions = useDocumentVersions();
   const canSignOff = mindId !== null && editor.isEditable && !inFootnote;
