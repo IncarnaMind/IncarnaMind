@@ -109,7 +109,12 @@ export interface WorkedBacking {
 export type Worked =
   | { ok: true; backing: WorkedBacking }
   /** It ran, and gave no result a verdict can rest on. */
-  | { ok: false; reason: ClaimCheckFailure; detail: string | null };
+  | {
+      ok: false;
+      reason: ClaimCheckFailure;
+      detail: string | null;
+      versions?: readonly CheckedVersion[];
+    };
 
 export interface JudgedSentence {
   /** The sentence's number in the task. */
@@ -448,7 +453,8 @@ const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
 
 const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">) =>
   SETTLED.has(check.state) ||
-  (check.state === "not-checked" && check.reason === "library-unsettled");
+  (check.state === "not-checked" &&
+    (check.reason === "library-unsettled" || check.reason === "rows-cut"));
 
 const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   always ||
@@ -1523,7 +1529,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               continue;
             }
           }
-          if (item.result.verdict === "not-checked" && item.result.reason !== "library-unsettled") {
+          if (
+            item.result.verdict === "not-checked" &&
+            item.result.reason !== "library-unsettled" &&
+            item.result.reason !== "rows-cut"
+          ) {
             unconfirmed.push(item.each.n);
           }
           if (
@@ -1869,14 +1879,18 @@ function workedResult(
       values,
     );
   }
-  const unchecked = (reason: ClaimCheckFailure, detail: string | null): ClaimCheckResult => ({
+  const unchecked = (
+    reason: ClaimCheckFailure,
+    detail: string | null,
+    versions: readonly CheckedVersion[] = [],
+  ): ClaimCheckResult => ({
     verdict: "not-checked",
     reason,
     detail,
-    versions: [],
+    versions: [...versions],
     excluded: [],
   });
-  if (!worked.ok) return unchecked(worked.reason, worked.detail);
+  if (!worked.ok) return unchecked(worked.reason, worked.detail, worked.versions);
   const { evidence, working, workedOut, versions } = worked.backing;
   const [first, ...more] = evidence;
   if (!first) return unchecked("no-evidence", null);

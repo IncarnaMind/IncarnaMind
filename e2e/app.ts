@@ -33,6 +33,7 @@ import type { FakeTranscriberOptions } from "../src/core/transcription/fake";
 import { ensureWorkspace } from "../src/core/workspace";
 import type { BackgroundTestHooks } from "../src/main/backgroundHost";
 import type { FakeCalls } from "../src/main/calls/fakeWatcher";
+import { appDataFolder, ownAiFolders } from "../src/main/conversationsFolder";
 import { LOG_FILE } from "../src/main/log";
 import { EVENT_CHANNEL } from "../src/shared/bridge";
 import type { DocumentLocation } from "../src/shared/documentViewer";
@@ -42,9 +43,9 @@ import type { MessageKey } from "../src/shared/i18n/types";
 import { defaultHelpKeys, HELP_SHORTCUTS, type HelpKeys } from "../src/shared/meetingHelp";
 import type { TestHooks } from "../src/shared/testHooks";
 import { type FakeOpenAIServer, signInAt } from "../tests/helpers/fakeOpenAI";
-import { APP_ARGS, assertInTemporaryFolder, KEYCHAIN_ARGS } from "../tests/helpers/home";
+import { APP_ARGS, assertInTemporaryFolder, homeEnv, KEYCHAIN_ARGS } from "../tests/helpers/home";
 import { type Engine, launchEnvironment, standIns } from "./launchEnvironment";
-import { assertPackagedMain, lifecycleHomeEnv, mainExecutable } from "./lifecycle";
+import { assertPackagedMain, mainExecutable } from "./lifecycle";
 import { assertTestBuild } from "./testBuild";
 
 const appDir = resolve(__dirname, "..");
@@ -468,7 +469,7 @@ export async function launchApp(
   for (const folder of agentApps) assertInTemporaryFolder("agents' apps folder", folder);
   const appHome = home ?? (await mkdtemp(join(tmpdir(), "incarnamind-home-")));
   const env = launchEnvironment({
-    ...lifecycleHomeEnv(appHome),
+    ...homeEnv(appHome),
     INCARNAMIND_DATA_DIR: dataDir,
     INCARNAMIND_TEST_HOOKS: "1",
     INCARNAMIND_FAKE_CHAT: fakeChat ? "1" : undefined,
@@ -4577,6 +4578,16 @@ export async function stubClipboard(window: Page) {
 
 /** A fresh, empty data folder. Remove it with `removeDataFolder`. */
 export const createDataFolder = () => mkdtemp(join(tmpdir(), "incarnamind-smoke-"));
+
+/**
+ * The folder that holds the Notes' conversations' folders of the data folder `dataDir`, for an app
+ * launched with the home folder `home`: in its application-data folder, as for any data folder
+ * the app is pointed at.
+ */
+export const conversationsOf = (dataDir: string, home: string): string => {
+  const appData = appDataFolder(process.platform, home, homeEnv(home));
+  return ownAiFolders(dataDir, { isDefault: false, appData }).conversations;
+};
 
 /**
  * Makes `dataDir` a data folder an earlier version started: its database, with the workspace its

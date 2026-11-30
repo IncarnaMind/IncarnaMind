@@ -101,7 +101,7 @@ export function extractCsv(
       sheets: [sheet],
       truncated,
       hiddenSheets: [],
-      rowsCut: [],
+      rowsCut: truncated ? [{ sheet: "", from: rows.length + 1 }] : [],
       sheetsNotRead: [],
       unreadable: [],
     },
