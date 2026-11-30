@@ -4449,7 +4449,7 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     const began = performance.now();
     const run = await converse({ settleMs: 300 });
     const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: first });
+    expect(run.end).toEqual({ kind: "finished", reply: first, backgroundNoReply: true });
     expect(performance.now() - began).toBeLessThan(10_000);
   }, 90_000);
 
@@ -4507,10 +4507,26 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     ].map((message, at) => ({ at, message }));
     useClaude({ run: replaying(lines) });
     await expect(converse({ stallMs: 5_000, settleMs: 300 })).resolves.toEqual({
-      end: { kind: "finished", reply: "Started it in the background." },
+      end: { kind: "finished", reply: "Started it in the background.", backgroundNoReply: true },
       steps: [],
       background: [{ kind: "background", reply: "Started it in the background." }],
     });
+  });
+
+  // protects=replaying the arm-a-cc-20-en sequence (interim result while helper open -> tasks=[] -> system/init resumes turn -> thinking past the run's cap): its thinking isn't kept, so it never ends the run as too much, and the stall that then ends it is the request's end, never the interim words as its answer (#3976, #3955); fails_when=thinking ends the run at the size limit, or the request is shown as finished with the words said before the helper ended
+  it("ends a resumed post-helper turn that only thinks at the stall, never at the size limit", async () => {
+    const thinkingFlood = Array.from({ length: 40 }, (_, index) => ({
+      type: "system",
+      subtype: "thinking_tokens",
+      estimated_tokens: index + 1,
+      estimated_tokens_delta: 1,
+      pad: "x".repeat(2_000),
+    }));
+    useClaude({
+      run: replaying(await background([...COMMAND_ENDED, init(["Bash"]), ...thinkingFlood])),
+    });
+    const run = await converse({ maxRunBytes: 40_000, settleMs: 300, stallMs: 1_000 });
+    expect(run.end).toEqual({ kind: "failed", reason: "stalled" });
   });
 
   // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included, and keeps the words it had answered with, as the time bound does (#3903); fails_when=background work goes on after Stop, or the answer already read is lost

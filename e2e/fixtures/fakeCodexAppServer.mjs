@@ -485,6 +485,85 @@ async function act(mode, prompt) {
       });
     }
     reply("Done after subagent.");
+  } else if (mode === "conv-subagent-left") {
+    const sub = "sub-thread-left";
+    item(false, {
+      type: "subAgentActivity",
+      id: "sub-act-1",
+      kind: "started",
+      agentThreadId: sub,
+    });
+    notify("turn/started", { threadId: sub, turn: { id: "sub-turn-left", status: "inProgress" } });
+    reply("Started a helper to read the rest.");
+    setTimeout(() => {
+      notify("turn/completed", {
+        threadId: sub,
+        turn: { id: "sub-turn-left", status: "completed" },
+      });
+      notify("item/completed", {
+        threadId: thread,
+        turnId: null,
+        item: {
+          type: "subAgentActivity",
+          id: "sub-act-1-done",
+          kind: "completed",
+          agentThreadId: sub,
+        },
+      });
+    }, 300);
+  } else if (mode === "conv-subagent-wait") {
+    const sub = "sub-thread-wait";
+    item(false, {
+      type: "subAgentActivity",
+      id: "sub-act-wait",
+      kind: "started",
+      agentThreadId: sub,
+    });
+    item(true, {
+      type: "collabAgentToolCall",
+      id: "collab-wait-1",
+      tool: "wait",
+      status: "inProgress",
+    });
+    notify("turn/started", { threadId: sub, turn: { id: "sub-turn-wait", status: "inProgress" } });
+    notify("turn/completed", { threadId: sub, turn: { id: "sub-turn-wait", status: "completed" } });
+    item(false, {
+      type: "subAgentActivity",
+      id: "sub-act-wait-done",
+      kind: "completed",
+      agentThreadId: sub,
+    });
+    item(false, {
+      type: "collabAgentToolCall",
+      id: "collab-wait-1",
+      tool: "wait",
+      status: "completed",
+    });
+    reply("Finished after waiting for the helper.");
+  } else if (mode === "conv-subagent-failed") {
+    const sub = "sub-thread-failed";
+    item(false, {
+      type: "subAgentActivity",
+      id: "sub-act-fail-start",
+      kind: "started",
+      agentThreadId: sub,
+    });
+    item(false, {
+      type: "subAgentActivity",
+      id: "sub-act-fail-end",
+      kind: "failed",
+      agentThreadId: sub,
+    });
+    reply("Handled failed subagent.");
+  } else if (mode === "conv-bg-command-left") {
+    item(true, {
+      type: "commandExecution",
+      id: "cmd-bg-1",
+      command: "sleep 30",
+      status: "inProgress",
+      processId: "proc-bg-1",
+    });
+    reply("Started command in the background.");
   } else if (mode === "conv-untaken-slow") {
     await new Promise((resolve) => setTimeout(resolve, 1_600));
     reply("Too late.");

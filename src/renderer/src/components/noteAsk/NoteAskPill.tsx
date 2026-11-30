@@ -251,14 +251,14 @@ export function NoteAskPill({
 
 /**
  * Why a request that landed its work stopped before it ended by itself, and that the work stays
- * (#3955); null for one that ended by itself.
+ * (#3955); null for one that ended by itself, and for a stop that has a line of its own.
  */
 export const keptLine = (
   t: Translate,
   problem: NoteTurnProblem | null,
   agent: string,
 ): string | null =>
-  problem === null || problem === "background-stopped"
+  problem === null || problem === "background-stopped" || problem === "stalled"
     ? null
     : t("noteAsk.kept", { why: t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" }) });
 
