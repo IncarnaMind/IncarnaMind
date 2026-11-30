@@ -2459,9 +2459,9 @@ describe("an outside agent has its Note checked (#3317)", () => {
       }),
     );
     // Notice names Notes, its omitted row range, and the exact sheetsFrom cursor.
-    expect(part1.how).toContain('Sheet "Notes": commentary rows');
+    expect(part1.how).toContain("Sheet “Notes”: commentary rows");
     const fromMatch = /sheetsFrom: (\d+)/.exec(
-      part1.how.split("\n").find((line) => line.includes('Sheet "Notes":')) ?? "",
+      part1.how.split("\n").find((line) => line.includes("Sheet “Notes”:")) ?? "",
     );
     expect(fromMatch?.[1]).toBeDefined();
     const omittedFrom = Number(fromMatch?.[1]);

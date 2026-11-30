@@ -18,6 +18,11 @@
 import { isRecord } from "../../../shared/record";
 import { isSpaceless } from "../../../shared/text";
 import type { Anchor } from "../../../shared/units";
+import {
+  isWorkbookUnitLabelledRow,
+  MAX_CROSS_SHEET_CLASS2_BYTES,
+  utf8ByteLength,
+} from "../../../shared/workbookTable";
 import type { ClaimPartPlan, DocumentText } from "../../api";
 import { hasPrintedLines } from "../../documents/deposition";
 import { replyJson } from "../judge";
@@ -230,10 +235,44 @@ export const findClaimsPrompt = (
       ...(referencedSheets.size > 0 ? Object.keys(crossSheetSource) : []),
     ]),
   ].sort((a, b) => Number(a) - Number(b));
+  let crossSheetClass2Bytes = 0;
+  let crossSheetCapped = false;
   const shownSheets = Object.fromEntries(
     allSheetPages.flatMap((page) => {
-      const held = referencedSheets.has(page) ? sheets[page] : crossSheetSource[page];
-      return held !== undefined && held !== "" ? [[page, held]] : [];
+      if (referencedSheets.has(page)) {
+        const held = sheets[page];
+        return held !== undefined && held !== "" ? [[page, held]] : [];
+      }
+      const held = crossSheetSource[page];
+      if (held === undefined || held === "") return [];
+      const lines = held.split("\n");
+      const kept: string[] = [];
+      let seenRow = false;
+      for (const line of lines) {
+        if (line === "") continue;
+        if (line.startsWith('Sheet "')) {
+          kept.push(line);
+          continue;
+        }
+        const body = line.replace(/^Row \d+: /, "");
+        const cells = body
+          .split(" | ")
+          .map((text) => ({ text: text.trim(), isFormula: false, isTyped: false }));
+        const isClass1 = !seenRow || isWorkbookUnitLabelledRow({ cells });
+        seenRow = true;
+        if (isClass1) {
+          kept.push(line);
+        } else {
+          const cost = utf8ByteLength(line) + 1;
+          if (!crossSheetCapped && crossSheetClass2Bytes + cost <= MAX_CROSS_SHEET_CLASS2_BYTES) {
+            crossSheetClass2Bytes += cost;
+            kept.push(line);
+          } else {
+            crossSheetCapped = true;
+          }
+        }
+      }
+      return kept.length > 0 ? [[page, kept.join("\n")]] : [];
     }),
   );
   return JSON.stringify({

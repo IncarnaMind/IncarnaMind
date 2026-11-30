@@ -2377,5 +2377,32 @@ describe("Verify a workbook", () => {
     expect(live?.["1"]).toContain("Row 1: Figures × | 1000");
     expect(live?.["1"]).toContain("Row 2: Rounded to | 1000");
     expect(live?.["1"]).toContain("Row 3: Line item | FY24");
+
+    // Headerless sheet with a mid-sheet text row ("Status | Preliminary") must NOT promote that
+    // row to column header above "Revenue | 120" / "Costs | 80" (CodeRabbit #4736158775).
+    const headerless = new WorkbookBuilder();
+    headerless
+      .sheet("Raw")
+      .text("A1", "Revenue")
+      .number("B1", 120)
+      .text("A2", "Status")
+      .text("B2", "Preliminary")
+      .text("A3", "Costs")
+      .number("B3", 80);
+    const rawPath = await writeSourceFile(sources, "HeaderlessMidText.xlsx", headerless.xlsx());
+    const rawVer = await core.verifyDocument({ path: rawPath, sheet: "Raw" });
+    if (!rawVer.ok) throw new Error(`Not verified: ${rawVer.reason}`);
+    const rawClient = await connectToMind(core, rawVer.mind.id);
+    await rawClient.settled();
+    const rawBlocks = rawClient.doc.getXmlFragment("blocks");
+    const rawVerification = verificationOf(rawClient.doc);
+    if (!rawVerification) throw new Error("Raw verification missing.");
+    const rawBasis = resolveWorkbookBasisFromBlocks(rawBlocks, rawVerification, new Set());
+    const rawRev = everySentence(rawBlocks, { headings: true }).find((each) => each.text === "120");
+    if (!rawRev) throw new Error("Raw!B1 sentence missing.");
+    const rawItem = rawBasis.items.get(
+      workbookItemKey(rawRev.blockId, rawRev.occurrence, rawRev.text),
+    );
+    expect(rawItem?.claim).not.toContain("Preliminary");
   });
 });

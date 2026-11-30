@@ -388,6 +388,7 @@ export function createVerify(options: VerifyOptions) {
       snapshot: JSON.stringify([
         sentences.map(({ blockId, occurrence, text, said }) => [blockId, occurrence, text, said]),
         ...(sheets ? [sheets] : []),
+        ...(framingSheets ? [framingSheets] : []),
       ]),
     };
   }

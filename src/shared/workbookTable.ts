@@ -992,10 +992,16 @@ function rowNeighboursFor(item: IndexedItem): string {
 }
 
 function rowTextFor(item: IndexedItem): string {
+  const selfNumeric = isNumericCell(item.cell);
+  const headerless = item.table.headings.every((heading) => heading.trim() === "");
   const parts: string[] = [];
   item.row.cells.forEach((each, col) => {
     if (each.text === "") return;
-    const heading = formatWorkbookColumnHeading(item.table.headings[col] ?? "");
+    const rawHeading = item.table.headings[col] ?? "";
+    if (col !== item.column && !headerless && selfNumeric && isNumericCell(each) && col !== 0) {
+      if (!isWorkbookPeriodOrScaleCell(each.text, rawHeading)) return;
+    }
+    const heading = formatWorkbookColumnHeading(rawHeading);
     const cellShown = clipCellText(each.text, MAX_ROW_CELL_CHARS);
     parts.push(heading ? `${heading}: ${cellShown}` : cellShown);
   });

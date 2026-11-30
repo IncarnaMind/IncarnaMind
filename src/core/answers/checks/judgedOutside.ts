@@ -782,6 +782,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       every = false,
       agentLibraryVersion?: string | null,
       draw?: { share: CheckShare; most: number },
+      skip = 0,
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -809,7 +810,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           : pending(blocks, lines, skipped, scope.reader, resolvedBasis);
         if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader, resolvedBasis);
         const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
-        const sentences = draw ? notHeld.slice(0, draw.most) : open;
+        const sentences = draw ? notHeld.slice(0, draw.most) : skip > 0 ? open.slice(skip) : open;
         let task = nameOf(sentences, resolvedBasis);
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
