@@ -1691,14 +1691,18 @@ const lastAnswer = async () =>
     ) as { behavior?: string }
   ).behavior;
 
-/** Scrolls the box the card is in to where the command's first two lines and its answers show. */
+/**
+ * Scrolls the box the card is in to where the command's first two lines and its answers show, and
+ * waits for the frame that draws them: the card shows its answers once it has heard the scroll.
+ */
 async function toAnswerable(card: Locator) {
   const [first] = await answerableAt(card);
   expect(first).toBeDefined();
-  await card.evaluate((node, top) => {
+  await card.evaluate(async (node, top) => {
     let view = node.parentElement;
     while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) view = view.parentElement;
     if (view) view.scrollTop = top ?? 0;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   }, first);
 }
 
