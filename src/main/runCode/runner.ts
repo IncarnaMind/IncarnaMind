@@ -60,7 +60,6 @@ import {
   readAnalysisEnd,
   readAnalysisOutput,
 } from "../../shared/analysis";
-import type { UnitText } from "../../shared/units";
 import { canonicalPath } from "../sandbox";
 import type { PythonRuntime } from "./python";
 import runnerSource from "./runner.py?raw";
@@ -186,13 +185,16 @@ export async function readTables(
   if (kind !== "csv" && kind !== "xlsx") return [];
   if ((await stat(file)).size > TABLE_FILE_BYTES) return [];
   const bytes = new Uint8Array(await readFile(file));
-  const units: UnitText[] =
+  const extracted =
     kind === "csv"
-      ? extractCsv(bytes, TABLE_LIMITS).units
-      : (await extractXlsx(bytes, readHiddenSheets, TABLE_LIMITS)).units;
+      ? extractCsv(bytes, TABLE_LIMITS)
+      : await extractXlsx(bytes, readHiddenSheets, TABLE_LIMITS);
+  const { units, workbook } = extracted;
+  const cutSheets = new Set(workbook.rowsCut.map((each) => each.sheet));
   const tables: CodeTable[] = [];
   for (const sheet of sheetsOf(units)) {
-    const read = readRange(sheetRows(units, sheet), WHOLE, TABLE_LIMITS);
+    const cut = sheet === null ? workbook.truncated : cutSheets.has(sheet);
+    const read = readRange(sheetRows(units, sheet), WHOLE, TABLE_LIMITS, cut);
     if (!read || read.rows.length === 0) continue;
     const tableName = sheet === null ? name : `${name}!${sheet}`;
     tables.push({ ...rangeInput(tableName, source, units, sheet, read), file: name, sheet });

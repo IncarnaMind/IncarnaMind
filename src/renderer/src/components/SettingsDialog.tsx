@@ -261,6 +261,8 @@ function DataFolderSettings() {
         <>
           {t("export.dataFolder.body")}
           <br />
+          {t("export.dataFolder.ownAi")}
+          <br />
           {t("export.dataFolder.backup")}
         </>
       }

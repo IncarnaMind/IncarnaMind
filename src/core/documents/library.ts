@@ -240,6 +240,8 @@ export interface LibraryOptions {
    * its `documents/`, until relinked.
    */
   dataDir: string;
+  /** Folders of IncarnaMind's own outside the data folder, skipped and never linked as it is. */
+  ownFolders: readonly string[];
   folders: Folders;
   hooks: LibraryHooks;
   watch: WatchFolder;
@@ -326,9 +328,11 @@ export function createLibrary(options: LibraryOptions) {
   const dataFolders = [...new Set([options.dataDir, realpathSync(options.dataDir)])];
   const realDataFolder = dataFolders.at(-1) ?? options.dataDir;
 
-  /** Whether `path` is the data folder itself or somewhere inside it (#3505, #3566). */
-  const inDataFolder = (path: string): boolean =>
-    dataFolders.some((folder) => isInside(folder, path));
+  /** The app's own folders: the data folder, and those outside it where its own AI works (#3959). */
+  const appsFolders = [...dataFolders, ...options.ownFolders];
+  /** Whether `path` is one of the app's own folders or somewhere inside one (#3505, #3566). */
+  const inAppsFolder = (path: string): boolean =>
+    appsFolders.some((folder) => isInside(folder, path));
 
   /** A path's place inside the data folder ("/" between names), or null if it isn't in it. */
   const insideDataFolder = (path: string): string | null => {
@@ -423,7 +427,7 @@ export function createLibrary(options: LibraryOptions) {
 
   /** Whether `row` covers `path`: a User Linked folder outside the data folder skips it (#3566). */
   const ownsPath = (row: LinkedFolderRow, path: string): boolean =>
-    isInside(row.path, path) && (inDataFolder(row.path) || !inDataFolder(path));
+    isInside(row.path, path) && (inAppsFolder(row.path) || !inAppsFolder(path));
 
   /** The live Linked folder a path is in (the innermost, though they never nest), or undefined. */
   const ownerOf = (path: string, rows = liveFolders()) =>
@@ -1298,7 +1302,7 @@ export function createLibrary(options: LibraryOptions) {
       onlineOnly.set(row.id, placeholders);
       const notRead = unsupported.get(row.id) ?? new Set<string>();
       unsupported.set(row.id, notRead);
-      const skip = inDataFolder(row.path) ? undefined : inDataFolder;
+      const skip = inAppsFolder(row.path) ? undefined : inAppsFolder;
       for (const part of parts) {
         for (const document of documentsUnder(part)) {
           if (!skip?.(document.path)) known.set(document.path, document);
@@ -1502,9 +1506,10 @@ export function createLibrary(options: LibraryOptions) {
       throw new NotFoundError({ key: "error.path.noFolder" });
     }
     if (!(await isFolder(real))) throw new InvalidInputError({ key: "error.path.notFolder" });
-    // The data folder is the app's: what it keeps there it rewrites and removes. The User links
-    // no folder in it (#3505); the app links its own examples there.
-    if (!appsOwn && inDataFolder(real)) {
+    // The data folder and the folder its own AI works in are the app's: what it keeps there it
+    // rewrites and removes. The User links no folder in them (#3505, #3959); the app links its
+    // own examples in the data folder.
+    if (!appsOwn && inAppsFolder(real)) {
       throw new InvalidInputError({ key: "error.linkedFolder.inData" });
     }
     return real;
@@ -1612,7 +1617,7 @@ export function createLibrary(options: LibraryOptions) {
       const { files } = await walk(path, {
         root: path,
         ignore: createIgnore(),
-        skip: inDataFolder,
+        skip: inAppsFolder,
         detectDataless: options.detectDataless,
       });
       const local = files.filter((file) => !file.onlineOnly);
@@ -1630,7 +1635,7 @@ export function createLibrary(options: LibraryOptions) {
         layout: suggestLayout(local.map((file) => relativePath(path, file.path))),
         insideLinkedFolderId: outer?.id ?? null,
         containsLinkedFolderIds: linked
-          .filter((row) => row.path !== path && isInside(path, row.path) && !inDataFolder(row.path))
+          .filter((row) => row.path !== path && isInside(path, row.path) && !inAppsFolder(row.path))
           .map((row) => row.id),
       };
     },
@@ -1657,7 +1662,7 @@ export function createLibrary(options: LibraryOptions) {
           [id, path, arrivalPlace(db, at, options.localOnly()), at, at],
         );
         for (const inner of linked.filter(
-          (row) => isInside(path, row.path) && (appsOwn || !inDataFolder(row.path)),
+          (row) => isInside(path, row.path) && (appsOwn || !inAppsFolder(row.path)),
         )) {
           stopWatcher(inner.id);
           statuses.delete(inner.id);
@@ -1674,7 +1679,7 @@ export function createLibrary(options: LibraryOptions) {
         if (!owner) return;
         // Taken now rather than at its first scan, so unlinking it straight away takes them too.
         for (const document of documentsUnder(path)) {
-          if (!appsOwn && inDataFolder(document.path)) continue;
+          if (!appsOwn && inAppsFolder(document.path)) continue;
           db.run(`UPDATE documents SET ${PLACE_COLUMNS}, updated_at = ? WHERE id = ?`, [
             ...placeValues(placeOf(document.path, owner)),
             at,
@@ -1786,7 +1791,7 @@ export function createLibrary(options: LibraryOptions) {
       const name = basename(row.path) || row.path;
       if (path !== row.path) {
         const others = liveFolders().filter(
-          (each) => each.id !== row.id && (inDataFolder(row.path) || !inDataFolder(each.path)),
+          (each) => each.id !== row.id && (inAppsFolder(row.path) || !inAppsFolder(each.path)),
         );
         if (others.some((each) => isInside(each.path, path) || isInside(path, each.path))) {
           throw new InvalidInputError({ key: "error.linkedFolder.overlaps", values: { name } });

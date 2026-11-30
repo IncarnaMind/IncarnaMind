@@ -153,6 +153,8 @@ export interface WorkbookFacts {
   cut?: { sheet: string; from: number }[];
   /** Sheets it has that weren't read: hidden ones, and those past the reading limit. */
   unread?: string[];
+  /** Every non-hidden sheet in file order (and hidden ones when read), marking empty sheets (#3962). */
+  sheets?: { name: string; empty?: true }[];
 }
 
 const MAX_PRINTED_PAGE_LENGTH = 16;

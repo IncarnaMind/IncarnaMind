@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { isRecord } from "../src/core/errors";
-import { lifecycleHomeEnv } from "./lifecycle";
+import { homeEnv } from "../tests/helpers/home";
 
 export interface OwnerFileHolder {
   pid: number;
@@ -40,7 +40,7 @@ try {
   const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     env: {
       ...process.env,
-      ...lifecycleHomeEnv(dirname(log)),
+      ...homeEnv(dirname(log)),
       INCARNAMIND_TEST_OWNER_FILE: file,
       INCARNAMIND_TEST_OWNER_HOLDER_LOG: log,
     },
