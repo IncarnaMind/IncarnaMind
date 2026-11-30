@@ -193,12 +193,12 @@ export function defaultCutNotice(
   const list = fields.join(", ");
   const where =
     "mindId" in target || "folders" in target
-      ? "Read the full Note with read_mind or see the full name in IncarnaMind."
+      ? "Read the full note with read_mind or see the full name in IncarnaMind."
       : "documentId" in target ||
           "passageId" in target ||
           "passages" in target ||
           "slides" in target
-        ? "Read the full Document with read_passages (or read_deck for slides), or see the full name in IncarnaMind."
+        ? "Read the full Document with read_passages or read_deck, or open it in IncarnaMind."
         : "canvasId" in target
           ? "Read the full Canvas with read_canvas or see it in IncarnaMind."
           : "See the full item in IncarnaMind.";

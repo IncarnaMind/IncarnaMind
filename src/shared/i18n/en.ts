@@ -8776,9 +8776,9 @@ export const en = {
     "That request continuation isn’t available: call read_request without requestId or from for a pending request.",
   "agents.result.shortened": "Shortened {fields} to fit the result size limit. {where}",
   "agents.result.whereNote":
-    "Read the full Note with read_mind or see the full name in IncarnaMind.",
+    "Read the full note with read_mind or see the full name in IncarnaMind.",
   "agents.result.whereDocument":
-    "Read the full Document with read_passages (or read_deck for slides), or see the full name in IncarnaMind.",
+    "Read the full Document with read_passages or read_deck, or open it in IncarnaMind.",
   "agents.result.whereCanvas": "Read the full Canvas with read_canvas or see it in IncarnaMind.",
   "agents.result.whereApp": "See the full item in IncarnaMind.",
   "agents.mind.listCantFit.one":

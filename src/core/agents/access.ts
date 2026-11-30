@@ -1111,6 +1111,7 @@ export interface AgentAccessDeps {
     every?: boolean,
     libraryVersion?: string | null,
     draw?: { share: CheckShare; most: number },
+    peek?: boolean,
   ): Judged<CheckTask>;
   /** Marks a task's sentences with what the agent `agent` judged of them. */
   landJudged(
@@ -2885,7 +2886,8 @@ export function createAgentAccess(
         .slice(0, SEARCHED_PASSAGES)
         .map((passage) => asResult(pairing, passage, terms, true));
       const { cited, cites } = ofCitations[at] ?? { cited: [], cites: [] };
-      return { sentence, passages: [...cited, ...searched], cites };
+      const { id: _id, ...publicSentence } = sentence;
+      return { sentence: publicSentence, passages: [...cited, ...searched], cites };
     });
   };
 
@@ -7520,6 +7522,8 @@ export function createAgentAccess(
               inScope,
               true,
               libraryVersionOf(pairing, scopeMindId),
+              undefined,
+              true,
             );
             moreAgainPending =
               leftAgain.ok &&
@@ -7541,6 +7545,8 @@ export function createAgentAccess(
                 inScope,
                 false,
                 libraryVersionOf(pairing, scopeMindId),
+                undefined,
+                true,
               );
               return leftNow.ok && leftNow.value.sentences.length > 0;
             })());

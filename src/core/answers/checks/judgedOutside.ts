@@ -536,6 +536,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       every = false,
       agentLibraryVersion?: string | null,
       draw?: { share: CheckShare; most: number },
+      peek = false,
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -566,7 +567,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           share.left = notHeld.length - sentences.length;
         }
         const grids = new Map<Y.XmlElement, TableLayout>();
-        keep(task, mindId, sentences, numbers, every);
+        if (!peek) keep(task, mindId, sentences, numbers, every);
         const sheets = verification?.sheets
           ? Object.entries(verification.sheets)
               .sort(([a], [b]) => Number(a) - Number(b))
