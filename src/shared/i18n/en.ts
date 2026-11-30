@@ -1698,6 +1698,7 @@ export const en = {
     "A figure here could be read more than one way, so it wasn’t checked.",
   "claim.reason.readings-unsettled": "“{detail}” could be read several ways, so it wasn’t checked.",
   "claim.reason.library-unsettled": "Only your Library’s counts, names and kinds can be checked.",
+  "claim.reason.too-long": "Too long to check in one piece.",
   "claim.reason.working-not-sent":
     "Checked when you run Check: the background check doesn’t send its working.",
   "claim.recheck.edited": "The sentence has changed since it was checked.",
@@ -8740,6 +8741,152 @@ export const en = {
     "{folder} keeps its work inside it, so it can’t share an agent with other Folders.",
   "agents.problem.not-found":
     "No such passage, Document, note or Citation in the Folders shared with this agent.",
+  "agents.written.left.one":
+    "One more Citation that needs a look wasn’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}, or read_mind with mindId “{written}”.",
+  "agents.written.left.other":
+    "{count} more Citations that need a look weren’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}, or read_mind with mindId “{written}”.",
+  "agents.written.leftCanvas.one":
+    "One more Citation that needs a look wasn’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}.",
+  "agents.written.leftCanvas.other":
+    "{count} more Citations that need a look weren’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}.",
+  "agents.written.leftDraft.one":
+    "One more unattached Citation wasn’t listed, to keep this answer short: call check_citations on your draft text to see it.",
+  "agents.written.leftDraft.other":
+    "{count} more unattached Citations weren’t listed, to keep this answer short: call check_citations on your draft text to see them.",
+  "agents.written.unattachedNote.one":
+    "One more unattached Citation wasn’t listed, to keep this answer short (it wasn’t saved in the note): call read_mind with mindId “{mindId}” to see what landed, or check_citations on your draft text.",
+  "agents.written.unattachedNote.other":
+    "{count} more unattached Citations weren’t listed, to keep this answer short (they weren’t saved in the note): call read_mind with mindId “{mindId}” to see what landed, or check_citations on your draft text.",
+  "agents.written.nothingLeftNote":
+    "No more Citations needing a look are stored on this note (unconfirmed inline citations aren’t kept in the note): call read_mind with mindId “{mindId}” to read the note.",
+  "agents.written.nothingLeftCanvas":
+    "No more Citations needing a look remain in this Canvas: call read_canvas with canvasId “{canvasId}” to read it.",
+  "agents.check.left.one":
+    "One more Citation isn’t listed, to keep this answer short: call check_citations again with the same text and from {from}.",
+  "agents.check.left.other":
+    "{count} more Citations aren’t listed, to keep this answer short: call check_citations again with the same text and from {from}.",
+  "agents.check.uncitedLeft.one": "1 more uncited sentence wasn’t listed.",
+  "agents.check.uncitedLeft.other": "{count} more uncited sentences weren’t listed.",
+  "agents.write.uncitedLeft.one":
+    "1 more uncited sentence wasn’t listed: read_mind with mindId “{mindId}” reads the note.",
+  "agents.write.uncitedLeft.other":
+    "{count} more uncited sentences weren’t listed: read_mind with mindId “{mindId}” reads the note.",
+  "agents.mind.left":
+    "Not the whole note: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.canvas.left":
+    "Not the whole Canvas: {count} of its {total} characters are still to read. Read on with offset {offset}.",
+  "agents.request.left":
+    "Not the whole request: {count} characters remain. Call read_request with requestId “{requestId}” and from {from} to read the rest.",
+  "agents.request.scopeMore":
+    "call read_request with requestId “{requestId}” and from {from} to read the rest",
+  "agents.request.fromUnknown":
+    "That request continuation isn’t available: call read_request without requestId or from for a pending request.",
+  "agents.result.shortened": "Shortened {fields} to fit the result size limit. {where}",
+  "agents.result.whereNote":
+    "Read the full note with read_mind or see the full name in IncarnaMind.",
+  "agents.result.whereDocument":
+    "Read the full Document with read_passages or read_deck, or open it in IncarnaMind.",
+  "agents.result.whereCanvas": "Read the full Canvas with read_canvas or see it in IncarnaMind.",
+  "agents.result.whereApp": "See the full item in IncarnaMind.",
+  "agents.mind.listCantFit.one":
+    "One note couldn’t fit in this result size limit even shortened: open it in IncarnaMind or read it by mindId with read_mind.",
+  "agents.mind.listCantFit.other":
+    "{count} notes couldn’t fit in this result size limit even shortened: see them in IncarnaMind or read by mindId with read_mind.",
+  "agents.mind.listLeft.one":
+    "One more note isn’t listed, to keep this answer short: list_minds with after “{after}” lists it.",
+  "agents.mind.listLeft.other":
+    "{count} more notes aren’t listed, to keep this answer short: list_minds with after “{after}” lists them.",
+  "agents.mind.afterUnknown":
+    "No page in this list matches that cursor: call list_minds without after, then pass the cursor its left line names.",
+  "agents.create.tooLong":
+    "The markdown is longer than {max} characters. Write the first {max} with create_mind, then add the rest with propose_changes (¶+), {change} characters a change.",
+  "agents.handOver.left.one":
+    "One more item from the check isn’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check note.",
+  "agents.handOver.left.other":
+    "{count} more items from the check aren’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check note.",
+  "agents.handOver.leftNoNote.one":
+    "One more item from the check isn’t listed, to keep this answer short: open the file’s check in IncarnaMind to see it.",
+  "agents.handOver.leftNoNote.other":
+    "{count} more items from the check aren’t listed, to keep this answer short: open the file’s check in IncarnaMind to see the rest.",
+  "agents.deck.fromShape": "fromShape must be a non-negative integer.",
+  "agents.deck.left.one":
+    "Not the whole deck: 1 of {total} slides remains (slide {first}). Call read_deck with slides [{first}].",
+  "agents.deck.left.other":
+    "Not the whole deck: {count} of {total} slides remain (slides {first}–{last}). Call read_deck with slides set to the next ones from nextSlides.",
+  "agents.deck.shapesLeft.one":
+    "1 more shape on slide {slide} didn’t fit: call read_deck with slides [{slide}] and fromShape {fromShape}.",
+  "agents.deck.shapesLeft.other":
+    "{count} more shapes on slide {slide} didn’t fit: call read_deck with slides [{slide}] and fromShape {fromShape}.",
+  "agents.deck.shapeClipped":
+    "A shape or speaker note on slide {slide} was clipped to fit: read_passages reads the deck’s full text.",
+  "agents.deck.proposeLeft.one":
+    "1 more warning wasn’t listed, to keep this answer short ({overflow} overflow, {unfound} unfound Citations): review the pending deck change in IncarnaMind or propose fewer slides at once.",
+  "agents.deck.proposeLeft.other":
+    "{count} more warnings weren’t listed, to keep this answer short ({overflow} overflow, {unfound} unfound Citations): review the pending deck change in IncarnaMind or propose fewer slides at once.",
+  "agents.search.left.one":
+    "1 more passage on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+  "agents.search.left.other":
+    "{count} more passages on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
+  "agents.search.clipped":
+    "This passage was clipped to fit: call read_passages with passageId “{passageId}” to read it in parts.",
+  "agents.ask.left":
+    "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
+  "agents.write.refusedLeft.one":
+    "1 more refused item wasn’t listed, to keep this answer short: open the saved file in IncarnaMind to see each line.",
+  "agents.write.refusedLeft.other":
+    "{count} more refused items weren’t listed, to keep this answer short: open the saved file in IncarnaMind to see each line.",
+  "agents.write.refusedLeftNote.one":
+    "1 more refused item wasn’t listed, to keep this answer short: read_mind with mindId “{mindId}” shows a line in the note for each.",
+  "agents.write.refusedLeftNote.other":
+    "{count} more refused items weren’t listed, to keep this answer short: read_mind with mindId “{mindId}” shows a line in the note for each.",
+  "agents.write.refusedLeftCanvas.one":
+    "1 more refused item wasn’t listed, to keep this answer short: read_canvas with canvasId “{canvasId}” reads the Canvas.",
+  "agents.write.refusedLeftCanvas.other":
+    "{count} more refused items weren’t listed, to keep this answer short: read_canvas with canvasId “{canvasId}” reads the Canvas.",
+  "agents.mind.listDocsTrimmed":
+    "Some Folders hold more Documents than are listed here: search finds them.",
+  "agents.mind.listFoldersLeft.one":
+    "1 more Folder didn’t fit in this list: list_minds with after “{after}” lists it.",
+  "agents.mind.listFoldersLeft.other":
+    "{count} more Folders didn’t fit in this list: list_minds with after “{after}” lists them.",
+  "agents.mind.listFoldersNotesLeft.one":
+    "1 more Folder ({minds} notes) didn’t fit in this list: list_minds with after “{after}” lists it.",
+  "agents.mind.listFoldersNotesLeft.other":
+    "{count} more Folders ({minds} notes) didn’t fit in this list: list_minds with after “{after}” lists them.",
+  "agents.mind.listCanvasesLeft.one":
+    "1 more Canvas isn’t listed, to keep this answer short: list_minds with after “{after}” lists it.",
+  "agents.mind.listCanvasesLeft.other":
+    "{count} more Canvases aren’t listed, to keep this answer short: list_minds with after “{after}” lists them.",
+  "agents.mind.listCanvasesCantFit.one":
+    "One Canvas couldn’t fit in this result size limit even shortened: see it in IncarnaMind or read it by canvasId with read_canvas.",
+  "agents.mind.listCanvasesCantFit.other":
+    "{count} Canvases couldn’t fit in this result size limit even shortened: see them in IncarnaMind or read by canvasId with read_canvas.",
+  "agents.check.claimsLeft.one":
+    "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
+  "agents.check.claimsLeft.other":
+    "{count} more checked claims didn’t fit here: read_mind reads the note’s marks.",
+  "agents.check.sentencesLeft.one":
+    "1 of {total} sentences remains: report these with report_check, then call check_mind_yourself again.",
+  "agents.check.sentencesLeft.other":
+    "{count} of {total} sentences remain: report these with report_check, then call check_mind_yourself again.",
+  "agents.check.sentencesLeftAgain.one":
+    "1 of {total} sentences remains: report these with report_check, then call check_mind_yourself again with again: true.",
+  "agents.check.sentencesLeftAgain.other":
+    "{count} of {total} sentences remain: report these with report_check, then call check_mind_yourself again with again: true.",
+  "agents.check.sentenceTooLong.one":
+    "1 sentence was too long to check in one piece and was marked not checked.",
+  "agents.check.sentenceTooLong.other":
+    "{count} sentences were too long to check in one piece and were marked not checked.",
+  "agents.check.sheetsClipped":
+    "Some workbook sheet context didn’t fit: read_passages reads the workbook.",
+  "agents.check.reportLeft":
+    "This report was shortened ({count} more items not listed): call check_mind_yourself for any remaining sentences.",
+  "agents.analysis.left":
+    "Not the whole report: {count} of {total} characters remain. Call run_analysis with runId “{runId}” and offset {offset} to read on, or narrow what your code prints.",
+  "agents.analysis.clipped":
+    "The last {count} characters of this message didn’t fit: narrow what your code prints.",
+  "agents.analysis.runNotFound":
+    "No recent analysis run has that id in the Folders shared with you. Run the analysis again.",
   "agents.cite.left.one":
     "The last of your {total} quotes wasn’t checked, to keep this answer short: send it again in another call.",
   "agents.cite.left.other":
@@ -8944,13 +9091,17 @@ export const en = {
   "agents.mind.usersWrote": "(the User wrote this)",
   "agents.mind.usersChanged": "(the User changed this)",
   // Why an outside agent's proposed changes couldn't be read (#352), for it to put right.
-  "agents.propose.list": "List 1 to {max} changes.",
+  "agents.propose.list":
+    "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
   "agents.propose.name":
     "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, or ¶+ to add after the change before.",
+  "agents.propose.name.last":
+    "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it (the last in this note is {last}), or ¶+ to add after the change before.",
   "agents.propose.removeChoice": "remove must be true or false.",
   "agents.propose.removeOnly": "To take {name} out, give remove and no text.",
   "agents.propose.text": "Give the text for {name}.",
-  "agents.propose.textTooLong": "The text for {name} is longer than {max} characters.",
+  "agents.propose.textTooLong":
+    "The text for {name} is longer than {max} characters. Send at most {max} characters a change and the rest as more changes, each ¶+ after the one before, up to {changes} changes a call.",
   "agents.propose.version": "Give the version read_mind returned with named.",
   "agents.propose.citationNotFound":
     "Not attached: this quote wasn’t found word for word in that passage. Copy the exact words from the passage below and update the note:",
@@ -8987,11 +9138,15 @@ export const en = {
     "{paragraph} has your change from this request to the words the User selected, in the note once the request ends. A change beyond those words waits for the User, so it can’t replace yours there: change only the selected words, in a call of its own.",
   "agents.propose.firstAdd":
     "¶+ adds after the change before it: name a paragraph first, or write at the top of the note, as into an empty one, with ¶0+.",
+  "agents.propose.firstAdd.after":
+    "¶+ adds after the change before it: name a paragraph first (the last is {last}, so {last}+ adds at the end), or write at the top of the note with ¶0+.",
   "agents.propose.firstWaiting":
     "The first paragraphs are already waiting for review. Let the user review them before proposing more.",
   "agents.propose.noParagraphs":
     "{name} isn’t in the note: it has no paragraphs to name. Write into it with ¶0+.",
   "agents.propose.outOfRange": "{name} isn’t in the note: its paragraphs are ¶1 to ¶{count}.",
+  "agents.propose.outOfRange.titleOnly":
+    "{name} isn’t in the note: ¶0 is its title (the last name), and it has no paragraphs yet. Write after it with ¶0+.",
   "agents.propose.outOfRange.titled":
     "{name} isn’t in the note: ¶0 is its title, and its paragraphs are ¶1 to ¶{count}.",
   "agents.propose.twice": "{name} is named twice: change each paragraph once.",
@@ -9662,6 +9817,25 @@ export const en = {
   "noteColumn.deleteCommand": "Delete conversation",
   // What the User's own AI asks before it uses a tool of its own in a Note's conversation, and its
   // steps with them (#3653).
+  "ownAsk.wants.command": "{agent} wants to run a command",
+  "ownAsk.noPurpose": "{agent} gave no reason for this command",
+  "ownAsk.wants.write": "{agent} wants to write a file",
+  "ownAsk.wants.change": "{agent} wants to change a file",
+  "ownAsk.wants.read": "{agent} wants to read files",
+  "ownAsk.wants.web": "{agent} wants to open a web page",
+  "ownAsk.wants.search": "{agent} wants to search the web",
+  "ownAsk.wants.tool": "{agent} wants to use a tool",
+  "ownAsk.wants.skill": "{agent} wants to use the skill “{skill}”",
+  // The card's second line: only what the ask itself names (#3942).
+  "ownAsk.facts.uses": "uses {paths}",
+  "ownAsk.facts.home": "your home folder",
+  "ownAsk.facts.query": "the address carries a query",
+  "ownAsk.facts.fileIn": "{file} in {folder}",
+  "ownAsk.facts.tool": "{tool} on {server}, set up in {agent}",
+  "ownAsk.showDetails": "Show details",
+  "ownAsk.hideDetails": "Hide details",
+  "ownAsk.lines.one": "1 line",
+  "ownAsk.lines.other": "{count} lines",
   "ownAsk.title.command": "Run a command",
   "ownAsk.title.write": "Write a file",
   "ownAsk.title.change": "Change a file",
@@ -9672,7 +9846,6 @@ export const en = {
   "ownAsk.title.skill": "Use the skill “{skill}”",
   "ownAsk.key.in": "in",
   "ownAsk.key.what": "what",
-  "ownAsk.key.server": "server",
   "ownAsk.key.runs": "runs",
   "ownAsk.key.site": "site",
   "ownAsk.key.says": "{agent} says",
@@ -9681,13 +9854,6 @@ export const en = {
   "ownAsk.steers": "This file changes how {agent} behaves from now on.",
   "ownAsk.endedAtAsk": "{agent} stopped and didn’t run what it asked to.",
   "ownAsk.unsure": "IncarnaMind can’t tell where this file leads.",
-  "ownAsk.moreLines.one": "1 more line · Show all",
-  "ownAsk.moreLines.other": "{count} more lines · Show all",
-  "ownAsk.more.below.one": "1 more line below · Show",
-  "ownAsk.more.below.other": "{count} more lines below · Show",
-  "ownAsk.more.above.one": "1 more line above · Show",
-  "ownAsk.more.above.other": "{count} more lines above · Show",
-  "ownAsk.here": "This conversation’s folder",
   "ownAsk.newFile.one": "New file · {count} line",
   "ownAsk.newFile.other": "New file · {count} lines",
   "ownAsk.wholeFile.one": "Writes the whole file again · {count} line",
@@ -9700,9 +9866,6 @@ export const en = {
   "ownAsk.cellWhole.one": "Writes a cell again · {count} line",
   "ownAsk.cellWhole.other": "Writes a cell again · {count} lines",
   "ownAsk.cellGone": "Deletes a cell",
-  "ownAsk.serverOf": "{server} · set up in {agent}",
-  "ownAsk.showAll": "Show all",
-  "ownAsk.showLess": "Show less",
   "ownAsk.showChange": "Show the change",
   "ownAsk.hideChange": "Hide the change",
   "ownAsk.answer.once": "Allow once",
@@ -9736,6 +9899,15 @@ export const en = {
   "ownAsk.what.reads": "reading {folder}",
   "ownAsk.what.changes": "edits in {folder}",
   "ownAsk.what.file": "edits to the file {file}",
+  "ownAsk.what.thisCommand": "this command",
+  "ownAsk.what.named": "“{name}”",
+  "ownAsk.what.edits": "all edits",
+  "ownAsk.what.mode": "switching to {mode}",
+  "ownAsk.what.folders": "access to {what}",
+  // What a lasting answer covers, in a few words, under its button; Details shows every part whole.
+  "ownAsk.covers": "Covers {what}",
+  "ownAsk.covers.details": "Details",
+  "ownAsk.covers.hide": "Hide details",
   "ownAsk.answers": "Reply to {agent}",
   "ownAsk.announce": "{agent} asks: {title}. {value}. Answers: {answers}. Shift+Tab to answer.",
   "ownAsk.doing.command": "Running {value}",
@@ -10053,8 +10225,28 @@ export const en = {
     "My message is about the document I have open in IncarnaMind: {documents}.",
   "agents.ask.request.documents":
     "My message is about the documents I have open in IncarnaMind, the one in front first: {documents}.",
+  "agents.ask.request.documentsPartial":
+    "My message is about the documents I have open in IncarnaMind, the one in front first: {documents} ({count} more not listed here).",
   "agents.ask.request.scope":
-    "I limited this question to these folders and documents in IncarnaMind: {items}. Look only there.",
+    "Look only in these folders and documents in IncarnaMind for this question: {items}.",
+  "agents.ask.request.scopePartial":
+    "Look only in these folders and documents in IncarnaMind for this question: {items} ({count} more not listed here; {how}).",
+  "agents.ask.request.scopeCountOnly.folder":
+    "Look only in the folder chosen in IncarnaMind for this question ({how}).",
+  "agents.ask.request.scopeCountOnly.document":
+    "Look only in the document chosen in IncarnaMind for this question ({how}).",
+  "agents.ask.request.scopeCountOnly.other":
+    "Look only in the {count} folders and documents chosen in IncarnaMind for this question ({how}).",
+  "agents.ask.request.scopeForRequest":
+    "Look only in these folders and documents in IncarnaMind for this request: {items}.",
+  "agents.ask.request.scopeForRequestPartial":
+    "Look only in these folders and documents in IncarnaMind for this request: {items} ({count} more not listed here; {how}).",
+  "agents.ask.request.scopeForRequestCountOnly.folder":
+    "Look only in the folder chosen in IncarnaMind for this request ({how}).",
+  "agents.ask.request.scopeForRequestCountOnly.document":
+    "Look only in the document chosen in IncarnaMind for this request ({how}).",
+  "agents.ask.request.scopeForRequestCountOnly.other":
+    "Look only in the {count} folders and documents chosen in IncarnaMind for this request ({how}).",
   "agents.ask.request.item": "{name} ({idName}: {id})",
   "agents.ask.request.check":
     "My message is about my note {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",
@@ -10074,9 +10266,9 @@ export const en = {
   "agents.ask.line.selection.ask":
     "About my document {document} in IncarnaMind, the words {quote}:",
   "agents.ask.request.selection":
-    "My message is about my note {title} in IncarnaMind (mindId: {mindId}). These are the words I selected in it, a line for each paragraph:\n\n{selection}\n\n{task}",
+    "My message is about my note {title} in IncarnaMind (mindId: {mindId}). {task}\n\nThese are the words I selected in it, a line for each paragraph:\n\n{selection}",
   "agents.ask.request.selectionDocument":
-    "My message is about these words I selected in IncarnaMind{where}:\n\n{selection}\n\nAnswer what my message asks about them, from the document they are in and my other Documents where they help.",
+    "My message is about these words I selected in IncarnaMind{where}. Answer what my message asks about them, from the document they are in and my other Documents where they help.\n\n{selection}",
   "agents.ask.request.selection.where": " ({where})",
   "agents.ask.selection.explain":
     "Explain them to me here in chat, using my Documents where they help. Change nothing in the note.",

@@ -6,6 +6,10 @@
 export const drawnNoteAskBox = (page: ParentNode): HTMLElement | null =>
   page.querySelector<HTMLElement>(".note-ask > .note-ask-box");
 
+/** The Note's own scroller on the page `element` is on, which the box grows over upward. */
+export const noteScrollerOf = (element: Element): HTMLElement | null =>
+  element.closest(".mind-tab-page")?.querySelector<HTMLElement>(".mind-scroller") ?? null;
+
 /**
  * Calls `changed` whenever the box `drawnNoteAskBox` finds on `page` changes size, when one comes
  * onto the page, leaves it or is replaced, as the conversation moves to the window's column and

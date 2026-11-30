@@ -357,6 +357,7 @@ export function createOwnAi({
   moveMs = MOVE_MS,
   opencodeToolsReadyMs,
   opencodeToolsSettleMs,
+  opencodeStepMs,
   opencodeScratchRoot,
 }: {
   command?: string | null;
@@ -384,6 +385,8 @@ export function createOwnAi({
   opencodeToolsReadyMs?: number;
   /** Short settle tick after OpenCode's MCP server finishes `tools/list` (#3966). */
   opencodeToolsSettleMs?: number;
+  /** How long an open OpenCode tool call holds off `stallMs`. */
+  opencodeStepMs?: number;
   /** Parent directory for OpenCode per-run scratch folders (tests override to isolate from tmpdir). */
   opencodeScratchRoot?: string;
 } = {}): OwnAiRunner {
@@ -933,9 +936,12 @@ export function createOwnAi({
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
         signal,
+        stopSignal: request.signal,
         maxBytes: maxRunBytes,
         maxReplyChars: MAX_REPLY_CHARS,
         stallMs,
+        ...(opencodeStepMs !== undefined && { stepMs: opencodeStepMs }),
+        settleMs,
         ...(noted && { processes: noted }),
       });
     } catch (error) {
@@ -1203,7 +1209,12 @@ export function createOwnAi({
       let written = "";
       const endOf = (result: Record<string, unknown>): OwnAiEnd =>
         result.subtype === "success" && result.is_error === false
-          ? { kind: "finished", reply: replyOf(result), ...newestOf(result) }
+          ? {
+              kind: "finished",
+              reply: replyOf(result),
+              ...newestOf(result),
+              ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
+            }
           : { kind: "failed", reason: failure ?? "other" };
       let toldHeard = 0;
       // The calls of IncarnaMind's Tools sent and not yet answered: the run waits on them silently.
@@ -1537,9 +1548,11 @@ export function createOwnAi({
         // the User stopped is the work after them (#3903).
         if (error instanceof ClaudeCodeReadOnError) {
           const end = endOf(error.result);
-          return end.kind === "finished" && (error.running || request.signal.aborted)
-            ? { ...end, backgroundStopped: true }
-            : end;
+          if (end.kind === "finished" && (error.running || request.signal.aborted)) {
+            const { backgroundNoReply: _, ...rest } = end;
+            return { ...rest, backgroundStopped: true };
+          }
+          return end;
         }
         if (request.signal.aborted) throw error;
         if (error instanceof ClaudeCodeIsolationError)

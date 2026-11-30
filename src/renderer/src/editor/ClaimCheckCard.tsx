@@ -319,8 +319,10 @@ export const ClaimMark = memo(function ClaimMark({
   shown,
   selected = false,
 }: ClaimMarkProps) {
-  // Where the sentence is now: a mark isn't drawn again for an edit that only moved it.
-  const claim = claimNow(editor.state, markKey, given);
+  // Where the sentence is now: a mark isn't drawn again for an edit that only moved it. A result
+  // that came since waits for the margin, which decides whether it shows and plays its entrance.
+  const now = claimNow(editor.state, markKey, given);
+  const claim = readsTheSame(now, given) ? now : given;
   const t = useT();
   const state = claim.shown.state;
   const running = useChecks((store) => store.running[mindId] !== undefined);

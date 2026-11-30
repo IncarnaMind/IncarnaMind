@@ -358,7 +358,7 @@ describe("an agent's changes to a Note it wrote (#3371)", () => {
     const done = structured<Proposed>(
       await change(agent, mindId, version, [{ paragraph: "¶0+", text: "Dated 4 December 2025." }]),
     );
-    expect(done.markdown).toBe(
+    expect((await readNamed(agent, mindId)).markdown).toBe(
       `¶0 # Tide report\n\n¶1 Dated 4 December 2025.\n\n¶2 ${OPENING}\n\n¶3 ${RANGE}`,
     );
     expect(

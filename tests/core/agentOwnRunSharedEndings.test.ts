@@ -591,7 +591,7 @@ describe("the reports of a long Note's check on the User's own Claude Code (#394
   it("gives a sentence too long for its Passages no [cite:…] of a Passage it wasn't shown", async () => {
     const filler =
       "by the tide gauge on the harbour wall beside the lifeboat slip, read by hand at dawn and dusk";
-    const long = `${COPY_OF_FIRST.slice(0, -1)}, ${Array(380).fill(filler).join(", ")}.`;
+    const long = `${COPY_OF_FIRST.slice(0, -1)}, ${Array(146).fill(filler).join(", ")}.`;
     let given: Given = {};
     const run = runner(async (agent, request) => {
       given = (await called(agent, "check_mind_yourself", { mindId: mindIdOf(request) })).given;

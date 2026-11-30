@@ -4246,8 +4246,11 @@
       mask-image: linear-gradient(to bottom, transparent, #000 20px);
     }
   }
-  /* Hold the upward body's current height while the User is at the panel, its menu, or top row (#3795). */
-  .note-ask-panel[data-held] > .note-ask-panel-body {
+  /*
+   * Hold the upward body's current height while the User is at the panel, its menu, or top row
+   * (#3795); not while a question of the AI's asks in it, which grows it to show whole (#3942).
+   */
+  .note-ask-panel[data-held] > .note-ask-panel-body:not(:has(.own-ask-card)) {
     flex: none;
     height: var(--held-body-height);
   }
@@ -4266,6 +4269,21 @@
   .own-ask-panel .note-ask-panel-body {
     --scroll-head: 10px;
   }
+  /*
+   * While a question of the AI's asks in it, past the conversation's height as far as the card
+   * needs to show whole, up to the Note's top: both measured by the card (`useFit`, #3942).
+   */
+  .note-ask-panel-body:has(.own-ask-card) {
+    max-height: min(max(40vh, var(--own-ask-least, 0px)), var(--own-ask-limit, 100vh));
+  }
+  /*
+   * Where a scrollbar takes room (Windows, Linux), a card keeps its width as the box it is in
+   * starts or stops scrolling: else each step the card gives up, or takes back, changes its width,
+   * and its fit starts over without end (#3942).
+   */
+  :is(.note-ask-panel-body, .note-column-body):has(.own-ask-card) {
+    scrollbar-gutter: stable;
+  }
   /* A question from the User's own command-line AI in a Note's conversation (#3653). */
   .own-ask-card {
     container: own-ask / inline-size;
@@ -4274,28 +4292,20 @@
     padding: 0;
     box-shadow: none;
   }
-  /* A name with nowhere to break (a tool's, a site's) wraps inside the card, never past its edge. */
   .own-ask-card .approval-title {
     align-items: flex-start;
+  }
+  /* Who asks, and for what, whole however narrow the card (#3942). */
+  .own-ask-headline {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow-wrap: anywhere;
   }
   .own-ask-card .approval-dot {
     margin-top: 7px;
   }
-  .own-clamp {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .own-clamp--2 {
-    -webkit-line-clamp: 2;
-  }
   .own-ask-card .own-ask-details {
     gap: 8px;
-  }
-  .own-ask-details[data-all] .own-clamp {
-    display: block;
-    overflow: visible;
   }
   .own-ask-value {
     width: 100%;
@@ -4311,31 +4321,70 @@
     overflow-wrap: anywhere;
     user-select: text;
   }
-  /* Twelve lines at most until Show all, which the card says how many lines more it shows. */
-  .own-ask-whole {
-    max-height: calc(12 * 18px + 12px);
-    overflow: hidden;
-    &[data-all] {
-      max-height: none;
+  /* What the ask itself names, or the AI's purpose for a command (#3942), whole: cut short only where the card is short of room. */
+  .own-ask-facts,
+  .own-ask-purpose {
+    overflow-wrap: anywhere;
+  }
+  /* The thing itself, once shown: past twelve lines, or what the conversation's box leaves it, it scrolls in itself. */
+  .own-ask-shown {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    max-height: min(calc(12 * var(--text-small--line-height) + 12px), 33vh);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+  }
+  /*
+   * A box cut short fades out on the edge where more of it is, a scroll away (#3942): drawn over the
+   * box, not masked, so its focus ring stays whole.
+   */
+  .own-ask-frame {
+    position: relative;
+    &::before,
+    &::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      height: 24px;
+      pointer-events: none;
+      opacity: 0;
     }
+    &::before {
+      top: 0;
+      background: linear-gradient(var(--color-chip), transparent);
+    }
+    &::after {
+      bottom: 0;
+      background: linear-gradient(transparent, var(--color-chip));
+    }
+    &[data-more-above]::before,
+    &[data-more-below]::after {
+      opacity: 1;
+    }
+  }
+  .own-ask-lines {
+    align-self: flex-end;
+    margin: -2px 0 0;
+    font-size: var(--text-small);
+    line-height: var(--text-small--line-height);
+    color: var(--color-ink-secondary);
+  }
+  .own-ask-show {
+    margin-left: 16px;
   }
   .own-ask-content {
     color: var(--color-ink-secondary);
   }
-  /* The AI's own words for its command, the card's main line; the command under them, grey. */
-  .own-ask-description {
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    overflow-wrap: anywhere;
+  /* What a lasting answer covers, in a few words, by its button; every part whole one press away. */
+  .own-ask-covers {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
-  .own-ask-value.own-ask-value--under {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-  }
-  /* Everything a lasting answer of several parts grants, under its button. */
   .own-ask-grants {
     margin: 0;
     font-size: var(--text-small);
@@ -4349,9 +4398,6 @@
     unicode-bidi: bidi-override;
     direction: ltr;
   }
-  .own-ask-value-tail {
-    display: block;
-  }
   .own-ask-link {
     align-self: flex-start;
     font-size: var(--text-small);
@@ -4362,8 +4408,7 @@
       text-underline-offset: 3px;
     }
   }
-  /* Nothing a card asks about scrolls in a box of its own: the card's one view, and the line at its
-     edge that says what is past it, cover all of it. */
+  /* Nothing a card asks about scrolls in a box of its own: the card's one view covers all of it. */
   .own-ask-card .own-ask-args {
     /* An input's name takes at most 40% of the row, so a long one leaves its value room. */
     grid-template-columns: fit-content(40%) minmax(0, 1fr);
@@ -4377,10 +4422,6 @@
       white-space: normal;
       overflow-wrap: anywhere;
     }
-  }
-  .own-ask-input {
-    font-family: var(--font-mono);
-    font-size: var(--text-small);
   }
   .own-ask-change {
     margin: 0;
@@ -4403,30 +4444,10 @@
     gap: 8px;
     min-width: 0;
     padding: 10px 16px 12px 32px;
-    /* A card taller than the box it scrolls in keeps its answers at the box's foot: flush with it,
-       since a box's padding would otherwise show what scrolls under them. */
-    position: sticky;
-    bottom: calc(-1 * var(--scroll-foot, 0px));
-    border-radius: 0 0 7px 7px;
-    background: var(--color-sheet);
-  }
-  /*
-   * Where the thing itself runs past the box the card scrolls in: a line at that edge says how many
-   * of its lines are past it. Above, it covers the box's top, flush with it, and takes no room.
-   */
-  .own-ask-more-above {
-    position: sticky;
-    top: calc(-1 * var(--scroll-head, 0px));
-    z-index: 1;
-    height: 0;
-  }
-  .own-ask-more--above {
-    position: absolute;
-    inset: 0 0 auto;
-    padding: 4px 16px 4px 32px;
-    border-bottom: 1px solid var(--color-rule);
-    background: var(--color-sheet);
-    text-align: left;
+    /* Out of sight and out of reach while what the card would do is out of view (#3942). */
+    &[data-unseen] {
+      visibility: hidden;
+    }
   }
   .own-ask-answers {
     display: flex;
@@ -4530,7 +4551,7 @@
     margin-left: 4px;
   }
   /* A command is read exactly as it runs: no ligature turns "!=" into "≠". */
-  .own-ask-card :is(code, pre, .own-ask-value, .own-ask-input, .own-ask-args dt) {
+  .own-ask-card :is(code, pre, .own-ask-value, .own-ask-args dt) {
     font-variant-ligatures: none;
   }
   /* "Show conversation", at the Note's top right beside its menu. */
@@ -6966,6 +6987,33 @@
 
     .approval-dot {
       margin-top: 7px;
+    }
+  }
+  /*
+   * An ask card short of room (#3942) gives up what `Tight` in OwnAsk.tsx says, in turn. The heading,
+   * who asks and for what, stays whole: the purpose beside it takes what is left, or goes under it.
+   * After the approval card's own rules, which it changes.
+   */
+  .own-ask-card:where([data-tight]) .own-ask-purpose {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .own-ask-card:where([data-tight]:not([data-tight="1"])) {
+    .approval-head {
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: baseline;
+      column-gap: 8px;
+    }
+    .approval-title {
+      flex: none;
+      max-width: 100%;
+    }
+    .own-ask-purpose {
+      flex: 1 1 8em;
+      min-width: 0;
+      margin-left: 0;
     }
   }
   .choice-card:not([data-open]) .choice-question {

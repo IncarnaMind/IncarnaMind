@@ -42,16 +42,45 @@ interface AgentWorking {
   unbacked: Worked;
 }
 
+interface StoredReport {
+  pairingId: string;
+  read: AgentReach;
+  report: string;
+}
+
 /** What IncarnaMind worked out for agents, by id, and the Note each pairing is checking. */
 export interface AgentWorkings {
   made: Map<string, AgentWorking>;
   checking: Map<string, string>;
+  reports: Map<string, StoredReport>;
 }
 
-export const createAgentWorkings = (): AgentWorkings => ({ made: new Map(), checking: new Map() });
+export const createAgentWorkings = (): AgentWorkings => ({
+  made: new Map(),
+  checking: new Map(),
+  reports: new Map(),
+});
 
 /** The most kept, of every pairing: the oldest go first. */
 const KEPT = 500;
+/** Total characters kept across stored analysis reports in memory, evicting oldest first (#3941). */
+const MAX_REPORT_CHARS = 5 * 1024 * 1024;
+
+export function keepStoredReport(
+  reports: Map<string, StoredReport>,
+  id: string,
+  entry: StoredReport,
+): void {
+  reports.set(id, entry);
+  let keptChars = 0;
+  for (const each of reports.values()) keptChars += each.report.length;
+  for (const [old, each] of reports) {
+    if (reports.size <= KEPT && keptChars <= MAX_REPORT_CHARS) break;
+    if (old === id) continue;
+    keptChars -= each.report.length;
+    reports.delete(old);
+  }
+}
 
 export interface WorkOutDeps {
   /** Runs `run_analysis`'s code; absent where this computer can't run Python for IncarnaMind. */
@@ -89,6 +118,12 @@ export interface AgentAnalysed {
   /** Null when nothing ran. */
   id: string | null;
   report: string;
+  /** Where this part starts, when a long report is read in parts (#3941). */
+  offset?: number;
+  /** Where the next part starts; null at the end, omitted when the whole report fits. */
+  nextOffset?: number | null;
+  /** When the report doesn't fit in one result: how much is left, and the call that reads on. */
+  left?: string;
 }
 
 /** What `run_analysis` says of an input that names no file the agent can read, whatever it named. */
@@ -222,7 +257,39 @@ export function createWorkOut(deps: WorkOutDeps) {
       wrote: run.output.literals.filter((each) => !NOT_DATA.includes(each.value)),
       unbacked: workedRun(run, counted, true),
     });
-    return { result: { id, report: `Run ${id}\n${report}` }, documentIds };
+    const fullReport = `Run ${id}\n${report}`;
+    const stored = workings.made.get(id);
+    if (stored) {
+      keepStoredReport(workings.reports, id, {
+        pairingId: to.pairingId,
+        read: stored.read,
+        report: fullReport,
+      });
+    }
+    return { result: { id, report: fullReport }, documentIds };
+  }
+
+  /**
+   * The full report of an earlier run of this pairing, if its read scope is still reached; null
+   * otherwise, so a paged read can never reveal what the User unshared meanwhile (#3941).
+   */
+  function reportOf(
+    id: string,
+    pairingId: string,
+    reach: {
+      documentIds: ReadonlySet<string>;
+      folderIds: ReadonlySet<string>;
+      mindIds: ReadonlySet<string>;
+    },
+  ): { report: string; documentIds: readonly string[] } | null {
+    const stored = workings.reports.get(id.trim());
+    if (!stored || stored.pairingId !== pairingId) return null;
+    const { read } = stored;
+    const within =
+      read.documentIds.every((each) => reach.documentIds.has(each)) &&
+      read.folderIds.every((each) => reach.folderIds.has(each)) &&
+      read.mindIds.every((each) => reach.mindIds.has(each));
+    return within ? { report: stored.report, documentIds: read.documentIds } : null;
   }
 
   /**
@@ -276,6 +343,7 @@ export function createWorkOut(deps: WorkOutDeps) {
   return {
     analyse,
     confirmed,
+    reportOf,
     /** The Note a pairing is checking now: what it works out from here on is of that check. */
     checks(pairingId: string, mindId: string) {
       workings.checking.set(pairingId, mindId);

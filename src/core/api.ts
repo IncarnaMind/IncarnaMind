@@ -8026,7 +8026,9 @@ export type ClaimCheckFailure =
    */
   | "analysis-unnamed"
   | "working-not-sent"
-  | "assistant-conclusion";
+  | "assistant-conclusion"
+  /** Longer than one bounded agent check result can hold whole, so never judged from a part (#3941). */
+  | "too-long";
 
 /** What a check in an Answer's scope found the Documents don't state of a sentence (#2809). */
 export interface UnstatedParts {

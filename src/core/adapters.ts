@@ -1886,6 +1886,10 @@ export type OwnAiEnd =
       endedAtAsk?: true;
       /** Work it put in the background still ran at the run's end, and was stopped (#3897). */
       backgroundStopped?: true;
+      /** Background work was waited for, and no reply arrived after it closed (#3976). */
+      backgroundNoReply?: true;
+      /** OpenCode stopped answering while waiting quietly after background work (#3976). */
+      stoppedAnswering?: true;
     }
   | { kind: "failed"; reason: OwnAiFailure };
 
