@@ -37,6 +37,7 @@ import type { TableAlign } from "../../shared/markdownTables";
 import { hasMarkIn, markValueOf } from "../../shared/markKeys";
 import {
   isEmptyLine,
+  keepingTablesDecidable,
   pendingProposals,
   proposalRequestOf,
   readProposalAttribute,
@@ -1121,6 +1122,11 @@ export interface ProposeOptions {
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
    */
   own?: ReadonlySet<string>;
+  /**
+   * What `writeNamed` opened of the Blocks `own` adds (`openOwn`), with their Proposals: a cell of
+   * them in a row a later change moves is added there with its own change too (#3958).
+   */
+  opened?: ReadonlyMap<Y.XmlElement, ProposalAttribute>;
 }
 
 /** A change that can't be written as it is, in the interface language's words: nothing was written. */
@@ -1141,6 +1147,7 @@ export class ChangeRefused extends Error {
       | "agents.propose.tableParagraphs"
       | "agents.propose.tableLarge"
       | "agents.propose.tableHeading"
+      | "agents.propose.tableRowTwice"
       | "agents.propose.tableGone"
       | "agents.propose.figureHandle"
       | "agents.propose.figureWords"
@@ -1915,13 +1922,15 @@ function closeOwn(
 
 /**
  * Takes this run's own changes out of a paragraph of the Note, and off the Blocks it is in that
- * take it out with them, so the change that replaces them is written over the User's words.
+ * take it out with them, so the change that replaces them is written over the User's words. One
+ * of `kept` stays: it has parts elsewhere, as a column taken out has a cell in each row.
  * Returns whether it took any out.
  */
 function takeBackOwnIn(
   blocks: Y.XmlFragment,
   element: Y.XmlElement,
   own: ReadonlySet<string>,
+  kept: ReadonlySet<string> = new Set(),
 ): boolean {
   let took = false;
   for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
@@ -1933,7 +1942,7 @@ function takeBackOwnIn(
   }
   const inside = new Set(
     pendingProposals(element)
-      .filter((ref) => own.has(ref.request))
+      .filter((ref) => own.has(ref.request) && !kept.has(ref.id))
       .map((ref) => ref.id),
   );
   if (inside.size > 0) resolveProposals(blocks, (ref) => inside.has(ref.id), "reject");
@@ -1956,26 +1965,37 @@ function writeNamed(
   const changes = tabled.changes;
   const own = options.own;
   if (!own || own.size === 0) return writeChanges(blocks, note, changes, options, tabled);
-  const opened = openOwn(blocks, own);
-  let wrote: Wrote<Written> | null = null;
-  try {
-    const elements = namedElements(blocks);
-    let tookBack = false;
-    for (const change of changes) {
-      if (change.kind === "add") continue;
-      const paragraph = note.paragraphs[change.at];
-      if (paragraph?.yours !== "changed" && paragraph?.yours !== "removed") continue;
-      const element = elements.get(paragraph.blockId);
-      if (element && takeBackOwnIn(blocks, element, own)) tookBack = true;
-    }
-    wrote = writeChanges(blocks, note, changes, options, tabled);
-    // Written back as the User had it, a paragraph holds no new Proposal, yet taking the earlier
-    // change out is what reaches the Note.
-    if (tookBack && !wrote.changed && !refusalOf(wrote)) wrote = { ...wrote, changed: true };
-    return wrote;
-  } finally {
-    closeOwn(blocks, opened, options.request, wrote && !refusalOf(wrote) ? "accept" : "reject");
-  }
+  // What this change does to a table never leaves an earlier change of the run undecidable (#3958).
+  return keepingTablesDecidable(
+    blocks,
+    () => {
+      const opened = openOwn(blocks, own);
+      const writing = {
+        ...options,
+        opened: new Map(opened.map(({ element, proposal }) => [element, proposal])),
+      };
+      let wrote: Wrote<Written> | null = null;
+      try {
+        const elements = namedElements(blocks);
+        let tookBack = false;
+        for (const change of changes) {
+          if (change.kind === "add") continue;
+          const paragraph = note.paragraphs[change.at];
+          if (paragraph?.yours !== "changed" && paragraph?.yours !== "removed") continue;
+          const element = elements.get(paragraph.blockId);
+          if (element && takeBackOwnIn(blocks, element, own)) tookBack = true;
+        }
+        wrote = writeChanges(blocks, note, changes, writing, tabled);
+        // Written back as the User had it, a paragraph holds no new Proposal, yet taking the
+        // earlier change out is what reaches the Note.
+        if (tookBack && !wrote.changed && !refusalOf(wrote)) wrote = { ...wrote, changed: true };
+        return wrote;
+      } finally {
+        closeOwn(blocks, opened, options.request, wrote && !refusalOf(wrote) ? "accept" : "reject");
+      }
+    },
+    (ref) => own.has(ref.request),
+  );
 }
 
 function writeChanges(
@@ -2621,6 +2641,22 @@ function tableChangesIn(
       }
       entry.asks.push({ kind: "table", name, rows: found.rows, align: found.align });
     } else if (sent?.kind === "rows" && row >= 0) {
+      // Rows sent to a cell's name take its row's place: the table's own rows again would be
+      // there twice, and body rows in place of the heading row would be its heading (#3958).
+      if (row === 0 && sent.rows.length > 1) {
+        throw new ChangeRefused("agents.propose.tableHeading", name);
+      }
+      const others = read.rows
+        .filter((_, at) => at > 0 && at !== row)
+        .map((each) =>
+          heading(
+            each.cells.map((cell) => cell.shown),
+            read.labels,
+          ),
+        );
+      if (sent.rows.some((cells) => others.includes(heading(cells, read.labels)))) {
+        throw new ChangeRefused("agents.propose.tableRowTwice", name);
+      }
       entry.asks.push({ kind: "rows", name, row, replace: true, rows: sent.rows });
     } else if (sent?.kind === "mixed" && sent.table) {
       throw new ChangeRefused("agents.propose.tableAndText", name);
@@ -2926,8 +2962,12 @@ function writeTableRows(
   };
   const allOf = (id: string) => (removing.get(id) ?? []).map((each) => targetText(each)).join("");
   const removeAll = () => {
-    if (own)
-      for (const element of [...removing.values()].flat()) takeBackOwnIn(blocks, element, own);
+    if (own) {
+      const parts = [...removing.values()].flat();
+      // The run's change with parts in the rest of the table, a column it took out, stays (#3958).
+      const kept = pendingBeside(table, new Set(parts));
+      for (const element of parts) takeBackOwnIn(blocks, element, own, kept);
+    }
     for (const [id, elements] of removing) {
       const all = allOf(id);
       for (const element of elements) {
@@ -2940,7 +2980,10 @@ function writeTableRows(
     if (!from) throw new Error(`A cell of ${name} to move isn't in the Note.`);
     for (const key of handlesHeldIn(from, ids)) keeps.named.add(key);
     tallyCiting(placed, from, "", 1);
-    return movedCell(from, header ? "tableHeader" : "tableCell");
+    const cell = movedCell(from, header ? "tableHeader" : "tableCell");
+    // A cell of a column the run added goes with that column wherever its row goes.
+    const added = options.opened?.get(from);
+    return added ? { ...cell, attrs: { ...cell.attrs, [PROPOSAL_ATTRIBUTE]: added } } : cell;
   };
   const cellOf = (row: Y.XmlElement | undefined, at: number) => {
     const cell = row?.toArray().filter((child) => child instanceof Y.XmlElement)[at];
@@ -3210,6 +3253,22 @@ function writeTableRows(
     squareUp(table, heading, shown, headingAdded, rowsAdded, options.request);
   }
   return table;
+}
+
+/** The Proposals in a table outside some of its rows and cells, by id. */
+function pendingBeside(table: Y.XmlElement, parts: ReadonlySet<Y.XmlElement>): Set<string> {
+  const ids = new Set<string>();
+  const visit = (parent: Y.XmlElement) => {
+    for (const child of parent.toArray()) {
+      if (!(child instanceof Y.XmlElement) || parts.has(child)) continue;
+      const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
+      if (proposal) ids.add(proposal.id);
+      if (child.nodeName === "tableRow") visit(child);
+      else for (const ref of pendingProposals(child)) ids.add(ref.id);
+    }
+  };
+  visit(table);
+  return ids;
 }
 
 /**

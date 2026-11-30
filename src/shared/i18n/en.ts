@@ -9180,6 +9180,8 @@ export const en = {
     "{name} is in a table, row or column you took out, so it is gone: read the note again with named before you change that table.",
   "agents.propose.tableHeading":
     "{name} is in the table’s heading row, which a table keeps: change its cells’ words by their names, or send the table whole to its name with the heading row it should have.",
+  "agents.propose.tableRowTwice":
+    "{name} is a cell of a table’s row, and the rows sent to it take that row’s place, yet one of them is a row the table has already: send only the rows that take that row’s place, or the table whole to its name.",
   "agents.propose.tableMerged":
     "The table {name} is in has merged cells, so its rows and columns stay as they are: change its cells’ words by their names.",
   "agents.propose.lost":

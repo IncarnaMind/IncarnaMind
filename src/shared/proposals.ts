@@ -15,6 +15,7 @@ import * as Y from "yjs";
 import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
+  CALCULATED_FIGURE_NODE,
   CITATION_NODE,
   COMPARISON_TABLE_NODE,
   editActions,
@@ -85,21 +86,42 @@ export const TABLE_PARTS: ReadonlySet<string> = new Set(["tableRow", "tableHeade
 /**
  * A node's text as a Proposal's target reads it: its characters, an inline
  * node as `NODE_CHARACTER`, a Block as the text of everything in it, run
- * together. The editor reads its own nodes the same way (`proposalsIn`).
+ * together. A calculated figure reads as an inline node too, or, with
+ * `figures` false, as nothing, as targets recorded before figures counted
+ * read it (`holdsTarget`). The editor reads its own nodes the same way (`proposalsIn`).
  */
-export function targetText(node: Y.XmlElement | Y.XmlText): string {
+export function targetText(node: Y.XmlElement | Y.XmlText, figures = true): string {
   if (node instanceof Y.XmlText) {
     return (node.toDelta() as Run[])
       .map((run) => (typeof run.insert === "string" ? run.insert : NODE_CHARACTER))
       .join("");
   }
   if (INLINE_NODES.has(node.nodeName)) return NODE_CHARACTER;
+  if (node.nodeName === CALCULATED_FIGURE_NODE) return figures ? NODE_CHARACTER : "";
   return node
     .toArray()
     .map((child) =>
-      child instanceof Y.XmlText || child instanceof Y.XmlElement ? targetText(child) : "",
+      child instanceof Y.XmlText || child instanceof Y.XmlElement ? targetText(child, figures) : "",
     )
     .join("");
+}
+
+/** Begins what a target hashes since calculated figures count in it, to tell it from one recorded before. */
+const FIGURES_COUNT = "\u0002";
+
+/** The target a Proposal records of the text it changes, as `targetText` reads it. */
+export function recordedTarget(text: string): string {
+  return targetHash(`${FIGURES_COUNT}${text}`);
+}
+
+/**
+ * Whether a recorded target is of the text a Proposal changes now: `text` as `targetText` reads
+ * it, or, for a target recorded before calculated figures counted, `before`, read without them,
+ * so a figure the User puts in what a removal takes out puts it out of date (#3958) and no
+ * Proposal made before is put out of date by that alone.
+ */
+export function holdsTarget(target: string, text: string, before: string): boolean {
+  return target === recordedTarget(text) || target === targetHash(before);
 }
 
 /**
@@ -112,23 +134,78 @@ export function targetText(node: Y.XmlElement | Y.XmlText): string {
  * rows and cells it takes out need only be what they were: a column's cells
  * are one in each row (#3958); a cell the User filled where an Accept would
  * take out a column's cells puts that change out of date (`cellsInColumnsOf`).
+ * One drawn from a change out of date (`ProposalAttribute.follows`) is out
+ * of date with it, as it can't be accepted without it (#3958).
  * A Proposal that records no text (made before version 5) is never out of date.
  */
 export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
-  /** Per Proposal: the text it records, the text it removes now, and where each removed part is. */
-  const seen = new Map<string, { target: string | undefined; text: string; at: number[] }>();
+  const { found, tables } = foundTargets(blocks);
+  const stale = new Set<string>();
+  for (const [id, entry] of found) if (!upToDate(entry)) stale.add(id);
+  for (const table of tables) {
+    for (const id of cellsInColumnsOf(gridOf(table)).outOfDate) {
+      if (found.get(id)?.target !== undefined) stale.add(id);
+    }
+  }
+  for (const [id, entry] of found) if (entry.follows.some((each) => stale.has(each))) stale.add(id);
+  return stale;
+}
+
+/** A Proposal as `outOfDateProposals` finds it: what it records, and what it changes now. */
+interface FoundTarget {
+  request: string;
+  target: string | undefined;
+  /** What it removes now (`targetText`), and the same read as targets were before figures counted. */
+  text: string;
+  before: string;
+  /** Where each removed part is: parts in one piece are numbered in a row. */
+  at: number[];
+  /** Whether each of its parts met is a table's row or cell. */
+  table: boolean;
+  /** The Proposals it was made from (`ProposalAttribute.follows`). */
+  follows: string[];
+}
+
+const upToDate = (entry: FoundTarget) => {
+  if (entry.target === undefined) return true;
+  const apart = entry.at.some((at, index) => index > 0 && at !== (entry.at[index - 1] ?? 0) + 1);
+  return !apart && holdsTarget(entry.target, entry.text, entry.before);
+};
+
+/** Each Proposal in the Note as `outOfDateProposals` finds it, by id, with the tables met. */
+function foundTargets(blocks: Y.XmlFragment): {
+  found: Map<string, FoundTarget>;
+  tables: Y.XmlElement[];
+} {
+  const found = new Map<string, FoundTarget>();
   /** Each run of text, Block boundary and node counts one: parts in one piece are numbered in a row. */
   let atom = 0;
   const tables: Y.XmlElement[] = [];
-  const note = (ref: ProposalRef, removes: string | null, placed = true) => {
-    let entry = seen.get(ref.id);
+  const note = (
+    ref: ProposalRef,
+    removes: { text: string; before: string } | null,
+    part: Y.XmlElement | null,
+  ) => {
+    let entry = found.get(ref.id);
     if (!entry) {
-      entry = { target: ref.target, text: "", at: [] };
-      seen.set(ref.id, entry);
+      entry = {
+        request: ref.request,
+        target: ref.target,
+        text: "",
+        before: "",
+        at: [],
+        table: true,
+        follows: [],
+      };
+      found.set(ref.id, entry);
     }
     entry.target ??= ref.target;
+    if (part) entry.follows.push(...followsOf(part.getAttribute(PROPOSAL_ATTRIBUTE)));
+    const placed = part === null || !TABLE_PARTS.has(part.nodeName);
+    if (placed) entry.table = false;
     if (removes !== null) {
-      entry.text += removes;
+      entry.text += removes.text;
+      entry.before += removes.before;
       if (placed) entry.at.push(atom);
     }
   };
@@ -138,8 +215,9 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
         for (const run of child.toDelta() as Run[]) {
           const removed = readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
           const added = readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes));
-          if (removed) note(removed, typeof run.insert === "string" ? run.insert : NODE_CHARACTER);
-          if (added) note(added, null);
+          const text = typeof run.insert === "string" ? run.insert : NODE_CHARACTER;
+          if (removed) note(removed, { text, before: text }, null);
+          if (added) note(added, null, null);
           atom++;
         }
       } else if (child instanceof Y.XmlElement) {
@@ -147,8 +225,10 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
         if (attribute) {
           note(
             attribute,
-            attribute.kind === "delete" ? targetText(child) : null,
-            !TABLE_PARTS.has(child.nodeName),
+            attribute.kind === "delete"
+              ? { text: targetText(child), before: targetText(child, false) }
+              : null,
+            child,
           );
           atom++;
           continue;
@@ -161,24 +241,60 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
     }
   };
   visit(blocks);
-  const stale = new Set<string>();
-  for (const [id, entry] of seen) {
-    if (entry.target === undefined) continue;
-    const apart = entry.at.some((at, index) => index > 0 && at !== (entry.at[index - 1] ?? 0) + 1);
-    if (apart || targetHash(entry.text) !== entry.target) stale.add(id);
-  }
-  for (const table of tables) {
-    for (const id of cellsInColumnsOf(gridOf(table)).outOfDate) {
-      if (seen.get(id)?.target !== undefined) stale.add(id);
-    }
-  }
-  return stale;
+  return { found, tables };
 }
 
-/** A table as its changes' decisions meet it: each row's own change, and each cell's and whether it holds anything. */
+/**
+ * Does `change`, then records again the text each change to a table's rows or cells takes out
+ * (`ProposalRef.target`) that was up to date before and no longer is: a part of it that went into
+ * another change's row reads as gone, and one that came out of it as back, which no edit of the
+ * User's did (#3958). So deciding one change, or a later change of the same run, never leaves
+ * another the User can't decide. `which` limits it to the changes it picks.
+ */
+export function keepingTablesDecidable<T>(
+  blocks: Y.XmlFragment,
+  change: () => T,
+  which: (proposal: ProposalRef) => boolean = () => true,
+): T {
+  const before = new Set<string>();
+  for (const [id, entry] of foundTargets(blocks).found) {
+    if (entry.table && upToDate(entry) && which({ id, request: entry.request })) {
+      before.add(id);
+    }
+  }
+  const result = change();
+  if (before.size === 0) return result;
+  const again = new Map<string, string>();
+  for (const [id, entry] of foundTargets(blocks).found) {
+    if (before.has(id) && entry.table && !upToDate(entry))
+      again.set(id, recordedTarget(entry.text));
+  }
+  if (again.size === 0) return result;
+  const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
+    for (const child of parent.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      const value: unknown = child.getAttribute(PROPOSAL_ATTRIBUTE);
+      const target = again.get(readProposalAttribute(value)?.id ?? "");
+      if (target !== undefined && typeof value === "object" && value !== null) {
+        (child as unknown as Y.XmlElement<Record<string, object>>).setAttribute(
+          PROPOSAL_ATTRIBUTE,
+          { ...value, target },
+        );
+      }
+      if (!TEXT_BLOCKS.has(child.nodeName)) visit(child);
+    }
+  };
+  visit(blocks);
+  return result;
+}
+
+/**
+ * A table as its changes' decisions meet it: each row's own change, and each cell's, whether it
+ * holds anything, and how many columns it spans (a merged cell more than one).
+ */
 export type TableGrid = readonly {
   ref: ProposalAttribute | null;
-  cells: readonly { ref: ProposalAttribute | null; filled: boolean }[];
+  cells: readonly { ref: ProposalAttribute | null; filled: boolean; span: number }[];
 }[];
 
 /** A cell of a row the User added or pasted, in the place of a column a change takes out or puts in. */
@@ -189,12 +305,18 @@ export interface ColumnPlace {
   /** What takes it out with the column's own cells: an Accept of a column taken out, a Reject of one put in. */
   on: "accept" | "reject";
   filled: boolean;
+  /**
+   * For a merged cell, which of its columns is the place: the decision narrows it by that one,
+   * as deleting a column in the editor does, and it stays with its words. Null for a cell of its own.
+   */
+  within: number | null;
 }
 
 /**
  * The cells of rows the User added or pasted while a column's change waited that lie in the
- * place of that column's cells in the rows the change was made for. The decision that takes the
- * column's cells out takes these out too, or the row is left a cell wider with its values under
+ * place of that column's cells in the rows the change was made for, counted in columns, a merged
+ * cell as the columns it spans. The decision that takes the column's cells out takes these out
+ * too, or narrows a merged cell there, or the row is left a column wider with its values under
  * other headings (#3958). One the User filled makes the change out of date when an Accept would
  * take it out; one a Reject would take out is drawn with the column it goes with. Rows of another
  * width than the change's are left as they are.
@@ -203,22 +325,26 @@ export function cellsInColumnsOf(grid: TableGrid): {
   places: ColumnPlace[];
   outOfDate: Set<string>;
 } {
+  const widthOf = (row: TableGrid[number]) =>
+    row.cells.reduce((width, cell) => width + cell.span, 0);
   const columns = new Map<
     string,
     { ref: ProposalAttribute; width: number; at: Map<number, "accept" | "reject"> }
   >();
   for (const row of grid) {
     if (row.ref) continue;
-    for (const [at, cell] of row.cells.entries()) {
+    const width = widthOf(row);
+    let column = 0;
+    for (const cell of row.cells) {
+      const at = column;
+      column += cell.span;
       if (!cell.ref) continue;
       const known = columns.get(cell.ref.id) ?? {
         ref: cell.ref,
-        width: row.cells.length,
+        width,
         at: new Map<number, "accept" | "reject">(),
       };
-      if (known.width === row.cells.length) {
-        known.at.set(at, cell.ref.kind === "delete" ? "accept" : "reject");
-      }
+      if (known.width === width) known.at.set(at, cell.ref.kind === "delete" ? "accept" : "reject");
       columns.set(cell.ref.id, known);
     }
   }
@@ -227,12 +353,21 @@ export function cellsInColumnsOf(grid: TableGrid): {
   for (const [rowAt, row] of grid.entries()) {
     if (row.ref) continue;
     const marked = new Set(row.cells.flatMap((cell) => cell.ref?.id ?? []));
+    const starts: number[] = [];
+    let column = 0;
+    for (const cell of row.cells) {
+      starts.push(column);
+      column += cell.span;
+    }
     for (const [id, { ref, width, at }] of columns) {
-      if (marked.has(id) || width !== row.cells.length) continue;
-      for (const [cellAt, on] of at) {
-        const filled = row.cells[cellAt]?.filled ?? false;
-        places.push({ ref, row: rowAt, cell: cellAt, on, filled });
-        if (on === "accept" && filled) outOfDate.add(id);
+      if (marked.has(id) || width !== column) continue;
+      for (const [place, on] of at) {
+        const cellAt = starts.findLastIndex((start) => start <= place);
+        const cell = row.cells[cellAt];
+        if (!cell) continue;
+        const within = cell.span > 1 ? place - (starts[cellAt] ?? 0) : null;
+        places.push({ ref, row: rowAt, cell: cellAt, on, filled: cell.filled, within });
+        if (on === "accept" && cell.filled && within === null) outOfDate.add(id);
       }
     }
   }
@@ -242,12 +377,20 @@ export function cellsInColumnsOf(grid: TableGrid): {
 const elementsOf = (parent: Y.XmlElement) =>
   parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
 
+/** How many columns a cell with this `colspan` spans. */
+export const spanOf = (colspan: unknown): number =>
+  typeof colspan === "number" && Number.isInteger(colspan) && colspan > 1 ? colspan : 1;
+
 function gridOf(table: Y.XmlElement): TableGrid {
   const refOf = (element: Y.XmlElement) =>
     readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
   return elementsOf(table).map((row) => ({
     ref: refOf(row),
-    cells: elementsOf(row).map((cell) => ({ ref: refOf(cell), filled: holdsContent(cell) })),
+    cells: elementsOf(row).map((cell) => ({
+      ref: refOf(cell),
+      filled: holdsContent(cell),
+      span: spanOf(cell.getAttribute("colspan")),
+    })),
   }));
 }
 
@@ -370,7 +513,9 @@ export function resolveProposals(
   outcome: "accept" | "reject",
   within?: ReadonlySet<string>,
 ): ResolvedProposal[] {
-  return resolveExactly(blocks, decidedWith(blocks, picked, outcome), outcome, within);
+  return keepingTablesDecidable(blocks, () =>
+    resolveExactly(blocks, decidedWith(blocks, picked, outcome), outcome, within),
+  );
 }
 
 /** `resolveProposals` of what `picked` picks alone. */
@@ -505,8 +650,8 @@ function resolveExactly(
 
 /**
  * Before a table's changes are decided: takes out of each row the User added or pasted the cells
- * the decision takes out with a column's own (`cellsInColumnsOf`), so every row keeps as many
- * cells as the others and each value stays under its heading (#3958).
+ * the decision takes out with a column's own, or narrows a merged cell there (`cellsInColumnsOf`),
+ * so every row keeps as many columns as the others and each value stays under its heading (#3958).
  */
 function refitRows(
   table: Y.XmlElement,
@@ -514,18 +659,34 @@ function refitRows(
   outcome: "accept" | "reject",
 ): void {
   const rows = elementsOf(table);
-  const out = new Map<number, Set<number>>();
+  const out = new Map<number, Map<number, (number | null)[]>>();
   for (const place of cellsInColumnsOf(gridOf(table)).places) {
     if (place.on !== outcome || !wanted(place.ref)) continue;
-    out.set(place.row, (out.get(place.row) ?? new Set<number>()).add(place.cell));
+    const row = out.get(place.row) ?? new Map<number, (number | null)[]>();
+    row.set(place.cell, [...(row.get(place.cell) ?? []), place.within]);
+    out.set(place.row, row);
   }
   for (const [at, places] of out) {
     const row = rows[at];
     if (!row) continue;
     const cells = elementsOf(row);
-    for (const place of [...places].sort((a, b) => b - a)) {
+    for (const [place, within] of [...places].sort(([a], [b]) => b - a)) {
       const cell = cells[place];
-      if (cell) row.delete(row.toArray().indexOf(cell), 1);
+      if (!cell) continue;
+      const span = spanOf(cell.getAttribute("colspan")) - within.length;
+      if (within.includes(null) || span < 1) {
+        row.delete(row.toArray().indexOf(cell), 1);
+        continue;
+      }
+      const widths: unknown = cell.getAttribute("colwidth");
+      const kept = Array.isArray(widths)
+        ? widths.flatMap((width: unknown, column) =>
+            typeof width === "number" && !within.includes(column) ? [width] : [],
+          )
+        : null;
+      const attributes = cell as unknown as Y.XmlElement<Record<string, number | number[] | null>>;
+      attributes.setAttribute("colspan", span);
+      attributes.setAttribute("colwidth", kept?.some((width) => width > 0) ? kept : null);
     }
   }
 }
@@ -933,7 +1094,7 @@ export function decideProposals(
   const { doc } = blocks;
   const wanted = decidedWith(blocks, picked, outcome);
   const touched = outcome === "accept" && doc ? outsideProposalBlockIds(doc, blocks, wanted) : null;
-  const resolved = resolveExactly(blocks, wanted, outcome);
+  const resolved = keepingTablesDecidable(blocks, () => resolveExactly(blocks, wanted, outcome));
   if (!doc) return resolved;
   const requests = requestsOf(doc);
   if (outcome === "accept") {

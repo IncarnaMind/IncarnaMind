@@ -21,6 +21,7 @@ import type { NodeJSON } from "../../src/shared/blockJson";
 import { chartFromTable, chartPoints, gridOfTable, readChart } from "../../src/shared/charts";
 import {
   decideProposals,
+  outOfDateProposals,
   pendingProposals,
   readProposalAttribute,
 } from "../../src/shared/proposals";
@@ -293,6 +294,47 @@ describe("an outside agent's table changes, as the User then sees the table (#39
     expect(pending(client)).toEqual([]);
   });
 
+  // protects=rows sent to a cell's name take that row's place: rows the table has already, as when its body is sent to a cell's or to a heading cell's name, are refused in words and the table stays as it is, while rows that are new take the row's place; fails_when=Accept leaves a row twice, or body rows become the heading row
+  it("refuses rows sent to a cell's name that the table has already, and takes new ones", async () => {
+    const { agent, mindId, client } = await paired([
+      note("Stock this week."),
+      table("t1", [
+        ["Item", "Qty"],
+        ["A", "1"],
+        ["B", "2"],
+      ]),
+    ]);
+    const before = rows(client);
+    let read = await readNamed(agent, mindId);
+    const body = "| A | 2 |\n| B | 2 |";
+    const item = nameOf(read.markdown, "Item");
+    expect(
+      refusal(await propose(agent, mindId, read.version, [{ paragraph: item, text: body }])),
+    ).toBe(
+      `${item} is in the table’s heading row, which a table keeps: change its cells’ words by their names, or send the table whole to its name with the heading row it should have.`,
+    );
+    const a = nameOf(read.markdown, "A");
+    expect(
+      refusal(await propose(agent, mindId, read.version, [{ paragraph: a, text: body }])),
+    ).toBe(
+      `${a} is a cell of a table’s row, and the rows sent to it take that row’s place, yet one of them is a row the table has already: send only the rows that take that row’s place, or the table whole to its name.`,
+    );
+    await client.settled();
+    expect(rows(client)).toEqual(before);
+    expect(pending(client)).toEqual([]);
+    read = await readNamed(agent, mindId);
+    structured<Proposed>(
+      await propose(agent, mindId, read.version, [
+        { paragraph: nameOf(read.markdown, "A"), text: "| A | 2 |\n| C | 3 |" },
+      ]),
+    );
+    await client.settled();
+    const undo = undoOf(client);
+    decide(client, undo, () => true, "accept");
+    await client.settled();
+    expect(rows(client)).toEqual(["| Item | Qty |", "| A | 2 |", "| C | 3 |", "| B | 2 |"]);
+  });
+
   // protects=a row the User adds while a column's removal waits, its cell in that column holding only a calculated figure, puts the removal out of date: Accept keeps the figure, Reject keeps every cell, Undo puts the change back; fails_when=Accept takes out the User's figure with the column
   it("keeps a calculated figure the User puts in a column's place while its removal waits", async () => {
     const long = (site: string) =>
@@ -431,6 +473,35 @@ describe("an outside agent's table changes, as the User then sees the table (#39
         "| 2025 | 610 |",
       ]);
       expect(chartShown(rejected.client)).toEqual([["900", "1840", "610"]]);
+    });
+
+    // protects=a row the User types into while the change that takes it out waits puts that change out of date, and the chart drawn from it too: Accept on the chart decides nothing, as the out-of-date change can't be accepted, and both say so, while Reject still decides them all; fails_when=the chart reads as up to date, so its Accept does nothing without a word
+    it("puts the chart out of date with a row the User typed into", async () => {
+      const made = await waitingChart();
+      const typed = (parent: Y.XmlElement | Y.XmlFragment): Y.XmlText | null => {
+        for (const child of parent.toArray()) {
+          if (child instanceof Y.XmlText && child.toString() === "1840") return child;
+          const found = child instanceof Y.XmlElement ? typed(child) : null;
+          if (found) return found;
+        }
+        return null;
+      };
+      made.client.doc.transact(() => typed(made.client.blocks)?.insert(4, "0"));
+      await made.client.settled();
+      const stale = outOfDateProposals(made.client.blocks);
+      expect(stale.has(made.chart)).toBe(true);
+      expect(decide(made.client, made.undo, (id) => id === made.chart, "accept")).toEqual([]);
+      expect(pending(made.client).sort()).toEqual([...made.all].sort());
+      expect(decide(made.client, made.undo, (id) => id === made.chart, "reject").sort()).toEqual(
+        [...made.all].sort(),
+      );
+      await made.client.settled();
+      expect(rows(made.client)).toEqual([
+        "| Year | Tonnes |",
+        "| 2023 | 900 |",
+        "| 2024 | 18400 |",
+        "| 2025 | 610 |",
+      ]);
     });
 
     // protects=rejecting a change a chart was drawn again from rejects the chart's redraw too, and accepting all of them one by one accepts it with the last; fails_when=the chart keeps a row the table won't hold, or stays waiting once its table's changes are decided

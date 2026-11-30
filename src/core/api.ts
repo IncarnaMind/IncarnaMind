@@ -479,7 +479,9 @@ export interface CreateMindInput {
  *   added or taken out (#3958). One change's rows and cells lie apart, a column's one in each row,
  *   and are not out of date for that. An older editor's table nodes don't keep it, so the row
  *   would read as the User's own and could never be decided; it opens these Notes read-only.
- *   Older content is version 64 content as it is.
+ *   A change's recorded text counts calculated figures (`recordedTarget`), which an older editor
+ *   would read as every change out of date. Older content is version 64 content as it is: a
+ *   change recorded before reads as it did (`holdsTarget`).
  */
 export const CONTENT_SCHEMA_VERSION = 65;
 

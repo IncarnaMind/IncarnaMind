@@ -1600,6 +1600,29 @@ describe("a table an outside agent reshapes stays the same table (#3958)", () =>
     expect(tableOf(blocks)?.getAttribute("id")).toBe("t9");
   });
 
+  // protects=a cell the User changes in a table kept while the agent's reshape of it and its chart's redraw wait leaves the chart, once all is accepted, saying its table changed with Update, as the redraw was drawn from the table as the change left it (#3958); fails_when=the accepted chart draws the old figure with nothing to tell the User
+  it("offers the chart's Update when the User changes a kept cell before its redraw is accepted", () => {
+    const { doc, blocks } = tonnesWith(`Tonnes by year:\n\n${THREE_ROWS}`);
+    const textOf = (parent: Y.XmlElement | Y.XmlFragment, words: string): Y.XmlText | null => {
+      for (const child of parent.toArray()) {
+        if (child instanceof Y.XmlText && child.toString() === words) return child;
+        const found = child instanceof Y.XmlElement ? textOf(child, words) : null;
+        if (found) return found;
+      }
+      return null;
+    };
+    doc.transact(() => {
+      const typed = textOf(blocks, "140");
+      typed?.delete(0, 3);
+      typed?.insert(0, "150");
+    });
+    doc.transact(() => decideProposals(blocks, () => true, "accept"));
+    expect(pendingProposals(blocks)).toEqual([]);
+    const [chart] = chartsOf(blocks);
+    const grid = gridOfTable(nodeOf(tableOf(blocks) as Y.XmlElement));
+    expect(redrawnData(grid, readChart(chart?.getAttributes() ?? {}), "en")).not.toBeNull();
+  });
+
   // protects=a row added takes its column's look, alignment, width and paragraph look, whatever alignment the agent sent, and the cells kept keep theirs; fails_when=a new cell is left plain, takes the alignment sent, or a kept cell's alignment changes
   it("gives a new row its column's look and alignment", () => {
     const sent = THREE_ROWS.replace("| --- | --- |", "| :---: | :--- |");

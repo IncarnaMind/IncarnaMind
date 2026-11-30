@@ -14,15 +14,28 @@ import { DOMParser } from "linkedom";
 import { describe, expect, it, onTestFinished } from "vitest";
 import * as Y from "yjs";
 import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
-import { CALCULATED_FIGURE_NODE, CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import {
+  CALCULATED_FIGURE_NODE,
+  CHART_NODE,
+  CITATION_NODE,
+  MIND_CONTENT_FIELD,
+  PROPOSAL_ATTRIBUTE,
+} from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   ProposalReview,
   pendingIn,
   resolveInEditor,
 } from "../../src/renderer/src/editor/proposalReview";
+import type { NodeJSON } from "../../src/shared/blockJson";
 import { BRIDGE_KEY, FILES_BRIDGE_KEY } from "../../src/shared/bridge";
-import { decideProposals } from "../../src/shared/proposals";
+import { chartFromTable, gridOfTable } from "../../src/shared/charts";
+import {
+  decideProposals,
+  outOfDateProposals,
+  targetHash,
+  targetText,
+} from "../../src/shared/proposals";
 import { optionsWith, QUOTES } from "../helpers/agentChanges";
 
 const page = new DOMParser().parseFromString(
@@ -640,5 +653,225 @@ describe("a calculated figure the User puts in a column's place while its remova
     expect(resolveInEditor(editor, "all", "accept")).toEqual([]);
     expect(figures()).toBe(1);
     for (const row of rowsIn(editor.state.doc)) expect(row).toHaveLength(3);
+  });
+});
+
+/** Where the first paragraph of the cell reading `words` ends, inside it. */
+function endOfCell(editor: Editor, words: string): number {
+  let at = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (at < 0 && node.type.name === "paragraph" && node.textContent === words) {
+      at = pos + node.nodeSize - 1;
+    }
+    return at < 0;
+  });
+  if (at < 0) throw new Error(`No cell reads ${words}.`);
+  return at;
+}
+
+const figureIn = (editor: Editor) => {
+  const figure = editor.schema.nodes[CALCULATED_FIGURE_NODE]?.create({
+    id: "f1",
+    figure: { id: "fig-1", value: 12, shown: "12%" },
+    analysisId: "a-1",
+  });
+  if (!figure) throw new Error("The note has no calculated figures.");
+  return figure;
+};
+
+const figuresIn = (editor: Editor) => {
+  let count = 0;
+  editor.state.doc.descendants((node) => {
+    if (node.type.name === CALCULATED_FIGURE_NODE) count++;
+    return true;
+  });
+  return count;
+};
+
+describe("a calculated figure the User puts in a cell a change takes out (#3958)", () => {
+  const sent = pipe(["Item", "Source"], ["Licence", "Finance"], ["Payback", "Board"]);
+
+  // protects=a calculated figure the User puts into a cell of a column whose removal waits puts the removal out of date, as words typed there do, so Accept keeps the figure; fails_when=Accept takes the figure out with the column
+  it("puts the removal out of date, and Accept keeps the figure", () => {
+    const doc = noteWith(sent);
+    const editor = editorOf(doc);
+    expect(pendingIn(editor.state).map((each) => each.outOfDate)).toEqual([false]);
+    editor.view.dispatch(editor.state.tr.insert(endOfCell(editor, "14 months "), figureIn(editor)));
+    expect(pendingIn(editor.state).map((each) => each.outOfDate)).toEqual([true]);
+    expect(outOfDateProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual(
+      new Set(pendingIn(editor.state).map((each) => each.id)),
+    );
+    expect(resolveInEditor(editor, "all", "accept")).toEqual([]);
+    expect(figuresIn(editor)).toBe(1);
+  });
+
+  // protects=a removal recorded before calculated figures counted in what it takes out, over a cell holding one, is still up to date, in the editor and in the core, and Accept takes the column out; fails_when=the update alone puts every such waiting removal out of date
+  it("keeps a removal recorded before figures counted up to date", () => {
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const withFigure = NOTE();
+    const figure: JSONContent = {
+      type: CALCULATED_FIGURE_NODE,
+      attrs: { id: "f1", figure: { id: "fig-1", value: 12, shown: "12%" }, analysisId: "a-1" },
+    };
+    const payback = withFigure[0]?.content?.[2]?.content?.[1]?.content?.[0];
+    if (!payback) throw new Error("No Payback figure cell.");
+    payback.content = [...(payback.content ?? []), figure];
+    prosemirrorToYXmlFragment(schema.nodeFromJSON({ type: "doc", content: withFigure }), blocks);
+    const read = namedNote(blocks, WORDS);
+    const at = read.paragraphs.findIndex((each) => each.name === "¶1");
+    doc.transact(() =>
+      proposeNamed(blocks, read, [{ kind: "rewrite", at, text: sent }], {
+        ...optionsWith(() => `id-${++ids}`),
+      }),
+    );
+    // As a removal made before figures counted recorded it: its cells' text, the figure as nothing.
+    const parts: Y.XmlElement[] = [];
+    const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
+      for (const child of parent.toArray()) {
+        if (!(child instanceof Y.XmlElement)) continue;
+        if (child.getAttribute(PROPOSAL_ATTRIBUTE)) parts.push(child);
+        visit(child);
+      }
+    };
+    visit(blocks);
+    expect(parts.map((part) => targetText(part)).join("")).not.toEqual(
+      parts.map((part) => targetText(part, false)).join(""),
+    );
+    const target = targetHash(parts.map((part) => targetText(part, false)).join(""));
+    doc.transact(() => {
+      for (const part of parts) {
+        const value: unknown = part.getAttribute(PROPOSAL_ATTRIBUTE);
+        if (typeof value !== "object" || value === null) continue;
+        (part as unknown as Y.XmlElement<Record<string, object>>).setAttribute(PROPOSAL_ATTRIBUTE, {
+          ...value,
+          target,
+        });
+      }
+    });
+    expect(outOfDateProposals(blocks)).toEqual(new Set());
+    const editor = editorOf(doc);
+    expect(pendingIn(editor.state).map((each) => each.outOfDate)).toEqual([false]);
+    expect(resolveInEditor(editor, "all", "accept")).toHaveLength(1);
+    expect(rowsIn(editor.state.doc)[0]).toEqual(["Item", "Source"]);
+  });
+});
+
+/** Each row's width in columns, a merged cell counting as the columns it spans. */
+function columnsIn(doc: ProseMirrorNode): number[] {
+  const widths: number[] = [];
+  doc.descendants((node) => {
+    if (node.type.name !== "table") return true;
+    node.forEach((row) => {
+      let width = 0;
+      row.forEach((each) => {
+        width += Number(each.attrs.colspan);
+      });
+      widths.push(width);
+    });
+    return false;
+  });
+  return widths;
+}
+
+describe("a row the User pastes with merged cells while a column's change waits (#3958)", () => {
+  // protects=a row pasted with two of its cells merged, as wide in columns as the table, while a column is taken out, put in or moved: Accept and Reject leave every row as many columns wide, the merged cell narrowed as the editor's own column delete narrows it, its words kept, and Undo gives back the table as the User left it; fails_when=the pasted row is left a column wider or keeps a cell the others lost
+  it.each(CASES.filter(([kind]) => COLUMN_KINDS.has(kind)).map(([kind, sent]) => [kind, sent]))(
+    "keeps every row as wide when %s waits",
+    (_, sent) => {
+      const width = columnsIn(editorOf(noteWith(sent)).state.doc)[0] ?? 0;
+      for (let merged = 0; merged < width - 1; merged++) {
+        const editor = editorOf(noteWith(sent));
+        const { tableRow, tableCell, paragraph } = editor.schema.nodes;
+        if (!tableRow || !tableCell || !paragraph) throw new Error("The note has no tables.");
+        const row = tableRow.create(
+          null,
+          Array.from({ length: width - 1 }, (_, at) =>
+            at === merged
+              ? tableCell.create(
+                  { colspan: 2, rowspan: 1 },
+                  paragraph.create(null, editor.schema.text("m")),
+                )
+              : tableCell.create(null, paragraph.create()),
+          ),
+        );
+        editor.view.dispatch(editor.state.tr.insert(afterRowOf(editor, "Licence"), row));
+        const edited = editor.state.doc.toJSON();
+        const undo = () => yUndoPluginKey.getState(editor.state)?.undoManager.undo();
+        for (const outcome of ["accept", "reject"] as const) {
+          const decided = resolveInEditor(editor, "all", outcome);
+          const widths = columnsIn(editor.state.doc);
+          const what = `${outcome}, merged at ${merged}: ${JSON.stringify(widths)}`;
+          expect(decided.length, what).toBeGreaterThan(0);
+          expect(new Set(widths).size, what).toBe(1);
+          expect(emptyHeadings(rowsIn(editor.state.doc)), what).toBe(0);
+          expect(rowsIn(editor.state.doc).flat(), what).toContain("m");
+          undo();
+          expect(editor.state.doc.toJSON(), what).toEqual(edited);
+        }
+      }
+    },
+  );
+});
+
+describe("a chart drawn from a table's change a row the User typed into puts out of date (#3958)", () => {
+  // protects=a row the User types into while the change taking it out waits shows its out-of-date line inside that row, and the chart drawn again from the change reads as out of date too, so it offers no Accept that would do nothing; fails_when=the chart reads as up to date, or the row's line sits between rows where the table can't show it
+  it("shows the row's line in the row, and the chart out of date", () => {
+    const harvest: JSONContent = {
+      type: "table",
+      attrs: { id: "t9" },
+      content: [
+        ["Year", "Tonnes"],
+        ["2023", "900"],
+        ["2024", "1840"],
+      ].map((cells, at) => ({
+        type: "tableRow",
+        content: cells.map((each) => cell(at === 0 ? "tableHeader" : "tableCell", text(each))),
+      })),
+    };
+    const chart = chartFromTable(gridOfTable(harvest as NodeJSON), {
+      blockId: "t9",
+      title: "Tonnes",
+      language: "en",
+    });
+    if (!chart) throw new Error("The table made no chart.");
+    const doc = new Y.Doc();
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    prosemirrorToYXmlFragment(
+      schema.nodeFromJSON({
+        type: "doc",
+        content: [harvest, { type: CHART_NODE, attrs: { id: "chart-1", ...chart } }],
+      }),
+      blocks,
+    );
+    const read = namedNote(blocks, WORDS);
+    const at = read.paragraphs.findIndex((each) => each.table);
+    doc.transact(() =>
+      proposeNamed(
+        blocks,
+        read,
+        [{ kind: "rewrite", at, text: pipe(["Year", "Tonnes"], ["2023", "900"], ["2025", "610"]) }],
+        {
+          ...optionsWith(() => `id-${++ids}`),
+          visuals: {
+            pictures: new Map(),
+            language: "en",
+            notFound: "[quote not found]",
+            line: () => "",
+            newId: () => `v-${++ids}`,
+          },
+        },
+      ),
+    );
+    const editor = editorOf(doc);
+    const redraw = () =>
+      pendingIn(editor.state).find((each) =>
+        each.ranges.some((range) => editor.state.doc.nodeAt(range.from)?.type.name === CHART_NODE),
+      );
+    expect(redraw()?.outOfDate).toBe(false);
+    editor.view.dispatch(editor.state.tr.insertText("0", endOfCell(editor, "1840")));
+    expect(redraw()?.outOfDate).toBe(true);
+    const line = editor.view.dom.querySelector('[data-testid="change-out-of-date"]');
+    expect(line?.closest("td")?.textContent).toContain("18400");
   });
 });

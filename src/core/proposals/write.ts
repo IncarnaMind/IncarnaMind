@@ -46,8 +46,8 @@ import {
   NODE_CHARACTER,
   readProposalAttribute,
   readProposalRef,
+  recordedTarget,
   resolveProposals,
-  targetHash,
   targetText,
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
@@ -1560,7 +1560,7 @@ export const blockProposal = (
   ref: { id: string; request: string; follows?: string[] },
   kind: ProposalAttribute["kind"],
   text: string,
-): ProposalAttribute => ({ ...ref, target: targetHash(text), kind });
+): ProposalAttribute => ({ ...ref, target: recordedTarget(text), kind });
 
 /** Sets a node's `proposal` attribute. Yjs types attributes as text, but keeps any JSON value. */
 export function setProposal(element: Y.XmlElement, value: ProposalAttribute): void {
@@ -2131,7 +2131,7 @@ function withoutLookOnCode(old: readonly OldToken[], tokens: readonly NewToken[]
 function proposalsOf(request: string, newId: () => string) {
   const proposals: ProposalRef[] = [];
   const next = (target: string): ProposalRef => {
-    const ref = { id: newId(), request, target: targetHash(target) };
+    const ref = { id: newId(), request, target: recordedTarget(target) };
     proposals.push(ref);
     return ref;
   };

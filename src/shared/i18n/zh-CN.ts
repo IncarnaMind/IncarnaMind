@@ -8550,6 +8550,8 @@ export const zhCN = {
     "{name} 在你删掉的表格、行或列里，已经不在了：改这张表格前，请用 named 重新读取这篇笔记。",
   "agents.propose.tableHeading":
     "{name} 在表格的表头行中，表格会保留这一行：按名称修改其中单元格的文字，或把整张表格连同应有的表头行发给表格的名称。",
+  "agents.propose.tableRowTwice":
+    "{name} 是表格某一行中的单元格，发给它的行会替换这一行，但其中一行是表格里已有的行：只发送替换这一行的行，或把整张表格发给表格的名称。",
   "agents.propose.tableMerged":
     "{name} 所在的表格有合并的单元格，行和列保持不变：按名称修改单元格中的文字。",
   "agents.propose.lost":

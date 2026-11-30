@@ -9216,7 +9216,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
     content?: Node[];
   }
   /** The Note's first table: each row's cells' words, and how many cells each row has. */
-  const tableOf = (client: Awaited<ReturnType<typeof connectToMind>>) => {
+  const tableOf = (client: { blocks: Y.XmlFragment }) => {
     const found = ((readMind(client).toJSON().content ?? []) as Node[]).find(
       (node) => node.type === "table",
     );
@@ -9242,6 +9242,226 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
         ""
       ).matchAll(/¶\d+/g),
     ].map((found) => found[0]);
+  /** Each order of every change waiting in the Note, each accepted or rejected. */
+  const decisionsOf = (ids: readonly string[]): { id: string; accept: boolean }[][] => {
+    const orders = (left: readonly string[]): string[][] =>
+      left.length === 0
+        ? [[]]
+        : left.flatMap((id) =>
+            orders(left.filter((each) => each !== id)).map((rest) => [id, ...rest]),
+          );
+    return orders(ids).flatMap((order) =>
+      Array.from({ length: 2 ** order.length }, (_, mask) =>
+        order.map((id, at) => ({ id, accept: (mask & (2 ** at)) !== 0 })),
+      ),
+    );
+  };
+  /**
+   * What goes wrong when the User decides the changes waiting in the Note one by one, in every
+   * order, each accepted or rejected, on a copy of it: a decision that does nothing, a row not as
+   * wide as the heading row, or a value that isn't its row's under that heading (`values`).
+   */
+  const decidedWrong = (
+    client: Awaited<ReturnType<typeof connectToMind>>,
+    values: Record<string, Record<string, string>>,
+  ) => {
+    const state = Y.encodeStateAsUpdate(client.doc);
+    const ids = [...new Set(pendingProposals(client.blocks).map((ref) => ref.id))];
+    const wrong: string[] = [];
+    for (const decisions of decisionsOf(ids)) {
+      const copy = new Y.Doc();
+      Y.applyUpdate(copy, state);
+      const blocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
+      const said = decisions
+        .map(({ id, accept }) => `${accept ? "accept" : "reject"} ${ids.indexOf(id)}`)
+        .join(", ");
+      for (const { id, accept } of decisions) {
+        copy.transact(() =>
+          decideProposals(blocks, (ref) => ref.id === id, accept ? "accept" : "reject"),
+        );
+      }
+      const { rows, widths } = tableOf({ blocks });
+      const headings = rows[0]?.split(" | ") ?? [];
+      const problems = [
+        ...(pendingProposals(blocks).length > 0 ? ["a change still waits"] : []),
+        ...(widths.some((width) => width !== headings.length) ? [`widths ${widths}`] : []),
+        ...rows.slice(1).flatMap((row) => {
+          const [route = "", ...cells] = row.split(" | ");
+          return cells.some((cell, at) => cell !== (values[route]?.[headings[at + 1] ?? ""] ?? ""))
+            ? [`row ${row} under ${headings.join(" | ")}`]
+            : [];
+        }),
+      ];
+      if (problems.length > 0) wrong.push(`${said}: ${problems.join("; ")}`);
+    }
+    return wrong;
+  };
+  const ROUTES: Record<string, Record<string, string>> = {
+    Eastbrook: { Drops: "23", Vans: "2", Hours: "6" },
+    "Mill Cross": { Drops: "17", Vans: "1", Hours: "4" },
+    Saltgate: { Drops: "9", Vans: "1", Hours: "3" },
+    Westmoor: { Drops: "4" },
+  };
+
+  // protects=in a Note's conversation, a column the request took out stays taken out, with each row's cell in it, when a later call of the same request sends the table whole sorted with a row added: every row is as wide while it waits, once applied and in every order the User decides its changes, and Undo gives the table back (#3958); fails_when=the column's removal is dropped, a moved or added row is a cell short, or Saltgate's value in it is lost
+  it("keeps every row as wide when a request sorts the table after taking out a column (#3958)", async () => {
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let read = await readNamed(agent, mindId);
+      if (run.runs.length === 1) {
+        await change(agent, mindId, read.version, [
+          {
+            paragraph: "¶2+",
+            text: "| Route | Drops | Vans |\n| --- | --- | --- |\n| Eastbrook | 23 | 2 |\n| Mill Cross | 17 | 1 |\n| Saltgate | 9 | 1 |",
+          },
+        ]);
+        return { kind: "finished", reply: "" };
+      }
+      structured<Proposed>(
+        await change(
+          agent,
+          mindId,
+          read.version,
+          columnNames(read.markdown, 2).map((paragraph) => ({ paragraph, remove: true })),
+        ),
+      );
+      read = await readNamed(agent, mindId);
+      structured<Proposed>(
+        await change(agent, mindId, read.version, [
+          {
+            paragraph: read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "",
+            text: "| Route | Drops |\n| --- | --- |\n| Saltgate | 9 |\n| Eastbrook | 23 |\n| Mill Cross | 17 |\n| Westmoor | 4 |",
+          },
+        ]),
+      );
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the route table" });
+    await applyEnd(core, client, mindId, await ended());
+    const before = tableOf(client);
+    await core.askInNote({ mindId, words: "drop the vans, then sort by drops and add Westmoor" });
+    const end = await ended(2);
+    await client.settled();
+    expect(tableOf(client).widths).toEqual([3, 3, 3, 3, 3, 3]);
+    expect(decidedWrong(client, ROUTES)).toEqual([]);
+    const applied = await applyEnd(core, client, mindId, end);
+    expect(tableOf(client).rows).toEqual([
+      "Route | Drops",
+      "Saltgate | 9",
+      "Eastbrook | 23",
+      "Mill Cross | 17",
+      "Westmoor | 4",
+    ]);
+    await core.undoAskedChanges(applied?.undoId ?? "");
+    await client.settled();
+    expect(tableOf(client)).toEqual(before);
+  });
+
+  // protects=in a Note's conversation, what one call of a request took out of or added to a table stays so when a later call sends the table whole with a row or column moved or a row taken out, or takes out a column after a row, every row as wide while it waits, once applied and in every order the User decides its changes, and Undo gives the table back (#3958); fails_when=the earlier change is dropped or no longer decidable, as a column's removal once the User rejected the row's, a row is a cell short or long, or a value moves under another heading
+  it("keeps what a request took out or added through its later changes to the table (#3958)", async () => {
+    const run = runner(async (agent, request) => {
+      const mindId = mindIdOf(request);
+      let read = await readNamed(agent, mindId);
+      const sent = async (text: string) => {
+        read = await readNamed(agent, mindId);
+        const paragraph = read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "";
+        structured<Proposed>(await change(agent, mindId, read.version, [{ paragraph, text }]));
+      };
+      const removed = async (names: string[]) =>
+        structured<Proposed>(
+          await change(
+            agent,
+            mindId,
+            read.version,
+            names.map((paragraph) => ({ paragraph, remove: true })),
+          ),
+        );
+      const step = run.runs.length;
+      if (step === 1) {
+        await change(agent, mindId, read.version, [
+          {
+            paragraph: "¶2+",
+            text: "| Route | Drops | Vans |\n| --- | --- | --- |\n| Eastbrook | 23 | 2 |\n| Mill Cross | 17 | 1 |\n| Saltgate | 9 | 1 |",
+          },
+        ]);
+      } else if (step === 2) {
+        await removed(rowNames(read.markdown, "Mill Cross"));
+        await sent(
+          "| Route | Vans | Drops |\n| --- | --- | --- |\n| Eastbrook | 2 | 23 |\n| Saltgate | 1 | 9 |",
+        );
+      } else if (step === 3) {
+        await removed(columnNames(read.markdown, 2));
+        await sent(
+          "| Route | Drops |\n| --- | --- |\n| Mill Cross | 17 |\n| Eastbrook | 23 |\n| Saltgate | 9 |",
+        );
+      } else if (step === 4) {
+        await sent(
+          "| Route | Drops | Vans | Hours |\n| --- | --- | --- | --- |\n| Eastbrook | 23 | 2 | 6 |\n| Mill Cross | 17 | 1 | 4 |\n| Saltgate | 9 | 1 | 3 |",
+        );
+        await sent(
+          "| Route | Drops | Vans | Hours |\n| --- | --- | --- | --- |\n| Saltgate | 9 | 1 | 3 |\n| Eastbrook | 23 | 2 | 6 |\n| Mill Cross | 17 | 1 | 4 |",
+        );
+      } else if (step === 5) {
+        await removed(columnNames(read.markdown, 2));
+        await sent("| Route | Drops |\n| --- | --- |\n| Eastbrook | 23 |\n| Saltgate | 9 |");
+      } else {
+        await removed(rowNames(read.markdown, "Mill Cross"));
+        read = await readNamed(agent, mindId);
+        await removed(columnNames(read.markdown, 2));
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "add the route table" });
+    await applyEnd(core, client, mindId, await ended());
+    const before = tableOf(client);
+    const asked: [string, number, string[]][] = [
+      [
+        "drop Mill Cross, then put the vans before the drops",
+        4,
+        ["Route | Vans | Drops", "Eastbrook | 2 | 23", "Saltgate | 1 | 9"],
+      ],
+      [
+        "drop the vans, then put Mill Cross first",
+        3,
+        ["Route | Drops", "Mill Cross | 17", "Eastbrook | 23", "Saltgate | 9"],
+      ],
+      [
+        "add the hours, then put Saltgate first",
+        4,
+        [
+          "Route | Drops | Vans | Hours",
+          "Saltgate | 9 | 1 | 3",
+          "Eastbrook | 23 | 2 | 6",
+          "Mill Cross | 17 | 1 | 4",
+        ],
+      ],
+      [
+        "drop the vans, then send the table without Mill Cross",
+        3,
+        ["Route | Drops", "Eastbrook | 23", "Saltgate | 9"],
+      ],
+      [
+        "drop Mill Cross, then drop the vans",
+        3,
+        ["Route | Drops", "Eastbrook | 23", "Saltgate | 9"],
+      ],
+    ];
+    for (const [at, [words, width, rows]] of asked.entries()) {
+      await core.askInNote({ mindId, words });
+      const end = await ended(at + 2);
+      await client.settled();
+      const waiting = tableOf(client).widths;
+      expect({ words, widths: [...new Set(waiting)] }).toEqual({ words, widths: [width] });
+      expect({ words, wrong: decidedWrong(client, ROUTES) }).toEqual({ words, wrong: [] });
+      const applied = await applyEnd(core, client, mindId, end);
+      expect({ words, rows: tableOf(client).rows }).toEqual({ words, rows });
+      await core.undoAskedChanges(applied?.undoId ?? "");
+      await client.settled();
+      expect({ words, table: tableOf(client) }).toEqual({ words, table: before });
+    }
+  });
 
   // protects=in a Note's conversation, a row the request added in one call and took out in a later one goes as it was never in the Note, and the window's apply and its Undo leave no trace of it (#3958); fails_when=the row stays in the Note, as the User's or taken out, once the request is applied or undone
   it("drops a row the request added and then took out, and Undo gives the table back (#3958)", async () => {
