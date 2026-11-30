@@ -8,11 +8,24 @@ import { citationLocation } from "../../../shared/locations";
 import { type NumberedCitation, numberedCitations } from "./citationNumbers";
 import type { ShownClaim } from "./claimChecks";
 
-/** The Citations a check's sentence holds, with their numbers in the Mind. */
-export const citationsOf = (state: EditorState, claim: ShownClaim): NumberedCitation[] =>
-  numberedCitations(state).filter(
-    (each) => each.pos >= claim.sentence.from && each.pos < claim.sentence.to,
-  );
+/**
+ * The Citations a check's sentence holds, with their numbers in the Mind. They are numbered in
+ * the document's order, so the sentence's are found by halving: each mark asks, and reading every
+ * Citation of the Note for each would grow with the square of its length (#3943).
+ */
+export function citationsOf(state: EditorState, claim: ShownClaim): NumberedCitation[] {
+  const all = numberedCitations(state);
+  let low = 0;
+  let high = all.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((all[middle]?.pos ?? 0) < claim.sentence.from) low = middle + 1;
+    else high = middle;
+  }
+  let end = low;
+  while (end < all.length && (all[end]?.pos ?? 0) < claim.sentence.to) end++;
+  return all.slice(low, end);
+}
 
 /**
  * The places a sentence's card may cite its quoted words at (#2712): each Passage its check

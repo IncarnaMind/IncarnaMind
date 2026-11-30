@@ -41,7 +41,7 @@ import { Counted } from "./Counted";
 import { roomBeside, textUnder } from "./checkCardHold";
 import { type CardStage, rowShownAt } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
-import { coverageOf, keptSpans, sameCoverage, shownClaims } from "./claimChecks";
+import { coverageOf, keptSpans, markKeyOf, sameCoverage, shownClaims } from "./claimChecks";
 import { type CheckRow, checkRows, type NoteHealth as Health, noteHealth } from "./healthCounts";
 import { CheckedMore } from "./MindCheckLine";
 import { useRunModel } from "./ModelChip";
@@ -334,7 +334,7 @@ export function HealthCard({
       void openFigureSchedule(mindId).catch(useAppStore.getState().reportError);
       return;
     }
-    setOpenClaim(place, claim.check.id);
+    setOpenClaim(place, markKeyOf(editor.state, claim));
   };
 
   const close = {

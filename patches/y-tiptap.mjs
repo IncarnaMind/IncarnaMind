@@ -9,7 +9,11 @@
 //   step's selection under the Note's type rather than under that one editor's binding;
 // - recoverSelectionEndpoint, isMisresolvedAfterStructuralChange and isMisresolvedTextPosition,
 //   from y-tiptap/selectionRecovery.mjs, so in-place remote edits keep Yjs's CRDT-mapped caret
-//   instead of overwriting it with the stale pre-edit offset (#3839).
+//   instead of overwriting it with the stale pre-edit offset (#3839);
+// - the two rebuilds from Yjs, after a change and when a view of the Note starts (as it does each
+//   time a plugin is added to the editor), so a block built the same as before keeps its node: every
+//   block made new had the editor and all that reads the Note draw and read it all again, a whole
+//   Note's work for each Citation check's results arriving and each plugin added as it opens (#3943).
 // A function already ours is left as it is. One that isn't the library's own, found once, stops the
 // install: an upgrade of the library waits until someone has looked.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -197,6 +201,98 @@ export const patchedIsMisresolvedTextPosition = (y, helper) => `${helper}\nconst
 };
 `;
 
+/** The library's rebuild of the Note after a change from Yjs, the same in both builds. */
+export const LIBRARY_REBUILD = `      // Rebuild the full Y↔PM mapping so relative cursor positions resolve against
+      // current node sizes after structural changes (e.g. drag-and-drop block moves).
+      this.mapping.clear();
+      const fragmentContent = this.type.toArray().map((t) =>
+        createNodeIfNotExists(
+          /** @type {Y.XmlElement | Y.XmlHook} */ (t),
+          this.prosemirrorView.state.schema,
+          this
+        )
+      ).filter((n) => n !== null);
+`;
+
+/** The rebuild, keeping the node of each block a change left as it was (`KEEPING_BLOCKS`). */
+export const PATCHED_REBUILD = `      // Rebuild the full Y↔PM mapping so relative cursor positions resolve against
+      // current node sizes after structural changes (e.g. drag-and-drop block moves).
+      const held = new Map(this.type.toArray().map((t) => [t, this.mapping.get(t)]));
+      this.mapping.clear();
+      const fragmentContent = this._keepingBlocks(held, (t) =>
+        createNodeIfNotExists(
+          /** @type {Y.XmlElement | Y.XmlHook} */ (t),
+          this.prosemirrorView.state.schema,
+          this
+        )
+      );
+`;
+
+/** The library's whole rebuild when a view of the Note starts, the same in both builds. */
+export const LIBRARY_FORCE_RERENDER = `  _forceRerender () {
+    this.mapping.clear();
+    this.mux(() => {
+      // If this is a forced rerender, this might neither happen as a pm change nor within a Yjs
+      // transaction. Then the "before selection" doesn't exist. In this case, we need to create a
+      // relative position before replacing content. Fixes #126
+      const sel = this.beforeTransactionSelection !== null ? null : this.prosemirrorView.state.selection;
+      const fragmentContent = this.type.toArray().map((t) =>
+        createNodeFromYElement(
+          /** @type {Y.XmlElement} */ (t),
+          this.prosemirrorView.state.schema,
+          this
+        )
+      ).filter((n) => n !== null);
+`;
+
+/**
+ * The blocks built again from Yjs, each one built the same as the node it had (`held`) kept as
+ * that node, with the mapping pointed back at it and its parts: the same in every way, so its size
+ * and each cursor in it are too. A new node for every block, at each change from Yjs and each time
+ * a plugin is added to the editor, had everything that reads the Note read and draw it all again.
+ */
+const KEEPING_BLOCKS = `  _keepingBlocks (held, build) {
+    const kept = new Map();
+    const keep = (built, node) => {
+      kept.set(built, node);
+      built.forEach((child, _, at) => {
+        if (!child.isText) keep(child, node.child(at));
+      });
+    };
+    const blocks = this.type.toArray().map((t) => {
+      const built = build(t);
+      const node = held.get(t);
+      if (built === null || node === undefined || !built.eq(node)) return built;
+      keep(built, node);
+      return node;
+    }).filter((n) => n !== null);
+    for (const [type, built] of this.mapping) {
+      const node = kept.get(built);
+      if (node !== undefined) this.mapping.set(type, node);
+    }
+    return blocks;
+  }
+
+`;
+
+/** The rebuild when a view starts, keeping each block's node as the rebuild after a change does. */
+export const PATCHED_FORCE_RERENDER = `${KEEPING_BLOCKS}  _forceRerender () {
+    const held = new Map(this.type.toArray().map((t) => [t, this.mapping.get(t)]));
+    this.mapping.clear();
+    this.mux(() => {
+      // If this is a forced rerender, this might neither happen as a pm change nor within a Yjs
+      // transaction. Then the "before selection" doesn't exist. In this case, we need to create a
+      // relative position before replacing content. Fixes #126
+      const sel = this.beforeTransactionSelection !== null ? null : this.prosemirrorView.state.selection;
+      const fragmentContent = this._keepingBlocks(held, (t) =>
+        createNodeFromYElement(
+          /** @type {Y.XmlElement} */ (t),
+          this.prosemirrorView.state.schema,
+          this
+        )
+      );
+`;
+
 /** The functions the package gets from formatChanges.mjs: from its first export on, not exported. */
 export function helpersOf(source) {
   const text = source.replace(/\r\n/g, "\n");
@@ -292,6 +388,16 @@ export const replacementsOf = (parts) => [
       ours: patchedIsMisresolvedTextPosition(y, parts.hasDeletedYjsAncestor),
     })),
   },
+  {
+    name: "the rebuild after a change from Yjs",
+    issue: "#3943",
+    variants: [{ library: LIBRARY_REBUILD, ours: PATCHED_REBUILD }],
+  },
+  {
+    name: "the rebuild when a view of the Note starts",
+    issue: "#3943",
+    variants: [{ library: LIBRARY_FORCE_RERENDER, ours: PATCHED_FORCE_RERENDER }],
+  },
 ];
 
 const occurrences = (text, part) => {
@@ -335,7 +441,7 @@ function main() {
   const { version } = JSON.parse(readFileSync(join(library, "package.json"), "utf8"));
   if (version !== VERSION) {
     throw new Error(
-      `@tiptap/y-tiptap is ${version}, and #2988's, #2996's, #3115's and #3839's fixes are for ${VERSION}: ` +
+      `@tiptap/y-tiptap is ${version}, and #2988's, #2996's, #3115's, #3839's and #3943's fixes are for ${VERSION}: ` +
         `check that they still belong there, then update patches/y-tiptap.mjs.`,
     );
   }
@@ -349,7 +455,7 @@ function main() {
     const { status, text } = patchBuild(readFileSync(file, "utf8"), parts);
     if (status === "patched") writeFileSync(file, text);
     console.log(
-      `@tiptap/y-tiptap ${build}: ${status === "patched" ? "patched" : "already patched"} (#2988, #2996, #3115, #3839)`,
+      `@tiptap/y-tiptap ${build}: ${status === "patched" ? "patched" : "already patched"} (#2988, #2996, #3115, #3839, #3943)`,
     );
   }
 }

@@ -328,6 +328,83 @@ const isStandingRowClaim = (claim: ShownClaim): boolean =>
   (STANDING_ROW_STATES.has(claim.shown.state) ||
     (claim.shown.state === "not-checked" && claim.shown.reason === "library-unsettled"));
 
+/** A paragraph's sentence a check reads, its places counted from the paragraph's own position. */
+interface ParagraphSentence {
+  from: number;
+  to: number;
+  text: string;
+  cited: { attributes: CitationAttributes; at: number; pos: number }[];
+  hasFigures: boolean;
+  key: string;
+  occurrence: number;
+}
+
+/**
+ * Each paragraph's sentences, read once while the paragraph stays the same: the health is counted
+ * again after every change, and a synced change keeps every paragraph it didn't reach (#3943).
+ */
+const paragraphSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
+const workbookCellSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
+
+function readParagraphSentences(
+  paragraph: ProseMirrorNode,
+  fallbackToWorkbookCells: boolean,
+): readonly ParagraphSentence[] {
+  const places = claimPlaces(paragraph, 0, proposed);
+  const { inline } = places;
+  const citations = inline.flatMap(({ node: child, at, pos: place }) =>
+    child.type.name === CITATION_NODE
+      ? [{ attributes: child.attrs as CitationAttributes, at, pos: place }]
+      : [],
+  );
+  const figures = inline.filter(({ node }) => node.type.name === CALCULATED_FIGURE_NODE);
+  let spans = places.sentences;
+  if (fallbackToWorkbookCells && spans.length === 0) {
+    spans = workbookCellSpans(places.text).flatMap((span) => {
+      const range = inlineRange(places, span.from, span.to);
+      return range
+        ? [
+            {
+              start: span.from,
+              end: span.to,
+              from: range.from,
+              to: range.to,
+              text: places.text.slice(span.from, span.to),
+            },
+          ]
+        : [];
+    });
+  }
+  const occurrences = new Map<string, number>();
+  return spans.flatMap(({ from, to, start, end, text }) => {
+    const occurrence = occurrences.get(text) ?? 0;
+    occurrences.set(text, occurrence + 1);
+    const cited = citations.filter((each) => each.pos >= from && each.pos < to);
+    // As the core reads it: a sentence that only names its source is no check's (#3093).
+    if (
+      onlyNamesItsSource(
+        text,
+        cited.map((each) => each.attributes),
+      )
+    )
+      return [];
+    const hasFigures = figures.some(({ at }) => at >= start && at < end) || holdsFigures(text);
+    return [{ from, to, text, cited, hasFigures, key: sentenceKey(text), occurrence }];
+  });
+}
+
+function sentencesOf(
+  paragraph: ProseMirrorNode,
+  fallbackToWorkbookCells = false,
+): readonly ParagraphSentence[] {
+  const cache = fallbackToWorkbookCells ? workbookCellSentences : paragraphSentences;
+  const known = cache.get(paragraph);
+  if (known) return known;
+  const read = readParagraphSentences(paragraph, fallbackToWorkbookCells);
+  cache.set(paragraph, read);
+  return read;
+}
+
 function eachSentence(
   doc: ProseMirrorNode,
   input: SentenceInput,
@@ -512,13 +589,6 @@ function eachSentence(
     }
     const blockId = doc.resolve(pos + 1).node(1).attrs[BLOCK_ID_ATTRIBUTE];
     const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
-    const places = claimPlaces(node, pos, proposed);
-    const { inline } = places;
-    const citations = inline.flatMap(({ node: child, at, pos: place }) =>
-      child.type.name === CITATION_NODE
-        ? [{ attributes: child.attrs as CitationAttributes, at, pos: place }]
-        : [],
-    );
     const table = inTable(doc, pos);
     const value = table && inValueCell(doc, pos);
     const cellInfo = (() => {
@@ -528,39 +598,11 @@ function eachSentence(
         ? workbookCells.get($pos.before($pos.depth))
         : undefined;
     })();
-    let sentences = places.sentences;
-    if (perCellWorkbook && cellInfo && sentences.length === 0) {
-      sentences = workbookCellSpans(places.text).flatMap((span) => {
-        const range = inlineRange(places, span.from, span.to);
-        return range
-          ? [
-              {
-                start: span.from,
-                end: span.to,
-                from: range.from,
-                to: range.to,
-                text: places.text.slice(span.from, span.to),
-              },
-            ]
-          : [];
-      });
-    }
-    const figures = inline.filter(({ node }) => node.type.name === CALCULATED_FIGURE_NODE);
-    const occurrences = new Map<string, number>();
-    for (const span of sentences) {
-      const { from, to } = span;
-      const words = span.text;
-      const occurrence = occurrences.get(words) ?? 0;
-      occurrences.set(words, occurrence + 1);
-      const cited = citations.filter((each) => each.pos >= from && each.pos < to);
-      // As the core reads it: a sentence that only names its source is no check's (#3093).
-      if (
-        onlyNamesItsSource(
-          words,
-          cited.map((each) => each.attributes),
-        )
-      )
-        continue;
+    for (const sentence of sentencesOf(node, perCellWorkbook && cellInfo !== undefined)) {
+      const from = pos + sentence.from;
+      const to = pos + sentence.to;
+      const words = sentence.text;
+      const { hasFigures } = sentence;
       const claim = input.claims.find((each) => each.from < to && each.to > from) ?? null;
       if (
         perCellWorkbook &&
@@ -570,20 +612,18 @@ function eachSentence(
       ) {
         continue;
       }
-      const hasFigures =
-        figures.some(({ at }) => at >= span.start && at < span.end) || holdsFigures(words);
       const cellClaim = cellInfo
         ? workbookCellClaim(words.trim(), cellInfo.rowLabel, cellInfo.colHeading)
         : undefined;
       const skippedByWorkbook = (() => {
-        if (!workbook) return skipped.has(sentenceKey(words)) && !(value && hasFigures);
+        if (!workbook) return skipped.has(sentence.key) && !(value && hasFigures);
         if (cellInfo) {
           if (perCellWorkbook && resolvedBasis && typeof ownId === "string") {
-            return resolvedBasis.isSkipped(ownId, occurrence, words);
+            return resolvedBasis.isSkipped(ownId, sentence.occurrence, words);
           }
           return cellClaim !== undefined && skipped.has(sentenceKey(cellClaim));
         }
-        return skipped.has(sentenceKey(words));
+        return skipped.has(sentence.key);
       })();
       const state = checkedSentence({
         text: perCellWorkbook && cellClaim !== undefined ? cellClaim : words,
@@ -598,7 +638,7 @@ function eachSentence(
         to,
         text: words,
         claim,
-        citations: cited,
+        citations: sentence.cited.map((each) => ({ ...each, pos: pos + each.pos })),
         blockId,
         inTable: table,
         state,
