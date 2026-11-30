@@ -419,6 +419,7 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
           <div data-testid="note-ask-panel" className="note-ask-panel own-ask-panel">
             <div className="note-ask-panel-body">
               <QuestionCard
+                key={question.id}
                 question={question}
                 agent={agent}
                 mindId={mindId}

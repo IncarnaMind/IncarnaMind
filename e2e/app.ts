@@ -3291,6 +3291,9 @@ export async function pointAndClick(
       throw new Error("The element is out of the window.");
     }
     if (!held) throw new Error("The element is still moving.");
+    // A card of the User's AI takes no press for a moment after it shows (#3942): a person reads it first.
+    if (await target.evaluate((element) => element.closest("[data-answers-wait]") !== null))
+      throw new Error("The card's answers don't take a press yet.");
     // What scrolls it can cut most of it away, as the tab strip, resting on whole tabs, can undo
     // the scroll that brought a tab in (#1741): a person brings it in again, and presses what shows.
     const shown = await shownMiddle(target);

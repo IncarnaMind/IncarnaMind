@@ -2,6 +2,7 @@ import {
   Fragment,
   type KeyboardEvent,
   type RefObject,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -12,6 +13,8 @@ import type { MessageKey } from "../../../../shared/i18n";
 import { useLanguage, useT } from "../../i18n";
 import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
 import { visible, visibleExactly } from "../../visibleText";
+import { TipPopover } from "../TipPopover";
+import { useTip } from "../useTip";
 import { noteScrollerOf } from "./noteAskBox";
 import {
   ASKS_NOTHING,
@@ -138,14 +141,20 @@ function scrollerOf(element: HTMLElement): HTMLElement | null {
 }
 
 /**
- * What a card gives up, in turn, where the box it is in is short of room (#3942): the AI's purpose
- * to one line, then the heading and the purpose to one line together, then the box of the thing
- * itself to two lines.
+ * How long a card is in view before its answers take a press (#3942): a second press of a fast
+ * double-click, or one already on its way, lands where the card before it had its answer.
  */
-type Tight = 0 | 1 | 2 | 3;
-const COMMAND_STEPS: readonly Tight[] = [0, 1, 2, 3];
-const BOX_STEPS: readonly Tight[] = [0, 3];
-const NO_STEPS: readonly Tight[] = [0];
+const ANSWERS_WAIT_MS = 400;
+
+/**
+ * What a card gives up, in turn, where the box it is in is short of room (#3942): 1 a command's
+ * purpose to one line, 2 the heading and that line on one row, 3 the box of the thing itself to two
+ * lines, 4 the answers to one row, 5 what a lasting answer covers to one line.
+ */
+type Tight = 0 | 1 | 2 | 3 | 4 | 5;
+const COMMAND_STEPS: readonly Tight[] = [0, 1, 2, 3, 4, 5];
+const BOX_STEPS: readonly Tight[] = [0, 3, 4, 5];
+const NO_STEPS: readonly Tight[] = [0, 4, 5];
 
 /** Sets a style property on `element` only when it changes: it is set again on every scroll. */
 function setStyle(element: HTMLElement, name: string, value: string) {
@@ -187,7 +196,7 @@ function useFit(
     ];
     const at = element.getBoundingClientRect();
     const line = shown ? Number.parseFloat(getComputedStyle(shown).lineHeight) || 18 : 18;
-    const least = ((fit.tight === 3 ? 2 : 3) * line + 12) * (shown ? 1 : 0);
+    const least = ((fit.tight >= 3 ? 2 : 3) * line + 12) * (shown ? 1 : 0);
     const rest = at.height - (shown ? shown.getBoundingClientRect().height : 0);
     const need = head + rest + (shown ? Math.min(least, shown.scrollHeight) : 0) + foot;
     const note = noteScrollerOf(scroller);
@@ -226,7 +235,7 @@ function useFit(
     const room = shown
       ? Math.round(
           Math.max(
-            (tight === 3 ? 2 : 3) * line + 12,
+            (tight >= 3 ? 2 : 3) * line + 12,
             Math.min(12 * line + 12, view - head - foot - rest),
           ),
         )
@@ -353,11 +362,13 @@ export function QuestionCard({
   const { action } = question;
   const [change, setChange] = useState(action.steers !== undefined);
   const [opened, setOpened] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each question starts short again.
-  useLayoutEffect(() => {
-    setChange(question.action.steers !== undefined);
-    setOpened(false);
-  }, [question.id]);
+  // Just come into view, its answers take no press, nor the focus a press gives: one meant for the
+  // card before it, landing where that card's answer was, never answers this one.
+  const [waiting, setWaiting] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaiting(false), ANSWERS_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const command = action.kind === "command";
   // A command is always shown whole (#3942): what the User allows is what runs, which no line of
   // the app's own can say all of, as a shell alias or function of the User's changes it.
@@ -380,7 +391,7 @@ export function QuestionCard({
   const namedLine = useRef<HTMLParagraphElement>(null);
   const shownBox = useRef<HTMLDivElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
-  const stacked = useStacked(
+  const stackedWhole = useStacked(
     toolbar,
     `${question.id}\u0000${language}\u0000${lasting.label}\u0000${untilEnd.label}`,
   );
@@ -391,7 +402,18 @@ export function QuestionCard({
     shownBox,
     namedLine,
     actions,
-    `${question.id}\u0000${open}\u0000${change}\u0000${stacked}\u0000${language}`,
+    `${question.id}\u0000${open}\u0000${change}\u0000${stackedWhole}\u0000${language}`,
+  );
+  const stacked = stackedWhole && fit.tight < 4;
+  const purposeLine = useRef<HTMLParagraphElement>(null);
+  const purposeTip = useTip(purposeLine);
+  // Gone while it has the focus, answered or taken back, it leaves the focus in the Note's input:
+  // never on the answers of the card that comes next.
+  useLayoutEffect(
+    () => () => {
+      if (card.current?.contains(document.activeElement)) focusNoteAsk(mindId);
+    },
+    [mindId],
   );
   const cut = useCut(shownBox, `${question.id}\u0000${open}`);
   const isCut = open && (cut.above || cut.below);
@@ -420,7 +442,14 @@ export function QuestionCard({
     setAt(next);
     buttons.current.get(next)?.focus();
   };
+  const labelOf = (kind: NoteAnswer) =>
+    kind === "suggested"
+      ? lasting.label
+      : kind === "request"
+        ? untilEnd.label
+        : t(`ownAsk.answer.${kind}`);
   const answer = (chosen: NoteAnswer) => {
+    if (waiting) return;
     focusNoteAsk(mindId);
     if (conversationId) void answerInNote(conversationId, question.id, chosen);
   };
@@ -453,23 +482,33 @@ export function QuestionCard({
       data-mind-id={mindId}
       data-kind={action.kind}
       data-tight={fit.tight || undefined}
+      data-answers-wait={waiting || undefined}
       className="approval-card own-ask-card"
     >
       <div className="approval-head">
         <p id={titleId} className="approval-title">
           <span aria-hidden="true" className="approval-dot" />
-          <span title={line} className="approval-title-text own-ask-headline">
-            {line}
-          </span>
+          <span className="approval-title-text own-ask-headline">{line}</span>
         </p>
         {command && (
           <p
+            ref={purposeLine}
             data-testid="own-ask-purpose"
-            title={fit.tight > 0 ? purposeText : undefined}
+            // On one line, the rest of it is a focus or a resting pointer away.
+            tabIndex={fit.tight > 0 ? 0 : undefined}
+            onFocus={fit.tight > 0 ? purposeTip.show : undefined}
+            onBlur={purposeTip.blur}
+            onPointerMove={fit.tight > 0 ? purposeTip.point : undefined}
+            onPointerLeave={purposeTip.leave}
             className="approval-explanation own-ask-purpose"
           >
             {purposeText}
           </p>
+        )}
+        {command && fit.tight > 0 && purposeTip.shown && purposeLine.current && (
+          <TipPopover anchor={purposeLine.current} tip={purposeTip}>
+            <span data-testid="own-ask-purpose-whole">{purposeText}</span>
+          </TipPopover>
         )}
         {facts && (
           <p
@@ -612,7 +651,12 @@ export function QuestionCard({
           (["suggested", "request"] as const).map((kind) => {
             const { id, words } = grantsOf(kind);
             return words && question.answers.includes(kind) ? (
-              <Covers key={`${question.id}${kind}`} id={id} words={words} />
+              <Covers
+                key={`${question.id}${kind}`}
+                id={id}
+                words={words}
+                oneLine={fit.tight >= 5}
+              />
             ) : null;
           })}
         <div
@@ -638,10 +682,14 @@ export function QuestionCard({
                   else buttons.current.delete(kind);
                 }}
                 type="button"
+                title={fit.tight >= 4 ? labelOf(kind) : undefined}
                 tabIndex={fit.reachable && kind === at ? 0 : -1}
                 data-testid={`own-ask-${kind}`}
                 aria-describedby={grantsOf(kind).words ? grantsOf(kind).id : undefined}
                 onFocus={() => setAt(kind)}
+                onMouseDown={(event) => {
+                  if (waiting) event.preventDefault();
+                }}
                 onClick={() => answer(kind)}
                 className={`approval-button ${
                   kind === "once"
@@ -651,16 +699,14 @@ export function QuestionCard({
                       : ""
                 }`}
               >
-                {kind === "suggested"
-                  ? lasting.label
-                  : kind === "request"
-                    ? untilEnd.label
-                    : t(`ownAsk.answer.${kind}`)}
+                <span className="own-ask-answer-words">{labelOf(kind)}</span>
               </button>
               {stacked &&
                 (() => {
                   const { id, words } = grantsOf(kind);
-                  return words ? <Covers key={question.id} id={id} words={words} /> : null;
+                  return words ? (
+                    <Covers key={question.id} id={id} words={words} oneLine={false} />
+                  ) : null;
                 })()}
             </Fragment>
           ))}
@@ -674,13 +720,15 @@ export function QuestionCard({
  * What a lasting answer covers, in a few words, under its button; every part of it whole, each with
  * where it is kept, one press away, and always to a screen reader, as the button's description.
  */
-function Covers({ id, words }: { id: string; words: LastingWords }) {
+function Covers({ id, words, oneLine }: { id: string; words: LastingWords; oneLine: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <div data-testid="own-ask-covers" className="own-ask-covers">
       <p className="own-ask-grants">
-        {words.covers}
+        <span title={(oneLine && words.covers) || undefined} className="own-ask-covers-words">
+          {words.covers}
+        </span>
         {words.more && (
           <>
             {" · "}

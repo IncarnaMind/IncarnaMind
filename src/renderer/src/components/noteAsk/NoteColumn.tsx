@@ -546,6 +546,7 @@ function Turn({
       {state === "working" && <MadeCards steps={made} />}
       {state === "working" && questions[0] && (
         <QuestionCard
+          key={questions[0].id}
           question={questions[0]}
           agent={agent}
           mindId={mindId}

@@ -4276,12 +4276,11 @@
   .own-ask-card .approval-title {
     align-items: flex-start;
   }
-  /* What the AI wants to do, in one line (#3942): the rest of it in its tooltip. */
+  /* Who asks, and for what, whole however narrow the card (#3942). */
   .own-ask-headline {
     flex: 1 1 auto;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .own-ask-card .approval-dot {
     margin-top: 7px;
@@ -6972,28 +6971,54 @@
     }
   }
   /*
-   * An ask card short of room (#3942): the AI's purpose on one line, then the heading and it on one
-   * together. After the approval card's own rules, which it changes.
+   * An ask card short of room (#3942) gives up what `Tight` in OwnAsk.tsx says, in turn. The heading,
+   * who asks and for what, stays whole: the purpose beside it takes what is left, or goes under it.
+   * After the approval card's own rules, which it changes.
    */
   .own-ask-card:where([data-tight]) .own-ask-purpose {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .own-ask-card:where([data-tight="2"], [data-tight="3"]) {
+  .own-ask-card:where([data-tight]:not([data-tight="1"])) {
     .approval-head {
       flex-direction: row;
+      flex-wrap: wrap;
       align-items: baseline;
-      gap: 8px;
+      column-gap: 8px;
     }
     .approval-title {
-      flex: 0 1 auto;
-      min-width: 0;
+      flex: none;
+      max-width: 100%;
     }
     .own-ask-purpose {
-      flex: 1 1 0;
-      min-width: 30%;
+      flex: 1 1 8em;
+      min-width: 0;
       margin-left: 0;
+    }
+  }
+  .own-ask-card:where([data-tight="4"], [data-tight="5"]) .own-ask-answers {
+    /* Deny and Allow once stay whole: a lasting answer's words are what give. */
+    .approval-button:not(.approval-button--ghost, .approval-button--primary) {
+      flex: 0 1 auto;
+      min-width: 3em;
+    }
+    .own-ask-answer-words {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+  .own-ask-card:where([data-tight="5"]) .own-ask-covers > .own-ask-grants:first-child {
+    display: flex;
+    white-space: nowrap;
+    .own-ask-covers-words {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .own-ask-link {
+      flex: none;
     }
   }
   .choice-card:not([data-open]) .choice-question {
