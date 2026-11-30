@@ -271,7 +271,8 @@ const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
 
 const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">) =>
   SETTLED.has(check.state) ||
-  (check.state === "not-checked" && check.reason === "library-unsettled");
+  (check.state === "not-checked" &&
+    (check.reason === "library-unsettled" || check.reason === "rows-cut"));
 
 const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   always ||
@@ -748,7 +749,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const result = worked
             ? workedResult(each, worked, evidence, sentence.said.length, values, libraryVersions)
             : reportedResult(each, evidence, sentence.said.length, values, libraryVersions);
-          if (result.verdict === "not-checked" && result.reason !== "library-unsettled") {
+          if (
+            result.verdict === "not-checked" &&
+            result.reason !== "library-unsettled" &&
+            result.reason !== "rows-cut"
+          ) {
             unconfirmed.push(each.n);
           }
           const id = lineId(sentence);

@@ -70,6 +70,7 @@ export function analysisReport(
   analysis: AnswerAnalysis,
   language: Language,
   codeOffered = false,
+  notes: readonly string[] = [],
 ): string {
   const { output, end } = analysis;
   const lines = [`Analysis ${analysis.number}: ${analysis.title}`];
@@ -93,7 +94,7 @@ export function analysisReport(
       const cut = !input.cut
         ? ""
         : codeOffered && !analysis.files
-          ? ` (cut: only its first ${rowsOf(input.rows)} were read, the most run_analysis reads; run it again with run_code, which reads up to 200,000 rows)`
+          ? ` (cut: only its first ${rowsOf(input.rows)} were read, the most run_analysis reads; run it again with run_code to read the file directly)`
           : ` (cut: only its first ${rowsOf(input.rows)} were read, the most this Analysis can read; say so in the Answer)`;
       const aside = setAsideText(input.setAside);
       const held = aside
@@ -118,6 +119,7 @@ export function analysisReport(
       );
     }
   }
+  for (const note of notes) lines.push(note);
   if (output.steps.length > 0) {
     lines.push("Steps:");
     let before: number | null = null;

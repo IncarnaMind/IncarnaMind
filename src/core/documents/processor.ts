@@ -29,6 +29,7 @@ import type {
   MetadataResult,
   ProcessingJob,
   ProcessingResult,
+  TableJob,
   TextJob,
   WorkerJob,
   WorkerRequest,
@@ -83,6 +84,8 @@ export interface ProcessorHandlers {
   password?(job: ProcessingJob): Promise<string | undefined>;
   /** A text job finished, or its worker crashed. */
   onText(job: TextJob, result: WorkerResult): void;
+  /** A whole-file table read finished, or its worker crashed (#3962). */
+  onTable?(job: TableJob, result: WorkerResult): void;
 }
 
 export interface Processor {
@@ -123,6 +126,7 @@ export function createProcessor(
 ): Processor {
   const scanSlots = Math.max(1, handlers.scansAtOnce ?? 1);
   const queue: WorkerJob[] = [];
+  const tableQueue: TableJob[] = [];
   /**
    * Jobs that read scanned pages waiting for their turn: those whose first pages are unread,
    * in the order they were found, then those that read them (`headRead`) and gave way.
@@ -178,6 +182,7 @@ export function createProcessor(
     if (job.task === "process") call(() => handlers.onResult(job, result as ProcessingResult));
     else if (job.task === "keywords") call(() => handlers.onKeywords(job, result));
     else if (job.task === "text") call(() => handlers.onText(job, result));
+    else if (job.task === "table") call(() => handlers.onTable?.(job, result));
     else call(() => handlers.onMetadata(job, result as MetadataResult));
     schedulePump();
   }
@@ -329,7 +334,7 @@ export function createProcessor(
     return held ? undefined : queue.shift();
   }
 
-  function start(queued: WorkerJob, lane: "queue" | "scan", headRead = false): void {
+  function start(queued: WorkerJob, lane: "queue" | "scan" | "table", headRead = false): void {
     const id = nextId++;
     const worker = idle.pop() ?? startWorker();
     const warm = queued.task === "process" && worker.kinds.has(queued.kind);
@@ -379,6 +384,10 @@ export function createProcessor(
   function pump(): void {
     pumpScheduled = false;
     if (closed) return;
+    if (inLane("table").length === 0) {
+      const tableJob = tableQueue.shift();
+      if (tableJob) start(tableJob, "table");
+    }
     if (inLane("queue").length === 0) {
       const job = take();
       if (job) start(job, "queue");
@@ -401,7 +410,8 @@ export function createProcessor(
   return {
     enqueue(job) {
       if (closed) return;
-      queue.push(job);
+      if (job.task === "table") tableQueue.push(job);
+      else queue.push(job);
       schedulePump();
     },
     has(documentId) {
@@ -440,6 +450,7 @@ export function createProcessor(
     close() {
       closed = true;
       queue.length = 0;
+      tableQueue.length = 0;
       scansWaiting.length = 0;
       const workers = new Set([...idle, ...[...running.values()].map((run) => run.worker)]);
       running.clear();
@@ -463,7 +474,7 @@ interface Run {
   id: number;
   job: WorkerJob;
   worker: WorkerHandle;
-  lane: "queue" | "scan" | "waiting";
+  lane: "queue" | "scan" | "table" | "waiting";
   posted: boolean;
   stopped: boolean;
   /** Cancelled: it ends with its result, even if it was stopping to wait for the scan lane. */

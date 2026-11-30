@@ -61,6 +61,7 @@ export const verdictRules = (calls: boolean, cites = true): string[] => [
   "- A table's row gives each figure under its own heading and for its own row label: judge a figure only against what a Passage says of that same thing, for that period and on that basis.",
   "- Only the sentence to check is judged, on what it states itself: the sentences around it tell what its words refer to and add nothing to it.",
   "- Every Passage is from one of the User's Documents, never from the Note the sentence is in: one in the sentence's own words is the Document saying it. A Passage that states the sentence, word for word or in other words, supports it and needs no second source.",
+  "- A sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: when only part of a Document was read for search, work it out over the whole file with run_analysis, and if that can't cover the whole (parts remain unread or hidden), never mark it supported — state what wasn't read.",
   "",
   "Decide one verdict:",
   "- supported: the Passages state what the sentence says, all of it. Several Passages may state it together. A table's numbers are read by its row and column headings. A figure the sentence gives that the Passages' own numbers work out to (a sum, a difference, a change, a share) is stated by them: work it out with care.",
@@ -254,6 +255,8 @@ export function claimPrompt(input: {
   citedShown?: string | null;
   language: Language;
   figures?: readonly CheckFigure[];
+  /** One short line naming any Documents in scope read in part (#3962). */
+  notRead?: string | null;
 }): string {
   const context = input.context?.trim();
   const cited = input.cited ?? [];
@@ -289,6 +292,7 @@ export function claimPrompt(input: {
           "",
         ]
       : []),
+    ...(input.notRead ? [input.notRead, ""] : []),
     "The sentence to check:",
     tagged("sentence", input.claim.trim(), "", CHECK_TAGS),
     ...(worked.length > 0

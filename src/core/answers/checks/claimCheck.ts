@@ -22,6 +22,7 @@ import { joinUnits, locationOf, quoteInUnits } from "../../../shared/locations";
 import { workingAddsUp } from "../../../shared/plainFigures";
 import { isClaim } from "../../../shared/sentences";
 import type { AnalysisRuntime } from "../../adapters";
+import type { AnalysisToolOptions } from "../../analysis/tool";
 import type {
   AnswerAnalysis,
   CheckFigure,
@@ -37,6 +38,7 @@ import type {
   ThirdPartyReason,
 } from "../../api";
 import type { Evidence, EvidenceScope } from "../../documents/evidence";
+import { notReadLineOfDocument, notReadSummary } from "../../documents/notRead";
 import type { Language } from "../../language";
 import type { LibraryLists } from "../../library/lists";
 import {
@@ -92,6 +94,8 @@ export interface ClaimCheckDependencies {
     names?(): readonly import("../../../shared/citations").LiveDocument[];
     /** Whether a sheet or a CSV file is among the Documents to search. */
     searchableHasSheets?(documentIds: readonly string[] | null): boolean;
+    wholeFile?: AnalysisToolOptions["wholeFile"];
+    unreadParts?: AnalysisToolOptions["unreadParts"];
   };
   /** Where a check's model works a figure out over a data file's rows (ADR-0023); absent: it can't. */
   analysisRuntime?: AnalysisRuntime;
@@ -392,6 +396,17 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       },
     },
   ];
+  const scopeDocIds =
+    request.scope.documentIds ?? deps.documents.searchableBySize(null).map((each) => each.id);
+  const notRead =
+    deps.documents.getMany && scopeDocIds.length > 0
+      ? notReadSummary(
+          deps.documents.getMany(scopeDocIds).flatMap((doc) => {
+            const line = notReadLineOfDocument(doc);
+            return line ? [{ name: doc.name, notRead: line }] : [];
+          }),
+        )
+      : null;
   let reply = "";
   let setAside: readonly string[] = [];
   let failed: ProviderError | null = null;
@@ -408,7 +423,10 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
         countsLibrary,
       ),
     messages: [
-      { role: "user", content: claimPrompt({ ...request, figures, citedShown, language }) },
+      {
+        role: "user",
+        content: claimPrompt({ ...request, figures, citedShown, language, notRead }),
+      },
     ],
     question: request.claim,
     model: model.thinking ?? model.model,
@@ -480,6 +498,10 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   ) {
     recordLibraryVersion();
     return notChecked("library-unsettled");
+  }
+  if (read.verdict === "supported" && worked && rowsOf(worked).some((rows) => rows.cut)) {
+    const cutFile = rowsOf(worked).find((rows) => rows.cut)?.citation.documentName ?? worked.title;
+    return notChecked("rows-cut", cutFile);
   }
   if (!quoted && runs.length > 0) {
     const last = worked ?? runs.at(-1);

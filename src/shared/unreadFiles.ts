@@ -62,7 +62,9 @@ export function unreadPartsText(parts: UnreadParts, t: Translate): string {
   }
   for (const each of parts.rowsCut) {
     segments.push(
-      t("unread.parts.rows", { names: each.sheet, from: withThousandSeparators(each.from) }),
+      each.sheet === ""
+        ? t("unread.parts.rowsFile", { from: withThousandSeparators(each.from) })
+        : t("unread.parts.rows", { names: each.sheet, from: withThousandSeparators(each.from) }),
     );
   }
   for (const sheet of parts.sheetsNotRead) {

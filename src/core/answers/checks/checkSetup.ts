@@ -304,6 +304,8 @@ export function setUpRun(
         language: answerLanguage(request.claim),
         now: () => new Date(),
         ran: (_call, run) => workings.push(run),
+        ...(deps.documents.wholeFile && { wholeFile: deps.documents.wholeFile }),
+        ...(deps.documents.unreadParts && { unreadParts: deps.documents.unreadParts }),
         ...(libraryLists && {
           library(list) {
             lists ??= libraryLists(request.mindId ?? null);

@@ -10,11 +10,13 @@ import type {
   CalculatedFigure,
   Citation,
   FigureInput,
+  UnreadParts,
 } from "../api";
 import type { CitationSource } from "../documents";
+import { notReadLineOfParts } from "../documents/notRead";
 import type { Language } from "../language";
 import { ANALYSIS_TOOLS, type Tool, type ToolProviderInfo } from "../tools";
-import { runAnalysis, sha256 } from ".";
+import { runAnalysis } from ".";
 import { documentTableInput } from "./documentTables";
 import {
   type AnalysisRecorder,
@@ -22,6 +24,12 @@ import {
   MAX_ANALYSES_PER_ANSWER,
   noMarkers,
 } from "./recorder";
+import {
+  WHOLE_TABLE_LIMITS,
+  type WholeTableRead,
+  type WholeTableSheet,
+  wholeSheetRows,
+} from "./wholeFile";
 
 export { MAX_ANALYSES_PER_ANSWER };
 
@@ -58,6 +66,13 @@ export interface AnalysisToolOptions {
   library?(list: string): LibraryList | null;
   /** The Library's lists a run read, told with the run. */
   readLibrary?(analysis: AnswerAnalysis, lists: readonly string[]): void;
+  /**
+   * Reads a spreadsheet or CSV Document whole off the main thread when its indexed Units don't
+   * cover the requested sheet or rows (#3962).
+   */
+  wholeFile?(source: CitationSource, signal?: AbortSignal): Promise<WholeTableRead>;
+  /** What parts of `documentId` weren't read when indexed, if known (#3962). */
+  unreadParts?(documentId: string): { parts: UnreadParts | null; unknown: boolean } | null;
 }
 
 const LIBRARY_INPUT = ` An input can also be one of the lists IncarnaMind keeps of the User's Library, as this check may see it, which no Passage states: {"name": "files", "library": "documents"} (one row for each Document: name, kind, folder, folder_path, tags; kind is one of ${Object.keys(DOCUMENT_KINDS).join(", ")}, and tags are joined with ", "), {"name": "folders", "library": "folders"} (one row for each Folder: name, inside, path, documents) or {"name": "notes", "library": "notes"} (one row for each other note: name, folder, folder_path). folder is the Folder's own name, and a path is its place from the top, as "Clients / Acme / Contracts", which tells two Folders of one name apart. The code reads each by the name you gave it, as inputs["files"], a DataFrame with those columns. Their rows stay on the User's computer and are never shown to you: count or look up in the code what you need and give each number with result(name, value), its name a plain text written in the code. Only those numbers come back from such a run: nothing the code prints, no table, no label worked out from the rows, and of an error only its line.`;
@@ -113,6 +128,8 @@ type Read =
       /** What the Answer keeps of it; null for a list of the Library, which is no Document's. */
       record: Omit<AnalysisRangeInput, "sha256"> | Omit<AnalysisFigureInput, "sha256"> | null;
       library?: string;
+      /** One short workbook note (all sheet names / unread parts) for `analysisReport` (#3962). */
+      note?: { key: string; text: string };
     }
   | { ok: false; problem: string };
 
@@ -156,6 +173,31 @@ export const analysesAtTheLimit = () =>
 const sheetOf = (citation: Citation): string | null =>
   citation.location?.kind === "rows" ? citation.location.sheet : null;
 
+const MAX_REPORTED_SHEETS = 40;
+
+function sheetListText(names: readonly string[]): string {
+  const shown = names.slice(0, MAX_REPORTED_SHEETS).map((each) => `"${each}"`);
+  const left = names.length - shown.length;
+  return `${shown.join(", ")}${left > 0 ? `, …and ${left} more` : ""}`;
+}
+
+function workbookNote(
+  documentName: string,
+  visibleSheets: readonly string[],
+  unread: UnreadParts | null,
+  unknown = false,
+): string | null {
+  const parts: string[] = [];
+  if (visibleSheets.length > 1) {
+    parts.push(
+      `Workbook "${documentName}" sheets (${visibleSheets.length}): ${sheetListText(visibleSheets)}.`,
+    );
+  }
+  const notRead = notReadLineOfParts(unread, unknown);
+  if (notRead) parts.push(notRead);
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
 /**
  * A range of a sheet as an Analysis reads it: the job's table, its rows numbered as the sheet
  * numbers them, and the record the Answer keeps, cited to its rows under `source`'s Passage,
@@ -167,6 +209,7 @@ export function rangeInput(
   units: readonly UnitText[],
   named: string | null,
   read: ReadRange,
+  wholeSheet?: Pick<WholeTableSheet, "struckRows" | "hiddenRows" | "headerQuote">,
 ): { job: Extract<AnalysisInput, { kind: "table" }>; record: Omit<AnalysisRangeInput, "sha256"> } {
   const heading = units.find(
     (unit) =>
@@ -175,35 +218,60 @@ export function rangeInput(
       unit.label?.rows?.includes(read.headingRow),
   );
   const headingLine = heading?.label?.rows?.indexOf(read.headingRow) ?? -1;
+  const lastRow = read.rowNumbers.at(-1) ?? read.headingRow;
+  const readPages = units.flatMap((unit) =>
+    unit.kind === "rows" &&
+    (unit.label?.sheet ?? null) === named &&
+    unit.page !== null &&
+    unit.label?.rows?.some((row) => row >= read.headingRow && row <= lastRow)
+      ? [unit.page]
+      : [],
+  );
+  const pageFrom =
+    heading?.page ?? (readPages.length > 0 ? Math.min(...readPages) : source.pageFrom);
+  const pageTo =
+    pageFrom === null
+      ? null
+      : readPages.length > 0
+        ? Math.max(pageFrom, ...readPages)
+        : Math.max(pageFrom, source.pageTo ?? pageFrom);
   const citation: Citation = {
     passageId: source.passageId,
     documentId: source.documentId,
     documentName: source.documentName,
     contentHash: source.contentHash,
-    pageFrom: source.pageFrom,
-    pageTo: source.pageTo,
+    pageFrom,
+    pageTo,
     location: {
       kind: "rows",
       sheet: named,
       from: read.headingRow,
-      to: read.rowNumbers.at(-1) ?? read.headingRow,
+      to: lastRow,
     },
-    quote: heading?.text.split("\n")[headingLine] ?? source.text,
+    quote:
+      heading?.text.split("\n")[headingLine] ??
+      (wholeSheet?.headerQuote ? wholeSheet.headerQuote : source.text),
     check: "found",
     checkReason: null,
   };
   // A sum over a sheet that keeps an earlier version of its rows counted both (#1979); a paid
   // invoice struck through in a tracker is still one to count. The code reads every row, told
   // which ones the file sets aside.
-  const setAsideHow = setAsideRowsOf(units);
+  const struckSet = wholeSheet ? new Set(wholeSheet.struckRows) : null;
+  const hiddenSet = wholeSheet ? new Set(wholeSheet.hiddenRows) : null;
+  const setAsideHow = wholeSheet ? null : setAsideRowsOf(units);
   const setAside = {
-    struck: read.rowNumbers.filter((row) => setAsideHow(named, row)?.includes("strikes")),
-    hidden: read.rowNumbers.filter((row) => setAsideHow(named, row)?.includes("hides")),
+    struck: read.rowNumbers.filter((row) =>
+      struckSet ? struckSet.has(row) : setAsideHow?.(named, row)?.includes("strikes"),
+    ),
+    hidden: read.rowNumbers.filter((row) =>
+      hiddenSet ? hiddenSet.has(row) : setAsideHow?.(named, row)?.includes("hides"),
+    ),
   };
   const record: Omit<AnalysisRangeInput, "sha256"> = {
     kind: "range",
     name,
-    citation: heading?.page ? { ...citation, pageFrom: heading.page } : citation,
+    citation,
     range: read.range,
     rows: read.rows.length,
     columns: read.columns.length,
@@ -227,7 +295,11 @@ export function rangeInput(
 export function analysisTool(options: AnalysisToolOptions): Tool {
   const recorder = options.recorder ?? createAnalysisRecorder(options);
 
-  const readRangeInput = (name: string, given: Record<string, unknown>): Read => {
+  const readRangeInput = async (
+    name: string,
+    given: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<Read> => {
     const passageId = text(given.passage);
     const found = options.passage(passageId);
     if (!found)
@@ -237,29 +309,151 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
     const parsed = parseRange(text(given.range) || undefined);
     if (!parsed.ok) return { ok: false, problem: parsed.problem };
     const sheets = sheetsOf(units);
-    if (sheets.length === 0) return documentTableInput(name, given, source, units);
+    const isTableFile = source.documentKind === "xlsx" || source.documentKind === "csv";
+    if (sheets.length === 0 && !isTableFile) return documentTableInput(name, given, source, units);
     const own = units.find(
       (unit) => unit.kind === "rows" && unit.page !== null && unit.page === source.pageFrom,
     );
     const sheet = parsed.sheet ?? text(given.sheet) ?? null;
     const named = sheet || (own?.label?.sheet ?? null);
-    if (!sheets.includes(named)) {
+    const unreadInfo = options.unreadParts?.(source.documentId) ?? null;
+    const parts = unreadInfo?.parts ?? null;
+    const unreadUnknown = unreadInfo?.unknown ?? false;
+
+    if (named !== null && parts?.hiddenSheets.includes(named)) {
       return {
         ok: false,
-        problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheets.map((each) => `"${each}"`).join(", ")}`,
+        problem: `"${source.documentName}" has a hidden sheet "${named}", which isn't read unless the User turns on reading hidden sheets`,
       };
     }
-    const read = readRange(sheetRows(units, named), parsed.bounds);
+
+    const sheetCutInIndex =
+      parts?.rowsCut.some((each) => (named === null ? each.sheet === "" : each.sheet === named)) ??
+      false;
+    const sheetUnreadInIndex = named !== null && (parts?.sheetsNotRead.includes(named) ?? false);
+    const inIndexedUnits = sheets.includes(named);
+
+    const readFromWhole = async (): Promise<Read | null> => {
+      if (!isTableFile || !options.wholeFile) return null;
+      const whole = await options.wholeFile(source, signal);
+      if (!whole.ok) {
+        return {
+          ok: false,
+          problem: `couldn't read "${source.documentName}" whole: ${whole.message}`,
+        };
+      }
+      const { file } = whole;
+      if (named !== null && file.hiddenSheets.includes(named)) {
+        return {
+          ok: false,
+          problem: `"${source.documentName}" has a hidden sheet "${named}", which isn't read unless the User turns on reading hidden sheets`,
+        };
+      }
+      if (named !== null && file.sheetsNotRead.includes(named)) {
+        return {
+          ok: false,
+          problem: `sheet "${named}" in "${source.documentName}" starts past the whole-file limit (${WHOLE_TABLE_LIMITS.rows.toLocaleString("en")} rows / ${WHOLE_TABLE_LIMITS.cells.toLocaleString("en")} cells), so it couldn't be read`,
+        };
+      }
+      const target = file.sheets.find((each) => each.name === named);
+      if (!target) {
+        const available = file.sheets.flatMap((each) => (each.name ? [each.name] : []));
+        const hiddenNote =
+          file.hiddenSheets.length > 0 ? ` (hidden: ${sheetListText(file.hiddenSheets)})` : "";
+        return {
+          ok: false,
+          problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(available)}${hiddenNote}`,
+        };
+      }
+      const read = readRange(wholeSheetRows(target), parsed.bounds, WHOLE_TABLE_LIMITS, target.cut);
+      if (!read || read.rows.length === 0) {
+        return {
+          ok: false,
+          problem: `the range has no rows under its headings in ${source.documentName}`,
+        };
+      }
+      const visibleNames = [
+        ...file.sheets.flatMap((each) => (each.name ? [each.name] : [])),
+        ...file.sheetsNotRead,
+      ];
+      const remainingUnread: UnreadParts | null =
+        file.hiddenSheets.length > 0 || file.rowsCut.length > 0 || file.sheetsNotRead.length > 0
+          ? {
+              hiddenSheets: file.hiddenSheets,
+              rowsCut: file.rowsCut,
+              sheetsNotRead: file.sheetsNotRead,
+            }
+          : null;
+      const noteText = workbookNote(source.documentName, visibleNames, remainingUnread, false);
+      return {
+        ok: true,
+        ...rangeInput(name, source, units, named, read, target),
+        ...(noteText && { note: { key: source.documentId, text: noteText } }),
+      };
+    };
+
+    if (
+      sheetCutInIndex ||
+      sheetUnreadInIndex ||
+      unreadUnknown ||
+      !inIndexedUnits ||
+      sheets.length === 0
+    ) {
+      const fromWhole = await readFromWhole();
+      if (fromWhole) return fromWhole;
+    }
+
+    if (!inIndexedUnits) {
+      if (sheetUnreadInIndex) {
+        return {
+          ok: false,
+          problem: `sheet "${named}" in "${source.documentName}" wasn't read for search, and the whole file isn't available to read here`,
+        };
+      }
+      const visibleIndexed = sheets.flatMap((each) => (each ? [each] : []));
+      const unreadSuffix =
+        parts && parts.sheetsNotRead.length > 0
+          ? `; unread sheets: ${sheetListText(parts.sheetsNotRead)}`
+          : "";
+      const hiddenSuffix =
+        parts && parts.hiddenSheets.length > 0
+          ? `; hidden sheets: ${sheetListText(parts.hiddenSheets)}`
+          : "";
+      return {
+        ok: false,
+        problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(visibleIndexed)}${unreadSuffix}${hiddenSuffix}`,
+      };
+    }
+
+    const read = readRange(sheetRows(units, named), parsed.bounds, undefined, sheetCutInIndex);
+    if (read?.cut && isTableFile && options.wholeFile) {
+      const fromWhole = await readFromWhole();
+      if (fromWhole) return fromWhole;
+    }
     if (!read || read.rows.length === 0) {
       return {
         ok: false,
         problem: `the range has no rows under its headings in ${source.documentName}`,
       };
     }
-    return { ok: true, ...rangeInput(name, source, units, named, read) };
+    const visibleNames = [
+      ...sheets.flatMap((each) => (each ? [each] : [])),
+      ...(parts?.sheetsNotRead ?? []),
+    ];
+    const remainingParts =
+      parts &&
+      (parts.hiddenSheets.length > 0 || parts.sheetsNotRead.length > 0 || parts.rowsCut.length > 0)
+        ? parts
+        : null;
+    const noteText = workbookNote(source.documentName, visibleNames, remainingParts, unreadUnknown);
+    return {
+      ok: true,
+      ...rangeInput(name, source, units, named, read),
+      ...(noteText && { note: { key: source.documentId, text: noteText } }),
+    };
   };
 
-  const readInput = (given: unknown): Read => {
+  const readInput = async (given: unknown, signal?: AbortSignal): Promise<Read> => {
     const input = fields(given);
     const name = text(input.name);
     if (!NAME.test(name)) {
@@ -284,7 +478,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
       };
     }
     if (input.value === undefined && input.number === undefined && input.passage !== undefined) {
-      return lead(readRangeInput(name, input));
+      return lead(await readRangeInput(name, input, signal));
     }
     const read = options.number(input);
     if ("problem" in read) return lead({ ok: false, problem: read.problem });
@@ -345,7 +539,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
       const code = typeof input.code === "string" ? input.code : "";
       if (!code.trim()) return "Give the code to run.";
       const given = Array.isArray(input.inputs) ? input.inputs : [];
-      const reads = given.map(readInput);
+      const reads = await Promise.all(given.map((each) => readInput(each, signal)));
       const problems = reads.flatMap((read) => (read.ok ? [] : [read.problem]));
       const names = reads.flatMap((read) => (read.ok ? [read.job.name] : []));
       const twice = names.filter((name, index) => names.indexOf(name) !== index);
@@ -355,6 +549,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
       if (problems.length > 0) {
         return `Nothing ran. Fix the inputs and run it again:\n- ${problems.join("\n- ")}`;
       }
+      if (recorder.full()) return analysesAtTheLimit();
       const number = recorder.next();
       const ok = reads.flatMap((read) => (read.ok ? [read] : []));
       const run = await runAnalysis(
@@ -371,21 +566,14 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
             ok.map((read) => read.job),
           )
         : { markers: noMarkers() };
+      const inputHashes = new Map(run.inputs.map((each) => [each.name, each.sha256]));
       const analysis: AnswerAnalysis = {
         number,
         title,
         language: "python",
         code,
-        inputs: await Promise.all(
-          ok.flatMap(({ record, job }) =>
-            record
-              ? [
-                  sha256(
-                    JSON.stringify(job.kind === "table" ? [job.columns, job.rows] : job.value),
-                  ).then((hash) => ({ ...record, sha256: hash })),
-                ]
-              : [],
-          ),
+        inputs: ok.flatMap(({ record, job }) =>
+          record ? [{ ...record, sha256: inputHashes.get(job.name) ?? "" }] : [],
         ),
         versions: run.versions,
         codeSha256: run.code,
@@ -408,9 +596,19 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
             ]
           : [],
       );
+      const workbookNotes = [
+        ...new Map(
+          ok.flatMap((read) => (read.note ? [[read.note.key, read.note.text] as const] : [])),
+        ).values(),
+      ];
       return lists.length > 0
         ? libraryRunReport(analysis, lists)
-        : analysisReport(analysis, options.language, options.codeOffered?.() === true);
+        : analysisReport(
+            analysis,
+            options.language,
+            options.codeOffered?.() === true,
+            workbookNotes,
+          );
     },
   };
 }

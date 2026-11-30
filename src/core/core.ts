@@ -267,6 +267,7 @@ import { readPageSetup } from "./documents/formats/docxPages";
 import { extractPptx } from "./documents/formats/pptx";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
+import { notReadLineOfDocument } from "./documents/notRead";
 import { createOwnFiles } from "./documents/ownFiles";
 import { approximateTokens, livePassageText } from "./documents/passages";
 import { createPdfPasswords } from "./documents/pdfPasswords";
@@ -2550,6 +2551,12 @@ export function createCore(adapters: CoreAdapters): Core {
       citationSource: (passageId) => documents.citationSource(passageId),
       pageTexts: (documentId, contentHash, from, to) =>
         documents.pageTexts(documentId, contentHash, from, to),
+      wholeFile: (source, signal) =>
+        documents.readWholeTable(source.documentId, source.contentHash, signal),
+      unreadParts: (documentId) => {
+        const doc = documents.getMany([documentId])[0];
+        return doc ? { parts: doc.unreadParts, unknown: doc.unreadPartsUnknown } : null;
+      },
       documentDate: (documentId) => documents.documentDate(documentId),
       speakers: (documentId) => documents.speakersOf(documentId),
       callOf: (documentId) => {
@@ -3553,6 +3560,12 @@ export function createCore(adapters: CoreAdapters): Core {
       citationSource: (passageId) => documents.citationSource(passageId),
       pageTexts: (documentId, contentHash, from, to) =>
         documents.pageTexts(documentId, contentHash, from, to),
+      wholeFile: (source, signal) =>
+        documents.readWholeTable(source.documentId, source.contentHash, signal),
+      unreadParts: (documentId) => {
+        const doc = documents.getMany([documentId])[0];
+        return doc ? { parts: doc.unreadParts, unknown: doc.unreadPartsUnknown } : null;
+      },
       documentDate: (documentId) => documents.documentDate(documentId),
       speakers: (documentId) => documents.speakersOf(documentId),
       othersHoldTerms: (text, except, documentIds, leftOut) =>
@@ -7326,6 +7339,12 @@ export function createCore(adapters: CoreAdapters): Core {
         documents.pageTexts(documentId, contentHash, from, to),
       passagesCovering: (documentId, from, to, overlapping) =>
         documents.passagesCovering(documentId, from, to, overlapping),
+      wholeFile: (source, signal) =>
+        documents.readWholeTable(source.documentId, source.contentHash, signal),
+      unreadParts: (documentId) => {
+        const doc = documents.getMany([documentId])[0];
+        return doc ? { parts: doc.unreadParts, unknown: doc.unreadPartsUnknown } : null;
+      },
       ...(adapters.analysisRuntime && { analysisRuntime: adapters.analysisRuntime }),
       ...(adapters.canvasFiles && { readNamed: adapters.canvasFiles.readNamed }),
       ...(adapters.pictures && { pictures: adapters.pictures }),
@@ -7343,9 +7362,15 @@ export function createCore(adapters: CoreAdapters): Core {
       exampleDocuments: (mindId) => examples.documentsOf(mindId),
       duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),
       documentsNamed: (documentIds) =>
-        documents
-          .getMany(documentIds)
-          .map((document) => ({ id: document.id, name: document.name, kind: document.kind })),
+        documents.getMany(documentIds).map((document) => {
+          const notRead = notReadLineOfDocument(document);
+          return {
+            id: document.id,
+            name: document.name,
+            kind: document.kind,
+            ...(notRead !== null && { notRead }),
+          };
+        }),
       liveDocuments: () => documents.names(),
       mindBlocks: (mindId, look) => content.peek(mindId, look),
       editMind: (mindId, change) => content.edit(mindId, change),

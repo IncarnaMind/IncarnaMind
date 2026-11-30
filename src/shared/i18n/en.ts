@@ -233,6 +233,7 @@ export const en = {
   "unread.parts.hiddenNames.one": "the hidden sheet {names} wasn’t read",
   "unread.parts.hiddenNames.other": "the hidden sheets {names} weren’t read",
   "unread.parts.rows": "“{names}”: rows {from}+ weren’t read",
+  "unread.parts.rowsFile": "rows {from}+ weren’t read",
   "unread.parts.notRead": "“{names}”: the whole sheet wasn’t read",
   "unread.parts.rowsCount.one": "1 sheet has rows that weren’t read",
   "unread.parts.rowsCount.other": "{count} sheets have rows that weren’t read",
@@ -1658,7 +1659,7 @@ export const en = {
     "Not checked: working this out from “{detail}” took longer than a minute.",
   "claim.reason.rows-unavailable":
     "Not checked: Python couldn’t run here to work this out from “{detail}”.",
-  "claim.reason.rows-cut": "Not checked: “{detail}” has more rows than a check reads.",
+  "claim.reason.rows-cut": "Not checked: “{detail}” has rows or sheets that weren’t read.",
   "claim.reason.read-budget": "Stopped · {spent} spent",
   "claim.reason.read-budget.unknown": "Stopped at the most this read may spend.",
   "claim.reason.workbook-differs":

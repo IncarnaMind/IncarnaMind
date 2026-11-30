@@ -11,7 +11,7 @@ import { figureResultText } from "../../shared/figures";
 import { LIBRARY_FACTS } from "../../shared/libraryFacts";
 import { locate, workPlain } from "../../shared/plainFigures";
 import type { AnalysisRuntime } from "../adapters";
-import { analysisTool, writtenIn } from "../analysis/tool";
+import { type AnalysisToolOptions, analysisTool, writtenIn } from "../analysis/tool";
 import { answerLanguage, givenList } from "../answers/calculations";
 import { libraryRead } from "../answers/checks/checkSetup";
 import { endedAs, rowsOf, workingOf } from "../answers/checks/claimCheck";
@@ -61,6 +61,8 @@ export interface WorkOutDeps {
   citationSource(passageId: string): CitationSource | null;
   pageTexts: AnswerDocuments["pageTexts"];
   passagesCovering?: AnswerDocuments["passagesCovering"];
+  wholeFile?: AnalysisToolOptions["wholeFile"];
+  unreadParts?: AnalysisToolOptions["unreadParts"];
   citations: Pick<AgentCitations, "find">;
   workings: AgentWorkings;
   newId(): string;
@@ -194,6 +196,8 @@ export function createWorkOut(deps: WorkOutDeps) {
       readLibrary(_run, read) {
         got.listed = [...new Set(read)];
       },
+      ...(deps.wholeFile && { wholeFile: deps.wholeFile }),
+      ...(deps.unreadParts && { unreadParts: deps.unreadParts }),
     });
     const inputs = givenList(given.inputs).map((input) => {
       const { passageId, documentId, ...rest } = fields(input);

@@ -222,6 +222,7 @@ export const zhCN = {
   "unread.parts.hiddenNames.one": "隐藏工作表{names}未读取",
   "unread.parts.hiddenNames.other": "隐藏工作表{names}未读取",
   "unread.parts.rows": "“{names}”：第 {from} 行及之后的内容未读取",
+  "unread.parts.rowsFile": "第 {from} 行及之后的内容未读取",
   "unread.parts.notRead": "“{names}”：整张工作表未读取",
   "unread.parts.rowsCount.one": "1 个工作表有部分行未读取",
   "unread.parts.rowsCount.other": "{count} 个工作表有部分行未读取",
@@ -1580,7 +1581,7 @@ export const zhCN = {
   "claim.reason.rows-run-failed": "未核对：根据“{detail}”重算失败。重新核对可再试一次。",
   "claim.reason.rows-run-timed-out": "未核对：根据“{detail}”重算这个数字超过了 1 分钟。",
   "claim.reason.rows-unavailable": "未核对：这台电脑无法运行 Python，未能根据“{detail}”重算。",
-  "claim.reason.rows-cut": "未核对：“{detail}”的行数超过一次核对读取的上限。",
+  "claim.reason.rows-cut": "未核对：“{detail}”中有部分行或工作表未读取。",
   "claim.reason.read-budget": "已停止 · 已花费{spent}",
   "claim.reason.read-budget.unknown": "已停止：已达到这次读取最多可花的费用。",
   "claim.reason.workbook-differs":
