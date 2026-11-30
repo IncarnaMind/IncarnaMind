@@ -6,10 +6,17 @@ import { fileURLToPath } from "node:url";
 
 export const REAL_HOME_VARIABLE = "INCARNAMIND_TEST_REAL_HOME";
 
+/**
+ * A home folder's variables, the profile's own on Windows among them: the app finds the
+ * application-data folder from APPDATA there, so a temporary home keeps the app's folders out of
+ * the real profile.
+ */
 export function homeEnv(home: string): Record<string, string> {
   return {
     HOME: home,
     USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: join(home, "AppData", "Local"),
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local", "share"),
     XDG_CACHE_HOME: join(home, ".cache"),

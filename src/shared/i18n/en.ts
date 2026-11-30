@@ -5894,6 +5894,7 @@ export const en = {
   "export.change.replaced.noDate": "Replaced by {author}",
   "export.dataFolder.title": "Data folder",
   "export.dataFolder.body": "Everything you keep in IncarnaMind is in this folder.",
+  "export.dataFolder.ownAi": "Your own AI works in a folder beside it.",
   "export.dataFolder.backup": "To back up, quit IncarnaMind and copy it.",
   "export.dataFolder.open": "Open data folder",
   "export.dataFolder.openLogs": "Open logs folder",
@@ -6643,7 +6644,7 @@ export const en = {
   "error.restore.notDeleted": "“{name}” isn’t deleted, so it can’t be deleted permanently.",
   "error.history.gone": "That version is no longer kept.",
   "error.linkedFolder.inData":
-    "That’s IncarnaMind’s own data folder, or inside it. Choose a folder of your own.",
+    "That’s one of IncarnaMind’s own folders, or inside one. Choose a folder of your own.",
   "error.linkedFolder.keep": "IncarnaMind couldn’t tell which Documents to keep.",
   "error.linkedFolder.notThis":
     "That folder doesn’t hold “{name}”’s files. Choose the folder that does.",
@@ -9592,6 +9593,8 @@ export const en = {
   "noteAsk.mode.refused.other": "{agent} didn’t switch.",
   // A new conversation with the AI after the turns so far, which stay; also the line that marks it.
   "noteColumn.new": "New conversation",
+  "noteColumn.newBusy": "Wait for the reply, or press Stop, to start a new conversation",
+  "noteColumn.newEmpty": "This is already a new conversation",
   "noteColumn.moveLeft": "Move to the left",
   "noteColumn.moveDown": "Move back under the note",
   "noteColumn.copy": "Copy",
@@ -9799,6 +9802,10 @@ export const en = {
     "This version of {agent} can’t work in a note. Update it, then send it again.",
   "noteAsk.problem.bad-config":
     "OpenCode couldn’t start because OPENCODE_CONFIG_CONTENT isn’t valid JSON.",
+  "noteAsk.problem.folder":
+    "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
+  "noteAsk.problem.unmoved":
+    "This conversation’s files are still in the data folder and couldn’t be moved, so nothing was sent.",
   "noteAsk.problem.tools-unavailable":
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was sent.",
   "noteAsk.problem.unusable-path":
