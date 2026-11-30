@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { useLayoutEffect, useState } from "react";
-import { shownClaims } from "./claimChecks";
+import { claimByKey } from "./claimChecks";
 import { type Box, lineBoxes } from "./lineBoxes";
 
 const sameBoxes = (a: readonly Box[], b: readonly Box[]) =>
@@ -28,6 +28,7 @@ export function ClaimOutline({
   rangeOf,
 }: {
   editor: Editor;
+  /** The open card's mark (`markKeyOf`). */
   id?: string;
   rangeOf?(): { from: number; to: number; node?: true } | null;
   /** The margin layer, whose top left corner the boxes are measured from. */
@@ -42,7 +43,9 @@ export function ClaimOutline({
       if (editor.isDestroyed) return;
       const sentence = rangeOf
         ? rangeOf()
-        : shownClaims(editor.state).find((claim) => claim.check.id === id)?.sentence;
+        : id === undefined
+          ? null
+          : claimByKey(editor.state, id)?.sentence;
       if (!sentence) {
         setBoxes([]);
         return;

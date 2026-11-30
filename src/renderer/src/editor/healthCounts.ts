@@ -195,6 +195,49 @@ const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
   return holds;
 };
 
+/** A paragraph's sentence a check reads, its places counted from the paragraph's own position. */
+interface ParagraphSentence {
+  from: number;
+  to: number;
+  text: string;
+  cited: { attributes: CitationAttributes; at: number; pos: number }[];
+  hasFigures: boolean;
+  key: string;
+}
+
+/**
+ * Each paragraph's sentences, read once while the paragraph stays the same: the health is counted
+ * again after every change, and a synced change keeps every paragraph it didn't reach (#3943).
+ */
+const paragraphSentences = new WeakMap<ProseMirrorNode, readonly ParagraphSentence[]>();
+
+function sentencesOf(paragraph: ProseMirrorNode): readonly ParagraphSentence[] {
+  const known = paragraphSentences.get(paragraph);
+  if (known) return known;
+  const { sentences, inline } = claimPlaces(paragraph, 0, proposed);
+  const citations = inline.flatMap(({ node: child, at, pos: place }) =>
+    child.type.name === CITATION_NODE
+      ? [{ attributes: child.attrs as CitationAttributes, at, pos: place }]
+      : [],
+  );
+  const figures = inline.filter(({ node }) => node.type.name === CALCULATED_FIGURE_NODE);
+  const read = sentences.flatMap(({ from, to, start, end, text }) => {
+    const cited = citations.filter((each) => each.pos >= from && each.pos < to);
+    // As the core reads it: a sentence that only names its source is no check's (#3093).
+    if (
+      onlyNamesItsSource(
+        text,
+        cited.map((each) => each.attributes),
+      )
+    )
+      return [];
+    const hasFigures = figures.some(({ at }) => at >= start && at < end) || holdsFigures(text);
+    return [{ from, to, text, cited, hasFigures, key: sentenceKey(text) }];
+  });
+  paragraphSentences.set(paragraph, read);
+  return read;
+}
+
 function eachSentence(
   doc: ProseMirrorNode,
   input: SentenceInput,
@@ -255,37 +298,21 @@ function eachSentence(
     if (node.type.name !== "paragraph") return false;
     const blockId = doc.resolve(pos + 1).node(1).attrs[BLOCK_ID_ATTRIBUTE];
     const inUncheckedBlock = inBlocks(doc, pos, node, uncheckedBlocks);
-    const { sentences, inline } = claimPlaces(node, pos, proposed);
-    const citations = inline.flatMap(({ node: child, at, pos: place }) =>
-      child.type.name === CITATION_NODE
-        ? [{ attributes: child.attrs as CitationAttributes, at, pos: place }]
-        : [],
-    );
     const table = inTable(doc, pos);
     const value = table && inValueCell(doc, pos);
-    const figures = inline.filter(({ node }) => node.type.name === CALCULATED_FIGURE_NODE);
-    for (const span of sentences) {
-      const { from, to } = span;
-      const words = span.text;
-      const cited = citations.filter((each) => each.pos >= from && each.pos < to);
-      // As the core reads it: a sentence that only names its source is no check's (#3093).
-      if (
-        onlyNamesItsSource(
-          words,
-          cited.map((each) => each.attributes),
-        )
-      )
-        continue;
+    for (const sentence of sentencesOf(node)) {
+      const from = pos + sentence.from;
+      const to = pos + sentence.to;
+      const words = sentence.text;
+      const { hasFigures } = sentence;
       const claim = input.claims.find((each) => each.from < to && each.to > from) ?? null;
-      const hasFigures =
-        figures.some(({ at }) => at >= span.start && at < span.end) || holdsFigures(words);
       const state = checkedSentence({
         text: words,
         hasFigures,
         check: claim?.shown ?? null,
         // As the core sends it: a value cell's figure is never left out by another sentence's words.
         skipped:
-          (skipped.has(sentenceKey(words)) && !(value && hasFigures)) ||
+          (skipped.has(sentence.key) && !(value && hasFigures)) ||
           keptOn(input.omitted ?? [], { from, to, text: words }),
         kept: keptOn(kept, { from, to, text: words }),
       });
@@ -294,7 +321,7 @@ function eachSentence(
         to,
         text: words,
         claim,
-        citations: cited,
+        citations: sentence.cited.map((each) => ({ ...each, pos: pos + each.pos })),
         blockId,
         inTable: table,
         state,
