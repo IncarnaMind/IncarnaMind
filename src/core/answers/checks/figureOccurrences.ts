@@ -891,16 +891,7 @@ export function cellHeadings(
 ): { row?: string; column?: string } {
   const table = tableContext(element, layouts);
   if (!table?.place.value) return {};
-  const placed = table.layout.rows[table.place.row];
-  const rowParts =
-    table.place.column > 0
-      ? [placed?.section, table.place.rowLabel].filter(
-          (value, index, all): value is string => Boolean(value) && all.indexOf(value) === index,
-        )
-      : placed?.section
-        ? [placed.section]
-        : [];
-  const row = rowParts.join(" · ");
+  const row = table.place.column > 0 ? table.place.rowLabel : "";
   const column = table.place.columnLabel.split("\n").join(" · ");
   return { ...(row && { row }), ...(column && { column }) };
 }
@@ -952,9 +943,18 @@ export function sentenceContext(
     return { ...(heading && { heading }), ...(lead && { lead }) };
   }
   const cell = cellHeadings(element, layouts);
-  const row = cell.row ? clipSingle(cell.row, MAX_OUTSIDE_CONTEXT) : undefined;
-  const column = cell.column ? clipSingle(cell.column, MAX_OUTSIDE_CONTEXT) : undefined;
   const tbl = tableContext(element, layouts);
+  const placed = tbl?.place.value ? tbl.layout.rows[tbl.place.row] : undefined;
+  const rowText =
+    tbl?.place.value && tbl.place.column > 0
+      ? [placed?.section, tbl.place.rowLabel]
+          .filter(
+            (value, index, all): value is string => Boolean(value) && all.indexOf(value) === index,
+          )
+          .join(" · ")
+      : (cell.row ?? "");
+  const row = rowText ? clipSingle(rowText, MAX_OUTSIDE_CONTEXT) : undefined;
+  const column = cell.column ? clipSingle(cell.column, MAX_OUTSIDE_CONTEXT) : undefined;
   const before = block.nodeName === "table" ? block.prevSibling : null;
   const caption =
     tbl &&
