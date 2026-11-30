@@ -324,17 +324,26 @@ test("the marks of a table's cell follow their sentences when typing in the next
   );
   const tops = await lineTops(window);
 
-  // One word too long for its cell widens its column, which rewraps the cell beside it. The
-  // typed cell is the row's tallest, so the table keeps its height and nothing under it moves.
+  // A word typed on in its cell widens its column until the cell beside it rewraps, at a key that
+  // depends on the system's fonts. The typed cell is the row's tallest, so the table keeps its
+  // height and nothing under it moves. The marks are read as the key that rewraps it is drawn.
   await caretAt(window, "Ferry");
-  await window.keyboard.type("boatsleavethequaybeforedawn");
-  const typed = await drawnOffsets(window);
-  const lines = await lineTops(window);
+  let typed: Record<string, number> = {};
+  let lines: Record<string, number> = {};
+  for (const key of "boatsleavethequaybeforedawnandcomebackwhenthetideturnsatdusk") {
+    await window.keyboard.type(key);
+    typed = await drawnOffsets(window);
+    lines = await lineTops(window);
+    if ((lines[neap ?? ""] ?? 0) > (tops[neap ?? ""] ?? 0) + 8) break;
+  }
   expect(
     lines[neap ?? ""],
     "the cell beside it rewraps: its sentence starts lower",
   ).toBeGreaterThan((tops[neap ?? ""] ?? 0) + 8);
   expect(lines[harbour ?? ""], "the text under the table stays").toBe(tops[harbour ?? ""]);
+  expect(Object.keys(typed).sort(), "every sentence keeps its mark").toEqual(
+    Object.keys(before).sort(),
+  );
 
   // Marks of sentences on one line stand side by side, so where each belongs is where the margin
   // puts them when it places every mark afresh, as it does when the Note's pane widens. The page
