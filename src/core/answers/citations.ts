@@ -1233,7 +1233,16 @@ function recheckInCurrent(
         cited,
         found,
       );
-      return rowsSpan && input.location ? { ...checked, location: input.location } : checked;
+      const inputLocation = input.location;
+      const unchangedSpan =
+        rowsSpan &&
+        inputLocation?.kind === "rows" &&
+        !!input.contentHash &&
+        input.contentHash === contentHash &&
+        checked.location?.kind === "rows" &&
+        checked.location.sheet === inputLocation.sheet &&
+        checked.location.from === inputLocation.from;
+      return unchangedSpan && inputLocation ? { ...checked, location: inputLocation } : checked;
     }
   }
   return result({ check: "not-found", checkReason: "quote-not-on-pages" }, cited);

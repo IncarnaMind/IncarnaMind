@@ -85,7 +85,11 @@ import type { EstimatedRead } from "../../cost/meter";
 import { depositionMapper } from "../../documents/deposition";
 import type { Evidence, EvidenceScope } from "../../documents/evidence";
 import { parseCheckedDocument } from "../../documents/evidence";
-import type { VersionRetention } from "../../documents/retention";
+import {
+  type RetainVersion,
+  retainedVersionProblem,
+  type VersionRetention,
+} from "../../documents/retention";
 import type { WindowedPassage } from "../../documents/search";
 import { parseModel, parsePlace } from "../../edits";
 import {
@@ -887,10 +891,50 @@ export function createChecks(options: ChecksOptions) {
     if (!inventory.complete) {
       options.watch.log.warn("checks.evidenceInventoryIncomplete", { mindId: ownerId });
     }
-    options.retention.retain("check-result", ownerId, [
-      ...inventory.versions,
-      ...(!inventory.complete ? options.retention.retainedBy("check-result", ownerId) : []),
-    ]);
+    const valid: RetainVersion[] = [];
+    for (const version of inventory.versions) {
+      const problem = retainedVersionProblem(version);
+      if (problem) {
+        options.watch.log.warn("checks.retainEvidence.skipped", {
+          mindId: ownerId,
+          documentId: version.documentId,
+          reason: problem,
+        });
+        continue;
+      }
+      valid.push(version);
+    }
+    const prior = !inventory.complete
+      ? options.retention
+          .retainedBy("check-result", ownerId)
+          .filter((each) => retainedVersionProblem(each) === null)
+      : [];
+    options.retention.retain("check-result", ownerId, [...valid, ...prior]);
+  }
+
+  /**
+   * Persists `versions` for `ownerId` before any check mark citing them is written (#3961).
+   * Returns `{ ok: false, reason }` without throwing so a failed retain never strands a mark.
+   */
+  function keepEvidenceOn(
+    ownerId: string,
+    versions: readonly RetainVersion[],
+  ): { ok: true } | { ok: false; reason: string } {
+    if (versions.length === 0) return { ok: true };
+    try {
+      const existing = options.retention
+        .retainedBy("check-result", ownerId)
+        .filter((each) => retainedVersionProblem(each) === null);
+      options.retention.retain("check-result", ownerId, [...existing, ...versions]);
+      return { ok: true };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      options.watch.log.warn("checks.keepEvidence.failed", {
+        mindId: ownerId,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      return { ok: false, reason };
+    }
   }
 
   function retainEvidence(mindId: string): void {
@@ -1484,7 +1528,14 @@ export function createChecks(options: ChecksOptions) {
         undefined,
         false,
       ),
+    keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
+    onRetainError: (targetId, error) => {
+      options.watch.log.warn("checks.retainEvidence.failed", {
+        mindId: targetId,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    },
     now: options.now,
   });
 

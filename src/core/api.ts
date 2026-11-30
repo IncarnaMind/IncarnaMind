@@ -13568,6 +13568,10 @@ export type OwnAiCheckProblem =
   | "service"
   /** A check report was refused twice for the same reason and stopped (#3961). */
   | "refused"
+  /** Some marks landed, and a repeated refusal left other sentences not checked (#3961). */
+  | "partly-checked"
+  /** The note or task changed before results landed (#3961). */
+  | "changed"
   | "failed";
 
 /**
@@ -13603,12 +13607,19 @@ export interface OwnAiCheckEnd {
   unkept?: number;
 }
 
+/**
+ * How long a check asked of the User's own AI in its own chat stands before timing out (#3622, #3961).
+ */
+export const ASKED_CHECK_MS = 30 * 60_000;
+
 /** A check the User asked of their AI in its own chat ended (#3961). */
 export interface AskedCheckEnd {
   mindId: string;
   pairingId: string;
-  /** Set when the check ended after a repeated refusal. */
-  reason?: "refused";
+  /** Set when the check ended without landing every sentence. */
+  reason?: "refused" | "timeout";
+  /** What caused the repeated refusal when `reason === "refused"`. */
+  cause?: "changed" | "beyond-reach" | "failed";
   /** Sentences whose evidence couldn't be kept while the other marks landed. */
   unkept?: number;
 }
@@ -13701,7 +13712,7 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | Exclude<OwnAiCheckProblem, "reading">
+  | Exclude<OwnAiCheckProblem, "reading" | "partly-checked" | "changed">
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"

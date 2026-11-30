@@ -31,10 +31,15 @@ import {
   type Citation,
   type ClaimCheckAttributes,
   GENERATED_MARK,
+  MAX_CITED_PAGES,
   type OwnAiCheckEnd,
 } from "../../src/core/api";
 import { extractXlsx } from "../../src/core/documents/formats/xlsx";
-import { createVersionRetention, retainedVersionProblem } from "../../src/core/documents/retention";
+import {
+  createVersionRetention,
+  type RetainVersion,
+  retainedVersionProblem,
+} from "../../src/core/documents/retention";
 import { openDatabase } from "../../src/core/storage";
 import { cardStageOf, rowShownAt } from "../../src/renderer/src/editor/checkCardStage";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
@@ -43,12 +48,18 @@ import { noteStateOf } from "../../src/renderer/src/noteState";
 import { INLINE_CODE_MARK } from "../../src/shared/aiText";
 import { claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
-import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import {
+  agentsAdapter,
+  buildAgentShim,
+  connectLegacyAgent,
+  startAgentsCore,
+} from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
+  waitForDocuments,
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
@@ -119,7 +130,17 @@ function makeRunner(act: (agent: Agent, request: RunRequest) => Promise<RunEnd>)
   };
 }
 
-function makeDirectJudged(sentenceCount: number) {
+function makeDirectJudged(
+  sentenceCount: number,
+  hooks?: {
+    keepEvidence?: (
+      mindId: string,
+      versions: readonly RetainVersion[],
+    ) => { ok: true } | { ok: false; reason: string };
+    retainEvidence?: (mindId: string) => void;
+    onRetainError?: (mindId: string, error: unknown) => void;
+  },
+) {
   const ydoc = new Y.Doc();
   const fragment = ydoc.getXmlFragment("content");
   const settings = ydoc.getMap("settings");
@@ -162,9 +183,12 @@ function makeDirectJudged(sentenceCount: number) {
       evidence: result.verdict === "supported" ? result.evidence : null,
       checkedAt: at,
     }),
-    retainEvidence: () => {
+    ...(hooks?.keepEvidence && { keepEvidence: hooks.keepEvidence }),
+    retainEvidence: (mindId) => {
       retainCalls++;
+      hooks?.retainEvidence?.(mindId);
     },
+    ...(hooks?.onRetainError && { onRetainError: hooks.onRetainError }),
     now: () => new Date("2026-11-29T00:00:00.000Z"),
   });
   const goodCite: Citation = {
@@ -960,8 +984,8 @@ describe("Check integrity after marks (#3961)", () => {
     expect(healed12?.check.evidence?.pageTo).toBe(1);
   });
 
-  // protects=#3961 item 3 (per-sentence resets): success, different reason, different sentence, or an abandoned run each resets the per-sentence "refused twice" counter; fails_when=non-consecutive or cross-run failures prematurely end a sentence
-  it("resets per-sentence repeated-refusal counts on success, different reason, different sentence, or new run", () => {
+  // protects=#3961 items 3 & 6 (per-sentence resets): success on that sentence, a different reason on that sentence, or a new run resets its count, while a report on another sentence leaves it untouched; fails_when=an intervening report on another sentence wipes a sentence's history, or success/different reason/new run fails to reset it
+  it("resets per-sentence repeated-refusal counts on success, different reason, or new run while keeping other sentences untouched", () => {
     const { judged, goodCite } = makeDirectJudged(3);
     const reversed: Citation = { ...goodCite, pageFrom: 5, pageTo: 1 };
     const halfMissing: Citation = { ...goodCite, pageFrom: 3, pageTo: null };
@@ -969,7 +993,7 @@ describe("Check integrity after marks (#3961)", () => {
     if (!taskRes.ok) throw new Error("task failed");
     const task = taskRes.value.task;
 
-    // 1. Success in between resets: #1 reversed -> #2 good -> #1 reversed is still ended: false.
+    // 1. Success on the SAME sentence resets: #1 reversed -> #1 good -> #1 reversed stays ended: false.
     const a1 = judged.land(
       "mind-r",
       new Set(["doc-1"]),
@@ -986,7 +1010,7 @@ describe("Check integrity after marks (#3961)", () => {
       new Set(["doc-1"]),
       "Claude Code",
       task,
-      [{ n: 2, verdict: "supported", evidence: [goodCite], explanation: "Supported." }],
+      [{ n: 1, verdict: "supported", evidence: [goodCite], explanation: "Supported." }],
       null,
       undefined,
       "run-success",
@@ -1004,7 +1028,7 @@ describe("Check integrity after marks (#3961)", () => {
     );
     expect(a3.ok && a3.value.evidenceUnkept[0]?.ended).toBe(false);
 
-    // 2. Different sentence in between resets: #1 reversed -> #3 reversed -> #1 reversed stays ended: false.
+    // 2. Different sentence in between does NOT reset #1: #1 reversed (a3) -> #3 reversed -> #1 reversed -> ended: true.
     const b1 = judged.land(
       "mind-r",
       new Set(["doc-1"]),
@@ -1026,15 +1050,26 @@ describe("Check integrity after marks (#3961)", () => {
       undefined,
       "run-success",
     );
-    expect(b2.ok && b2.value.evidenceUnkept[0]?.ended).toBe(false);
+    expect(b2.ok && b2.value.evidenceUnkept[0]?.ended).toBe(true);
 
-    // 3. Different reason in between resets: #1 reversed -> #1 half-missing stays ended: false, then #1 half-missing again -> ended: true.
+    // 3. Different reason on the same sentence resets: #2 reversed -> #2 half-missing stays ended: false, then #2 half-missing again -> ended: true.
+    const c0 = judged.land(
+      "mind-r",
+      new Set(["doc-1"]),
+      "Claude Code",
+      task,
+      [{ n: 2, verdict: "supported", evidence: [reversed], explanation: "Supported." }],
+      null,
+      undefined,
+      "run-success",
+    );
+    expect(c0.ok && c0.value.evidenceUnkept[0]?.ended).toBe(false);
     const c1 = judged.land(
       "mind-r",
       new Set(["doc-1"]),
       "Claude Code",
       task,
-      [{ n: 1, verdict: "supported", evidence: [halfMissing], explanation: "Supported." }],
+      [{ n: 2, verdict: "supported", evidence: [halfMissing], explanation: "Supported." }],
       null,
       undefined,
       "run-success",
@@ -1045,7 +1080,7 @@ describe("Check integrity after marks (#3961)", () => {
       new Set(["doc-1"]),
       "Claude Code",
       task,
-      [{ n: 1, verdict: "supported", evidence: [halfMissing], explanation: "Supported." }],
+      [{ n: 2, verdict: "supported", evidence: [halfMissing], explanation: "Supported." }],
       null,
       undefined,
       "run-success",
@@ -1136,7 +1171,7 @@ describe("Check integrity after marks (#3961)", () => {
       mindId: mind.id,
       pairingId: claude.pairing.id,
       outcome: "failed",
-      problem: "refused",
+      problem: "failed",
     });
 
     await client.settled();
@@ -1259,8 +1294,9 @@ describe("Check integrity after marks (#3961)", () => {
     expect(ends[0]).toEqual({
       mindId: mind.id,
       pairingId: claude.pairing.id,
-      outcome: "landed",
-      problem: null,
+      outcome: "failed",
+      problem: "partly-checked",
+      unkept: 1,
     });
 
     await client.settled();
@@ -1564,8 +1600,15 @@ describe("Check integrity after marks (#3961)", () => {
     expect(runner1Attempts).toBe(2);
     expect(runner2Aborted).toBe(false);
     expect(runner2Marked).toBeGreaterThan(0);
-    expect(ends[0]?.outcome).toBe("landed");
-    expect(ends[0]?.problem).toBeNull();
+    // Runner 1 hit a repeated refusal on its 3-sentence batch while Runner 2 landed the other 17:
+    // ends partly checked with the exact unchecked count (3).
+    expect(ends[0]).toEqual({
+      mindId: mind.id,
+      pairingId: ends[0]?.pairingId,
+      outcome: "failed",
+      problem: "partly-checked",
+      unkept: 3,
+    });
   });
 
   // protects=#3961 item 4: AI feedback uses one period, names sentence, cite and next action; User strings do not blame the AI and explain other marks stand (EN & ZH); fails_when=punctuation, blame wording, or translations drift
@@ -1658,9 +1701,753 @@ describe("Check integrity after marks (#3961)", () => {
         pairingId: pairing.id,
         mindId: noteA.id,
         reason: "refused",
+        cause: "changed",
       });
     } finally {
       await agent.close();
     }
+  });
+
+  // protects=#3961 blocker (a): a stored legacy mark with a non-positive range (0..0) in a Note skips only that entry in retainEvidenceOn, logs checks.retainEvidence.skipped, and still retains evidence for a later Supported mark citing a new version; fails_when=0..0 throws for the whole list or leaves the new version unretained
+  it("retains evidence for a new Supported mark even when the Note holds a legacy 0..0 mark", async () => {
+    const dataDir = await createTempDataFolder();
+    const logLines: string[] = [];
+    const log = {
+      info: () => undefined,
+      warn: (event: string, data?: Record<string, unknown>) => {
+        logLines.push(`warn ${event} ${JSON.stringify(data ?? {})}`);
+      },
+      error: () => undefined,
+    };
+    const core = startCore(dataDir, { log, agents: await agentsAdapter(dataDir) });
+    try {
+      const sources = await createSourceFolder();
+      const docPath = await writeSourceFile(sources, "report.md", "Revenue was $100.");
+      const [doc] = await addAndProcess(core, [docPath]);
+      if (!doc?.contentHash) throw new Error("Document missing.");
+      const oldHash = doc.contentHash;
+
+      const folder = await core.createLibraryGroup({ name: "LegacyZero", description: "" });
+      await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [folder.id],
+      });
+
+      const mind = await core.createMind({ title: "Legacy zero mark", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [note("Old claim on zero range."), note("Revenue was $200.")]);
+      await client.settled();
+
+      // Inject a legacy 0..0 mark onto paragraph 1.
+      client.doc.transact(() => {
+        const firstBlock = client.blocks.get(0);
+        if (!(firstBlock instanceof Y.XmlElement)) throw new Error("First block missing.");
+        const legacyMark: ClaimCheckAttributes = {
+          id: "legacy-zero-mark",
+          request: "req-legacy",
+          action: "check-against-documents",
+          state: "supported",
+          reason: null,
+          detail: null,
+          providerId: null,
+          modelId: "Legacy",
+          text: "Old claim on zero range.",
+          evidence: {
+            passageId: "p-legacy",
+            documentId: doc.id,
+            documentName: doc.name,
+            contentHash: oldHash,
+            pageFrom: 0,
+            pageTo: 0,
+            location: null,
+            quote: "Revenue was $100.",
+            check: "found",
+            checkReason: null,
+          },
+          says: null,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: folder.id, widened: false },
+          versions: [{ documentId: doc.id, contentHash: oldHash }],
+          excluded: [],
+          checkedAt: "2026-01-01T00:00:00.000Z",
+        };
+        markSentence(firstBlock, 0, "Old claim on zero range.".length, legacyMark);
+      });
+      await client.settled();
+
+      // Update the document to a NEW version so the later check cites a brand-new contentHash.
+      await writeFile(docPath, "Revenue was $200.");
+      await core.reconcileDocuments();
+      await waitForDocuments(core, (docs) => {
+        const now = docs.find((d) => d.id === doc.id);
+        expect(now?.status).toBe("ready");
+        expect(now?.contentHash).not.toBe(oldHash);
+      });
+      const updated = (await core.listDocuments()).find((d) => d.id === doc.id);
+      const newHash = updated?.contentHash ?? "";
+      expect(newHash).not.toBe("");
+      expect(newHash).not.toBe(oldHash);
+
+      await core.askAgent({ pairingId: pairing.id, mindId: mind.id, ask: { kind: "check" } });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        const s2 = given.sentences.find((s) => s.text === "Revenue was $200.");
+        expect(s2).toBeDefined();
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Revenue $200" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [{ passageId: passages[0]?.passageId ?? "", quote: "Revenue was $200." }],
+            },
+          }),
+        );
+        const rep = structured<{ marked: number }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mind.id,
+              task: given.task,
+              results: [{ n: s2?.n, verdict: "supported", cites: [citations[0]?.cite ?? ""] }],
+            },
+          }),
+        );
+        expect(rep.marked).toBe(1);
+      } finally {
+        await agent.close();
+      }
+
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        const keptHashes = db
+          .all<{ content_hash: string }>(
+            "SELECT content_hash FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
+            [mind.id],
+          )
+          .map((row) => row.content_hash);
+        expect(keptHashes).toContain(newHash);
+      } finally {
+        db.close();
+      }
+      expect(logLines.some((line) => line.includes("checks.retainEvidence.skipped"))).toBe(true);
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 blocker (b): keep-before-write keeps evidence before any mark is written; if retain fails for result #5 in a batch of 10, the other 9 land Supported with kept evidence, #5 lands not-checked (evidence-unkept), and a throwing post-edit prune never throws after marks were written; fails_when=#5 lands Supported without kept evidence or report throws after writing
+  it("keeps evidence before writing marks so a single failing retain in a batch of 10 lands only that sentence not-checked without throwing", () => {
+    const keptHashes = new Set<string>();
+    const retainErrors: unknown[] = [];
+    const { fragment, judged, goodCite } = makeDirectJudged(10, {
+      keepEvidence: (_mindId, versions) => {
+        // Verify no Supported mark for any of these versions has been written yet.
+        const writtenHashes = new Set(
+          markedSentences(fragment)
+            .filter(({ check }) => check.state === "supported")
+            .map(({ check }) => check.evidence?.contentHash ?? ""),
+        );
+        for (const v of versions) {
+          expect(writtenHashes.has(v.contentHash)).toBe(false);
+        }
+        if (versions.some((v) => v.contentHash === "hash-fail-5")) {
+          return { ok: false, reason: "Simulated retain failure on sentence 5." };
+        }
+        for (const v of versions) keptHashes.add(v.contentHash);
+        return { ok: true };
+      },
+      retainEvidence: () => {
+        throw new Error("Post-edit prune failure must not throw after marks were written.");
+      },
+      onRetainError: (_mindId, error) => {
+        retainErrors.push(error);
+      },
+    });
+
+    const task = judged.task("mind-10", new Set(["doc-1"]));
+    expect(task.ok).toBe(true);
+    if (!task.ok) return;
+
+    const results = task.value.sentences.map(({ n }) => ({
+      n,
+      verdict: "supported" as const,
+      evidence: [
+        {
+          ...goodCite,
+          contentHash: n === 5 ? "hash-fail-5" : `hash-ok-${n}`,
+        },
+      ],
+      explanation: `Sentence ${n} is supported.`,
+    }));
+
+    const landed = judged.land("mind-10", new Set(["doc-1"]), "Claude", task.value.task, results);
+    expect(landed.ok).toBe(true);
+    if (!landed.ok) return;
+
+    expect(landed.value.marked).toBe(10);
+    expect(landed.value.unconfirmed).toEqual([]);
+    expect(landed.value.evidenceUnkept).toEqual([
+      {
+        n: 5,
+        cite: { document: "Doc", pageFrom: 1, pageTo: 1 },
+        reason: "Simulated retain failure on sentence 5.",
+        ended: true,
+      },
+    ]);
+    expect(retainErrors).toHaveLength(1);
+
+    const marks = markedSentences(fragment);
+    expect(marks).toHaveLength(10);
+    for (let i = 1; i <= 10; i++) {
+      const mark = marks.find(({ check }) => check.text === `Sentence ${i} states fact ${i}.`);
+      expect(mark).toBeDefined();
+      if (i === 5) {
+        expect(mark?.check.state).toBe("not-checked");
+        expect(mark?.check.reason).toBe("evidence-unkept");
+        expect(keptHashes.has("hash-fail-5")).toBe(false);
+      } else {
+        expect(mark?.check.state).toBe("supported");
+        expect(keptHashes.has(`hash-ok-${i}`)).toBe(true);
+      }
+    }
+  });
+
+  // protects=#3961 item 1: recheckCitation on moved spreadsheet rows below (1 Unit), at (2 Units), and above (>2 Units, rows 1000..1600) MAX_CITED_PAGES never answers found with stale rows; returns the present row (1050) when still in cited Units or not-found when shifted past pageTo; fails_when=above-limit rows return found with stale 1000..1600
+  it("returns present rows or not-found when rows shift below, at, and above MAX_CITED_PAGES", async () => {
+    const makeSheetRows = (prefixCount: number): (string | number)[][] => {
+      const rows: (string | number)[][] = [["Item", "Code", "Amount"]];
+      for (let i = 1; i <= prefixCount; i++) {
+        rows.push([`Inserted-${i}`, `INS-${i}`, i]);
+      }
+      for (let r = 2; r <= 2000; r++) {
+        rows.push([`RowItem-${r}`, `CODE-${String(r).padStart(4, "0")}`, r * 10]);
+      }
+      return rows;
+    };
+
+    const core = startCore(await createTempDataFolder());
+    try {
+      const sources = await createSourceFolder();
+      const wbPath = join(sources, "shifted.xlsx");
+      const originalBytes = xlsxOf([{ name: "Data", rows: makeSheetRows(0) }]);
+      await writeFile(wbPath, originalBytes);
+      const [wbDoc] = await addAndProcess(core, [wbPath]);
+      if (!wbDoc?.contentHash) throw new Error("Workbook missing.");
+      const oldHash = wbDoc.contentHash;
+      const oldUnits = (await extractXlsx(originalBytes)).units;
+
+      const unitHoldingRow = (row: number) =>
+        oldUnits.find(
+          (u) =>
+            u.kind === "rows" &&
+            u.label?.sheet === "Data" &&
+            (u.label.from ?? 0) <= row &&
+            (u.label.to ?? 0) >= row,
+        );
+      const u1000 = unitHoldingRow(1000);
+      const u1600 = unitHoldingRow(1600);
+      expect(u1000?.page).toBeDefined();
+      expect(u1600?.page).toBeDefined();
+      const page1000 = u1000?.page ?? 1;
+      const page1600 = u1600?.page ?? page1000 + 5;
+      expect(page1600 - page1000 + 1).toBeGreaterThan(MAX_CITED_PAGES);
+
+      const quote = "RowItem-1000\tCODE-1000\t10000";
+
+      // Insert 50 rows above row 1000 so RowItem-1000 moves from row 1000 to row 1050.
+      await writeFile(wbPath, xlsxOf([{ name: "Data", rows: makeSheetRows(50) }]));
+      await core.reconcileDocuments();
+      await waitForDocuments(core, (docs) => {
+        const now = docs.find((d) => d.id === wbDoc.id);
+        expect(now?.status).toBe("ready");
+        expect(now?.contentHash).not.toBe(oldHash);
+      });
+
+      const spans: Array<{
+        label: string;
+        pageFrom: number;
+        pageTo: number;
+        storedTo: number;
+      }> = [
+        {
+          label: "below MAX_CITED_PAGES (1 Unit)",
+          pageFrom: page1000,
+          pageTo: page1000,
+          storedTo: 1000,
+        },
+        {
+          label: "at MAX_CITED_PAGES (2 Units)",
+          pageFrom: page1000,
+          pageTo: page1000 + MAX_CITED_PAGES - 1,
+          storedTo: 1050,
+        },
+        {
+          label: "above MAX_CITED_PAGES (rows 1000..1600)",
+          pageFrom: page1000,
+          pageTo: page1600,
+          storedTo: 1600,
+        },
+      ];
+
+      for (const span of spans) {
+        const rechecked = await core.recheckCitation({
+          mindId: null,
+          documentId: wbDoc.id,
+          contentHash: oldHash,
+          quote,
+          pageFrom: span.pageFrom,
+          pageTo: span.pageTo,
+          location: { kind: "rows", sheet: "Data", from: 1000, to: span.storedTo },
+        });
+        if ("keptInside" in rechecked) throw new Error("Expected CitationRecheck.");
+        if (rechecked.check === "found") {
+          expect(rechecked.location, span.label).toEqual({
+            kind: "rows",
+            sheet: "Data",
+            from: 1050,
+            to: 1050,
+          });
+        } else {
+          expect(rechecked.check, span.label).toBe("not-found");
+        }
+      }
+
+      // Specifically verify the above-limit span returns present row 1050 (never stale 1000..1600).
+      const aboveRecheck = await core.recheckCitation({
+        mindId: null,
+        documentId: wbDoc.id,
+        contentHash: oldHash,
+        quote,
+        pageFrom: page1000,
+        pageTo: page1600,
+        location: { kind: "rows", sheet: "Data", from: 1000, to: 1600 },
+      });
+      if ("keptInside" in aboveRecheck) throw new Error("Expected CitationRecheck.");
+      expect(aboveRecheck.check).toBe("found");
+      expect(aboveRecheck.location).toEqual({ kind: "rows", sheet: "Data", from: 1050, to: 1050 });
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961 item 4: when worker 1 hits a repeated refusal on its sentence and worker 2 exits early leaving unrelated sentences unchecked, orphan recovery still runs to judge worker 2's leftovers without retrying worker 1's refused sentence; fails_when=!anyRefused blocks orphan recovery for all runs
+  it("recovers another runner's leftover sentences even after one runner hit a repeated refusal", async () => {
+    const SOURCE = Array.from({ length: 20 }, (_, i) => `Metric ${i + 1} equals ${i + 100}.`).join(
+      " ",
+    );
+    let runCount = 0;
+    let recoverySawSentences = 0;
+    const { promise: r1Refused, resolve: markR1Refused } = Promise.withResolvers<void>();
+
+    const runner = makeRunner(async (agent, request) => {
+      const id = ++runCount;
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      if (id === 1) {
+        // Worker 1 hits repeated refusal on its first sentence and gets aborted.
+        const firstN = given.sentences[0]?.n ?? 1;
+        for (let i = 0; i < 3 && !request.signal.aborted; i++) {
+          const msg = refusal(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: "stale-worker-1",
+                results: [{ n: firstN, verdict: "supported", cites: [] }],
+              },
+            }),
+          );
+          if (msg.includes(translate("en", "agents.problem.repeated"))) break;
+        }
+        markR1Refused();
+        return { kind: "finished", reply: "" };
+      }
+      if (id === 2) {
+        // Worker 2 draws its batch, waits for Worker 1's refusal, and exits early without reporting its batch!
+        await r1Refused;
+        return { kind: "finished", reply: "" };
+      }
+
+      // Recovery run (id >= 3) judges every remaining sentence cleanly.
+      const { passages } = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "Metric 1 Metric 20" } }),
+      );
+      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: {
+            citations: [{ passageId: passages[0]?.passageId ?? "", quote: SOURCE }],
+          },
+        }),
+      );
+      const token = citations[0]?.cite ?? "";
+      let batch = given;
+      while (batch.sentences.length > 0 && !request.signal.aborted) {
+        recoverySawSentences += batch.sentences.length;
+        const rep = structured<{
+          marked: number;
+          task?: string;
+          sentences?: { n: number; text: string }[];
+        }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: batch.task,
+              results: batch.sentences.map((s) => ({
+                n: s.n,
+                verdict: "supported",
+                cites: [token],
+              })),
+            },
+          }),
+        );
+        if (rep.task && rep.sentences && rep.sentences.length > 0) {
+          batch = { task: rep.task, sentences: rep.sentences };
+        } else {
+          break;
+        }
+      }
+      return { kind: "finished", reply: "Recovered." };
+    });
+
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: runner },
+      { modelSetUp: false },
+    );
+    const sources = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [await writeSourceFile(sources, "metrics.md", SOURCE)]);
+    if (!doc) throw new Error("Doc missing.");
+    const folder = await core.createLibraryGroup({ name: "OrphanRecovery", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: false,
+    });
+    const mind = await core.createMind({ title: "Twenty metrics", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(
+      client,
+      Array.from({ length: 20 }, (_, i) => note(`Metric ${i + 1} equals ${i + 100}.`)),
+    );
+    await client.settled();
+
+    const ends: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheck", (end) => ends.push(end));
+    await core.checkWithOwnAi(mind.id);
+    await expect.poll(() => ends.length, { timeout: 15_000 }).toBeGreaterThan(0);
+
+    // Recovery run started after the initial 2 runs and judged all 17 non-refused sentences
+    // (Worker 2's 3 leftovers + 14 undrawn), leaving only Worker 1's refused 3-sentence batch.
+    expect(runCount).toBeGreaterThanOrEqual(3);
+    expect(recoverySawSentences).toBe(17);
+    expect(ends[0]).toEqual({
+      mindId: mind.id,
+      pairingId: ends[0]?.pairingId,
+      outcome: "failed",
+      problem: "partly-checked",
+      unkept: 3,
+    });
+  });
+
+  // protects=#3961 item 5: a late repeated refusal belonging to Run 1 aborts ONLY Run 1's signal and never aborts Run 2 even when Run 2 is the only other active run; fails_when=onRepeated aborts a sibling run's signal
+  it("aborts only the reporting run on a late repeated refusal when two runs are active", async () => {
+    const SOURCE = Array.from({ length: 20 }, (_, i) => `Item ${i + 1} is ${i + 50}.`).join(" ");
+    let runCount = 0;
+    let run1Aborted = false;
+    let run2Aborted = false;
+    const { promise: run2Started, resolve: markRun2Started } = Promise.withResolvers<void>();
+    const { promise: run1Repeated, resolve: markRun1Repeated } = Promise.withResolvers<void>();
+
+    const runner = makeRunner(async (agent, request) => {
+      const id = ++runCount;
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      if (id === 1) {
+        // Wait until Run 2 is running, then trigger a late repeated refusal on Run 1.
+        await run2Started;
+        for (let i = 0; i < 3 && !request.signal.aborted; i++) {
+          const msg = refusal(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: "late-bad-task",
+                results: [{ n: given.sentences[0]?.n ?? 1, verdict: "supported", cites: [] }],
+              },
+            }),
+          );
+          if (msg.includes(translate("en", "agents.problem.repeated"))) break;
+        }
+        run1Aborted = request.signal.aborted;
+        markRun1Repeated();
+        return { kind: "finished", reply: "" };
+      }
+      if (id === 2) {
+        markRun2Started();
+        await run1Repeated;
+        // Run 2 must NOT be aborted by Run 1's repeated refusal.
+        run2Aborted = request.signal.aborted;
+      }
+      const { passages } = structured<{ passages: { passageId: string }[] }>(
+        await agent.callTool({ name: "search", arguments: { query: "Item 1 Item 20" } }),
+      );
+      const { citations } = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: {
+            citations: [{ passageId: passages[0]?.passageId ?? "", quote: SOURCE }],
+          },
+        }),
+      );
+      const token = citations[0]?.cite ?? "";
+      let batch = given;
+      while (batch.sentences.length > 0 && !request.signal.aborted) {
+        const rep = structured<{
+          marked: number;
+          task?: string;
+          sentences?: { n: number; text: string }[];
+        }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: batch.task,
+              results: batch.sentences.map((s) => ({
+                n: s.n,
+                verdict: "supported",
+                cites: [token],
+              })),
+            },
+          }),
+        );
+        if (rep.task && rep.sentences && rep.sentences.length > 0) {
+          batch = { task: rep.task, sentences: rep.sentences };
+        } else {
+          break;
+        }
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: runner },
+      { modelSetUp: false },
+    );
+    const sources = await createSourceFolder();
+    const [doc] = await addAndProcess(core, [await writeSourceFile(sources, "items.md", SOURCE)]);
+    if (!doc) throw new Error("Doc missing.");
+    const folder = await core.createLibraryGroup({ name: "LateRepeat", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+      propose: false,
+    });
+    const mind = await core.createMind({ title: "Twenty items", folderId: folder.id });
+    const client = await connectToMind(core, mind.id);
+    writeMind(
+      client,
+      Array.from({ length: 20 }, (_, i) => note(`Item ${i + 1} is ${i + 50}.`)),
+    );
+    await client.settled();
+
+    const ends: OwnAiCheckEnd[] = [];
+    core.on("agents.ownCheck", (end) => ends.push(end));
+    await core.checkWithOwnAi(mind.id);
+    await expect.poll(() => ends.length, { timeout: 15_000 }).toBeGreaterThan(0);
+
+    expect(run1Aborted).toBe(true);
+    expect(run2Aborted).toBe(false);
+  });
+
+  // protects=#3961 item 6: reporting another sentence (#58) between two identical bad-evidence reports of sentence #57 keeps #57's refusal history intact so its second bad report settles not-checked (evidence-unkept); fails_when=an intervening report on another sentence wipes #57's history
+  it("keeps per-sentence refusal history across intervening reports on other sentences", () => {
+    const { fragment, judged, goodCite } = makeDirectJudged(60);
+    const task = judged.task("mind-60", new Set(["doc-1"]));
+    expect(task.ok).toBe(true);
+    if (!task.ok) return;
+
+    const reversedCite: Citation = { ...goodCite, pageFrom: 5, pageTo: 1 };
+    const first57 = judged.land(
+      "mind-60",
+      new Set(["doc-1"]),
+      "Claude",
+      task.value.task,
+      [{ n: 57, verdict: "supported", evidence: [reversedCite], explanation: "Bad cite." }],
+      null,
+      undefined,
+      "run-60",
+    );
+    expect(first57.ok && first57.value.evidenceUnkept[0]?.ended).toBe(false);
+
+    // Intervening report on sentence #58 must NOT reset sentence #57's refusal count.
+    const report58 = judged.land(
+      "mind-60",
+      new Set(["doc-1"]),
+      "Claude",
+      task.value.task,
+      [{ n: 58, verdict: "supported", evidence: [goodCite], explanation: "Good cite." }],
+      null,
+      undefined,
+      "run-60",
+    );
+    expect(report58.ok && report58.value.marked).toBe(1);
+
+    const second57 = judged.land(
+      "mind-60",
+      new Set(["doc-1"]),
+      "Claude",
+      task.value.task,
+      [{ n: 57, verdict: "supported", evidence: [reversedCite], explanation: "Same bad cite." }],
+      null,
+      undefined,
+      "run-60",
+    );
+    expect(second57.ok && second57.value.evidenceUnkept[0]?.ended).toBe(true);
+    const mark57 = markedSentences(fragment).find(
+      ({ check }) => check.text === "Sentence 57 states fact 57.",
+    );
+    expect(mark57?.check.state).toBe("not-checked");
+    expect(mark57?.check.reason).toBe("evidence-unkept");
+  });
+
+  // protects=#3961 item 8: an unknown sentence number (999) in report_check is named in the answer rather than silently dropped; fails_when=n: 999 is ignored with no feedback
+  it("names an unknown sentence number in report_check instead of ignoring it silently", async () => {
+    const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
+    try {
+      const sources = await createSourceFolder();
+      const [doc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "fact.md", "Revenue was $100."),
+      ]);
+      if (!doc) throw new Error("Doc missing.");
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Desktop",
+        client: "claude-desktop",
+        folderIds: [ALL_SHARED_ID],
+      });
+      const mind = await core.createMind({ title: "Unknown n", folderId: null });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [note("Revenue was $100.")]);
+      await client.settled();
+
+      await core.askAgent({ pairingId: pairing.id, mindId: mind.id, ask: { kind: "check" } });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const given = structured<{ task: string; sentences: { n: number }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } }),
+        );
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Revenue $100" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [{ passageId: passages[0]?.passageId ?? "", quote: "Revenue was $100." }],
+            },
+          }),
+        );
+        const rep = structured<{ marked: number; next: string | null }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mind.id,
+              task: given.task,
+              results: [
+                { n: given.sentences[0]?.n, verdict: "supported", cites: [citations[0]?.cite] },
+                { n: 999, verdict: "supported", cites: [citations[0]?.cite] },
+              ],
+            },
+          }),
+        );
+        expect(rep.marked).toBe(1);
+        expect(rep.next).toContain("999");
+        expect(rep.next).toContain(
+          translate("en", "agents.check.unknownSentence.one", { sentences: "999" }),
+        );
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
+
+  // protects=#3961: finalizeUnkept without a share skips a sentence that received a newer settled verdict after the pending evidence failure; fails_when=finalizeUnkept overwrites the newer verdict with not-checked
+  it("does not overwrite a newer settled verdict when finalizeUnkept runs without a share", () => {
+    const { fragment, judged, goodCite } = makeDirectJudged(2);
+    const task = judged.task("mind-fin", new Set(["doc-1"]));
+    expect(task.ok).toBe(true);
+    if (!task.ok) return;
+
+    const reversedCite: Citation = { ...goodCite, pageFrom: 5, pageTo: 1 };
+    const first = judged.land(
+      "mind-fin",
+      new Set(["doc-1"]),
+      "Claude",
+      task.value.task,
+      [{ n: 1, verdict: "supported", evidence: [reversedCite], explanation: "Bad cite." }],
+      null,
+      undefined,
+      "run-a",
+    );
+    expect(first.ok && first.value.evidenceUnkept[0]?.ended).toBe(false);
+
+    // Another check (e.g. built-in check) lands a valid Supported mark on sentence 1.
+    const block = fragment.get(0);
+    if (!(block instanceof Y.XmlElement)) throw new Error("Block missing.");
+    markSentence(block, 0, "Sentence 1 states fact 1.".length, {
+      id: "newer-settled-mark",
+      request: "req-newer",
+      action: "check-against-documents",
+      state: "supported",
+      reason: null,
+      detail: null,
+      providerId: null,
+      modelId: "Built-in",
+      text: "Sentence 1 states fact 1.",
+      evidence: goodCite,
+      says: "Supported.",
+      unsupported: null,
+      calculation: null,
+      citedCaseUnchecked: false,
+      citedCaseFound: false,
+      scope: { folderId: null, widened: false },
+      versions: [{ documentId: "doc-1", contentHash: "hash-1" }],
+      excluded: [],
+      checkedAt: "2026-11-29T00:01:00.000Z",
+    });
+
+    const unkept = judged.finalizeUnkept("mind-fin", undefined, "run-a");
+    expect(unkept).toBe(0);
+    const mark = markedSentences(fragment).find(
+      ({ check }) => check.text === "Sentence 1 states fact 1.",
+    );
+    expect(mark?.check.state).toBe("supported");
+    expect(mark?.check.id).toBe("newer-settled-mark");
   });
 });

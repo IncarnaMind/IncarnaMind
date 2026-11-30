@@ -1820,4 +1820,140 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect([...lentForReplyCheck.mindIds]).toEqual([EXAMPLE]);
     expect(lentForReplyCheck.documentIds).toEqual(["credit-results"]);
   });
+
+  // protects=#3961 item 2: a search failure while drawing the next shared batch after landJudged wrote marks returns the committed report with the search failure named, and never counts toward report_check refusals; fails_when=drawShared rethrows after marks landed or increments report refusal count
+  it("returns the committed report and names the search failure when drawShared fails after marks land", async () => {
+    const note: Mind = {
+      id: "note-draw-fail",
+      title: "Draw fail note",
+      autoTitle: "",
+      kind: "note",
+      createdAt: AT,
+      updatedAt: AT,
+      folderId: "coast",
+    };
+    const share = {
+      all: new Set(["s1", "s2"]),
+      held: new Map<string, string>(),
+      landed: new Set<string>(),
+      unkept: new Set<string>(),
+      refused: new Set<string>(),
+      rechecked: new Set<string>(),
+      tasks: new Map<string, { numbers: number[]; lines: string[]; givenBack: boolean }>(),
+      left: 2,
+      next: 1,
+      every: false,
+    };
+    let searchCalls = 0;
+    let drawCalls = 0;
+    let refusalCalls = 0;
+    const reportedErrors: unknown[] = [];
+    const onRepeated = vi.fn();
+    const checkGrant: RunGrant = {
+      kind: "check",
+      mindId: note.id,
+      tools: CHECK_RUN_TOOLS,
+      share,
+      onRepeated,
+    };
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        minds: () => [note],
+        documentsIn: () => ["doc-1"],
+        libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
+          libraryLists({
+            source,
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
+            folderOf: new Map(),
+            tagNames: new Map(),
+            notes: mindIds.map((id) => ({ name: id, folderId: null })),
+          }),
+        search: async () => {
+          searchCalls += 1;
+          if (searchCalls >= 2) throw new Error("Search index failed.");
+          return [];
+        },
+        checkTask: (_mindId, _reach, _every, _lib, draw) => {
+          drawCalls += 1;
+          if (drawCalls === 1) {
+            draw?.share.tasks.set("t1", { numbers: [1], lines: ["s1"], givenBack: false });
+            draw?.share.held.set("s1", "t1");
+            if (draw) draw.share.left = 1;
+            return {
+              ok: true,
+              value: {
+                task: "t1",
+                sentences: [{ n: 1, text: "First sentence." }],
+                drawn: { cited: [[]], documentIds: ["doc-1"] },
+              },
+            };
+          }
+          draw?.share.tasks.set("t2", { numbers: [2], lines: ["s2"], givenBack: false });
+          draw?.share.held.set("s2", "t2");
+          if (draw) draw.share.left = 0;
+          return {
+            ok: true,
+            value: {
+              task: "t2",
+              sentences: [{ n: 2, text: "Second sentence." }],
+              drawn: { cited: [[]], documentIds: ["doc-1"] },
+            },
+          };
+        },
+        giveBack: (task, currentShare) => {
+          const entry = currentShare.tasks.get(task);
+          if (entry) entry.givenBack = true;
+          for (const [line, holder] of currentShare.held) {
+            if (holder === task) {
+              currentShare.held.delete(line);
+              currentShare.left += 1;
+            }
+          }
+        },
+        landJudged: () => ({
+          ok: true,
+          value: {
+            marked: 1,
+            unconfirmed: [],
+            unreported: [],
+            unknown: [],
+            changesNotKept: [],
+            explainIn: null,
+            evidenceUnkept: [],
+          },
+        }),
+        askedChecks: {
+          holds: () => false,
+          end: () => undefined,
+          recordReportRefusal: () => ++refusalCalls,
+          clearReportRefusals: () => undefined,
+        },
+        reportError: (error) => {
+          reportedErrors.push(error);
+        },
+      },
+      checkGrant,
+    );
+
+    const drawn = await access.checkMindYourself({ mindId: note.id });
+    expect(drawn.task).toBe("t1");
+
+    // Batch 1 lands cleanly, then drawing batch 2 fails in search: the report must succeed with
+    // marked: 1, name the search failure in `next`, give back t2, and never count as a refusal.
+    const reported = await access.reportCheck({
+      mindId: note.id,
+      task: "t1",
+      results: [{ n: 1, verdict: "not found", explanation: "Not in source." }],
+    });
+    expect(reported.marked).toBe(1);
+    expect(reported.unconfirmed).toEqual([]);
+    expect(reported.unreported).toEqual([]);
+    expect(reported.next).toContain(translate("en", "agents.check.nextDrawFailed"));
+    expect(refusalCalls).toBe(0);
+    expect(onRepeated).not.toHaveBeenCalled();
+    expect(reportedErrors).toHaveLength(1);
+    expect(share.tasks.get("t2")?.givenBack).toBe(true);
+  });
 });

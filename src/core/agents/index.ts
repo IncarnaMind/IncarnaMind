@@ -39,6 +39,7 @@ import {
   type AgentSettings,
   type AgentToolName,
   ALL_SHARED_ID,
+  type AskedCheckEnd,
   type ConnectedAgent,
   type DataKind,
   type Effect,
@@ -68,6 +69,7 @@ import {
 } from "./access";
 import {
   CHECK_RUN_TOOLS,
+  type CheckRun,
   CONVERSATION_TOOLS,
   type ConversationHears,
   type ConversationRun,
@@ -232,12 +234,7 @@ export interface AgentsOptions {
   /** A request to the User's own AI was made or read (#3419). */
   requested(request: AgentRequest): void;
   /** A check the User asked of their AI in its own chat ended (#3961). */
-  askedCheckEnded?(end: {
-    pairingId: string;
-    mindId: string;
-    reason?: "refused";
-    unkept?: number;
-  }): void;
+  askedCheckEnded?(end: AskedCheckEnd): void;
   reportError(error: unknown): void;
 }
 
@@ -1334,7 +1331,7 @@ export function createAgents(options: AgentsOptions) {
       mindId: string,
       stopped?: () => boolean,
       share?: CheckShare,
-      onRepeated?: () => void,
+      onRepeated?: CheckRun["onRepeated"],
     ): { launch: AgentLaunch; end(): Promise<void> } {
       askedChecks.withdraw(mindId);
       return grantFor(pairingId, {
@@ -1356,7 +1353,7 @@ export function createAgents(options: AgentsOptions) {
       turnId: string,
       scopeMindId: string,
       stopped?: () => boolean,
-      onRepeated?: () => void,
+      onRepeated?: CheckRun["onRepeated"],
     ): { launch: AgentLaunch; end(): Promise<void> } {
       const targetId = replyTargetId(turnId);
       askedChecks.withdraw(targetId);
@@ -1522,6 +1519,7 @@ export function createAgents(options: AgentsOptions) {
       if (closed) return;
       closed = true;
       closing.abort();
+      askedChecks.close();
       const stopping = listener;
       listener = null;
       // Release the listening socket before yielding so a restart on the same data folder

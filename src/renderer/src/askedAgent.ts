@@ -15,16 +15,17 @@
  * stopped it, or it failed, which the line then says.
  */
 import { create } from "zustand";
-import type {
-  AgentActivity,
-  AgentPairing,
-  AskedCheckEnd,
-  ChatReadiness,
-  OrganizeTarget,
-  OwnAiCheckEnd,
-  OwnAiCheckProblem,
-  OwnAiCheckProgress,
-  OwnAiCheckStarted,
+import {
+  type AgentActivity,
+  type AgentPairing,
+  ASKED_CHECK_MS,
+  type AskedCheckEnd,
+  type ChatReadiness,
+  type OrganizeTarget,
+  type OwnAiCheckEnd,
+  type OwnAiCheckProblem,
+  type OwnAiCheckProgress,
+  type OwnAiCheckStarted,
 } from "../../core/api";
 import { hasListName } from "./components/agents/agentWords";
 import { core } from "./core";
@@ -84,17 +85,45 @@ export const useAgentAsked = create<{ byKey: Readonly<Record<string, AgentAsked>
 }));
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const limitTimers = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> }>();
 let listening = false;
 
 function put(key: string, asked: AgentAsked | null): void {
   clearTimeout(timers.get(key));
   timers.delete(key);
+  const activeLimit =
+    asked !== null &&
+    asked.for.kind === "check" &&
+    !asked.background &&
+    !["landed", "failed"].includes(asked.state);
+  const existingLimit = limitTimers.get(key);
+  if (!activeLimit || (existingLimit && existingLimit.at !== asked.at)) {
+    clearTimeout(existingLimit?.timer);
+    limitTimers.delete(key);
+  }
   useAgentAsked.setState(({ byKey }) => {
     const next = { ...byKey };
     if (asked) next[key] = asked;
     else delete next[key];
     return { byKey: next };
   });
+  if (activeLimit && !limitTimers.has(key)) {
+    const askedAt = Date.parse(asked.at);
+    const delay = Number.isFinite(askedAt)
+      ? Math.max(0, askedAt + ASKED_CHECK_MS - Date.now())
+      : ASKED_CHECK_MS;
+    const at = asked.at;
+    limitTimers.set(key, {
+      at,
+      timer: setTimeout(() => {
+        limitTimers.delete(key);
+        const now = useAgentAsked.getState().byKey[key];
+        if (now && !now.background && now.at === at && !["landed", "failed"].includes(now.state)) {
+          put(key, { ...now, state: "failed", problem: { problem: "timeout" } });
+        }
+      }, delay),
+    });
+  }
   // A run in the background says itself when it ends: it never reads as quiet.
   if (!asked || asked.background || ["quiet", "landed", "failed"].includes(asked.state)) return;
   timers.set(
@@ -193,7 +222,7 @@ function heard(activity: AgentActivity): void {
         ...asked,
         seen: true,
         state: "failed",
-        problem: { problem: activity.problem === "outside-scope" ? "beyond-reach" : "refused" },
+        problem: { problem: activity.problem === "outside-scope" ? "beyond-reach" : "failed" },
       });
     } else if (asked.state !== "landed" && (asked.seen || about(activity, asked)))
       put(key, { ...asked, seen: true, state: "working" });
@@ -221,7 +250,14 @@ function ended(end: OwnAiCheckEnd): void {
   const now = useAgentAsked.getState().byKey[key];
   if (!now?.background || now.agent.id !== end.pairingId) return;
   if (end.outcome === "failed") {
-    put(key, { ...now, state: "failed", problem: { problem: end.problem ?? "failed" } });
+    put(key, {
+      ...now,
+      state: "failed",
+      problem: {
+        problem: end.problem ?? "failed",
+        ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
+      },
+    });
     return;
   }
   if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
@@ -236,14 +272,23 @@ function heardAskedCheckEnded(end: AskedCheckEnd): void {
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
   if (!now || now.background || now.agent.id !== end.pairingId) return;
-  if ((end.unkept !== undefined && end.unkept > 0) || end.reason === "refused") {
+  if (end.reason === "timeout") {
+    put(key, { ...now, state: "failed", problem: { problem: "timeout" } });
+    return;
+  }
+  if (end.unkept !== undefined && end.unkept > 0) {
     put(key, {
       ...now,
       state: "failed",
-      problem: {
-        problem: "refused",
-        ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
-      },
+      problem: { problem: "refused", count: end.unkept },
+    });
+    return;
+  }
+  if (end.reason === "refused") {
+    put(key, {
+      ...now,
+      state: "failed",
+      problem: { problem: end.cause ?? "failed" },
     });
     return;
   }
@@ -387,11 +432,15 @@ export function useAskedAgent(
   const problemKey =
     problem === "signed-out" && now.agent.client !== "claude-code"
       ? "agents.ownCheck.problem.signed-out.other"
-      : problem === "refused" && count === 1
-        ? "agents.ownCheck.problem.refused.one"
-        : problem === "refused" && count !== undefined && count > 1
-          ? "agents.ownCheck.problem.refused.many"
-          : (`agents.ownCheck.problem.${problem}` as const);
+      : problem === "timeout" && !now.background
+        ? "agents.asked.problem.timeout"
+        : (problem === "refused" || problem === "partly-checked") && count === 1
+          ? (`agents.ownCheck.problem.${problem}.one` as const)
+          : (problem === "refused" || problem === "partly-checked") &&
+              count !== undefined &&
+              count > 1
+            ? (`agents.ownCheck.problem.${problem}.many` as const)
+            : (`agents.ownCheck.problem.${problem}` as const);
   const words =
     now.state === "failed"
       ? t(problemKey, {
@@ -406,7 +455,7 @@ export function useAskedAgent(
           ? t(WORKING[now.for.kind], { agent })
           : t("agents.asked.quiet", { agent });
   const short =
-    now.state === "failed" && problem === "refused"
+    now.state === "failed" && (problem === "refused" || problem === "partly-checked")
       ? t("agents.asked.short.unkept")
       : t(`agents.asked.short.${now.state}`, { agent });
   return { asked: now, words, short };

@@ -8832,7 +8832,11 @@ export const en = {
   "agents.check.evidenceUnkept":
     "Sentence {n} wasn’t marked because {cite} couldn’t be kept; cite that passage again with cite or run_analysis, then report sentence {n} again.",
   "agents.check.evidenceUnkept.ended":
-    "Sentence {n} was marked not checked because {cite} couldn’t be kept twice in a row; continue with any remaining sentences.",
+    "Sentence {n} was marked not checked because {cite} couldn’t be kept; continue with any remaining sentences.",
+  "agents.check.unknownSentence.one": "Sentence {sentences} is not in this check.",
+  "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
+  "agents.check.nextDrawFailed":
+    "Your report landed, but searching Documents for the next sentences failed; call check_mind_yourself to continue.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
   "agents.check.nothingLeft":
     "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
@@ -9411,6 +9415,8 @@ export const en = {
   "agents.asked.short.failed": "{agent} stopped",
   "agents.asked.short.unkept": "Partly checked",
   "agents.asked.short.unavailable": "Couldn’t check",
+  "agents.asked.problem.timeout":
+    "{agent} took longer than 30 minutes, so the check stopped. Try again.",
   "agents.ownCheck.openSettings": "Open Settings",
   "agents.ownCheck.problem.signed-out": "{agent} isn’t signed in on this computer.",
   "agents.ownCheck.problem.signed-out.other":
@@ -9446,6 +9452,13 @@ export const en = {
     "IncarnaMind couldn’t keep the evidence for 1 sentence. The other marks stand.",
   "agents.ownCheck.problem.refused.many":
     "IncarnaMind couldn’t keep the evidence for {count} sentences. The other marks stand.",
+  "agents.ownCheck.problem.partly-checked":
+    "Part of this check didn’t finish. The other marks stand. Try again.",
+  "agents.ownCheck.problem.partly-checked.one":
+    "1 sentence wasn’t checked. The other marks stand. Try again.",
+  "agents.ownCheck.problem.partly-checked.many":
+    "{count} sentences weren’t checked. The other marks stand. Try again.",
+  "agents.ownCheck.problem.changed": "The note changed while {agent} was checking it. Try again.",
   "agents.ownCheck.problem.failed": "{agent} stopped before it finished. Try again.",
   // A check run on Codex stopped by its watch, or ended by its service with no category (#3639).
   "agents.ownCheck.problem.outside":

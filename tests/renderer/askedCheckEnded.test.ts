@@ -7,7 +7,7 @@ import { DOMParser } from "linkedom";
 import type { ComponentType } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
-import { type AgentPairing, ALL_SHARED_ID } from "../../src/core/api";
+import { type AgentPairing, ALL_SHARED_ID, ASKED_CHECK_MS } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -209,8 +209,96 @@ describe("asked-in-chat check stops showing working when the core ends the ask (
 
     const line = host.querySelector('[data-testid="checks-asked"]');
     expect(line?.getAttribute("data-state")).toBe("failed");
-    expect(line?.textContent).toBe(translate("en", "agents.ownCheck.problem.refused"));
+    expect(line?.textContent).toBe(
+      translate("en", "agents.ownCheck.problem.changed", { agent: "Claude Desktop" }),
+    );
+    expect(line?.textContent).not.toContain("evidence");
     expect(host.textContent).toContain(translate("en", "agents.asked.tryAgain"));
+  });
+
+  // protects=#3961 item 7: when a link check passes its 30-minute ask limit before the last batch lands, the asked line leaves working and shows the 30-minute timeout words with Try again; fails_when=the line stays working forever after 30 minutes
+  test("stops showing working with 30-minute timeout wording when the ask limit passes before the last batch", async () => {
+    const { core, pairing, mind, agent, host } = await setup();
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [note("Revenue was $100. Costs were $40.")]);
+    await client.settled();
+
+    const at = new Date().toISOString();
+    await core.askAgent({ pairingId: pairing.id, mindId: mind.id, ask: { kind: "check" } });
+    await act(async () => {
+      rememberAsked(pairing, { kind: "check", mindId: mind.id }, { copied: false, at });
+    });
+
+    await act(async () => {
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: mind.id } });
+    });
+    expect(host.querySelector('[data-testid="checks-asked"]')?.getAttribute("data-state")).toBe(
+      "working",
+    );
+
+    // Core ends the ask on timeout (e.g. when the 30-minute limit passes).
+    await act(async () => {
+      for (const each of listening) {
+        if (each.event === "agents.askedCheckEnded") {
+          each.listener({
+            pairingId: pairing.id,
+            mindId: mind.id,
+            reason: "timeout",
+          } as never);
+        }
+      }
+    });
+
+    const line = host.querySelector('[data-testid="checks-asked"]');
+    expect(line?.getAttribute("data-state")).toBe("failed");
+    expect(line?.textContent).toBe(
+      translate("en", "agents.asked.problem.timeout", { agent: "Claude Desktop" }),
+    );
+    expect(host.textContent).toContain(translate("en", "agents.asked.tryAgain"));
+
+    // Also verify the renderer's own 30-minute deadline timer ends an active working ask even if
+    // the AI never calls another tool.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const startIso = new Date().toISOString();
+      await act(async () => {
+        rememberAsked(pairing, { kind: "check", mindId: mind.id }, { copied: false, at: startIso });
+      });
+      await act(async () => {
+        for (const each of listening) {
+          if (each.event === "agents.activity") {
+            each.listener({
+              id: "act-limit-1",
+              pairingId: pairing.id,
+              tool: "check_mind_yourself",
+              summary: "Asked check",
+              outcome: "done",
+              problem: null,
+              count: 2,
+              request: null,
+              documentIds: [],
+              effects: [{ action: "read", scope: { kind: "mind", mindId: mind.id } }],
+              durationMs: 5,
+              at: new Date(Date.now() + 1_000).toISOString(),
+            } as never);
+          }
+        }
+      });
+      expect(host.querySelector('[data-testid="checks-asked"]')?.getAttribute("data-state")).toBe(
+        "working",
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(ASKED_CHECK_MS + 1);
+      });
+      const timedOut = host.querySelector('[data-testid="checks-asked"]');
+      expect(timedOut?.getAttribute("data-state")).toBe("failed");
+      expect(timedOut?.textContent).toBe(
+        translate("en", "agents.asked.problem.timeout", { agent: "Claude Desktop" }),
+      );
+      expect(host.textContent).toContain(translate("en", "agents.asked.tryAgain"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // protects=#3961 item 5: when an asked-in-chat check finishes cleanly, the asked line clears immediately; fails_when=the line stays working after report_check ends the ask

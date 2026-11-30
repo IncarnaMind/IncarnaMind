@@ -131,6 +131,7 @@ import { type Looking, lookingText } from "./ask";
 import {
   type AskedChecks,
   type CallHears,
+  type CheckRefusalCause,
   type RunGrant,
   replyTurnIdOf,
   type SelectedInBlock,
@@ -3383,7 +3384,7 @@ export function createAgentAccess(
         if (refused && error.message === t("agents.check.reading")) throw error;
         const message = refused ? error.message : t("agents.problem.failed");
         const taskKey = typeof taskInput === "string" ? taskInput.trim() : "";
-        const sentenceNumbers = Array.isArray(resultsInput)
+        const numericSentenceNumbers = Array.isArray(resultsInput)
           ? [
               ...new Set(
                 resultsInput
@@ -3393,10 +3394,9 @@ export function createAgentAccess(
                   )
                   .map((each) => each.n),
               ),
-            ]
-              .sort((a, b) => a - b)
-              .join(",")
-          : "";
+            ].sort((a, b) => a - b)
+          : [];
+        const sentenceNumbers = numericSentenceNumbers.join(",");
         const reasonKey =
           problem === "changed"
             ? `${problem}\0${taskKey}\0${sentenceNumbers}\0${message}`
@@ -3409,12 +3409,25 @@ export function createAgentAccess(
             runScope,
           );
           if (count >= 2) {
+            const cause: CheckRefusalCause =
+              problem === "changed"
+                ? "changed"
+                : problem === "outside-scope"
+                  ? "beyond-reach"
+                  : "failed";
             const unkept = deps.finalizeUnkept?.(targetId, undefined, runScope) ?? 0;
             deps.askedChecks.end(pairing.id, targetId, {
               reason: "refused",
+              cause,
               ...(unkept > 0 && { unkept }),
             });
-            if (grant?.kind === "check") grant.onRepeated?.();
+            if (grant?.kind === "check") {
+              grant.onRepeated?.({
+                cause,
+                tasks: [...tasksGiven],
+                numbers: numericSentenceNumbers,
+              });
+            }
             throw new AgentRefusedError("repeated", `${message} ${t("agents.problem.repeated")}`);
           }
         }
@@ -6217,8 +6230,15 @@ export function createAgentAccess(
             throw notJudged(landed.reason, mind);
           }
           deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
-          const { marked, unconfirmed, unreported, changesNotKept, explainIn, evidenceUnkept } =
-            landed.value;
+          const {
+            marked,
+            unconfirmed,
+            unreported,
+            unknown,
+            changesNotKept,
+            explainIn,
+            evidenceUnkept,
+          } = landed.value;
           // Told to report again what didn't land, the agent keeps the ask until nothing is left.
           const again = unconfirmed.length > 0 || unreported.length > 0;
           if (!again && explainIn === null) {
@@ -6250,6 +6270,16 @@ export function createAgentAccess(
           });
           const lines = [
             ...evidenceLines,
+            ...(unknown.length > 0
+              ? [
+                  t(
+                    unknown.length === 1
+                      ? "agents.check.unknownSentence.one"
+                      : "agents.check.unknownSentence",
+                    { sentences: unitsOf(unknown.map(String), deps.language()) },
+                  ),
+                ]
+              : []),
             ...(again
               ? [
                   share
@@ -6283,19 +6313,37 @@ export function createAgentAccess(
             }),
           ];
           // Only the task held now draws more, not a report again on an earlier one (#3946).
-          const more =
-            share && task === heldTask
-              ? await drawShared(
-                  pairing,
-                  mind.id,
-                  share,
-                  false,
-                  DRAWN_RESULT_BYTES -
-                    bytesOf({ marked, unconfirmed, unreported, next: lines.join("\n") }) -
-                    2_000,
-                )
-              : null;
+          // Marks already landed: a search failure while drawing the next batch must never turn
+          // this report into a refusal or count toward the repeat rule (#3961).
+          let more: Awaited<ReturnType<typeof drawShared>> | null = null;
+          let drawError: string | null = null;
+          if (share && task === heldTask) {
+            try {
+              more = await drawShared(
+                pairing,
+                mind.id,
+                share,
+                false,
+                DRAWN_RESULT_BYTES -
+                  bytesOf({ marked, unconfirmed, unreported, next: lines.join("\n") }) -
+                  2_000,
+              );
+            } catch (error) {
+              if (error instanceof StoppedCall) throw error;
+              if (error instanceof AgentRefusedError) {
+                drawError = error.message;
+              } else {
+                deps.reportError(error);
+                drawError = t("agents.check.nextDrawFailed");
+              }
+            }
+          }
           notStopped(hears);
+          if (drawError !== null) {
+            lines.push(drawError);
+          } else if (more !== null && !more.ok) {
+            lines.push(notJudged(more.reason, mind).message);
+          }
           const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
           if (next) lines.push(t("agents.check.more"));
           return {

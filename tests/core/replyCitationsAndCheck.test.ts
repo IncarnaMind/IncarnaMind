@@ -947,7 +947,11 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
 
     expect(unsavedEvents).toEqual([]);
     expect(ctx.log.lines).toContain(
-      `warn checks.retainEvidence.failed ${JSON.stringify({ mindId: ctx.mindId, error: "InvalidInputError" })}`,
+      `warn checks.retainEvidence.skipped ${JSON.stringify({
+        mindId: ctx.mindId,
+        documentId: ctx.report.id,
+        reason: "Retained Units are a first and a last Unit number, from 1, or both null.",
+      })}`,
     );
 
     const retainedAfter = queryDatabase<{ content_hash: string }>(

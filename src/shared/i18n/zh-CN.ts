@@ -8255,7 +8255,11 @@ export const zhCN = {
   "agents.check.evidenceUnkept":
     "第 {n} 句尚未标记，因为{cite}无法保留；请用 cite 或 run_analysis 重新引用该段落，再重新交回第 {n} 句。",
   "agents.check.evidenceUnkept.ended":
-    "第 {n} 句已标为未核对，因为{cite}连续两次无法保留；请继续处理其余句子。",
+    "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
+  "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
+  "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
+  "agents.check.nextDrawFailed":
+    "这次交回的结果已写入，但搜索文档以加载下一批句子失败；请调用 check_mind_yourself 继续。",
   "agents.check.results": "请提供 results：每个句子一条结果，最多 {max} 条。",
   "agents.check.nothingLeft":
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",
@@ -8784,6 +8788,7 @@ export const zhCN = {
   "agents.asked.short.failed": "{agent}已停止",
   "agents.asked.short.unkept": "部分未核对",
   "agents.asked.short.unavailable": "无法核对",
+  "agents.asked.problem.timeout": "{agent} 超过 30 分钟仍未完成，核对已停止。再试一次。",
   "agents.ownCheck.openSettings": "打开设置",
   "agents.ownCheck.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "agents.ownCheck.problem.signed-out.other":
@@ -8811,6 +8816,11 @@ export const zhCN = {
   "agents.ownCheck.problem.refused.one": "IncarnaMind 未能保留 1 句的依据。其余标记保持不变。",
   "agents.ownCheck.problem.refused.many":
     "IncarnaMind 未能保留 {count} 句的依据。其余标记保持不变。",
+  "agents.ownCheck.problem.partly-checked": "部分核对未能完成。其余标记保持不变。再试一次。",
+  "agents.ownCheck.problem.partly-checked.one": "有 1 句未能核对。其余标记保持不变。再试一次。",
+  "agents.ownCheck.problem.partly-checked.many":
+    "有 {count} 句未能核对。其余标记保持不变。再试一次。",
+  "agents.ownCheck.problem.changed": "核对期间笔记已改动，{agent} 已停止。再试一次。",
   "agents.ownCheck.problem.failed": "{agent} 未完成就停止了。再试一次。",
   "agents.ownCheck.problem.outside":
     "{agent} 要执行这次核对以外的操作，已停止。在 {agent} 中打开这次核对。",
