@@ -3517,6 +3517,7 @@ export function createCore(adapters: CoreAdapters): Core {
       sortTimeLimit: adapters.contradictionWatch.sortTimeLimit,
     }),
     mindFolder: (mindId) => minds.get(mindId).folderId,
+    mindTitle: (mindId) => mindName(minds.get(mindId)),
     walledFolder,
     walledDocument,
     walledFolderName,
@@ -7828,17 +7829,26 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated) =>
-      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated),
-    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated) =>
-      agents.replyCheckGrant(pairingId, turnId, scopeMindId, stopped, called, onRepeated),
+    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix) =>
+      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated, runPrefix),
+    replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated, runPrefix) =>
+      agents.replyCheckGrant(
+        pairingId,
+        turnId,
+        scopeMindId,
+        stopped,
+        called,
+        onRepeated,
+        runPrefix,
+      ),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
     stillReading: (mindId) => checks.stillReading(mindId),
     toJudge: (mindId) => checks.toJudgeOutside(mindId),
     progress: (mindId, share) => checks.progressOutside(mindId, share),
-    finalizeUnkept: (mindId, share) => checks.finalizeUnkeptOutside(mindId, share),
+    finalizeUnkept: (mindId, share, runPrefix) =>
+      checks.finalizeUnkeptOutside(mindId, share, runPrefix),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     started: (event) => {

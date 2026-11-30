@@ -9009,6 +9009,14 @@ export const en = {
   // An outside agent checks a note it wrote with its own model (#3342).
   "agents.check.taskChanged":
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
+  "agents.check.framingChanged":
+    "Context above sentences {sentences} changed before this report, so those results weren’t kept. Call check_mind_yourself again for them.",
+  "agents.check.framingChanged.one":
+    "Context above sentence {sentences} changed before this report, so that result wasn’t kept. Call check_mind_yourself again for it.",
+  "agents.check.framingChanged.shared":
+    "Context above sentences {sentences} changed before this report, so those results weren’t kept; draw them again.",
+  "agents.check.framingChanged.shared.one":
+    "Context above sentence {sentences} changed before this report, so that result wasn’t kept; draw it again.",
   "agents.check.evidenceCite.unit": "the citation on “{document}” (unit {from})",
   "agents.check.evidenceCite.units": "the citation on “{document}” (units {from}–{to})",
   "agents.check.evidenceCite.incomplete": "the citation on “{document}” (incomplete unit range)",
