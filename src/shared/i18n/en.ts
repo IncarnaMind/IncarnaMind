@@ -9588,6 +9588,8 @@ export const en = {
   "noteAsk.mode.refused.other": "{agent} didn’t switch.",
   // A new conversation with the AI after the turns so far, which stay; also the line that marks it.
   "noteColumn.new": "New conversation",
+  "noteColumn.newBusy": "Wait for the reply, or press Stop, to start a new conversation",
+  "noteColumn.newEmpty": "This is already a new conversation",
   "noteColumn.moveLeft": "Move to the left",
   "noteColumn.moveDown": "Move back under the note",
   "noteColumn.copy": "Copy",
