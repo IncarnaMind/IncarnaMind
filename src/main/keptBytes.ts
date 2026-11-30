@@ -24,10 +24,15 @@ export interface KeptBytes {
   /**
    * What the conversation keeps of a step (`ownAiConversations`): a step of words, which words
    * that go on from the last step's only grow; a step of the AI's own work, once for its id; a
-   * call's whole input, for what the line names; the models offered, in place of those before.
+   * call of IncarnaMind's server, as `called`; the models offered, in place of those before.
    * Of the rest it keeps one at a time, or nothing.
    */
   told(step: OwnAiProgress): void;
+  /**
+   * A call of IncarnaMind's server, of which the conversation keeps a step once the server hears
+   * it: its whole input counts, for what the line names, and the words after it make a new step.
+   */
+  called(input?: Record<string, unknown>): void;
   /** A new request in the same run: what the last one kept no longer counts; what is held still does. */
   reset(): void;
   /** Reads a message, counted whole as `bytes` unless null: what `read` keeps of it counts already. */
@@ -65,6 +70,10 @@ export function keptBytes(max: number): KeptBytes {
     bytes += more;
     wordsCounted += more;
   };
+  const called = (input?: Record<string, unknown>) => {
+    words = null;
+    if (input) add(JSON.stringify(input));
+  };
   return {
     max,
     get over() {
@@ -72,6 +81,7 @@ export function keptBytes(max: number): KeptBytes {
     },
     add,
     hold,
+    called,
     told(step) {
       switch (step.kind) {
         case "said":
@@ -84,7 +94,7 @@ export function keptBytes(max: number): KeptBytes {
           add(`${step.id}${JSON.stringify(step.action)}`);
           return;
         case "tool":
-          if (step.input) add(JSON.stringify(step.input));
+          called(step.input);
           return;
         case "models":
           hold("models", bytesOf(JSON.stringify(step.models)));

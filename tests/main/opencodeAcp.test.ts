@@ -701,9 +701,14 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     });
   });
 
-  // protects=what IncarnaMind keeps of OpenCode's updates counts where it is kept: each call's record, a call it never started included, with every key its updates pile on it, and each line of words between calls, while nothing of another session on the same connection counts (#3955); fails_when=a stream of updates grows what IncarnaMind holds without bound, or another session's updates cut the request off
+  // protects=what IncarnaMind keeps of OpenCode's updates counts where it is kept: each call's record, a call it never started included, with every key its updates pile on it, each line of words between calls, and the input of each call of IncarnaMind's server, whose step the server keeps, while nothing of another session on the same connection counts (#3955); fails_when=a stream of updates grows what IncarnaMind holds without bound, or another session's updates cut the request off
   it("counts each call's record and each line of words as they are kept, and nothing of another session", async () => {
-    for (const each of ["conv-unseen-calls", "conv-piled-keys", "conv-words-between-calls"]) {
+    for (const each of [
+      "conv-unseen-calls",
+      "conv-piled-keys",
+      "conv-words-between-calls",
+      "conv-our-calls",
+    ]) {
       await mode(each);
       expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
         kind: "failed",
@@ -714,6 +719,11 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
       kind: "finished",
       reply: "Done beside another session.",
+    });
+    await mode("conv-our-calls-few");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Searched.",
     });
   });
 

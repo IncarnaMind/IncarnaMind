@@ -504,6 +504,25 @@ async function runPrompt(promptMode, promptText) {
     return { stopReason: "end_turn" };
   }
 
+  if (promptMode === "conv-our-calls" || promptMode === "conv-our-calls-few") {
+    // Calls of IncarnaMind's server, each a step the server keeps once it hears it (#3955).
+    for (let n = 0; n < (promptMode === "conv-our-calls" ? 200 : 20); n++) {
+      const toolCallId = `call-ours-${n}`;
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "incarnamind_note_search",
+        kind: "other",
+        status: "in_progress",
+        name: "incarnamind_note_search",
+        rawInput: { query: `${n} `.padEnd(1_000, "q") },
+      });
+      sendUpdate({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+    }
+    sendText("Searched.");
+    return { stopReason: "end_turn" };
+  }
+
   if (promptMode === "conv-piled-keys") {
     // One call whose updates each bring keys of OpenCode's own, which pile up on what is kept of it.
     const toolCallId = "call-piled";

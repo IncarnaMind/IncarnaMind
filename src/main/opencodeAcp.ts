@@ -604,7 +604,11 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
           });
           return;
         }
-        if (isOnlyOurOpenCodeServer(merged, SERVER)) return;
+        if (isOnlyOurOpenCodeServer(merged, SERVER)) {
+          // OpenCode tells the conversation no step of it: its step is the one the server keeps.
+          kept.called(object(merged.rawInput));
+          return;
+        }
         const action = actionOfOpenCodeTool(merged, places, steering, SERVER);
         if (action) {
           progress?.({
@@ -638,10 +642,11 @@ export async function runOpenCodeConversation(run: OpenCodeConversation): Promis
       kept,
       lineMaxBytes: MAX_LINE_BYTES,
       // What IncarnaMind keeps whole of OpenCode's messages (#3955): a question while it waits.
-      // Each call's record counts while it is kept (`keepCall`), and the steps and words of the
-      // conversation as they are told; the rest is read and let go: a call's end and what it
-      // returned, the thinking as it comes past a few thousand characters, what answers
-      // IncarnaMind's own requests, every other update, and another session's.
+      // Each call's record counts while it is kept (`keepCall`), each call of IncarnaMind's server
+      // as its step, and the steps and words of the conversation as they are told; the rest is
+      // read and let go: a call's end and what it returned, the thinking as it comes past a few
+      // thousand characters, what answers IncarnaMind's own requests, every other update, and
+      // another session's.
       counted: (message) => text(message.method) === "session/request_permission",
       stallMs: run.stallMs,
       busy: () => {
