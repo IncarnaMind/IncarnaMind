@@ -123,6 +123,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   "tools-unavailable": "tools-unavailable",
   "unusable-path": "unusable-path",
   other: "failed",
+  "too-much": "too-much",
 };
 
 /**
@@ -1533,7 +1534,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const outcomeOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> =>
       end.kind === "failed"
         ? {
-            state: "failed",
+            // What it made or changed stays: the request is told as landed, with why it stopped (#3955).
+            state: landedIn(of) ? "landed" : "failed",
             problem: end.reason === "lost-conversation" ? "failed" : PROBLEM_OF[end.reason],
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
@@ -1544,6 +1546,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * words and changed nothing, which the User is told rather than shown an empty reply (#3897).
      */
     const answeredOf = (of: Taken, end: OwnAiEnd): Pick<NoteTurnEvent, "state" | "problem"> => {
+      // Ended early after its words (#3955): what it changed lands with why, and with nothing
+      // changed it failed, its words kept, so that sending it again never writes twice.
+      if (end.kind === "finished" && end.endedBy !== undefined) {
+        const problem = end.endedBy === "lost-conversation" ? "failed" : PROBLEM_OF[end.endedBy];
+        return changedNothing(of) && end.endedAtAsk !== true
+          ? { state: "failed", problem }
+          : { state: "landed", problem };
+      }
       const outcome = outcomeOf(of, end);
       if (outcome.state === "landed" && end.kind === "finished" && end.stoppedAnswering) {
         return end.reply.trim() === "" && changedNothing(of)
@@ -1581,7 +1591,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       newest?: string,
     ) => {
       if (current === of) current = null;
-      if (outcome.state === "failed") {
+      if (outcome.state === "failed" || outcome.problem !== null) {
         options.log.warn("agents.ownAiConversation.ended", {
           problem: outcome.problem ?? "failed",
         });
@@ -3079,12 +3089,13 @@ const taking = (turnId: string, startedAt: string): Taken => ({
 const LOOKS = new Set(["read", "web", "search", "other"]);
 const RAN = new Set(["once", "suggested", "request"]);
 
+/** Whether a request made, changed or saved something in IncarnaMind: a Note, a change, a file. */
+const landedIn = (of: Taken) =>
+  of.wrote || of.applied.length > 0 || of.waiting.size > 0 || of.made.length > 0;
+
 /** Whether a request changed, made or saved nothing, in IncarnaMind or with a tool of the AI's own. */
 const changedNothing = (of: Taken) =>
-  !of.wrote &&
-  of.applied.length === 0 &&
-  of.waiting.size === 0 &&
-  of.made.length === 0 &&
+  !landedIn(of) &&
   of.steps.every(
     (step) =>
       step.kind !== "own" ||

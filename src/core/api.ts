@@ -13577,6 +13577,8 @@ export type OwnAiCheckProblem =
   | "unreadable"
   /** Its service ended the request with an error it didn't name: a sign-in or a plan's limit, say. */
   | "service"
+  /** It printed more of one request than IncarnaMind keeps, and was stopped (#3955). */
+  | "too-much"
   | "failed";
 
 /**
@@ -13608,6 +13610,8 @@ export interface OwnAiCheckEnd {
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
   problem: OwnAiCheckProblem | null;
+  /** It failed after some of its marks landed, which stay, with sentences still to check (#3955). */
+  marked?: true;
 }
 
 /** How far a check on the User's own AI has come: `done` of the `total` sentences it judges (#3946). */
@@ -13650,6 +13654,8 @@ export interface ReplyCheckEnd {
   pairingId: string;
   outcome: "landed" | "stopped" | "failed";
   problem: OwnAiCheckProblem | null;
+  /** As a Note's check's (`OwnAiCheckEnd`). */
+  marked?: true;
 }
 
 /**

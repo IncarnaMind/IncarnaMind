@@ -2382,7 +2382,7 @@ export function createAgentAccess(
       }
       const heard = { ...activity, ...(saved && { saved }) };
       if (hears) hears.called(heard);
-      else if (grant?.kind === "conversation") grant.called?.(heard);
+      else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
     };
     let pairing: AdmittedPairing;
     if (grant?.kind === "check" && grant.stopped?.()) {

@@ -1107,6 +1107,79 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
   });
 
+  // protects=a request whose AI changed the Note, or wrote a page, before a limit stopped it lands with that work and why it stopped, kept with the conversation; one that changed nothing before the same limit still fails (#3955); fails_when=the User reads "stopped before it finished" with Try again, which makes it again, over work that is there
+  it("lands what a request did before a limit stopped it, with why it stopped", async () => {
+    const changing = runner(async (agent, request) => {
+      await rewrite(agent, mindIdOf(request), [[FARES, FARES.toUpperCase()]]);
+      return { kind: "failed", reason: "too-much" };
+    });
+    const changed = await written(changing.adapter);
+    const convId = convOf(
+      await changed.core.askInNote({ mindId: changed.mindId, words: "in capitals" }),
+    );
+    const end = await changed.ended();
+    expect(end).toMatchObject({ state: "landed", problem: "too-much" });
+    expect(end?.applied.map((each) => each.mindId)).toEqual([changed.mindId]);
+    expect(await changed.core.noteConversation(convId)).toMatchObject([
+      { outcome: "landed", problem: "too-much" },
+    ]);
+
+    const publishing = runner(async (agent) => {
+      await agent.callTool({ name: "publish_canvas", arguments: PAGE });
+      return { kind: "failed", reason: "timeout" };
+    });
+    const published = await written(publishing.adapter);
+    await published.core.askInNote({ mindId: published.mindId, words: "make a page of it" });
+    expect(await published.ended()).toMatchObject({ state: "landed", problem: "timeout" });
+
+    const idle = runner(async () => ({ kind: "failed", reason: "too-much" }));
+    const nothing = await written(idle.adapter);
+    await nothing.core.askInNote({ mindId: nothing.mindId, words: "in capitals" });
+    expect(await nothing.ended()).toMatchObject({ state: "failed", problem: "too-much" });
+  });
+
+  // protects=a request whose AI said it waits on work in the background, then failed in the turn it took up once that work ended, is never a finished answer: with nothing changed it fails with its own problem, its words still shown, and Try again; with a change made it lands with why it ended early, with no Try again to make the change twice; a limit that ended it while the work still ran, with nothing changed, fails with that limit's own problem, its words still shown (#3955); fails_when=the User reads "I'll report its output when it finishes" as the answer, a second press writes twice, or the line says the work was stopped where the run kept too much
+  it("ends a request whose turn failed after its words early, never as their answer", async () => {
+    const WAITING = "Started in the background; I'll report its output when it finishes.";
+    const idle = runner(async () => ({ kind: "finished", reply: WAITING, endedBy: "other" }));
+    const nothing = await written(idle.adapter);
+    const convId = convOf(
+      await nothing.core.askInNote({ mindId: nothing.mindId, words: "count the late crossings" }),
+    );
+    expect(await nothing.ended()).toMatchObject({
+      state: "failed",
+      problem: "failed",
+      reply: WAITING,
+    });
+    expect(await nothing.core.noteConversation(convId)).toMatchObject([
+      { outcome: "failed", problem: "failed", reply: WAITING },
+    ]);
+
+    const changing = runner(async (agent, request) => {
+      await rewrite(agent, mindIdOf(request), [[FARES, FARES.toUpperCase()]]);
+      return { kind: "finished", reply: WAITING, endedBy: "service" };
+    });
+    const changed = await written(changing.adapter);
+    await changed.core.askInNote({ mindId: changed.mindId, words: "in capitals" });
+    const end = await changed.ended();
+    expect(end).toMatchObject({ state: "landed", problem: "service", reply: WAITING });
+    expect(end?.applied.map((each) => each.mindId)).toEqual([changed.mindId]);
+
+    const running = runner(async () => ({
+      kind: "finished",
+      reply: WAITING,
+      backgroundStopped: true,
+      endedBy: "too-much",
+    }));
+    const kept = await written(running.adapter);
+    await kept.core.askInNote({ mindId: kept.mindId, words: "count the late crossings" });
+    expect(await kept.ended()).toMatchObject({
+      state: "failed",
+      problem: "too-much",
+      reply: WAITING,
+    });
+  });
+
   // protects=backgroundNoReply fails a run ONLY when it said nothing at all and changed nothing; an honest read-only answer given before helpers closed lands normally, and a queued follow-up message sent while helpers run is never lost when a turn fails (#3976); fails_when=an honest read-only answer is marked failed or a follow-up message is dropped on failure
   it("fails on backgroundNoReply only when the run said nothing at all, and preserves queued messages on failure", async () => {
     const interim = "Here is the read-only summary from the documents.";

@@ -4,7 +4,7 @@
  * whether Claude Code is there and signed in. A small Node program stands in for `claude`.
  */
 import { spawn as spawnNode } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   chmod,
   link,
@@ -24,6 +24,7 @@ import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
 import { runClaudeCodeTurn } from "../../src/main/claudeCode";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
+import { keptBytes } from "../../src/main/keptBytes";
 import { createOwnAi, createOwnAiWhenPlaced } from "../../src/main/ownAi";
 
 /** The conversations whose move out of the data folder never ends, as on a disk that stops answering. */
@@ -1017,7 +1018,7 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
         if (counted > 0) say({ type: "assistant", message: { content: [{ type: "text", text: "a".repeat(counted) }] } });
         const step = 200;
         for (let left = raw; left > 0; left -= step) {
-          say({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "b".repeat(Math.min(step, left)) } } });
+          say({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "b".repeat(Math.min(step, left)) } } });
         }
       };
       let first = null;
@@ -1075,15 +1076,15 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     }
   };
 
-  // protects=the counted and streamed output caps reset per request on Claude Code (including when R1 sits just below the cap as M2's echo arrives), while a late request printing past its own cap still stops (#3815); fails_when=a late request hits the output cap from earlier turns' bytes or prints past its own cap
-  it("counts counted and streamed output caps per request on Claude Code", async () => {
-    // Mid-turn: both counted (1,500 + 1,500 > 2,600) and raw (5,500 + 5,500 > 10,400) reset cleanly.
+  // protects=what is kept of a run resets per request on Claude Code (including when R1 sits just below the cap as M2's echo arrives), its thinking as it comes never counts, while a late request keeping past its own cap still stops with its own reason (#3815, #3955); fails_when=a late request hits the output cap from earlier turns' bytes or keeps past its own cap
+  it("counts what is kept of each request on Claude Code", async () => {
+    // Mid-turn: what is kept (1,500 + 1,500 > 2,600) resets; the thinking as it comes never counts.
     expect((await runBytes("step", 1_500, 5_500, 1_500, 5_500)).end).toEqual({
       kind: "finished",
       reply: "Second bytes done.",
     });
-    // Boundary: R1 right under maxRunBytes (~2,505 of 2,600 bytes) when M2's ~140-byte echo arrives.
-    expect((await runBytes("step", 1_700, 0, 1_500, 0)).end).toEqual({
+    // Boundary: R1 right under maxRunBytes (~2,570 of 2,600 bytes) when M2's echo arrives.
+    expect((await runBytes("step", 2_500, 0, 1_500, 0)).end).toEqual({
       kind: "finished",
       reply: "Second bytes done.",
     });
@@ -1097,7 +1098,7 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     // Late request exceeding its own cap still stops cleanly.
     expect((await runBytes("step", 1_000, 0, 3_000, 0)).end).toEqual({
       kind: "failed",
-      reason: "other",
+      reason: "too-much",
     });
   }, 20_000);
 
@@ -1273,9 +1274,12 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
       }
     };
 
-    expect(await runWith("before-answer")).toEqual({ kind: "failed", reason: "other" });
-    expect(await runWith("after-answer-notification")).toEqual({ kind: "failed", reason: "other" });
-    expect(await runWith("missed-echo")).toEqual({ kind: "failed", reason: "other" });
+    expect(await runWith("before-answer")).toEqual({ kind: "failed", reason: "too-much" });
+    expect(await runWith("after-answer-notification")).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
+    expect(await runWith("missed-echo")).toEqual({ kind: "failed", reason: "too-much" });
   }, 30_000);
 
   // protects=Stop after a real late-request reset on Claude Code still ends the run at once (#3815); fails_when=Stop stalls after a reset
@@ -3573,6 +3577,81 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
       expect(run.end).toEqual({ kind: "finished", reply: "Checked." });
     });
 
+    // protects=a model that thinks for ten minutes, its ticks and its thinking as it comes 20 MiB and more of the stream, as Claude Code 2.1.332 on DeepSeek prints them, ends with its answer (#3955); fails_when=thinking time counts towards what a run may keep, and a long honest run is cut off as "stopped before it finished"
+    it("lets a run think for ten minutes, 20 MiB of it, and end with its answer", async () => {
+      ownClock();
+      const folder = await mkdtemp(join(tmpdir(), "own-ai-thinking-"));
+      onTestFinished(() => rm(folder, { recursive: true, force: true }));
+      const next = join(folder, "next");
+      const printed = join(folder, "printed");
+      const finish = join(folder, "finish");
+      const tick = {
+        type: "system",
+        subtype: "thinking_tokens",
+        estimated_tokens: 41_250,
+        session_id: "9c1e3a5b-7d2f-4b6a-8c0e-4f6a8b0c2d1e",
+        uuid: "5b7d9f1a-3c5e-4a7b-9c1d-3e5f7a9b1c3d",
+      };
+      const delta = {
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "thinking_delta", thinking: "t".repeat(120) },
+        },
+      };
+      // What Claude Code sends once a block of thinking ends: the whole of it, with no words.
+      const THOUGHT = 200_000;
+      const thought = (thinking: string) => ({
+        type: "assistant",
+        message: { content: [{ type: "thinking", thinking, signature: "s" }] },
+      });
+      const pairs = 6_000;
+      const rounds = 10;
+      const perRound =
+        pairs *
+          (Buffer.byteLength(JSON.stringify(tick)) + Buffer.byteLength(JSON.stringify(delta))) +
+        Buffer.byteLength(JSON.stringify(thought("t".repeat(THOUGHT))));
+      expect(perRound * rounds).toBeGreaterThan(20 * 1024 * 1024);
+      const answer = { type: "assistant", message: { content: [{ type: "text", text: "Done." }] } };
+      useClaude({
+        run: session(
+          [started],
+          false,
+          `const fs = require("node:fs");
+          const pair = ${JSON.stringify(`${JSON.stringify(tick)}\n${JSON.stringify(delta)}\n`)};
+          const whole = JSON.stringify(${JSON.stringify(thought(""))}).replace('"thinking":""', '"thinking":"' + "t".repeat(${THOUGHT}) + '"');
+          const round = pair.repeat(${pairs}) + whole + "\\n";
+          let n = 0;
+          setInterval(() => {
+            if (fs.existsSync(${JSON.stringify(next)})) {
+              fs.unlinkSync(${JSON.stringify(next)});
+              const at = ++n;
+              process.stdout.write(round, () => fs.writeFileSync(${JSON.stringify(printed)}, String(at)));
+            }
+            if (fs.existsSync(${JSON.stringify(finish)})) {
+              console.log(${JSON.stringify(JSON.stringify(answer))});
+              console.log(${JSON.stringify(JSON.stringify(done))});
+              process.exit(0);
+            }
+          }, 10);`,
+        ),
+      });
+      const steps: unknown[] = [];
+      const run = watched(check(steps));
+      await until(begun(steps));
+      for (let round = 1; round <= rounds; round++) {
+        await pass(MINUTE);
+        await writeFile(next, "");
+        await until(() => existsSync(printed) && readFileSync(printed, "utf8") === String(round));
+        await lettingIn();
+      }
+      expect(run.end).toBe("running");
+      await writeFile(finish, "");
+      await until(() => run.end !== "running");
+      expect(run.end).toEqual({ kind: "finished", reply: "Checked." });
+    }, 120_000);
+
     const KEY = "3e5a7c9b-1d2f-4a6b-8c0e-2f4a6b8c0d1e";
     /**
      * A conversation's Claude Code that, once the prompt comes, calls `call` and asks about it when
@@ -3633,6 +3712,42 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
       name: "Bash",
       input: { command: "npm run build", ...input },
     });
+
+    // protects=pictures in the results of a run's own Tools, more of them than all a run may keep, are read and let go and the request ends with its answer; a Tool's long text result is let go the same way (#3955); fails_when=a request that reads a deck's slide pictures is cut off as "stopped before it finished"
+    it("reads past several MiB of pictures in its Tools' results", async () => {
+      // As large as the largest picture a real run's Read gave back, a slide of a deck.
+      const PICTURE = 400 * 1024;
+      const PICTURES = 24;
+      const TEXT = 145 * 1024;
+      expect(PICTURES * PICTURE + 4 * TEXT).toBeGreaterThan(9 * 1024 * 1024);
+      useClaude({
+        run: `
+          const lines = require("node:readline").createInterface({ input: process.stdin });
+          const say = (value) => console.log(JSON.stringify(value));
+          lines.on("line", (line) => {
+            const v = JSON.parse(line);
+            if (v.type === "control_request") {
+              say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+                response: { models: [], current_permission_mode: "default", ...${HOOKS_TAKEN} } } });
+            } else if (v.type === "user") {
+              say({ type: "system", subtype: "init", session_id: "s1", permissionMode: "default", model: "claude-haiku-5-5",
+                tools: ["Read", "mcp__incarnamind__read_mind"], mcp_servers: [{ name: "incarnamind", status: "connected" }] });
+              for (let n = 0; n < ${PICTURES}; n++) {
+                say({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_" + n, name: "Read",
+                  input: { file_path: "slide-" + n + ".png" } }] } });
+                say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_" + n,
+                  content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(${PICTURE}) } }] }] } });
+              }
+              for (let n = 0; n < 4; n++)
+                say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_t", content: "w".repeat(${TEXT}) }] } });
+              say({ type: "assistant", message: { content: [{ type: "text", text: "The deck is made." }] } });
+              say({ type: "result", subtype: "success", is_error: false, result: "The deck is made." });
+            }
+          });
+        `,
+      });
+      expect(await converse([], {})).toEqual({ kind: "finished", reply: "The deck is made." });
+    }, 30_000);
 
     // protects=a question waiting on the User is not the AI getting nowhere: however long the card stays open, past the stall limit and the run's own working limit, the run waits, and goes on once answered; fails_when=a card the User hasn't answered yet ends the run, or its wait counts towards the run's limit
     it("waits on a question as long as the User takes, past every limit", async () => {
@@ -3751,18 +3866,14 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
         console.log(JSON.stringify(${JSON.stringify(done)}));`,
       ),
     });
-    await expect(ask()).resolves.toEqual({ kind: "failed", reason: "other" });
+    await expect(ask()).resolves.toEqual({ kind: "failed", reason: "too-much" });
   });
 
-  // protects=a streamed run IncarnaMind cut off at the limit of all it may print ends as cut off, though its end came in the same block as what passed the limit; fails_when=a run it stopped reads as finished
+  // protects=a streamed run IncarnaMind cut off at the limit of what it keeps ends as cut off, though its end came in the same block as what passed the limit; fails_when=a run it stopped reads as finished
   it("ends a run cut off at its limit as cut off, though its end came in the same block", async () => {
     const piece = JSON.stringify({
-      type: "stream_event",
-      event: {
-        type: "content_block_delta",
-        index: 0,
-        delta: { type: "text_delta", text: "x".repeat(200) },
-      },
+      type: "assistant",
+      message: { content: [{ type: "text", text: "x".repeat(200) }] },
     });
     // One write: the block that passes the limit holds the run's end as well.
     const burst = `${Array.from({ length: 50 }, () => piece).join("\n")}\n${JSON.stringify(done)}\n`;
@@ -3778,16 +3889,30 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
           systemPrompt: INSTRUCTIONS,
           prompt: "Check the note.",
           signal: new AbortController().signal,
-          maxResponseBytes,
+          kept: keptBytes(maxResponseBytes),
           partial: true,
           server: { configFile, name: "incarnamind", tools: "all" },
         });
       await expect(turn(100_000)).resolves.toMatchObject({ type: "result", subtype: "success" });
-      await expect(turn(1_000)).rejects.toThrow("printed more than IncarnaMind reads");
+      await expect(turn(1_000)).rejects.toThrow("printed more than IncarnaMind keeps");
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
   });
+
+  // protects=a run whose words and calls, which IncarnaMind keeps, pass all a run may keep, many messages each well under it, is stopped with its own reason, not one for a harness that ended by itself (#3955); fails_when=a real runaway goes on without bound, or reads "stopped before it finished"
+  it("stops a run that says more than a run may keep, in many messages", async () => {
+    useClaude({
+      run: session(
+        [init()],
+        false,
+        `const line = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "x".repeat(100 * 1024) }] } }) + "\\n";
+        for (let i = 0; i < 90; i++) process.stdout.write(line);
+        console.log(JSON.stringify(${JSON.stringify(done)}));`,
+      ),
+    });
+    await expect(ask()).resolves.toEqual({ kind: "failed", reason: "too-much" });
+  }, 30_000);
 
   // protects=what the run says to the User between its calls, and each call as it starts, reach IncarnaMind as they come, and so does that it sent anything, at most once a second; fails_when=the line can only show a call once it has ended, or can't tell a silent run from a busy one
   it("says what the run is doing as its stream tells it", async () => {
@@ -4172,13 +4297,70 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     expect(run.background).toEqual([{ kind: "background", reply: answer }]);
   }, 20_000);
 
-  // protects=a later turn of Claude Code's own that fails after a result read on past ends the request with the words read so far, the error's own words never among them; fails_when=the request ends as a bare failure and its words are lost, or the User reads "API Error: …" as the reply
-  it("ends with the words read so far when a later turn of its own fails", async () => {
-    useClaude({ run: replaying(await background([...COMMAND_ENDED, API_ERROR])) });
-    const run = await converse({ settleMs: 300 });
+  // protects=a turn of Claude Code's own that fails after a result read on past, once its work in the background ended, ends the request early, with the error Claude Code named or none: the words read so far stay, never as its answer, the error's own words never among them (#3955); fails_when=the User reads "I'll report its output when it finishes" as the answer, or "API Error: …" as the reply
+  it("ends early with the words read so far when a later turn of its own fails", async () => {
+    const resumed = (await recorded("asked-meanwhile"))[15].message;
     const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: first, backgroundNoReply: true });
+    useClaude({ run: replaying(await background([...COMMAND_ENDED, resumed, API_ERROR])) });
+    expect((await converse({ settleMs: 300 })).end).toEqual({
+      kind: "finished",
+      reply: first,
+      endedBy: "other",
+    });
+    useClaude({
+      run: replaying(
+        await background([
+          ...COMMAND_ENDED,
+          resumed,
+          { type: "system", subtype: "api_retry", attempt: 1, error: "rate_limit" },
+          resultOf("API Error: Rate limit reached", { is_error: true }),
+        ]),
+      ),
+    });
+    expect((await converse({ settleMs: 300 })).end).toEqual({
+      kind: "finished",
+      reply: first,
+      endedBy: "plan-limit",
+    });
   });
+
+  // protects=once the work in the background has ended and Claude Code has taken its turn up again, a limit that ends the run (its size, its time, a stall) is the request's end, with that limit's own problem: the words it said before the work ended, such as that it waits on it, are never the answer; while that work still runs, the size limit keeps those words and is named as what stopped it (#3955); fails_when=the request is shown as finished with the interim words, and nothing it was to write, as a run on 20 Documents was, or the line says the work was stopped where the run kept too much
+  it("ends at a limit hit after the work in the background ended, never with the words said before", async () => {
+    const resumed = (await recorded("asked-meanwhile"))[15].message;
+    const resumedWith = async (more: Record<string, unknown>[]) =>
+      background([...COMMAND_ENDED, resumed, ...more]);
+    const words = Array.from({ length: 60 }, (_, n) => [
+      {
+        type: "stream_event",
+        event: { type: "content_block_start", index: n, content_block: { type: "text", text: "" } },
+      },
+      {
+        type: "stream_event",
+        event: {
+          type: "content_block_delta",
+          index: n,
+          delta: { type: "text_delta", text: `${n} `.padEnd(1_000, "w") },
+        },
+      },
+    ]).flat();
+    useClaude({ run: replaying(await resumedWith(words)) });
+    expect((await converse({ maxRunBytes: 30_000 })).end).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
+    useClaude({ run: replaying(await resumedWith([])) });
+    expect((await converse({ stallMs: 1_000 })).end).toEqual({ kind: "failed", reason: "stalled" });
+    useClaude({ run: replaying(await resumedWith([])) });
+    expect((await converse({ runMs: 1_500 })).end).toEqual({ kind: "failed", reason: "timeout" });
+    useClaude({ run: replaying(await background(words)) });
+    const [first] = await resultsOf("asked-meanwhile");
+    expect((await converse({ maxRunBytes: 30_000 })).end).toEqual({
+      kind: "finished",
+      reply: first,
+      backgroundStopped: true,
+      endedBy: "too-much",
+    });
+  }, 30_000);
 
   // protects=a result read on past that is an error isn't part of the reply: the words of the results around it are; fails_when=the reply reads "API Error: …" among the AI's own words
   it("keeps an error's words out of the reply it reads on to", async () => {
@@ -4331,8 +4513,8 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     });
   });
 
-  // protects=replaying the arm-a-cc-20-en sequence (interim result while helper open -> tasks=[] -> system/init resumes turn -> maxBytes hit mid-resumed-turn) throws ClaudeCodeReadOnError with running=false, maxBytes cause, and backgroundNoReply:true (#3976); fails_when=the sequence loses backgroundNoReply or misreports running=true
-  it("records backgroundNoReply when a resumed post-helper turn hits maxBytes mid-thinking", async () => {
+  // protects=replaying the arm-a-cc-20-en sequence (interim result while helper open -> tasks=[] -> system/init resumes turn -> thinking past the run's cap): its thinking isn't kept, so it never ends the run as too much, and the stall that then ends it is the request's end, never the interim words as its answer (#3976, #3955); fails_when=thinking ends the run at the size limit, or the request is shown as finished with the words said before the helper ended
+  it("ends a resumed post-helper turn that only thinks at the stall, never at the size limit", async () => {
     const thinkingFlood = Array.from({ length: 40 }, (_, index) => ({
       type: "system",
       subtype: "thinking_tokens",
@@ -4343,9 +4525,8 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     useClaude({
       run: replaying(await background([...COMMAND_ENDED, init(["Bash"]), ...thinkingFlood])),
     });
-    const run = await converse({ maxRunBytes: 40_000, settleMs: 300 });
-    const [first] = await resultsOf("asked-meanwhile");
-    expect(run.end).toEqual({ kind: "finished", reply: first, backgroundNoReply: true });
+    const run = await converse({ maxRunBytes: 40_000, settleMs: 300, stallMs: 1_000 });
+    expect(run.end).toEqual({ kind: "failed", reason: "stalled" });
   });
 
   // protects=Stop while the AI's helpers work in the background ends the run and everything it started at once, a process leading a group of its own included, and keeps the words it had answered with, as the time bound does (#3903); fails_when=background work goes on after Stop, or the answer already read is lost
@@ -4381,4 +4562,307 @@ describe("work Claude Code puts in the background in a Note's conversation (#389
     },
     15_000,
   );
+});
+
+describe("what a run keeps of the messages it doesn't keep whole, counted where it is kept (#3955)", () => {
+  const CAP = 100_000;
+  /** A check whose Claude Code prints the lines `printing` makes, in code, then ends. */
+  const checked = async (printing: string) => {
+    useClaude({
+      run: session(
+        [init()],
+        false,
+        `const say = (value) => console.log(JSON.stringify(value));
+        const part = (event) => say({ type: "stream_event", event });
+        ${printing}
+        say(${JSON.stringify(done)});`,
+      ),
+    });
+    const steps: OwnAiProgress[] = [];
+    const end = await createOwnAi({ maxRunBytes: CAP }).run({
+      client: "claude-code",
+      server: SERVER,
+      tools: TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check my note “Tides” in IncarnaMind (mindId: m1).",
+      progress: (step) => steps.push(step),
+      signal: new AbortController().signal,
+    });
+    return { end, steps };
+  };
+
+  // protects=the words of the stream, which a Note's conversation keeps as steps, count as they are kept: a line of its own each, or one line as it grows, and once its whole message comes, only as that message (#3955); fails_when=words in many lines grow what IncarnaMind holds without bound, a long line of words counts each time it grows, or words count twice once their whole message comes
+  it("counts each line of words it keeps as the stream tells them", async () => {
+    const lines = await checked(`for (let n = 0; n < 300; n++) {
+      part({ type: "content_block_start", index: n, content_block: { type: "text", text: "" } });
+      part({ type: "content_block_delta", index: n, delta: { type: "text_delta", text: (n + " ").padEnd(1000, "w") } });
+    }`);
+    expect(lines.end).toEqual({ kind: "failed", reason: "too-much" });
+
+    const line =
+      await checked(`part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+    for (let n = 0; n < 300; n++)
+      part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "w".repeat(1000) } });`);
+    expect(line.end).toEqual({ kind: "finished", reply: "Checked." });
+
+    // 25 lines of 3,000 characters, each then whole in its message: each counts once, 77 kB.
+    const whole = await checked(`for (let n = 0; n < 25; n++) {
+      const text = (n + " ").padEnd(3000, "w");
+      part({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
+      part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+      say({ type: "assistant", message: { content: [{ type: "text", text }] } });
+    }`);
+    expect(whole.end).toEqual({ kind: "finished", reply: "Checked." });
+  });
+
+  // protects=a call's input as it streams is kept until its whole message comes, and counts while it is, in any number of blocks; its whole message lets go of what streamed and names the call, whether its block ends before or after it (#3955); fails_when=blocks of input that never end grow what IncarnaMind holds without bound, or a call's input counts twice once its whole message comes, as a 60 kB input under a 100 kB cap ending the run as too much
+  it("counts a call's input as it streams, until its whole message comes", async () => {
+    const block = (end: string) => `for (let n = 0; n < 200; n++) {
+      part({ type: "content_block_start", index: n, content_block: { type: "tool_use", id: "toolu_" + n, name: "mcp__incarnamind__search", input: {} } });
+      part({ type: "content_block_delta", index: n, delta: { type: "input_json_delta", partial_json: '{"query":"' + "q".repeat(1000) } });
+      ${end}
+    }`;
+    expect((await checked(block(""))).end).toEqual({ kind: "failed", reason: "too-much" });
+    expect((await checked(block(`part({ type: "content_block_stop", index: n });`))).end).toEqual({
+      kind: "finished",
+      reply: "Checked.",
+    });
+
+    // 60 kB of input, then its whole message: held both at once, 120 kB, past the cap.
+    const query = "q".repeat(60_000);
+    const whole = await checked(`
+      part({ type: "message_start", message: {} });
+      part({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_whole", name: "mcp__incarnamind__search", input: {} } });
+      part({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: ${JSON.stringify(JSON.stringify({ query }))} } });
+      say({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_whole", name: "mcp__incarnamind__search", input: { query: ${JSON.stringify(query)} } }] } });
+      part({ type: "content_block_stop", index: 0 });
+      say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_whole", content: "found" }] } });`);
+    expect(whole.end).toEqual({ kind: "finished", reply: "Checked." });
+    expect(whole.steps).toContainEqual({ kind: "tool", name: "search", input: { query } });
+
+    // The same, with its block's end before its whole message: the input still counts once.
+    const ended = await checked(`
+      part({ type: "message_start", message: {} });
+      part({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_ended", name: "mcp__incarnamind__search", input: {} } });
+      part({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: ${JSON.stringify(JSON.stringify({ query }))} } });
+      part({ type: "content_block_stop", index: 0 });
+      say({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_ended", name: "mcp__incarnamind__search", input: { query: ${JSON.stringify(query)} } }] } });
+      say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_ended", content: "found" }] } });`);
+    expect(ended.end).toEqual({ kind: "finished", reply: "Checked." });
+    expect(ended.steps.filter((step) => step.kind === "tool" && step.input)).toEqual([
+      { kind: "tool", name: "search", input: { query } },
+    ]);
+  });
+
+  /** A request in a Note's conversation whose Claude Code prints the lines `printing` makes, then its result. */
+  const asked = async (printing: string, maxRunBytes = CAP) => {
+    useClaude({
+      run: `
+        const lines = require("node:readline").createInterface({ input: process.stdin });
+        const say = (value) => console.log(JSON.stringify(value));
+        let first = true;
+        lines.on("line", (line) => {
+          const v = JSON.parse(line);
+          if (v.type === "control_request") {
+            say({ type: "control_response", response: { subtype: "success", request_id: v.request_id,
+              response: { models: [], ...${HOOKS_TAKEN} } } });
+            return;
+          }
+          if (v.type !== "user" || !first) return;
+          first = false;
+          say({ ...v, isReplay: true });
+          say(${JSON.stringify(init(["Bash", "mcp__incarnamind__read_mind"]))});
+          ${printing}
+          say({ type: "result", subtype: "success", is_error: false, result: "Done." });
+        });
+      `,
+    });
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-kept-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    return createOwnAi({ conversations, maxRunBytes }).run({
+      client: "claude-code",
+      server: SERVER,
+      tools: "all",
+      own: { ask: async () => "deny" },
+      instructions: INSTRUCTIONS,
+      prompt: "In their note “Tides” (mindId: m1), the User's request: shorter",
+      conversation: {
+        key: "5e1a7c3b-9d2f-4b8e-a6c0-1f3e5d7b9a2c",
+        sessionId: "7c3e5a1b-2d4f-4e6a-8b0c-9d1f3a5c7e2b",
+        resume: false,
+      },
+      signal: new AbortController().signal,
+    });
+  };
+
+  /**
+   * The lines of a summary of 20 Documents on Claude Code 2.1.332 that the old count cut off at
+   * 383 s, by kind, at that run's counts and average sizes, with test data in place of its words.
+   */
+  const summaryOfTwenty = () => {
+    const lines: string[] = [];
+    const sized = (value: Record<string, unknown>, size: number) => {
+      const bare = JSON.stringify({ ...value, pad: "" });
+      lines.push(JSON.stringify({ ...value, pad: "p".repeat(Math.max(0, size - bare.length)) }));
+    };
+    const part = (event: Record<string, unknown>, size: number) =>
+      sized({ type: "stream_event", event }, size);
+    for (let call = 0; call < 95; call++) {
+      part({ type: "message_start", message: {} }, 590);
+      part(
+        {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        },
+        358,
+      );
+      for (let tick = 0; tick < 254; tick++) {
+        part(
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "t".repeat(200) },
+          },
+          335,
+        );
+        sized({ type: "system", subtype: "thinking_tokens", tokens: tick }, 193);
+      }
+      if (call < 46)
+        sized(
+          {
+            type: "assistant",
+            message: { content: [{ type: "thinking", thinking: "t".repeat(10_000) }] },
+          },
+          10_657,
+        );
+      part({ type: "content_block_stop", index: 0 }, 251);
+      if (call < 10) {
+        part(
+          { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
+          358,
+        );
+        let text = "";
+        for (let piece = 0; piece < 25; piece++) {
+          text += "w".repeat(200);
+          part(
+            {
+              type: "content_block_delta",
+              index: 1,
+              delta: { type: "text_delta", text: "w".repeat(200) },
+            },
+            297,
+          );
+        }
+        sized({ type: "assistant", message: { content: [{ type: "text", text }] } }, 9_489);
+        part({ type: "content_block_stop", index: 1 }, 251);
+      }
+      const id = `toolu_${call}`;
+      part(
+        {
+          type: "content_block_start",
+          index: 2,
+          content_block: { type: "tool_use", id, name: "mcp__incarnamind__search", input: {} },
+        },
+        358,
+      );
+      const query = "q".repeat(40 * 50);
+      const json = JSON.stringify({ query });
+      for (let at = 0; at < json.length; at += 40)
+        part(
+          {
+            type: "content_block_delta",
+            index: 2,
+            delta: { type: "input_json_delta", partial_json: json.slice(at, at + 40) },
+          },
+          310,
+        );
+      sized(
+        {
+          type: "assistant",
+          message: {
+            content: [{ type: "tool_use", id, name: "mcp__incarnamind__search", input: { query } }],
+          },
+        },
+        3_014,
+      );
+      part({ type: "content_block_stop", index: 2 }, 251);
+      sized(
+        {
+          type: "user",
+          message: {
+            content: [{ type: "tool_result", tool_use_id: id, content: "r".repeat(26_500) }],
+          },
+        },
+        26_868,
+      );
+      part({ type: "message_stop" }, 235);
+    }
+    for (let helper = 0; helper < 16; helper++)
+      sized(
+        {
+          type: "assistant",
+          parent_tool_use_id: `toolu_${helper}`,
+          message: { content: [{ type: "text", text: "h".repeat(9_000) }] },
+        },
+        9_489,
+      );
+    for (let task = 0; task < 6; task++)
+      sized(
+        {
+          type: "system",
+          subtype: "task_notification",
+          task_id: `elsewhere-${task}`,
+          run_id: `run-${task}`,
+          status: "completed",
+          summary: "s".repeat(38_000),
+        },
+        38_622,
+      );
+    for (let tick = 0; tick < 30; tick++)
+      sized({ type: "system", subtype: "task_progress", task_id: "elsewhere-0" }, 439);
+    return lines;
+  };
+
+  // protects=a run with the shape of a summary of 20 Documents that the old count cut off (25% of what it printed was Claude Code's thinking ticks, 14% its Tools' results) finishes under the run's limit, which counts only what IncarnaMind keeps of it (#3955); fails_when=the thinking ticks, the thinking, or the Tools' results count again, and such a run is stopped before it writes its Note
+  it("finishes a run with the shape of a summary of 20 Documents the old count cut off", async () => {
+    const lines = summaryOfTwenty();
+    const counted = (line: string) => JSON.parse(line).type !== "stream_event";
+    const oldCount = lines.filter(counted).reduce((sum, line) => sum + Buffer.byteLength(line), 0);
+    expect(oldCount).toBeGreaterThan(8 * 1024 * 1024);
+    const file = join(await mkdtemp(join(tmpdir(), "own-ai-shape-")), "stream.jsonl");
+    onTestFinished(() => rm(dirname(file), { recursive: true, force: true }));
+    await writeFile(file, `${lines.join("\n")}\n`);
+    expect(
+      await asked(
+        `for (const line of require("node:fs").readFileSync(${JSON.stringify(file)}, "utf8").split("\\n")) if (line !== "") console.log(line);`,
+        8 * 1024 * 1024,
+      ),
+    ).toEqual({ kind: "finished", reply: "Done." });
+  }, 60_000);
+
+  // protects=what Claude Code says of its background work and its hook and cancel messages, which IncarnaMind answers or reads and keeps nothing of, never counts, however much of it comes, while each id of work it put in the background, which it keeps, counts as it is kept (#3897, #3955); fails_when=those messages cut a long run off, or a stream of task ids grows what IncarnaMind holds without bound
+  it("counts the ids of background work it keeps, and nothing of what it answers or reads", async () => {
+    expect(
+      await asked(`for (let n = 0; n < 2000; n++) {
+        say({ type: "control_request", request_id: "h" + n, request: { subtype: "hook_callback", callback_id: "another", input: { hook_event_name: "PreToolUse", note: "h".repeat(200) } } });
+        say({ type: "control_cancel_request", request_id: "q" + n });
+        say({ type: "system", subtype: "task_progress", task_id: "t1", description: "p".repeat(200) });
+        say({ type: "system", subtype: "task_updated", task_id: "t1", description: "u".repeat(200) });
+        say({ type: "system", subtype: "task_notification", task_id: "never-started-" + n, run_id: "r" + n, status: "completed" });
+        say({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "t1" }, { task_id: "t2" }] });
+      }
+      say({ type: "system", subtype: "background_tasks_changed", tasks: [] });`),
+    ).toEqual({ kind: "finished", reply: "Done." });
+
+    expect(
+      await asked(`for (let n = 0; n < 2000; n++)
+        say({ type: "system", subtype: "task_started", task_id: "task-" + String(n).padStart(36, "0"), is_backgrounded: true });`),
+    ).toEqual({ kind: "failed", reason: "too-much" });
+    expect(
+      await asked(
+        `say({ type: "system", subtype: "background_tasks_changed", tasks: Array.from({ length: 2000 }, (_, n) => ({ task_id: "task-" + String(n).padStart(36, "0") })) });`,
+      ),
+    ).toEqual({ kind: "failed", reason: "too-much" });
+  }, 30_000);
 });
