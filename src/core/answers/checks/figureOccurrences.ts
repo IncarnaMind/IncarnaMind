@@ -26,7 +26,7 @@ import {
   readStatedUnits,
   unsettledScales,
 } from "../../../shared/figures";
-import { memoized, perBlock } from "../../../shared/memo";
+import { memoized, perBlockText } from "../../../shared/memo";
 import { targetHash } from "../../../shared/proposals";
 import { citedNameStretches, isNameNumber } from "../../../shared/sourceNames";
 import {
@@ -223,7 +223,7 @@ interface TableStructure {
 }
 
 /** A top-level table's own grid and row metadata, built once until the table changes (#2512, #2523). */
-const tableStructureOf = perBlock((table: Y.XmlElement): TableStructure => {
+const tableStructureOf = perBlockText((table: Y.XmlElement): TableStructure => {
   const grid = gridOfTable(nodeOf(table));
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
   const columns = grid.reduce((most, slots) => Math.max(most, slots.length), 0);
@@ -945,7 +945,7 @@ export function tableCellFigurePlaces(blocks: Y.XmlFragment): CellFigurePlace[] 
 }
 
 /** A top-level Block's paragraphs' words, and what they tell of the Note's numbers in a language. */
-const paragraphsOf = perBlock((block): NoteParagraphs => {
+const paragraphsOf = perBlockText((block): NoteParagraphs => {
   const words = textBlocksOf(block, { charts: true }).flatMap(({ element }) =>
     element.nodeName === "paragraph" ? [wordsOf(element)] : [],
   );
@@ -961,7 +961,7 @@ const paragraphsOf = perBlock((block): NoteParagraphs => {
 });
 
 /** A top-level Block's figures, and what they were read with: the Note's numbers and a caption. */
-const readFiguresOf = perBlock(
+const readFiguresOf = perBlockText(
   (): { readWith: string | null; figures: readonly FigureOccurrence[] } => ({
     readWith: null,
     figures: [],

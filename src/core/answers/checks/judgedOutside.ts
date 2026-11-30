@@ -17,6 +17,7 @@ import {
   LIBRARY_FACTS,
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
+import { perNote } from "../../../shared/memo";
 import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { targetHash } from "../../../shared/proposals";
@@ -27,12 +28,14 @@ import {
   importedSheetPages,
   parseWorkbookSkipKey,
   type ResolvedWorkbookBasis,
-  resolveWorkbookBasis,
-  resolveWorkbookBasisWithActiveSkips,
+  resolveBases,
+  resolveBasesWithActiveSkips,
   resolveWorkbookSheets,
   unmarkedRowAboveChanged,
+  type WorkbookBases,
   type WorkbookSheetFraming,
   type WorkbookTableInput,
+  workbookBases,
   workbookItemKey,
 } from "../../../shared/workbookTable";
 import {
@@ -64,7 +67,7 @@ import {
   type TableLayout,
 } from "./figureOccurrences";
 import {
-  checkText,
+  claimTextOf,
   everySentence,
   hasAiText,
   markedSentences,
@@ -79,7 +82,6 @@ import {
   liveSheetText,
   type Reader,
   readingOf,
-  resolveWorkbookBasisFromBlocks,
   workbookCellsOf,
   workbookTablesFromBlocks,
 } from "./standing";
@@ -372,6 +374,12 @@ export interface LandedCheck {
   explainIn: { language: Language; sentences: number[] } | null;
   /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
   evidenceUnkept: EvidenceUnkeptResult[];
+  /**
+   * What the Note has left to check once the report landed, as `task` would give it next, worked
+   * out from what the report read (#3948): whether a sentence holds no result that stands, and the
+   * id of each sentence no skip keeps out.
+   */
+  left?: { pending(): boolean; unskipped(): readonly string[] };
 }
 
 /**
@@ -534,10 +542,10 @@ const hashSkippedItems = (items: ReadonlySet<string>): string =>
   items.size === 0 ? "0:" : `${items.size}:${targetHash([...items].sort().join("\u0001"))}`;
 
 /** The language a card explains a Note's results in, when an explanation's grammar can tell it. */
-function explainedLanguageOf(blocks: Y.XmlFragment): Language | null {
+const explainedLanguageOf = perNote((blocks): Language | null => {
   const language = mindTextLanguage(blocks);
   return language === "Chinese" ? "zh-CN" : language === "English" ? "en" : null;
-}
+});
 
 function inOtherLanguage(explanation: string | null, language: Language | null): boolean {
   if (explanation === null || language === null) return false;
@@ -723,11 +731,17 @@ const matchesClaim = (
 function linesOf(
   blocks: Y.XmlFragment,
   tableCache?: TableCache,
-): { verification: Verification | null; lines: Line[] } {
+): {
+  verification: Verification | null;
+  lines: Line[];
+  /** Every sentence of the Note's paragraphs, as `everySentence` gives them. */
+  every: readonly SelectedSentence[];
+} {
   const verification = blocks.doc ? verificationOf(blocks.doc) : null;
   if (verification) {
     const { claims } = verification;
-    const allLines = fileCheckLines(blocks, verification, tableCache);
+    const sentences = everySentence(blocks, { headings: true });
+    const allLines = fileCheckLines(blocks, verification, tableCache, sentences);
     const perCellWorkbook = isPerCellWorkbook(verification);
     const lines = allLines
       // Once the check has sorted the file, a line it found no claim in is no check's.
@@ -743,18 +757,74 @@ function linesOf(
           inWorkbookCell,
         };
       });
-    return { verification, lines };
+    const every = sentences.filter((sentence) => sentence.element.nodeName !== "heading");
+    return { verification, lines, every };
   }
-  const lines = everySentence(blocks).map((sentence) => ({
+  const every = everySentence(blocks);
+  const lines = every.map((sentence) => ({
     ...sentence,
-    said: checkText(sentence).claim,
+    said: claimTextOf(sentence),
     key: sentenceKey(sentence.text),
     // A value cell's figure is checked whatever a check calls it, as the Note counts it (#2447).
     always: inValueCell(sentence.figures),
     inWorkbookCell: false,
   }));
-  return { verification: null, lines };
+  return { verification: null, lines, every };
 }
+
+/** What a check reads of the Note, each part read once and only when it is needed. */
+interface NoteRead extends ReturnType<typeof linesOf> {
+  tableCache: TableCache;
+  importedPages: ReadonlySet<string> | undefined;
+  /** A per-cell workbook's tables (#3920); undefined for any other Note. */
+  tables(): readonly WorkbookTableInput[] | undefined;
+  bases(): WorkbookBases | undefined;
+  sheets(): ReturnType<typeof workbookSheetsOf>;
+}
+
+function readNote(blocks: Y.XmlFragment): NoteRead {
+  const tableCache = createTableCache();
+  const read = linesOf(blocks, tableCache);
+  const { verification } = read;
+  const workbook = verification && isPerCellWorkbook(verification) ? verification : null;
+  const importedPages = verification ? importedSheetPages(verification.pages) : undefined;
+  let tables: readonly WorkbookTableInput[] | undefined;
+  let bases: WorkbookBases | undefined;
+  let sheets: ReturnType<typeof workbookSheetsOf> | undefined;
+  const tablesOf = () => {
+    if (workbook) tables ??= workbookTablesFromBlocks(blocks, workbook);
+    return tables;
+  };
+  return {
+    ...read,
+    tableCache,
+    importedPages,
+    tables: tablesOf,
+    bases: () => {
+      const found = tablesOf();
+      if (workbook && found) bases ??= workbookBases(found, workbook.sheets, importedPages);
+      return bases;
+    },
+    sheets: () => {
+      sheets ??= workbookSheetsOf(blocks, verification, tablesOf());
+      return sheets;
+    },
+  };
+}
+
+/**
+ * What a check reads of the Note, read again only once something other than a check's marks or
+ * record changes: each report and each draw of a long Note reads none of it again (#3948).
+ */
+const noteReadOf = perNote(readNote);
+
+const resolvedIn = (
+  note: NoteRead,
+  skipped: ReadonlySet<string>,
+): ResolvedWorkbookBasis | undefined => {
+  const bases = note.bases();
+  return bases ? resolveBases(bases, skipped) : undefined;
+};
 
 const isLineSkipped = (
   sentence: Line,
@@ -820,17 +890,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
 
   /**
-   * The sentences with no result that stands for the agent now, in the Note's order: those the
-   * Note counts as not checked yet, as the Note's own Check reads them, and those whose result no
-   * longer stands for `reader` (`readingOf`); with no reader, every settled result stands.
+   * Whether a sentence holds no result that stands for the agent now: the Note counts it as not
+   * checked yet, as the Note's own Check reads it, or its result no longer stands for `reader`
+   * (`readingOf`); with no reader, every settled result stands.
    */
-  const pending = (
+  const isPending = (
     blocks: Y.XmlFragment,
-    lines: readonly Line[],
     skipped: ReadonlySet<string>,
     reader: Reader | null,
     resolvedBasis?: ResolvedWorkbookBasis,
-  ): Line[] => {
+  ): ((sentence: Line) => boolean) => {
     const marks = markedSentences(blocks);
     const marksByElement = new Map<Y.XmlElement, typeof marks>();
     for (const mark of marks) {
@@ -838,8 +907,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       if (list) list.push(mark);
       else marksByElement.set(mark.element, [mark]);
     }
-    const reading = reader ? readingOf(blocks, reader, skipped) : null;
-    return lines.filter((sentence) => {
+    const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
+    return (sentence) => {
       if (isLineSkipped(sentence, skipped, resolvedBasis)) return false;
       const elementMarks = marksByElement.get(sentence.element);
       if (!elementMarks) return true;
@@ -851,8 +920,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           isSettled(check) &&
           reading?.ofSentence(sentence, check).state !== "needs-recheck",
       );
-    });
+    };
   };
+
+  /** The sentences `isPending` holds, in the Note's order. */
+  const pending = (
+    blocks: Y.XmlFragment,
+    lines: readonly Line[],
+    skipped: ReadonlySet<string>,
+    reader: Reader | null,
+    resolvedBasis?: ResolvedWorkbookBasis,
+  ): Line[] => lines.filter(isPending(blocks, skipped, reader, resolvedBasis));
 
   /**
    * Forgets each result a shared check landed whose sentence no longer carries it, or that `reader`
@@ -876,7 +954,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       if (list) list.push(mark);
       else marksByElement.set(mark.element, [mark]);
     }
-    const reading = reader ? readingOf(blocks, reader, skipped) : null;
+    const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
     for (const line of lines) {
       const id = lineId(line);
       if (!share.landed.has(id) || isLineSkipped(line, skipped, resolvedBasis)) continue;
@@ -1010,12 +1088,15 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     task: string,
     mindId: string,
     lines: readonly Line[],
-    open: readonly Line[],
+    openNow: () => readonly Line[],
     resolvedBasis?: ResolvedWorkbookBasis,
   ): readonly Line[] | null => {
     const kept = given.get(task);
     // A task from before the app last started: its sentences are those still without a result.
-    if (kept?.mindId !== mindId) return nameOf(open, resolvedBasis) === task ? open : null;
+    if (kept?.mindId !== mindId) {
+      const open = openNow();
+      return nameOf(open, resolvedBasis) === task ? open : null;
+    }
     const byId = new Map<string, Line>();
     for (const candidate of lines) {
       const id = lineId(candidate);
@@ -1077,22 +1158,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       if (!scope.ok) return scope;
       const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
-        const tableCache = createTableCache();
-        const { verification, lines } = linesOf(blocks, tableCache);
+        const note = noteReadOf(blocks);
+        const { verification, lines, tableCache } = note;
         const perCellWorkbook = isPerCellWorkbook(verification);
-        const handoutTables =
-          perCellWorkbook && verification
-            ? workbookTablesFromBlocks(blocks, verification)
-            : undefined;
-        const resolvedBasis =
-          handoutTables && verification
-            ? resolveWorkbookBasis(
-                handoutTables,
-                verification.sheets,
-                skipped,
-                importedSheetPages(verification.pages),
-              )
-            : undefined;
+        const handoutTables = note.tables();
+        const resolvedBasis = resolvedIn(note, skipped);
         if (draw && every) draw.share.every = true;
         const allAgain = every || draw?.share.every === true;
         const open = (
@@ -1139,11 +1209,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           );
         }
         const workbookCells = workbookCellsOf(verification, tableCache);
-        const { sheets, framingSheets, sheetFraming } = workbookSheetsOf(
-          blocks,
-          verification,
-          handoutTables,
-        );
+        const { sheets, framingSheets, sheetFraming } = note.sheets();
         if (!peek && sheets.length > 0 && sentences.length > 0) workbookTasks.add(task);
         return {
           ok: true,
@@ -1210,12 +1276,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       options.requireMind(mindId);
       const skipped = skippedOf(mindId);
       return content.read(mindId, (blocks) => {
-        const tableCache = createTableCache();
-        const { verification, lines } = linesOf(blocks, tableCache);
-        const resolvedBasis =
-          verification && isPerCellWorkbook(verification)
-            ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
-            : undefined;
+        const note = noteReadOf(blocks);
+        const { lines } = note;
+        const resolvedBasis = resolvedIn(note, skipped);
         return pending(blocks, lines, skipped, null, resolvedBasis).length;
       });
     },
@@ -1300,15 +1363,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         excluded: [],
       };
       const marked = content.edit(mindId, (blocks): Judged<number> => {
-        const tableCache = createTableCache();
-        const { verification, lines } = linesOf(blocks, tableCache);
-        const resolvedBasis =
-          verification && isPerCellWorkbook(verification)
-            ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
-            : undefined;
+        const note = noteReadOf(blocks);
+        const { verification, lines, tableCache } = note;
+        const resolvedBasis = resolvedIn(note, skipped);
         if (share) unlandMoved(share, blocks, lines, skipped, scope.reader, resolvedBasis);
-        const open = pending(blocks, lines, skipped, scope.reader, resolvedBasis);
-        const sentences = sentencesOf(task, mindId, lines, open, resolvedBasis);
+        const sentences = sentencesOf(
+          task,
+          mindId,
+          lines,
+          () => pending(blocks, lines, skipped, scope.reader, resolvedBasis),
+          resolvedBasis,
+        );
         if (!sentences) return { ok: false, reason: "changed" };
         const kept = given.get(task);
         const numbers =
@@ -1383,12 +1448,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       return content.read(mindId, (blocks) => {
         let done = 0;
         let total = 0;
-        const tableCache = createTableCache();
-        const { verification, lines } = linesOf(blocks, tableCache);
-        const resolvedBasis =
-          verification && isPerCellWorkbook(verification)
-            ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
-            : undefined;
+        const note = noteReadOf(blocks);
+        const { lines } = note;
+        const resolvedBasis = resolvedIn(note, skipped);
         unlandMoved(share, blocks, lines, skipped, null, resolvedBasis);
         for (const line of lines) {
           const id = lineId(line);
@@ -1435,29 +1497,43 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const taskSentenceIds = new Set<string>();
       const landedSentenceIds = new Set<string>();
       const taskBlockIds = new Set<string>();
+      // What the edit read of the Note: marks change none of it, so what is left after them is
+      // worked out from it, never from the whole Note read again (#3948).
+      let read: NoteRead | undefined;
+      let drawn: readonly Line[] = [];
       const landed = content.edit(mindId, (blocks): Judged<LandedCheck> => {
-        const tableCache = createTableCache();
-        const { verification, lines } = linesOf(blocks, tableCache);
+        const note = noteReadOf(blocks);
+        read = note;
+        const { verification, lines, tableCache, importedPages } = note;
         const perCellWorkbook = isPerCellWorkbook(verification);
-        const liveTables =
-          perCellWorkbook && verification
-            ? workbookTablesFromBlocks(blocks, verification)
-            : undefined;
-        const importedPages = verification ? importedSheetPages(verification.pages) : undefined;
-        const liveResolved =
-          liveTables && verification
-            ? resolveWorkbookBasis(liveTables, verification.sheets, skipped, importedPages)
-            : undefined;
+        const liveTables = note.tables();
+        const liveBases = note.bases();
+        const liveResolved = liveBases ? resolveBases(liveBases, skipped) : undefined;
         if (share) unlandMoved(share, blocks, lines, skipped, scope.reader, liveResolved);
-        const open = pending(blocks, lines, skipped, scope.reader, liveResolved);
-        const sentences = sentencesOf(task, mindId, lines, open, liveResolved);
+        const isOpen = isPending(blocks, skipped, scope.reader, liveResolved);
+        const sentences = sentencesOf(
+          task,
+          mindId,
+          lines,
+          () => lines.filter(isOpen),
+          liveResolved,
+        );
         if (!sentences) return { ok: false, reason: "changed" };
+        drawn = sentences;
+        // Read before any mark is written; only the task's own sentences are asked about.
+        const taskIds = new Set(sentences.map(lineId));
+        const openIds = new Set(
+          lines.flatMap((each) => {
+            const id = lineId(each);
+            return taskIds.has(id) && isOpen(each) ? [id] : [];
+          }),
+        );
         const kept = given.get(task);
         const numbers =
           kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
         const numberOf = (index: number) => numbers[index] ?? index + 1;
         let handoutEval: ResolvedWorkbookBasis | undefined;
-        if (perCellWorkbook && verification && liveTables && liveResolved) {
+        if (perCellWorkbook && verification && liveTables && liveBases && liveResolved) {
           const batchNewSkips = new Set<string>();
           const batchVerdictItems = new Set<string>();
           const seenCheck = new Set<number>();
@@ -1488,20 +1564,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           for (const key of liveResolved.activeSkippedItems) effectiveSkipped.add(key);
           for (const key of batchNewSkips) effectiveSkipped.add(key);
           for (const key of batchVerdictItems) effectiveSkipped.delete(key);
-          const liveEval = resolveWorkbookBasisWithActiveSkips(
-            liveTables,
-            verification.sheets,
-            effectiveSkipped,
-            importedPages,
-          );
-          handoutEval = kept?.workbook
-            ? resolveWorkbookBasisWithActiveSkips(
-                kept.workbook.tables,
-                verification.sheets,
-                effectiveSkipped,
-                importedPages,
-              )
-            : liveEval;
+          const liveEval = resolveBasesWithActiveSkips(liveBases, effectiveSkipped);
+          handoutEval =
+            kept?.workbook && kept.workbook.tables !== liveTables
+              ? resolveBasesWithActiveSkips(
+                  workbookBases(kept.workbook.tables, verification.sheets, importedPages),
+                  effectiveSkipped,
+                )
+              : liveEval;
           for (const itemKey of reportedCellItems) {
             const hItem = handoutEval.items.get(itemKey);
             const lItem = liveEval.items.get(itemKey);
@@ -1527,13 +1597,29 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
           }
         }
+        // Each skip read once for the report, by its cell, however many cells the report lands.
+        let skipsByCell: Map<string, Set<string>> | undefined;
+        const cellOf = (entry: string) => {
+          const parsed = parseWorkbookSkipKey(entry);
+          return parsed && `${parsed.blockId}\u0000${parsed.sentenceIndex}`;
+        };
+        const addSkip = (entry: string) => {
+          skipped.add(entry);
+          const cell = skipsByCell && cellOf(entry);
+          if (skipsByCell && cell)
+            skipsByCell.set(cell, (skipsByCell.get(cell) ?? new Set()).add(entry));
+        };
         const deleteCellSkips = (blockId: string, sentenceIndex: number) => {
-          for (const entry of [...skipped]) {
-            const parsed = parseWorkbookSkipKey(entry);
-            if (parsed && parsed.blockId === blockId && parsed.sentenceIndex === sentenceIndex) {
-              skipped.delete(entry);
+          if (!skipsByCell) {
+            skipsByCell = new Map();
+            for (const entry of skipped) {
+              const cell = cellOf(entry);
+              if (cell) skipsByCell.set(cell, (skipsByCell.get(cell) ?? new Set()).add(entry));
             }
           }
+          const cell = `${blockId}\u0000${sentenceIndex}`;
+          for (const entry of skipsByCell.get(cell) ?? []) skipped.delete(entry);
+          skipsByCell.delete(cell);
         };
         const language = explainedLanguageOf(blocks);
         // Each result lands as it is given, so a check that ends here leaves no sentence without
@@ -1832,10 +1918,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               );
               if (basis) {
                 deleteCellSkips(item.sentence.blockId, basis.sentenceIndex);
-                skipped.add(basis.skipKey);
+                addSkip(basis.skipKey);
               }
             } else {
-              skipped.add(item.sentence.key);
+              addSkip(item.sentence.key);
             }
             unmarkSentence(
               item.sentence.element,
@@ -1908,14 +1994,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (kept?.mindId === mindId) {
           for (const n of landedResult) kept.landedNs.add(n);
         }
-        const openAfterKeys = new Set(open.map((each) => lineId(each)));
         const unreported = sentences.flatMap((sentence, index) => {
           const n = numberOf(index);
           if (reported.has(n)) return [];
           if (kept?.mindId === mindId && kept.every) {
             return kept.landedNs.has(n) ? [] : [n];
           }
-          return openAfterKeys.has(lineId(sentence)) ? [n] : [];
+          return openIds.has(lineId(sentence)) ? [n] : [];
         });
         const unknown = [...unknownSet].sort((a, b) => a - b);
         for (const [index, sentence] of sentences.entries()) {
@@ -1965,6 +2050,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       } catch (error) {
         options.onRetainError?.(mindId, error);
       }
+      if (!read) return landed;
+      const { verification, lines, every } = read;
+      const liveBases = read.bases();
+      const resolvedAfter = liveBases ? resolveBases(liveBases, skipped) : undefined;
       const {
         keys,
         sentences,
@@ -1975,7 +2064,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         uncoveredAiOwnBlockIds,
         remainingUnmarkedBlockIds,
       } = content.read(mindId, (blocks) => {
-        const { verification, lines } = linesOf(blocks, createTableCache());
         const marksAfter = markedSentences(blocks);
         const pendingKeys = new Set<string>();
         const unsettledKeys = new Set<string>();
@@ -2015,15 +2103,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
           }
         }
-        const validWorkbookSkips =
-          verification && isPerCellWorkbook(verification)
-            ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped).validSkipKeys
-            : [];
         return {
           keys: new Set([
-            ...everySentence(blocks).map((each) => sentenceKey(each.text)),
+            ...every.map((each) => sentenceKey(each.text)),
             ...lines.filter((each) => !each.inWorkbookCell).map((each) => each.key),
-            ...validWorkbookSkips,
+            ...(resolvedAfter?.validSkipKeys ?? []),
           ]),
           sentences: marksAfter.length,
           pendingUnmarkedKeys: pendingKeys,
@@ -2066,7 +2150,38 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ...(uncheckedBlocks.length > 0 && { uncheckedBlocks }),
         });
       });
-      return landed;
+      // As `task` would read the Note next: with the skips just written, and without what this
+      // run ended unkept.
+      const skippedNow = new Set([...skipped].filter((key) => keys.has(key)));
+      const resolvedNow =
+        liveBases && skippedNow.size !== skipped.size
+          ? resolveBases(liveBases, skippedNow)
+          : resolvedAfter;
+      const notEnded = (each: Line) => {
+        const ended = runKey !== undefined ? unkeptByRun.get(runKey) : undefined;
+        return !(ended?.mindId === mindId && ended.ids.has(lineId(each)));
+      };
+      return {
+        ok: true,
+        value: {
+          ...landed.value,
+          left: {
+            pending: () =>
+              content.read(mindId, (blocks) => {
+                const open = isPending(blocks, skippedNow, scope.reader, resolvedNow);
+                const left = (each: Line) => open(each) && notEnded(each);
+                // Sentences are drawn in the Note's order: what is left is most likely after these.
+                const last = drawn.at(-1);
+                const after = last ? lines.indexOf(last) + 1 : 0;
+                return lines.slice(after).some(left) || lines.slice(0, after).some(left);
+              }),
+            unskipped: () =>
+              lines
+                .filter((each) => !isLineSkipped(each, skippedNow, resolvedNow) && notEnded(each))
+                .map(lineId),
+          },
+        },
+      };
     },
 
     /**
@@ -2116,13 +2231,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       let newlyMarked = 0;
       const skipped = skippedOf(mindId);
       content.edit(mindId, (blocks) => {
-        const tableCache = createTableCache();
-        const { verification, lines } = linesOf(blocks, tableCache);
+        const note = noteReadOf(blocks);
+        const { verification, lines, tableCache } = note;
         const existingMarks = markedSentences(blocks);
-        const resolvedBasis =
-          verification && isPerCellWorkbook(verification)
-            ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
-            : undefined;
+        const resolvedBasis = resolvedIn(note, skipped);
         for (const entry of pendingEntries) {
           const sentence = lines.find(
             (candidate) =>
