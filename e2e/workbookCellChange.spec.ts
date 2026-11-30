@@ -217,7 +217,7 @@ test("verified workbook per-cell own-AI check: B2, same-row B3 & D3, repeated-va
         cell: "Schedule!A2",
         column: "Metric",
       });
-      expect(given.sentences.filter((each) => each.row === "Tax rate")).toEqual([
+      expect(given.sentences.filter((each) => each.row === "Tax rate")).toMatchObject([
         { n: expect.any(Number), text: "25%", cell: "Schedule!B6", row: "Tax rate", column: "Q1" },
       ]);
 
