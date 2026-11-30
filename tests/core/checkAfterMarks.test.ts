@@ -38,6 +38,7 @@ import {
 import { extractXlsx } from "../../src/core/documents/formats/xlsx";
 import { createVersionRetention, retainedVersionProblem } from "../../src/core/documents/retention";
 import { openDatabase } from "../../src/core/storage";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { cardStageOf, rowShownAt } from "../../src/renderer/src/editor/checkCardStage";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
@@ -845,6 +846,136 @@ describe("Check integrity after marks (#3961)", () => {
       expect(finalized2?.check.evidence).toBeNull();
     } finally {
       await abandoned.core.close();
+    }
+  });
+
+  it("holds a workbook report for its unread sheet parts without counting it, then ends the asked check once with its unkept sentence", async () => {
+    const QUOTE = "Revenue was £45,000,000 in FY24.";
+    const sources = await createSourceFolder();
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      { canvasFiles: createCanvasFiles(join(sources, "canvases")) },
+      { modelSetUp: false },
+    );
+    try {
+      const [doc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Rev.md", `# Ref\n\n${QUOTE}\n`),
+      ]);
+      if (!doc) throw new Error("Document missing.");
+      const folder = await core.createLibraryGroup({ name: "Workbook", description: "" });
+      await core.assignDocumentGroup(doc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const path = join(sources, "parts.xlsx");
+      await writeFile(
+        path,
+        xlsxOf([
+          {
+            name: "PL",
+            rows: [
+              ["Line item", "Amount"],
+              ["Revenue", 45000],
+              ...Array.from({ length: 300 }, (_, r) => [
+                `Commentary row ${r + 1}: ${"c".repeat(80)}`,
+                "",
+              ]),
+              ["Units", "£ thousands"],
+            ],
+          },
+        ]),
+      );
+      const endedAsks: AskedCheckEnd[] = [];
+      core.on("agents.askedCheckEnded", (end) => endedAsks.push(end));
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const { mindId } = structured<{ mindId: string }>(
+          await agent.callTool({ name: "hand_over_file", arguments: { path } }),
+        );
+        const passageId =
+          structured<{ passages: { passageId: string }[] }>(
+            await agent.callTool({ name: "search", arguments: { query: "Revenue FY24" } }),
+          ).passages[0]?.passageId ?? "";
+        const badCite =
+          structured<{ citations: { cite: string | null }[] }>(
+            await agent.callTool({
+              name: "cite",
+              arguments: { citations: [{ passageId, quote: QUOTE }] },
+            }),
+          ).citations[0]?.cite ?? "";
+        expect(badCite).not.toBe("");
+        corruptCitationRange(dataDir, badCite, 3, null);
+        await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+
+        interface Drawn {
+          task: string;
+          sentences: { n: number; cell?: string }[];
+          sheetsNext?: number;
+        }
+        const draw = async () =>
+          structured<Drawn>(
+            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          );
+        const readSheets = async (from: number | undefined) => {
+          for (let cursor = from; cursor !== undefined; ) {
+            cursor = structured<Drawn>(
+              await agent.callTool({
+                name: "check_mind_yourself",
+                arguments: { mindId, sheetsFrom: cursor },
+              }),
+            ).sheetsNext;
+          }
+        };
+        const report = async (part: Drawn) =>
+          structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: part.task,
+                results: part.sentences.map(({ n, cell }) =>
+                  cell === "PL!B2"
+                    ? { n, verdict: "supported", cites: [badCite] }
+                    : { n, verdict: "nothing to check" },
+                ),
+              },
+            }),
+          );
+
+        const first = await draw();
+        expect(first.sheetsNext).toBeDefined();
+        const revenue = first.sentences.find((each) => each.cell === "PL!B2");
+        if (!revenue) throw new Error("Missing PL!B2.");
+        for (const held of [await report(first), await report(first)]) {
+          expect(held.marked).toBe(0);
+          expect(held.next).toContain(`sheetsFrom: ${first.sheetsNext}`);
+        }
+        expect(endedAsks).toEqual([]);
+        await readSheets(first.sheetsNext);
+        expect((await report(first)).unconfirmed).toEqual([revenue.n]);
+        const unkept = await report(first);
+        expect(unkept.unconfirmed).toEqual([]);
+        expect(unkept.next).toContain("marked not checked");
+
+        let parts = 1;
+        while (endedAsks.length === 0) {
+          const part = await draw();
+          expect(part.sentences.length).toBeGreaterThan(0);
+          expect(part.sentences.some(({ cell }) => cell === "PL!B2")).toBe(false);
+          await readSheets(part.sheetsNext);
+          expect((await report(part)).unconfirmed).toEqual([]);
+          parts += 1;
+        }
+        expect(parts).toBeGreaterThan(2);
+        expect(endedAsks).toEqual([{ pairingId: pairing.id, mindId, unkept: 1 }]);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
     }
   });
 
