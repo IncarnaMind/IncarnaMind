@@ -433,4 +433,103 @@ describe("outside check structural context (#3973)", () => {
       await core.close();
     }
   });
+
+  // protects=#3973: editing a heading, list lead-in, or table label after check_mind_yourself drew a task refuses the stale report as changed instead of landing a verdict judged under the old context; fails_when=a verdict judged under the old heading lands under the edited heading
+  it("refuses report_check as changed when an enclosing heading changes between draw and report", async () => {
+    const { core } = await startAgentsCore(checkingModel({}, []));
+    try {
+      await core.setAgentsEnabled(true);
+      const sources = await createSourceFolder();
+      const [doc] = await addAndProcess(core, [
+        await writeSourceFile(
+          sources,
+          "Terminal report 01 Larkmoor.md",
+          "The Larkmoor terminal carried 84,871 passengers in 2025.",
+        ),
+      ]);
+      if (!doc) throw new Error("Document missing.");
+      const folder = await core.createLibraryGroup({ name: "HeadingGuard", description: "" });
+      await core.assignDocumentGroup(doc.id, folder.id);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const { mindId } = structured<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Terminal Summary",
+              folderId: folder.id,
+              markdown: "## Terminal report 01 Larkmoor\n- Carried 84,871 passengers in 2025.",
+            },
+          }),
+        );
+        const first = await called(agent, "check_mind_yourself", { mindId });
+        expect(first.refused).toBe(false);
+        const firstTask = first.given as unknown as FramedTask;
+        expect(firstTask.sentences[0]?.heading).toBe("Terminal report 01 Larkmoor");
+
+        const { passages } = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Larkmoor 84,871" } }),
+        );
+        const { citations } = structured<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [
+                {
+                  passageId: passages[0]?.passageId ?? "",
+                  quote: "The Larkmoor terminal carried 84,871 passengers in 2025.",
+                },
+              ],
+            },
+          }),
+        );
+
+        // User edits the enclosing heading before report_check lands.
+        const client = await connectToMind(core, mindId);
+        client.doc.transact(() => {
+          for (const node of client.blocks.toArray()) {
+            if (node instanceof Y.XmlElement && node.nodeName === "heading") {
+              const firstText = node.get(0);
+              if (firstText instanceof Y.XmlText && firstText.toString().includes("Larkmoor")) {
+                firstText.delete(0, firstText.length);
+                firstText.insert(0, "Terminal report 02 Pellin");
+              }
+            }
+          }
+        });
+        await client.settled();
+
+        // Stale report judged under Larkmoor must be refused, not landed under Pellin.
+        const stale = await called(agent, "report_check", {
+          mindId,
+          task: firstTask.task,
+          results: [
+            {
+              n: firstTask.sentences[0]?.n,
+              verdict: "supported",
+              cites: [citations[0]?.cite ?? ""],
+              explanation: "Stated in Larkmoor report.",
+            },
+          ],
+        });
+        expect(stale.refused).toBe(true);
+
+        // Re-drawing gives the bullet under the new heading.
+        const refreshed = await called(agent, "check_mind_yourself", { mindId });
+        expect(refreshed.refused).toBe(false);
+        const refreshedTask = refreshed.given as unknown as FramedTask;
+        expect(refreshedTask.sentences[0]?.heading).toBe("Terminal report 02 Pellin");
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  });
 });

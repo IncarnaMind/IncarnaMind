@@ -443,11 +443,56 @@ interface GivenTask {
   workbook?: HandoutWorkbook;
 }
 
+interface SentenceContext {
+  heading?: string;
+  lead?: string;
+  table?: string;
+  cell?: string;
+  row?: string;
+  column?: string;
+}
+
+const contextKeyOf = (ctx: SentenceContext): string =>
+  ctx.heading !== undefined ||
+  ctx.lead !== undefined ||
+  ctx.table !== undefined ||
+  ctx.cell !== undefined ||
+  ctx.row !== undefined ||
+  ctx.column !== undefined
+    ? JSON.stringify([
+        ctx.heading ?? "",
+        ctx.lead ?? "",
+        ctx.table ?? "",
+        ctx.cell ?? "",
+        ctx.row ?? "",
+        ctx.column ?? "",
+      ])
+    : "";
+
+function contextReader(
+  verification: Verification | null,
+  tableCache: TableCache,
+): (element: Y.XmlElement) => SentenceContext {
+  const perCellWorkbook = isPerCellWorkbook(verification);
+  const workbookCells = workbookCellsOf(verification, tableCache);
+  const grids = new Map<Y.XmlElement, TableLayout>();
+  return (element: Y.XmlElement): SentenceContext =>
+    perCellWorkbook
+      ? workbookCellHeadings(element, workbookCells, tableCache)
+      : verification === null
+        ? sentenceContext(element, grids)
+        : !verification.sheets
+          ? sentenceContext(element, grids, false)
+          : {};
+}
+
 interface GivenSentence {
   blockId: string;
   occurrence: number;
   text: string;
   said: string;
+  /** Serialized framing context handed out with the sentence, so edits to headings/captions/labels invalidate landing (#3973). */
+  contextKey?: string;
 }
 
 /** A line a check of the Note judges, with the claim it is judged as. */
@@ -604,7 +649,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     }
   };
 
-  const nameOf = (sentences: readonly Line[], resolvedBasis?: ResolvedWorkbookBasis) =>
+  const nameOf = (
+    sentences: readonly Line[],
+    resolvedBasis?: ResolvedWorkbookBasis,
+    contextKeyOfLine?: (sentence: Line) => string,
+  ) =>
     targetHash(
       sentences
         .map((each) => {
@@ -613,9 +662,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ? (resolvedBasis.items.get(workbookItemKey(each.blockId, each.occurrence, each.text))
                   ?.basisHash ?? "")
               : "";
-          return basis
+          const ctxKey = contextKeyOfLine ? contextKeyOfLine(each) : "";
+          const base = basis
             ? `${each.blockId}\u0000${each.text}\u0000${each.said}\u0000${basis}`
             : `${each.blockId}\u0000${each.text}\u0000${each.said}`;
+          return ctxKey ? `${base}\u0000${ctxKey}` : base;
         })
         .join("\u0001"),
     );
@@ -629,6 +680,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     mindId: string,
     sentences: readonly Line[],
     numbers: readonly number[],
+    contextKeys: readonly string[],
     rawWorkbook?: {
       tables: readonly WorkbookTableInput[];
       activeSkippedItems: ReadonlySet<string>;
@@ -642,12 +694,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     given.delete(task);
     given.set(task, {
       mindId,
-      sentences: sentences.map(({ blockId, occurrence, text, said }) => ({
-        blockId,
-        occurrence,
-        text,
-        said,
-      })),
+      sentences: sentences.map(({ blockId, occurrence, text, said }, index) => {
+        const contextKey = contextKeys[index] ?? "";
+        return {
+          blockId,
+          occurrence,
+          text,
+          said,
+          ...(contextKey && { contextKey }),
+        };
+      }),
       numbers,
       explainAsked: new Set(),
       ...(workbook && { workbook }),
@@ -669,17 +725,20 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     }
   };
 
-  /** The task's sentences as the Note holds them now; null when any one's words are gone. */
+  /** The task's sentences as the Note holds them now; null when any sentence's words or framing changed. */
   const sentencesOf = (
     task: string,
     mindId: string,
     lines: readonly Line[],
     open: readonly Line[],
     resolvedBasis?: ResolvedWorkbookBasis,
+    contextKeyOfLine?: (sentence: Line) => string,
   ): readonly Line[] | null => {
     const kept = given.get(task);
     // A task from before the app last started: its sentences are those still without a result.
-    if (kept?.mindId !== mindId) return nameOf(open, resolvedBasis) === task ? open : null;
+    if (kept?.mindId !== mindId) {
+      return nameOf(open, resolvedBasis, contextKeyOfLine) === task ? open : null;
+    }
     const byId = new Map<string, Line>();
     for (const candidate of lines) {
       const id = lineId(candidate);
@@ -689,6 +748,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     for (const each of kept.sentences) {
       const sentence = byId.get(lineId(each));
       if (!sentence) return null;
+      if (contextKeyOfLine && (each.contextKey ?? "") !== contextKeyOfLine(sentence)) return null;
       found.push(sentence);
     }
     return found;
@@ -756,7 +816,18 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader, resolvedBasis);
         const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
         const sentences = draw ? notHeld.slice(0, draw.most) : open;
-        let task = nameOf(sentences, resolvedBasis);
+        const contextOf = contextReader(verification, tableCache);
+        const sentenceContexts = sentences.map((sentence) => contextOf(sentence.element));
+        const contextKeys = sentenceContexts.map(contextKeyOf);
+        const contextKeyBySentence = new Map(
+          sentences.map((sentence, index) => [sentence, contextKeys[index] ?? ""]),
+        );
+        let task = nameOf(
+          sentences,
+          resolvedBasis,
+          (sentence) =>
+            contextKeyBySentence.get(sentence) ?? contextKeyOf(contextOf(sentence.element)),
+        );
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
           const { share } = draw;
@@ -771,43 +842,26 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           }
           share.left = notHeld.length - sentences.length;
         }
-        const grids = new Map<Y.XmlElement, TableLayout>();
         keep(
           task,
           mindId,
           sentences,
           numbers,
+          contextKeys,
           handoutTables && resolvedBasis
             ? { tables: handoutTables, activeSkippedItems: resolvedBasis.activeSkippedItems }
             : undefined,
         );
-        const workbookCells = workbookCellsOf(verification, tableCache);
         const liveSheets = verification ? liveSheetText(blocks, verification) : undefined;
         const sheets = liveSheets
           ? Object.entries(liveSheets)
               .sort(([a], [b]) => Number(a) - Number(b))
               .map(([, sheet]) => sheet)
           : undefined;
-        type SentenceContext = {
-          heading?: string;
-          lead?: string;
-          table?: string;
-          cell?: string;
-          row?: string;
-          column?: string;
-        };
-        const contextOf = (element: Y.XmlElement): SentenceContext =>
-          perCellWorkbook
-            ? workbookCellHeadings(element, workbookCells, tableCache)
-            : verification === null
-              ? sentenceContext(element, grids)
-              : !verification.sheets
-                ? sentenceContext(element, grids, false)
-                : {};
         const givenSentences = sentences.map((sentence, index) => ({
           n: numbers[index] ?? index + 1,
           text: perCellWorkbook ? sentence.text : sentence.said,
-          ...contextOf(sentence.element),
+          ...(sentenceContexts[index] ?? {}),
         }));
         const hasFrame = (each: SentenceContext) =>
           each.heading !== undefined || each.lead !== undefined || each.table !== undefined;
@@ -962,7 +1016,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             : undefined;
         if (share) unlandMoved(share, blocks, lines, skipped, scope.reader, liveResolved);
         const open = pending(blocks, lines, skipped, scope.reader, liveResolved);
-        const sentences = sentencesOf(task, mindId, lines, open, liveResolved);
+        const contextOf = contextReader(verification, tableCache);
+        const sentences = sentencesOf(task, mindId, lines, open, liveResolved, (sentence) =>
+          contextKeyOf(contextOf(sentence.element)),
+        );
         if (!sentences) return { ok: false, reason: "changed" };
         const kept = given.get(task);
         const numbers =
