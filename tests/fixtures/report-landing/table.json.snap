@@ -474,7 +474,7 @@
         "ezvv42"
       ]
     },
-    "ended": 0
+    "ended": []
   },
   {
     "call": "check_mind_yourself",
@@ -999,7 +999,12 @@
       ],
       "unexamined": []
     },
-    "ended": 1
+    "ended": [
+      {
+        "pairingId": "<id14>",
+        "mindId": "<id1>"
+      }
+    ]
   },
   {
     "call": "check_mind_yourself",

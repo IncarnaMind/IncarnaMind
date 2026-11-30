@@ -260,7 +260,7 @@
         "1491dgg"
       ]
     },
-    "ended": 0
+    "ended": []
   },
   {
     "call": "report_check",
@@ -476,7 +476,7 @@
         "1491dgg"
       ]
     },
-    "ended": 0
+    "ended": []
   },
   {
     "call": "check_mind_yourself",
@@ -821,7 +821,7 @@
       ],
       "unexamined": []
     },
-    "ended": 0
+    "ended": []
   },
   {
     "call": "check_mind_yourself",
@@ -1170,7 +1170,13 @@
       ],
       "unexamined": []
     },
-    "ended": 1
+    "ended": [
+      {
+        "pairingId": "<id9>",
+        "mindId": "<id1>",
+        "unkept": 1
+      }
+    ]
   },
   {
     "call": "check_mind_yourself",

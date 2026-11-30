@@ -4,7 +4,7 @@
  * refusal, the Note's marks and its check record after each, as recorded before that change.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -155,6 +155,16 @@ function replaceText(client: MindClient, from: string, to: string): void {
   });
 }
 
+/** A new paragraph at the end of the Note, as the User writes one. */
+function addParagraph(client: MindClient, text: string): void {
+  client.doc.transact(() => {
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.setAttribute("id", randomUUID());
+    paragraph.insert(0, [new Y.XmlText(text)]);
+    client.blocks.insert(client.blocks.length, [paragraph]);
+  });
+}
+
 const TIDES = [
   "# Tides",
   "",
@@ -236,7 +246,7 @@ describe("what a report lands stays as it was (#3948)", () => {
     ).given as { mindId: string };
     const { mindId } = created;
     const client = await connectToMind(core, mindId);
-    const log = transcript(client, () => asks.length);
+    const log = transcript(client, () => [...asks]);
     await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
 
     const first = (await log.call(agent, "check_mind_yourself", { mindId })).given as Drawn;
@@ -347,7 +357,7 @@ describe("what a report lands stays as it was (#3948)", () => {
       }),
     ).given as { mindId: string };
     const client = await connectToMind(core, mindId);
-    const log = transcript(client, () => asks.length);
+    const log = transcript(client, () => [...asks]);
     await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
     const twice = await cite("spring tides twice a month", "Spring tides happen twice a month");
     const rise = await cite(
@@ -389,6 +399,124 @@ describe("what a report lands stays as it was (#3948)", () => {
     await log.call(agent, "check_mind_yourself", { mindId });
 
     await expect(stable(log.steps)).toMatchFileSnapshot(snapshot("table"));
+  });
+
+  // protects=a check of every line again keeps its ask while a line it hasn't judged is left, worked out after its report lands (#3948): a sentence the User writes while the report is out keeps the ask, the next task holds only it, and its report ends the ask; fails_when=any report result, mark, check record field or the ask's end differs from the recorded transcript
+  it("a check of every line again, with the User writing a sentence while its report is out", async () => {
+    const { core, pairing, agent, asks, cite } = await library([{ file: "Tides.md", body: TIDES }]);
+    const { mindId } = shapeOf(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Harbour notes",
+          markdown: [
+            "Spring tides come twice in every month.",
+            "",
+            "The harbour wall is 12 metres high.",
+            "",
+            "These notes were drawn from the files in the Coast folder.",
+          ].join("\n"),
+        },
+      }),
+    ).given as { mindId: string };
+    const client = await connectToMind(core, mindId);
+    const log = transcript(client, () => [...asks]);
+    const twice = await cite("spring tides twice a month", "Spring tides happen twice a month");
+    const rise = await cite(
+      "neap tides 1 metre",
+      "Spring tides rise 3 metres at the harbour and neap tides 1 metre.",
+    );
+    const resultsOf = (given: Drawn) =>
+      given.sentences.map((each) =>
+        each.text.startsWith("Spring")
+          ? { n: each.n, verdict: "supported", cites: [twice] }
+          : each.text.startsWith("Neap")
+            ? { n: each.n, verdict: "supported", cites: [rise] }
+            : each.text.startsWith("These notes")
+              ? { n: each.n, verdict: "nothing to check" }
+              : { n: each.n, verdict: "not found" },
+      );
+
+    await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+    const first = (await log.call(agent, "check_mind_yourself", { mindId })).given as Drawn;
+    await log.call(agent, "report_check", { mindId, task: first.task, results: resultsOf(first) });
+    await log.note("the first check");
+
+    await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+    const again = (await log.call(agent, "check_mind_yourself", { mindId, again: true }))
+      .given as Drawn;
+    addParagraph(client, "Neap tides rise 1 metre at the harbour.");
+    await log.call(agent, "report_check", { mindId, task: again.task, results: resultsOf(again) });
+    await log.note("a report of every line again, with a sentence written meanwhile");
+
+    const rest = (await log.call(agent, "check_mind_yourself", { mindId, again: true }))
+      .given as Drawn;
+    await log.call(agent, "report_check", { mindId, task: rest.task, results: resultsOf(rest) });
+    await log.note("the sentence written meanwhile");
+    await log.call(agent, "check_mind_yourself", { mindId });
+
+    await expect(stable(log.steps)).toMatchFileSnapshot(snapshot("every-again"));
+  });
+
+  // protects=a sentence whose evidence can't be kept, twice in one run, is done for that run and no longer keeps the ask, worked out after the report lands (#3948); fails_when=any report result, mark, check record field or the ask's end differs from the recorded transcript
+  it("evidence that can't be kept twice in one run", async () => {
+    const { core, dataDir, docs, pairing, agent, asks, cite } = await library([
+      { file: "Tides.md", body: TIDES },
+      { file: "Birds.md", body: BIRDS },
+    ]);
+    const birds = docs[1];
+    if (!birds) throw new Error("Birds wasn't added.");
+    const { mindId } = shapeOf(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Cliff notes",
+          markdown: [
+            "Penguins nest on the cliffs above the harbour.",
+            "",
+            "Spring tides come twice in every month.",
+          ].join("\n"),
+        },
+      }),
+    ).given as { mindId: string };
+    const client = await connectToMind(core, mindId);
+    const log = transcript(client, () => [...asks]);
+    const twice = await cite("spring tides twice a month", "Spring tides happen twice a month");
+    const nest = await cite(
+      "penguins nest cliffs",
+      "Penguins nest on the cliffs above the harbour.",
+    );
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run(
+        `CREATE TRIGGER no_birds BEFORE INSERT ON retained_versions
+         WHEN NEW.document_id = '${birds.id}'
+         BEGIN SELECT RAISE(ABORT, 'Birds cannot be kept'); END`,
+      );
+    } finally {
+      db.close();
+    }
+    const resultsOf = (given: Drawn) =>
+      given.sentences.map((each) => ({
+        n: each.n,
+        verdict: "supported",
+        cites: [each.text.startsWith("Penguins") ? nest : twice],
+      }));
+
+    await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+    for (let round = 1; round <= 3; round++) {
+      const given = (await log.call(agent, "check_mind_yourself", { mindId })).given as Drawn;
+      if (given.sentences.length === 0) break;
+      await log.call(agent, "report_check", {
+        mindId,
+        task: given.task,
+        results: resultsOf(given),
+      });
+      await log.note(`report ${round}`);
+    }
+    await log.call(agent, "check_mind_yourself", { mindId });
+
+    await expect(stable(log.steps)).toMatchFileSnapshot(snapshot("evidence-unkept"));
   });
 
   // protects=a workbook Note whose sheets come in parts lands as before (#3948): a report before the parts are read is held, a changed framing row refuses the report on stale sheets, and the bounded tasks land one after another; fails_when=any report result, refusal, mark or check record field differs from the recorded transcript
@@ -508,7 +636,7 @@ describe("what a report lands stays as it was (#3948)", () => {
     let client: MindClient | null = null;
     const ends: OwnAiCheckEnd[] = [];
     const note = async (label: string) => {
-      if (client) steps.push({ after: label, ...(await noteNow(client)), ended: ends.length });
+      if (client) steps.push({ after: label, ...(await noteNow(client)), ended: [...ends] });
     };
     let leftOut = false;
     const run = runner(async (agent, request) => {

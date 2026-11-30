@@ -1639,7 +1639,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         );
         if (!sentences) return { ok: false, reason: "changed" };
         drawn = sentences;
-        // Read before any mark is written; only the task's own sentences are asked about.
+        // Before any mark is written: a sentence left out of the report is told back as unreported
+        // only when it was open before this report.
         const taskIds = new Set(sentences.map(lineId));
         const openIds = new Set(
           lines.flatMap((each) => {
@@ -1726,7 +1727,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
           }
         }
-        // Each skip read once for the report, by its cell, however many cells the report lands.
         let skipsByCell: Map<string, Set<string>> | undefined;
         const cellOf = (entry: string) => {
           const parsed = parseWorkbookSkipKey(entry);

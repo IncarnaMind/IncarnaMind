@@ -297,7 +297,7 @@
         "rguoif"
       ]
     },
-    "ended": 0
+    "ended": []
   },
   {
     "call": "report_check",
@@ -795,7 +795,7 @@
         "dralq5"
       ]
     },
-    "ended": 0
+    "ended": []
   },
   {
     "call": "check_mind_yourself",
@@ -1382,7 +1382,7 @@
       "skipped": [],
       "unexamined": []
     },
-    "ended": 0
+    "ended": []
   },
   {
     "ended": [
@@ -1937,6 +1937,13 @@
       "skipped": [],
       "unexamined": []
     },
-    "ended": 1
+    "ended": [
+      {
+        "mindId": "<id1>",
+        "pairingId": "<id15>",
+        "outcome": "landed",
+        "problem": null
+      }
+    ]
   }
 ]

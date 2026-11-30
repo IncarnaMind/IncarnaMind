@@ -189,7 +189,8 @@ interface CachedTable {
 
 /**
  * Pass-scoped cache for table structure and row readings so multi-cell passes stay O(N) instead
- * of re-scanning every table and row above per cell (#3920). Never reuse across mutations.
+ * of re-scanning every table and row above per cell (#3920). Never reuse across a change other
+ * than a check's marks, which no table reading reads (#3948).
  */
 export interface TableCache {
   tables: Map<Y.XmlElement, CachedTable>;

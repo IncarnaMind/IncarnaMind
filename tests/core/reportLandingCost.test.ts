@@ -8,6 +8,7 @@ import { beforeAll, expect, it, vi } from "vitest";
 import * as sentences from "../../src/core/answers/checks/sentences";
 import * as standing from "../../src/core/answers/checks/standing";
 import { figureReadingSteps } from "../../src/shared/figures";
+import * as workbookTable from "../../src/shared/workbookTable";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -38,18 +39,26 @@ async function derived(call: () => Promise<unknown>) {
   const counted = {
     sentences: vi.spyOn(sentences, "everySentence"),
     lines: vi.spyOn(standing, "fileCheckLines"),
-    tables: vi.spyOn(standing, "workbookTablesFromBlocks"),
+    tables: [
+      vi.spyOn(standing, "workbookTablesFromBlocks"),
+      // A spy can't see standing.ts read the tables itself: each of those reads ends in one of these.
+      vi.spyOn(workbookTable, "resolveWorkbookBasis"),
+      vi.spyOn(workbookTable, "liveWorkbookSheets"),
+      vi.spyOn(workbookTable, "workbookFramingSheets"),
+    ],
   };
-  const steps = figureReadingSteps();
-  await call();
-  const made = {
-    sentences: counted.sentences.mock.calls.length,
-    lines: counted.lines.mock.calls.length,
-    tables: counted.tables.mock.calls.length,
-    figureSteps: figureReadingSteps() - steps,
-  };
-  vi.restoreAllMocks();
-  return made;
+  try {
+    const steps = figureReadingSteps();
+    await call();
+    return {
+      sentences: counted.sentences.mock.calls.length,
+      lines: counted.lines.mock.calls.length,
+      tables: counted.tables.reduce((sum, spy) => sum + spy.mock.calls.length, 0),
+      figureSteps: figureReadingSteps() - steps,
+    };
+  } finally {
+    vi.restoreAllMocks();
+  }
 }
 
 /** Three reports into a workbook Note of `rows` rows of six cells, and the tasks drawn after them. */
