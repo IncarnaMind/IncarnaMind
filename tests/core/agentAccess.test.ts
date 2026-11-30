@@ -1051,6 +1051,77 @@ describe("a phrase search the agent stops (#3970)", () => {
     );
     expect(read).toEqual(["rivers"]);
   });
+
+  // protects=a phrase search tells only Documents the agent still reaches once its scan ends, as a search does; fails_when=a Folder taken back while the scan ran still has its Documents' names and sentences told
+  it("tells only what the agent reaches once its scan ends", async () => {
+    let reached = ["tides", "rivers"];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => reached,
+        documentsNamed: (ids) => ids.map((id) => ({ id, name: id, kind: "markdown" })),
+        passagesBetween: (documentId) => {
+          reached = ["tides"];
+          return [passageOf(documentId, documentId)];
+        },
+      },
+    );
+    const found = await access.searchPhrases({ phrases: ["spring tides"] });
+    expect(found.documents.map((each) => each.documentId)).toEqual(["tides"]);
+    expect(found.phrases).toEqual([{ phrase: "spring tides", documents: 1, without: 0 }]);
+  });
+
+  // protects=the next page of a phrase search is refused once a Document on the pages before it was read again with other text, as when one leaves; fails_when=page 2 is answered and the agent keeps a figure from page 1 that the Document no longer holds
+  it("refuses the next page once a Document before it has other text", async () => {
+    const ids = Array.from({ length: 420 }, (_, at) => `report-${String(at).padStart(3, "0")}`);
+    const versions = new Map(ids.map((id) => [id, "v1"]));
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ids,
+        documentsNamed: (asked) => asked.map((id) => ({ id, name: id, kind: "markdown" })),
+        passagesBetween: (documentId) => [
+          { ...passageOf(documentId, documentId), contentHash: versions.get(documentId) ?? "" },
+        ],
+      },
+    );
+    const first = await access.searchPhrases({ phrases: ["spring tides"] });
+    expect(first.nextFrom).toBeGreaterThan(0);
+    const again = await access.searchPhrases({ phrases: ["spring tides"], from: first.nextFrom });
+    expect(again.documents.length).toBeGreaterThan(0);
+    versions.set(ids[0] ?? "", "v2");
+    await expect(
+      access.searchPhrases({ phrases: ["spring tides"], from: first.nextFrom }),
+    ).rejects.toThrow("from 0 again");
+    versions.set(ids[0] ?? "", "v1");
+    await access.searchPhrases({ phrases: ["spring tides"] });
+    ids.splice(1);
+    await expect(
+      access.searchPhrases({ phrases: ["spring tides"], from: first.nextFrom }),
+    ).rejects.toThrow("from 0 again");
+  });
+
+  // protects=a search names as not read only the Documents it searched, never one filed in its Folder while it ran; fails_when=a Document added during the search is counted and named as one it couldn't read
+  it("names as not read only the Documents a search searched", async () => {
+    let reached = ["tides"];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => reached,
+        withoutPassages: (ids) =>
+          ids.flatMap((id) =>
+            id === "late" ? [{ id, name: "Late", status: "queued" as const }] : [],
+          ),
+        search: async () => {
+          reached = ["tides", "late"];
+          return [passageOf("tides", "Tides")];
+        },
+      },
+    );
+    const found = await access.search({ query: "spring tides" });
+    expect(found.passages.map((each) => each.documentId)).toEqual(["tides"]);
+    expect(found.unread).toBeUndefined();
+  });
 });
 
 describe("a call that waits while what the agent reaches changes (#3458 review)", () => {

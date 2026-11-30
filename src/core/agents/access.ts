@@ -3128,8 +3128,11 @@ export function createAgentAccess(
    * plan the agent was given, or is refused once that Folder changed.
    */
   let listedPlans = new Map<string, { key: string; plan: PartSegment[][] } | "changed">();
-  /** The Documents read when parts of these were last asked for, by those asked for, unlisted. */
-  const partReads = new Map<string, string>();
+  /**
+   * The Documents read when parts of these were last asked for, by those asked for, unlisted; null
+   * once they changed, until part 1 is read again.
+   */
+  const partReads = new Map<string, string | null>();
 
   /**
    * The parts `documentIds` are read in, in this order, and the Passage text weighed; no plan past
@@ -3252,19 +3255,20 @@ export function createAgentAccess(
       return new AgentRefusedError("changed", t("agents.read.partsChanged"));
     };
     if (listed === "changed" || (listed !== undefined && listed.key !== key)) throw changed();
+    if (readIds.length === 0) {
+      throw new AgentRefusedError("not-read", unreadSaid ?? t("agents.problem.not-read"));
+    }
     if (listed === undefined) {
       const asked = documentIds.join(",");
       const before = partReads.get(asked);
+      const stale = before !== undefined && before !== key && part !== 1;
       partReads.delete(asked);
-      partReads.set(asked, key);
+      partReads.set(asked, stale ? null : key);
       for (const old of partReads.keys()) {
         if (partReads.size <= MAX_PART_PLANS) break;
         partReads.delete(old);
       }
-      if (before !== undefined && before !== key) throw changed();
-    }
-    if (readIds.length === 0) {
-      throw new AgentRefusedError("not-read", unreadSaid ?? t("agents.problem.not-read"));
+      if (stale) throw changed();
     }
     const plan = listed?.plan ?? partsOf(readIds, false).plan;
     if (plan === null) throw new AgentRefusedError("invalid", t("agents.read.partsTooMuch"));
@@ -3361,18 +3365,21 @@ export function createAgentAccess(
       const current = new Set(scopeOf(deps.admit(pairingId), input.folderIds));
       documentIds = documentIds.filter((id) => current.has(id));
     }
-    const unread = unreadOf(documentIds);
-    const unreadIds = new Set(unread.map((each) => each.id));
+    const unreadAtStart = unreadOf(documentIds);
+    const unreadIds = new Set(unreadAtStart.map((each) => each.id));
     const ordered = deps
       .documentsNamed(documentIds.filter((id) => !unreadIds.has(id)))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-    const notReadLine = unreadLine(unread, documentIds.length);
     let chars = 0;
     const stopped = () => {
       if (signal?.aborted) throw new StoppedCall(t("agents.search.stopped"));
     };
     let ranUntil = Date.now() + PHRASE_SCAN_SLICE_MS;
-    const found: { document: (typeof ordered)[number]; hits: DocumentHits<PhraseSentence> }[] = [];
+    const scanned: {
+      document: (typeof ordered)[number];
+      version: string;
+      hits: DocumentHits<PhraseSentence>;
+    }[] = [];
     for (const document of ordered) {
       // Let a Stop through on a long scan: the matching itself never waits (#3970).
       if (Date.now() > ranUntil) {
@@ -3409,8 +3416,17 @@ export function createAgentAccess(
           });
         }
       }
-      found.push({ document, hits: documentHits(sentences, phrases) });
+      scanned.push({
+        document,
+        version: passages[0]?.contentHash ?? "",
+        hits: documentHits(sentences, phrases),
+      });
     }
+    // The scan lets other work run: only what the agent reaches once it ends is told.
+    const reachNow = new Set(scopeOf(deps.admit(pairingId), input.folderIds));
+    const found = scanned.filter((each) => reachNow.has(each.document.id));
+    const unread = unreadAtStart.filter((each) => reachNow.has(each.id));
+    const notReadLine = unreadLine(unread, found.length + unread.length);
     // A phrase no Document holds is said once, not as missing from each of them.
     const held = new Set(
       [...phrases.keys()].filter((index) =>
@@ -3427,17 +3443,18 @@ export function createAgentAccess(
       [...(input.folderIds ?? [])].sort(),
     ]);
     const listedBefore = from > 0 ? phrasePages.get(pageKey) : undefined;
+    const pageOf = (each: (typeof listed)[number]) => `${each.document.id}@${each.version}`;
+    const toldBefore = listedBefore?.slice(0, from);
+    const stillBefore = listed.slice(0, from);
     if (
-      listedBefore !== undefined &&
-      listed.slice(0, from).some((each, index) => each.document.id !== listedBefore[index])
+      toldBefore !== undefined &&
+      (stillBefore.length !== toldBefore.length ||
+        stillBefore.some((each, index) => pageOf(each) !== toldBefore[index]))
     ) {
       throw new AgentRefusedError("changed", t("agents.search.phrasesChanged"));
     }
     phrasePages.delete(pageKey);
-    phrasePages.set(
-      pageKey,
-      listed.map((each) => each.document.id),
-    );
+    phrasePages.set(pageKey, listed.map(pageOf));
     for (const old of phrasePages.keys()) {
       if (phrasePages.size <= MAX_PART_PLANS) break;
       phrasePages.delete(old);
@@ -3505,7 +3522,7 @@ export function createAgentAccess(
       ordered.length === 0 && hasUnlentExamples(deps, granted)
         ? t("agents.read.examplesNotShared")
         : null;
-    const partial = notReadSummary(partialFor(ordered.map((each) => each.id)));
+    const partial = notReadSummary(partialFor(found.map((each) => each.document.id)));
     const rest = listed.slice(from, from + MAX_PHRASE_PAGE_DOCUMENTS);
     const none =
       found.length === 0
@@ -5931,7 +5948,8 @@ export function createAgentAccess(
         const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
         const orderedIds = [...new Set([...passages.map((each) => each.documentId), ...reach])];
         const partial = notReadSummary(partialFor(orderedIds));
-        const unreadSaid = unreadLine(unreadOf([...reach]), reach.size);
+        const searchedNow = documentIds.filter((id) => reach.has(id));
+        const unreadSaid = unreadLine(unreadOf(searchedNow), searchedNow.length);
         const hasMorePages = ranked.length > start + SEARCH_PAGE_SIZE;
         const buildSearch = (
           kept: AgentPassage[],
@@ -7735,6 +7753,8 @@ export function createAgentAccess(
                   name: folder.name,
                   ...(folder.path !== undefined && { path: folder.path }),
                   documents: folder.documents,
+                  ...(folder.parts !== undefined && { parts: folder.parts }),
+                  ...(folder.unread !== undefined && { unread: folder.unread }),
                   documentList: folder.documentList.slice(0, documentsEach),
                   minds: folder.minds.filter((each) => shown.has(each.id)).sort(compareStableNote),
                   ...(keptCanvases && keptCanvases.length > 0 && { canvases: keptCanvases }),
@@ -8440,8 +8460,10 @@ export function createAgentAccess(
         if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           deps.recordAiUse?.(written.aiUse);
         }
+        // What the agent is told applied: at once, or this run's own at the foot it was asked from.
+        const applied = appliedNow || (askedHere && written.holds === null);
         told(key, written.now, written.settled, {
-          endedAt: appliedNow && written.adds ? endOfAdded(written.adds, written.now) : null,
+          endedAt: applied && written.adds ? endOfAdded(written.adds, written.now) : null,
         });
         // A Note the agent wrote, asked from at its foot, took the change already: the line counts it.
         const ownFront =
@@ -8482,7 +8504,6 @@ export function createAgentAccess(
           ? deps.checkTask(mind.id, inScope, false, libraryVersionOf(pairing, mind.id))
           : null;
         const unchecked = left?.ok ? left.value.sentences.length : 0;
-        const applied = appliedNow || (askedHere && written.holds === null);
         const lastParagraph = written.now.paragraphs.at(-1)?.name ?? null;
         const paragraphByBlock = new Map(
           written.now.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]),

@@ -71,11 +71,17 @@ function heldInOrder(words: readonly string[], phrase: readonly string[]): boole
   let reached: number[] = [];
   for (const [index, word] of phrase.entries()) {
     const next: number[] = [];
+    // `reached` is in order, so a place too far behind one word is too far behind the next.
+    let from = 0;
     for (const [at, each] of words.entries()) {
       if (each !== word) continue;
-      if (index === 0 || reached.some((before) => at > before && at - before - 1 <= MAX_GAP)) {
+      if (index === 0) {
         next.push(at);
+        continue;
       }
+      while (from < reached.length && at - (reached[from] ?? at) - 1 > MAX_GAP) from += 1;
+      const before = reached[from];
+      if (before !== undefined && before < at) next.push(at);
     }
     if (next.length === 0) return false;
     reached = next;
@@ -95,15 +101,22 @@ export function mayHold(passage: ReadonlySet<string>, phrase: Phrase): boolean {
 
 /** A letter or digit that runs on into the next one as one word: Chinese characters never do. */
 const JOINS = /(?!\p{Script=Han})[\p{L}\p{N}]/u;
+/** What `WORD` keeps inside one word between letters or digits, as in 4,200 or 79.6. */
+const INSIDE = /[.,'’]/u;
+
+/** Whether the word at `at` in `text` runs on from `step` (-1 or 1) of it, as `WORD` reads it. */
+function runsOn(text: string, at: number, step: -1 | 1): boolean {
+  const next = text[at + step] ?? "";
+  return JOINS.test(next) || (INSIDE.test(next) && JOINS.test(text[at + 2 * step] ?? ""));
+}
 
 /** Whether `plain` holds `phrase` whole at a place where it neither starts nor ends inside a word. */
 function heldWhole(plain: string, phrase: string): boolean {
   const opens = JOINS.test(phrase.at(0) ?? "");
   const closes = JOINS.test(phrase.at(-1) ?? "");
   for (let at = plain.indexOf(phrase); at >= 0; at = plain.indexOf(phrase, at + 1)) {
-    const before = plain[at - 1] ?? "";
-    const after = plain[at + phrase.length] ?? "";
-    if (!(opens && JOINS.test(before)) && !(closes && JOINS.test(after))) return true;
+    const end = at + phrase.length - 1;
+    if (!(opens && runsOn(plain, at, -1)) && !(closes && runsOn(plain, end, 1))) return true;
   }
   return false;
 }

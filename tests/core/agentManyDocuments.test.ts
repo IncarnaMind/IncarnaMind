@@ -570,7 +570,23 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     ).toEqual(new Set(read.map((each) => each.id)));
     for (const each of before) expect(each.out.unread).toContain("Read 7 of 12 Documents.");
 
+    const asked = { documentIds: [...read, ...waiting].map((each) => each.id) };
+    const byIds = await call<Part>(agent, "read_passages", { ...asked, part: 1 });
+    expect(byIds.out.unread).toContain("Read 7 of 12 Documents.");
+
     await release();
+    for (const part of [2, 2]) {
+      const changed = await agent.callTool({
+        name: "read_passages",
+        arguments: { ...asked, part },
+      });
+      expect(changed.isError).toBe(true);
+      expect(resultText(changed)).toContain("read every part again from part 1");
+    }
+    const restarted = await call<Part>(agent, "read_passages", { ...asked, part: 1 });
+    expect(restarted.out.unread).toBe(
+      "Read 11 of 12 Documents. Not read: “Broken report” (could not be read).",
+    );
     for (const part of [1, parts]) {
       const stale = await agent.callTool({
         name: "read_passages",
@@ -643,6 +659,8 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       folderIds: [folder.id],
     });
     expect(after.out.unread).toBe(found.out.unread);
+    const firstPart = await call<Part>(agent, "read_passages", { folderId: folder.id, part: 1 });
+    expect(firstPart.out.documents.length).toBeGreaterThan(0);
     const broken = await agent.callTool({
       name: "read_passages",
       arguments: { documentId: waiting.at(-1)?.id },
@@ -689,18 +707,21 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
-  // protects=a phrase's words are found as whole words, and a sentence too long to quote never takes the place of one that can be quoted; fails_when="cat" finds "concatenate", or three long sentences leave the phrase with no quote at all
+  // protects=a phrase's words are found as whole words, as the words are read, and a sentence too long to quote never takes the place of one that can be quoted; fails_when="cat" finds "concatenate", "200 passengers" finds "4,200 passengers", or three long sentences leave the phrase with no quote at all
   it("finds whole words, and quotes a short sentence past long ones", async () => {
     const long = (at: number) =>
       `The harbour fee rose in district ${at} ${Array.from({ length: 70 }, (_, each) => `berth ${each + 1} paid more`).join(", ")}.`;
     const agent = await inNoFolder({
-      "Fees.md": `# Fees\n\n${long(1)}\n\n${long(2)}\n\n${long(3)}\n\nThe harbour fee was 40 pounds.\n\nA cat sleeps. We concatenate records.`,
+      "Fees.md": `# Fees\n\n${long(1)}\n\n${long(2)}\n\n${long(3)}\n\nThe harbour fee was 40 pounds.\n\nA cat sleeps. We concatenate records.\n\nThe hall held 4,200 passengers. The ferry held 200 passengers.`,
     });
-    const found = await call<Found>(agent, "search", { phrases: ["harbour fee", "cat"] });
+    const found = await call<Found>(agent, "search", {
+      phrases: ["harbour fee", "cat", "200 passengers"],
+    });
     const fees = found.out.documents.find((each) => each.document === "Fees");
     expect((fees?.sentences ?? []).map((each) => each.quote)).toEqual([
       "The harbour fee was 40 pounds.",
       "A cat sleeps.",
+      "The ferry held 200 passengers.",
     ]);
     expect(fees?.sentences?.every((each) => each.cite !== undefined)).toBe(true);
     expect(fees?.more).toBe(3);
@@ -798,6 +819,21 @@ describe("writing from many Documents in few rounds (#3970)", () => {
         "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId",
       );
     }
+    await agent.close();
+  });
+
+  // protects=a listing too long for one answer, cut to fit, still gives each Folder's parts and its Documents not read; fails_when=the Folder comes without parts once its Notes don't all fit, and the agent reads its Documents one by one
+  it("keeps a Folder's parts in a listing cut to fit", async () => {
+    const { core, agent, folder } = await reports(37);
+    for (let at = 0; at < 300; at += 1) {
+      await core.createMind({
+        title: `Harbour review ${at} ${"of the terminal's sailings, staff and costs ".repeat(3)}`,
+        folderId: folder.id,
+      });
+    }
+    const listed = await call<Listed>(agent, "list_minds", {});
+    expect(listed.out.left).toBeDefined();
+    expect(listed.out.folders.find((each) => each.id === folder.id)?.parts).toBeGreaterThan(0);
     await agent.close();
   });
 
