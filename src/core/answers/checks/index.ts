@@ -1759,10 +1759,10 @@ export function createChecks(options: ChecksOptions) {
       every = false,
       agentLibraryVersion?: string | null,
       draw?: { share: CheckShare; most: number },
-      excludeTasks?: readonly string[],
+      peek = false,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, excludeTasks),
+        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek),
       ),
     checkSheetsOutside: (
       mindId: string,
@@ -1785,8 +1785,20 @@ export function createChecks(options: ChecksOptions) {
     giveBackOutside: (task: string, share: CheckShare) => judgedOutside.giveBack(task, share),
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
-    trimTaskOutside: (mindId: string, task: string, kept: number) =>
-      judgedOutside.trimTask(task, mindId, kept),
+    keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
+      judgedOutside.keepOnly(mindId, task, ns),
+    markTooLongOutside: (
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agent: string,
+      task: string,
+      ns: readonly number[],
+      agentLibraryVersion?: string | null,
+      share?: CheckShare,
+    ) =>
+      withScopeMind(mindId, () =>
+        judgedOutside.markTooLong(mindId, reach, agent, task, ns, agentLibraryVersion, share),
+      ),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
     toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),

@@ -141,6 +141,7 @@ export interface CheckTask {
   sentences: {
     n: number;
     text: string;
+    id?: string;
     cell?: string;
     row?: string;
     column?: string;
@@ -312,7 +313,9 @@ const SETTLED: ReadonlySet<ClaimCheckAttributes["state"]> = new Set([
 const isSettled = (check: Pick<ClaimCheckAttributes, "state" | "reason">) =>
   SETTLED.has(check.state) ||
   (check.state === "not-checked" &&
-    (check.reason === "library-unsettled" || check.reason === "rows-cut"));
+    (check.reason === "library-unsettled" ||
+      check.reason === "too-long" ||
+      check.reason === "rows-cut"));
 
 const needsCheck = (sentence: SelectedSentence, always: boolean): boolean =>
   always ||
@@ -362,6 +365,8 @@ export interface SheetDeliveryStore<P = unknown> {
 
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
 const TASKS_KEPT = 200;
+/** The task of a Note with no sentence left to give: the name of no sentences. */
+export const NOTHING_LEFT_TASK = targetHash("");
 /** Distinct hand-out table snapshots kept across tasks: bounds snapshot memory while sharing unchanged sheets (#3920). */
 export const WORKBOOK_SNAPSHOTS_KEPT = 16;
 
@@ -511,6 +516,10 @@ interface GivenTask {
   sentences: readonly GivenSentence[];
   /** Each sentence's number, in `sentences`' order: from 1, or on from a shared check's last draw. */
   numbers: readonly number[];
+  /** True when the task was created with `again: true` to re-judge already-checked sentences (#3941). */
+  every: boolean;
+  /** Numbers of sentences in this task that have already landed in this pass (#3941). */
+  landedNs: Set<number>;
   /** The sentences whose explanation this check asked for again in the Note's language (#3886). */
   explainAsked: Set<string>;
   /** Hand-out table & skip snapshot for per-cell workbooks, locking every reported item's basis (#3920). */
@@ -598,6 +607,42 @@ const isLineSkipped = (
   }
   return skipped.has(sentence.key);
 };
+
+/**
+ * The sheet parts each workbook task's connection was given, which its report waits on (#3974):
+ * the newest {@link TASKS_KEPT}, never dropping the task a connection holds while it can be kept.
+ */
+export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): SheetDeliveryStore {
+  const sheetDeliveries = new Map<string, SheetDeliveryRecord>();
+  return {
+    isWorkbookTask: (task) => workbookTasks.has(task),
+    record: (entry) => {
+      sheetDeliveries.delete(entry.task);
+      sheetDeliveries.set(entry.task, entry);
+      if (sheetDeliveries.size <= TASKS_KEPT) return;
+      // Each connection's newest record is the task it holds: losing it would leave its report
+      // nothing to read the sheets from (#3974).
+      const newestByHolder = new Map<string, string>();
+      for (const [task, each] of sheetDeliveries) {
+        newestByHolder.set(`${each.pairingId ?? ""}\u0000${each.mindId}`, task);
+      }
+      const held = new Set(newestByHolder.values());
+      for (const task of [...sheetDeliveries.keys()]) {
+        if (sheetDeliveries.size <= TASKS_KEPT) return;
+        if (!held.has(task)) sheetDeliveries.delete(task);
+      }
+      for (const task of [...sheetDeliveries.keys()]) {
+        if (sheetDeliveries.size <= TASKS_KEPT) return;
+        sheetDeliveries.delete(task);
+      }
+    },
+    forTask: (task) => sheetDeliveries.get(task),
+    markStale: (task) => {
+      const existing = sheetDeliveries.get(task);
+      if (existing) existing.stale = true;
+    },
+  };
+}
 
 export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
@@ -698,29 +743,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
   // agent's own earlier report on the task changes which those are, never the task (#3432).
   const given = new Map<string, GivenTask>();
   const workbookTasks = new Set<string>();
-  const sheetDeliveries = new Map<string, SheetDeliveryRecord>();
-  const sheetDelivery: SheetDeliveryStore = {
-    isWorkbookTask: (task) => workbookTasks.has(task),
-    record: (entry) => {
-      sheetDeliveries.set(entry.task, entry);
-      while (sheetDeliveries.size > TASKS_KEPT) {
-        const oldest = sheetDeliveries.keys().next().value;
-        if (oldest === undefined) break;
-        sheetDeliveries.delete(oldest);
-      }
-    },
-    forTask: (task) => sheetDeliveries.get(task),
-    markStale: (task) => {
-      const existing = sheetDeliveries.get(task);
-      if (existing) existing.stale = true;
-    },
-  };
+  const sheetDelivery = createSheetDeliveryStore(workbookTasks);
   const workbookSnapshots = createWorkbookSnapshotPool();
   const keep = (
     task: string,
     mindId: string,
     sentences: readonly Line[],
     numbers: readonly number[],
+    every = false,
     rawWorkbook?: {
       tables: readonly WorkbookTableInput[];
       activeSkippedItems: ReadonlySet<string>;
@@ -741,6 +771,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         said,
       })),
       numbers,
+      every,
+      landedNs: new Set(),
       explainAsked: new Set(),
       ...(workbook && { workbook }),
     });
@@ -821,7 +853,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       every = false,
       agentLibraryVersion?: string | null,
       draw?: { share: CheckShare; most: number },
-      excludeTasks?: readonly string[],
+      peek = false,
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const scope = scopeWithin(mindId, reach, agentLibraryVersion);
@@ -849,20 +881,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           : pending(blocks, lines, skipped, scope.reader, resolvedBasis);
         if (draw) unlandMoved(draw.share, blocks, lines, skipped, scope.reader, resolvedBasis);
         const notHeld = draw ? open.filter((each) => !draw.share.held.has(lineId(each))) : open;
-        const handledIds =
-          !draw && excludeTasks && excludeTasks.length > 0
-            ? new Set(
-                excludeTasks.flatMap((id) => {
-                  const prior = given.get(id);
-                  return prior?.mindId === mindId ? prior.sentences.map(lineId) : [];
-                }),
-              )
-            : null;
-        const sentences = draw
-          ? notHeld.slice(0, draw.most)
-          : handledIds
-            ? open.filter((each) => !handledIds.has(lineId(each)))
-            : open;
+        const sentences = draw ? notHeld.slice(0, draw.most) : open;
         let task = nameOf(sentences, resolvedBasis);
         let numbers = sentences.map((_, index) => index + 1);
         if (draw) {
@@ -879,22 +898,25 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           share.left = notHeld.length - sentences.length;
         }
         const grids = new Map<Y.XmlElement, TableLayout>();
-        keep(
-          task,
-          mindId,
-          sentences,
-          numbers,
-          handoutTables && resolvedBasis
-            ? { tables: handoutTables, activeSkippedItems: resolvedBasis.activeSkippedItems }
-            : undefined,
-        );
+        if (!peek) {
+          keep(
+            task,
+            mindId,
+            sentences,
+            numbers,
+            every,
+            handoutTables && resolvedBasis
+              ? { tables: handoutTables, activeSkippedItems: resolvedBasis.activeSkippedItems }
+              : undefined,
+          );
+        }
         const workbookCells = workbookCellsOf(verification, tableCache);
         const { sheets, framingSheets, sheetFraming } = workbookSheetsOf(
           blocks,
           verification,
           handoutTables,
         );
-        if (sheets.length > 0 && sentences.length > 0) workbookTasks.add(task);
+        if (!peek && sheets.length > 0 && sentences.length > 0) workbookTasks.add(task);
         return {
           ok: true,
           value: {
@@ -908,6 +930,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               return {
                 n: numbers[index] ?? index + 1,
                 text: perCellWorkbook ? sentence.text : sentence.said,
+                id: lineId(sentence),
                 ...(perCellWorkbook
                   ? workbookCellHeadings(sentence.element, workbookCells, tableCache)
                   : verification === null && cellHeadings(sentence.element, grids)),
@@ -1003,15 +1026,122 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       });
     },
 
-    /** Keeps a direct task's first `kept` sentences when bounded delivery splits a large workbook (#3974). */
-    trimTask(task: string, mindId: string, kept: number): void {
+    /** Keeps only the sentences of `task` whose numbers are in `ns` (for bounded pages, #3941). */
+    keepOnly(mindId: string, task: string, ns: readonly number[]): void {
       const known = given.get(task);
       if (known?.mindId !== mindId) return;
-      given.set(task, {
-        ...known,
-        sentences: known.sentences.slice(0, kept),
-        numbers: known.numbers.slice(0, kept),
+      const keepSet = new Set(ns);
+      const nextSentences: GivenSentence[] = [];
+      const nextNumbers: number[] = [];
+      for (const [index, number] of known.numbers.entries()) {
+        const sentence = known.sentences[index];
+        if (!sentence || !keepSet.has(number)) continue;
+        nextSentences.push(sentence);
+        nextNumbers.push(number);
+      }
+      given.set(task, { ...known, sentences: nextSentences, numbers: nextNumbers });
+    },
+
+    /**
+     * Marks sentences that exceed one bounded check result as Not checked ("too-long") and removes
+     * them from `task`, so no cut sentence is ever handed to a model or given a verdict (#3941).
+     */
+    markTooLong(
+      mindId: string,
+      reach: ReadonlySet<string>,
+      agent: string,
+      task: string,
+      ns: readonly number[],
+      agentLibraryVersion?: string | null,
+      share?: CheckShare,
+    ): Judged<number> {
+      if (ns.length === 0) return { ok: true, value: 0 };
+      options.requireMind(mindId);
+      const scope = scopeWithin(mindId, reach, agentLibraryVersion);
+      if (!scope.ok) return scope;
+      const skipped = skippedOf(mindId);
+      const at = options.now().toISOString();
+      const request = randomUUID();
+      const targetSet = new Set(ns);
+      const result: ClaimCheckResult = {
+        verdict: "not-checked",
+        reason: "too-long",
+        detail: null,
+        versions: [],
+        excluded: [],
+      };
+      const marked = content.edit(mindId, (blocks): Judged<number> => {
+        const tableCache = createTableCache();
+        const { verification, lines } = linesOf(blocks, tableCache);
+        const resolvedBasis =
+          verification && isPerCellWorkbook(verification)
+            ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
+            : undefined;
+        if (share) unlandMoved(share, blocks, lines, skipped, scope.reader, resolvedBasis);
+        const open = pending(blocks, lines, skipped, scope.reader, resolvedBasis);
+        const sentences = sentencesOf(task, mindId, lines, open, resolvedBasis);
+        if (!sentences) return { ok: false, reason: "changed" };
+        const kept = given.get(task);
+        const numbers =
+          kept?.mindId === mindId ? kept.numbers : sentences.map((_, index) => index + 1);
+        let count = 0;
+        for (const [index, sentence] of sentences.entries()) {
+          const n = numbers[index] ?? index + 1;
+          if (!targetSet.has(n)) continue;
+          if (share && share.held.get(lineId(sentence)) !== task) continue;
+          const mark: ClaimCheckAttributes = {
+            id: randomUUID(),
+            request,
+            action: "check-against-documents",
+            state: "checking",
+            reason: null,
+            detail: null,
+            providerId: null,
+            modelId: agent,
+            text: sentence.text,
+            evidence: null,
+            says: null,
+            unsupported: null,
+            calculation: null,
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+            scope: scope.check.marked,
+            versions: [],
+            excluded: [],
+            checkedAt: at,
+            outside: true,
+            ...(verification && {
+              judgedWith: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+            }),
+          };
+          markSentence(
+            sentence.element,
+            sentence.from,
+            sentence.to,
+            options.withResult(mark, result, at, blocks, mindId, sentence.said),
+          );
+          if (share) share.landed.add(lineId(sentence));
+          count++;
+        }
+        if (kept?.mindId === mindId) {
+          const restSentences: GivenSentence[] = [];
+          const restNumbers: number[] = [];
+          for (const [index, n] of kept.numbers.entries()) {
+            const s = kept.sentences[index];
+            if (!s || targetSet.has(n)) continue;
+            restSentences.push(s);
+            restNumbers.push(n);
+          }
+          given.set(task, { ...kept, sentences: restSentences, numbers: restNumbers });
+        }
+        if (share) {
+          const entry = share.tasks.get(task);
+          if (entry) entry.numbers = entry.numbers.filter((n) => !targetSet.has(n));
+        }
+        return { ok: true, value: count };
       });
+      if (marked.ok && marked.value > 0) options.retainEvidence(mindId);
+      return marked;
     },
 
     /**
@@ -1309,12 +1439,18 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           marked++;
           landedResult.add(each.n);
         }
+        if (kept?.mindId === mindId) {
+          for (const n of landedResult) kept.landedNs.add(n);
+        }
         const openAfterKeys = new Set(open.map((each) => lineId(each)));
-        const unreported = sentences.flatMap((sentence, index) =>
-          reported.has(numberOf(index)) || !openAfterKeys.has(lineId(sentence))
-            ? []
-            : [numberOf(index)],
-        );
+        const unreported = sentences.flatMap((sentence, index) => {
+          const n = numberOf(index);
+          if (reported.has(n)) return [];
+          if (kept?.mindId === mindId && kept.every) {
+            return kept.landedNs.has(n) ? [] : [n];
+          }
+          return openAfterKeys.has(lineId(sentence)) ? [n] : [];
+        });
         for (const [index, sentence] of sentences.entries()) {
           if (share && landedResult.has(numberOf(index))) share.landed.add(lineId(sentence));
         }

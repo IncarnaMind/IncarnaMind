@@ -2122,7 +2122,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
       sentences: { n: number; text: string }[];
       sheets?: string[];
       sheetsNext?: number;
-      left?: number;
+      more?: string;
     }
 
     const first = structured<PagedTask>(
@@ -2137,8 +2137,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(first.sheetsNext).toBeDefined();
     expect(first.how).toContain("before judging");
     expect(first.how).toContain(`sheetsFrom: ${first.sheetsNext}`);
-    expect(first.left ?? 0).toBeGreaterThan(0);
-    expect(first.how).toContain("call check_mind_yourself again to judge the rest");
+    expect(first.more).toContain("then call check_mind_yourself again");
 
     // Invalid sheetsFrom is rejected rather than silently falling through.
     for (const badFrom of [-1, 1.5]) {
@@ -2185,8 +2184,8 @@ describe("an outside agent has its Note checked (#3317)", () => {
       expect(allFraming).toContain(`Row 32: Units | £ thousands (PL ${i})`);
     }
 
-    // Reporting the trimmed direct task tells the AI that more unchecked sentences remain.
-    const reported = structured<{ marked: number; next: string | null }>(
+    // With every part read, the report on the first page lands; the next page follows by its own call.
+    const reported = structured<{ unreported: number[]; next: string | null }>(
       await agent.callTool({
         name: "report_check",
         arguments: {
@@ -2200,7 +2199,15 @@ describe("an outside agent has its Note checked (#3317)", () => {
         },
       }),
     );
-    expect(reported.next).toContain("call check_mind_yourself again");
+    expect(reported).toMatchObject({ unreported: [], next: null });
+    const second = structured<PagedTask>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId: handed.mindId },
+      }),
+    );
+    expect(second.task).not.toBe(first.task);
+    expect(second.sentences.length).toBeGreaterThan(0);
   });
 
   // protects=Blocker 1 (judged cell's own row carried via rowText in fallback mode after sibling cell is marked nothing-to-check) AND Blocker 2 (report_check refuses verdicts until unread framing parts are read, writes nothing, gives actionable sheetsFrom, and lands once all parts are handed out) (#3974); fails_when=fallback drops row qualifier £k or report_check lands verdicts before framing parts were read
@@ -2689,7 +2696,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
     const nextAgain = structured<RowTextTask>(
       await agent.callTool({
         name: "check_mind_yourself",
-        arguments: { mindId: fullHanded.mindId },
+        arguments: { mindId: fullHanded.mindId, again: true },
       }),
     );
     expect(nextAgain.sentences.length).toBeGreaterThan(0);
@@ -3057,5 +3064,97 @@ describe("an outside agent has its Note checked (#3317)", () => {
     })) as { isError?: boolean; content?: { text?: string }[] };
     expect(outChangedReport.isError).toBe(true);
     expect(outChangedReport.content?.[0]?.text).toContain("changed");
+  });
+
+  // protects=a report on the task of a workbook Note with nothing left says so, as on a plain Note, and lands no verdict (#3974); fails_when=the sheet gate answers that the note changed
+  it("answers a report on a workbook Note with nothing left to check that nothing is left (#3974)", async () => {
+    const sources = await createSourceFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      canvasFiles: createCanvasFiles(join(sources, "canvases")),
+    });
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Ref.md", "# Ref\n\nRevenue is 45000 in £k.\n"),
+    ]);
+    if (!doc) throw new Error("Missing Ref.md fixture.");
+    const folder = await core.createLibraryGroup({ name: "Done", description: "" });
+    await core.assignDocumentGroup(doc.id, folder.id);
+    await core.updateSettings({ user: { checkAssistantWrites: false } });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const bookPath = join(sources, "done.xlsx");
+    writeFileSync(
+      bookPath,
+      xlsxOf([
+        {
+          name: "PL",
+          rows: [
+            ["Line item", "Amount"],
+            ["Revenue", 45000],
+            ["Units", "£ thousands"],
+          ],
+        },
+      ]),
+    );
+    const handed = structured<{ mindId: string }>(
+      await agent.callTool({ name: "hand_over_file", arguments: { path: bookPath } }),
+    );
+    type Given = {
+      task: string;
+      how: string;
+      sentences: { n: number }[];
+      sheetsNext?: number;
+    };
+    let given = structured<Given>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: handed.mindId } }),
+    );
+    for (let page = 0; given.sentences.length > 0; page++) {
+      expect(page).toBeLessThan(10);
+      let cursor = given.sheetsNext;
+      while (cursor !== undefined) {
+        cursor = structured<Given>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: handed.mindId, sheetsFrom: cursor },
+          }),
+        ).sheetsNext;
+      }
+      const landed = structured<{ unreported: number[] }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: handed.mindId,
+            task: given.task,
+            results: given.sentences.map((s) => ({
+              n: s.n,
+              verdict: "nothing to check",
+              explanation: "Label.",
+            })),
+          },
+        }),
+      );
+      expect(landed.unreported).toEqual([]);
+      given = structured<Given>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: handed.mindId } }),
+      );
+    }
+    expect(given.how).toContain("Nothing is left to check");
+
+    for (const results of [[], [{ n: 1, verdict: "nothing to check", explanation: "Label." }]]) {
+      const reported = structured<{ marked: number; next: string | null }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: { mindId: handed.mindId, task: given.task, results },
+        }),
+      );
+      expect(reported.marked).toBe(0);
+      expect(reported.next).toBe(
+        "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
+      );
+    }
   });
 });

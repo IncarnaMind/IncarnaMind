@@ -10,8 +10,9 @@ import type { ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import { object, processes, readJsonLines, wholeTree } from "./agentCommand";
+import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
+import { entryBytes, type KeptBytes } from "./keptBytes";
 import type { Places } from "./ownPlaces";
 
 export interface ClaudeCodeTurn {
@@ -24,8 +25,8 @@ export interface ClaudeCodeTurn {
   systemPrompt: string;
   prompt: string;
   signal: AbortSignal;
-  /** The most the turn may print; past it, it is stopped. */
-  maxResponseBytes: number;
+  /** What IncarnaMind keeps of the turn (`keptOfClaudeCode`, and the pieces counted where kept); past its most, it is stopped. */
+  kept: KeptBytes;
   /**
    * IncarnaMind's server, as a file of MCP settings only the User's account can read, and the
    * Tools of it the turn may call (all of them: "all"); none: no tools at all.
@@ -206,8 +207,29 @@ export async function runClaudeCodeTurn(turn: ClaudeCodeTurn): Promise<Record<st
   return turn.own ? readOwnTurn(child, turn, turn.own) : readTurn(child, turn);
 }
 
-/** How much more than `maxResponseBytes` a turn may print with its words and calls as they come. */
-const RAW_TIMES = 8;
+/**
+ * Whether IncarnaMind keeps a message of Claude Code's whole (#3955): its words and calls, a
+ * result, and a question for the User, which waits to be answered. Of the rest, what it keeps
+ * counts where it is kept: the words as they come, as the steps they make; a call's input as it
+ * streams, until its whole message comes; and the id of each task it puts in the background. The
+ * rest is read and let go: the thinking as it comes (a few thousand characters of it stay, for the
+ * line that shows it), its thinking alone, the thinking ticks, what it says as it starts (only a
+ * few facts of it stay), its status, a Tool's result and the pictures in it, the hook and cancel
+ * messages it answers or reads, and the echo of what was sent.
+ */
+export const keptOfClaudeCode = (message: Record<string, unknown>): boolean => {
+  if (message.type === "result") return true;
+  if (message.type === "control_request") return object(message.request).subtype === "can_use_tool";
+  if (message.type !== "assistant") return false;
+  const content = object(message.message).content;
+  return (
+    !Array.isArray(content) ||
+    content.some((part) => {
+      const type = object(part).type;
+      return type !== "thinking" && type !== "redacted_thinking";
+    })
+  );
+};
 
 function readTurn(child: ChildProcess, turn: ClaudeCodeTurn) {
   const { signal } = turn;
@@ -221,10 +243,9 @@ function readTurn(child: ChildProcess, turn: ClaudeCodeTurn) {
   return readJsonLines(child, {
     agent: "Claude Code",
     signal,
-    maxBytes: turn.maxResponseBytes,
-    rawMaxBytes: turn.partial ? turn.maxResponseBytes * RAW_TIMES : turn.maxResponseBytes,
-    // Its words and calls as they came repeat what the whole messages say.
-    counted: (message) => message.type !== "stream_event",
+    kept: turn.kept,
+    lineMaxBytes: turn.partial ? MAX_LINE_BYTES : turn.kept.max,
+    counted: keptOfClaudeCode,
     ...(turn.stallMs !== undefined && { stallMs: turn.stallMs }),
     ...(turn.progressed && { progressed: turn.progressed }),
     ...(turn.busy && { busy: turn.busy }),
@@ -322,12 +343,18 @@ const userMessage = (content: string) => ({
  * it stopped itself is never answered. Two tasks that end together are both told before it takes
  * either up: it answers the first with an empty result, then both in one turn, named for the second.
  */
-function backgroundWork() {
+function backgroundWork(kept: KeptBytes) {
   const running = new Set<string>();
   const started = new Set<string>();
   // Each ended task's run not yet answered, and those brought into the turn going.
   const unanswered = new Set<string>();
   let replayed = new Set<string>();
+  // Kept from messages that don't count whole: each id counts as it is kept (#3955).
+  const keep = (into: Set<string>, id: string) => {
+    if (into.has(id)) return;
+    into.add(id);
+    kept.add(id);
+  };
   const runOf = (origin: Record<string, unknown>) =>
     origin.kind === "task-notification" && typeof origin.runId === "string" ? origin.runId : null;
   return {
@@ -335,16 +362,20 @@ function backgroundWork() {
       if (msg.type !== "system") return;
       if (msg.subtype === "background_tasks_changed" && Array.isArray(msg.tasks)) {
         running.clear();
+        let bytes = 0;
         for (const task of msg.tasks.map(object)) {
-          if (typeof task.task_id === "string") running.add(task.task_id);
+          if (typeof task.task_id !== "string" || running.has(task.task_id)) continue;
+          running.add(task.task_id);
+          bytes += entryBytes(task.task_id);
         }
+        kept.hold("background tasks", bytes);
       } else if (
         msg.subtype === "task_started" &&
         msg.is_backgrounded === true &&
         msg.owned_by_subagent !== true &&
         typeof msg.task_id === "string"
       ) {
-        started.add(msg.task_id);
+        keep(started, msg.task_id);
       } else if (
         msg.subtype === "task_notification" &&
         typeof msg.task_id === "string" &&
@@ -352,7 +383,7 @@ function backgroundWork() {
         typeof msg.run_id === "string" &&
         msg.status !== "stopped"
       ) {
-        unanswered.add(msg.run_id);
+        keep(unanswered, msg.run_id);
       } else if (msg.subtype === "init") {
         replayed = new Set();
       }
@@ -360,7 +391,7 @@ function backgroundWork() {
     /** A replayed message that brings an ended task's result into the turn going. */
     taken(origin: Record<string, unknown>) {
       const run = runOf(origin);
-      if (run !== null) replayed.add(run);
+      if (run !== null) keep(replayed, run);
     },
     /** A result answers the run it names, and those brought into its turn. */
     answered(origin: Record<string, unknown>) {
@@ -413,13 +444,15 @@ function readOwnTurn(
   // Each mode asked of Claude Code while the turn runs, by its request's id (#3765).
   const modesAsked = new Map<string, string>();
   let stopHearing = () => {};
-  const background = backgroundWork();
+  const background = backgroundWork(turn.kept);
   // The words of each result the turn read on past, and the last such result, which the turn
   // ends with if Claude Code never takes up an ended task's result.
   let replied: string[] = [];
   let last: Record<string, unknown> | null = null;
   // That last result kept through a turn of Claude Code's own, until a request is answered with it.
   let kept: Record<string, unknown> | null = null;
+  let waitedBackground = false;
+  let repliedAfterBackground = false;
   const settled = new AbortController();
   let settling: ReturnType<typeof setTimeout> | undefined;
   // Read on past a result with nothing running in the background, the turn ends with that result
@@ -432,7 +465,6 @@ function readOwnTurn(
       if (!background.running()) settled.abort();
     }, own.settleMs);
   };
-  let resetBytes = () => {};
   // Each user-sent message gets at most one byte-cap reset and one ahead-of-echo answer transition (#3815).
   const bytesReset = new Set<string>();
   const answeredAhead = new Set<string>();
@@ -445,9 +477,9 @@ function readOwnTurn(
     agent: "Claude Code",
     signal: AbortSignal.any([turn.signal, unanswered.signal, settled.signal]),
     end: tree.end,
-    maxBytes: turn.maxResponseBytes,
-    rawMaxBytes: turn.partial ? turn.maxResponseBytes * RAW_TIMES : turn.maxResponseBytes,
-    counted: (message) => message.type !== "stream_event",
+    kept: turn.kept,
+    lineMaxBytes: turn.partial ? MAX_LINE_BYTES : turn.kept.max,
+    counted: keptOfClaudeCode,
     startsRequest: (msg) =>
       msg.type === "user" &&
       msg.isReplay === true &&
@@ -458,8 +490,7 @@ function readOwnTurn(
     ...(turn.progressed && { progressed: turn.progressed }),
     // A command in the background can run for minutes without a word.
     busy: () => background.running() || (turn.busy?.() ?? false),
-    begin(stdin, reset) {
-      resetBytes = reset;
+    begin(stdin) {
       input = stdin;
       write(stdin, {
         type: "control_request",
@@ -544,6 +575,8 @@ function readOwnTurn(
             kept = null;
             replied = [];
             last = null;
+            waitedBackground = false;
+            repliedAfterBackground = false;
             clearTimeout(settling);
             settling = undefined;
           }
@@ -608,12 +641,17 @@ function readOwnTurn(
         if (!promptTaken) return msg;
         background.answered(origin);
         // An error's words ("API Error: …") are no reply; after one read on past, the turn ends
-        // with the words read so far.
+        // with the words read so far, marked as having failed after them (#3955).
         const failed = msg.subtype !== "success" || msg.is_error === true;
         const words = !failed && typeof msg.result === "string" ? msg.result.trim() : "";
+        if (waitedBackground && !background.running() && words !== "") {
+          repliedAfterBackground = true;
+        }
         const replies = [...replied, words].filter(Boolean);
         const whole =
-          failed && kept !== null ? kept : { ...msg, result: replies.join("\n\n"), replies };
+          failed && kept !== null
+            ? { ...kept, failedAfter: true }
+            : { ...msg, result: replies.join("\n\n"), replies };
         // With a request still to be taken, a non-notification result ends the one before once so
         // Claude Code runs it next; a task-notification result or a later result after a missed echo
         // never re-answers or resets limits (#3815).
@@ -624,8 +662,10 @@ function readOwnTurn(
               answeredAhead.add(nextId);
               replied = [];
               kept = null;
+              waitedBackground = false;
+              repliedAfterBackground = false;
               own.answered?.(whole, nextId);
-              if (claimBytesReset(nextId)) resetBytes();
+              if (claimBytesReset(nextId)) turn.kept.reset();
             }
             return undefined;
           }
@@ -636,7 +676,12 @@ function readOwnTurn(
           }
           return undefined;
         }
-        if (!background.goesOn()) return whole;
+        if (!background.goesOn()) {
+          return waitedBackground && !repliedAfterBackground
+            ? { ...whole, backgroundNoReply: true }
+            : whole;
+        }
+        waitedBackground = true;
         if (words !== "") replied.push(words);
         last = whole;
         kept = whole;
@@ -653,10 +698,18 @@ function readOwnTurn(
     .catch((error: unknown) => {
       // The settle's own end, not one that fired while the turn wound down after another error.
       if (settled.signal.aborted && error === settled.signal.reason && last && !turn.signal.aborted)
-        return last;
+        return waitedBackground && !repliedAfterBackground
+          ? { ...last, backgroundNoReply: true }
+          : last;
       if (unanswered.signal.aborted && !turn.signal.aborted) throw new ClaudeCodeHookError();
       if (kept !== null)
-        throw new ClaudeCodeReadOnError(kept, background.running(), { cause: error });
+        throw new ClaudeCodeReadOnError(
+          !background.running() && waitedBackground && !repliedAfterBackground
+            ? { ...kept, backgroundNoReply: true }
+            : kept,
+          background.running(),
+          { cause: error },
+        );
       throw error;
     })
     .finally(() => {

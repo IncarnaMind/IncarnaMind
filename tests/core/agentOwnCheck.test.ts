@@ -76,6 +76,7 @@ interface Task {
   task: string;
   how: string;
   sentences: { n: number; text: string; cell?: string; row?: string; column?: string }[];
+  more?: string;
 }
 
 interface Reported {
@@ -3039,6 +3040,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Every metric value in the schedule is 42.",
       );
 
+      // Bounded check_mind_yourself (#3941) pages a 301-sentence workbook across small results.
       let totalSentences = 0;
       let totalMarked = 0;
       let taskMs = 0;
@@ -3071,11 +3073,11 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         expect(bigReport.unreported).toEqual([]);
         totalMarked += bigReport.marked;
         lastReport = bigReport;
-        if (bigReport.next === null) break;
+        if (!bigTask.more) break;
       }
       expect(totalSentences).toBe(301);
       expect(totalMarked).toBe(250);
-      expect(lastReport?.next).toBeNull();
+      expect(lastReport).toMatchObject({ unreported: [], next: null });
       // Target < 1000 ms total across bounded batches (down from 49,500 ms O(N²) regression).
       expect(taskMs).toBeLessThan(1_000);
       expect(landMs).toBeLessThan(1_000);

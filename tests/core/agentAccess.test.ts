@@ -33,6 +33,7 @@ import { createAgentWorkings } from "../../src/core/agents/workings";
 import type { OutsideAnswer } from "../../src/core/answers";
 import { createElement } from "../../src/core/answers/blocks";
 import {
+  createSheetDeliveryStore,
   newCheckShare,
   type SheetDeliveryRecord,
 } from "../../src/core/answers/checks/judgedOutside";
@@ -141,6 +142,8 @@ function accessAnswering(
     trim: () => {
       throw new Error("Not called.");
     },
+    keepTaskOnly: () => undefined,
+    markTooLong: () => ({ ok: true, value: 0 }),
     checkRuns: createCheckRuns(),
     workings: createAgentWorkings(),
     handOverTurns: createHandOverTurns(),
@@ -2002,5 +2005,67 @@ describe("an example the User asks their AI in (#3791)", () => {
     });
     expect(plainAfterRestart.marked).toBe(1);
     expect(landJudged).toHaveBeenCalledTimes(2);
+  });
+
+  // protects=the task a connection holds keeps its sheet delivery record while other connections fill the store past its size (#3974); fails_when=the held record is evicted and sheetsFrom is refused, leaving its report no way to read the sheets
+  it("keeps a held workbook task's sheet parts readable while other connections draw past the store's size (#3974)", async () => {
+    const sheets = Array.from({ length: 12 }, (_, i) =>
+      [
+        `Sheet "Notes ${i + 1}":`,
+        ...Array.from(
+          { length: 50 },
+          (_, r) => `Row ${r + 1}: Note ${i + 1}.${r + 1} ${"x".repeat(60)}`,
+        ),
+      ].join("\n"),
+    );
+    const store = createSheetDeliveryStore(new Set(["held-task"]));
+    const landJudged = vi.fn(() => ({
+      ok: true as const,
+      value: { marked: 1, unconfirmed: [], unreported: [], changesNotKept: [], explainIn: null },
+    }));
+    const access = accessChecking(vi.fn(), undefined, {
+      sheetDelivery: store,
+      landJudged,
+      checkTask: () => ({
+        ok: true,
+        value: {
+          task: "held-task",
+          sentences: [{ n: 1, text: "Revenue was 100.", cell: "Notes 1!B2" }],
+          sheets,
+          framingSheets: sheets,
+        },
+      }),
+      checkSheets: () => ({ ok: true, value: { sheets, framingSheets: sheets, sheetFraming: [] } }),
+    });
+    const held = await access.checkMindYourself({ mindId: "note" });
+    expect(held.task).toBe("held-task");
+    expect(held.sheetsNext).toBeDefined();
+
+    for (let i = 0; i < 250; i++) {
+      store.record({
+        mindId: "note",
+        task: `other-${i}`,
+        pairingId: "other",
+        framingSheets: [],
+        sheetsKey: "",
+        requiredEnd: 0,
+        totalEntries: 0,
+        covered: [],
+        stale: false,
+      });
+    }
+    expect(store.forTask("other-0")).toBeUndefined();
+
+    let cursor = held.sheetsNext;
+    while (cursor !== undefined) {
+      cursor = (await access.checkMindYourself({ mindId: "note", sheetsFrom: cursor })).sheetsNext;
+    }
+    const landed = await access.reportCheck({
+      mindId: "note",
+      task: "held-task",
+      results: [{ n: 1, verdict: "not found" }],
+    });
+    expect(landed.marked).toBe(1);
+    expect(landJudged).toHaveBeenCalledTimes(1);
   });
 });
