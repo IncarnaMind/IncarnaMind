@@ -42,6 +42,7 @@ import {
   keepingTablesDecidable,
   outOfDateProposals,
   pendingProposals,
+  proposalParts,
   proposalRequestOf,
   readProposalAttribute,
   readProposalRef,
@@ -1913,8 +1914,15 @@ function closeOwn(
       if (!removedFromNote(element)) setProposal(element, proposal);
     }
   }
-  const parts = new Map<string, number>();
-  for (const ref of pendingProposals(blocks)) parts.set(ref.id, (parts.get(ref.id) ?? 0) + 1);
+  const partsIn = (root: Y.XmlFragment | Y.XmlElement) => {
+    const counts = new Map<string, number>();
+    for (const ref of proposalParts(root)) {
+      if (ref.request === request) counts.set(ref.id, (counts.get(ref.id) ?? 0) + 1);
+    }
+    return counts;
+  };
+  // Counted again only once this loop has changed the Note.
+  let parts: Map<string, number> | null = null;
   for (const { element, proposal } of opened) {
     if (removedFromNote(element)) continue;
     const now = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
@@ -1927,18 +1935,20 @@ function closeOwn(
     ) {
       movedTakingOut(blocks, proposal.id, now);
       parent.delete(parent.toArray().indexOf(element), 1);
+      parts = null;
       continue;
     }
     if (outcome === "accept" && now?.kind === "insert" && now.request === request) continue;
     // A change with parts outside it, a column's in the User's rows, stays a change of its own.
-    const within = new Map<string, number>();
-    for (const ref of pendingProposals(element)) {
-      if (ref.request === request) within.set(ref.id, (within.get(ref.id) ?? 0) + 1);
-    }
+    parts ??= partsIn(blocks);
+    const all = parts;
     const inside = new Set(
-      [...within].flatMap(([id, count]) => (parts.get(id) === count ? [id] : [])),
+      [...partsIn(element)].flatMap(([id, count]) => (all.get(id) === count ? [id] : [])),
     );
-    if (inside.size > 0) resolveProposals(blocks, (ref) => inside.has(ref.id), outcome);
+    if (inside.size > 0) {
+      resolveProposals(blocks, (ref) => inside.has(ref.id), outcome);
+      parts = null;
+    }
     setProposal(element, proposal);
   }
 }

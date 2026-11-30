@@ -890,8 +890,18 @@ function settleRevisions(
 /** The Proposals waiting in the Mind's Blocks, each once, in the order they start. */
 export function pendingProposals(blocks: Y.XmlFragment | Y.XmlElement): ProposalRef[] {
   const found = new Map<string, ProposalRef>();
+  for (const ref of proposalParts(blocks)) if (!found.has(ref.id)) found.set(ref.id, ref);
+  return [...found.values()];
+}
+
+/**
+ * Each part of the Proposals waiting in the Mind's Blocks, in the order they come: a Block's
+ * attribute or a run of marked text, so a change with parts in two cells is there twice.
+ */
+export function proposalParts(blocks: Y.XmlFragment | Y.XmlElement): ProposalRef[] {
+  const parts: ProposalRef[] = [];
   const add = (ref: ProposalRef | null) => {
-    if (ref && !found.has(ref.id)) found.set(ref.id, ref);
+    if (ref) parts.push(ref);
   };
   const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
     for (const child of parent.toArray()) {
@@ -907,7 +917,7 @@ export function pendingProposals(blocks: Y.XmlFragment | Y.XmlElement): Proposal
     }
   };
   visit(blocks);
-  return [...found.values()];
+  return parts;
 }
 
 /**
