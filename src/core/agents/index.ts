@@ -728,7 +728,13 @@ export function createAgents(options: AgentsOptions) {
    */
   const grants = new Map<
     string,
-    { pairingId: string; grant: RunGrant; token: string; connections: Set<ServedConnection> }
+    {
+      pairingId: string;
+      grant: RunGrant;
+      token: string;
+      connections: Set<ServedConnection>;
+      markToolsListed: () => void;
+    }
   >();
 
   /** A grant admitted as the pairing, held in memory only until `end`, which closes its connections. */
@@ -736,11 +742,33 @@ export function createAgents(options: AgentsOptions) {
     const token = `im_${randomBytes(32).toString("base64url")}`;
     const key = digest(token).toString("hex");
     const connections = new Set<ServedConnection>();
-    grants.set(key, { pairingId, grant, token, connections });
+    const listedWaiters = new Set<() => void>();
+    const markToolsListed = () => {
+      for (const resolve of listedWaiters) resolve();
+      listedWaiters.clear();
+    };
+    const waitForToolsListed = (signal: AbortSignal): Promise<void> => {
+      if (signal.aborted) return Promise.reject(signal.reason);
+      return new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          listedWaiters.delete(onListed);
+          reject(signal.reason);
+        };
+        const onListed = () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        };
+        listedWaiters.add(onListed);
+        signal.addEventListener("abort", onAbort, { once: true });
+      });
+    };
+    grants.set(key, { pairingId, grant, token, connections, markToolsListed });
     return {
       launch: launchFor(token),
+      waitForToolsListed,
       end: async () => {
         grants.delete(key);
+        listedWaiters.clear();
         await Promise.all([...connections].map((connection) => connection.close()));
       },
     };
@@ -900,6 +928,9 @@ export function createAgents(options: AgentsOptions) {
             }
             for (const watcher of watchers) watcher.connected(pairingId);
             connectionsChanged();
+          },
+          toolsListed: (grant) => {
+            grants.get(grant)?.markToolsListed();
           },
           reportError: options.reportError,
         }),
@@ -1335,7 +1366,11 @@ export function createAgents(options: AgentsOptions) {
       pairingId: string,
       front: ConversationRun["front"],
       hears: ConversationHears = {},
-    ): { launch: AgentLaunch; end(): Promise<void> } {
+    ): {
+      launch: AgentLaunch;
+      waitForToolsListed(signal: AbortSignal): Promise<void>;
+      end(): Promise<void>;
+    } {
       return grantFor(pairingId, {
         kind: "conversation",
         tools: CONVERSATION_TOOLS,

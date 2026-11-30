@@ -8,6 +8,8 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OwnAiStatus } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
+import type { AgentLaunch } from "../core/api";
+import { AGENT_TOKEN_ENV } from "../shared/agentSocket";
 import {
   findOnPath,
   object,
@@ -33,16 +35,66 @@ const PROBE_MS = 15_000;
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+/** Matches OpenCode's `ConfigVariable.substitute` tokens (`{env:...}` / `{file:...}`). */
+const OPENCODE_SUBSTITUTION = /\{(?:env|file):/;
+
+export const hasOpenCodeSubstitution = (value: string): boolean =>
+  OPENCODE_SUBSTITUTION.test(value);
+
+export interface OpenCodeMcpServer {
+  command: readonly string[];
+  environment: Readonly<Record<string, string>>;
+}
+
+/**
+ * Whether `path` can sit inside an OpenCode `{file:...}` substitution: OpenCode substitutes on the
+ * raw JSON text before parsing it, so `{`, `}` and `"` would break out of the token or the string,
+ * and a control character (`U+0000`–`U+001F`) is escaped by JSON and no longer names the file.
+ */
+const usableInFileSubstitution = (path: string) =>
+  path !== "" && ![...path].some((char) => char.charCodeAt(0) < 0x20 || '{}"'.includes(char));
+
+/**
+ * Builds the `OPENCODE_CONFIG_CONTENT` local MCP entry for IncarnaMind's per-run grant server,
+ * replacing the literal grant token with OpenCode's `{file:...}` substitution pointing at a `0o600`
+ * token file so `OPENCODE_CONFIG_CONTENT` never carries the literal token into `shell` tools
+ * (#3966). Returns `null` (fail closed) when `tokenFile` is empty or holds a control character
+ * (`U+0000`–`U+001F`, tab and line breaks among them), `{`, `}` or `"`, or when the command, an
+ * argument or a non-token environment value holds `{env:` or `{file:`.
+ */
+export function openCodeMcpServerFor(
+  server: AgentLaunch,
+  tokenFile: string,
+): OpenCodeMcpServer | null {
+  const command = [server.command, ...server.args];
+  if (command.some((part) => OPENCODE_SUBSTITUTION.test(part))) return null;
+  const environment: Record<string, string> = {};
+  for (const [key, value] of Object.entries(server.env)) {
+    if (key === AGENT_TOKEN_ENV) {
+      if (!usableInFileSubstitution(tokenFile)) return null;
+      environment[key] = `{file:${tokenFile.replaceAll("\\", "/")}}`;
+      continue;
+    }
+    if (OPENCODE_SUBSTITUTION.test(value)) return null;
+    environment[key] = value;
+  }
+  return { command, environment };
+}
+
 /**
  * Merges IncarnaMind's per-run OpenCode settings onto the User's inherited `OPENCODE_CONFIG_CONTENT`
  * (if set), preserving every User key (`permission`, `permissions`, `provider`, `model`, `agent`,
- * `mcp`, `instructions`, etc.). Returns `{ kind: "invalid" }` when the inherited value is non-empty
- * and does not parse as a plain JSON object so callers fail closed before spawning.
+ * `mcp`, `instructions`, etc.). When `server` is provided, registers `runServer` with
+ * `codemode: false` (and `protocol: "legacy"` in v2) so IncarnaMind's Tools are called directly
+ * without affecting any other User MCP server (#3966). Returns `{ kind: "invalid" }` when the
+ * inherited value is non-empty and does not parse as a plain JSON object so callers fail closed
+ * before spawning.
  */
 export function mergeOpenCodeConfig(
   inherited: string | undefined,
   runServer: string,
   instructionsFile?: string,
+  server?: OpenCodeMcpServer,
 ): { kind: "ok"; content: string } | { kind: "invalid" } {
   let base: Record<string, unknown> = {};
   if (inherited !== undefined && inherited.trim() !== "") {
@@ -73,20 +125,47 @@ export function mergeOpenCodeConfig(
     command: ["true"],
     disabled: true,
   };
+  const v2RunServer =
+    server === undefined
+      ? undefined
+      : {
+          type: "local",
+          command: [...server.command],
+          environment: { ...server.environment },
+          codemode: false,
+          protocol: "legacy",
+        };
   const userMcp = isPlainObject(base.mcp) ? base.mcp : null;
   if (userMcp === null) {
-    merged.mcp = { servers: { [SERVER_KEY]: disableStanding } };
+    merged.mcp = {
+      servers: {
+        [SERVER_KEY]: disableStanding,
+        ...(v2RunServer !== undefined && { [runServer]: v2RunServer }),
+      },
+    };
   } else if ("servers" in userMcp && isPlainObject(userMcp.servers)) {
     merged.mcp = {
       ...userMcp,
-      servers: { ...userMcp.servers, [SERVER_KEY]: disableStanding },
+      servers: {
+        ...userMcp.servers,
+        [SERVER_KEY]: disableStanding,
+        ...(v2RunServer !== undefined && { [runServer]: v2RunServer }),
+      },
     };
   } else {
-    // Legacy v1 `mcp.<name>` map: OpenCode v2 normalizes `enabled: false` with type/command into
-    // `mcp.servers.<name>.disabled = true` while keeping every other User server intact.
+    // Legacy v1 `mcp.<name>` map: OpenCode v2 migrates `enabled` and `codemode` while ignoring v2's `protocol`.
     merged.mcp = {
       ...userMcp,
       [SERVER_KEY]: { type: "local", command: ["true"], enabled: false },
+      ...(server !== undefined && {
+        [runServer]: {
+          type: "local",
+          command: [...server.command],
+          environment: { ...server.environment },
+          enabled: true,
+          codemode: false,
+        },
+      }),
     };
   }
 

@@ -35,7 +35,7 @@ export type VerifyOutcome =
 /** Why a workbook's chosen sheet or range was not taken, said in the chooser. */
 export type WorkbookProblem =
   | { kind: "range" }
-  | { kind: "too-many"; typed: number; most: number }
+  | { kind: "too-many"; typed: number; most: number; items?: true }
   | { kind: "no-numbers" };
 
 /** A workbook picked, whose sheet is still to be chosen. */
@@ -202,7 +202,15 @@ export async function checkWorkbook(
     }
     if (made.reason === "range") taken({ kind: "range" }, false);
     else if (made.reason === "too-many") {
-      taken({ kind: "too-many", typed: made.typed, most: made.most }, false);
+      taken(
+        {
+          kind: "too-many",
+          typed: made.typed,
+          most: made.most,
+          ...(made.kind === "items" && { items: true as const }),
+        },
+        false,
+      );
     } else if (made.reason === "no-text") taken({ kind: "no-numbers" }, false);
     else {
       closeWorkbookChoice();
