@@ -139,7 +139,7 @@ Where a provider offers the choice, IncarnaMind asks it not to keep your request
 - **Does it work offline?** Reading files and search do. Asking and checks need your AI.
 - **Can I use it on client documents?** Your files stay on your computer, and only the AI you connected and the services you allow receive anything. Read the [client data statement](docs/client-data-statement.md) first.
 - **Will it change my files?** Only when you edit a deck in it by hand or confirm a change your AI proposes. Before writing, it keeps the file as it was so you can put it back in one step. Everything else goes only to its own data folder and the files you export.
-- **How do I back up?** Copy the data folder. It holds your Notes, the search index and your settings.
+- **How do I back up?** Copy the data folder. It holds your Notes, the search index and your settings. The files your own AI works with in a Note's conversation are in a folder beside it, whose name starts with "IncarnaMind Own AI conversations".
 
 </details>
 

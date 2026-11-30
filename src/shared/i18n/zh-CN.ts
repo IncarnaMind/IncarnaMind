@@ -5582,6 +5582,7 @@ export const zhCN = {
   "export.change.replaced.noDate": "替换：{author}",
   "export.dataFolder.title": "数据文件夹",
   "export.dataFolder.body": "你在 IncarnaMind 中的所有内容都在这个文件夹里。",
+  "export.dataFolder.ownAi": "你自己的 AI 在它旁边的一个文件夹里工作。",
   "export.dataFolder.backup": "备份时请先退出，再复制它。",
   "export.dataFolder.open": "打开数据文件夹",
   "export.dataFolder.openLogs": "打开日志文件夹",
@@ -6255,8 +6256,7 @@ export const zhCN = {
   "error.restore.folderLimit": "资料库最多可有 100 个文件夹，请先删除一个，再恢复。",
   "error.restore.notDeleted": "“{name}”尚未删除，无法彻底删除。",
   "error.history.gone": "该版本已不再保留。",
-  "error.linkedFolder.inData":
-    "这是 IncarnaMind 自己的数据文件夹或其子文件夹，请选择你自己的文件夹。",
+  "error.linkedFolder.inData": "这是 IncarnaMind 自己的文件夹或其子文件夹，请选择你自己的文件夹。",
   "error.linkedFolder.keep": "IncarnaMind 无法确定要保留哪些文档。",
   "error.linkedFolder.notThis": "这个文件夹中没有“{name}”的文件。请选择存放这些文件的文件夹。",
   "error.linkedFolder.overlaps": "这个文件夹与某个关联文件夹重叠。请选择“{name}”现在所在的文件夹。",
@@ -9136,8 +9136,8 @@ export const zhCN = {
     "{agent} {found} 版本过旧，需要 {lowest} 或更高版本。更新后再发送一次。",
   "noteAsk.problem.update": "这个版本的 {agent} 无法在笔记中使用。更新后再发送一次。",
   "noteAsk.problem.bad-config": "OpenCode 无法启动：OPENCODE_CONFIG_CONTENT 不是有效的 JSON。",
-  "noteAsk.problem.folder":
-    "IncarnaMind 无法在数据文件夹旁创建这个对话的文件夹。请确认你可以在那里写入文件。",
+  "noteAsk.problem.folder": "IncarnaMind 无法为这个对话创建文件夹，没有发送任何内容。",
+  "noteAsk.problem.unmoved": "这个对话的文件仍在数据文件夹中，无法移出，没有发送任何内容。",
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.plan-limit": "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",

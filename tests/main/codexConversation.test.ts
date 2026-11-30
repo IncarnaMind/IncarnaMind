@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
-import { conversationsBeside, FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
+import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
 
@@ -477,7 +477,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     }
   });
 
-  // protects=a conversation begun inside the data folder before #3959 moves beside it with its thread's record, and its next request continues the same thread there, which goes with the conversation when it is deleted; fails_when=the thread, kept of the folder it began in, reads as another folder's, so the conversation starts over and its thread stays in the User's Codex
+  // protects=a conversation begun inside the data folder before #3959 moves out with its thread's record, and its next request continues the same thread there, which goes with the conversation when it is deleted; fails_when=the thread, kept of the folder it began in, reads as another folder's, so the conversation starts over and its thread stays in the User's Codex
   it("continues a thread begun inside the data folder, and deletes it with the conversation", async () => {
     await mode("");
     const dataDir = join(bin, "IncarnaMind");
@@ -487,7 +487,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     const [thread] = JSON.parse(await readFile(join(bin, "threads.json"), "utf8")) as string[];
     await writeFile(join(former, KEY, "crossings.md"), "07:40 late on 4 days\n");
 
-    conversations = conversationsBeside(dataDir) ?? "";
+    conversations = join(bin, "IncarnaMind Own AI conversations");
     expect(await converse({ resume: true, formerConversations: former }).ended).toEqual({
       kind: "finished",
       reply: "Done.",
@@ -508,6 +508,35 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     });
     expect(await own.purge(KEY)).toBe(true);
     expect((await sent("thread/delete")).map((each) => each.threadId)).toEqual([thread]);
+  });
+
+  // protects=a record of a conversation's threads that a move kept beside the one already there, both places having one, is read with it, so deleting the conversation deletes every thread of both; fails_when=a thread recorded only in the record kept beside stays in the User's Codex
+  it("deletes the threads of a record a move kept beside, with the conversation", async () => {
+    await mode("");
+    const former = join(bin, "IncarnaMind", FORMER_CONVERSATIONS);
+    conversations = former;
+    expect(await converse().ended).toEqual({ kind: "finished", reply: "Done." });
+    conversations = join(bin, "IncarnaMind Own AI conversations");
+    expect(await converse().ended).toEqual({ kind: "finished", reply: "Done." });
+    const threads = JSON.parse(await readFile(join(bin, "threads.json"), "utf8")) as string[];
+    expect(threads).toHaveLength(2);
+
+    const own = createOwnAi({
+      command: null,
+      codexCommand: "codex",
+      conversations,
+      formerConversations: former,
+    });
+    await expect.poll(() => existsSync(join(former, ".codex-threads"))).toBe(false);
+    expect((await readdir(join(conversations, ".codex-threads"))).sort()).toEqual([
+      `${KEY} (moved).json`,
+      `${KEY}.json`,
+    ]);
+    expect(await own.purge(KEY)).toBe(true);
+    expect((await sent("thread/delete")).map((each) => each.threadId).sort()).toEqual(
+      [...threads].sort(),
+    );
+    expect(await readdir(join(conversations, ".codex-threads"))).toEqual([]);
   });
 
   // protects=a thread kept for the conversation whose folder in Codex is another's is never resumed, as a new conversation starts instead, and never deleted with it; fails_when=an id written into IncarnaMind's file resumes or deletes a thread of the User's own

@@ -799,7 +799,7 @@ test("in the conversation's column, a suggested answer reads in Chinese; a lasti
       `${DESCRIBED} · allowed, not asked again`,
       DESCRIBED,
     ]);
-    const conversations = conversationsOf(dataDir);
+    const conversations = conversationsOf(dataDir, home);
     const [folder] = (await readdir(conversations)).filter((name) => !name.startsWith("."));
     expect(
       (await readFile(join(conversations, folder ?? "", "RAN.txt"), "utf8")).split("\n"),

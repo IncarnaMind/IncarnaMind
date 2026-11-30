@@ -62,7 +62,7 @@ import { createElectronAnalysisRuntime } from "./analysis";
 import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
-import { ownAiFolders } from "./conversationsFolder";
+import { appDataFolder, ownAiFolders, realFolder } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";
 import { documentsFolder } from "./documentsFolder";
@@ -1056,6 +1056,12 @@ function testClaudeCodeInstaller(origin: string | undefined, home: string): Clau
 /** Builds the core's adapters, with the log the core writes to. Call after `app` is ready. */
 export async function createElectronAdapters(log: Logger): Promise<CoreAdapters> {
   const dataDir = app.getPath("userData");
+  // Electron's own userData is its appData folder with the app's name, unless the app is pointed
+  // at another data folder (./index).
+  const ownAiPlaces = ownAiFolders(dataDir, {
+    defaultDataDir: join(app.getPath("appData"), app.getName()),
+    appData: appDataFolder(process.platform, homeFolder(), process.env),
+  });
   const { cipher: safeStorageCipher, ready: secretsReady } = createSafeStorageCipher(log);
   // The page's calls wait for `served`: nothing it can ask about secrets runs before the answer.
   log.info("secrets.encryption.waiting");
@@ -1133,6 +1139,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
     ...testReadingHold(),
     paths: {
       dataDir,
+      ownFolders: [...new Set([ownAiPlaces.conversations, realFolder(ownAiPlaces.conversations)])],
       builtInSkills: builtInSkillsFolder(),
       examples: examplesFolder(),
       citationStyles: citationStylesFolder(),
@@ -1202,7 +1209,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
     summarizeWithMeetingAgent,
     ...(import.meta.env.MODE !== "test"
       ? {
-          ownAi: createOwnAi(ownAiFolders(dataDir)),
+          ownAi: createOwnAi(ownAiPlaces),
           claudeCodeInstaller: createClaudeCodeInstaller({
             home: homeFolder(),
             environment: () => loginShellProcesses.environment(),
@@ -1218,7 +1225,7 @@ export async function createElectronAdapters(log: Logger): Promise<CoreAdapters>
               command: testOwnAi ?? null,
               codexCommand: testOwnCodex ?? null,
               opencodeCommand: testOwnOpenCode ?? null,
-              ...ownAiFolders(dataDir),
+              ...ownAiPlaces,
               ...(testOwnAiStallMs > 0 && {
                 stallMs: testOwnAiStallMs,
                 codexStallMs: testOwnAiStallMs,

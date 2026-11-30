@@ -10,13 +10,22 @@
  */
 import { spawn as spawnNode } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { NoteAnswer } from "../../src/core/api";
-import { conversationsBeside, FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
+import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
 
@@ -460,8 +469,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(permWarns[0]?.join(" ")).toContain("2.4.2");
   });
 
-  // protects=a conversation begun inside the data folder before #3959 moves beside it with its session's record and files, and its next request resumes the same session in the folder it moved to; deleting it deletes the session; fails_when=the record stays behind and the conversation starts over, or its session stays in the User's OpenCode
-  it("resumes a session begun inside the data folder in the folder beside it", async () => {
+  // protects=a conversation begun inside the data folder before #3959 moves out with its session's record and files, and its next request resumes the same session in the folder it moved to; deleting it deletes the session; fails_when=the record stays behind and the conversation starts over, or its session stays in the User's OpenCode
+  it("resumes a session begun inside the data folder in the folder it moved to", async () => {
     await mode("");
     const dataDir = join(bin, "IncarnaMind");
     const former = join(dataDir, FORMER_CONVERSATIONS);
@@ -470,7 +479,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     const [sessionId] = JSON.parse(await readFile(join(bin, "sessions.json"), "utf8")) as string[];
     await writeFile(join(former, KEY, "crossings.md"), "07:40 late on 4 days\n");
 
-    conversations = conversationsBeside(dataDir) ?? "";
+    conversations = join(bin, "IncarnaMind Own AI conversations");
     expect(await converse({ resume: true, formerConversations: former }).ended).toEqual({
       kind: "finished",
       reply: "Done.",
@@ -491,6 +500,34 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     });
     expect(await own.purge(KEY)).toBe(true);
     expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
+  });
+
+  // protects=a session record a move kept beside the conversation's own, as "(moved)", is read when the conversation is deleted, so both sessions leave the User's OpenCode (#3959); fails_when=a kept record's session lingers after the conversation is deleted
+  it("deletes the session of a record a move kept beside, with the conversation", async () => {
+    await mode("");
+    const former = join(bin, "IncarnaMind", FORMER_CONVERSATIONS);
+    conversations = former;
+    expect(await converse().ended).toEqual({ kind: "finished", reply: "Done." });
+    conversations = join(bin, "IncarnaMind Own AI conversations");
+    expect(await converse().ended).toEqual({ kind: "finished", reply: "Done." });
+    const sessions = JSON.parse(await readFile(join(bin, "sessions.json"), "utf8")) as string[];
+    expect(sessions).toHaveLength(2);
+
+    const own = createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+      formerConversations: former,
+    });
+    await expect.poll(() => existsSync(join(former, ".opencode-sessions"))).toBe(false);
+    expect((await readdir(join(conversations, ".opencode-sessions"))).sort()).toEqual([
+      `${KEY} (moved).json`,
+      `${KEY}.json`,
+    ]);
+    expect(await own.purge(KEY)).toBe(true);
+    expect(JSON.parse(await readFile(join(bin, "sessions.json"), "utf8"))).toEqual([]);
+    expect(await readdir(join(conversations, ".opencode-sessions"))).toEqual([]);
   });
 
   // protects=sessions persist in .opencode-sessions/<key>.json, resume via session/resume, report lost-conversation on -32002 vs service error on -32603, delete via session/delete on purge, and retry later when -32601 Method not found; fails_when=sessions aren't resumed, a passing DB error drops the conversation, or deleted sessions linger

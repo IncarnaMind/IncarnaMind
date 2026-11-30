@@ -34,7 +34,16 @@ import {
 import { actionOf, allowed, oursIn, type Places, questionOf, REFUSED } from "./claudeCodeAsks";
 import { codexStatus, findCodex, runCodex, sweepCodexRuns } from "./codex";
 import { deleteCodexThreads, runCodexConversation } from "./codexConversation";
-import { moveEntry, moveInto } from "./conversationsFolder";
+import {
+  CODEX_THREADS,
+  CONVERSATION_KEY,
+  createMover,
+  isOwnFolder,
+  OPENCODE_SESSIONS,
+  RUNNING,
+  realFolder,
+  removeEmpty,
+} from "./conversationsFolder";
 import {
   findOpenCode,
   inspectOpenCodePermissions,
@@ -173,6 +182,12 @@ const INITIALIZE_MS = 60_000;
  */
 const SETTLE_MS = 10_000;
 
+/**
+ * How long a request waits for what the data folder kept of its conversation to move out (#3959):
+ * a move that takes longer goes on, and the request is refused, so no move holds a Note for ever.
+ */
+const MOVE_MS = 30_000;
+
 /** How often the core hears that the run is alive, whatever it sent. */
 const HEARD_EVERY_MS = 1_000;
 
@@ -259,17 +274,25 @@ function resolveCommand(command: string): Promise<string | null> {
     home,
   });
 }
-/** IncarnaMind's records, beside the conversations' folders, of each one's threads and sessions. */
-const CODEX_THREADS = ".codex-threads";
-const OPENCODE_SESSIONS = ".opencode-sessions";
+/** A file of IncarnaMind's records of a conversation, by its key: its own, or one a move kept beside it. */
+const RECORD = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?\.json$/;
+
+/** `moved`, or false once `ms` have passed without it. */
+function within(ms: number, moved: Promise<boolean>): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+    timer.unref?.();
+  });
+  return Promise.race([moved, late]).finally(() => clearTimeout(timer));
+}
 
 /**
  * `command`, `codexCommand`, `opencodeCommand`: Claude Code's, Codex's and OpenCode's commands, or
  * null where this copy runs none (a test build with a stand-in for only one). `conversations`: the
  * folder of IncarnaMind's own that holds each kept conversation's working folder, one per
  * conversation, so Claude Code files its transcript under that folder's name and `claude purge`
- * deletes it alone (ADR-0034); null where there is none beside the data folder (./conversationsFolder),
- * and each request of a conversation fails as "folder". `formerConversations`: where they were kept
+ * deletes it alone (ADR-0034; ./conversationsFolder). `formerConversations`: where they were kept
  * before #3959, inside the data folder, moved from at the start and before each request.
  */
 export function createOwnAi({
@@ -285,11 +308,12 @@ export function createOwnAi({
   compactMs = COMPACT_MS,
   initializeMs = INITIALIZE_MS,
   settleMs = SETTLE_MS,
+  moveMs = MOVE_MS,
 }: {
   command?: string | null;
   codexCommand?: string | null;
   opencodeCommand?: string | null;
-  conversations?: string | null;
+  conversations?: string;
   formerConversations?: string;
   /** How long each request may take before it is stopped. */
   runMs?: number;
@@ -305,78 +329,95 @@ export function createOwnAi({
   initializeMs?: number;
   /** How long it waits for Claude Code to take up an ended background task's result. */
   settleMs?: number;
+  /** How long a request waits for its conversation to move out of the data folder. */
+  moveMs?: number;
 } = {}): OwnAiRunner {
-  // With no folder beside the data folder, what the data folder kept stays there, to be deleted
-  // with its conversation, and nothing runs in it.
   const keptIn = conversations ?? formerConversations;
   const folderOf = (key: string) => {
-    if (!keptIn || !/^[A-Za-z0-9-]{1,64}$/.test(key)) {
+    if (!keptIn || !CONVERSATION_KEY.test(key)) {
       throw new Error("A conversation needs a folder of IncarnaMind's own.");
     }
     return join(keptIn, key);
   };
-  /** Each of a conversation's own places, as the data folder kept it and as it is kept now. */
-  const placesOf = (key: string): [string, string][] =>
+  /** What the data folder kept, only as the folder the app made there, and only to move out. */
+  const former: Promise<string | null> =
     formerConversations && conversations
-      ? [
-          [join(formerConversations, key), folderOf(key)],
-          ...[CODEX_THREADS, OPENCODE_SESSIONS].map((records): [string, string] => [
-            join(formerConversations, records, `${key}.json`),
-            join(conversations, records, `${key}.json`),
-          ]),
-        ]
-      : [];
-  /** Moves what the data folder still keeps of one conversation beside it, as far as it can. */
-  const moveKept = async (key: string) => {
-    if (!formerConversations || !conversations) return;
-    for (const [from, to] of placesOf(key))
-      await moveEntry(dirname(from), dirname(to), basename(from));
+      ? isOwnFolder(formerConversations).then((own) => (own ? formerConversations : null))
+      : Promise.resolve(null);
+  const mover = conversations ? createMover(conversations) : null;
+  const moving = new Map<string, Promise<boolean>>();
+  /** Moves what the data folder keeps under `name`, a conversation's key or a folder of records: one move each at a time. */
+  const moveOf = (name: string): Promise<boolean> => {
+    const going = moving.get(name);
+    if (going) return going;
+    const move = (async () => {
+      const from = await former;
+      if (!from || !mover || !conversations) return true;
+      const moved = await mover.moveEntry(from, conversations, name);
+      if (moved) await removeEmpty(from);
+      return moved;
+    })();
+    moving.set(name, move);
+    void move.finally(() => {
+      if (moving.get(name) === move) moving.delete(name);
+    });
+    return move;
   };
-  /** The conversations' folder, made for the User alone, with what the data folder kept moved in. */
-  const ready = (async () => {
-    if (!formerConversations || !conversations) return;
-    try {
-      await mkdir(conversations, { recursive: true, mode: 0o700 });
-      if (process.platform !== "win32") await chmod(conversations, 0o700);
-    } catch (error) {
-      console.warn("Could not make the conversations' folder beside the data folder:", {
-        code: errorCode(error),
-      });
-      return;
-    }
-    if (!(await moveInto(formerConversations, conversations))) {
-      console.warn("Some conversations stay in the data folder until they can be moved.");
-    }
+  /** IncarnaMind's records the data folder kept, moved out first: each request needs its own. */
+  const recordsMoved = (async () => {
+    for (const records of [RUNNING, CODEX_THREADS, OPENCODE_SESSIONS])
+      await within(moveMs, moveOf(records));
   })();
-  /** A conversation's folder, made, with what the data folder still kept of it moved in first. */
-  const prepared = async (key: string): Promise<string> => {
-    await ready;
-    if (!conversations)
-      throw new Error("No folder beside the data folder can hold a conversation.");
+  void recordsMoved
+    .then(async () => {
+      const from = await former;
+      if (from && mover) await mover.moveAll(from, (name) => within(moveMs, moveOf(name)));
+    })
+    .catch((error: unknown) =>
+      console.warn("Could not move the conversations kept in the data folder:", errorCode(error)),
+    );
+  type Ready = { kind: "ready"; folder: string } | { kind: "failed"; reason: "folder" | "unmoved" };
+  /** A conversation's folder, made, with what the data folder still kept of it moved out first. */
+  const prepared = async (key: string): Promise<Ready> => {
     const folder = folderOf(key);
-    await moveKept(key);
-    for (const [from] of placesOf(key)) {
+    const from = await former;
+    if (from) {
+      const moved =
+        (await within(
+          moveMs,
+          recordsMoved.then(() => true),
+        )) && (await within(moveMs, moveOf(key)));
+      const places = [
+        join(from, key),
+        join(from, CODEX_THREADS, `${key}.json`),
+        join(from, OPENCODE_SESSIONS, `${key}.json`),
+      ];
       // Working with some of its files left behind would leave them out of the conversation.
-      if ((await gone(from)) !== true) {
-        throw new Error("Some of a conversation's files couldn't be moved out of the data folder.");
+      if (!moved || !(await Promise.all(places.map(gone))).every((each) => each === true)) {
+        console.warn("A conversation's files are still in the data folder, so it doesn't run.");
+        return { kind: "failed", reason: "unmoved" };
       }
     }
+    if (!keptIn) return { kind: "failed", reason: "folder" };
+    await mkdir(keptIn, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32") await chmod(keptIn, 0o700);
     await mkdir(folder, { recursive: true, mode: 0o700 });
-    return folder;
+    return { kind: "ready", folder };
   };
-  /** The conversation's folder, ready, or null when it can't be: the request fails as "folder". */
-  const folderReady = (key: string): Promise<string | null> =>
+  /** The conversation's folder, ready, or why it can't be: the request fails before it starts. */
+  const folderReady = (key: string): Promise<Ready> =>
     prepared(key).catch((error: unknown) => {
-      console.warn("A conversation's folder couldn't be set up beside the data folder:", {
+      console.warn("A conversation's folder couldn't be made:", {
         code: errorCode(error),
         message: error instanceof Error ? error.message : "unknown",
       });
-      return null;
+      return { kind: "failed", reason: "folder" } as const;
     });
   /** Whether a conversation's folder is gone from where it is kept and from the data folder. */
   const folderGone = async (key: string): Promise<boolean | null> => {
+    const from = await former;
     const here = await gone(folderOf(key));
-    const before = formerConversations ? await gone(join(formerConversations, key)) : true;
+    const before = from ? await gone(join(from, key)) : true;
     if (here === false || before === false) return false;
     return here === null || before === null ? null : true;
   };
@@ -384,9 +425,68 @@ export function createOwnAi({
   const formerFolders = async (key: string): Promise<string[]> => {
     if (!formerConversations) return [];
     const dataDir = dirname(formerConversations);
-    const real = await realpath(dataDir).catch(() => dataDir);
-    return [join(formerConversations, key), join(real, basename(formerConversations), key)];
+    const real = await realpath(dataDir).catch((error: unknown) => {
+      console.warn("Could not find the data folder's real place for Codex's threads:", {
+        code: errorCode(error),
+      });
+      return dataDir;
+    });
+    return [
+      ...new Set([join(formerConversations, key), join(real, basename(formerConversations), key)]),
+    ];
   };
+  /**
+   * The files that keep a conversation's ids in the records folder `records`: its own, and any a
+   * move kept beside it, where conversations are kept and where the data folder still keeps them.
+   */
+  const recordFiles = async (records: string, key: string): Promise<string[]> => {
+    const from = await former;
+    const folders = [keptIn, ...(from && from !== keptIn ? [from] : [])].flatMap((each) =>
+      each ? [join(each, records)] : [],
+    );
+    const files: string[] = [];
+    for (const folder of folders) {
+      let names: string[];
+      try {
+        names = await readdir(folder);
+      } catch (error) {
+        if (errorCode(error) === "ENOENT") continue;
+        throw error;
+      }
+      const own = `${key}.json`;
+      for (const name of [own, ...names.filter((each) => each !== own).sort()]) {
+        if (names.includes(name) && RECORD.exec(name)?.[1] === key) files.push(join(folder, name));
+      }
+    }
+    return files;
+  };
+  /** The ids kept in `files`, in order, each once: one that can't be read throws, so nothing writes over it. */
+  const idsIn = async (files: readonly string[], what: string): Promise<string[]> => {
+    const ids: string[] = [];
+    for (const file of files) {
+      let kept: unknown;
+      try {
+        kept = JSON.parse(await readFile(file, "utf8"));
+      } catch (error) {
+        if (errorCode(error) === "ENOENT") continue;
+        throw new Error(
+          `The ids of a conversation's ${what} couldn't be read (${errorCode(error)}).`,
+        );
+      }
+      if (!Array.isArray(kept) || !kept.every((id) => typeof id === "string")) {
+        throw new Error(`The ids of a conversation's ${what} weren't a list of ids.`);
+      }
+      for (const id of kept) if (!ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  };
+  const removeRecords = async (records: string, key: string) => {
+    for (const file of await recordFiles(records, key)) await rm(file, { force: true });
+  };
+  /** The keys of the conversations a records folder keeps ids for. */
+  const keysIn = (names: readonly string[]) => [
+    ...new Set(names.flatMap((name) => RECORD.exec(name)?.[1] ?? [])),
+  ];
   /**
    * The threads Codex keeps each conversation as, newest last, by its key: in a file of
    * IncarnaMind's own beside the conversations' folders, out of reach of what Codex writes in one.
@@ -394,21 +494,8 @@ export function createOwnAi({
   const threadsFolder = () => join(keptIn ?? "", CODEX_THREADS);
   const threadsFile = (key: string) => join(threadsFolder(), `${basename(folderOf(key))}.json`);
   /** None only where no file is kept; one that can't be read throws, so nothing writes over it. */
-  const threadsOf = async (key: string): Promise<string[]> => {
-    let kept: unknown;
-    try {
-      kept = JSON.parse(await readFile(threadsFile(key), "utf8"));
-    } catch (error) {
-      if (errorCode(error) === "ENOENT") return [];
-      throw new Error(
-        `The ids of a conversation's threads in Codex couldn't be read (${errorCode(error)}).`,
-      );
-    }
-    if (!Array.isArray(kept) || !kept.every((id) => typeof id === "string")) {
-      throw new Error("The ids of a conversation's threads in Codex weren't a list of ids.");
-    }
-    return kept;
-  };
+  const threadsOf = async (key: string): Promise<string[]> =>
+    idsIn(await recordFiles(CODEX_THREADS, key), "threads in Codex");
   const keepThread = async (key: string, id: string) => {
     const threads = await threadsOf(key);
     if (threads.includes(id)) return;
@@ -429,11 +516,7 @@ export function createOwnAi({
   const deleteThreads = async (key: string, threads: readonly string[]): Promise<boolean> => {
     const path = await codex();
     const folder = folderOf(key);
-    const folders = [
-      folder,
-      join(await realpath(keptIn ?? "").catch(() => ""), key),
-      ...(await formerFolders(key)),
-    ];
+    const folders = [folder, join(realFolder(keptIn ?? ""), key), ...(await formerFolders(key))];
     const deleted =
       path !== null &&
       (await deleteCodexThreads(path, threads, folders, AbortSignal.timeout(PURGE_MS)).catch(
@@ -445,7 +528,7 @@ export function createOwnAi({
           return false;
         },
       ));
-    if (deleted) await rm(threadsFile(key), { force: true });
+    if (deleted) await removeRecords(CODEX_THREADS, key);
     return deleted;
   };
   let sweeping: Promise<void> | null = null;
@@ -462,9 +545,7 @@ export function createOwnAi({
         }
         return [];
       });
-      for (const name of names) {
-        const key = name.replace(/\.json$/, "");
-        if (key === name || !/^[A-Za-z0-9-]{1,64}$/.test(key)) continue;
+      for (const key of keysIn(names)) {
         const isGone = await folderGone(key);
         if (isGone === null) {
           console.warn(
@@ -477,7 +558,7 @@ export function createOwnAi({
           return null;
         });
         if (threads === null) continue;
-        if (threads.length === 0) await rm(threadsFile(key), { force: true });
+        if (threads.length === 0) await removeRecords(CODEX_THREADS, key);
         else if (!(await deleteThreads(key, threads))) {
           console.warn(
             "Codex didn't delete a gone conversation's threads; they're tried again later.",
@@ -499,8 +580,9 @@ export function createOwnAi({
     conversation: NonNullable<Parameters<OwnAiRunner["run"]>[0]["conversation"]>,
     own: NonNullable<Parameters<OwnAiRunner["run"]>[0]["own"]>,
   ): ReturnType<OwnAiRunner["run"]> {
-    const cwd = await folderReady(conversation.key);
-    if (cwd === null) return { kind: "failed", reason: "folder" };
+    const ready = await folderReady(conversation.key);
+    if (ready.kind === "failed") return ready;
+    const cwd = ready.folder;
     let thread: string | null = null;
     try {
       thread = conversation.resume ? ((await threadsOf(conversation.key)).at(-1) ?? null) : null;
@@ -613,21 +695,8 @@ export function createOwnAi({
   const opencodeSessionsFolder = () => join(keptIn ?? "", OPENCODE_SESSIONS);
   const opencodeSessionsFile = (key: string) =>
     join(opencodeSessionsFolder(), `${basename(folderOf(key))}.json`);
-  const opencodeSessionsOf = async (key: string): Promise<string[]> => {
-    let kept: unknown;
-    try {
-      kept = JSON.parse(await readFile(opencodeSessionsFile(key), "utf8"));
-    } catch (error) {
-      if (errorCode(error) === "ENOENT") return [];
-      throw new Error(
-        `The ids of a conversation's sessions in OpenCode couldn't be read (${errorCode(error)}).`,
-      );
-    }
-    if (!Array.isArray(kept) || !kept.every((id) => typeof id === "string")) {
-      throw new Error("The ids of a conversation's sessions in OpenCode weren't a list of ids.");
-    }
-    return kept;
-  };
+  const opencodeSessionsOf = async (key: string): Promise<string[]> =>
+    idsIn(await recordFiles(OPENCODE_SESSIONS, key), "sessions in OpenCode");
   const keepOpenCodeSession = async (key: string, id: string) => {
     const sessions = await opencodeSessionsOf(key);
     if (sessions.includes(id)) return;
@@ -660,7 +729,7 @@ export function createOwnAi({
         );
         return false;
       }));
-    if (deleted) await rm(opencodeSessionsFile(key), { force: true });
+    if (deleted) await removeRecords(OPENCODE_SESSIONS, key);
     return deleted;
   };
   let sweepingOpenCode: Promise<void> | null = null;
@@ -672,9 +741,7 @@ export function createOwnAi({
         }
         return [];
       });
-      for (const name of names) {
-        const key = name.replace(/\.json$/, "");
-        if (key === name || !/^[A-Za-z0-9-]{1,64}$/.test(key)) continue;
+      for (const key of keysIn(names)) {
         const isGone = await folderGone(key);
         if (isGone === null) {
           console.warn(
@@ -687,7 +754,7 @@ export function createOwnAi({
           return null;
         });
         if (sessions === null) continue;
-        if (sessions.length === 0) await rm(opencodeSessionsFile(key), { force: true });
+        if (sessions.length === 0) await removeRecords(OPENCODE_SESSIONS, key);
         else if (!(await deleteOpenCodeSessionIds(key, sessions))) {
           console.warn(
             "OpenCode didn't delete a gone conversation's sessions; they're tried again later.",
@@ -721,8 +788,9 @@ export function createOwnAi({
       if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
       version = checked.version;
     }
-    const cwd = await folderReady(conversation.key);
-    if (cwd === null) return { kind: "failed", reason: "folder" };
+    const ready = await folderReady(conversation.key);
+    if (ready.kind === "failed") return ready;
+    const cwd = ready.folder;
     let session: string | null = null;
     try {
       session = conversation.resume
@@ -841,10 +909,11 @@ export function createOwnAi({
     console.warn("Could not look for Codex runs' folders left behind:", error),
   );
   // What a conversation's run started, noted while it ran, still running after a crash (#3653).
-  const noted = keptIn ? join(keptIn, ".running") : undefined;
-  void ready.then(async () => {
+  const noted = keptIn ? join(keptIn, RUNNING) : undefined;
+  void recordsMoved.then(async () => {
     // One noted before its conversations moved stays where they were if it couldn't move.
-    const left = new Set([noted, formerConversations && join(formerConversations, ".running")]);
+    const from = await former;
+    const left = new Set([noted, from && join(from, RUNNING)]);
     for (const folder of left) {
       if (!folder) continue;
       await endLeftRuns(folder).catch((error: unknown) =>
@@ -855,8 +924,8 @@ export function createOwnAi({
   const codex = () => (codexCommand === null ? Promise.resolve(null) : findCodex(codexCommand));
   const opencode = () =>
     opencodeCommand === null ? Promise.resolve(null) : findOpenCode(opencodeCommand);
-  if (keptIn && codexCommand !== null) void ready.then(() => sweepThreads());
-  if (keptIn && opencodeCommand !== null) void ready.then(() => sweepOpenCodeSessions());
+  if (keptIn && codexCommand !== null) void recordsMoved.then(() => sweepThreads());
+  if (keptIn && opencodeCommand !== null) void recordsMoved.then(() => sweepOpenCodeSessions());
   // The executable whose version last passed: it is asked again only once Claude Code is replaced,
   // as an update does, so a request starts it only for its sign-in first (#3677).
   let versionPassed: string | null = null;
@@ -877,16 +946,13 @@ export function createOwnAi({
     },
 
     async folder(key) {
-      await ready;
-      if (!conversations) return null;
-      // Its parent, made already: the folder itself is made as its first run starts.
-      await mkdir(conversations, { recursive: true, mode: 0o700 });
-      return join(await realpath(conversations), basename(folderOf(key)));
+      if (!keptIn) return null;
+      // The folder itself is made as its first run starts.
+      return join(realFolder(keptIn), basename(folderOf(key)));
     },
 
     async purge(key) {
-      await ready;
-      await moveKept(key);
+      await within(moveMs, moveOf(key));
       const folder = folderOf(key);
       opencodeModeCache.delete(key);
       let ok = true;
@@ -918,19 +984,26 @@ export function createOwnAi({
         const resolved = await resolveCommand(command);
         if (resolved !== null || !handled) {
           const executable = resolved ?? command;
-          const purged = await short(executable, ["purge", folder, "--yes"]);
-          // No transcript for the folder is an error to `claude purge`, and nothing to delete.
-          const claudeOk =
-            purged.kind === "exited" &&
-            (purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out)));
-          if (!claudeOk) ok = false;
+          // A conversation of a data folder other than the default one began under another name
+          // in Claude Code before it moved (./conversationsFolder): both go.
+          const named = new Map<string, string>();
+          for (const each of [folder, ...(await formerFolders(key))]) {
+            const name = each.replace(/[^A-Za-z0-9]/g, "-");
+            if (!named.has(name)) named.set(name, each);
+          }
+          for (const each of named.values()) {
+            const purged = await short(executable, ["purge", each, "--yes"]);
+            // No transcript for the folder is an error to `claude purge`, and nothing to delete.
+            const claudeOk =
+              purged.kind === "exited" &&
+              (purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out)));
+            if (!claudeOk) ok = false;
+          }
           handled = true;
         }
       }
-      for (const each of [
-        folder,
-        ...(formerConversations ? [join(formerConversations, key)] : []),
-      ]) {
+      const from = await former;
+      for (const each of [folder, ...(from ? [join(from, key)] : [])]) {
         await rm(each, { recursive: true, force: true, maxRetries: 3 });
       }
       return handled && ok;
@@ -977,8 +1050,8 @@ export function createOwnAi({
       if (request.client === "opencode") return runOnOpenCode(request);
       if (command === null) return { kind: "failed", reason: "other" };
       const { conversation } = request;
-      const kept = conversation ? await folderReady(conversation.key) : undefined;
-      if (kept === null) return { kind: "failed", reason: "folder" };
+      const ready = conversation ? await folderReady(conversation.key) : undefined;
+      if (ready?.kind === "failed") return ready;
       request.started?.();
       const compactionOver = new AbortController();
       // The questions it asked that wait on the User, each stopped by the run's end or its
@@ -987,7 +1060,7 @@ export function createOwnAi({
       const worked = workingTime(runMs, () => asking.size > 0);
       const signal = AbortSignal.any([request.signal, worked.signal, compactionOver.signal]);
       const scratch = await mkdtemp(join(tmpdir(), "incarnamind-check-"));
-      const cwd = kept ?? scratch;
+      const cwd = ready?.folder ?? scratch;
       const ours = (tool: unknown) =>
         typeof tool === "string" && tool.startsWith(`mcp__${SERVER}__`);
       const { own } = request;

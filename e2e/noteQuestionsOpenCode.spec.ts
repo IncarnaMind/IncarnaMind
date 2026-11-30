@@ -158,7 +158,7 @@ async function endedAtAskLine(window: Page): Promise<string> {
 
 /** The folder of the Note's one conversation. */
 async function conversationFolder(): Promise<string> {
-  const conversations = conversationsOf(dataDir);
+  const conversations = conversationsOf(dataDir, home);
   const [key] = (await readdir(conversations)).filter((name) => !name.startsWith("."));
   return join(conversations, key ?? "");
 }

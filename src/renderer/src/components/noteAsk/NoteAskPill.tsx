@@ -259,6 +259,7 @@ const RETRIED: ReadonlySet<string> = new Set([
   "service",
   "no-reply",
   "folder",
+  "unmoved",
 ]);
 
 /**

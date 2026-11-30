@@ -6,10 +6,11 @@ import {
   readFile,
   realpath,
   rename,
+  rm,
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { FORMER_CONVERSATIONS } from "../src/main/conversationsFolder";
@@ -21,6 +22,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  fromConversationMenu,
   launchApp,
   noteAskBox,
   openKestrelNote,
@@ -31,12 +33,13 @@ import {
 } from "./app";
 
 /*
- * Where a Note's conversation on the User's own AI works (#3959): beside the data folder, so
- * neither its folder nor any folder above holds the database, the secrets file or the log, on
- * Claude Code, Codex and OpenCode alike; a conversation kept inside the data folder before moves
- * out with its files and goes on where it left off; and a folder that can't be made beside the
- * data folder is a problem in the Note's conversation. With the stand-ins for the three (no model,
- * no key).
+ * Where a Note's conversation on the User's own AI works (#3959): in the system's application-data
+ * folder, so neither its folder nor any folder above holds the database, the secrets file or the
+ * log, on Claude Code, Codex and OpenCode alike, and no folder appears beside the data folder the
+ * app is pointed at; a conversation kept inside the data folder before moves out with its files
+ * and goes on where it left off; a folder that can't be made, or a conversation whose files can't
+ * leave the data folder, is a problem in the Note's conversation, and a new conversation still
+ * works. With the stand-ins for the three (no model, no key).
  */
 
 const CLIENTS = [
@@ -160,7 +163,7 @@ const inside = (folder: string, path: string) => {
 };
 
 for (const each of CLIENTS) {
-  // protects=a Note's conversation on each of the three runs in a folder beside the data folder, only the User's, where neither it nor any folder above holds the database, the secrets file or the log (#3959); fails_when=a conversation works in the data folder, so `ls ..` finds the database
+  // protects=a Note's conversation on each of the three runs in a folder of the application-data folder, only the User's, where neither it nor any folder above holds the database, the secrets file or the log, and nothing is made beside the data folder (#3959); fails_when=a conversation works in the data folder, so `ls ..` finds the database, or a folder appears beside a data folder the User chose
   test(`a conversation on ${each.name} works where no folder above holds the database, secrets or log`, async () => {
     test.setTimeout(90_000);
     const { app, window } = await launched(dataDir, each);
@@ -185,8 +188,12 @@ for (const each of CLIENTS) {
         }
         expect(inside(real, at), at).toBe(false);
       }
-      const conversations = await realpath(conversationsOf(dataDir));
+      const conversations = await realpath(conversationsOf(dataDir, home));
       for (const at of folders) expect(inside(conversations, at), at).toBe(true);
+      expect(inside(home, conversations)).toBe(true);
+      expect(await readdir(dirname(real))).not.toContain(
+        `${basename(real)} ${FORMER_CONVERSATIONS}`,
+      );
       if (process.platform !== "win32") {
         expect((await stat(conversations)).mode & 0o777).toBe(0o700);
       }
@@ -195,7 +202,7 @@ for (const each of CLIENTS) {
     }
   });
 
-  // protects=a conversation kept inside the data folder before #3959 moves beside it at the next start with every file of its own, and its next request goes on with the same conversation in the folder it moved to; fails_when=the move loses a file, leaves the conversation in the data folder, or a resumed conversation on the program starts over
+  // protects=a conversation kept inside the data folder before #3959 moves out at the next start with every file of its own, and its next request goes on with the same conversation in the folder it moved to; fails_when=the move loses a file, leaves the conversation in the data folder, or a resumed conversation on the program starts over
   test(`a conversation on ${each.name} kept in the data folder moves out with its files and goes on`, async () => {
     test.setTimeout(120_000);
     let { app, window } = await launched(dataDir, each);
@@ -212,7 +219,7 @@ for (const each of CLIENTS) {
     }
     // As the app kept it before: the conversation's folder, its records and a file it made, all
     // inside the data folder, and Codex's thread begun there.
-    const conversations = conversationsOf(dataDir);
+    const conversations = conversationsOf(dataDir, home);
     const [key = ""] = (await readdir(conversations)).filter((name) => !name.startsWith("."));
     await writeFile(join(conversations, key, "crossings.md"), "07:40 late on 4 days\n");
     const former = join(dataDir, FORMER_CONVERSATIONS);
@@ -258,20 +265,14 @@ for (const each of CLIENTS) {
   });
 }
 
-// protects=when no folder can be made beside the data folder, the request fails before the AI starts, with a line in the Note's conversation that says so in plain words, and goes once the folder can be made (#3959); fails_when=the request runs in the data folder instead, fails as a generic error, or the problem is only logged
-test("a conversation whose folder can't be made beside the data folder says so in the Note", async () => {
-  test.skip(
-    process.platform === "win32",
-    "A folder's mode doesn't stop the owner writing on Windows.",
-  );
-  test.skip(process.getuid?.() === 0, "The superuser writes to any folder.");
+// protects=when the conversation's folder can't be made, the request fails before the AI starts, with a line in the Note's conversation that says so in plain words, and goes once the folder can be made (#3959); fails_when=the request runs in the data folder instead, fails as a generic error, or the problem is only logged
+test("a conversation whose folder can't be made says so in the Note", async () => {
   test.setTimeout(90_000);
   const [claude] = CLIENTS;
-  const parent = await createDataFolder();
-  const data = join(parent, "IncarnaMind");
-  await mkdir(data);
-  await chmod(parent, 0o555);
-  const { app, window } = await launched(data, claude);
+  const blocked = conversationsOf(dataDir, home);
+  await mkdir(dirname(blocked), { recursive: true });
+  await writeFile(blocked, "a file where the folder would be");
+  const { app, window } = await launched(dataDir, claude);
   try {
     await setWindowSize(app, window, 1280, 860);
     const mindId = await harbourNotes(window, claude);
@@ -282,19 +283,83 @@ test("a conversation whose folder can't be made beside the data folder says so i
     });
     const problem = noteAskBox(window).getByTestId("note-ask-problem");
     await expect(problem).toContainText(
-      "IncarnaMind can’t make this conversation’s folder beside its data folder. Check you can write there.",
+      "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
     );
     expect(await ranIn()).toEqual([]);
-    expect(existsSync(join(data, FORMER_CONVERSATIONS))).toBe(false);
+    expect(existsSync(join(dataDir, FORMER_CONVERSATIONS))).toBe(false);
 
-    await chmod(parent, 0o755);
+    await rm(blocked);
     const again = () => pointAndClick(window, problem.getByTestId("note-ask-try-again"));
     expect((await asked(window, mindId, again))?.outcome).toBe("landed");
     expect(await ranIn()).toHaveLength(1);
   } finally {
     await app.close();
-    await chmod(parent, 0o755);
-    await removeDataFolder(data);
-    await removeDataFolder(parent);
+  }
+});
+
+// protects=a conversation whose files can't leave the data folder (a folder there it can't write) is refused alone, before the AI starts, with a line saying its files are still in the data folder, each file kept where it was, and a new conversation of the Note runs at once (#3959); fails_when=it runs without its files, the problem is a generic error, a file is lost, or every conversation of the Note is stuck
+test("a conversation whose files can't leave the data folder says so, and a new one works", async () => {
+  test.skip(
+    process.platform === "win32",
+    "A folder's mode doesn't stop the owner writing on Windows.",
+  );
+  test.skip(process.getuid?.() === 0, "The superuser writes to any folder.");
+  test.setTimeout(120_000);
+  const [claude] = CLIENTS;
+  let { app, window } = await launched(dataDir, claude);
+  let mindId = "";
+  try {
+    await setWindowSize(app, window, 1280, 860);
+    mindId = await harbourNotes(window, claude);
+    await openKestrelNote(window, mindId);
+    expect(
+      (await asked(window, mindId, asking(window, "What does the interview say?")))?.outcome,
+    ).toBe("landed");
+  } finally {
+    await app.close();
+  }
+  const conversations = conversationsOf(dataDir, home);
+  const [key = ""] = (await readdir(conversations)).filter((name) => !name.startsWith("."));
+  await writeFile(join(conversations, key, "crossings.md"), "07:40 late on 4 days\n");
+  const former = join(dataDir, FORMER_CONVERSATIONS);
+  await rename(conversations, former);
+  await chmod(former, 0o555);
+  const ranBefore = (await ranIn()).length;
+
+  ({ app, window } = await launched(dataDir, claude));
+  try {
+    await setWindowSize(app, window, 1280, 860);
+    await dismissChatSetup(window);
+    await openKestrelNote(window, mindId);
+    expect(await asked(window, mindId, asking(window, "And on Fridays?"))).toEqual({
+      outcome: "failed",
+      problem: "unmoved",
+    });
+    await expect(noteAskBox(window).getByTestId("note-ask-problem")).toContainText(
+      "This conversation’s files are still in the data folder and couldn’t be moved, so nothing was sent.",
+    );
+    expect((await ranIn()).length).toBe(ranBefore);
+    expect(await readFile(join(former, key, "crossings.md"), "utf8")).toBe(
+      "07:40 late on 4 days\n",
+    );
+
+    await pointAndClick(window, noteAskBox(window).getByTestId("note-ask-handle-toggle"));
+    const panel = noteAskBox(window).getByTestId("note-ask-panel");
+    await fromConversationMenu(window, panel, "conversation-new");
+    await fromConversationMenu(window, panel, "note-ask-fold");
+    expect(await asked(window, mindId, asking(window, "What does the interview say?"))).toEqual({
+      outcome: "landed",
+      problem: null,
+    });
+    const now = (await ranIn()).slice(ranBefore);
+    expect(now.length).toBeGreaterThan(0);
+    for (const folder of now) {
+      expect(inside(await realpath(conversations), await realpath(folder))).toBe(true);
+      expect(inside(former, folder)).toBe(false);
+    }
+    expect(existsSync(join(former, key, "crossings.md"))).toBe(true);
+  } finally {
+    await app.close();
+    await chmod(former, 0o755);
   }
 });

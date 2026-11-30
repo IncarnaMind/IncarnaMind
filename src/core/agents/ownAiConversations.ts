@@ -119,6 +119,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   update: "update",
   "bad-config": "bad-config",
   folder: "folder",
+  unmoved: "unmoved",
   other: "failed",
 };
 

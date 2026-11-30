@@ -1380,6 +1380,7 @@ export function createCore(adapters: CoreAdapters): Core {
     documents = createdDocuments = createDocuments({
       db,
       dataDir,
+      ownFolders: adapters.paths.ownFolders ?? [],
       now,
       readsTimedByWriter: (path) => readsTimedByWriter(path),
       localOnly: () => embedding.localOnly(),

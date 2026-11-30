@@ -152,7 +152,7 @@ async function endedAtAskLine(window: Page): Promise<string> {
 
 /** The folder of the Note's one conversation. */
 async function conversationFolder(): Promise<string> {
-  const conversations = conversationsOf(dataDir);
+  const conversations = conversationsOf(dataDir, home);
   const [key] = (await readdir(conversations)).filter((name) => !name.startsWith("."));
   return join(conversations, key ?? "");
 }
@@ -235,7 +235,10 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-network", "Check the harbour page");
     card = await cardOf(window);
-    await expect(card.getByTestId("own-ask-where")).toHaveText(dirname(folder));
+    // The conversations' folder is in the home folder's application data, shown from "~".
+    await expect(card.getByTestId("own-ask-where")).toHaveText(
+      `~${dirname(folder).slice(home.length)}`,
+    );
     await expect(card.getByTestId("own-ask-site")).toHaveText("example.com");
     await expect(card.getByTestId("own-ask-runs")).toHaveCount(0);
     expect(await answersOf(card)).toEqual([
