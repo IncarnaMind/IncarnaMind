@@ -115,6 +115,7 @@ function converse({
   meanwhile,
   runMs,
   maxRunBytes,
+  stallMs,
   formerConversations,
 }: {
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
@@ -123,6 +124,7 @@ function converse({
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
   maxRunBytes?: number;
+  stallMs?: number;
   formerConversations?: string;
 } = {}) {
   const steps: OwnAiProgress[] = [];
@@ -135,6 +137,7 @@ function converse({
     ...(formerConversations !== undefined && { formerConversations }),
     ...(runMs !== undefined && { runMs }),
     ...(maxRunBytes !== undefined && { maxRunBytes }),
+    ...(stallMs !== undefined && { stallMs }),
   });
   const ended = own.run({
     client: "codex",
@@ -745,7 +748,7 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(await untakenOver.ended).toEqual({ kind: "failed", reason: "timeout" });
   }, 20_000);
 
-  // protects=the counted and raw output caps reset per request on Codex so two requests can each print under the cap while one request exceeding its own cap still stops (#3815); fails_when=a late request fails the output cap from earlier turns' bytes or prints past its own cap
+  // protects=what is kept of each request on Codex resets per request so two requests can each keep under the cap, its thinking as it comes never counts, while one request keeping past its own cap still stops with its own reason (#3815, #3955); fails_when=a late request fails the output cap from earlier turns' bytes or keeps past its own cap
   it("counts the output cap per request across steered turns", async () => {
     await mode("conv-steer-bytes");
     const ok = converse({
@@ -760,7 +763,42 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
       maxRunBytes: 4_500,
       meanwhile: (send) => send("turn-2", "over"),
     });
-    expect(await over.ended).toEqual({ kind: "failed", reason: "other" });
+    expect(await over.ended).toEqual({ kind: "failed", reason: "too-much" });
+  }, 20_000);
+
+  // protects=what only says Codex is working, and what is read and let go (thinking as it comes, a command's output, a call's result with a picture, the turn's notices), never counts towards what a request may keep, however much of it comes, while words it keeps past the cap stop it with its own reason (#3955); fails_when=a long honest Codex run is cut off as "stopped before it finished", or a runaway goes on
+  it("counts only what it keeps of a request towards the cap", async () => {
+    // Some 2 MB of progress and results let go, and four commands' starts, under 2 kB, kept.
+    await mode("conv-progress-bytes");
+    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Read them all.",
+    });
+
+    await mode("conv-kept-bytes");
+    expect(await converse({ maxRunBytes: 16_000 }).ended).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
+  }, 20_000);
+
+  // protects=the words of Codex's messages as they come, which a Note's conversation keeps as steps, count as they are kept, a line of its own each or one line as it grows, while nothing a subagent's thread tells on the same connection counts (#3955); fails_when=words of messages that never come whole grow what IncarnaMind holds without bound, a long line counts each time it grows, or another thread's messages cut the request off
+  it("counts the words it keeps as they come, and nothing of another thread", async () => {
+    await mode("conv-words-bytes");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "failed",
+      reason: "too-much",
+    });
+    await mode("conv-one-line-bytes");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Said it all.",
+    });
+    await mode("conv-other-thread-bytes");
+    expect(await converse({ maxRunBytes: 100_000 }).ended).toEqual({
+      kind: "finished",
+      reply: "Done beside the subagent.",
+    });
   }, 20_000);
 
   // protects=a subagent thread's userMessage with a clientId on the same Codex connection never resets the main request's time limit or output cap (#3815); fails_when=subagent traffic buys the main request extra time or bytes
@@ -771,8 +809,22 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     await mode("conv-subagent-bytes");
     expect(await converse({ maxRunBytes: 4_500 }).ended).toEqual({
       kind: "failed",
-      reason: "other",
+      reason: "too-much",
     });
+  }, 20_000);
+
+  // protects=once a subagent's turn has ended and the request's own turn goes on, a limit that ends it (what it keeps, a stall, its time, the plan's limit), or an error that fails it, ends the request with its own problem, never with the words said before, such as that it waits on the subagent, as the answer (#3955); fails_when=the request is shown as finished with those words and nothing it was to do
+  it("ends at a limit or an error after a subagent ended, never with the words said before", async () => {
+    for (const [limit, reason, options] of [
+      ["bytes", "too-much", { maxRunBytes: 100_000 }],
+      ["silent", "stalled", { stallMs: 1_000 }],
+      ["slow", "timeout", { runMs: 1_000 }],
+      ["limit", "plan-limit", {}],
+      ["error", "service", {}],
+    ] as const) {
+      await mode(`conv-helper-then-${limit}`);
+      expect(await converse(options).ended).toEqual({ kind: "failed", reason });
+    }
   }, 20_000);
 
   // protects=pressing Stop after a late message has reset the request's limit still ends the Codex run at once (#3815); fails_when=a reset stops Stop from aborting immediately

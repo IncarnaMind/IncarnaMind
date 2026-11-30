@@ -6,6 +6,7 @@ import { TranslatableError } from "../core/errors";
 import { stopProcessTree } from "../core/execution";
 import { runClaudeCodeTurn } from "./claudeCode";
 import { APP_SERVER_ARGS, appServerLine, initializeParams } from "./codexAppServer";
+import { keptBytes } from "./keptBytes";
 import { createLoginShellProcesses } from "./processes";
 
 const processes = createLoginShellProcesses();
@@ -49,7 +50,7 @@ async function runClaude(
     systemPrompt,
     prompt,
     signal,
-    maxResponseBytes,
+    kept: keptBytes(maxResponseBytes),
   });
   if (result.subtype !== "success" || result.is_error !== false) {
     throw new Error("Claude Code could not complete the meeting summary.");

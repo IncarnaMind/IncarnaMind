@@ -35,7 +35,7 @@ import { ConversationMenu } from "./ConversationMenu";
 import { CopyRequest } from "./CopyRequest";
 import { failedStepsOf, groupNoteSteps, liveReadRun } from "./groupNoteSteps";
 import { HeldMessage } from "./HeldMessage";
-import { EndAction, FailureLine, useWaitingInNote } from "./NoteAskPill";
+import { EndAction, FailureLine, keptLine, useWaitingInNote } from "./NoteAskPill";
 import { ASKS_NOTHING, OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { AGENT_DOING, AGENT_STARTED, backgroundWords } from "./ownAskWords";
 import { Reply } from "./Reply";
@@ -442,6 +442,7 @@ function Turn({
   const [open, setOpen] = useState(false);
   const [putting, setPutting] = useState(false);
   const state = trail?.state ?? (turn.outcome === "working" ? "working" : turn.outcome);
+  const kept = keptLine(t, turn.problem, agent);
   // Words it answered with while work it put in the background goes on, shown as they come (#3903).
   const answered = state === "working" && trail?.doing?.kind === "background" ? trail.doing : null;
   const steps = trail?.steps ?? [];
@@ -624,7 +625,7 @@ function Turn({
             {trail ? stoppedOf(steps, t) : t("noteAsk.stopped")}
           </p>
         ))}
-      {state === "failed" && turn.problem === "background-stopped" && turn.reply !== "" && (
+      {state === "failed" && turn.reply !== "" && turn.problem !== "read-only" && (
         <div data-testid="note-column-reply" className="note-column-reply">
           {replyNode}
           {replyCheckButton && (
@@ -750,6 +751,11 @@ function Turn({
             {t(`noteAsk.problem.${turn.problem}`, { agent, found: "", lowest: "" })}
           </p>
         )}
+      {state === "landed" && kept !== null && (
+        <p data-testid="note-column-stopped-after" className="note-column-notice">
+          {kept}
+        </p>
+      )}
       {state === "landed" && turn.endedAtAsk && (
         <p data-testid="note-column-ended-at-ask" className="note-column-notice">
           {t("ownAsk.endedAtAsk", { agent })}

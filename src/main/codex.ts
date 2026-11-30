@@ -19,6 +19,7 @@ import type { OwnAiFailure, OwnAiProgress, OwnAiStatus } from "../core/adapters"
 import type { AgentLaunch } from "../core/api";
 import {
   findOnPath,
+  MAX_LINE_BYTES,
   object,
   older,
   processes,
@@ -28,6 +29,7 @@ import {
   short,
   UnreadableLineError,
 } from "./agentCommand";
+import { keptBytes, told } from "./keptBytes";
 
 /**
  * The only Codex the run was proven on: its catalog fields, the refusals before dispatch, nothing
@@ -490,6 +492,8 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
   });
   // The calls of IncarnaMind's Tools under way: the run waits on them silently.
   const calls = new Set<string>();
+  const kept = keptBytes(run.maxBytes);
+  const progress = run.progress && told(kept, run.progress);
   const allowed = (item: Record<string, unknown>) =>
     item.type === "mcp_tool_call" &&
     typeof item.tool === "string" &&
@@ -498,8 +502,14 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
     return await readJsonLines<CodexEnd>(child, {
       agent: "Codex",
       signal: run.signal,
-      maxBytes: run.maxBytes,
-      rawMaxBytes: run.maxBytes,
+      kept,
+      lineMaxBytes: MAX_LINE_BYTES,
+      // What IncarnaMind keeps of a check's events (#3955): a call as it starts, and a whole
+      // message's words. The rest is read and let go: what a call returned, its thinking, and the
+      // turn's notices, of which only a few hundred characters stay.
+      counted: (message) =>
+        (message.type === "item.started" && object(message.item).type === "mcp_tool_call") ||
+        (message.type === "item.completed" && object(message.item).type === "agent_message"),
       stallMs: run.stallMs,
       busy: () => calls.size > 0,
       begin(stdin) {
@@ -508,7 +518,7 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
       onMessage(message) {
         if (performance.now() - toldHeard >= 1_000) {
           toldHeard = performance.now();
-          run.progress?.({ kind: "heard" });
+          progress?.({ kind: "heard" });
         }
         switch (message.type) {
           case "thread.started":
@@ -544,12 +554,12 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
         if (item.type === "agent_message") {
           if (message.type === "item.completed" && typeof item.text === "string") {
             reply = item.text;
-            run.progress?.({ kind: "said", text: item.text });
+            progress?.({ kind: "said", text: item.text });
           }
           return undefined;
         }
         if (item.type === "reasoning") {
-          run.progress?.({ kind: "thinking" });
+          progress?.({ kind: "thinking" });
           return undefined;
         }
         // Codex's own notice in the stream, not an action.
@@ -563,7 +573,7 @@ async function execute(run: CodexRun, folder: Folder): Promise<CodexEnd> {
         const id = String(item.id);
         if (message.type === "item.started") {
           calls.add(id);
-          run.progress?.({ kind: "tool", name: String(item.tool) });
+          progress?.({ kind: "tool", name: String(item.tool) });
         } else if (message.type === "item.completed") {
           calls.delete(id);
           const found = listAll(item) ? listed(item) : "ours";
