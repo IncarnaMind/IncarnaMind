@@ -389,7 +389,7 @@ export function PartQuote({
   const library = location?.kind === "library" ? location : null;
   const speakers = citedSpeakers(citation, documents);
   const where = location ? formatLocation(location, t, { speakers, quote: citation.quote }) : null;
-  const { records } = useContext(SignOffsContext);
+  const records = useContext(SignOffsContext);
   const personId = usePersonId();
   const versions = useDocumentVersions();
   const id = typeof citation.id === "string" ? citation.id : null;
