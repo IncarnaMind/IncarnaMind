@@ -401,7 +401,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
               : failed
                 ? { outcome: "failed", problem: PROBLEM_OF[failed] }
-                : landed && (anyRefused || remaining > 0)
+                : landed && anyRefused
                   ? {
                       outcome: "failed",
                       problem: "partly-checked",

@@ -3287,17 +3287,17 @@ describe("Check integrity after marks (#3961)", () => {
     }
   });
 
-  // protects=#3961 PR review 4735690079: when batch 1 lands and later runs end cleanly leaving unchecked sentences after bounded recovery (e.g. next-draw failures), ownRun reports outcome: "failed", problem: "partly-checked" with the remaining count rather than "landed"; fails_when=finish() falls through to outcome: "landed"
-  it("reports partly-checked with remaining count when sentences stay unchecked after bounded recovery", async () => {
+  // protects=#3961 PR review 4735690079: when batch 1 lands and a later run hits a repeated refusal leaving unchecked sentences after bounded recovery, ownRun reports outcome: "failed", problem: "partly-checked" with the remaining count rather than "landed"; fails_when=finish() falls through to outcome: "landed"
+  it("reports partly-checked with remaining count when sentences stay unchecked after a repeated refusal", async () => {
     const SOURCE = Array.from({ length: 10 }, (_, i) => `Item ${i + 1} equals ${i + 10}.`).join(
       " ",
     );
-    let landedOnce = false;
+    let call = 0;
 
     const runner = makeRunner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      if (!landedOnce) {
-        landedOnce = true;
+      call += 1;
+      if (call === 1) {
         const given = structured<{ task: string; sentences: { n: number }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
@@ -3325,9 +3325,21 @@ describe("Check integrity after marks (#3961)", () => {
             },
           }),
         );
+        for (let i = 0; i < 3 && !request.signal.aborted; i++) {
+          refusal(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: "stale-task-2",
+                results: [{ n: 4, verdict: "supported", cites: [] }],
+              },
+            }),
+          );
+        }
       }
       await agent.close();
-      return { kind: "finished", reply: "Stopped after batch 1." };
+      return { kind: "finished", reply: "Stopped." };
     });
 
     const { core } = await startAgentsCore(
