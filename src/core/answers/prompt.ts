@@ -3,6 +3,7 @@ import { figureContextOf, readFigures } from "../../shared/figures";
 import { PDF_BLANK_FIELD, PDF_UNREAD_FIELD } from "../../shared/pdfFormText";
 import { CJK, nameKey } from "../../shared/text";
 import type { AskedTable, CitationSupport, SkillFile, UnreadFile, UnreadReason } from "../api";
+import { partialUnreadNote } from "../documents/notRead";
 import { detectLanguage } from "../documents/textLanguage";
 import { LANGUAGE_NAMES, type Language } from "../language";
 import { asData, type PromptTag, tagged } from "../promptData";
@@ -316,6 +317,7 @@ export function withPassageNotes(
     formulaRowsNote(passages),
     setAsideRowsNote(passages),
     unreadDocumentsNote(unread),
+    partialUnreadNote(unread),
     stillReadingNote(reading),
   ]
     .filter((part) => part !== "")
