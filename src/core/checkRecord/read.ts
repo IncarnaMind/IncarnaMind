@@ -48,6 +48,7 @@ import {
   signOffsOf,
 } from "../../shared/signOffs";
 import { textOriginOf } from "../../shared/textOrigins";
+import { verificationOf } from "../../shared/verification";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
 import { inValueCell } from "../answers/checks/figureOccurrences";
@@ -57,7 +58,13 @@ import {
   everySentence,
   type SelectedSentence,
 } from "../answers/checks/sentences";
-import { readingOf } from "../answers/checks/standing";
+import {
+  isPerCellWorkbook,
+  readingOf,
+  resolveWorkbookBasisFromBlocks,
+  workbookCellsOf,
+} from "../answers/checks/standing";
+import { createTableCache, tableClaim } from "../answers/checks/verifyTables";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANSWER_BLOCK,
@@ -433,11 +440,25 @@ export function readRecord(sources: RecordSources): {
   }
 
   const doc = fragment.doc;
+  const verification = doc ? verificationOf(doc) : null;
+  const perCellWorkbook = isPerCellWorkbook(verification);
+  const tableCache = createTableCache();
+  const workbookCells = workbookCellsOf(verification, tableCache);
   const skipped = new Set((doc ? mindCheckOf(doc)?.skipped : undefined) ?? []);
+  const resolvedBasis =
+    verification && perCellWorkbook
+      ? resolveWorkbookBasisFromBlocks(fragment, verification, skipped)
+      : null;
   const every = everySentence(fragment);
   const opinions = doc ? resolveOpinions(every, readOpinionSentences(doc)) : [];
-  const leftOut = (sentence: SelectedSentence) =>
-    (skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
+  const leftOut = (sentence: SelectedSentence, workbookClaim?: string) =>
+    (workbookCells
+      ? workbookClaim !== undefined
+        ? resolvedBasis
+          ? resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text)
+          : skipped.has(sentenceKey(workbookClaim))
+        : skipped.has(sentenceKey(sentence.text))
+      : skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
     opinions.some(
       (each) =>
         each.blockId === sentence.blockId &&
@@ -454,6 +475,12 @@ export function readRecord(sources: RecordSources): {
       )
     )
       continue;
+    let workbookClaim: string | undefined;
+    if (workbookCells) {
+      const cellClaim = tableClaim(sentence, workbookCells, tableCache);
+      if (cellClaim === "not-a-claim") continue;
+      if (cellClaim !== null) workbookClaim = cellClaim.claim;
+    }
     const chart = sentence.element.nodeName === CHART_NODE;
     countSentence(uncounted, {
       from: place++,
@@ -467,10 +494,13 @@ export function readRecord(sources: RecordSources): {
       })),
       inTable: false,
       state: checkedSentence({
-        text: sentence.text,
-        hasFigures: chart || (sentence.figures?.length ?? 0) > 0,
+        text: perCellWorkbook && workbookClaim !== undefined ? workbookClaim : sentence.text,
+        hasFigures:
+          chart ||
+          (sentence.figures?.length ?? 0) > 0 ||
+          (perCellWorkbook && workbookClaim !== undefined),
         check: null,
-        skipped: leftOut(sentence),
+        skipped: leftOut(sentence, workbookClaim),
         kept: false,
       }),
     });

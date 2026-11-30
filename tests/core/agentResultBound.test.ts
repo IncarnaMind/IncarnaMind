@@ -787,7 +787,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           folderId: folder.id,
         }),
       );
-      const seenNs = new Set<number>();
+      const seenTexts = new Set<string>();
       let unconfirmedCount = 0;
       for (;;) {
         const page = structured<{
@@ -796,7 +796,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           more?: string;
         }>(await call("check_mind_yourself", { mindId: checkId }, "check_mind_yourself(200)"));
         if (page.sentences.length === 0) break;
-        for (const s of page.sentences) seenNs.add(s.n);
+        for (const s of page.sentences) seenTexts.add(s.text);
+        const testUnconfirmed = unconfirmedCount === 0;
         const reported = structured<{
           marked: number;
           unconfirmed: number[];
@@ -809,8 +810,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
               task: page.task,
               results: page.sentences.map((s) => ({
                 n: s.n,
-                verdict: s.n === 1 ? "supported" : "not found",
-                cites: s.n === 1 ? ["[cite:bad00000]"] : [],
+                verdict: testUnconfirmed && s.n === 1 ? "supported" : "not found",
+                cites: testUnconfirmed && s.n === 1 ? ["[cite:bad00000]"] : [],
               })),
             },
             "report_check(200)",
@@ -819,7 +820,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         unconfirmedCount += reported.unconfirmed.length;
         if (!page.more) break;
       }
-      expect(seenNs.size).toBe(200);
+      expect(seenTexts.size).toBe(200);
       expect(unconfirmedCount).toBeGreaterThan(0);
 
       // 8. run_analysis (50k-char report paged by runId + offset, plus reach re-check)
@@ -1666,8 +1667,10 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         }
         batches++;
         for (const s of page.sentences) {
-          judged.set(s.n, (judged.get(s.n) ?? 0) + 1);
-          expect(s.text).toContain(language === "en" ? `Sentence ${s.n}:` : `第${s.n}句：`);
+          const match = s.text.match(language === "en" ? /Sentence (\d+):/ : /第(\d+)句：/);
+          expect(match).not.toBeNull();
+          const num = Number(match?.[1]);
+          judged.set(num, (judged.get(num) ?? 0) + 1);
         }
         if (judged.size < 200) {
           expect(page.more).toBeTruthy();

@@ -75,7 +75,10 @@ export function WorkbookSheetDialog() {
   };
   const problemText = (problem: WorkbookProblem) =>
     problem.kind === "too-many"
-      ? t("verify.refused.tooMany", { typed: format(problem.typed), most: format(problem.most) })
+      ? t(problem.items ? "verify.refused.tooManyItems" : "verify.refused.tooMany", {
+          typed: format(problem.typed),
+          most: format(problem.most),
+        })
       : t(problem.kind === "range" ? "verify.refused.range" : "verify.refused.noNumbers");
 
   const submit = (event?: FormEvent) => {

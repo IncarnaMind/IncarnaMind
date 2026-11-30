@@ -707,6 +707,7 @@ export function createChecks(options: ChecksOptions) {
     priorParts?: readonly ClaimCheckPart[],
     previous: ClaimCheckAttributes | null = null,
     sameTextParts?: readonly ClaimCheckPart[],
+    alreadyInNote = true,
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
     const before = previous?.text === check.text ? previous : check;
@@ -757,7 +758,7 @@ export function createChecks(options: ChecksOptions) {
       if (standing) result = resultFromParts(standing);
     }
     // A mark not in the Note yet is the assistant's own write's, which says whose it is itself.
-    const assistant = assistantWrote(blocks, check.id);
+    const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
     return withResult(check, result, at, sourceText, priorParts);
@@ -1487,7 +1488,18 @@ export function createChecks(options: ChecksOptions) {
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
     withResult: (check, result, at, blocks, targetId, sourceText) =>
-      noteResult(check, result, at, blocks, scopeMindOf(targetId), sourceText),
+      noteResult(
+        check,
+        result,
+        at,
+        blocks,
+        scopeMindOf(targetId),
+        sourceText,
+        undefined,
+        null,
+        undefined,
+        false,
+      ),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
     now: options.now,
   });
