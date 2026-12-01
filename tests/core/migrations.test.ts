@@ -476,11 +476,12 @@ describe("Migrations", () => {
       db,
       migrations.filter((migration) => migration.version < 174),
     );
-    for (const [id, text] of [
+    const nameRows: [string, string][] = [
       ["document-a", "harbour log"],
       ["document-b", "tide table"],
       ["document-a", "pier inventory"],
-    ]) {
+    ];
+    for (const [id, text] of nameRows) {
       db.run("INSERT INTO document_names_fts (document_id, text) VALUES (?, ?)", [id, text]);
     }
 
