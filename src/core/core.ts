@@ -267,7 +267,6 @@ import { readPageSetup } from "./documents/formats/docxPages";
 import { extractPptx } from "./documents/formats/pptx";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
-import { notReadLineOfDocument } from "./documents/notRead";
 import { createOwnFiles } from "./documents/ownFiles";
 import { approximateTokens, livePassageText } from "./documents/passages";
 import { createPdfPasswords } from "./documents/pdfPasswords";
@@ -7412,16 +7411,20 @@ export function createCore(adapters: CoreAdapters): Core {
       exampleNotes: () => examples.made().mindIds,
       exampleDocuments: (mindId) => examples.documentsOf(mindId),
       duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),
-      documentsNamed: (documentIds) =>
-        documents.getMany(documentIds).map((document) => {
-          const notRead = notReadLineOfDocument(document);
+      documentsNamed: (documentIds) => {
+        const partial = new Map(
+          documents.unreadPartial(documentIds).map((each) => [each.id, each.notRead]),
+        );
+        return documents.getMany(documentIds).map((document) => {
+          const notRead = partial.get(document.id) ?? null;
           return {
             id: document.id,
             name: document.name,
             kind: document.kind,
             ...(notRead !== null && { notRead }),
           };
-        }),
+        });
+      },
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
       liveDocuments: () => documents.names(),

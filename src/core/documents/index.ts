@@ -106,7 +106,7 @@ import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
-import { notReadLineOfParts } from "./notRead";
+import { notReadLineOfPages, notReadLineOfParts } from "./notRead";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import {
@@ -759,7 +759,14 @@ export function createDocuments(options: DocumentsOptions) {
         ? {
             reason: (row.failure_reason ?? "processing-error") as DocumentFailureReason,
             message: row.failure_message ?? "",
-            ...(row.failure_reason === "pages-unread" && { pages: unreadPages(row) }),
+            ...(row.failure_reason === "pages-unread"
+              ? { pages: unreadPages(row) }
+              : row.failure_reason === "forms-unread"
+                ? (() => {
+                    const pages = unreadPages(row);
+                    return pages.length > 0 ? { pages } : {};
+                  })()
+                : {}),
           }
         : null,
       unreadParts,
@@ -3525,8 +3532,9 @@ export function createDocuments(options: DocumentsOptions) {
     textCopies,
 
     /**
-     * Live non-missing Documents among `documentIds` with unread visible parts, in one SQL query
-     * (no per-Document tag/folder/version subqueries, #3962). Preserves `documentIds` order.
+     * Live non-missing Documents among `documentIds` with unread visible parts or unread PDF
+     * pages/form fields (while still having Passages), in one SQL query (#3962, #3995). Preserves
+     * `documentIds` order.
      */
     unreadPartial(
       documentIds?: readonly string[],
@@ -3536,17 +3544,42 @@ export function createDocuments(options: DocumentsOptions) {
       const rows = db.all<{
         id: string;
         name: string;
+        kind: string;
+        content_hash: string | null;
+        status: string;
+        failure_reason: string | null;
         unread_parts: string | null;
       }>(
-        `SELECT id, name, unread_parts FROM documents
-         WHERE ${where} AND file_status <> 'missing' AND unread_parts IS NOT NULL`,
+        `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.failure_reason, d.unread_parts
+         FROM documents d
+         WHERE ${where} AND d.file_status <> 'missing' AND (
+           d.unread_parts IS NOT NULL
+           OR (
+             d.kind <> 'image'
+             AND d.failure_reason IN ('pages-unread', 'forms-unread')
+             AND EXISTS (
+               SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL
+             )
+           )
+         )`,
         params,
       );
       const byId = new Map<string, { id: string; name: string; notRead: string }>();
       for (const row of rows) {
         const parts = parseUnreadParts(row.unread_parts);
         const unknown = row.unread_parts !== null && parts === null;
-        const line = notReadLineOfParts(parts, unknown);
+        let line = notReadLineOfParts(parts, unknown);
+        if (
+          line === null &&
+          row.kind !== "image" &&
+          failedNow(row) &&
+          (row.failure_reason === "pages-unread" || row.failure_reason === "forms-unread")
+        ) {
+          line = notReadLineOfPages(
+            row.content_hash ? unreadPages({ id: row.id, content_hash: row.content_hash }) : [],
+            row.failure_reason === "forms-unread",
+          );
+        }
         if (line) byId.set(row.id, { id: row.id, name: row.name, notRead: line });
       }
       if (!documentIds) return [...byId.values()];
