@@ -189,18 +189,18 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
     const stand = "The results you already reported in this check stand";
     try {
       const first = await page(agent, "check_mind_yourself", { mindId });
-      expect(first.given.more).not.toContain(stand);
+      expect(first.given.how).not.toContain(stand);
       await report(agent, mindId, first.given);
       const later = await page(agent, "check_mind_yourself", { mindId });
-      expect(later.given.more).toContain(stand);
+      expect(later.given.how).toContain(stand);
       for (let next = later.given; (next.sentences ?? []).length > 0; ) {
         next = (await report(agent, mindId, next)).given;
       }
       const again = await page(agent, "check_mind_yourself", { mindId, again: true });
-      expect(again.given.more).not.toContain(stand);
+      expect(again.given.how).not.toContain(stand);
       await report(agent, mindId, again.given);
       const againLater = await page(agent, "check_mind_yourself", { mindId, again: true });
-      expect(againLater.given.more).toContain(stand);
+      expect(againLater.given.how).toContain(stand);
     } finally {
       await agent.close();
       await core.close();

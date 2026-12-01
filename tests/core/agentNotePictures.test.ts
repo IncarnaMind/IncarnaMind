@@ -13,6 +13,7 @@ import { CHART_NODE, CITATION_NODE, PICTURE_NODE, PROPOSAL_ATTRIBUTE } from "../
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { chartPoints, readChart } from "../../src/shared/charts";
+import { translate } from "../../src/shared/i18n";
 import { checkRows } from "../../src/shared/noteHealth";
 import { waitingChanges } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -48,6 +49,7 @@ function refusal(result: unknown): string {
 }
 
 /** A PNG of one pixel: a file is told by its bytes, whatever its name says. */
+const COUNTED = translate("en", "agents.check.counted");
 const PNG = Uint8Array.from(
   Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -1006,7 +1008,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
     ]);
     expect(
       await report(again.task, [{ n: 1, verdict: "supported", cites: [pears] }]),
-    ).toMatchObject({ marked: 1, unconfirmed: [], next: null });
+    ).toMatchObject({ marked: 1, unconfirmed: [], next: COUNTED });
     expect(await pageRows(core, made.mindId)).not.toHaveProperty("toCheck");
 
     // A later chat asking whether it's right learns it is checked, with what the Note's page shows.
@@ -1045,7 +1047,7 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
           arguments: { mindId: made.mindId, task: given.task, results },
         }),
       ),
-    ).toMatchObject({ marked: 4, unconfirmed: [], next: null });
+    ).toMatchObject({ marked: 4, unconfirmed: [], next: COUNTED });
     expect(await pageRows(core, made.mindId)).toEqual({ supported: 4 });
     expect(
       structured<CheckTask>(
@@ -1077,7 +1079,12 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
             arguments: { mindId: made.mindId, task: given.task, results },
           }),
         ),
-      ).toMatchObject({ marked: 4, unconfirmed: [], next: null });
+      ).toMatchObject({
+        marked: 4,
+        unconfirmed: [],
+        next: COUNTED,
+        counts: { supported: 3, needLook: 1 },
+      });
       const left = structured<CheckTask>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
       );

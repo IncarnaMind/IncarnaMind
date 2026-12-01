@@ -218,7 +218,11 @@ describe("an agent given Not in a Folder writes and checks its own Note there (#
         },
       }),
     );
-    expect(reported).toMatchObject({ marked: 2, next: null });
+    expect(reported).toMatchObject({
+      marked: 2,
+      next: translate("en", "agents.check.counted"),
+      counts: { supported: 0, canBeCited: 1, needLook: 1, notChecked: 0 },
+    });
     expect(await marks(core, made.mindId)).toEqual([
       { text: SPRING, state: "supported", by: ["Codex"] },
       { text: NEAP, state: "contradicted", by: ["Codex"] },

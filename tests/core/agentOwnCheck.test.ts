@@ -53,6 +53,7 @@ import { editMind, readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
 import { xlsxPackage } from "../helpers/office";
 
+const COUNTED = translate("en", "agents.check.counted");
 const TIDES = [
   "# Tides",
   "",
@@ -209,7 +210,7 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
         { n: 4, verdict: "nothing to check" },
       ]),
     );
-    expect(reported).toMatchObject({ marked: 3, unconfirmed: [], unreported: [], next: null });
+    expect(reported).toMatchObject({ marked: 3, unconfirmed: [], unreported: [], next: COUNTED });
 
     expect(await marks(core, mindId, coast.id)).toEqual([
       {
@@ -970,6 +971,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     expect(reported.next?.split("\n")).toEqual([
       "No change was kept for sentence 1, 3: a sentence with that verdict takes none. Nothing more is needed for it.",
       "No change was kept for sentence 4: its words to replace aren’t in the sentence exactly once. To give one, report that sentence again with the same verdict and replace copied exactly from the sentence’s words.",
+      COUNTED,
     ]);
 
     const client = await connectToMind(core, mindId);
@@ -1031,6 +1033,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       "No change was kept for sentence 2: it runs over a line break. A change is words of one sentence, on one line. To give one, report that sentence again with the same verdict and the change on one line.",
       "No change was kept for sentence 3: it holds the character that stands for a Citation or figure in the sentence. To give one, report that sentence again with the same verdict and only the words around it.",
       "No change was kept for sentence 4: it is longer than one sentence can be (1000 characters). To give one, report that sentence again with the same verdict and a change of that sentence alone.",
+      COUNTED,
     ]);
     const client = await connectToMind(core, mindId);
     await client.settled();
@@ -1113,7 +1116,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       marked: 2,
       unconfirmed: [],
       unreported: [],
-      next: null,
+      next: COUNTED,
+      counts: { supported: 0, needLook: 0, notChecked: 2, canBeCited: 0, ownViews: 0 },
     });
 
     // Settled for both check_mind_yourself and read_mind; never becomes Supported or keeps change.
@@ -1350,7 +1354,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
             .map((each) => ({ n: each.n, verdict: "nothing to check" })),
         ]),
       );
-      expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 3, unreported: [], next: COUNTED });
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -1452,7 +1456,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 3, unreported: [], next: COUNTED });
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -1535,7 +1539,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
             .map((each) => ({ n: each.n, verdict: "nothing to check" })),
         ]),
       );
-      expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 3, unreported: [], next: COUNTED });
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -1673,7 +1677,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(reported).toMatchObject({ marked: 1, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 1, unreported: [], next: COUNTED });
       await askCheck(mindId);
       expect((await task(agent, mindId)).sentences).toEqual([]);
 
@@ -1860,7 +1864,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(rechecked).toMatchObject({ marked: 1, unreported: [], next: null });
+      expect(rechecked).toMatchObject({ marked: 1, unreported: [], next: COUNTED });
 
       const afterClaims = await shownClaimsOf(mindId, client);
       expect(afterClaims.map((each) => [each.sentence.text, each.shown.state])).toEqual([
@@ -1964,7 +1968,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 3, unreported: [], next: COUNTED });
 
       await askCheck(mindId);
       const done = structured<
@@ -2080,7 +2084,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(done).toMatchObject({ marked: 1, unreported: [], next: null });
+      expect(done).toMatchObject({ marked: 1, unreported: [], next: COUNTED });
     });
 
     it("A2:A3 vertical label merge works for fresh per-cell checks and lands changes on each anchor cleanly", async () => {
@@ -2143,7 +2147,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(freshDone).toMatchObject({ marked: 4, unreported: [], next: null });
+      expect(freshDone).toMatchObject({ marked: 4, unreported: [], next: COUNTED });
       const freshClient = await connectToMind(core, fresh.mind.id);
       const freshClaims = await shownClaimsOf(fresh.mind.id, freshClient);
       expect(freshClaims.map((each) => [each.sentence.text, each.shown.state])).toEqual([
@@ -2283,7 +2287,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           { n: 11, verdict: "nothing to check" },
         ]),
       );
-      expect(reported).toMatchObject({ marked: 3, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 3, unreported: [], next: COUNTED });
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -2558,7 +2562,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(reported).toMatchObject({ marked: 4, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 4, unreported: [], next: COUNTED });
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -3078,7 +3082,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       }
       expect(totalSentences).toBe(301);
       expect(totalMarked).toBe(250);
-      expect(lastReport).toMatchObject({ unreported: [], next: null });
+      expect(lastReport).toMatchObject({ unreported: [], next: COUNTED });
       // Target < 1000 ms total across bounded batches (down from 49,500 ms O(N²) regression).
       expect(taskMs).toBeLessThan(1_000);
       expect(landMs).toBeLessThan(1_000);
@@ -3463,7 +3467,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           { n: socCross.n, verdict: "supported", cites: [cite] },
         ]),
       );
-      expect(reported).toMatchObject({ marked: 2, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 2, unreported: [], next: COUNTED });
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -3625,7 +3629,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           { n: costB5.n, verdict: "supported", cites: [cite] },
         ]),
       );
-      expect(reported).toMatchObject({ marked: 2, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 2, unreported: [], next: COUNTED });
 
       const client = await connectToMind(core, mindId);
       const editText = (from: string, to: string) => {
@@ -3752,7 +3756,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(reported).toMatchObject({ marked: 2, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 2, unreported: [], next: COUNTED });
 
       const client = await connectToMind(core, mindId);
       const before = await shownClaimsOf(mindId, client);
@@ -3874,7 +3878,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           { n: b45.n, verdict: "nothing to check" },
         ]),
       );
-      expect(r3).toMatchObject({ marked: 0, unreported: [], next: null });
+      expect(r3).toMatchObject({ marked: 0, unreported: [], next: COUNTED });
       expect(
         (await shownClaimsOf(mindId, client)).map((c) => [c.sentence.text, c.shown.state]),
       ).toEqual([["100", "supported"]]);
@@ -4104,7 +4108,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           { n: findA3.n, verdict: "supported", cites: [findCite] },
         ]),
       );
-      expect(reported).toMatchObject({ marked: 6, unreported: [], next: null });
+      expect(reported).toMatchObject({ marked: 6, unreported: [], next: COUNTED });
 
       const client = await connectToMind(core, mindId);
       const blocks = client.doc.getXmlFragment("blocks");

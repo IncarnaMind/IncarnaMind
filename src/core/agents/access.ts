@@ -3786,7 +3786,6 @@ export function createAgentAccess(
         let more = moreTexts.get(moreKey);
         if (!moreTexts.has(moreKey)) {
           more = joinLeft(
-            reportedBefore ? t("agents.check.reportedStand") : undefined,
             tooLongText(longCount),
             rest > 0
               ? t(
@@ -3809,7 +3808,11 @@ export function createAgentAccess(
           mindId: mind.id,
           title,
           task,
-          how: withSheetNotes(how, sheetsNext, sheetNotes),
+          how: withSheetNotes(
+            reportedBefore ? `${t("agents.check.reportedStand")}\n${how}` : how,
+            sheetsNext,
+            sheetNotes,
+          ),
           ...(listFrames.length > 0 && { frames: listFrames }),
           sentences: list.map(shown),
           ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
@@ -9211,9 +9214,10 @@ export function createAgentAccess(
             checkRuns.set(mind.id, { scope: reportRunKey, going: true });
           }
           // The AI tells the User the check's results, and its own count of what it reported has
-          // been wrong: it is given the page's. A check run answers no one.
+          // been wrong: it is given the page's. A check run answers no one, and a report on a Note
+          // with nothing left was given the page's counts by check_mind_yourself already.
           const counts =
-            checkEnds && grant?.kind !== "check"
+            checkEnds && task !== NOTHING_LEFT_TASK && grant?.kind !== "check"
               ? countedNote((await reachedRecord(mind.id)).record)
               : undefined;
           notStopped(hears);
