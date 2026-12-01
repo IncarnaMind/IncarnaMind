@@ -100,6 +100,11 @@ export interface MindContentOptions {
   /** Runs inside the content write's transaction; an error rolls the write back. */
   persisted?(mindId: string): void;
   /**
+   * The Mind's stored rows, which held what its document holds, were replaced by one row holding
+   * the same (`storedKey` `before`, now `after`), inside that write's transaction.
+   */
+  compacted?(mindId: string, keys: { before: string; after: string }): void;
+  /**
    * Brings a Note's content up to date as it is loaded, for an upgrade the User didn't make (#2996):
    * true when it changed anything. The change is stored, but not reported as an edit.
    */
@@ -148,20 +153,33 @@ export function createMindContent(
     data: Uint8Array,
     at: string,
     deletedAt: string | null = null,
-  ) => {
+  ): string => {
+    const id = randomUUID();
     db.run(
       "INSERT INTO mind_updates (id, mind_id, data, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)",
-      [randomUUID(), mindId, data, at, at, deletedAt],
+      [id, mindId, data, at, at, deletedAt],
     );
+    return id;
   };
+
+  const storedKeyOf = (mindId: string): string =>
+    db
+      .all<{ id: string }>(
+        "SELECT id FROM mind_updates WHERE mind_id = ? AND deleted_at IS NULL ORDER BY rowid",
+        [mindId],
+      )
+      .map((row) => row.id)
+      .join(",");
 
   /** Replaces the Mind's stored rows with one row holding the document's whole state. */
   const compact = (mindId: string, mind: LoadedMind) => {
     if (mind.storedRows <= 1 || mind.deletedAt !== null) return;
     const state = Y.encodeStateAsUpdate(mind.doc);
     db.transaction(() => {
+      const before = mind.stored && options.compacted ? storedKeyOf(mindId) : null;
       db.run("DELETE FROM mind_updates WHERE mind_id = ? AND deleted_at IS NULL", [mindId]);
-      insert(mindId, state, now());
+      const after = insert(mindId, state, now());
+      if (before !== null) options.compacted?.(mindId, { before, after });
     });
     mind.storedRows = 1;
   };
@@ -421,13 +439,7 @@ export function createMindContent(
      */
     storedKey(mindId: string): string | null {
       if (loaded.get(mindId)?.stored === false) return null;
-      return db
-        .all<{ id: string }>(
-          "SELECT id FROM mind_updates WHERE mind_id = ? AND deleted_at IS NULL ORDER BY rowid",
-          [mindId],
-        )
-        .map((row) => row.id)
-        .join(",");
+      return storedKeyOf(mindId);
     },
 
     /**
@@ -439,6 +451,12 @@ export function createMindContent(
       if (mind) return Y.encodeStateAsUpdate(mind.doc);
       const rows = storedRows(mindId, false);
       return rows.length === 1 && rows[0] ? Uint8Array.from(rows[0].data) : null;
+    },
+
+    /** Whether a stored row of the Mind holds `text`'s bytes, as in a name, its words or a mark's attributes. */
+    storedHolds(mindId: string, text: string): boolean {
+      const part = new TextEncoder().encode(text);
+      return storedRows(mindId, false).some((row) => holdsBytes(row.data, part));
     },
 
     /**

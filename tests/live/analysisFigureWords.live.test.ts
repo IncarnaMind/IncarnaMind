@@ -32,6 +32,7 @@ import {
 } from "../../src/core/api";
 import { writeXlsx } from "../../src/core/exports/xlsx";
 import { messageReference } from "../../src/core/references";
+import { framingKnown } from "../../src/renderer/src/homeNoteStates";
 import { homeReading, readNoteState } from "../../src/renderer/src/noteState";
 import {
   type AnalysisCell,
@@ -457,7 +458,7 @@ test.skipIf(!RUNS || (!SCRIPTED && KEY === undefined)).each(CASES.map((held) => 
     );
     const documents = await core.listDocuments();
     const [stored] = await core.readMindContents([made]);
-    if (!stored) throw new Error("No content.");
+    if (!stored || !framingKnown(stored)) throw new Error("No content.");
     const badge =
       readNoteState({
         footing: [],

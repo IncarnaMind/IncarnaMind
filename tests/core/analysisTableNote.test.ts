@@ -20,6 +20,7 @@ import {
   CLAIM_CHECK_MARK,
   MIND_FIGURE_RUNS_FIELD,
 } from "../../src/core/api";
+import { framingKnown } from "../../src/renderer/src/homeNoteStates";
 import { homeReading, readNoteState } from "../../src/renderer/src/noteState";
 import { type AnalysisValue, noAnalysisOutput } from "../../src/shared/analysis";
 import { columnLine, differingLine, footedLine } from "../../src/shared/analysisTables";
@@ -957,7 +958,7 @@ describe.each(["en", "zh-CN"] as const)("%s: an Analysis figure's sentence (#237
     ]);
     // Home's row reads the wall as the badge does: the walled table earns no ✓ there either.
     const [walled] = await core.readMindContents([madeId]);
-    if (!walled) throw new Error("No content.");
+    if (!walled || !framingKnown(walled)) throw new Error("No content.");
     const home = homeReading(walled, {
       documents: await core.listDocuments(),
       keptCitationTexts: [],
@@ -976,7 +977,7 @@ describe.each(["en", "zh-CN"] as const)("%s: an Analysis figure's sentence (#237
     await core.moveToFolder({ mindIds: [madeId], folderId: null });
     await client.settled();
     const [stored] = await core.readMindContents([madeId]);
-    if (!stored) throw new Error("No content.");
+    if (!stored || !framingKnown(stored)) throw new Error("No content.");
     const out = homeReading(stored, {
       documents: await core.listDocuments(),
       keptCitationTexts: [],
