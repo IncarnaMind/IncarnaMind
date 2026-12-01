@@ -535,7 +535,7 @@ export interface DocumentsOptions {
   db: Database;
   dataDir: string;
   /** Folders of IncarnaMind's own outside the data folder (`Paths.ownFolders`). */
-  ownFolders?: readonly string[];
+  ownFolders?: () => readonly string[];
   now: () => string;
   /**
    * The embedding model in use (the built-in one unless the User chose
@@ -2176,7 +2176,7 @@ export function createDocuments(options: DocumentsOptions) {
     db,
     now,
     dataDir,
-    ownFolders: options.ownFolders ?? [],
+    ownFolders: options.ownFolders ?? (() => []),
     folders: options.folders,
     watch: options.linkedFolders.watch,
     stat: options.linkedFolders.stat,

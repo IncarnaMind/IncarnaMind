@@ -30,17 +30,20 @@ import {
   ownAiFolders,
 } from "../../src/main/conversationsFolder";
 import { LOG_FILE } from "../../src/main/log";
+import { createOwnAi } from "../../src/main/ownAi";
 import { SECRETS_FILE } from "../../src/main/secretsFile";
 import { homeEnv } from "../helpers/home";
 
 /**
  * How the file system fails a move: `rename` lists the codes each next rename fails with ("" for
- * none); `disk` is a folder on a disk of its own, so a rename out of it fails as across disks.
+ * none); `disk` is a folder on a disk of its own, so a rename out of it fails as across disks;
+ * `checking` holds the next opening of a copy being made, once, as a slow disk would.
  */
 const failing = vi.hoisted(() => ({
   rename: [] as string[],
   disk: null as string | null,
   cp: null as string | null,
+  checking: null as { reached: () => void; shut: Promise<void> } | null,
 }));
 vi.mock("node:fs/promises", async (actual) => {
   const real = await actual<typeof import("node:fs/promises")>();
@@ -58,6 +61,15 @@ vi.mock("node:fs/promises", async (actual) => {
     cp: async (...args: Parameters<typeof real.cp>) => {
       if (failing.cp) throw fail(failing.cp);
       return real.cp(...args);
+    },
+    open: async (...args: Parameters<typeof real.open>) => {
+      const held = failing.checking;
+      if (held && String(args[0]).includes(`${path.sep}.moving${path.sep}`)) {
+        failing.checking = null;
+        held.reached();
+        await held.shut;
+      }
+      return real.open(...args);
     },
   };
 });
@@ -446,5 +458,75 @@ describe("moving the conversations kept in the data folder", () => {
     expect(kept.endsWith(" (moved).md")).toBe(true);
     expect(await readFile(join(root, KEY, kept), "utf8")).toBe("inside");
     expect(await readFile(join(root, KEY, long), "utf8")).toBe("beside");
+  });
+});
+
+describe("deleting a conversation while it moves (#3985)", () => {
+  let top: string;
+  let former: string;
+  let root: string;
+  beforeEach(async () => {
+    failing.rename = [];
+    failing.disk = null;
+    failing.cp = null;
+    failing.checking = null;
+    top = await realpath(await mkdtemp(join(tmpdir(), "conversations-delete-")));
+    const dataDir = join(top, "IncarnaMind");
+    former = join(dataDir, FORMER_CONVERSATIONS);
+    root = join(top, "IncarnaMind Own AI conversations");
+    await mkdir(join(former, KEY), { recursive: true, mode: 0o700 });
+    await writeFile(join(former, KEY, "crossings.md"), "07:40 late on 4 days\n");
+    // Data folder and conversations' folder on two disks: each move is a copy.
+    failing.disk = dataDir;
+  });
+  afterEach(async () => {
+    failing.checking = null;
+    await rm(top, { recursive: true, force: true });
+  });
+  /** The User's own AI as the app starts it, with no command line to ask. */
+  const start = () =>
+    createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: null,
+      conversations: root,
+      formerConversations: former,
+      moveMs: 50,
+      opencodeScratchRoot: join(top, "scratch"),
+    });
+
+  // protects=a conversation deleted while its copy to the conversations' folder on another disk is still being made never gets that copy put in place: once the copy ends nothing of it is left in the data folder, the conversations' folder or the folder copies are made in (#3985); fails_when=the copy lands in the conversations' folder after the delete, or stays in `.moving`
+  it.skipIf(process.platform === "win32")(
+    "removes a copy still being made when its conversation is deleted",
+    async () => {
+      let reached = () => {};
+      const at = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      let release = () => {};
+      const shut = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      // Held as the copy is checked against the original, the original's file already open.
+      failing.checking = { reached, shut };
+      const own = start();
+      await at;
+      await own.purge(KEY);
+      expect(existsSync(join(former, KEY))).toBe(false);
+      release();
+      await expect.poll(() => readdir(join(root, ".moving"))).toEqual([]);
+      expect(existsSync(join(root, KEY))).toBe(false);
+      expect(existsSync(join(former, KEY))).toBe(false);
+    },
+  );
+
+  // protects=a copy a quit cut short, left in the conversations' folder's `.moving`, is removed as the app starts even when nothing is left to move, so a deleted conversation's copy never stays there (#3985); fails_when=it waits for a next copy that never comes
+  it("removes a copy a quit left unfinished as the app starts", async () => {
+    await rm(former, { recursive: true });
+    await mkdir(join(root, ".moving", "left-by-a-quit"), { recursive: true });
+    await writeFile(join(root, ".moving", "left-by-a-quit", "crossings.md"), "07:40 la");
+    start();
+    await expect.poll(() => existsSync(join(root, ".moving"))).toBe(false);
+    expect(await readdir(root)).toEqual([]);
   });
 });

@@ -626,6 +626,33 @@ describe("A folder in IncarnaMind's own data folder", { timeout: 30_000 }, () =>
     core.close();
   });
 
+  // protects=the folder where the User's own AI works, found only after the app started (it couldn't be found at the start), is still the app's own: a Linked folder linked or scanned after it is found keeps nothing of the AI's files, and it can't be linked (#3985); fails_when=the app's own folders are read once at the start, so the AI's files become Documents
+  test("a Linked folder skips the folder where the User's own AI works when it is found after the start (#3985)", async () => {
+    const parent = await createSourceFolder();
+    const conversations = join(parent, "IncarnaMind Own AI conversations");
+    const userFile = await writeSourceFile(parent, "User.md", `# User\n\n${TIDES}`);
+    let found = false;
+    const core = startCore(await createTempDataFolder(), {
+      paths: {
+        get ownFolders() {
+          return found ? [conversations] : [];
+        },
+      },
+    });
+    await core.listLinkedFolders();
+    found = true;
+    const working = join(conversations, "3f0b9a2e-6c1d-4e8f-9a7b-2c5d8e1f0a3b");
+    await writeSourceFile(working, "draft.md", "# Draft\n\nThe east quay holds 31 boats.");
+
+    await expect(core.addLinkedFolder(working)).rejects.toMatchObject(refused);
+    await core.addLinkedFolder(parent);
+    await waitForDocuments(core, (documents) => {
+      expect(documents.map((doc) => doc.path)).toEqual([userFile]);
+      expect(documents[0]?.status).toBe("ready");
+    });
+    core.close();
+  });
+
   // protects=a Linked folder around the data folder still skips the data folder when the data folder or the Linked folder is reached through a symbolic link (#3566); fails_when=a symlinked data folder path or symlinked parent lets files inside the data folder become Documents
   test("a Linked folder skips the data folder when reached through a link (#3566)", async () => {
     // 1. Data folder itself passed to the core through a symbolic link pointing inside the Linked folder.
