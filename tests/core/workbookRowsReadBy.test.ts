@@ -380,7 +380,7 @@ describe("A workbook's figure, read by the rows without figures that apply to it
     );
     const next = String(replies[0]?.next);
     expect(next).toContain(
-      'Not read in rows: Inputs!5, Inputs!6. Give each row one answer, "all" or a list of the figures it applies to;',
+      "Not read in rows: Inputs!5, Inputs!6. Give each row one answer, “all” or a list of the figures it applies to;",
     );
     expect(next).toContain(
       "Not read in rows: Rent, Inputs!5. Name a figure by its row as sheets names it, such as “Inputs!2”, not by its label",
@@ -849,7 +849,7 @@ describe('"all" and a malformed rows, read as every figure (#3986)', () => {
       const { replies } = await note.check({ rows });
       expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual([said]);
       expect(String(replies[0]?.next)).toContain(
-        'rows wasn’t read: send an object that gives each row the line above sheets lists "all" or the figures it applies to.',
+        "rows wasn’t read: send an object that gives each row the line above sheets lists “all” or the figures it applies to.",
       );
       expect(await note.marks()).toEqual(CHECKED);
       const edited = `${vat.slice(0, -1)}, again.`;
