@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { findQuote, findQuoteInPieces, lostLigatures } from "../../src/shared/quoteMatch";
 
 /** The original text a match covers: one string, or one for each part of a quote with an ellipsis. */
@@ -426,5 +426,64 @@ describe("a text quotes were looked for in before (#3948)", () => {
     expect(findQuote(text, report, { lostLigatures: true })).toEqual([
       { start: 0, end: report.length },
     ]);
+  });
+});
+
+describe("the texts kept read for the next quote (#3948)", () => {
+  /** A quote matcher with nothing kept, and how many times it has read each text. */
+  async function freshMatcher() {
+    vi.resetModules();
+    const text = await import("../../src/shared/text");
+    const matcher = await import("../../src/shared/quoteMatch");
+    const reads = vi.spyOn(text, "normaliseWithOffsets");
+    onTestFinished(() => reads.mockRestore());
+    const readsOf = (read: string) => reads.mock.calls.filter(([each]) => each === read).length;
+    return { ...matcher, readsOf };
+  }
+
+  // protects=what is kept is bounded by the units the texts are read into, plus what each reading takes besides; fails_when=a text that takes more than the bound is kept, or one that takes all of it is not
+  test("keeps a text that takes the whole bound, and none that takes a unit more", async () => {
+    const { findQuote, KEPT_UNITS, UNITS_A_READING, readsOf } = await freshMatcher();
+    // A letter is read as one unit.
+    const whole = "a".repeat(KEPT_UNITS - UNITS_A_READING);
+    const over = "b".repeat(KEPT_UNITS - UNITS_A_READING + 1);
+    for (const text of [whole, over, whole, over]) findQuote(text, "aab");
+    expect(readsOf(whole)).toBe(1);
+    expect(readsOf(over)).toBe(2);
+  });
+
+  // protects=texts that take the bound between them are all kept, and the one used longest ago goes first when another is kept; fails_when=a text is let go while there is room, or the newer kept over the older
+  test("lets the text used longest ago go when another would take it past the bound", async () => {
+    const { findQuote, KEPT_UNITS, UNITS_A_READING, readsOf } = await freshMatcher();
+    const first = "c".repeat(KEPT_UNITS / 2 - UNITS_A_READING);
+    const second = "d".repeat(KEPT_UNITS / 2 - UNITS_A_READING);
+    const third = "e".repeat(1);
+    for (const text of [first, second, first, second]) findQuote(text, "ccd");
+    expect([readsOf(first), readsOf(second)]).toEqual([1, 1]);
+    findQuote(third, "ccd");
+    findQuote(second, "ccd");
+    findQuote(first, "ccd");
+    expect([readsOf(first), readsOf(second), readsOf(third)]).toEqual([2, 1, 1]);
+  });
+
+  // protects=a text kept is counted by its characters where it is read into fewer units, as the text itself is kept with them; fails_when=a text longer than the bound is kept because its runs of spaces are read as one unit each
+  test("counts a text of long runs of spaces by its characters", async () => {
+    const { findQuote, KEPT_UNITS, readsOf } = await freshMatcher();
+    const spaced = `a${" ".repeat(KEPT_UNITS)}b`;
+    findQuote(spaced, "a b");
+    findQuote(spaced, "a b");
+    expect(readsOf(spaced)).toBe(2);
+  });
+
+  // protects=a text is counted by the units it is read into, not its characters: one NFKC writes as many characters takes as many units; fails_when=a short text read into more units than the bound is kept
+  test("counts a text by the units it is read into, not its characters", async () => {
+    const { findQuote, KEPT_UNITS, readsOf } = await freshMatcher();
+    // NFKC writes U+FDFA as 18 characters.
+    const expanding = "ﷺ".repeat(Math.ceil(KEPT_UNITS / 18) + 1);
+    expect(expanding.normalize("NFKC").length).toBeGreaterThan(KEPT_UNITS);
+    expect(expanding.length).toBeLessThan(KEPT_UNITS / 10);
+    findQuote(expanding, "salla");
+    findQuote(expanding, "salla");
+    expect(readsOf(expanding)).toBe(2);
   });
 });
