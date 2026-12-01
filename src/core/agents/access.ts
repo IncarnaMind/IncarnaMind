@@ -4352,14 +4352,19 @@ export function createAgentAccess(
     const told = new Set(toldBefore);
     const untold = listed.filter((each) => !told.has(each.document.id));
     const locations = new Map<string, string | null>();
+    // Where the sentence is, as search and cite place it: a Passage that begins under the heading
+    // before is not where its last sentence is (#3989).
     const locationOf = (passage: WindowedPassage, span: PassageSentenceSpan) => {
-      const key =
-        passage.documentKind === "transcript"
-          ? `${passage.passageId}:${span.start}`
-          : passage.passageId;
+      const key = `${passage.passageId}:${span.start}`;
       let known = locations.get(key);
       if (known === undefined) {
-        known = passageReading(passage, { start: span.start, end: span.end }).location;
+        const cited = deps.notCited(passage.passageId)
+          ? null
+          : deps.citing.citeQuote(passage.passageId, span.text);
+        known =
+          cited?.check === "found"
+            ? label(cited.location, cited.pageFrom, cited.pageTo, passage.documentId, cited.quote)
+            : passageReading(passage, { start: span.start, end: span.end }).location;
         locations.set(key, known);
       }
       return known;

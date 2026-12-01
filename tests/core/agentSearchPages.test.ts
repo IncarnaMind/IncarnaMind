@@ -13,6 +13,7 @@ import {
   linkWithoutFolderAndProcess,
   writeSourceFile,
 } from "../helpers/documents";
+import { turnOnEmbeddings } from "../helpers/embedding";
 import { replyingModel } from "../helpers/models";
 
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
@@ -22,6 +23,7 @@ interface Searched {
     passageId: string;
     documentId: string;
     document: string;
+    location?: string | null;
     text: string;
     more?: number;
   }[];
@@ -62,9 +64,49 @@ const written = (title: string, paragraphs: number, at: readonly number[], word:
     ).flatMap((paragraph) => [paragraph, ""]),
   ].join("\n");
 
+/**
+ * Notes on crossings, one Passage saying ferry four times and three once each, and six Pier logs
+ * saying it twice in one Passage, all as long.
+ */
+const crossing = () => {
+  const dense = "the ferry, the night ferry and the cargo ferry waited for the ferry pilot";
+  const notes = [
+    "# Crossing notes",
+    "",
+    ...Array.from({ length: 34 }, (_, index) =>
+      index === 0
+        ? `${FILLER} On day 1 ${dense}. ${FILLER}`
+        : index % 10 === 0
+          ? `${FILLER} On day ${index + 1} a ferry came. ${FILLER} ${FILLER}`
+          : `${FILLER} ${FILLER} ${FILLER}`,
+    ).flatMap((paragraph) => [paragraph, ""]),
+  ].join("\n");
+  const pier = (index: number) =>
+    [
+      `# Pier log ${index}`,
+      "",
+      ...Array.from({ length: 6 }, (_, at) =>
+        at === 0
+          ? `${FILLER} On day ${index} the ferry and the ferry pilot ran late. ${FILLER}`
+          : `${FILLER} ${FILLER} ${FILLER}`,
+      ).flatMap((paragraph) => [paragraph, ""]),
+    ].join("\n");
+  return {
+    "Crossing notes.md": notes,
+    ...Object.fromEntries(
+      Array.from({ length: 6 }, (_, index) => [`Pier log ${index + 1}.md`, pier(index + 1)]),
+    ),
+  };
+};
+
 /** `files` in the Folder "Harbour", shared with Claude Code with an empty Folder; `outside` in none. */
-async function harbour(files: Record<string, string>, outside: Record<string, string> = {}) {
+async function harbour(
+  files: Record<string, string>,
+  outside: Record<string, string> = {},
+  { embeddings = false } = {},
+) {
   const { core } = await startAgentsCore(replyingModel());
+  if (embeddings) await turnOnEmbeddings(core);
   const source = await createSourceFolder();
   for (const [name, text] of Object.entries(files)) await writeSourceFile(source, name, text);
   const documents = await linkWithoutFolderAndProcess(core, source);
@@ -239,16 +281,54 @@ describe("a search of a large Library (#3989)", () => {
     await agent.close();
   });
 
+  // protects=a Document's further Passages join its result only when they rank before the first Document the page leaves out, so a page grows only by Passages that match about as well (#3989); fails_when=a result shows a Document's further Passages that rank below a Document left off the page
+  it("shows a Document's further Passages only when they rank before a Document left out", async () => {
+    const { agent, folder } = await harbour(crossing());
+    const { out } = await search(agent, { query: "ferry", folderIds: [folder.id] });
+    const results = resultsOf(out.passages);
+    expect(results.length).toBe(5);
+    const shown = results[0] ?? [];
+    expect(shown[0]?.document).toBe("Crossing notes");
+    expect(shown.every((each) => each.text.includes("cargo ferry"))).toBe(true);
+    expect(shown.at(-1)?.more).toBeGreaterThan(0);
+    await agent.close();
+  });
+
+  // protects=with embeddings on, hybrid search's order still gives each Document once, with at most three of its Passages, each further one holding a word of the query (#3989); fails_when=a page by hybrid search repeats a Document or a Passage, shows more than three of one Document's Passages, or shows a further Passage the keyword index didn't match
+  it("gives each Document once with embeddings on", async () => {
+    const { agent, folder } = await harbour(crossing(), {}, { embeddings: true });
+    const pages = await everyPage(agent, { query: "ferry", folderIds: [folder.id] });
+    const results = pages.flatMap((page) => resultsOf(page.passages));
+    expect(results.map((each) => each[0]?.document).sort()).toEqual(
+      [
+        "Crossing notes",
+        ...Array.from({ length: 6 }, (_, index) => `Pier log ${index + 1}`),
+      ].sort(),
+    );
+    const ids = results.flat().map((each) => each.passageId);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(results.every((each) => each.length <= 3)).toBe(true);
+    expect(
+      results.every((each) => each.slice(1).every((passage) => /ferry/i.test(passage.text))),
+    ).toBe(true);
+    await agent.close();
+  });
+
   // protects=a page too big for what the AI program keeps whole gives fewer Documents, each with all the Passages its result shows, before it cuts one Document's Passages, and says from where the rest goes on, every Document given once (#3989); fails_when=a page cuts a Document's Passages while it still gives several Documents, or a Document is left out or given twice across the pages
   it("gives fewer Documents on a page before it cuts one Document's Passages", async () => {
-    const line = (index: number) =>
-      `石英矿第${index + 1}号采区的记录显示，这一周的产量比上一周多了一些，运输车辆按时进出，仓库里的石英样品已经分类保存，检验员逐一核对了编号和重量，没有发现差错。`;
+    const line = (index: number, mine: string) =>
+      `${mine}矿第${index + 1}号采区的记录显示，这一周的产量比上一周多了一些，运输车辆按时进出，仓库里的${mine}样品已经分类保存，检验员逐一核对了编号和重量，没有发现差错。`;
+    // The last two say it once: the first five's Passages all rank before them.
     const files = Object.fromEntries(
       Array.from({ length: 7 }, (_, index) => [
         `石英采区报告${index + 1}.md`,
-        [`# 石英采区报告${index + 1}`, "", ...Array.from({ length: 30 }, (_, at) => line(at))].join(
-          "\n\n",
-        ),
+        [
+          `# 石英采区报告${index + 1}`,
+          "",
+          ...Array.from({ length: 30 }, (_, at) =>
+            line(at, index < 5 || at === 0 ? "石英" : "长石"),
+          ),
+        ].join("\n\n"),
       ]),
     );
     const { agent, folder } = await harbour(files);
@@ -399,6 +479,39 @@ describe("a phrase search through the keyword index (#3989)", () => {
       counts: [{ phrase: "Excel表格", documents: 2, without: 6 }],
       named: ["费用表", "费用说明"],
     });
+    await agent.close();
+  });
+});
+
+describe("where a phrase search says a sentence is (#3989)", () => {
+  // protects=a phrase search gives a sentence the Location it is at, as search and cite give it, though its Passage begins under the heading before; fails_when=the sentence is placed at its Passage's first heading
+  it("places a sentence under the heading it is under, not its Passage's first", async () => {
+    const sections = Array.from({ length: 12 }, (_, index) =>
+      index === 11
+        ? "## Section 12\n\nThe tide gauge at Wrenfield read four metres on the last day."
+        : `## Section ${index + 1}\n\n${FILLER} ${FILLER}\n\n${FILLER} ${FILLER}`,
+    );
+    const { agent, folder } = await harbour({
+      "Gauge log.md": ["# Gauge log", ...sections].join("\n\n"),
+      "Pier log.md": written("Pier log", 4, [1], "ferry"),
+    });
+    const result = await agent.callTool({
+      name: "search",
+      arguments: { phrases: ["tide gauge at Wrenfield"], folderIds: [folder.id] },
+    });
+    expect(result.isError, resultText(result)).toBeFalsy();
+    const out = result.structuredContent as {
+      documents: { sentences?: { quote: string; location?: string }[] }[];
+    };
+    const sentence = out.documents[0]?.sentences?.[0];
+    expect(sentence?.quote).toContain("tide gauge at Wrenfield");
+    const { out: searched } = await search(agent, {
+      query: "tide gauge Wrenfield",
+      folderIds: [folder.id],
+    });
+    const plain = searched.passages.find((each) => each.document === "Gauge log");
+    expect(plain?.location).toBe("§ Section 12");
+    expect(sentence?.location).toBe("§ Section 12");
     await agent.close();
   });
 });
