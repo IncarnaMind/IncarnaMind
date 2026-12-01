@@ -243,6 +243,7 @@ import {
   fitWhile as fitWhileBound,
   type JsonSize,
   joinedFits,
+  joinedTokens,
   jsonSize,
   type ResultBound,
   resultFits as resultFitsBound,
@@ -419,10 +420,17 @@ export interface AgentNoteFolderParts {
   /** Empty for the Documents in no Folder. */
   name: string;
   documents: number;
-  /** How many parts hold its Documents' whole text; none when they hold more than a plan reads. */
-  parts?: number;
-  /** The plan its parts are read with, `cited`, when they are more than one. */
-  plan?: string;
+  /** Its Documents' whole text; none when they hold more than a plan reads. */
+  whole?: {
+    parts: number;
+    /**
+     * All its parts together, by the token estimate: the ceiling the parts are planned on can be
+     * twice a model's count, and this is the number a whole read is weighed against (#3970).
+     */
+    tokens: number;
+    /** What its parts are read with, `cited`, when they are more than one. */
+    plan?: string;
+  };
   /** Its Documents hold more than the Folder's line counts into parts (#3970): they are searched. */
   tooMuch?: true;
   /** Its Documents not read, still being read, failed or with no text. */
@@ -3736,7 +3744,7 @@ export function createAgentAccess(
    * `room` or `MAX_PARTED_CHARS` of it, or past `MAX_PARTED_PASSAGES`. Every Passage is weighed as
    * a part writes it, `cited` or not as the plan serves it, beside the lines every part of the
    * plan carries, `unread` among them, so a part holds what was counted for it while the
-   * Documents stay as they were (#3970).
+   * Documents stay as they were (#3970). `tokens`: all its parts together, by the token estimate.
    */
   const partsOf = (
     pairing: AdmittedPairing,
@@ -3744,7 +3752,7 @@ export function createAgentAccess(
     unread: string | null,
     made: Pick<PartPlan, "asked" | "cited" | "listed">,
     room = MAX_PARTED_CHARS,
-  ): { plan: PartPlan | null; chars: number } => {
+  ): { plan: PartPlan; chars: number; tokens: number } | { plan: null; chars: number } => {
     const settled = stateRoom([
       { kind: "whole" },
       { kind: "endAfter", parts: { from: 1, to: 2 } },
@@ -3807,11 +3815,16 @@ export function createAgentAccess(
       handles: handlesSaid(made.cited),
       ...(unread !== null && { unread }),
     });
-    const plan = planParts(
-      weighed,
-      sizesAdded([frame, notReadRoom(partialFor(documentIds))]),
-      partBound,
-    );
+    const framed = sizesAdded([frame, notReadRoom(partialFor(documentIds))]);
+    const plan = planParts(weighed, framed, partBound);
+    const tokens = joinedTokens([
+      ...plan.map(() => framed),
+      ...weighed.flatMap((each) => [
+        each.size,
+        each.ending,
+        ...each.passages.map((passage) => passage.size),
+      ]),
+    ]);
     const segments = new Map<string, number>();
     for (const segment of plan.flat()) {
       segments.set(segment.documentId, (segments.get(segment.documentId) ?? 0) + 1);
@@ -3831,6 +3844,7 @@ export function createAgentAccess(
         reread: new Set(),
       },
       chars,
+      tokens,
     };
   };
 
@@ -7601,18 +7615,19 @@ export function createAgentAccess(
       };
       if (readIds.length === 0) return said;
       // Counted as list_minds counts a Folder, for `cited`: what the request names, a part serves.
-      const { plan } = partsOf(
+      const counted = partsOf(
         pairing,
         readIds,
         line,
         { asked: { folderId }, cited: true, listed: false },
         MAX_LISTED_PART_CHARS,
       );
-      if (plan === null) return { ...said, tooMuch: true };
+      if (counted.plan === null) return { ...said, tooMuch: true };
+      const { plan, tokens } = counted;
       if (plan.plan.length === 0) return said;
-      if (plan.plan.length === 1) return { ...said, parts: 1 };
+      if (plan.plan.length === 1) return { ...said, whole: { parts: 1, tokens } };
       handOver(plan);
-      return { ...said, parts: plan.plan.length, plan: plan.handle };
+      return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
     },
 
     documentNamed({ documentId, passageId }) {

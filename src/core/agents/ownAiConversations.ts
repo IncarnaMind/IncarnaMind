@@ -471,30 +471,52 @@ function meetingLines(meeting: OwnAiLiveMeeting | null): string[] {
 }
 
 /**
- * The Note's Folder and the parts its Documents' whole text is read in, so a request that needs
- * all of it reads every part in its first turn, with no listing before (#3970). One line whatever
- * the Folder holds: never its Documents' names.
+ * A Folder whose whole text is estimated at less than this is read whole whatever the request
+ * (#3970): two or three short reports are.
+ */
+const SMALL_FOLDER_TOKENS = 20_000;
+
+/** `tokens` to two figures, as a line says them: 117,533 is "120,000". */
+function aboutTokens(tokens: number): string {
+  const step = 10 ** Math.max(2, Math.floor(Math.log10(Math.max(tokens, 1))) - 1);
+  return (Math.max(1, Math.round(tokens / step)) * step).toLocaleString("en-US");
+}
+
+/**
+ * The Note's Folder, how large its Documents' whole text is and the parts it is read in, so the
+ * agent can choose between a search and reading every part in its first turn, with no listing
+ * before (#3970). One line whatever the Folder holds or the request asks: never its Documents'
+ * names.
  */
 function folderLines(folder: AgentNoteFolderParts | null): string[] {
   if (folder === null) return [];
   const count = `${folder.documents} Document${folder.documents === 1 ? "" : "s"}`;
   const holds =
     folder.name === ""
-      ? `It is in no Folder, as ${count} ${folder.documents === 1 ? "is" : "are"} (folderId: ${folder.folderId}).`
-      : `Its Folder “${folder.name}” (folderId: ${folder.folderId}) holds ${count}.`;
+      ? `It is in no Folder, as ${count} ${folder.documents === 1 ? "is" : "are"} (folderId: ${folder.folderId})`
+      : `Its Folder “${folder.name}” (folderId: ${folder.folderId}) holds ${count}`;
   const unread = folder.unread === undefined ? "" : ` ${folder.unread}`;
-  if (folder.parts === undefined) {
+  const { whole } = folder;
+  if (whole === undefined) {
     return folder.tooMuch
-      ? [`${holds} They are too much to count into parts here: search them.${unread}`]
+      ? [`${holds}. They are too much to count into parts here: search them.${unread}`]
       : unread === ""
         ? []
-        : [`${holds}${unread}`];
+        : [`${holds}.${unread}`];
   }
-  const parts =
-    folder.plan === undefined
-      ? "in one part: read_passages with folderId, part 1 and cited: true"
-      : `in ${folder.parts} parts with plan ${folder.plan}: ask read_passages for parts 1 to ${folder.parts} at once with that plan, no list_minds first`;
-  return [`${holds} When the request needs their whole text, it comes ${parts}.${unread}`];
+  const size = `${folder.documents === 1 ? "its" : "their"} whole text is about ${aboutTokens(whole.tokens)} tokens in ${whole.parts === 1 ? "one part" : `${whole.parts} parts`}`;
+  const read =
+    whole.plan === undefined
+      ? "read_passages with folderId, part 1 and cited: true"
+      : `ask read_passages for parts 1 to ${whole.parts} at once with plan ${whole.plan}, no list_minds first`;
+  if (whole.tokens < SMALL_FOLDER_TOKENS) {
+    return [`${holds}; ${size}, small enough to read whole for any request: ${read}.${unread}`];
+  }
+  const ways =
+    folder.documents === 1
+      ? `To look up a fact in it, search; for a request over all of it, ${read}.`
+      : `To look up a fact in one or two of them, search; for a request over all or most of them, ${read}.`;
+  return [`${holds}; ${size}. ${ways}${unread}`];
 }
 
 /**

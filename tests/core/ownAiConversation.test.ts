@@ -17,6 +17,7 @@ import * as Y from "yjs";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiAsk, OwnAiRunner, OwnAiStatus, Pictures } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
+import { estimateTokens } from "../../src/core/answers/context";
 import {
   type AgentLaunch,
   ANALYSIS_TABLE_ATTRIBUTE,
@@ -224,6 +225,62 @@ function terminalReport(index: number, rand: ReturnType<typeof random>): string 
 /** read_passages' declared characters in a listing of Tools, which Claude Code reads (#3970). */
 const declaredOf = (tools: { name: string; _meta?: Record<string, unknown> }[]) =>
   tools.find((each) => each.name === "read_passages")?._meta?.["anthropic/maxResultSizeChars"];
+
+/** The tokens a Folder's line says its whole text is. */
+const tokensSaid = (line: string | undefined) =>
+  Number(line?.match(/about ([0-9,]+) tokens/)?.[1]?.replaceAll(",", "") ?? Number.NaN);
+
+/**
+ * The line about the Note's Folder in the request each of `asks` hands the run, one after
+ * another in the Note's conversation, with `reports` long reports and `texts` filed in the Folder
+ * beside its one short report; a plan's handle, new each request, reads as P.
+ */
+async function folderLinesFor(
+  asks: readonly string[],
+  {
+    reports = 0,
+    texts = [],
+    client,
+    alone = false,
+  }: {
+    reports?: number;
+    texts?: readonly [string, string][];
+    client?: "codex";
+    /** Only the reports and texts in the Folder, without its first Document. */
+    alone?: boolean;
+  } = {},
+) {
+  const run = runner(async () => ({ kind: "finished", reply: "Done." }));
+  const { core, mindId, harbourId, sources, ended, reportId } = await written(
+    run.adapter,
+    client ? { client } : {},
+  );
+  if (alone) await core.assignDocumentGroup(reportId, null);
+  const rand = random(3970);
+  const added = await addAndProcess(
+    core,
+    await Promise.all([
+      ...Array.from({ length: reports }, (_, at) =>
+        writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
+      ),
+      ...texts.map(([name, text]) => writeSourceFile(sources, name, text)),
+    ]),
+  );
+  for (const each of added) await core.assignDocumentGroup(each.id, harbourId);
+  const lines: (string | undefined)[] = [];
+  for (const [at, words] of asks.entries()) {
+    await core.askInNote({ mindId, words });
+    await ended(at + 1);
+    lines.push(
+      run.runs
+        .at(-1)
+        ?.prompt.split("\n")
+        .find((each) => each.startsWith("Its Folder"))
+        ?.replace(/plan [a-z0-9]+/, "plan P"),
+    );
+  }
+  return { lines, folderId: harbourId };
+}
 
 function runner(
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
@@ -474,14 +531,15 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await buildAgentShim();
   }, 60_000);
 
-  // protects=the request handed to the run says in one line how many parts the Note's Folder's whole text comes in and their plan, never its Documents' names, counted at the size the Claude Code IncarnaMind starts takes: ten long reports in 2 parts where the User's own terminal reads them in 11; the run's own connection reads every part at once with that plan, no list_minds first, each part served from it within the characters read_passages declares, and every Document given (#3970); fails_when=the line is missing, lists the Documents, counts parts at the terminal's size, or names a plan the run's connection doesn't know, so the AI lists the Folder first, reads it again from part 1 or asks eleven times
+  // protects=the request handed to the run says in one line how large the Note's Folder's whole text is, by the estimate of what its parts hold, how many parts it comes in and their plan, never its Documents' names, counted at the size the Claude Code IncarnaMind starts takes: ten long reports in 2 parts where the User's own terminal reads them in 11; the run's own connection reads every part at once with that plan, no list_minds first, each part served from it within the characters read_passages declares, and every Document given (#3970); fails_when=the line is missing, lists the Documents, says the ceiling the parts are planned on as their size, counts parts at the terminal's size, or names a plan the run's connection doesn't know, so the AI lists the Folder first, reads it again from part 1 or asks eleven times
   it("hands the run its Folder's ten long reports in two parts and their plan, read in one round with no listing", async () => {
     const reads: { plan?: string; documents: { documentId: string }[] }[] = [];
     const sent: string[] = [];
     let listed = 0;
     const run = runner(async (agent, request) => {
       const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
-      const [, parts, plan] = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+)/) ?? [];
+      const [, parts, plan] =
+        request.prompt.match(/parts 1 to (\d+) at once with plan ([a-z0-9]+)/) ?? [];
       const answers = await Promise.all(
         Array.from({ length: Number(parts ?? 0) }, (_, at) =>
           agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
@@ -522,9 +580,12 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const line = request?.prompt.split("\n").find((each) => each.startsWith("Its Folder"));
     expect(line).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 11 Documents\\. When the request needs their whole text, it comes in 2 parts with plan [a-z0-9]+: ask read_passages for parts 1 to 2 at once with that plan, no list_minds first\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 11 Documents; their whole text is about [0-9,]+ tokens in 2 parts\\. To look up a fact in one or two of them, search; for a request over all or most of them, ask read_passages for parts 1 to 2 at once with plan [a-z0-9]+, no list_minds first\\.$`,
       ),
     );
+    // The estimate of what the parts hold, not the ceiling they are planned on.
+    const served = sent.reduce((sum, text) => sum + estimateTokens(text), 0);
+    expect(Math.abs(tokensSaid(line) - served)).toBeLessThanOrEqual(served * 0.05);
     expect(request?.prompt).not.toContain("Terminal report");
     expect(reads).toHaveLength(2);
     const plan = line?.match(/with plan ([a-z0-9]+)/)?.[1];
@@ -546,6 +607,101 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     );
     expect(first.parts).toBe(11);
   });
+
+  // protects=a Folder whose whole text is small says only that reading it whole is fine, whatever the request, with how large it is as a part counts it (#3970); fails_when=a small Folder's line sends a lookup to search first, or names no size
+  it("says a small Folder is fine to read whole", async () => {
+    const { lines, folderId } = await folderLinesFor([
+      "when did the ferry carry 212,000 passengers?",
+    ]);
+    const [line] = lines;
+    expect(line).toBe(
+      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part, small enough to read whole for any request: read_passages with folderId, part 1 and cited: true.`,
+    );
+    expect(tokensSaid(line)).toBeLessThan(20_000);
+  });
+
+  // protects=a Folder in one part, too large to read for one fact, names both ways, the lookup first: search for a fact in one or two Documents, the whole part for a request over all or most of them (#3970); fails_when=the line sends every request to the whole read, or gives no size
+  it("names both ways for a Folder in one part, the lookup first", async () => {
+    const { lines, folderId } = await folderLinesFor(["how many fog holds did report 1 count?"], {
+      reports: 3,
+    });
+    const [line] = lines;
+    expect(line).toBe(
+      `Its Folder “Harbour” (folderId: ${folderId}) holds 4 Documents; their whole text is about ${(tokensSaid(line)).toLocaleString("en-US")} tokens in one part. To look up a fact in one or two of them, search; for a request over all or most of them, read_passages with folderId, part 1 and cited: true.`,
+    );
+    expect(tokensSaid(line)).toBeGreaterThanOrEqual(20_000);
+  });
+
+  // protects=a Folder of one Document too large to read for one fact names both ways for it, the lookup first (#3970); fails_when=the line speaks of one or two of them, as if it held several
+  it("names both ways for a Folder of one large Document", async () => {
+    const rand = random(3970);
+    const { lines, folderId } = await folderLinesFor(["how many fog holds did report 1 count?"], {
+      texts: [
+        ["Terminal reports.md", [0, 1, 2].map((at) => terminalReport(at, rand)).join("\n\n")],
+      ],
+      alone: true,
+    });
+    const [line] = lines;
+    expect(line).toBe(
+      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part. To look up a fact in it, search; for a request over all of it, read_passages with folderId, part 1 and cited: true.`,
+    );
+    expect(tokensSaid(line)).toBeGreaterThanOrEqual(20_000);
+  });
+
+  // protects=the parts are counted at the size of the program the conversation starts: a small Folder in several parts of Codex's size is still read whole, every part at once with the plan (#3970); fails_when=the parts are counted at another program's size, or a small Folder in parts is sent to search
+  it("counts a small Folder in Codex's parts, read whole with the plan", async () => {
+    const { lines, folderId } = await folderLinesFor(["how many fog holds did report 1 count?"], {
+      reports: 1,
+      client: "codex",
+    });
+    const [line] = lines;
+    expect(line).toMatch(
+      new RegExp(
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages for parts 1 to \\1 at once with plan P, no list_minds first\\.$`,
+      ),
+    );
+    expect(tokensSaid(line)).toBeLessThan(20_000);
+  });
+
+  // protects=the line is the same whatever the request asks or names, in English or Chinese: no rule in code about kinds of question, the model chooses from what the line says; Chinese text is said at a token a character at least, as the estimate counts it (#3970); fails_when=the line changes with the request's words or language, or counts Chinese text at the English rate
+  it("gives the same line for a lookup, a request naming one report, and a Chinese request", async () => {
+    const chinese = Array.from({ length: 60 }, (_, at) =>
+      `第${at + 1}段。码头今年共记录了${at + 120}次雾天停航，其中${at + 7}次在三月，维修人员前往现场${at + 3}次。`.repeat(
+        5,
+      ),
+    ).join("\n\n");
+    const asks = [
+      "summarise every report in the Folder",
+      "what does Terminal report 3 say about fog holds?",
+      "码头报告里一共记录了多少次雾天停航？",
+    ];
+    const { lines, folderId } = await folderLinesFor(asks, {
+      reports: 10,
+      texts: [["码头报告.md", `# 码头报告\n\n${chinese}\n`]],
+    });
+    expect(new Set(lines).size).toBe(1);
+    expect(lines[0]).toMatch(
+      new RegExp(
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 12 Documents; their whole text is about [0-9,]+ tokens in 2 parts\\. To look up a fact in one or two of them, search; for a request over all or most of them, ask read_passages for parts 1 to 2 at once with plan P, no list_minds first\\.$`,
+      ),
+    );
+    const alone = await folderLinesFor(["码头报告里一共记录了多少次雾天停航？"], {
+      texts: [["码头报告.md", `# 码头报告\n\n${chinese}\n`]],
+    });
+    const wide = [...chinese].filter((each) => /\p{Script=Han}/u.test(each)).length;
+    expect(tokensSaid(alone.lines[0])).toBeGreaterThanOrEqual(wide);
+  });
+
+  // protects=a Folder with more than a plan reads says so and to search it, with no size or parts, as before (#3970); fails_when=the line offers a whole read no plan can serve
+  it("sends a Folder past what a plan reads to search", async () => {
+    const line = `${"码头今年共记录了雾天停航，维修人员前往现场。".repeat(5)}\n`;
+    const { lines, folderId } = await folderLinesFor(["码头报告里一共记录了多少次雾天停航？"], {
+      texts: [["码头年鉴.md", `# 码头年鉴\n\n${line.repeat(9_200)}`]],
+    });
+    expect(lines).toEqual([
+      `Its Folder “Harbour” (folderId: ${folderId}) holds 2 Documents. They are too much to count into parts here: search them.`,
+    ]);
+  }, 60_000);
 
   // protects=only the connection of the Claude Code IncarnaMind starts for a Note's conversation is told read_passages may give 300,000 characters, so its parts aren't saved to a file; the User's own terminal on the same pairing and the Codex a conversation starts are told no size and keep their own limits (#3970); fails_when=the run's listing lacks the size, or a terminal or another program's run is told it
   it("tells only the Claude Code it starts how large a part read_passages gives", async () => {
