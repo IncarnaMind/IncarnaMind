@@ -8943,6 +8943,8 @@ export const en = {
   "agents.problem.checkUnshared":
     "This note, or a Document its check needs, isn’t shared with you in IncarnaMind, so this check stopped and nothing was written.",
   "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
+  "agents.problem.noLongerShared":
+    "This note is no longer shared with you in IncarnaMind, so this request stopped and nothing was written.",
   "agents.problem.busy": "IncarnaMind is writing {paragraph} now. Try again once it’s done.",
   // Why a change built on an older version of a note was refused (#3371): its true cause.
   "agents.problem.citedOutOfReach":

@@ -5,13 +5,14 @@
  */
 import { Editor, getSchema, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { EditorState } from "@tiptap/pm/state";
+import { EditorState, type Transaction } from "@tiptap/pm/state";
 import { describe, expect, onTestFinished, test } from "vitest";
 import {
   CITATION_NODE,
   type CitationAttributes,
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
+  type FigureCheckAttributes,
 } from "../../src/core/api";
 import {
   ClaimChecks,
@@ -21,9 +22,11 @@ import {
   markKeyOf,
   readsTheSame,
   type ShownClaim,
+  setClaimContext,
   shownClaims,
 } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { readFigures } from "../../src/shared/figures";
 
 const schema = getSchema(noteExtensions());
 
@@ -249,5 +252,118 @@ describe("a mark finds its check where its sentence is now", () => {
     expect(now.sentence.from).toBe(drawn.sentence.from + "Pilot ".length);
     expect(markKeyOf(state, now)).toBe(keys[1]);
     expect(claimNow(state, "check-c", drawn).sentence.text).toBe("Nine of the ten");
+  });
+});
+
+describe("a Note's checks of figures as a change reaches them", () => {
+  const ROSE = "Revenue rose to 12 million.";
+  const KEPT = "Nine of the 10 pilots kept the order.";
+  /** The check of a sentence of one figure, as its words framed the figure when it was checked. */
+  const figureCheck = (id: string, sentence: string, value: string): ClaimCheckAttributes => {
+    const reading = readFigures(value, { language: "en" })[0];
+    if (!reading) throw new Error("No figure in the fixture.");
+    const at = sentence.indexOf(value);
+    const figure: FigureCheckAttributes = {
+      ...check(`${id}-figure`, sentence, "results"),
+      id: `figure-${id}`,
+      locator: {
+        kind: "text",
+        from: { blockId: id, offset: at },
+        to: { blockId: id, offset: at + value.length },
+      },
+      reading,
+      calculated: null,
+      context: sentence,
+      sourceInput: null,
+      roundedFrom: null,
+      difference: null,
+      footing: [],
+    };
+    return { ...check(`check-${id}`, sentence, "results"), figures: [figure], remainder: null };
+  };
+  const block = (id: string, sentence: string, value: string): JSONContent => ({
+    type: "paragraph",
+    attrs: { id },
+    content: [
+      {
+        type: "text",
+        text: sentence,
+        marks: [{ type: CLAIM_CHECK_MARK, attrs: figureCheck(id, sentence, value) }],
+      },
+    ],
+  });
+  const FIGURES: JSONContent = {
+    type: "doc",
+    content: [
+      block("a", ROSE, "12"),
+      { type: "paragraph", attrs: { id: "b" }, content: [{ type: "text", text: "Notes" }] },
+      block("c", KEPT, "10"),
+    ],
+  };
+  /** The figures' contexts as the figure schedule gives them, each figure's own words by default. */
+  const contexts = (changed: Record<string, string> = {}) => ({
+    ...CONTEXT,
+    figureContexts: new Map([["figure-a", ROSE], ["figure-c", KEPT], ...Object.entries(changed)]),
+  });
+  /** An editor's view of the Note with its checks, as the Note's window gives it the context. */
+  const viewOf = () => {
+    const editor = new Editor({
+      element: null,
+      extensions: [...noteExtensions(), ClaimChecks],
+      content: FIGURES,
+    });
+    onTestFinished(() => editor.destroy());
+    const view = {
+      state: EditorState.create({
+        doc: schema.nodeFromJSON(FIGURES),
+        plugins: editor.extensionManager.plugins,
+      }),
+      dispatch: (tr: Transaction) => {
+        view.state = view.state.apply(tr);
+      },
+    };
+    return view;
+  };
+
+  // protects=new contexts for one sentence's figures, as each key in it brings, read only that sentence's check again, and every reading shows what reading the Note afresh shows (#3943); fails_when=every check of figures in the Note is read again at each key; no_claim=what a changed context shows.
+  test("new contexts for one sentence's figures read only that sentence again", () => {
+    const doc = schema.nodeFromJSON(FIGURES);
+    const before = read(doc, contexts());
+    expect(byId(before, "check-a")?.shown).toEqual({ state: "supported" });
+    const typed = contexts({ "figure-a": `${ROSE} Up` });
+    const after = read(doc, typed);
+    expect(after).toEqual(afresh(doc, typed));
+    expect(byId(after, "check-c")?.shown).toBe(byId(before, "check-c")?.shown);
+    expect(byId(after, "check-a")?.shown).toEqual({ state: "needs-recheck", why: "edited" });
+  });
+
+  // protects=a figure whose context changed while its sentence's words didn't keeps Needs re-check while the User types in another Block, until the figures' next contexts are read (#3943); fails_when=an edit anywhere shows it as it was checked; no_claim=how the context is worked out.
+  test("a figure whose context changed stays Needs re-check while the User types elsewhere", () => {
+    const view = viewOf();
+    setClaimContext(view, contexts({ "figure-c": "Nine of the ten pilots kept the order." }));
+    expect(byId(shownClaims(view.state), "check-c")?.shown).toEqual({
+      state: "needs-recheck",
+      why: "edited",
+    });
+    view.dispatch(view.state.tr.insertText("Pilot ", startOf(view.state.doc, "b")));
+    expect(byId(shownClaims(view.state), "check-c")?.shown).toEqual({
+      state: "needs-recheck",
+      why: "edited",
+    });
+  });
+
+  // protects=a figure of the sentence typed in reads as edited at the key itself, before the figures' next contexts are read (#3943); fails_when=it keeps its verdict until then; no_claim=a context changed outside its sentence.
+  test("a figure of the sentence typed in reads as edited at once", () => {
+    const view = viewOf();
+    setClaimContext(view, contexts());
+    expect(byId(shownClaims(view.state), "check-a")?.shown).toEqual({ state: "supported" });
+    view.dispatch(
+      view.state.tr.insertText("almost ", startOf(view.state.doc, "a") + "Revenue rose to ".length),
+    );
+    expect(byId(shownClaims(view.state), "check-a")?.shown).toEqual({
+      state: "needs-recheck",
+      why: "edited",
+    });
+    expect(byId(shownClaims(view.state), "check-c")?.shown).toEqual({ state: "supported" });
   });
 });

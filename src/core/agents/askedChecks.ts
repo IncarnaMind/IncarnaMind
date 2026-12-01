@@ -149,6 +149,8 @@ export interface CallHears {
    * writes nothing (ADR-0034, #3885).
    */
   stopped(): boolean;
+  /** Whether it stopped because its Note is no longer shared with this AI, not by the User's Stop. */
+  unshared?(): boolean;
   /** The call ended, however it ended. */
   ended(): void;
   /**

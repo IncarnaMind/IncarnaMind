@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import {
   acceptPlainTextKeys,
@@ -271,26 +272,111 @@ async function openFromSidebar(
   );
 }
 
-/** Keydown to the next frame: the middle key of twenty, and the slowest. */
+/**
+ * Keydown to the next frame: the middle key of twenty, and the slowest; and how many places in the
+ * text a key had measured on the screen (ProseMirror's `coordsAtPos`).
+ */
 interface Keys {
   median: number;
   slowest: number;
+  measures: number;
 }
 
-/** Twenty keys at the end of bullet `index`, as a person types them: keydown to the next frame. */
-async function typeAt(window: Page, index: number): Promise<Keys> {
+/** The key at `share` of the way from the fastest to the slowest, to a tenth of a millisecond. */
+const quantile = (keys: readonly number[], share: number) => {
+  const sorted = [...keys].sort((a, b) => a - b);
+  const at = sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))] ?? 0;
+  return Math.round(at * 10) / 10;
+};
+
+/**
+ * Counts each place in the text measured on the screen, in every editor of the window: the work
+ * the margin does for each mark it places.
+ */
+async function countMeasures(editor: Locator) {
+  await editor.evaluate((dom) => {
+    const w = window as unknown as { __measures?: number };
+    if (w.__measures !== undefined) return;
+    w.__measures = 0;
+    const { view } = (dom as unknown as { editor: Editor }).editor;
+    const prototype = Object.getPrototypeOf(view) as typeof view;
+    const own = prototype.coordsAtPos;
+    prototype.coordsAtPos = function (this: typeof view, ...args) {
+      w.__measures = (w.__measures ?? 0) + 1;
+      return own.apply(this, args);
+    };
+  });
+}
+
+const measures = (window: Page) =>
+  window.evaluate(() => (window as unknown as { __measures?: number }).__measures ?? 0);
+
+/**
+ * Twenty keys at the end of bullet `index`, as a person types them: each from keydown to the next
+ * frame, and the places in the text the twenty had measured.
+ */
+async function typeKeys(
+  window: Page,
+  index: number,
+): Promise<{ keys: number[]; measured: number }> {
   const target = frontMind(window).locator(".ProseMirror li").nth(index);
   await target.scrollIntoViewIfNeeded();
+  await countMeasures(frontMind(window).getByTestId("mind-editor"));
   await pointAndClick(window, target);
   await takeKeyLatency(window);
   await window.keyboard.press("End");
   await takeKeyLatency(window, { keys: 1 });
+  const before = await measures(window);
   await window.keyboard.type(" and more".padEnd(20, "x").slice(0, 20), { delay: 40 });
-  const typed = await takeKeyLatency(window, { keys: 20 });
+  await expect
+    .poll(() => window.evaluate(() => (window as unknown as { __keys: number[] }).__keys.length))
+    .toBeGreaterThanOrEqual(20);
+  const measured = (await measures(window)) - before;
+  const typed = await window.evaluate(() => {
+    const w = window as unknown as { __keys: number[] };
+    const keys = w.__keys;
+    w.__keys = [];
+    return keys;
+  });
   // Takes the words back, so each measure types into the same Note.
   for (let n = 0; n < 20; n++) await window.keyboard.press("Backspace");
   await takeKeyLatency(window, { keys: 20 });
-  return { median: typed.median, slowest: typed.p95 };
+  return { keys: typed, measured };
+}
+
+async function typeAt(window: Page, index: number): Promise<Keys> {
+  const { keys, measured } = await typeKeys(window, index);
+  return {
+    median: quantile(keys, 0.5),
+    slowest: quantile(keys, 0.95),
+    measures: Math.round((measured / keys.length) * 10) / 10,
+  };
+}
+
+/** What `during` gives, and the length of each frame drawn while it ran. */
+async function framesDuring<T>(
+  window: Page,
+  during: () => Promise<T>,
+): Promise<{ result: T; frames: number[] }> {
+  await window.evaluate(() => {
+    const w = window as unknown as { __landingFrames: number[]; __landing: boolean };
+    w.__landingFrames = [];
+    w.__landing = true;
+    let last = performance.now();
+    const tick = (now: number) => {
+      w.__landingFrames.push(now - last);
+      last = now;
+      if (w.__landing) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  const result = await during();
+  const frames = await window.evaluate(() => {
+    const w = window as unknown as { __landingFrames: number[]; __landing: boolean };
+    w.__landing = false;
+    return w.__landingFrames.slice(1);
+  });
+  return { result, frames };
 }
 
 /** The Note scrolled from its top to its end by the wheel: its longest frame. */
@@ -348,6 +434,7 @@ const middleOf = (values: readonly number[]) =>
 const keysOf = (runs: readonly Keys[]): Keys => ({
   median: middleOf(runs.map((each) => each.median)),
   slowest: middleOf(runs.map((each) => each.slowest)),
+  measures: Math.max(...runs.map((each) => each.measures)),
 });
 
 /**
@@ -366,6 +453,9 @@ const FRAME_ALLOWANCE_MS = 100;
  */
 const SLOWEST_TO_MIDDLE = 2.5;
 const SLOWEST_ALLOWANCE_MS = 15;
+
+/** A real check's results land a batch at a time, a second or two apart (#3943). */
+const LANDING_GAP_MS = 1_500;
 
 /** From a press on `target` to `selector` drawn with a label other than before it, and a frame after. */
 async function timePress(window: Page, target: Locator, selector: string): Promise<number> {
@@ -419,7 +509,7 @@ async function checkTask(agent: Client, mindId: string, again: boolean) {
   };
 }
 
-for (const size of [110, 200])
+for (const size of [30, 110, 200])
   test(`a Note of ${size} checked sentences types, scrolls and opens as it does unchecked`, async () => {
     test.setTimeout(1_200_000);
     const { app, window } = await launchApp(dataDir, { home });
@@ -478,11 +568,11 @@ for (const size of [110, 200])
           return { opened, typed: keysOf(typed), scrolled: middleOf(scrolled) };
         };
         /**
-         * The AI hands its results back ten at a time, a quarter second apart, while `during` runs
-         * again and again; a change to the Note sends it back for the sentences left, as
-         * report_check tells it to.
+         * The AI hands its results back ten at a time, `gapMs` apart, while `during` runs again
+         * and again; a change to the Note sends it back for the sentences left, as report_check
+         * tells it to.
          */
-        const arrive = async <T>(again: boolean, during: () => Promise<T>) => {
+        const arrive = async <T>(again: boolean, during: () => Promise<T>, gapMs = 250) => {
           let marked = 0;
           let finished = false;
           const reporting = (async () => {
@@ -506,7 +596,7 @@ for (const size of [110, 200])
                 }
                 marked += (reply.structuredContent as { marked: number }).marked;
                 results = results.slice(10);
-                await new Promise((resolve) => setTimeout(resolve, 250));
+                await new Promise((resolve) => setTimeout(resolve, gapMs));
               }
             } finally {
               finished = true;
@@ -520,9 +610,27 @@ for (const size of [110, 200])
 
         const unchecked = await measure(0);
         const bullets = await frontMind(window).locator(".ProseMirror li").count();
-        const typing = await arrive(false, () => typeAt(window, bullets - 2));
-        const typedWhile = keysOf(typing.runs);
+        const typedUnchecked = await framesDuring(window, async () => [
+          ...(await typeKeys(window, bullets - 2)).keys,
+          ...(await typeKeys(window, bullets - 2)).keys,
+          ...(await typeKeys(window, bullets - 2)).keys,
+        ]);
+        // The check's first run, its marks landing as a real one lands them while the User types.
+        const landing = await framesDuring(window, () =>
+          arrive(false, async () => (await typeKeys(window, bullets - 2)).keys, LANDING_GAP_MS),
+        );
+        const landed = landing.result.runs.flat();
+        const whileLanding = {
+          keys: landed.length,
+          typedP95: quantile(landed, 0.95),
+          typedP95Unchecked: quantile(typedUnchecked.result, 0.95),
+          frame: Math.round(Math.max(0, ...landing.frames)),
+          frameUnchecked: Math.round(Math.max(0, ...typedUnchecked.frames)),
+          framesOver50: landing.frames.filter((frame) => frame > 50).length,
+        };
         await expect(frontMind(window).locator('[data-testid="claim-mark"]')).toHaveCount(size);
+        const typing = await arrive(true, () => typeAt(window, bullets - 2));
+        const typedWhile = keysOf(typing.runs);
         const checked = await measure(size);
         const arrivals: number[] = [];
         for (let n = 0; n < 3; n++)
@@ -544,12 +652,13 @@ for (const size of [110, 200])
           unchecked,
           checked,
           whileArriving: { typed: typedWhile, scrolled: scrolledWhile },
+          whileLanding,
           cards: { markCard, checkCard, next },
         };
         console.log(`A Note of ${size} checked sentences (ms): ${JSON.stringify(result)}`);
         test.info().annotations.push({ type: "speed", description: JSON.stringify(result) });
 
-        expect(typing.marked, "every sentence marked").toBeGreaterThanOrEqual(size);
+        expect(landing.result.marked, "every sentence marked").toBeGreaterThanOrEqual(size);
         // Every check read again at each key, or every mark and Citation drawn again, made a
         // checked Note's keys many times slower than the same Note's unchecked.
         const keys = unchecked.typed.median * 1.5 + 15;
@@ -568,6 +677,11 @@ for (const size of [110, 200])
         );
         expect(typedWhile.slowest, "the slowest keys while marks arrive").toBeLessThanOrEqual(
           INPUT_CEILING_MS,
+        );
+        // The margin measured every checked sentence again at each key: a key measures the
+        // sentence typed in, however many the Note holds.
+        expect(checked.typed.measures, "places measured at a key, checked").toBeLessThanOrEqual(
+          unchecked.typed.measures + 4,
         );
         // Every check's Citations drawn again for each batch of results held a frame for as long.
         const frames = unchecked.scrolled * 2 + FRAME_ALLOWANCE_MS;
