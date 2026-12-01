@@ -64,7 +64,7 @@ import {
   resolveWorkbookBasisFromBlocks,
   workbookCellsOf,
 } from "../answers/checks/standing";
-import { createTableCache, onlyLabelsItsRowIn, tableClaim } from "../answers/checks/verifyTables";
+import { createTableCache, tableClaim } from "../answers/checks/verifyTables";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANSWER_BLOCK,
@@ -327,18 +327,11 @@ export function readRecord(sources: RecordSources): {
     title: sources.title,
   });
 
-  const doc = fragment.doc;
-  const verification = doc ? verificationOf(doc) : null;
-  const perCellWorkbook = isPerCellWorkbook(verification);
-  const tableCache = createTableCache();
-  const workbookCells = workbookCellsOf(verification, tableCache);
-
   const sentences: SentenceItem[] = [];
   const recordCites: RecordCiteItem[] = [];
   const requests: string[] = [];
   const checked = checkedSentences(fragment);
   for (const { element, from, to, check, sentence, cited, citations, place, noteText } of checked) {
-    if (onlyLabelsItsRowIn({ element, text: sentence }, workbookCells, tableCache)) continue;
     requests.push(check.request);
     const shown = reading.ofMarked(
       {
@@ -449,6 +442,11 @@ export function readRecord(sources: RecordSources): {
     }
   }
 
+  const doc = fragment.doc;
+  const verification = doc ? verificationOf(doc) : null;
+  const perCellWorkbook = isPerCellWorkbook(verification);
+  const tableCache = createTableCache();
+  const workbookCells = workbookCellsOf(verification);
   const skipped = new Set((doc ? mindCheckOf(doc)?.skipped : undefined) ?? []);
   const resolvedBasis =
     verification && perCellWorkbook

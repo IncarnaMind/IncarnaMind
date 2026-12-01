@@ -56,7 +56,7 @@ async function check(plan: Plan, sentence = SENTENCE, document = TIDES) {
         )
       : [],
   );
-  const checked = claimSpans(readMind(client))[0]?.check;
+  const checked = claimSpans(readMind(client), null)[0]?.check;
   return {
     check: checked,
     notFound:

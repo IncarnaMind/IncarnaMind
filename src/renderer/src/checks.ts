@@ -33,7 +33,7 @@ import { citationInsertionPoint } from "./editor/citationInsertion";
 import type { NumberedCitation } from "./editor/citationNumbers";
 import {
   canBeCited,
-  claimSpans,
+  claimSpansIn,
   foundElsewhere,
   placeInSentence,
   type ShownClaim,
@@ -560,7 +560,7 @@ const waitsForConsent = ({ check }: Pick<ShownClaim, "check">) =>
  * checks send now: once they allow it, the write is checked whole (#2525).
  */
 function waitingWith(editor: Editor, claim: ShownClaim): { from: number; to: number }[] {
-  return claimSpans(editor.state.doc)
+  return claimSpansIn(editor.state)
     .filter((each) => each.check.request === claim.check.request && waitsForConsent(each))
     .map(({ from, to }) => ({ from, to }));
 }

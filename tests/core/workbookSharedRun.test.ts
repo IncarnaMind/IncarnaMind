@@ -510,7 +510,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       // Sheet heading + 3 status cells were skipped and stayed in share.landed -> progress reached 7/7.
       expect(env.progress.at(-1)).toMatchObject({ mindId: env.mindId, done: 7, total: 7 });
       await env.client.settled();
-      const spans = claimSpans(readMind(env.client));
+      const spans = claimSpans(readMind(env.client), null);
       expect(spans.map((s) => s.sentence.text)).toEqual(["110", "220", "330"]);
       const saved = readMindCheck(env.client.doc.getMap(MIND_SETTINGS_FIELD));
       const cellSkips = (saved?.skipped ?? []).filter((k) => parseWorkbookSkipKey(k) !== null);
@@ -688,7 +688,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       });
       await env.client.settled();
       // 24 numeric cells (12 Budget + 12 Actual) marked supported; 25 non-numeric label/cover cells skipped.
-      const spans = claimSpans(readMind(env.client));
+      const spans = claimSpans(readMind(env.client), null);
       expect(spans).toHaveLength(24);
       expect(spans.every((s) => s.check.state === "supported")).toBe(true);
     } finally {
@@ -1258,7 +1258,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
       expect(runBSheetsNext).toBeDefined();
       expect(runASheetsNext).not.toBe(runBSheetsNext);
       await env.client.settled();
-      const spans = claimSpans(readMind(env.client));
+      const spans = claimSpans(readMind(env.client), null);
       expect(spans.map((s) => s.sentence.text)).toEqual(["102", "103"]);
       expect(spans.every((s) => s.check.state === "supported")).toBe(true);
     } finally {

@@ -7,7 +7,7 @@ import {
   markedSentences,
   markSentence,
 } from "../../src/core/answers/checks/sentences";
-import { MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { EXPORT_FORMATS, MIND_SETTINGS_FIELD } from "../../src/core/api";
 import { verifyButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { framingKnown } from "../../src/renderer/src/homeNoteStates";
@@ -17,7 +17,9 @@ import {
   noteStateParts,
   readNoteState,
 } from "../../src/renderer/src/noteState";
+import { readClaimCheck } from "../../src/shared/claimChecks";
 import { type MessageKey, translate } from "../../src/shared/i18n";
+import { countingCheckOf } from "../../src/shared/markKeys";
 import { mindCheckOf, writeMindCheck } from "../../src/shared/mindCheck";
 import { isVerifiedBlock, verificationOf } from "../../src/shared/verification";
 import { workbookSkipKey } from "../../src/shared/workbookTable";
@@ -26,6 +28,7 @@ import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { type Handed, handOver, started, structured } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
+import { fakePrinter } from "../helpers/printer";
 
 /**
  * A workbook's row label is no item of its Note's check (#3506): the text cell that labels a row
@@ -41,6 +44,13 @@ beforeAll(async () => {
 type Language = "en" | "zh-CN";
 
 const RENT = "Rent for 2026 is 14000.";
+/** What the rows without figures each apply to in `harbourBudget`, as a model sends it. */
+const ROWS = { "Inputs!5": "all", "Inputs!6": "all", "Costs!4": "all" };
+/**
+ * What main stored on the label "Rent" (Inputs!A2) of `harbourBudget` as its result was judged
+ * with, checked with `ROWS`, when a label was an item of a check (before #3506).
+ */
+const MAIN_LABEL_JUDGED_WITH = { file: "24z25w4op96", rows: "1fb72xgukq\nInputs!5\nInputs!6" };
 const MOORINGS = "Moorings for 2026 cost 2200.";
 
 interface Given {
@@ -81,7 +91,9 @@ function labelledBudget(book: WorkbookBuilder) {
     .formula("B9", "SUM(B2:B8)", 55160)
     .text("A10", "Figures are budgets.")
     .text("A11", "Units")
-    .text("B11", "£ thousands");
+    .text("B11", "£ thousands")
+    .text("A12", "Rent. Paid in advance each quarter.")
+    .number("B12", 3500);
   book
     .sheet("Offset")
     .text("A1", "Group")
@@ -118,7 +130,9 @@ function harbourBudget(book: WorkbookBuilder) {
 }
 
 async function workbookNote(build: (book: WorkbookBuilder) => void) {
-  const { core, coast, writer, files } = await started();
+  const { core, coast, writer, files } = await started([], {
+    adapters: { printer: fakePrinter().printer },
+  });
   for (const provider of await core.listChatProviders()) await core.deleteChatProvider(provider.id);
   const agent = await connectLegacyAgent(writer.launch);
   const book = new WorkbookBuilder();
@@ -146,25 +160,32 @@ async function workbookNote(build: (book: WorkbookBuilder) => void) {
     return made;
   };
 
-  const given = async () =>
-    structured<Given>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+  const given = async (again = false) =>
+    structured<Given>(
+      await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId, ...(again && { again }) },
+      }),
+    );
 
   /**
    * Checks the Note as the agent does, a result for every item: a figure Supported on its quote,
    * every other cell Supported on Rent's; a sheet's name nothing to check. `rows`, what each row
-   * without figures applies to; `extra`, results for numbers the task doesn't hold. The last
-   * report's reply.
+   * without figures applies to; `again`, every item judged again; `extra`, results for numbers
+   * the task doesn't hold. The last report's reply.
    */
   const check = async ({
     rows,
+    again = false,
     extra = () => [],
   }: {
     rows?: unknown;
+    again?: boolean;
     extra?: (task: Given) => Record<string, unknown>[];
   } = {}) => {
     let reply: Record<string, unknown> = {};
-    for (;;) {
-      const task = await given();
+    for (let first = true; ; first = false) {
+      const task = await given(again && first);
       const sentences = task.sentences ?? [];
       if (!task.task || sentences.length === 0) break;
       const results: Record<string, unknown>[] = [];
@@ -280,8 +301,34 @@ async function workbookNote(build: (book: WorkbookBuilder) => void) {
     }
   };
 
-  return { core, client, given, check, edit, read };
+  /**
+   * What each export of the Note says of its checks, a Word file with comments as well. A source
+   * pack holds the cited pages alone and says nothing of them.
+   */
+  const exported = async () => {
+    const said: Record<string, unknown> = {};
+    for (const format of EXPORT_FORMATS.filter((each) => each !== "source-pack"))
+      said[format] = (await core.exportMind(mindId, { format })).sentenceChecks;
+    said.comments = (
+      await core.exportMind(mindId, { format: "docx", commentFailedChecks: true })
+    ).sentenceChecks;
+    return said;
+  };
+
+  return { core, client, given, check, edit, read, exported };
 }
+
+/** Whether `element` still holds the mark of the check `id`, read from its text as stored. */
+const holdsMark = (element: Y.XmlElement, id: string): boolean =>
+  element
+    .toArray()
+    .some(
+      (child) =>
+        child instanceof Y.XmlText &&
+        (child.toDelta() as { attributes?: Record<string, unknown> }[]).some(
+          (run) => readClaimCheck(countingCheckOf(run.attributes)?.attrs)?.id === id,
+        ),
+    );
 
 const words = (language: Language, key: MessageKey, count: number) =>
   translate(language, key, { count: new Intl.NumberFormat(language).format(count) });
@@ -318,6 +365,9 @@ describe("A workbook's row label, no item of its Note's check (#3506)", () => {
       ["Budget!A9", "Total", null],
       ["Budget!A10", "Figures are budgets.", null],
       ["Budget!B11", "£ thousands", "Units"],
+      // Each sentence of a label is read as its own: "Rent." only labels the row, the other counts.
+      ["Budget!A12", "Paid in advance each quarter.", null],
+      ["Budget!B12", "3500", "Rent. Paid in advance each quarter."],
       [null, "Offset", null],
       // The label is the row's first text cell, wherever it sits.
       ["Offset!D2", "2200", "Fuel"],
@@ -350,7 +400,7 @@ describe("A workbook's row label, no item of its Note's check (#3506)", () => {
       expect((await note.read(language)).button.title).toBe(words(language, "verify.check", 6));
 
     // The units row and both notes each apply to the figures on their sheet.
-    await note.check({ rows: { "Inputs!5": "all", "Inputs!6": "all", "Costs!4": "all" } });
+    await note.check({ rows: ROWS });
     for (const language of ["en", "zh-CN"] as const) {
       const after = await note.read(language);
       expect(after.drawn).toHaveLength(6);
@@ -368,23 +418,35 @@ describe("A workbook's row label, no item of its Note's check (#3506)", () => {
     }
   });
 
-  // protects=a mark an earlier check left on a row label is neither drawn nor counted anywhere from the first open, while it stays in the Note, and a label's old skip changes nothing; fails_when=the label's mark shows, the button, Home's row or the agent's record count it, or the mark is taken out of the Note
-  test("a mark an earlier check left on a row label is neither drawn nor counted, and stays in the Note", async () => {
+  // protects=a mark an earlier check left on a row label, as main stored one or copied from a figure, is read by nothing from the first open: not drawn, not counted on the button, Home's row or what the agent is told, and no export says it needs a re-check, nor after a check again; it stays in the Note, and a label's old skip changes nothing; fails_when=any of those reads the label's mark, or the mark is taken out of the Note
+  test("a mark an earlier check left on a row label is read by nothing, and stays in the Note", async () => {
     const note = await workbookNote(harbourBudget);
-    await note.check();
+    await note.check({ rows: ROWS });
     const before = await note.read("en");
+    const exportedBefore = await note.exported();
+    expect(exportedBefore.docx).toMatchObject({ contradicted: 0, unsupported: 0, needsRecheck: 0 });
 
     const blocks = note.client.blocks;
-    const [figure] = markedSentences(blocks);
-    const label = everySentence(blocks).find((each) => each.text === "Rent");
+    const [inputsRent, costsRent] = everySentence(blocks).filter((each) => each.text === "Rent");
     const moorings = everySentence(blocks).find((each) => each.text === "Moorings");
-    if (!figure || !label || !moorings) throw new Error("The Note lost its cells.");
+    const marks = markedSentences(blocks);
+    const [figure] = marks;
+    const vatNote = marks.find((each) => each.check.text === "Costs exclude VAT.");
+    if (!inputsRent || !costsRent || !moorings || !figure || !vatNote)
+      throw new Error("The Note lost its cells.");
     const checked = mindCheckOf(note.client.doc);
     if (!checked) throw new Error("The Note holds no check.");
     note.client.doc.transact(() => {
-      markSentence(label.element, label.from, label.to, {
-        ...figure.check,
+      markSentence(inputsRent.element, inputsRent.from, inputsRent.to, {
+        ...vatNote.check,
         id: "earlier-label-check",
+        text: "Rent",
+        parts: vatNote.check.parts?.map((part) => ({ ...part, span: { start: 0, end: 4 } })),
+        judgedWith: MAIN_LABEL_JUDGED_WITH,
+      });
+      markSentence(costsRent.element, costsRent.from, costsRent.to, {
+        ...figure.check,
+        id: "copied-label-check",
         text: "Rent",
       });
       writeMindCheck(note.client.doc.getMap(MIND_SETTINGS_FIELD), {
@@ -394,16 +456,56 @@ describe("A workbook's row label, no item of its Note's check (#3506)", () => {
     });
     await note.client.settled();
 
-    expect(markedSentences(blocks).map((each) => each.check.id)).toContain("earlier-label-check");
-    for (const language of ["en", "zh-CN"] as const) {
-      const now = await note.read(language);
-      expect(now.drawn).not.toContain("Rent");
-      if (language === "en") expect(now).toEqual(before);
-      expect(now.button.title).toBe(words(language, "verify.checked", 6));
-    }
+    const unread = async () => {
+      expect(holdsMark(inputsRent.element, "earlier-label-check")).toBe(true);
+      expect(holdsMark(costsRent.element, "copied-label-check")).toBe(true);
+      expect(markedSentences(blocks).map((each) => each.check.id)).not.toContain(
+        "earlier-label-check",
+      );
+      for (const language of ["en", "zh-CN"] as const) {
+        const now = await note.read(language);
+        expect(now.drawn).not.toContain("Rent");
+        if (language === "en") expect(now).toEqual(before);
+        expect(now.button.title).toBe(words(language, "verify.checked", 6));
+      }
+      expect(await note.exported()).toEqual(exportedBefore);
+    };
+    await unread();
     const { checked: told } = await note.given();
     expect(told).toBeDefined();
     if (told) expect(told.supported + told.canBeCited + told.needLook + told.notChecked).toBe(6);
+
+    await note.check({ rows: ROWS, again: true });
+    await unread();
+  });
+
+  // protects=in a label cell of two sentences, a mark an earlier check left on the sentence that only labels its row is read by nothing, while the cell's other sentence keeps its own result, as the check's items read each sentence; fails_when=the label sentence's mark is drawn, counted or exported, or the other sentence's result is dropped with it
+  test("in a label cell of two sentences, only the sentence that labels the row loses its old mark", async () => {
+    const note = await workbookNote(labelledBudget);
+    await note.check();
+    const before = await note.read("en");
+    expect(before.drawn).toContain("Paid in advance each quarter.");
+    const exportedBefore = await note.exported();
+
+    const blocks = note.client.blocks;
+    const label = everySentence(blocks).find((each) => each.text.trim() === "Rent.");
+    const [figure] = markedSentences(blocks);
+    if (!label || !figure) throw new Error("The Note lost its cells.");
+    note.client.doc.transact(() => {
+      markSentence(label.element, label.from, label.to, {
+        ...figure.check,
+        id: "earlier-label-check",
+        text: "Rent.",
+      });
+    });
+    await note.client.settled();
+
+    expect(holdsMark(label.element, "earlier-label-check")).toBe(true);
+    expect(markedSentences(blocks).map((each) => each.check.id)).not.toContain(
+      "earlier-label-check",
+    );
+    expect(await note.read("en")).toEqual(before);
+    expect(await note.exported()).toEqual(exportedBefore);
   });
 
   // protects=an agent that still sends a result for a number its task doesn't hold, as a label's once was, has the rest land and is told that number isn't in the check, with no mark from it; fails_when=the report is refused whole or the extra number leaves a mark

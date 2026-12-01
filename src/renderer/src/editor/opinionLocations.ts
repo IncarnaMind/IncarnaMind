@@ -2,6 +2,7 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE } from "../../../core/api";
 import { omittedOpinions, readOpinionSentences } from "../../../shared/opinions";
+import { verificationOf } from "../../../shared/verification";
 import { claimPlaces, claimSpans } from "./claimChecks";
 
 type BlockSentence = {
@@ -79,7 +80,7 @@ export function opinionsIn(note: ProseMirrorNode, doc: Y.Doc) {
 
 function readOpinions(note: ProseMirrorNode, doc: Y.Doc) {
   const stored = readOpinionSentences(doc);
-  const claims = claimSpans(note);
+  const claims = claimSpans(note, verificationOf(doc)?.workbook ?? null);
   // Only the Blocks an opinion can be in are placed: every key would place the whole Note again.
   // A check's opinion is one of its parts it left out, with no verdict (`omittedOpinions`).
   const blockIds = new Set([
@@ -116,7 +117,9 @@ function readOpinions(note: ProseMirrorNode, doc: Y.Doc) {
 }
 
 export function opinionSentenceRanges(note: ProseMirrorNode, doc: Y.Doc) {
-  const marked = new Set(claimSpans(note).map((claim) => claim.check.id));
+  const marked = new Set(
+    claimSpans(note, verificationOf(doc)?.workbook ?? null).map((claim) => claim.check.id),
+  );
   return opinionsIn(note, doc)
     .filter((opinion) => !marked.has(opinion.id))
     .map((opinion) => ({

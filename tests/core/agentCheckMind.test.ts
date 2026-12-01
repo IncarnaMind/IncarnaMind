@@ -511,7 +511,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
       await core.libraryListsVersion(mindId),
     );
     expect(
-      claimSpans(readMind(client)).map((span) =>
+      claimSpans(readMind(client), null).map((span) =>
         claimCheckShown(span.check, {
           footing: "not-yet-known",
           text: span.sentence.text,
@@ -798,7 +798,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
       }
     });
     await legacyClient.settled();
-    expect(claimSpans(readMind(legacyClient))[0]?.check.outside).toBeUndefined();
+    expect(claimSpans(readMind(legacyClient), null)[0]?.check.outside).toBeUndefined();
     calls.length = 0;
     const legacyRefusal = refusal(await check(agent, agentNote));
     expect(legacyRefusal).toContain("outside the Folders");
@@ -909,7 +909,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
       await core.libraryListsVersion(supportedNote),
     );
     expect(
-      claimSpans(readMind(editorClient)).map((span) =>
+      claimSpans(readMind(editorClient), null).map((span) =>
         claimCheckShown(span.check, {
           footing: "not-yet-known",
           text: span.sentence.text,
@@ -1073,7 +1073,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
       (await core.listDocuments()).map((each) => [each.id, each.contentHash]),
     );
     expect(
-      claimSpans(readMind(client)).map((span) => [
+      claimSpans(readMind(client), null).map((span) => [
         span.sentence.text,
         claimCheckShown(span.check, {
           footing: "not-yet-known",
@@ -1217,7 +1217,9 @@ describe("an outside agent has its Note checked (#3317)", () => {
     // Case 1: a sentence left without a check mark.
     const withUnmarked = structured<Checked>(await check(agent, mindId));
     await client.settled();
-    expect(claimSpans(readMind(client)).map((span) => span.sentence.text)).not.toContain(UNMARKED);
+    expect(claimSpans(readMind(client), null).map((span) => span.sentence.text)).not.toContain(
+      UNMARKED,
+    );
     const unmarkedRows = countOnPage();
     expect(unmarkedRows).toEqual({
       look: 2,

@@ -52,7 +52,7 @@ import { sameScope } from "../../../shared/searchScope";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import type { WorkbookCheck } from "../../../shared/verification";
-import { onlyLabelsItsRowAt } from "./workbookCells";
+import { rowLabelAt } from "./workbookCells";
 
 /** Every attribute a check's mark keeps: all of `StoredClaimCheck`, never read from pasted HTML. */
 const ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
@@ -343,8 +343,11 @@ function checksOfBlock(block: ProseMirrorNode): readonly ClaimSpan[] {
   return spans;
 }
 
-/** Every check in the document, top to bottom. */
-export function claimSpans(doc: ProseMirrorNode): ClaimSpan[] {
+/**
+ * Every check in the document, top to bottom: the one reading of a Note's marks. A mark an earlier
+ * check left on a row label of `workbook` isn't one, as the core reads it (#3506).
+ */
+export function claimSpans(doc: ProseMirrorNode, workbook: WorkbookCheck | null): ClaimSpan[] {
   const spans: ClaimSpan[] = [];
   doc.descendants((block, pos) => {
     if (block.type.name === CHART_NODE) {
@@ -364,13 +367,17 @@ export function claimSpans(doc: ProseMirrorNode): ClaimSpan[] {
       return false;
     }
     if (!block.isTextblock) return true;
-    for (const span of checksOfBlock(block))
+    const checks = checksOfBlock(block);
+    const labels = checks.length > 0 ? rowLabelAt(doc, pos + 1, workbook) : null;
+    for (const span of checks) {
+      if (labels?.(span.sentence.text)) continue;
       spans.push({
         ...span,
         from: span.from + pos,
         to: span.to + pos,
         sentence: { ...span.sentence, from: span.sentence.from + pos, to: span.sentence.to + pos },
       });
+    }
     return false;
   });
   return spans;
@@ -694,8 +701,7 @@ export function claimsOf(
   const claims: ShownClaim[] = [];
   const kept: KeptMark[] = [];
   const note = noteOf(doc);
-  for (const span of claimSpans(doc)) {
-    if (onlyLabelsItsRowAt(doc, span.from, span.sentence.text, context.workbook)) continue;
+  for (const span of claimSpans(doc, context.workbook ?? null)) {
     // A chart's check reads its points, which no reading keeps: it is read each time.
     const shown =
       span.kind === "chart"
@@ -944,6 +950,10 @@ function rowAround(doc: ProseMirrorNode, at: number): { from: number; to: number
   return null;
 }
 
+/** `claimSpans` of an editor's Note, with the workbook its checks are read with (`setClaimContext`). */
+export const claimSpansIn = (state: EditorState): ClaimSpan[] =>
+  claimSpans(state.doc, claimsKey.getState(state)?.context.workbook ?? null);
+
 /**
  * How a figure's check shows, and whether that check worked it out again from its kept
  * inputs (a calculated figure's "Inputs found · recalculated").
@@ -958,7 +968,7 @@ export function figureShownIn(
 ): ClaimCheckShown & { recalculated?: true } {
   const context = claimsKey.getState(state)?.context ?? NO_CONTEXT;
   const row = at === null ? null : rowAround(state.doc, at);
-  for (const span of claimSpans(state.doc)) {
+  for (const span of claimSpans(state.doc, context.workbook ?? null)) {
     // A figure pasted elsewhere with the same id never takes another sentence's check; a table
     // cell's figure is checked with its row's.
     if (

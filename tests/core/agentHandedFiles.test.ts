@@ -73,7 +73,7 @@ describe("files an outside agent hands over", () => {
     if (!firstMind) throw new Error("No Note was made of the deck.");
     const firstClient = await connectToMind(core, firstMind);
     await firstClient.settled();
-    const firstSpans = claimSpans(readMind(firstClient));
+    const firstSpans = claimSpans(readMind(firstClient), null);
     expect(firstSpans.length).toBeGreaterThan(0);
     expect(firstSpans.every((span) => span.check.outside === true)).toBe(true);
 
@@ -526,7 +526,7 @@ describe("files an outside agent hands over", () => {
     const mindId = handed.mindId ?? "";
     const client = await connectToMind(core, mindId);
     await client.settled();
-    const flagged = claimSpans(readMind(client)).find((span) => span.sentence.text === SOUTH);
+    const flagged = claimSpans(readMind(client), null).find((span) => span.sentence.text === SOUTH);
     if (!flagged) throw new Error("The flagged claim has no mark.");
 
     await core.askAgent({

@@ -160,7 +160,7 @@ async function marks(
   const client = await connectToMind(core, mindId);
   await client.settled();
   const versions = new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash]));
-  return claimSpans(readMind(client)).map((span) => ({
+  return claimSpans(readMind(client), null).map((span) => ({
     text: span.sentence.text,
     state: claimCheckShown(span.check, {
       footing: "not-yet-known",
@@ -534,7 +534,7 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     const quoted = async () => {
       const client = await connectToMind(core, mindId);
       await client.settled();
-      return claimSpans(readMind(client)).map(({ sentence, check }) => ({
+      return claimSpans(readMind(client), null).map(({ sentence, check }) => ({
         text: sentence.text,
         quotes: check.parts?.flatMap((part) => [
           ...(part.unsupported?.word === "own-view" && part.unsupported.quoted
@@ -703,7 +703,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     expect(await check("supported")).toMatchObject({ marked: 1, unreported: [] });
     await client.settled();
     expect(
-      claimSpans(readMind(client)).map((span) => [
+      claimSpans(readMind(client), null).map((span) => [
         span.sentence.text.trim(),
         claimCheckShown(span.check, {
           footing: "not-yet-known",
@@ -975,7 +975,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     const client = await connectToMind(core, mindId);
     await client.settled();
     const checks = new Map(
-      claimSpans(readMind(client)).map((span) => [span.sentence.text, span.check]),
+      claimSpans(readMind(client), null).map((span) => [span.sentence.text, span.check]),
     );
     expect(checks.get(NEAP)?.state).toBe("contradicted");
     expect(checks.get(NEAP)?.change).toEqual({ replace: "Neap tides", with: "Spring tides" });
@@ -1034,7 +1034,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     ]);
     const client = await connectToMind(core, mindId);
     await client.settled();
-    for (const span of claimSpans(readMind(client))) expect(span.check.change).toBeUndefined();
+    for (const span of claimSpans(readMind(client), null))
+      expect(span.check.change).toBeUndefined();
   });
 
   // protects=an agent's library unsettled mark is settled for check_mind_yourself and read_mind, never becomes Supported, never leaks unshared Folder changes to the agent, re-queues on shared Folder changes, and handles a failed missing-column run_analysis cleanly (#2525); fails_when=check_mind_yourself loops on library unsettled, unshared Folder edits re-queue the agent, or a failed run masks library unsettled.
@@ -1155,7 +1156,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         new Map((await core.listDocuments()).map((each) => [each.id, each.contentHash])),
         await core.libraryListsVersion(mindId),
       );
-      return claimSpans(readMind(client)).map((span) => ({
+      return claimSpans(readMind(client), null).map((span) => ({
         text: span.sentence.text,
         change: span.check.change,
         shown: claimCheckShown(span.check, {

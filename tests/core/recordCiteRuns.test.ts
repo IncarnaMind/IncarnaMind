@@ -88,7 +88,7 @@ test.each([
 
   expect(result).toMatchObject({ kind: "checked", sentences: 2 });
   await client.settled();
-  const checks = claimSpans(readMind(client)).map((span) => span.check);
+  const checks = claimSpans(readMind(client), null).map((span) => span.check);
   expect(checks.map((check) => check.text)).toEqual([claim, next]);
   const cite = checks[0]?.recordCites?.[0];
   expect(cite).toMatchObject({
@@ -159,7 +159,7 @@ test("Check reads a sentence's record cites with its Citations, so each cite's p
   await client.settled();
 
   const noteText = `${before}${INLINE_NODE}${after}`;
-  const [cite] = claimSpans(readMind(client)).flatMap((span) => span.check.recordCites ?? []);
+  const [cite] = claimSpans(readMind(client), null).flatMap((span) => span.check.recordCites ?? []);
   expect(cite).toMatchObject({ raw: "Smith Dep. 45:3–12", documentId: record.id });
   expect(noteText.slice(cite?.from, cite?.to)).toBe("Smith Dep. 45:3–12");
 });
@@ -206,7 +206,7 @@ test("Check this Note reads a later Id. on the cite before it, in whatever order
   await setup.core.checkMind({ requestId: "reading-order", mindId: mind.id, mode: "changed" });
 
   await client.settled();
-  const checks = claimSpans(readMind(client));
+  const checks = claimSpans(readMind(client), null);
   expect(checks.find((span) => span.check.text === SOURCE)?.check.recordCites?.[0]).toMatchObject({
     outcome: "supported",
     documentId: document.id,
@@ -310,7 +310,7 @@ test("contradiction watch restores Id. from the original cited sentence", async 
   expect(readRecordCiteChoices(recordCiteSettingsOf(client.doc))).toEqual({});
   // The background watch's own check reads the record cites too: each mark holds its cite, read
   // on its page, the Id. on the cite before it.
-  const marks = claimSpans(readMind(client)).map((span) => span.check);
+  const marks = claimSpans(readMind(client), null).map((span) => span.check);
   expect(marks.map((check) => check.recordCites)).toMatchObject([
     [
       {

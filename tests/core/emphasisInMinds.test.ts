@@ -111,7 +111,7 @@ describe("emphasis beside Chinese punctuation in a Note's page and a check card"
     });
     expect(result.kind).toBe("checked");
     await client.settled();
-    const sentences = claimSpans(readMind(client)).map((span) => span.sentence.text);
+    const sentences = claimSpans(readMind(client), null).map((span) => span.sentence.text);
     for (const sentence of SENTENCES) expect(sentences).toContain(sentence);
     expect(sentences.join("")).not.toContain("*");
     expect(sentences.join("")).not.toContain("_");

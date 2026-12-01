@@ -764,7 +764,7 @@ function contextReader(
   title: string,
 ): (element: Y.XmlElement) => LineContext {
   const perCellWorkbook = isPerCellWorkbook(verification);
-  const workbookCells = workbookCellsOf(verification, tableCache);
+  const workbookCells = workbookCellsOf(verification);
   const grids = new Map<Y.XmlElement, TableLayout>();
   const read = sectionsRead();
   return (element: Y.XmlElement): LineContext =>

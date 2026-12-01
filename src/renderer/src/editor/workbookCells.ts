@@ -74,30 +74,26 @@ const idSetOf = (ids: readonly string[]): ReadonlySet<string> => {
 };
 
 /**
- * Whether the sentence `text` at `pos` only labels its row of a per-cell workbook's table
- * (`onlyLabelsItsRow`): no item of a check, so a mark an earlier check left on it is no
- * result either (#3506).
+ * For the paragraph at `pos`, when it may label its row of a per-cell workbook's table, whether a
+ * sentence of it only labels the row (`onlyLabelsItsRow`), as the core reads it; null for any
+ * other paragraph.
  */
-export function onlyLabelsItsRowAt(
+export function rowLabelAt(
   doc: ProseMirrorNode,
   pos: number,
-  text: string,
-  workbook: WorkbookCheck | null | undefined,
-): boolean {
-  if (!workbook?.typedBlocks || workbook.cells === undefined) return false;
+  workbook: WorkbookCheck | null,
+): ((sentence: string) => boolean) | null {
+  if (!workbook?.typedBlocks || workbook.cells === undefined) return null;
+  const $pos = doc.resolve(pos);
+  const depth = $pos.depth - 1;
+  if (depth < 2 || $pos.node(depth).type.name !== "tableCell" || $pos.index(depth) !== 0)
+    return null;
   const typedIds = idSetOf(workbook.typedBlocks);
   const formulaIds = idSetOf(workbook.formulaBlocks);
-  const $pos = doc.resolve(pos);
-  for (let depth = $pos.depth - 1; depth > 1; depth--) {
-    if ($pos.node(depth).type.name !== "tableCell") continue;
-    const blockId = $pos.node(depth + 1).attrs[BLOCK_ID_ATTRIBUTE];
-    if (typeof blockId === "string" && (typedIds.has(blockId) || formulaIds.has(blockId)))
-      return false;
-    return onlyLabelsItsRow(
-      workbookRowCells($pos.node(depth - 1), typedIds, formulaIds),
-      $pos.index(depth - 1),
-      text.trim(),
-    );
-  }
-  return false;
+  const blockId = $pos.parent.attrs[BLOCK_ID_ATTRIBUTE];
+  if (typeof blockId === "string" && (typedIds.has(blockId) || formulaIds.has(blockId)))
+    return null;
+  const cells = workbookRowCells($pos.node(depth - 1), typedIds, formulaIds);
+  const column = $pos.index(depth - 1);
+  return (sentence) => onlyLabelsItsRow(cells, column, sentence.trim());
 }
