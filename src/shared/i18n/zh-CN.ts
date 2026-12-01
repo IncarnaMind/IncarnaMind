@@ -9241,6 +9241,7 @@ export const zhCN = {
   "noteColumn.made.waiting.one": "1 处修改等你确认",
   "noteColumn.made.waiting.other": "{count} 处修改等你确认",
   "noteColumn.close": "隐藏对话",
+  "noteColumn.resize": "调整对话栏宽度：← 和 → 也可移动；双击恢复默认宽度",
   "noteColumn.worked": "用时 {seconds} 秒",
   "noteColumn.model": "这篇笔记的对话所用的模型",
   "noteAsk.modelNone": "模型",

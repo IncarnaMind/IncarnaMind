@@ -9893,6 +9893,7 @@ export const en = {
   "noteColumn.made.waiting.one": "1 change waits",
   "noteColumn.made.waiting.other": "{count} changes wait",
   "noteColumn.close": "Hide conversation",
+  "noteColumn.resize": "Resize the conversation: ← and → move it; double-click resets its width",
   "noteColumn.worked": "Worked for {seconds}s",
   "noteColumn.model": "Model for this note’s conversation",
   // Before a request here has named its model: the box names none.

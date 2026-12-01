@@ -797,6 +797,7 @@
   .note-column-place {
     display: flex;
     flex: none;
+    min-width: 0;
     min-height: 0;
     &:empty {
       display: none;
@@ -1397,7 +1398,7 @@
   }
   /*
    * A Note alone beside its conversation keeps its text where it stood before the conversation
-   * opened, moving it only as far as the 360px column needs (#3759): half the column less than
+   * opened, moving it only as far as the column needs (#3759, #4044): half the column less than
    * centred, never nearer it than the 56px margin.
    */
   @container mind (width >= 784px) {
@@ -1407,7 +1408,12 @@
       .mind-measure {
       margin-left: max(
         calc(56px - var(--comment-shift, 0px)),
-        calc((100% - 1144px) / 2 + 56px - var(--comment-shift, 0px))
+        calc(
+          (100% - 784px - var(--note-column-width, 360px)) /
+          2 +
+          56px -
+          var(--comment-shift, 0px)
+        )
       );
     }
   }
@@ -3572,9 +3578,9 @@
   .note-column {
     display: flex;
     flex-direction: column;
-    width: 360px;
+    width: 100%;
+    min-width: 0;
     min-height: 0;
-    border-right: 1px solid var(--color-rule);
     background: var(--color-sheet);
     font-family: var(--font-sans);
   }
@@ -4017,11 +4023,13 @@
   }
   .note-ask-reply-frame {
     position: relative;
+    min-width: 0;
   }
   .note-column-reply {
     display: flex;
     flex-direction: column;
     gap: 4px;
+    min-width: 0;
     .note-ask-reply-text {
       line-height: 22px;
       color: var(--color-ink-answer);
