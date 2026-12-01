@@ -23,13 +23,15 @@ let heldBack = false;
 const droppers = new Set<(taker: unknown) => void>();
 let listenedDocument: Document | null = null;
 
-function ensureListening(): void {
+export function ensureListening(): void {
   if (typeof document === "undefined" || listenedDocument === document) return;
   listenedDocument = document;
   for (const type of ["pointermove", "pointerdown", "pointerup", "pointercancel", "pointerover"]) {
     document.addEventListener(type, (event) => trackPointer(event as PointerEvent), true);
   }
 }
+
+ensureListening();
 
 /**
  * Notes where the pointer is: a changed place, or a press, is the User using it. A cancelled

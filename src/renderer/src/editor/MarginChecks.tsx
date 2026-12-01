@@ -70,7 +70,12 @@ import {
 } from "./marginMarks";
 import { InReplyContext } from "./mindContext";
 import { OpinionCard } from "./OpinionCard";
-import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
+import {
+  ensureListening,
+  keyboardTakesOver,
+  onKeyboardTakesOver,
+  pointerMayAsk,
+} from "./pointerRest";
 import { positionOf } from "./proposalReview";
 import { isQuietFocus } from "./quietFocus";
 import { scrollMindTo } from "./reviewPick";
@@ -1422,6 +1427,7 @@ export function MarginChecks({
   );
 
   useEffect(() => {
+    ensureListening();
     const map = interactionsRef.current;
     return () => {
       for (const [id, inter] of map) {

@@ -2,7 +2,7 @@ import { Editor, type JSONContent } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { EditorState, type Plugin } from "@tiptap/pm/state";
 import type { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
+import { prosemirrorToYXmlFragment, yUndoPluginKey } from "@tiptap/y-tiptap";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
@@ -194,7 +194,6 @@ function assertMatchesFresh(
       pluginDecos(liveState, "uncheckedFigures$"),
       `${stepLabel}: unchecked-figure decorations`,
     ).toEqual(pluginDecos(freshState, "uncheckedFigures$"));
-    // Also cross-check against uncheckedFigureDecorations helper directly.
     expect(
       pluginDecos(liveState, "uncheckedFigures$").length,
       `${stepLabel}: unchecked-figure count`,
@@ -288,22 +287,18 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
       expect(pluginDecos(editor.state, "claimChecks$").length).toBeGreaterThanOrEqual(4);
       expect(pluginDecos(editor.state, "uncheckedFigures$").length).toBe(2);
 
-      // Type "X" in paragraph b.
       const bStart = editor.state.doc.child(0).nodeSize + 1;
       editor.commands.insertContentAt(bStart, "X");
       assertMatchesFresh(editor, true, rooms, true, "after local type");
 
-      // Undo via Y.UndoManager (whole-doc Yjs replace).
       expect(editor.commands.undo()).toBe(true);
       assertMatchesFresh(editor, true, rooms, true, "after Undo");
       expect(pluginDecos(editor.state, "claimChecks$").length).toBeGreaterThanOrEqual(4);
       expect(pluginDecos(editor.state, "uncheckedFigures$").length).toBe(2);
 
-      // Redo via Y.UndoManager.
       expect(editor.commands.redo()).toBe(true);
       assertMatchesFresh(editor, true, rooms, true, "after Redo");
 
-      // Remote insert in paragraph b from another Y.Doc peer.
       const peer = new Y.Doc();
       Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
       const peerBlocks = peer.getXmlFragment(MIND_CONTENT_FIELD);
@@ -316,7 +311,6 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
       peer.destroy();
       assertMatchesFresh(editor, true, rooms, true, "after remote insert");
 
-      // Remote check landing on paragraph b.
       const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
       doc.transact(() => {
         const pB = blocks.get(1);
@@ -450,7 +444,6 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
           const targetIdx = count > 0 ? Math.floor(rand() * count) : 0;
 
           if (op === 0 && editor.state.doc.childCount > 0) {
-            // Local edit inside a paragraph (captured by Y.UndoManager).
             let offset = 0;
             const childIdx = Math.floor(rand() * editor.state.doc.childCount);
             for (let i = 0; i < childIdx; i++) offset += editor.state.doc.child(i).nodeSize;
@@ -465,7 +458,6 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
           } else if (op === 2) {
             editor.commands.redo();
           } else if (op === 3 && count > 0) {
-            // Remote insert via peer Y.Doc.
             const peer = new Y.Doc();
             Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
             const p = peer.getXmlFragment(MIND_CONTENT_FIELD).get(targetIdx);
@@ -476,7 +468,6 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
             Y.applyUpdate(doc, Y.encodeStateAsUpdate(peer, Y.encodeStateVector(doc)));
             peer.destroy();
           } else if (op === 4 && count > 0) {
-            // Remote check landing (Yjs format update).
             const p = paragraphAt(targetIdx);
             const ytext = p ? firstTextOf(p) : null;
             if (ytext && ytext.length > 2) {
@@ -494,7 +485,6 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
               if (updateRooms) setClaimRooms(editor.view, new Map(rooms));
             }
           } else if (op === 5 && count > 0) {
-            // Remove existing check mark(s) in a paragraph via Yjs format null.
             const p = paragraphAt(targetIdx);
             const ytext = p ? firstTextOf(p) : null;
             if (ytext && ytext.length > 0) {
@@ -519,7 +509,6 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
             editor.state.doc.childCount > 0 &&
             editor.state.doc.childCount < 14
           ) {
-            // Split a paragraph at an interior offset.
             let offset = 0;
             const childIdx = Math.floor(rand() * editor.state.doc.childCount);
             for (let i = 0; i < childIdx; i++) offset += editor.state.doc.child(i).nodeSize;
@@ -529,7 +518,6 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
               editor.chain().setTextSelection(splitPos).splitBlock().run();
             }
           } else if (op === 7 && count < 14) {
-            // AI write of multiple paragraphs (with an unsure scan citation and a check mark).
             doc.transact(() => {
               const word = pick(UNSURE_WORDS);
               const sentence = `AI paragraph saw ${word}.`;
@@ -578,11 +566,11 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
     }
   });
 
-  // protects=a check landing NOT followed by setClaimRooms, edits and remote checks inside a table, and heading-to-paragraph retypes keep incremental claims and decorations identical to a fresh rebuild (#3943); fails_when=a landing check relies on a trailing setClaimRooms rebuild, table cell changes drop sibling decorations, or retyping a heading diverges from a fresh build; no_claim=DOM painting.
-  test("table edits, check landing without setClaimRooms, and heading-to-paragraph retype stay equal to a fresh rebuild", () => {
+  // protects=a check landing NOT followed by setClaimRooms, edits and remote checks inside a table, and heading/paragraph retypes of a block carrying an unsure Citation keep incremental claims and unchecked-figure washes identical to a fresh rebuild (#3943); fails_when=a landing check relies on a trailing setClaimRooms rebuild, table cell changes drop sibling decorations, or a missed block retype leaves stale or missing unchecked-figure decorations; no_claim=DOM painting.
+  test("table edits, check landing without setClaimRooms, and retyping a block with an unsure Citation stay equal to a fresh rebuild", () => {
     stubEditorDom();
     const doc = new Y.Doc();
-    const hText = "Revenue summary for 2025.";
+    const hText = "Revenue summary reached 61,200 in 2025.";
     const cellAText = "North basin volume hit 61,200 TEU.";
     const cellBText = "South basin remained steady at 18,400 TEU.";
     const tailText = "Closing unsupported sentence.";
@@ -592,7 +580,10 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
         {
           type: "heading",
           attrs: { level: 2, id: "h1" },
-          content: [{ type: "text", text: hText }],
+          content: [
+            { type: "text", text: hText },
+            { type: CITATION_NODE, attrs: unsureCitation("61,200") },
+          ],
         },
         {
           type: "table",
@@ -696,8 +687,8 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
 
     try {
       assertMatchesFresh(editor, true, rooms, true, "table+heading initial");
+      expect(pluginDecos(editor.state, "uncheckedFigures$").length).toBe(2);
 
-      // 1. Land a check on cell-b WITHOUT calling setClaimRooms afterwards.
       const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
       const tableEl = blocks.get(1);
       expect(tableEl instanceof Y.XmlElement && tableEl.nodeName === "table").toBe(true);
@@ -721,7 +712,6 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
       }
       assertMatchesFresh(editor, true, rooms, true, "table check landing without setClaimRooms");
 
-      // 2. Local edit inside cell-b, then Undo and Redo.
       let cellBPos = -1;
       editor.state.doc.descendants((node, pos) => {
         if (node.isTextblock && node.textContent.includes("South basin")) {
@@ -738,9 +728,9 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
       expect(editor.commands.redo()).toBe(true);
       assertMatchesFresh(editor, true, rooms, true, "after table cell Redo");
 
-      // 3. Retype the opening heading to a paragraph, land a check without setClaimRooms, then retype back to heading.
       expect(editor.chain().setTextSelection(2).setParagraph().run()).toBe(true);
       expect(editor.state.doc.child(0).type.name).toBe("paragraph");
+      expect(pluginDecos(editor.state, "uncheckedFigures$").length).toBe(4);
       assertMatchesFresh(editor, true, rooms, true, "after heading-to-paragraph retype");
 
       const firstBlock = blocks.get(0);
@@ -766,10 +756,14 @@ describe("Yjs-originated edits preserve claim and unchecked-figure decorations (
         "after check landing on retyped paragraph without setClaimRooms",
       );
 
+      yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
       expect(editor.chain().setTextSelection(2).setHeading({ level: 2 }).run()).toBe(true);
       expect(editor.state.doc.child(0).type.name).toBe("heading");
+      expect(pluginDecos(editor.state, "uncheckedFigures$").length).toBe(2);
       assertMatchesFresh(editor, true, rooms, true, "after paragraph-to-heading retype");
       expect(editor.commands.undo()).toBe(true);
+      expect(editor.state.doc.child(0).type.name).toBe("paragraph");
+      expect(pluginDecos(editor.state, "uncheckedFigures$").length).toBe(4);
       assertMatchesFresh(editor, true, rooms, true, "after retype Undo");
     } finally {
       editor.destroy();

@@ -90,16 +90,41 @@ describe("the keyboard taking a card from the pointer", () => {
     vi.stubGlobal("document", doc);
     try {
       resetPointer();
-      // Keyboard takes over before any card has subscribed via onKeyboardTakesOver.
       keyboardTakesOver({}, 1_000);
       expect(pointerMayAsk()).toBe(false);
-      // Moving the pointer later must clear heldBack through the document listener.
       const move = new win.Event("pointermove", { bubbles: true });
       Object.assign(move, { clientX: 120, clientY: 80, buttons: 0 });
       doc.dispatchEvent(move);
       expect(pointerMayAsk()).toBe(true);
     } finally {
       vi.unstubAllGlobals();
+      resetPointer();
+    }
+  });
+
+  test("pointer tracked from module load keeps its keyboard hold when pointerover re-fires at the same spot", async () => {
+    const doc = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+    const win = doc.defaultView;
+    vi.stubGlobal("document", doc);
+    vi.resetModules();
+    try {
+      const fresh = await import("../../src/renderer/src/editor/pointerRest");
+      const move = new win.Event("pointermove", { bubbles: true });
+      Object.defineProperty(move, "timeStamp", { value: 0 });
+      Object.assign(move, { clientX: 120, clientY: 80, buttons: 0 });
+      doc.dispatchEvent(move);
+
+      fresh.keyboardTakesOver({}, 1_000);
+      expect(fresh.pointerMayAsk()).toBe(false);
+
+      const over = new win.Event("pointerover", { bubbles: true });
+      Object.defineProperty(over, "timeStamp", { value: 1_100 });
+      Object.assign(over, { clientX: 120, clientY: 80, buttons: 0 });
+      doc.dispatchEvent(over);
+      expect(fresh.pointerMayAsk()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
       resetPointer();
     }
   });

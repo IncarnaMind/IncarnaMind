@@ -12,10 +12,11 @@ export interface ChangedTextBlock {
 
 /**
  * Every text block an edit changed, with every other node of the document the very node it was,
- * or null when more changed: a block added or removed, a non-textblock container's markup or
- * child count changed, or a leaf node changed. A move or retype that keeps every container's
- * child count and markup reports the affected positions as changed text blocks rather than null.
- * A check landing, which leaves the words as they were, changes only the blocks of its sentences.
+ * or null when more changed: a block added or removed, a text block and a non-text block trading
+ * places, a non-textblock container's markup or child count changed, or a leaf node changed. A
+ * move or retype that keeps every container's child count and markup reports the affected
+ * positions as changed text blocks rather than null. A check landing, which leaves the words as
+ * they were, changes only the blocks of its sentences.
  */
 export function changedTextBlocks(
   before: ProseMirrorNode,
