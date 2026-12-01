@@ -2201,7 +2201,10 @@ describe("an outside agent has its Note checked (#3317)", () => {
         },
       }),
     );
-    expect(reported).toMatchObject({ unreported: [], next: null });
+    expect(reported.unreported).toEqual([]);
+    expect(reported.next).toContain(
+      `IncarnaMind holds ${first.sentences.length} results of this check, for sentences 1–${first.sentences.length} of task ${first.task}.`,
+    );
     const second = structured<PagedTask>(
       await agent.callTool({
         name: "check_mind_yourself",

@@ -48,7 +48,7 @@
         5,
         6
       ],
-      "next": "Sentence 99 is not in this check.",
+      "next": "#d5b83024480f874f (617)",
       "task": "<task2>",
       "how": "#e219335f5d9ab096 (16319)",
       "sentences": [
@@ -509,7 +509,7 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task3>",
-      "how": "#b645e4236e394f49 (16519)",
+      "how": "#e9d3af287ccfc19e (16764)",
       "sentences": [
         {
           "n": 1,
@@ -533,7 +533,7 @@
         2
       ],
       "unreported": [],
-      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.",
+      "next": "#3ee901c35f2d1521 (708)",
       "task": "<task4>",
       "how": "#818d82fe3a6822bd (16599)",
       "sentences": [
@@ -874,7 +874,7 @@
       "mindId": "<id1>",
       "title": "Coast notes",
       "task": "<task4>",
-      "how": "#632ca7eeee4e2bba (16519)",
+      "how": "#57242facf5ac5670 (16757)",
       "sentences": [
         {
           "n": 1,

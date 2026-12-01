@@ -1620,6 +1620,8 @@ export interface DirectCheck {
   tasks: Map<string, Map<number, string>>;
   /** The sentences whose reported results landed and stand. */
   landed: Set<string>;
+  /** Of `landed`, those reported nothing to check, which a list of every sentence leaves out. */
+  nothing: Set<string>;
   /** Whether a report ended it; it is kept so a late report of it is still known as its own. */
   ended: boolean;
   /**
@@ -4932,6 +4934,7 @@ export function createAgentAccess(
     const check: DirectCheck = {
       tasks: new Map(),
       landed: new Set(),
+      nothing: new Set(),
       ended: false,
     };
     direct.delete(key);
@@ -4949,40 +4952,148 @@ export function createAgentAccess(
     deps.checkRuns.direct.set(key, check);
   };
   /**
-   * What an AI's check gave out and holds results for, said back with the task they came under, so
-   * an AI that can no longer see them doesn't doubt them (#3948); `stands` says which landed
-   * results still stand, and `over` words it for a call that begins a check of every sentence
-   * again while this one goes on. Null when none stands.
+   * What a plain check going on gave out and holds results for, told to a call that begins a check
+   * of every sentence again over it (#3948); `stands` says which landed results still stand. Null
+   * when none stands.
    */
-  const standLine = (
-    check: DirectCheck,
-    stands: (id: string) => boolean,
-    over = false,
-  ): string | null => {
+  const overLine = (check: DirectCheck, stands: (id: string) => boolean): string | null => {
     const count = [...check.landed].filter(stands).length;
     const withSentences = [...check.tasks].filter(([, numbers]) => numbers.size > 0);
     const task = withSentences.at(-1)?.[0];
     if (count === 0 || task === undefined) return null;
     const given = new Set(withSentences.flatMap(([, numbers]) => [...numbers.values()])).size;
     if (withSentences.length > 1) {
-      return t(over ? "agents.check.againOverTasks" : "agents.check.reportedStandTasks", {
+      return t("agents.check.againOverTasks", {
         count,
         given,
         tasks: withSentences.length,
         task,
       });
     }
-    const one = given === 1;
-    return t(
-      over
-        ? one
-          ? "agents.check.againOver.one"
-          : "agents.check.againOver.other"
-        : one
-          ? "agents.check.reportedStand.one"
-          : "agents.check.reportedStand.other",
-      { count, given, task },
-    );
+    return t(given === 1 ? "agents.check.againOver.one" : "agents.check.againOver.other", {
+      count,
+      given,
+      task,
+    });
+  };
+  /** "1–34, 40": each run of following numbers as its first and last. */
+  const numberRuns = (numbers: readonly number[]): string => {
+    const sorted = [...new Set(numbers)].sort((a, b) => a - b);
+    const runs: string[] = [];
+    let first: number | undefined;
+    let last: number | undefined;
+    for (const n of [...sorted, Number.NaN]) {
+      if (last !== undefined && n === last + 1) {
+        last = n;
+        continue;
+      }
+      if (first !== undefined && last !== undefined) {
+        runs.push(first === last ? String(first) : `${first}–${last}`);
+      }
+      first = n;
+      last = n;
+    }
+    return unitsOf(runs, deps.language());
+  };
+  /**
+   * The facts a page of a check leads with once the check has given out sentences before (#3948):
+   * the results it holds that stand, by the task that gave them; that IncarnaMind gave those
+   * sentences in full, though the AI's program may have cleared that result from view since; and
+   * that the page's sentences are the next of the check's `total`, under their own task. A model
+   * shown a cleared result, its own report of more sentences than the page holds and nothing after
+   * it, told the User it had made up its earlier results (#3948).
+   */
+  const checkFacts = (
+    held: readonly { task: string; numbers: readonly number[] }[],
+    page: { task: string; numbers: readonly number[]; total: number } | null,
+  ): string | undefined => {
+    const language = deps.language();
+    const count = held.reduce((sum, each) => sum + each.numbers.length, 0);
+    const sentences = held
+      .map(({ task, numbers }) =>
+        t("agents.check.holdsOfTask", { numbers: numberRuns(numbers), task }),
+      )
+      .join(language === "zh-CN" ? "；" : "; ");
+    const lines = [
+      ...(count > 0
+        ? [
+            t(count === 1 ? "agents.check.holds.one" : "agents.check.holds.other", {
+              count,
+              sentences,
+            }),
+            t(count === 1 ? "agents.check.holdsGiven.one" : "agents.check.holdsGiven.other"),
+          ]
+        : []),
+      ...(page && page.numbers.length > 0
+        ? [
+            t(
+              page.numbers.length === 1
+                ? "agents.check.nextOfCheck.one"
+                : "agents.check.nextOfCheck.other",
+              {
+                count: page.numbers.length,
+                total: page.total,
+                numbers: numberRuns(page.numbers),
+                task: page.task,
+              },
+            ),
+          ]
+        : []),
+    ];
+    return lines.length > 0
+      ? lines.reduce((text, line) => `${text}${gap(language, text, line)}${line}`)
+      : undefined;
+  };
+  /**
+   * The `landed` results that stand, by the task that gave each sentence last, in the order the
+   * `tasks` (each number's sentence, by its id) were given.
+   */
+  const heldIn = (
+    tasks: ReadonlyMap<string, ReadonlyMap<number, string>>,
+    landed: ReadonlySet<string>,
+    stands: (id: string) => boolean = () => true,
+  ) => {
+    const taskOf = new Map<string, { task: string; n: number }>();
+    for (const [task, numbers] of tasks) {
+      for (const [n, id] of numbers) taskOf.set(id, { task, n });
+    }
+    const byTask = new Map<string, number[]>();
+    for (const id of landed) {
+      const at = taskOf.get(id);
+      if (!at || !stands(id)) continue;
+      const numbers = byTask.get(at.task);
+      if (numbers) numbers.push(at.n);
+      else byTask.set(at.task, [at.n]);
+    }
+    return [...tasks.keys()].flatMap((task) => {
+      const numbers = byTask.get(task);
+      return numbers ? [{ task, numbers }] : [];
+    });
+  };
+  /**
+   * The facts a part of a shared check this run draws leads with, of the tasks this run drew: on a
+   * part a report hands on always, on one a call draws once this run holds a result.
+   */
+  const sharedFacts = (share: CheckShare, part: DrawnPart, handed: boolean): string | undefined => {
+    const drawn = new Map<string, Map<number, string>>();
+    for (const task of tasksGiven) {
+      const entry = share.tasks.get(task);
+      if (!entry) continue;
+      const numbers = new Map<number, string>();
+      entry.numbers.forEach((n, at) => {
+        const line = entry.lines[at];
+        if (line !== undefined) numbers.set(n, line);
+      });
+      drawn.delete(task);
+      drawn.set(task, numbers);
+    }
+    const held = heldIn(drawn, share.landed);
+    if (!handed && held.length === 0) return undefined;
+    return checkFacts(held, {
+      task: part.task,
+      numbers: part.sentences.map((each) => each.n),
+      total: share.all.size,
+    });
   };
   /** A report's sentences to report again, by the ids its task gave them (`byNumber`). */
   const redoOf = (
@@ -5226,9 +5337,10 @@ export function createAgentAccess(
    * The next page of a check of `mind` its own AI was asked for in chat (#3342), as
    * `check_mind_yourself` gives it, or as `report_check` hands it on `around` what the report
    * says (#3948). A sentence that fits only on a page of its own waits for one: the rules go alone
-   * before it, or the report says to call for it. With `lead`, the page first says what that check gave out and the
-   * results of it that stand: this check's, or the plain one a check of every sentence again
-   * begins over. With `redo`, a report's sentences to report again come first, and it says so.
+   * before it, or the report says to call for it. A page handed on gives `around` the check's
+   * facts, for the report to lead with. With `lead`, a call's page first says them for this check,
+   * or what the plain check a check of every sentence again begins over gave out and holds. With
+   * `redo`, a report's sentences to report again come first, and it says so.
    */
   const directPage = <R extends object>(
     pairing: AdmittedPairing,
@@ -5239,7 +5351,7 @@ export function createAgentAccess(
     runKey: string,
     way: RulesWay,
     lead: DirectCheck | null,
-    around: (page: AgentCheckTask) => R,
+    around: (page: AgentCheckTask, facts?: string) => R,
     redo?: Redo,
   ): DirectPage<R> => {
     const found = deps.checkTask(
@@ -5276,34 +5388,48 @@ export function createAgentAccess(
     if (doneInAgain && pendingSentences.length === 0) doneInAgain.done = true;
     // A landed result stands while its sentence is in the Note as it was judged and isn't still to
     // judge: an edit gives the sentence another id, and a changed Document gives it again.
-    const standing = (): string | null => {
-      if (!lead) return null;
-      const read = (all: boolean) => {
-        const sentences = deps.checkTask(
-          mind.id,
-          checkReach(pairing),
-          all,
-          libraryVersionOf(pairing, scopeMindId),
-          undefined,
-          true,
-          runKey,
-        );
-        return sentences.ok ? sentences.value.sentences : null;
-      };
-      const all = every ? allSentences : read(true);
-      const toJudge = (lead.again === undefined) === !every ? pendingSentences : read(false);
-      if (!all || !toJudge) return null;
-      const now = new Set(all.map(sentenceIdOf));
-      const open = new Set(toJudge.map(sentenceIdOf));
-      return standLine(lead, (id) => now.has(id) && !open.has(id), lead !== check);
+    const read = (all: boolean) => {
+      const sentences = deps.checkTask(
+        mind.id,
+        checkReach(pairing),
+        all,
+        libraryVersionOf(pairing, scopeMindId),
+        undefined,
+        true,
+        runKey,
+      );
+      return sentences.ok ? sentences.value.sentences : null;
     };
-    const standWords = standing();
-    const leadOf = (how: string) =>
-      standWords === null
-        ? how
-        : lead === check
-          ? `${standWords} ${t("agents.check.stillToJudge")}\n${how}`
-          : `${standWords}\n${how}`;
+    const inNote = way === "handed" || lead !== null ? (every ? allSentences : read(true)) : null;
+    const now = inNote ? new Set(inNote.map(sentenceIdOf)) : null;
+    const standsIn = (subject: DirectCheck): ((id: string) => boolean) | null => {
+      const toJudge = (subject.again === undefined) === !every ? pendingSentences : read(false);
+      if (!now || !toJudge) return null;
+      const open = new Set(toJudge.map(sentenceIdOf));
+      return (id) => (now.has(id) || subject.nothing.has(id)) && !open.has(id);
+    };
+    const overStands = lead && lead !== check ? standsIn(lead) : null;
+    const overWords = lead && overStands ? overLine(lead, overStands) : null;
+    // The page just after the rules came alone leaves the facts out: they came with the rules, and
+    // that page is sized for the sentence that had no room beside them.
+    const checkStands =
+      way === "handed" || (way === "call" && lead === check) ? standsIn(check) : null;
+    const held = checkStands ? heldIn(check.tasks, check.landed, checkStands) : [];
+    const total = new Set([
+      ...[...check.tasks.values()]
+        .flatMap((numbers) => [...numbers.values()])
+        .filter((id) => now?.has(id) !== false || check.nothing.has(id)),
+      ...pendingSentences.map(sentenceIdOf),
+    ]).size;
+    const factsOf = (list: readonly { n: number }[]) =>
+      checkFacts(held, { task, numbers: list.map((each) => each.n), total });
+    // A page handed on gives its facts to the report, which leads with them.
+    const leadOf = (how: string, list: readonly { n: number }[]) => {
+      if (overWords !== null) return `${overWords}\n${how}`;
+      return way === "handed" || held.length === 0 ? how : `${factsOf(list)}\n${how}`;
+    };
+    const handedOn = (page: AgentCheckTask) =>
+      around(page, way === "handed" ? factsOf(page.sentences) : undefined);
     const title = clipLabel(mindName(mind));
     /**
      * A direct task's result with its workbook's sheets in what is left of the bound, the rest
@@ -5446,7 +5572,7 @@ export function createAgentAccess(
           mindId: mind.id,
           title,
           task,
-          how: withSheetNotes(leadOf(how), sheetsNext, sheetNotes),
+          how: withSheetNotes(leadOf(how, list), sheetsNext, sheetNotes),
           ...(listFrames.length > 0 && { frames: listFrames }),
           sentences: list.map(shown),
           ...(useSheets && useSheets.length > 0 && { sheets: useSheets }),
@@ -5563,7 +5689,7 @@ export function createAgentAccess(
           // A sentence too long for its share beside the sheets still goes, its sheets all in parts.
           return count > 0 ? count : fitWhile(eligible.length, paged).count;
         };
-        const shownCount = fitting(rules.how, around);
+        const shownCount = fitting(rules.how, handedOn);
         if (shownCount === 0) {
           // Too long beside the rules or a report, it may still fit a page of its own.
           const ownPage = fitting(pointer, (page) => page) > 0;
@@ -5579,7 +5705,7 @@ export function createAgentAccess(
                 mindId: mind.id,
                 title,
                 task,
-                how: standWords === null ? rules.how : `${standWords}\n${rules.how}`,
+                how: leadOf(rules.how, []),
                 sentences: [],
                 ...(notRead !== null && { notRead }),
                 more:
@@ -5614,7 +5740,7 @@ export function createAgentAccess(
         return {
           kind: "page",
           result: packDirectSheets(shown, (useSheets, sheetsNext, sheetNotes) =>
-            around(pageOf(shownCount, useSheets, sheetsNext, sheetNotes)),
+            handedOn(pageOf(shownCount, useSheets, sheetsNext, sheetNotes)),
           ),
           count: shownCount,
           ...(rules.sent && { sent: rules.sent }),
@@ -10365,7 +10491,16 @@ export function createAgentAccess(
             if (heldTask) deps.giveBack(heldTask, share);
             heldTask = null;
             const title = mindName(mind);
-            const buildDrawn = (part: DrawnPart) => drawnTask(mind, part, checkNotRead);
+            const buildDrawn = (part: DrawnPart) => {
+              const facts = afterAlone ? undefined : sharedFacts(share, part, false);
+              return drawnTask(
+                mind,
+                facts === undefined
+                  ? part
+                  : { ...part, how: `${facts}\n${part.how ?? RULES_GIVEN}` },
+                checkNotRead,
+              );
+            };
             let sent: JudgingRules | undefined;
             const drawn = await drawShared(
               pairing,
@@ -10373,7 +10508,7 @@ export function createAgentAccess(
               share,
               input?.again === true,
               buildDrawn,
-              buildDrawn,
+              (part) => drawnTask(mind, part, checkNotRead),
               (holds) => {
                 const rules = howFor(
                   mind.id,
@@ -10770,6 +10905,7 @@ export function createAgentAccess(
               const id = byNumber.get(each.n);
               if (id === undefined || notStanding.has(each.n)) continue;
               holder.landed.add(id);
+              if (each.verdict === "nothing-to-check") holder.nothing.add(id);
             }
           }
           const trackedAgain = check?.again;
@@ -10999,6 +11135,7 @@ export function createAgentAccess(
             ...baseReport,
             next:
               joinLeft(
+                share ? sharedFacts(share, part, true) : undefined,
                 baseReport.next ?? undefined,
                 t("agents.check.more"),
                 part.sheetsNext !== undefined
@@ -11075,7 +11212,11 @@ export function createAgentAccess(
                 reportRunKey,
                 "handed",
                 null,
-                ({ mindId: _mindId, title: _title, ...given }) => ({ ...redoReport, ...given }),
+                ({ mindId: _mindId, title: _title, ...given }, facts) => ({
+                  ...redoReport,
+                  ...given,
+                  next: joinLeft(facts, redoReport.next ?? undefined) ?? null,
+                }),
                 redo,
               );
             } catch (error) {

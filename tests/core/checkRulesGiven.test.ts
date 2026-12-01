@@ -93,22 +93,44 @@ const notFound = (given: Page) =>
 const report = (agent: Agent, mindId: string, given: Page) =>
   page(agent, "report_check", { mindId, task: given.task, results: notFound(given) });
 
-const EARLIER = "Earlier in this check";
+const HOLDS = "IncarnaMind holds";
 const STANDS = translate("en", "agents.check.countedStands");
+
+/** "1–34, 40": numbers as a page of a check says them. */
+const runs = (numbers: readonly number[]) => {
+  const sorted = [...numbers].sort((a, b) => a - b);
+  const said: string[] = [];
+  for (let at = 0; at < sorted.length; ) {
+    let end = at;
+    while (end + 1 < sorted.length && sorted[end + 1] === (sorted[end] ?? 0) + 1) end += 1;
+    said.push(end === at ? String(sorted[at]) : `${sorted[at]}–${sorted[end]}`);
+    at = end + 1;
+  }
+  return said.join(", ");
+};
+
+/** What a page of a check says it holds: the next of the check's `total` sentences, by number. */
+const nextLine = (given: Page, total: number) => {
+  const numbers = (given.sentences ?? []).map(({ n }) => n);
+  return translate(
+    "en",
+    numbers.length === 1 ? "agents.check.nextOfCheck.one" : "agents.check.nextOfCheck.other",
+    { count: numbers.length, total, numbers: runs(numbers), task: given.task ?? "" },
+  );
+};
 
 /**
  * What one check gave out, under which tasks, the last given last, and which of its sentences a
- * report landed, as a test saw them: what its stand line must say.
+ * report landed, as a test saw them: what its facts must say it holds.
  */
 function checkRecord() {
-  const tasks = new Map<string, Set<string>>();
+  const tasks = new Map<string, Map<string, number>>();
   const landed = new Set<string>();
   return {
     gave(given: Page) {
-      const texts = (given.sentences ?? []).map(({ text }) => text);
-      if (!given.task || texts.length === 0) return;
-      const of = tasks.get(given.task) ?? new Set<string>();
-      for (const text of texts) of.add(text);
+      if (!given.task || (given.sentences ?? []).length === 0) return;
+      const of = tasks.get(given.task) ?? new Map<string, number>();
+      for (const { n, text } of given.sentences ?? []) of.set(text, n);
       tasks.delete(given.task);
       tasks.set(given.task, of);
     },
@@ -116,22 +138,29 @@ function checkRecord() {
       for (const { text } of given.sentences ?? []) landed.add(text);
     },
     stand() {
-      const task = [...tasks.keys()].at(-1) ?? "";
-      const given = new Set([...tasks.values()].flatMap((texts) => [...texts])).size;
-      const count = landed.size;
-      if (tasks.size > 1) {
-        return translate("en", "agents.check.reportedStandTasks", {
-          given,
-          tasks: tasks.size,
-          task,
-          count,
-        });
+      const lastGiven = new Map<string, { task: string; n: number }>();
+      for (const [task, texts] of tasks) {
+        for (const [text, n] of texts) lastGiven.set(text, { task, n });
       }
-      return translate(
-        "en",
-        given === 1 ? "agents.check.reportedStand.one" : "agents.check.reportedStand.other",
-        { given, task, count },
-      );
+      const byTask = new Map<string, number[]>();
+      for (const text of landed) {
+        const at = lastGiven.get(text);
+        if (at) byTask.set(at.task, [...(byTask.get(at.task) ?? []), at.n]);
+      }
+      const count = [...byTask.values()].reduce((sum, numbers) => sum + numbers.length, 0);
+      const sentences = [...tasks.keys()]
+        .flatMap((task) => {
+          const numbers = byTask.get(task);
+          return numbers
+            ? [translate("en", "agents.check.holdsOfTask", { numbers: runs(numbers), task })]
+            : [];
+        })
+        .join("; ");
+      const one = count === 1;
+      return `${translate("en", one ? "agents.check.holds.one" : "agents.check.holds.other", {
+        count,
+        sentences,
+      })} ${translate("en", one ? "agents.check.holdsGiven.one" : "agents.check.holdsGiven.other")}`;
     },
   };
 }
@@ -182,6 +211,58 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
     }
   }, 120_000);
 
+  // protects=a report whose result hands on the check's next page leads its next with what IncarnaMind holds, by the numbers of the task that gave each, that it gave those sentences out in full in results the AI's program may have cleared from view, that they stand, and which of the check's sentences the page holds under its own task, on page 1 of 2 and on pages 1 and 2 of 3; fails_when=such a result has next null, or names other numbers, another task or another total
+  it.each([
+    [50, 2],
+    [80, 3],
+  ])(
+    "leads a report's result that hands on a page with what the check holds (%i sentences, %i pages)",
+    async (size, pages) => {
+      const note = PIERS.slice(0, size);
+      const { core, agent, mindId } = await library(note);
+      const record = checkRecord();
+      try {
+        const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+        record.gave(first);
+        let given = first;
+        let given1 = 0;
+        let count = 1;
+        for (;;) {
+          const handed = (await report(agent, mindId, given)).given;
+          record.landed(given);
+          if ((handed.sentences ?? []).length === 0) {
+            expect(handed.counts).toMatchObject({ needLook: size });
+            break;
+          }
+          count += 1;
+          record.gave(handed);
+          const shown = (handed.sentences ?? []).length;
+          expect(handed.next?.startsWith(`${record.stand()} ${nextLine(handed, size)}`)).toBe(true);
+          expect(handed.next).toContain(
+            `Below are the next ${shown} of this check’s ${size} sentences, numbered 1–${shown} under their own task ${handed.task}.`,
+          );
+          if (count === 2) {
+            given1 = (first.sentences ?? []).length;
+            expect(handed.next).toContain(
+              `IncarnaMind holds ${given1} results of this check, for sentences 1–${given1} of task ${first.task}. IncarnaMind gave out those sentences in full in earlier results of this check, which your program may since have cleared from view.`,
+            );
+          } else {
+            const given2 = (given.sentences ?? []).length;
+            expect(handed.next).toContain(
+              `IncarnaMind holds ${given1 + given2} results of this check, for sentences 1–${given1} of task ${first.task}; 1–${given2} of task ${given.task}.`,
+            );
+          }
+          given = handed;
+        }
+        expect(count).toBe(pages);
+      } finally {
+        await agent.close();
+        await core.close();
+      }
+    },
+    120_000,
+  );
+
   // protects=in a check of every sentence again, a page handed on in a report's result comes with the rules and says in its count of what remains to call with again: true, and that call gives the rules with the held sentences; fails_when=the count leaves out again: true, so the call would start a check of the rest instead
   it("says again: true on a page of a check of every sentence again", async () => {
     const { core, agent, mindId } = await library(PIERS);
@@ -203,7 +284,9 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       expect(again.given.how).toContain(RULES);
       const shown = (again.given.sentences ?? []).map(({ text }) => text);
       expect(shown.length).toBeGreaterThan(0);
-      expect(shown).toEqual(held.slice(0, shown.length));
+      // The call's page may hold more than the report's: a report's result has more beside it.
+      const both = Math.min(shown.length, held.length);
+      expect(shown.slice(0, both)).toEqual(held.slice(0, both));
     } finally {
       await agent.close();
       await core.close();
@@ -223,7 +306,9 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       expect(again.given.how).toContain(RULES);
       const shown = (again.given.sentences ?? []).map(({ n, text }) => ({ n, text }));
       expect(shown.length).toBeGreaterThan(0);
-      expect(shown).toEqual(held.slice(0, shown.length));
+      // The call's page may hold more than the report's: a report's result has more beside it.
+      const both = Math.min(shown.length, held.length);
+      expect(shown.slice(0, both)).toEqual(held.slice(0, both));
     } finally {
       await agent.close();
       await core.close();
@@ -236,7 +321,6 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
     async (reconnect) => {
       const { core, agent, launch, mindId } = await library(PIERS);
       const other = reconnect ? await connectLegacyAgent(launch) : agent;
-      const stillToJudge = translate("en", "agents.check.stillToJudge");
       const record = checkRecord();
       const ask = async (on: Agent, args: Record<string, unknown>) => {
         const { given } = await page(on, "check_mind_yourself", { mindId, ...args });
@@ -252,27 +336,29 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       };
       try {
         const first = await ask(agent, {});
-        expect(first.how).not.toContain(EARLIER);
+        expect(first.how).not.toContain(HOLDS);
         const before = await ask(agent, { task: first.task });
-        expect(before.how).not.toContain(EARLIER);
+        expect(before.how).not.toContain(HOLDS);
         const handed = await tell(agent, first);
         const firstCount = (first.sentences ?? []).length;
 
         const facts = record.stand();
         const plain = await ask(other, {});
-        expect(plain.how).toContain(`${facts} ${stillToJudge}`);
-        expect(plain.how).toContain(`and holds a result for ${firstCount} of them.`);
+        expect(plain.how).toContain(`${facts} ${nextLine(plain, PIERS.length)}`);
+        expect(plain.how).toContain(
+          `IncarnaMind holds ${firstCount} results of this check, for sentences 1–${firstCount} of task ${first.task}.`,
+        );
         expect(plain.sentences?.[0]?.text).toBe(handed.sentences?.[0]?.text);
 
         const named = record.stand();
         const later = await ask(other, { task: handed.task });
-        expect(later.how).toContain(`${named} ${stillToJudge}`);
+        expect(later.how).toContain(`${named} ${nextLine(later, PIERS.length)}`);
         const thirdHanded = await tell(other, later);
         const thirdFacts = record.stand();
         const third = await ask(agent, {});
         expect(third.how).toContain(thirdFacts);
         expect(third.how).toContain(
-          `and holds a result for ${firstCount + (later.sentences ?? []).length} of them.`,
+          `IncarnaMind holds ${firstCount + (later.sentences ?? []).length} results of this check,`,
         );
         expect(third.sentences?.[0]?.text).toBe(thirdHanded.sentences?.[0]?.text);
       } finally {
@@ -290,7 +376,6 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
     async (reconnect) => {
       const { core, agent, launch, mindId } = await library(PIERS);
       const other = reconnect ? await connectLegacyAgent(launch) : agent;
-      const stillToJudge = translate("en", "agents.check.stillToJudge");
       const untracked = translate("en", "agents.check.againUntracked");
       const plainRecord = checkRecord();
       try {
@@ -305,7 +390,7 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         const begun = (await page(other, "check_mind_yourself", { mindId, again: true })).given;
         withinBound(begun);
         expect(begun.sentences?.[0]?.text).toBe(PIERS[0]);
-        expect(begun.how).not.toContain(EARLIER);
+        expect(begun.how).not.toContain(HOLDS);
         expect(begun.how).toContain(
           translate("en", "agents.check.againOverTasks", {
             given: firstCount + handedCount,
@@ -318,7 +403,7 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         const facts = plainRecord.stand();
         const carried = (await page(other, "check_mind_yourself", { mindId })).given;
         withinBound(carried);
-        expect(carried.how).toContain(`${facts} ${stillToJudge}`);
+        expect(carried.how).toContain(`${facts} ${nextLine(carried, PIERS.length)}`);
         expect(carried.sentences?.[0]?.text).toBe(handed.sentences?.[0]?.text);
         plainRecord.gave(carried);
         const after = (await report(other, mindId, carried)).given;
@@ -336,9 +421,9 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         const againFacts = againRecord.stand();
         const againLater = (await page(agent, "check_mind_yourself", { mindId, again: true }))
           .given;
-        expect(againLater.how).toContain(`${againFacts} ${stillToJudge}`);
+        expect(againLater.how).toContain(`${againFacts} ${nextLine(againLater, PIERS.length)}`);
         const plainDuring = (await page(other, "check_mind_yourself", { mindId })).given;
-        expect(plainDuring.how).toContain(`${againFacts} ${stillToJudge}`);
+        expect(plainDuring.how).toContain(`${againFacts} ${nextLine(plainDuring, PIERS.length)}`);
         expect(plainDuring.more).toContain("again: true");
       } finally {
         if (reconnect) await other.close();
@@ -416,7 +501,6 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         const handed = (await report(agent, mindId, first)).given;
         const firstTexts = (first.sentences ?? []).map(({ text }) => text);
         expect(firstTexts.length).toBe(34);
-        const given = firstTexts.length + (handed.sentences ?? []).length;
         expect(firstTexts).toContain(note[at]);
         if (removed) expect(firstTexts).toContain(removed);
 
@@ -435,22 +519,12 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         const later = (
           await page(agent, "check_mind_yourself", { mindId, ...every, task: handed.task })
         ).given;
-        const holds = again ? 33 : 32;
         expect(later.how).toContain(
-          handed.task === first.task
-            ? translate("en", "agents.check.reportedStand.other", {
-                given,
-                task: handed.task ?? "",
-                count: holds,
-              })
-            : translate("en", "agents.check.reportedStandTasks", {
-                given,
-                tasks: 2,
-                task: handed.task ?? "",
-                count: holds,
-              }),
+          again
+            ? `IncarnaMind holds 33 results of this check, for sentences 1–9, 11–34 of task ${first.task}.`
+            : `IncarnaMind holds 32 results of this check, for sentences 3–34 of task ${first.task}.`,
         );
-        expect(later.how).toContain(`and holds a result for ${holds} of them.`);
+        expect(later.how).toContain(nextLine(later, note.length - (removed ? 1 : 0)));
         expect((later.sentences ?? []).map(({ text }) => text)).toContain(edited);
       } finally {
         await agent.close();
@@ -473,8 +547,9 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       ).given;
       const redrawnNumbers = (redrawn.sentences ?? []).map(({ n }) => n);
       expect(redrawn.task).toBe(handed.task);
-      expect(redrawnNumbers.length).toBeGreaterThan(1);
-      expect(redrawnNumbers.length).toBeLessThan((handed.sentences ?? []).length);
+      const handedNumbers = new Set((handed.sentences ?? []).map(({ n }) => n));
+      const reportedAgain = redrawnNumbers.filter((n) => handedNumbers.has(n));
+      expect(reportedAgain.length).toBeGreaterThan(1);
       await report(other, mindId, redrawn);
 
       const late = (
@@ -485,12 +560,13 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         })
       ).given;
       expect(late.next).toContain(
-        `Sentences ${redrawnNumbers.join(", ")} were already reported in this check.`,
+        `Sentences ${reportedAgain.join(", ")} were already reported in this check.`,
       );
       expect(late.next).toContain(
         translate("en", "agents.check.unknownSentence.one", { sentences: "9999" }),
       );
       expect(late.next).not.toContain("are not in this check");
+      expect(late.next?.startsWith(HOLDS)).toBe(true);
     } finally {
       await other.close();
       await agent.close();
@@ -566,11 +642,13 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       expect(asked.how).toContain(RULES);
       expect(asked.how).toContain(record.stand());
       expect(asked.how).toContain(
-        `and holds a result for ${(first.sentences ?? []).length + (handed.sentences ?? []).length} of them.`,
+        `IncarnaMind holds ${(first.sentences ?? []).length + (handed.sentences ?? []).length} results of this check,`,
       );
       const askedTexts = (asked.sentences ?? []).map(({ text }) => text);
       expect(askedTexts.length).toBeGreaterThan(0);
-      expect(askedTexts).toEqual(held.slice(0, askedTexts.length));
+      // The call's page may hold more than the report's: a report's result has more beside it.
+      const both = Math.min(askedTexts.length, held.length);
+      expect(askedTexts.slice(0, both)).toEqual(held.slice(0, both));
 
       let next = asked;
       while ((next.sentences ?? []).length > 0) {
@@ -746,7 +824,7 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         { n: 3, words: quays[2], result: "not-found" },
       ]);
       expect(done.toLookMore).toBeUndefined();
-      expect(done.next).not.toContain(STANDS);
+      expect(done.next).toBe(translate("en", "agents.check.counted"));
     } finally {
       await agent.close();
       await core.close();
@@ -979,6 +1057,57 @@ describe("a check started in IncarnaMind gives each run its rules with every dra
         expect(how?.startsWith(`${REPEATED}\n`)).toBe(true);
         expect(how).toContain(RULES);
       }
+    } finally {
+      await core.close();
+    }
+  }, 180_000);
+
+  // protects=in a check on the User's own AI, a report's result that hands on the next part leads its next with what this run holds, by the numbers of the task that gave each, that it gave them out in results the AI's program may have cleared from view, that they stand, and which of the check's sentences the part holds; a call mid-run leads its page with the same; fails_when=such a result has only the old next, or names other numbers, tasks or total, or the run's first draw carries facts
+  it("leads a run's report result that hands on a part with what the run holds", async () => {
+    const record = checkRecord();
+    const facts: { given: Page; expected: string }[] = [];
+    let first: Page | undefined;
+    const run = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      let next = (await page(agent, "check_mind_yourself", { mindId })).given;
+      first = next;
+      record.gave(next);
+      for (let reports = 0; (next.sentences ?? []).length > 0 && next.task; reports += 1) {
+        const reported = next;
+        next = (await report(agent, mindId, reported)).given;
+        record.landed(reported);
+        if (reports === 0 && (next.sentences ?? []).length > 0) {
+          next = (await page(agent, "check_mind_yourself", { mindId })).given;
+          record.gave(next);
+          facts.push({
+            given: next,
+            expected: `${record.stand()} ${nextLine(next, LINES.length)}\n`,
+          });
+          continue;
+        }
+        record.gave(next);
+        if ((next.sentences ?? []).length > 0) {
+          facts.push({
+            given: next,
+            expected: `${record.stand()} ${nextLine(next, LINES.length)}\n`,
+          });
+        }
+      }
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, ended } = await written(run.adapter, LINES, { log: LOG });
+    try {
+      await core.checkWithOwnAi(mindId);
+      await ended();
+      expect(first?.how).not.toContain(HOLDS);
+      expect(facts.length).toBeGreaterThanOrEqual(2);
+      const [called, ...handed] = facts;
+      expect(called?.given.how?.startsWith(called.expected)).toBe(true);
+      for (const { given, expected } of handed) {
+        expect(`${given.next}\n`.startsWith(expected)).toBe(true);
+      }
+      const numbers = facts.flatMap(({ given }) => (given.sentences ?? []).map(({ n }) => n));
+      expect(Math.min(...numbers)).toBeGreaterThan(1);
     } finally {
       await core.close();
     }

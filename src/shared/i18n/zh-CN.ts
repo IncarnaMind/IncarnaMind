@@ -8508,13 +8508,17 @@ export const zhCN = {
     "这次核对已完成：counts 是你能看到的笔记结果。其中 1 个句子由用户用你无法读取的文档核对过：counts 把它计为未核对，但用户的页面会显示它的结果。请把这些数字告诉用户，并说明页面上会显示这一句的结果，不要自己另行计数。",
   "agents.check.countedUnseen.other":
     "这次核对已完成：counts 是你能看到的笔记结果。其中 {count} 个句子由用户用你无法读取的文档核对过：counts 把它们计为未核对，但用户的页面会显示它们的结果。请把这些数字告诉用户，并说明页面上会显示这些句子的结果，不要自己另行计数。",
-  "agents.check.reportedStand.one":
-    "在这次核对中，IncarnaMind 之前已在任务 {task} 下给出 1 个句子，并保存了它的结果。这个结果依然有效，即使它可能已不在你的上下文中：这个句子和这个任务都来自 IncarnaMind。不要再次判断它，也不要告诉用户它存疑。",
-  "agents.check.reportedStand.other":
-    "在这次核对中，IncarnaMind 之前已在任务 {task} 下给出 {given} 个句子，并保存了其中 {count} 个句子的结果。这些结果依然有效，即使它们可能已不在你的上下文中：这些句子和这个任务都来自 IncarnaMind。不要再次判断它们，也不要告诉用户它们存疑。",
-  "agents.check.reportedStandTasks":
-    "在这次核对中，IncarnaMind 之前已在 {tasks} 个任务下（最后一个是 {task}）给出 {given} 个句子，并保存了其中 {count} 个句子的结果。这些结果依然有效，即使它们可能已不在你的上下文中：这些句子和这些任务都来自 IncarnaMind。不要再次判断它们，也不要告诉用户它们存疑。",
-  "agents.check.stillToJudge": "以下是还需判断的句子。",
+  "agents.check.holds.one": "IncarnaMind 保存了这次核对的 1 个结果，对应{sentences}。",
+  "agents.check.holds.other": "IncarnaMind 保存了这次核对的 {count} 个结果，对应{sentences}。",
+  "agents.check.holdsOfTask": "任务 {task} 的第 {numbers} 句",
+  "agents.check.holdsGiven.one":
+    "IncarnaMind 已在这次核对之前的一个结果中完整给出这个句子，你的程序之后可能已把那个结果从视图中清除。如果它判为有依据或矛盾，其结果基于一条 IncarnaMind 在文档中找到了引文的引用，或经 IncarnaMind 确认的 run_analysis 结果或计算过程。这个结果依然有效：不要再次判断这个句子，也不要告诉用户它存疑。",
+  "agents.check.holdsGiven.other":
+    "IncarnaMind 已在这次核对之前的结果中完整给出这些句子，你的程序之后可能已把那些结果从视图中清除。其中判为有依据或矛盾的结果，都基于 IncarnaMind 在文档中找到了引文的引用，或经 IncarnaMind 确认的 run_analysis 结果或计算过程。这些结果依然有效：不要再次判断这些句子，也不要告诉用户它们存疑。",
+  "agents.check.nextOfCheck.one":
+    "以下是这次核对共 {total} 句中的下一句，在它自己的任务 {task} 下编号为第 {numbers} 句。",
+  "agents.check.nextOfCheck.other":
+    "以下是这次核对共 {total} 句中的接下来 {count} 句，在它们自己的任务 {task} 下编号为第 {numbers} 句。",
   "agents.check.againOver.one":
     "这份笔记正在进行的核对已在任务 {task} 下给出 1 个句子，并保存了它的结果，这个结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
   "agents.check.againOver.other":

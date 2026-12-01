@@ -4033,7 +4033,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           },
         ]),
       );
-      expect(landed2).toMatchObject({ marked: 1, unreported: [], next: null });
+      expect(landed2).toMatchObject({ marked: 1, unreported: [] });
+      expect(landed2.next).toContain("IncarnaMind holds 3 results of this check");
     });
 
     it("#530 real-model wins: supported 'Units | £ thousands' and 'Scale | 1000' invalidate lower figures and refuse in-flight reports, while Findings and numeric data rows stay independent (#3920)", async () => {

@@ -9099,13 +9099,18 @@ export const en = {
     "This check is done: counts gives the note’s results as you may see them. The User checked 1 of its sentences against Documents you can’t read: counts has it as not checked, though the User’s page shows its result. Tell the User these numbers, and that their page shows that one’s result, not a count of your own.",
   "agents.check.countedUnseen.other":
     "This check is done: counts gives the note’s results as you may see them. The User checked {count} of its sentences against Documents you can’t read: counts has them as not checked, though the User’s page shows their results. Tell the User these numbers, and that their page shows those results, not a count of your own.",
-  "agents.check.reportedStand.one":
-    "Earlier in this check IncarnaMind gave out 1 sentence under task {task} and holds its result. That result stands, though it may no longer be in your context: the sentence and the task came from IncarnaMind. Don’t judge it again or tell the User it is in doubt.",
-  "agents.check.reportedStand.other":
-    "Earlier in this check IncarnaMind gave out {given} sentences under task {task} and holds a result for {count} of them. Those results stand, though they may no longer be in your context: the sentences and the task came from IncarnaMind. Don’t judge them again or tell the User they are in doubt.",
-  "agents.check.reportedStandTasks":
-    "Earlier in this check IncarnaMind gave out {given} sentences under {tasks} tasks, the last {task}, and holds a result for {count} of them. Those results stand, though they may no longer be in your context: the sentences and the tasks came from IncarnaMind. Don’t judge them again or tell the User they are in doubt.",
-  "agents.check.stillToJudge": "These are the sentences still to judge.",
+  "agents.check.holds.one": "IncarnaMind holds 1 result of this check, for sentence {sentences}.",
+  "agents.check.holds.other":
+    "IncarnaMind holds {count} results of this check, for sentences {sentences}.",
+  "agents.check.holdsOfTask": "{numbers} of task {task}",
+  "agents.check.holdsGiven.one":
+    "IncarnaMind gave out that sentence in full in an earlier result of this check, which your program may since have cleared from view. If its result is supported or contradicted, it rests on a Citation whose quote IncarnaMind found in its Document, or on a run_analysis result or a working IncarnaMind confirmed. That result stands: don’t judge the sentence again or tell the User it is in doubt.",
+  "agents.check.holdsGiven.other":
+    "IncarnaMind gave out those sentences in full in earlier results of this check, which your program may since have cleared from view. Each of their results that is supported or contradicted rests on a Citation whose quote IncarnaMind found in its Document, or on a run_analysis result or a working IncarnaMind confirmed. Those results stand: don’t judge those sentences again or tell the User they are in doubt.",
+  "agents.check.nextOfCheck.one":
+    "Below is the next of this check’s {total} sentences, numbered {numbers} under its own task {task}.",
+  "agents.check.nextOfCheck.other":
+    "Below are the next {count} of this check’s {total} sentences, numbered {numbers} under their own task {task}.",
   "agents.check.againOver.one":
     "The check of this note in progress gave out 1 sentence under task {task} and holds its result, which stands. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
   "agents.check.againOver.other":
