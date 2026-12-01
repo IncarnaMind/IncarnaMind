@@ -970,6 +970,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     expect(reported.next?.split("\n")).toEqual([
       "No change was kept for sentence 1, 3: a sentence with that verdict takes none. Nothing more is needed for it.",
       "No change was kept for sentence 4: its words to replace aren’t in the sentence exactly once. To give one, report that sentence again with the same verdict and replace copied exactly from the sentence’s words.",
+      `Sentence 4: “${SOURCES}”`,
     ]);
 
     const client = await connectToMind(core, mindId);
@@ -1028,13 +1029,131 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
     );
     expect(reported.next?.split("\n")).toEqual([
       "No change was kept for sentence 1: it holds a [cite:…] token. A change is the sentence’s words only, and its Citations stay where they are. To give one, report that sentence again with the same verdict and the change without the token.",
+      `Sentence 1: “${SPRING}”`,
       "No change was kept for sentence 2: it runs over a line break. A change is words of one sentence, on one line. To give one, report that sentence again with the same verdict and the change on one line.",
+      `Sentence 2: “${NEAP}”`,
       "No change was kept for sentence 3: it holds the character that stands for a Citation or figure in the sentence. To give one, report that sentence again with the same verdict and only the words around it.",
+      `Sentence 3: “${PENGUINS}”`,
       "No change was kept for sentence 4: it is longer than one sentence can be (1000 characters). To give one, report that sentence again with the same verdict and a change of that sentence alone.",
+      `Sentence 4: “${SOURCES}”`,
     ]);
     const client = await connectToMind(core, mindId);
     await client.settled();
     for (const span of claimSpans(readMind(client))) expect(span.check.change).toBeUndefined();
+  });
+
+  // protects=when report_check refuses a change because replace isn't in sentence n once (e.g. an agent passes Document numbers as sentence numbers), next quotes each refused sentence's held text in EN and ZH (never for takes-none or same) so the wrong sentence number is immediately identifiable, and 11 long refused sentences clip at 200 chars and stay inside DEFAULT_RESULT_BOUND (#3973); fails_when=changeNotOnce omits held sentence text, leaks beyond 200 chars, or overflows the result bound.
+  it("quotes held sentence text on actionable change refusals in EN and ZH and keeps 11 long refused sentences inside the result bound (#3973)", async () => {
+    // 1. Document-numbers-as-sentence-numbers scenario (11 sentences, wrong n for 3 changes):
+    const docSentences = [
+      "Larkmoor carried 41,200 passengers in 2025.",
+      "79.6% of sailings left on time.",
+      "Larkmoor logged 12 safety incidents in 2025.",
+      "Pellin carried 33,638 passengers in 2025.",
+      "77.4% of sailings left on time.",
+      "Pellin logged 9 safety incidents in 2025.",
+      "Corvane carried 52,110 passengers in 2025.",
+      "81.2% of sailings left on time.",
+      "Corvane logged 15 safety incidents in 2025.",
+      "Fenholm carried 18,400 passengers in 2025.",
+      "84.0% of sailings left on time.",
+    ];
+    const { core, agent } = await paired();
+    const { mindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Terminals", markdown: docSentences.join("\n\n") },
+      }),
+    );
+    const given = await task(agent, mindId);
+    const twice = await cited(agent, "Spring tides happen twice a month");
+    const reportedEn = structured<Reported>(
+      await report(agent, mindId, given.task, [
+        // Agent sends Document numbers 2, 5, 8 instead of the passenger-count sentences 4, 7, 10:
+        {
+          n: 2,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "33,638", with: "23,638" },
+        },
+        {
+          n: 5,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "52,110", with: "42,110" },
+        },
+        {
+          n: 8,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "18,400", with: "14,400" },
+        },
+        // Non-actionable refusal ("same") asks for nothing more and does not quote sentence text.
+        {
+          n: 1,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "41,200", with: "41,200" },
+        },
+      ]),
+    );
+    const enLines = reportedEn.next?.split("\n") ?? [];
+    expect(enLines).toContain("Sentence 2: “79.6% of sailings left on time.”");
+    expect(enLines).toContain("Sentence 5: “77.4% of sailings left on time.”");
+    expect(enLines).toContain("Sentence 8: “81.2% of sailings left on time.”");
+    expect(reportedEn.next).not.toContain("Sentence 1:");
+
+    // Same refusal in Simplified Chinese formats as "第 {n} 句：“{text}”".
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const reportedZh = structured<Reported>(
+      await report(agent, mindId, given.task, [
+        {
+          n: 2,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "33,638", with: "23,638" },
+        },
+      ]),
+    );
+    expect(reportedZh.next).toContain("第 2 句：“79.6% of sailings left on time.”");
+    await core.updateSettings({ user: { language: "en" } });
+
+    // 2. 11 long sentences (>300 chars each) refused together: each clipped at 200 chars and whole reply stays inside DEFAULT_RESULT_BOUND.
+    const longSentences = Array.from(
+      { length: 11 },
+      (_, idx) =>
+        `Terminal ${idx + 1} recorded ${"long harbour traffic details ".repeat(14)}in 2025.`,
+    );
+    const longCreated = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Long sentences", markdown: longSentences.join("\n\n") },
+      }),
+    );
+    const longGiven = await task(agent, longCreated.mindId);
+    const longReported = structured<Reported>(
+      await report(
+        agent,
+        longCreated.mindId,
+        longGiven.task,
+        longGiven.sentences.map(({ n }) => ({
+          n,
+          verdict: "contradicted",
+          cites: [twice],
+          change: { replace: "nonexistent figure", with: "other" },
+        })),
+      ),
+    );
+    const quotedLines = (longReported.next?.split("\n") ?? []).filter((line) =>
+      line.startsWith("Sentence "),
+    );
+    expect(quotedLines).toHaveLength(11);
+    for (const line of quotedLines) {
+      expect(line).toMatch(/^Sentence \d+: “.{1,200}”$/);
+      expect(line).toContain("…");
+    }
+    const serialized = JSON.stringify(longReported);
+    expect(Buffer.byteLength(serialized, "utf8")).toBeLessThanOrEqual(32_000);
   });
 
   // protects=an agent's library unsettled mark is settled for check_mind_yourself and read_mind, never becomes Supported, never leaks unshared Folder changes to the agent, re-queues on shared Folder changes, and handles a failed missing-column run_analysis cleanly (#2525); fails_when=check_mind_yourself loops on library unsettled, unshared Folder edits re-queue the agent, or a failed run masks library unsettled.
@@ -2202,7 +2321,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(wbTask.how).not.toContain("every cell on that row is nothing to check");
       expect(wbTask.how).not.toContain("a drafting or review notice");
       expect(wbTask.how).not.toContain("an internal cross-reference");
-      expect(wbTask.sheets?.[0]).toContain(
+      expect(wbTask.sheets?.join("\n")).toContain(
         "Preliminary working schedule for internal committee review",
       );
       // Every non-empty cell emits (including col A) while covered merge cells (B3, B4:G4, C8) do not.
@@ -2775,8 +2894,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const liveRecheck = structured<Task & { sheets?: string[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
-      expect(liveRecheck.sheets?.[0]).toContain("Row 2: Revenue | 110 | £m");
-      expect(liveRecheck.sheets?.[0]).not.toContain("Row 2: Revenue | 110 | £k");
+      expect(liveRecheck.sheets?.join("\n")).toContain("Units!2: Revenue | 110 | £m");
+      expect(liveRecheck.sheets?.join("\n")).not.toContain("Units!2: Revenue | 110 | £k");
       expect(liveRecheck.sentences.map((each) => each.cell)).toEqual([
         "Units!A2",
         "Units!B2",
@@ -2866,9 +2985,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Budget!A2",
         "Budget!B2",
       ]);
-      expect(afterEditTask.sheets?.[0]).toContain("Row 3: 2026 | 110");
-      expect(afterEditTask.sheets?.[0]).toContain("Row 4:  | Other income | 110");
-      expect(afterEditTask.sheets?.[1]).toContain("Row 2: Revenue | 250 | 150");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Units!3: 2026 | 110");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Units!4:  | Other income | 110");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Budget!2: Revenue | 250 | 150");
     });
 
     it("P1-1, P1-2, and O(N) perf: preserves fresh col-A marks across calls, keeps Call-1 marks standing with Accept live when Call 2 skips numeric year sibling, and lands 300 cells well under 1 s (#3920)", async () => {

@@ -5,8 +5,11 @@
  * `sheetsFrom` cursors) and covered-interval tracking so verdicts never land on unread framing.
  */
 import {
+  givenRowLine,
   MAX_CROSS_SHEET_CLASS2_BYTES,
   selectCanonicalClass2Prefix,
+  sheetNameOfCellRef,
+  sheetNameOfHeader,
 } from "../../shared/workbookTable";
 import { estimateTokens } from "../answers/context";
 import { RESULT_BYTES, RESULT_TOKENS } from "./resultBound";
@@ -20,7 +23,6 @@ export const SHEET_RESULT_MAX_BYTES = RESULT_BYTES;
 const MAX_SINGLE_ENTRY_CHARS = 4_000;
 const utf8 = new TextEncoder();
 
-const SHEET_HEADER_NAME = /^Sheet "(.+)"(?: \([A-Z]+\d+:[A-Z]+\d+\))?:$/;
 const ROW_NUM_PREFIX = /^Row (\d+): /;
 
 /** Estimated tokens and UTF-8 bytes of a JSON-serialized Tool result. */
@@ -39,26 +41,64 @@ export function fitsSheetResultBound(
   return tokens <= maxTokens && bytes <= maxBytes;
 }
 
-/** Extracts the unquoted sheet name from a cell reference like `PL!B2` or `'My Sheet'!B2`. */
-export function sheetNameOfCellRef(cellRef: string | undefined): string | null {
-  if (!cellRef) return null;
-  const bang = cellRef.lastIndexOf("!");
-  if (bang <= 0) return null;
-  let name = cellRef.slice(0, bang);
-  if (name.startsWith("'") && name.endsWith("'") && name.length >= 2) {
-    name = name.slice(1, -1).replace(/''/g, "'");
-  }
-  return name;
-}
-
-/** Extracts the sheet name from a `Sheet "Name":` or `Sheet "Name" (A1:B2):` header line. */
-export function sheetNameOfHeader(headerLine: string): string | null {
-  return SHEET_HEADER_NAME.exec(headerLine)?.[1] ?? null;
-}
+export { sheetNameOfCellRef, sheetNameOfHeader };
 
 /** Default English continuation notice (used by standalone unit tests; `access.ts` uses i18n). */
 export const sheetContinuationNotice = (nextOffset: number): string =>
   `Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: ${nextOffset} (and follow each sheetsNext) to read every remaining part before judging.`;
+
+/** The most rows without figures the line above a check's sheets names; the rest apply to every figure. */
+const ROWS_WITHOUT_FIGURES_NAMED = 20;
+
+/** A workbook's rows without figures, as the line above a check's sheets names them (#3986). */
+export interface RowsWithoutFigures {
+  listed: readonly string[];
+  /** The first on a sheet that holds a figure, the one the line shows as "all". */
+  forAll?: string;
+}
+
+/** The rows without figures of a workbook's sheets, in their order (#3986). */
+export function rowsWithoutFiguresOf(
+  sheets: readonly SheetFramingInput[] | undefined,
+): RowsWithoutFigures {
+  return {
+    listed: (sheets ?? []).flatMap((each) => each.rowsWithoutFigures ?? []),
+    forAll: sheets?.find((each) => each.holdsFigures)?.rowsWithoutFigures?.[0],
+  };
+}
+
+/**
+ * The sheets as an agent is given them: each row by the name `report_check`'s `rows` takes back,
+ * "Budget!8" in place of "Row 8", so naming a row is a copy; above a check's first part, its rows
+ * without figures and the one question `rows` answers of them, with one on a sheet that holds
+ * figures as "all", where there is one, and a shape, not an answer, for the other form (#3986).
+ * The rows' own lines, which what figures were judged with keeps, stay as they are, and so do the
+ * lines `asTyped` holds, which no report can name: a row added in the Note never takes a row's name.
+ */
+export function sheetsAsGiven(
+  sheets: readonly string[],
+  first: boolean,
+  { listed, forAll }: RowsWithoutFigures = { listed: [] },
+  asTyped: ReadonlySet<string> = new Set(),
+): string[] {
+  const named = sheets.map((sheet) => {
+    let name: string | null = null;
+    return sheet
+      .split("\n")
+      .map((line) => {
+        name = sheetNameOfHeader(line) ?? name;
+        return asTyped.has(line) ? line : givenRowLine(line, name);
+      })
+      .join("\n");
+  });
+  if (!first || listed.length === 0) return named;
+  const more = listed.length - ROWS_WITHOUT_FIGURES_NAMED;
+  const example = `${forAll === undefined ? "" : `"${forAll}": "all", `}"Sheet!9": ["Sheet!4", "Sheet!5"]`;
+  return [
+    `Rows without figures: ${listed.slice(0, ROWS_WITHOUT_FIGURES_NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}. In report_check rows, give the figures each applies to: {${example}}. "all": its sheet's figures. Left out: every figure.`,
+    ...named,
+  ];
+}
 
 export interface SheetLineEntry {
   header: string;
@@ -71,6 +111,12 @@ export interface SheetFramingInput {
   headerLine: string;
   class1Lines: readonly string[];
   class2Lines: readonly string[];
+  /** The sheet's rows that hold no figure, by "Sheet!row" (#3986). */
+  rowsWithoutFigures?: readonly string[];
+  /** Whether the sheet holds a figure, so "all" on one of its rows is its own figures (#3986). */
+  holdsFigures?: boolean;
+  /** Its lines shown as they are, since no report can name them (#3986). */
+  asTyped?: readonly string[];
 }
 
 export interface OmittedSheetClass2 {
@@ -89,6 +135,8 @@ export interface SheetFramingPlan {
   class2RangeBySheet: ReadonlyMap<string, readonly [number, number]>;
   /** Cross-sheet Class 2 sheets omitted past the 4-part cap (still reachable via `sheetsFrom`). */
   omittedCrossSheet: readonly OmittedSheetClass2[];
+  /** The sheets' lines every part shows as they are (`SheetFramingInput.asTyped`, #3986). */
+  asTyped?: ReadonlySet<string>;
 }
 
 function safePrefix(text: string, maxChars: number): string {
@@ -285,6 +333,7 @@ export function buildSheetFramingPlan(
     autoEnd,
     class2RangeBySheet,
     omittedCrossSheet,
+    asTyped: new Set(sheets.flatMap((sheet) => sheet.asTyped ?? [])),
   };
 }
 
@@ -357,13 +406,26 @@ export function packWorkbookSheets(options: {
   from: number | undefined;
   buildResult: (sheets: string[], sheetsNext: number | undefined) => unknown;
   plan?: SheetFramingPlan;
+  /** The rows without figures a check's first part names above its sheets (#3986). */
+  withoutFigures?: RowsWithoutFigures;
   maxTokens?: number;
   maxBytes?: number;
 }): PackedWorkbookSheets {
   const maxTokens = options.maxTokens ?? SHEET_RESULT_MAX_TOKENS;
   const maxBytes = options.maxBytes ?? SHEET_RESULT_MAX_BYTES;
+  const given = (candidateSheets: readonly string[]): string[] =>
+    sheetsAsGiven(
+      candidateSheets,
+      options.from === undefined,
+      options.withoutFigures,
+      options.plan?.asTyped,
+    );
   const fits = (candidateSheets: string[], sheetsNext: number | undefined): boolean =>
-    fitsSheetResultBound(options.buildResult(candidateSheets, sheetsNext), maxTokens, maxBytes);
+    fitsSheetResultBound(
+      options.buildResult(given(candidateSheets), sheetsNext),
+      maxTokens,
+      maxBytes,
+    );
 
   const entries = options.plan ? options.plan.entries : flattenFramingSheets(options.framingSheets);
   const totalEntries = entries.length;
@@ -373,7 +435,7 @@ export function packWorkbookSheets(options: {
     const full = [...options.sheets];
     if (fits(full, undefined)) {
       return {
-        sheets: full,
+        sheets: given(full),
         sheetsNext: undefined,
         deliveredEnd: autoLimit,
         totalEntries,
@@ -383,7 +445,7 @@ export function packWorkbookSheets(options: {
     const autoAll = formatEntries(entries.slice(0, autoLimit));
     if (fits(autoAll, undefined)) {
       return {
-        sheets: autoAll,
+        sheets: given(autoAll),
         sheetsNext: undefined,
         deliveredEnd: autoLimit,
         totalEntries,
@@ -408,7 +470,7 @@ export function packWorkbookSheets(options: {
   const allRemaining = formatEntries(entries.slice(start, limit));
   if (fits(allRemaining, undefined)) {
     return {
-      sheets: allRemaining,
+      sheets: given(allRemaining),
       sheetsNext: undefined,
       deliveredEnd: limit,
       totalEntries,
@@ -432,7 +494,7 @@ export function packWorkbookSheets(options: {
   const count = options.from !== undefined && lo === 0 ? 1 : lo;
   const next = start + count;
   return {
-    sheets: count > 0 ? formatEntries(entries.slice(start, next)) : [],
+    sheets: count > 0 ? given(formatEntries(entries.slice(start, next))) : [],
     sheetsNext: next < limit ? next : undefined,
     deliveredEnd: next,
     totalEntries,
