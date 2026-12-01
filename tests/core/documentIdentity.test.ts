@@ -430,6 +430,8 @@ function asBeforeMigration58(dataDir: string): void {
   try {
     db.exec(`
       DROP INDEX documents_by_place;
+      -- A later migration's index names relative_path, and SQLite drops no indexed column (#3989).
+      DROP INDEX documents_removed_by_place;
       ALTER TABLE documents DROP COLUMN source_kind;
       ALTER TABLE documents DROP COLUMN relative_path;
       DROP TABLE workspace;
