@@ -6,6 +6,6 @@ import { core } from "./core";
  * sends it only while the User agrees, and drops it otherwise.
  */
 export function recordUsage(event: UiUsageEvent): void {
-  if (typeof core.recordUsage !== "function") return;
+  if (typeof core?.recordUsage !== "function") return;
   core.recordUsage(event).catch((error: unknown) => console.error(error));
 }
