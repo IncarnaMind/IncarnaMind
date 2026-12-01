@@ -198,6 +198,11 @@ export interface NamedWords {
   /** In place of the words of a paragraph this run takes out, gone once its request ends. */
   yoursRemoved?: string;
   /**
+   * After a table's name, on the line before its rows: that it is a table, of `rows` rows, so its
+   * name reads as no empty paragraph to write in (#4033).
+   */
+  table?(rows: number): string;
+  /**
    * The title a tab of the Note (#3414) shows when it has none of its own, by its number from 1.
    * Absent: tabs aren't read.
    */
@@ -604,6 +609,67 @@ export function movedNames(
   return stretches;
 }
 
+/** How many of a table's rows its reading shows. */
+const rowsShown = (rows: readonly ReadRow[]) => rows.filter((row) => !row.hidden).length;
+
+/** What a call took out beyond the names it gave (#4033). */
+export interface TakenOut {
+  /** Each table taken out, by its name as read, with how many rows it had. */
+  tables: { name: string; rows: number }[];
+  /** The other paragraphs taken out that the call didn't name, by their names as read. */
+  names: string[];
+}
+
+/**
+ * What a call took out that the agent can't tell from its own changes: a table, whose rows went
+ * with its name, and each other paragraph it read and didn't name that is no longer in the Note
+ * (#4033). `read` is the names as the agent holds them, `before` the Note the call was placed in,
+ * `named` the Blocks its changes name.
+ */
+export function takenOutBeyond(
+  read: readonly Pick<NamedParagraph, "name" | "blockId">[],
+  before: NamedNote,
+  named: ReadonlySet<string>,
+  after: NamedNote,
+): TakenOut {
+  const live = (note: NamedNote) =>
+    new Set(
+      note.paragraphs.flatMap((paragraph) =>
+        paragraph.yours === "removed" || paragraph.gone
+          ? []
+          : [paragraph.blockId, ...(paragraph.takes === undefined ? [] : [paragraph.takes])],
+      ),
+    );
+  const was = live(before);
+  const now = live(after);
+  const names = new Map(before.paragraphs.map((paragraph) => [paragraph.blockId, paragraph.name]));
+  for (const paragraph of read) names.set(paragraph.blockId, paragraph.name);
+  const out = (blockId: string) => was.has(blockId) && !now.has(blockId);
+  const inTables = new Set<string>();
+  const tables: TakenOut["tables"] = [];
+  for (const [blockId, table] of before.tables) {
+    if (!out(blockId)) continue;
+    inTables.add(blockId);
+    for (const row of table.rows) {
+      for (const cell of row.cells) {
+        for (const at of cell.at) {
+          const id = before.paragraphs[at]?.blockId;
+          if (id !== undefined) inTables.add(id);
+        }
+      }
+    }
+    tables.push({ name: names.get(blockId) ?? "", rows: rowsShown(table.rows) });
+  }
+  return {
+    tables,
+    names: before.paragraphs.flatMap((paragraph) =>
+      out(paragraph.blockId) && !named.has(paragraph.blockId) && !inTables.has(paragraph.blockId)
+        ? [names.get(paragraph.blockId) ?? paragraph.name]
+        : [],
+    ),
+  };
+}
+
 /**
  * The Note's paragraphs and headings by name, at any depth, as `textBlocks` lists them: a
  * table's cells, a list's items and an Answer's paragraphs too. An empty one has no name, nor
@@ -843,7 +909,11 @@ export function namedNote(
     if (head && at !== null) {
       tables.set(head.blockId, { at, rows: rendered.rows, merged: rendered.merged, labels });
     }
-    const text = [head && [named(head), status(head)].filter(Boolean).join(" "), rendered.text]
+    const what = rendered.text === "" ? undefined : words.table?.(rowsShown(rendered.rows));
+    const text = [
+      head && [named(head), status(head), what].filter(Boolean).join(" "),
+      rendered.text,
+    ]
       .filter(Boolean)
       .join("\n");
     if (text !== "") shown.push({ at: places[index] ?? 0, text });
@@ -945,18 +1015,31 @@ function settledIn(
     const users: string[] = [];
     const reach: string[] = [];
     let inline = 0;
+    // Words of one look read as one run, however the text is cut into runs: a mark the look leaves
+    // out, or the window writing the paragraph again, cuts or joins them (#4033).
+    let same: { text: string; look: string } | null = null;
+    const ended = () => {
+      if (same) words.push(same.text, same.look);
+      same = null;
+    };
     const read = (node: Y.XmlElement) => {
       for (const child of node.toArray()) {
         if (child instanceof Y.XmlText) {
           for (const run of child.toDelta() as Run[]) {
-            if (typeof run.insert !== "string") continue;
+            if (typeof run.insert !== "string" || run.insert === "") continue;
             const attributes = run.attributes ?? {};
-            words.push(run.insert, settledLook(attributes));
+            const look = settledLook(attributes);
+            if (same?.look === look) same.text += run.insert;
+            else {
+              ended();
+              same = { text: run.insert, look };
+            }
             if (whoseRun(attributes) === "user") users.push(run.insert);
           }
           continue;
         }
         if (!(child instanceof Y.XmlElement)) continue;
+        ended();
         inline += 1;
         if (child.nodeName === CITATION_NODE) {
           const attributes = child.getAttributes();
@@ -968,10 +1051,12 @@ function settledIn(
         const latex = child.getAttribute("latex");
         words.push(`<${child.nodeName}${typeof latex === "string" ? latex : ""}>`);
         read(child);
+        ended();
         words.push(`</${child.nodeName}>`);
       }
     };
     read(element);
+    ended();
     if (inline === 0 && words.join("").trim() === "") return;
     const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     const level = element.getAttribute("level");
@@ -1258,6 +1343,7 @@ export class ChangeRefused extends Error {
       | "agents.propose.visualKept"
       | "agents.propose.tableTwice"
       | "agents.propose.tableAndText"
+      | "agents.propose.tableWords"
       | "agents.propose.tableMerged"
       | "agents.propose.tableWidth"
       | "agents.propose.tableHandle"
@@ -2860,6 +2946,14 @@ function tableChangesIn(
   };
   const heading = (cells: readonly string[] | undefined, labels: readonly string[]) =>
     (cells ?? []).map((cell) => cellWords(cell, labels)).join("\u0000");
+  /** Where words go just before a table: after what comes before it, a table by its name. */
+  const addBefore = (at: number) => {
+    const previous = note.paragraphs[at - 1];
+    const element = previous && !previous.table ? elements.get(previous.blockId) : undefined;
+    const id = element && enclosingTable(element)?.getAttribute(BLOCK_ID_ATTRIBUTE);
+    const table = typeof id === "string" ? note.tables.get(id) : undefined;
+    return `${(table ? note.paragraphs[table.at] : previous)?.name ?? "¶0"}+`;
+  };
   for (const change of changes) {
     const index = change.kind === "add" ? change.after : change.at;
     const paragraph = index === null ? undefined : note.paragraphs[index];
@@ -2956,7 +3050,15 @@ function tableChangesIn(
         rowsOfWidth(text, read.rows[0]?.cells.length ?? 0)
       ) {
         throw new ChangeRefused("agents.propose.table", name);
-      } else entry.asks.push({ kind: "whole", name, text: change.text });
+      } else if (paragraph.yours === "removed") {
+        entry.asks.push({ kind: "whole", name, text: change.text });
+      } else {
+        // Words alone sent to a table's name would take the place of all its rows (#4033).
+        throw new ChangeRefused("agents.propose.tableWords", name, null, {
+          rows: rowsShown(read.rows),
+          before: addBefore(read.at),
+        });
+      }
     } else if (found) {
       if (`${found.before}${found.after}`.trim() !== "") {
         throw new ChangeRefused("agents.propose.tableAndText", name);

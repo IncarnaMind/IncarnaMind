@@ -12,7 +12,7 @@ import { existsSync, lstatSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { getSchema } from "@tiptap/core";
+import { getSchema, type JSONContent } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
@@ -52,6 +52,7 @@ import {
 } from "../../src/shared/claimChecks";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { versionsWithLibrary } from "../../src/shared/libraryFacts";
+import { checkKeyOf } from "../../src/shared/markKeys";
 import { mindCheckOf, sentenceKey, writeMindCheck } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
 import { writeOpinionSentences } from "../../src/shared/opinions";
@@ -9249,7 +9250,9 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
         expect(page1Text).not.toMatch(/¶\d*$/);
         // Page 2 repeats the table's own name and its heading rows before its next rows (#3958).
         const p2Lines = page2Text.split("\n");
-        expect(p2Lines[0]).toBe(page1Text.split("\n").find((line) => /^¶\d+$/.test(line)));
+        expect(p2Lines[0]).toBe(
+          page1Text.split("\n").find((line) => /^¶\d+ \(table, \d+ rows\)$/.test(line)),
+        );
         expect(p2Lines[1]).toMatch(/^\| ¶\d+ Store \| ¶\d+ Region \| ¶\d+ Notes \|$/);
         expect(p2Lines[2]).toBe("| --- | --- | --- |");
         expect(p2Lines[3]).toMatch(/^\| ¶\d+ Store-\d{3} \|/);
@@ -9316,7 +9319,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       "| --- | --- |",
       ...pipeRows(Array.from({ length: 210 }, (_, at) => [`Store ${at + 1}`, `${at + 10}`])),
     ].join("\n");
-    const tableName = (markdown: string) => markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "";
+    const tableName = (markdown: string) => markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0] ?? "";
     const lastCell = (markdown: string) =>
       [...markdown.matchAll(/\| (¶\d+)✓? [^|]*\|$/gm)].at(-1)?.[1] ?? "";
     const statuses: string[] = [];
@@ -9416,7 +9419,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       let read = await readNamed(agent, mindId);
       const nameOf = (words: string) =>
         read.markdown.match(new RegExp(`(¶\\d+) ${words} \\|`))?.[1] ?? "";
-      const table = read.markdown.match(/^¶\d+$/m)?.[0] ?? "";
+      const table = read.markdown.match(/^¶\d+(?= \(table, )/m)?.[0] ?? "";
       await change(agent, mindId, read.version, [
         { paragraph: nameOf("Mill Cross"), remove: true },
         { paragraph: nameOf("17"), remove: true },
@@ -9444,7 +9447,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
 
     const [rowAndColumn = "", whole = ""] = readings;
     expect(rowAndColumn).toMatch(
-      /^¶3\n\| ¶4 Route \| ¶5 Drops \|\n\| --- \| --- \|\n\| ¶7 Eastbrook \| ¶8 23 \|\n\| ¶13 Saltgate \| ¶14 9 \|$/m,
+      /^¶3 \(table, 3 rows\)\n\| ¶4 Route \| ¶5 Drops \|\n\| --- \| --- \|\n\| ¶7 Eastbrook \| ¶8 23 \|\n\| ¶13 Saltgate \| ¶14 9 \|$/m,
     );
     expect(rowAndColumn).not.toContain("✗");
     expect(whole).toMatch(/^¶3✗$/m);
@@ -9469,7 +9472,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       }
       const first = await readNamed(agent, mindId);
       const heading = first.markdown.match(/^(¶\d+) ## Key figures$/m)?.[1] ?? "";
-      const table = first.markdown.match(/^¶\d+$/m)?.[0] ?? "";
+      const table = first.markdown.match(/^¶\d+(?= \(table, )/m)?.[0] ?? "";
       const cells = [...first.markdown.matchAll(/(¶\d+) [^|\n]+ \|/g)].map((each) => each[1]);
       const saltgate = ["Saltgate", "9"].map(
         (words) => first.markdown.match(new RegExp(`(¶\\d+) ${words} \\|`))?.[1] ?? "",
@@ -9639,7 +9642,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       structured<Proposed>(
         await change(agent, mindId, read.version, [
           {
-            paragraph: read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "",
+            paragraph: read.markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0] ?? "",
             text: "| Route | Drops |\n| --- | --- |\n| Saltgate | 9 |\n| Eastbrook | 23 |\n| Mill Cross | 17 |\n| Westmoor | 4 |",
           },
         ]),
@@ -9675,7 +9678,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       let read = await readNamed(agent, mindId);
       const sent = async (text: string) => {
         read = await readNamed(agent, mindId);
-        const paragraph = read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "";
+        const paragraph = read.markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0] ?? "";
         structured<Proposed>(await change(agent, mindId, read.version, [{ paragraph, text }]));
       };
       const removed = async (names: string[]) =>
@@ -9877,7 +9880,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
         structured<Proposed>(
           await change(agent, mindId, read.version, [
             {
-              paragraph: read.markdown.match(/^¶\d+(?=✓?$)/m)?.[0] ?? "",
+              paragraph: read.markdown.match(/^¶\d+(?=✓? \(table, )/m)?.[0] ?? "",
               text: "| Route | Drops | Vans | Hours |\n| --- | --- | --- | --- |\n| Eastbrook | 23 | 2 | 6 |\n| Saltgate | 9 | 1 | 3 |",
             },
           ]),
@@ -9971,7 +9974,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
     "¶4 - Train two more deckhands.",
     "¶5 - Book the slipway in March.",
     "¶6 The crew meets on Fridays.",
-    "¶7",
+    "¶7 (table, 2 rows)",
     "| ¶8 Item | ¶9 Cost |",
     "| --- | --- |",
     "| ¶10 Paint | ¶11 400 |",
@@ -10073,7 +10076,7 @@ describe("the names a run reads after its own change, in a Note's conversation (
   /** Each paragraph with words, by its name: a table's cells too. */
   const named = (lines: readonly string[]) =>
     lines.flatMap((line) =>
-      [...line.matchAll(/¶(\d+)[✓✗]? ([^|]+)/g)].map((match) => ({
+      [...line.matchAll(/¶(\d+)[✓✗]? (?!\(table, )([^|]+)/g)].map((match) => ({
         name: `¶${match[1]}`,
         words: (match[2] ?? "").trim(),
       })),
@@ -10312,7 +10315,14 @@ describe("the names a run reads after its own change, in a Note's conversation (
    * once for each script, which runs as the AI; the window applies what each request changed once
    * it ends. Returns the Note shown with what waits in it.
    */
-  async function conversations() {
+  async function conversations(
+    window: {
+      /** The window accepts each request's changes as the editor writes them, not through the core. */
+      editor?: boolean;
+      /** Done to the Note after each request, as a Check marking its sentences. */
+      after?: (client: MindClient) => void;
+    } = {},
+  ) {
     let script: ((ai: Ai) => Promise<void>) | null = null;
     let open: { mindId: string; client: MindClient } | null = null;
     let endApplied = true;
@@ -10352,13 +10362,20 @@ describe("the names a run reads after its own change, in a Note's conversation (
       return { kind: "finished", reply: "Done." };
     });
     const { core, harbourId, turns } = await written(run.adapter);
-    return async (texts: readonly string[], requests: readonly ((ai: Ai) => Promise<void>)[]) => {
+    return async (
+      texts: readonly (string | JSONContent)[],
+      requests: readonly ((ai: Ai) => Promise<void>)[],
+    ) => {
       const mind = await core.createMind({ title: "", folderId: harbourId });
       const client = await connectToMind(core, mind.id);
       writeMind(
         client,
         texts.map((text) =>
-          text === "" ? { type: "paragraph", attrs: { id: randomUUID() } } : note(text),
+          typeof text !== "string"
+            ? text
+            : text === ""
+              ? { type: "paragraph", attrs: { id: randomUUID() } }
+              : note(text),
         ),
       );
       await client.settled();
@@ -10377,17 +10394,215 @@ describe("the names a run reads after its own change, in a Note's conversation (
           },
           { timeout: 10_000 },
         );
-        await core.applyAskedChanges({
-          answerId: end.turnId,
-          mindId: mind.id,
-          requests: end.applied.map((change) => change.request),
-        });
+        const requests = end.applied.map((change) => change.request);
+        if (window.editor) {
+          writeAccepted(
+            client.doc,
+            new Set(requests),
+            "aside",
+            "tracked",
+            getSchema(noteExtensions()),
+          );
+        } else {
+          await core.applyAskedChanges({ answerId: end.turnId, mindId: mind.id, requests });
+        }
         await client.settled();
         endApplied = pendingProposals(client.blocks).length === 0;
+        window.after?.(client);
+        await client.settled();
       }
       return shownWithChanges(client);
     };
   }
+
+  const LARKMOOR = "Larkmoor: 9,300 of 9,684 operated. Fares held at 2.40.";
+
+  /**
+   * The AI writes a paragraph, rewrites a figure in it, then rewrites it again on the version that
+   * call returned, with no read between: the window accepts each request's changes as it ends.
+   */
+  const twiceOnItsOwnVersion = async (talk: Awaited<ReturnType<typeof conversations>>) => {
+    let version = "";
+    let third: { result?: Result; refusal?: string } = {};
+    const shown = await talk(
+      [""],
+      [
+        async (ai) => {
+          const read = await ai.read();
+          await ai.propose(read.version, [{ paragraph: "¶0+", text: LARKMOOR }]);
+        },
+        async (ai) => {
+          const read = await ai.read();
+          const second = await ai.propose(read.version, [
+            { paragraph: "¶1", text: "Larkmoor: 9,412 of 9,684 operated. Fares held at 2.40." },
+          ]);
+          version = String(second.result?.version ?? "");
+        },
+        async (ai) => {
+          third = await ai.propose(version, [
+            { paragraph: "¶1", text: "Larkmoor: 9,412 of 9,684 operated. Fares rose to 2.55." },
+          ]);
+        },
+      ],
+    );
+    return { third, shown: shown.filter((line) => line !== "") };
+  };
+
+  // protects=a change built on the version the AI's own last change returned lands after the window accepted that change through the editor, which writes the paragraph's runs again, and nothing else changed (#4033); fails_when=the window's accept joins the runs the change was written in and the next change is refused as changed by the User
+  it("takes a change on its own last version after the editor accepted the one before", async () => {
+    const talk = await conversations({ editor: true });
+    const { third, shown } = await twiceOnItsOwnVersion(talk);
+    expect(third.refusal).toBeUndefined();
+    expect(shown).toEqual(["Larkmoor: 9,412 of 9,684 operated. Fares rose to 2.55."]);
+  });
+
+  // protects=a Check's mark on the sentences of a change the window accepted leaves the version the AI's change returned true, so its next change on it lands (#4033); fails_when=the mark cuts the paragraph's runs and the next change is refused as changed by the User
+  it("takes a change on its own last version after a Check marked its sentences", async () => {
+    const talk = await conversations({
+      after: (client) => {
+        const text = client.blocks.get(0);
+        const words = text instanceof Y.XmlElement ? text.get(0) : null;
+        if (!(words instanceof Y.XmlText)) throw new Error("The paragraph has no text.");
+        client.doc.transact(() =>
+          words.format(0, 34, { [checkKeyOf("sentence-1")]: { verdict: "supported" } }),
+        );
+      },
+    });
+    const { third, shown } = await twiceOnItsOwnVersion(talk);
+    expect(third.refusal).toBeUndefined();
+    expect(shown).toEqual(["Larkmoor: 9,412 of 9,684 operated. Fares rose to 2.55."]);
+  });
+
+  const SAILINGS = [
+    ["Port", "Sailings"],
+    ["Larkmoor", "9,412"],
+    ["Brindle", "7,310"],
+    ["Kestrel", "5,002"],
+  ];
+  const tableOf = (rows: readonly (readonly string[])[]) =>
+    [
+      `| ${rows[0]?.join(" | ")} |`,
+      `| ${rows[0]?.map(() => "---").join(" | ")} |`,
+      ...rows.slice(1).map((row) => `| ${row.join(" | ")} |`),
+    ].join("\n");
+  /** A table the User wrote, as the editor keeps it. */
+  const usersTable = (rows: readonly (readonly string[])[]): JSONContent => ({
+    type: "table",
+    attrs: { id: randomUUID() },
+    content: rows.map((row, at) => ({
+      type: "tableRow",
+      content: row.map((cell) => ({
+        type: at === 0 ? "tableHeader" : "tableCell",
+        content: [note(cell)],
+      })),
+    })),
+  });
+  const tableWords = (name: string, before: string) =>
+    translate("en", "agents.propose.tableWords", { name, rows: "4 rows", before });
+
+  // protects=a sentence sent to the name of a table the AI just added, read on a line of its own, is refused with the three ways out, the table stays whole, and the sentence sent the way given lands before it (#4033); fails_when=the table's name reads like an empty paragraph and the sentence takes the place of every row while the answer says applied
+  it("refuses a sentence sent to a table's name, which the read marks as a table", async () => {
+    const talk = await conversations();
+    let read = "";
+    let sent: { result?: Result; refusal?: string } = {};
+    const shown = await talk(
+      ["Ferries ran late in March."],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          await ai.propose(first.version, [{ paragraph: "¶1+", text: tableOf(SAILINGS) }]);
+          const again = await ai.read();
+          read = again.markdown;
+          sent = await ai.propose(again.version, [
+            { paragraph: "¶2", text: "The table gives the sailings by port." },
+          ]);
+          await ai.propose(again.version, [
+            { paragraph: "¶1+", text: "The table gives the sailings by port." },
+          ]);
+        },
+      ],
+    );
+    expect(read).toContain("¶2✓ (table, 4 rows)\n| ¶3✓ Port | ¶4✓ Sailings |");
+    expect(sent.refusal).toBe(tableWords("¶2", "¶1+"));
+    expect(shown).toEqual([
+      "Ferries ran late in March.",
+      "The table gives the sailings by port.",
+      ...SAILINGS.flat(),
+    ]);
+  });
+
+  // protects=a table sent whole to a table's name still replaces it, and the answer says which of the rows read went with it (#4033); fails_when=the guard refuses a table, or the cells of a dropped row go without a word
+  it("replaces a table by a table and says which paragraphs went", async () => {
+    const talk = await conversations();
+    let sent: { result?: Result; refusal?: string } = {};
+    const shown = await talk(
+      ["Ferries ran late in March."],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          await ai.propose(first.version, [{ paragraph: "¶1+", text: tableOf(SAILINGS) }]);
+        },
+        async (ai) => {
+          const read = await ai.read();
+          sent = await ai.propose(read.version, [
+            { paragraph: "¶2", text: tableOf(SAILINGS.slice(0, 3)) },
+          ]);
+        },
+      ],
+    );
+    expect(sent.refusal).toBeUndefined();
+    expect(sent.result?.removed).toBe(
+      translate("en", "agents.propose.alsoTookOut.other", { count: 2, names: "¶9 to ¶10" }),
+    );
+    expect(shown).toEqual(["Ferries ran late in March.", ...SAILINGS.slice(0, 3).flat()]);
+  });
+
+  // protects=taking a table out by its name says in the answer that the table and its rows went, so "applied" hides nothing (#4033); fails_when=the answer says applied and nothing of the rows that went
+  it("says a table taken out by its name went with its rows", async () => {
+    const talk = await conversations();
+    let sent: { result?: Result; refusal?: string } = {};
+    const shown = await talk(
+      ["Ferries ran late in March."],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          await ai.propose(first.version, [{ paragraph: "¶1+", text: tableOf(SAILINGS) }]);
+        },
+        async (ai) => {
+          const read = await ai.read();
+          sent = await ai.propose(read.version, [{ paragraph: "¶2", remove: true }]);
+        },
+      ],
+    );
+    expect(sent.result?.removed).toBe(
+      translate("en", "agents.propose.tableTakenOut", { name: "¶2", rows: "4 rows" }),
+    );
+    expect(shown).toEqual(["Ferries ran late in March."]);
+  });
+
+  // protects=a table the User wrote is guarded as the AI's own is: a sentence to its name is refused with the three ways out, and taking it out waits for the User (#4033); fails_when=a sentence sent to the User's table replaces it, or its removal applies unasked
+  it("guards a table the User wrote the same way", async () => {
+    const talk = await conversations();
+    let read = "";
+    let sent: { result?: Result; refusal?: string } = {};
+    let removed: { result?: Result; refusal?: string } = {};
+    await talk(
+      ["Ferries ran late in March.", usersTable(SAILINGS)],
+      [
+        async (ai) => {
+          const first = await ai.read();
+          read = first.markdown;
+          sent = await ai.propose(first.version, [
+            { paragraph: "¶2", text: "The table gives the sailings by port." },
+          ]);
+          removed = await ai.propose(first.version, [{ paragraph: "¶2", remove: true }]);
+        },
+      ],
+    );
+    expect(read).toContain("¶2 (table, 4 rows)\n|");
+    expect(sent.refusal).toBe(tableWords("¶2", "¶1+"));
+    expect(removed.result?.status).toBe("waiting");
+  });
 
   const FIVE = [
     "Alpha sails at noon.",
