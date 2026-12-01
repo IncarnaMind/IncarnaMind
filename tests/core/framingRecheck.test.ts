@@ -68,6 +68,41 @@ const PLANS = new Proxy({} as Record<string, Plan>, {
 const structured = <T>(result: unknown): T =>
   (result as { structuredContent: T }).structuredContent;
 
+/**
+ * A later build's reading of what frames a sentence, standing in for its code: "otherwise" reads
+ * every heading otherwise, "fails" fails on ALDER's line.
+ */
+const laterBuild = vi.hoisted(() => ({
+  reading: "as-built" as "as-built" | "otherwise" | "fails",
+}));
+
+vi.mock("../../src/core/answers/checks/figureOccurrences", async (built) => {
+  const real = await built<typeof import("../../src/core/answers/checks/figureOccurrences")>();
+  return {
+    ...real,
+    sentenceContext: (...args: Parameters<typeof real.sentenceContext>) => {
+      if (laterBuild.reading === "fails" && args[0].toString().includes(ALDER)) {
+        throw new Error("This build can't read what frames ALDER's line.");
+      }
+      const context = real.sentenceContext(...args);
+      return laterBuild.reading === "otherwise" && context.frame?.heading
+        ? {
+            ...context,
+            frame: { ...context.frame, heading: `${context.frame.heading} (read again)` },
+          }
+        : context;
+    },
+  };
+});
+
+/** The reading of what frames a sentence is `reading` until the test ends. */
+function readingIs(reading: typeof laterBuild.reading) {
+  laterBuild.reading = reading;
+  onTestFinished(() => {
+    laterBuild.reading = "as-built";
+  });
+}
+
 interface Drawn {
   task?: string;
   frames?: ({ id: number } & SentenceFrame)[];
@@ -1137,6 +1172,99 @@ describe("Home's row for a Note says what the Note says (#3986)", () => {
     await core.deleteMind(it.mindId);
     await core.restore([{ kind: "mind", id: it.mindId }]);
     expect(await homeRow(core, it.mindId, folderId)).toEqual({ ...before, waited: false });
+  });
+
+  // protects=what the core kept for Home's row stands only for the build that worked it out: after an update whose code reads what frames a sentence otherwise, the row waits, then says what the Note says, closed or open (#3986); fails_when=the row shows the green tick and Checked from the earlier build's answer while the Note says its sentences need a new check
+  test("after an update that reads what frames a sentence otherwise: the row waits, then says what the Note says", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    await core.closeMind(it.mindId);
+    expect(await homeRow(core, it.mindId, folderId)).toMatchObject(ROW_CHECKED);
+    await core.close();
+
+    readingIs("otherwise");
+    const updated = startCore(dataDir, { build: "the next build" });
+    onTestFinished(() => updated.close());
+    expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(3),
+      waited: true,
+    });
+    const client = await connectToMind(updated, it.mindId);
+    const note = await seenIn({ ...it.on, core: updated }, it.mindId, client, "en");
+    expect(note.button).toMatchObject({ words: "Check", title: "3 sentences not checked yet" });
+    expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(3),
+      waited: false,
+    });
+  });
+
+  // protects=a new build with nothing else changed works each Note's row out once in the background and then shows it as before (#3986); fails_when=the row waits for ever, waits again on the next read, or says otherwise than before the update
+  test("after an update that reads every Note the same: the row waits once, then shows as before", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    await core.closeMind(it.mindId);
+    expect(await homeRow(core, it.mindId, folderId)).toMatchObject(ROW_CHECKED);
+    await core.close();
+
+    const updated = startCore(dataDir, { build: "the next build" });
+    onTestFinished(() => updated.close());
+    expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
+      ...ROW_CHECKED,
+      waited: true,
+    });
+    expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
+      ...ROW_CHECKED,
+      waited: false,
+    });
+  });
+
+  // protects=what was kept for a Note's row and can't be read is logged with the Note's id and worked out again, never read as nothing needing a new check (#3986); fails_when=the row shows Checked, waits for ever, or nothing is logged
+  test("what was kept for the row can't be read: it is logged and worked out again", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    await core.close();
+    inDatabase(dataDir, (db) => {
+      db.run("UPDATE mind_reframed_results SET results = ? WHERE mind_id = ?", ["{", it.mindId]);
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+
+    const reopened = startCore(dataDir);
+    onTestFinished(() => reopened.close());
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(2),
+      waited: true,
+    });
+    expect(logged.mock.calls.map(([error]) => String(error))).toContainEqual(
+      expect.stringContaining(`Mind ${it.mindId}: what was kept`),
+    );
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({ waited: false });
+  });
+
+  // protects=reading one open Note's frames failing costs only that Note's row, which waits and is tried again on a later read, while every other row keeps its state (#3986); fails_when=the whole batch of rows fails, the failing Note's row shows Checked, or it is never tried again
+  test("one open Note's frames can't be read: only its row waits, and a later read tries again", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const other = await checkedNote(it.on, OUTSIDE, ["## Pellin", CEDAR].join("\n\n"), "Pellin");
+    const { core } = it.on;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+
+    readingIs("fails");
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    const read = await core.readMindContents([it.mindId, other.mindId]);
+    expect(read.map(({ mindId, judged }) => [mindId, judged === null])).toEqual([
+      [it.mindId, true],
+      [other.mindId, false],
+    ]);
+    expect(logged.mock.calls.map(([error]) => String(error))).toContainEqual(
+      expect.stringContaining(`Mind ${it.mindId}:`),
+    );
+
+    laterBuild.reading = "as-built";
+    expect(await homeRow(core, it.mindId, it.on.folderId)).toMatchObject(rowWaiting(2));
   });
 });
 

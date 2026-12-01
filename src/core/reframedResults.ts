@@ -12,21 +12,16 @@ export type ReframedResults = Readonly<Record<string, JudgedWith>>;
 /** The record a result keeps of what it was judged with, as a stored row writes it. */
 const JUDGED_WITH = "judgedWith";
 
-/** What the results were worked out from: the Note's stored rows, and what of its title frames. */
-const digestOf = (storedKey: string, title: string) =>
-  createHash("sha256")
-    .update(JSON.stringify([storedKey, framingTitle(title)]))
-    .digest("base64url")
-    .slice(0, 22);
+/**
+ * How many times one session works a Note's results out again after it failed, while the Note is
+ * stored as it was: each failure is logged, and its row waits meanwhile.
+ */
+const TRIES = 3;
 
-function readResults(text: string): ReframedResults | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (!isRecord(value)) return null;
+/** The results kept; throws when what was kept can't be read. */
+function readResults(text: string): ReframedResults {
+  const value: unknown = JSON.parse(text);
+  if (!isRecord(value)) throw new Error("What was kept isn't a record of results.");
   const results: Record<string, JudgedWith> = {};
   for (const [id, judged] of Object.entries(value)) {
     const read = readJudgedWith(judged);
@@ -45,6 +40,11 @@ function readResults(text: string): ReframedResults | null {
 export function createReframedResults(options: {
   db: Database;
   now: () => string;
+  /**
+   * This build's identity (`CoreAdapters.build`): what one build worked out, another works out
+   * again, since its code may read what frames a sentence otherwise.
+   */
+  build: string;
   content: Pick<MindContent, "storedKey" | "isLoaded" | "peek" | "storedHolds" | "inspectStored">;
   /** The Note's title, or null once it is deleted. */
   title(mindId: string): string | null;
@@ -53,11 +53,30 @@ export function createReframedResults(options: {
 }) {
   const { db, now, content } = options;
   const waiting = new Set<string>();
-  const failed = new Set<string>();
+  /** Each Note whose results failed to be worked out, as it was stored then, and how often. */
+  const failed = new Map<string, { key: string; tries: number }>();
   let working = false;
   let closed = false;
 
+  /** What the results were worked out from: this build, the Note's stored rows and its title. */
+  const digestOf = (storedKey: string, title: string) =>
+    createHash("sha256")
+      .update(JSON.stringify([options.build, storedKey, framingTitle(title)]))
+      .digest("base64url")
+      .slice(0, 22);
+
+  const failedOn = (mindId: string, key: string, error: unknown, doing: string) => {
+    const before = failed.get(mindId);
+    failed.set(mindId, { key, tries: before?.key === key ? before.tries + 1 : 1 });
+    options.reportError(new Error(`Mind ${mindId}: ${doing} failed`, { cause: error }));
+  };
+  const givenUp = (mindId: string, key: string) => {
+    const failure = failed.get(mindId);
+    return failure !== undefined && failure.key === key && failure.tries >= TRIES;
+  };
+
   const store = (mindId: string, key: string, results: ReframedResults) => {
+    failed.delete(mindId);
     const at = now();
     db.run(
       `INSERT INTO mind_reframed_results (id, mind_id, stored_key, results, created_at, updated_at)
@@ -74,7 +93,17 @@ export function createReframedResults(options: {
       "SELECT stored_key, results FROM mind_reframed_results WHERE mind_id = ? AND deleted_at IS NULL",
       [mindId],
     );
-    return row?.stored_key === key ? readResults(row.results) : null;
+    if (row?.stored_key !== key) return null;
+    try {
+      return readResults(row.results);
+    } catch (error) {
+      options.reportError(
+        new Error(`Mind ${mindId}: what was kept of its results' frames for Home can't be read`, {
+          cause: error,
+        }),
+      );
+      return null;
+    }
   };
 
   const workedOut = (title: string) => (blocks: Parameters<typeof reframedNow>[0]) =>
@@ -84,25 +113,24 @@ export function createReframedResults(options: {
     const title = options.title(mindId);
     const storedKey = content.storedKey(mindId);
     if (title === null || storedKey === null) return;
+    const key = digestOf(storedKey, title);
     let results: ReframedResults;
     try {
       results = await content.inspectStored(mindId, async ({ blocks }) => workedOut(title)(blocks));
     } catch (error) {
-      failed.add(mindId);
-      options.reportError(
-        new Error(`Mind ${mindId}: working out its results' frames for Home failed`, {
-          cause: error,
-        }),
-      );
+      failedOn(mindId, key, error, "working out its results' frames for Home");
       return;
     }
     if (closed) return;
     // Stored to or renamed while it was read: what it read may not be what is stored.
-    if (content.storedKey(mindId) !== storedKey || options.title(mindId) !== title) {
-      wait(mindId);
+    const nowTitle = options.title(mindId);
+    const nowStored = content.storedKey(mindId);
+    if (nowTitle === null || nowStored === null) return;
+    if (nowStored !== storedKey || nowTitle !== title) {
+      wait(mindId, digestOf(nowStored, nowTitle));
       return;
     }
-    store(mindId, digestOf(storedKey, title), results);
+    store(mindId, key, results);
     options.known(mindId);
   };
 
@@ -118,45 +146,73 @@ export function createReframedResults(options: {
     }
   };
 
-  const wait = (mindId: string) => {
-    if (closed || failed.has(mindId)) return;
+  const wait = (mindId: string, key: string) => {
+    if (closed || givenUp(mindId, key)) return;
     waiting.add(mindId);
     if (!working) void work();
+  };
+
+  const resultsOf = (mindId: string): ReframedResults | null => {
+    const title = options.title(mindId);
+    if (title === null) return {};
+    const storedKey = content.storedKey(mindId);
+    const key = storedKey === null ? null : digestOf(storedKey, title);
+    const known = key === null ? null : kept(mindId, key);
+    if (known) return known;
+    if (key !== null && givenUp(mindId, key)) return null;
+    if (content.isLoaded(mindId)) {
+      try {
+        const results = content.peek(mindId, workedOut(title));
+        if (key !== null) store(mindId, key, results);
+        return results;
+      } catch (error) {
+        if (key === null) throw error;
+        failedOn(mindId, key, error, "working out its open results' frames for Home");
+        return null;
+      }
+    }
+    if (key === null) return null;
+    if (!content.storedHolds(mindId, JUDGED_WITH)) {
+      store(mindId, key, {});
+      return {};
+    }
+    wait(mindId, key);
+    return null;
   };
 
   return {
     /**
      * The Note's results that read otherwise now, as stored; null while they are worked out, which
-     * `known` tells of.
+     * `known` tells of, or when that failed: tried again on a later read, `TRIES` times at most.
      */
     of(mindId: string): ReframedResults | null {
-      const title = options.title(mindId);
-      if (title === null) return {};
-      const storedKey = content.storedKey(mindId);
-      const key = storedKey === null ? null : digestOf(storedKey, title);
-      const known = key === null ? null : kept(mindId, key);
-      if (known) return known;
-      if (content.isLoaded(mindId)) {
-        const results = content.peek(mindId, workedOut(title));
-        if (key !== null) store(mindId, key, results);
-        return results;
+      try {
+        return resultsOf(mindId);
+      } catch (error) {
+        options.reportError(
+          new Error(`Mind ${mindId}: reading its results' frames for Home failed`, {
+            cause: error,
+          }),
+        );
+        return null;
       }
-      if (key !== null && !content.storedHolds(mindId, JUDGED_WITH)) {
-        store(mindId, key, {});
-        return {};
-      }
-      wait(mindId);
-      return null;
     },
 
     /** Works the Note's results out from what is stored of it, once its changes are stored. */
     keep(mindId: string): void {
-      const title = options.title(mindId);
-      const storedKey = content.storedKey(mindId);
-      if (title === null || storedKey === null) return;
-      const key = digestOf(storedKey, title);
-      if (kept(mindId, key)) return;
-      store(mindId, key, content.peek(mindId, workedOut(title)));
+      let key: string | null = null;
+      try {
+        const title = options.title(mindId);
+        const storedKey = content.storedKey(mindId);
+        if (title === null || storedKey === null) return;
+        key = digestOf(storedKey, title);
+        if (kept(mindId, key)) return;
+        store(mindId, key, content.peek(mindId, workedOut(title)));
+      } catch (error) {
+        // Its row is worked out when it is read next, as for a Note nothing was kept of.
+        if (key !== null) failedOn(mindId, key, error, "keeping its results' frames for Home");
+        else options.reportError(error);
+      }
     },
 
     /** The Note's stored rows were compacted: what was worked out from them still holds. */

@@ -1098,6 +1098,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const reframed = createReframedResults({
     db,
     now,
+    build: adapters.build,
     content,
     title: (mindId) => {
       try {
