@@ -8838,6 +8838,12 @@ export const en = {
     "{count} more Documents to show: call search with the same phrases and from {from}.",
   "agents.search.phrasesClipped":
     "Not every sentence found in “{document}” fit: more counts the rest; longer phrases find fewer.",
+  "agents.search.phrasesUnsearched.one":
+    "Phrase {first} of the {given} given was not searched: one call searches {phrases} phrases, {sentences} sentences in all. Search it in another call.",
+  "agents.search.phrasesUnsearched.other":
+    "Phrases {first} to {last} of the {given} given were not searched: one call searches {phrases} phrases, {sentences} sentences in all. Search them in another call.",
+  "agents.search.phraseInPart":
+    "Only the first {sentences} sentences of phrase {phrase} were searched: one call searches {sentences} sentences in all. Search the rest of it in another call.",
   "agents.search.phrasesForgotten":
     "The pages before this one aren’t kept any more, as after many other searches: call search with the same phrases from 0 again.",
   "agents.search.phrasesNone":

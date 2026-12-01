@@ -8273,6 +8273,12 @@ export const zhCN = {
     "还有 {count} 个文档未列出：请用相同的 phrases 并把 from 设为 {from} 再次调用 search。",
   "agents.search.phrasesClipped":
     "“{document}”中找到的句子没有全部放下：more 是其余的句数；用更长的短语可以找得更少。",
+  "agents.search.phrasesUnsearched.one":
+    "给出的 {given} 个短语中，第 {first} 个没有搜索：一次调用最多搜索 {phrases} 个短语，合计不超过 {sentences} 句。请在另一次调用中搜索这个短语。",
+  "agents.search.phrasesUnsearched.other":
+    "给出的 {given} 个短语中，第 {first} 至第 {last} 个没有搜索：一次调用最多搜索 {phrases} 个短语，合计不超过 {sentences} 句。请在另一次调用中搜索这些短语。",
+  "agents.search.phraseInPart":
+    "第 {phrase} 个短语只搜索了前 {sentences} 句：一次调用最多搜索 {sentences} 句。请在另一次调用中搜索其余的句子。",
   "agents.search.phrasesForgotten":
     "这一页之前的各页已不再保留，例如在多次其他搜索之后：请用相同的 phrases 从 0 重新调用 search。",
   "agents.search.phrasesNone":
