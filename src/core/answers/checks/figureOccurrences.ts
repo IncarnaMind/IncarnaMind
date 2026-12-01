@@ -743,7 +743,8 @@ function chainOf(heading: Y.XmlElement, read: SectionsRead): Chain {
  * its first heading. A sibling section's lines aren't its, nor is a table or chart above, with its
  * caption, which states its own cells' units, nor a Block the User left out of what a model is
  * sent. Lines are read up to a bound, nearest first; the headings above always are. Without
- * `ownLines`, the nearest section's lines aren't read and take none of the bound.
+ * `ownLines`, the Block's own section's lines aren't read and take none of the bound. A heading's
+ * own section is below it: every section above it is one it is in.
  */
 function sectionsAbove(
   block: Y.XmlElement,
@@ -754,10 +755,11 @@ function sectionsAbove(
   let chain: Chain;
   if (block.nodeName === "heading") chain = chainOf(block, read);
   else {
-    const { heading, lines } = upOf(block, read);
-    const above = heading ? chainOf(heading, read) : NOTHING_ABOVE;
-    chain = heading
-      ? { sections: [{ heading, lines }, ...above.sections], first: above.first }
+    const up = upOf(block, read);
+    const lines = ownLines ? up.lines : null;
+    const above = up.heading ? chainOf(up.heading, read) : NOTHING_ABOVE;
+    chain = up.heading
+      ? { sections: [{ heading: up.heading, lines }, ...above.sections], first: above.first }
       : { sections: [], first: lines };
   }
   let room = ABOVE_CHARACTERS;
@@ -770,15 +772,12 @@ function sectionsAbove(
     }
     return kept;
   };
-  const sections = chain.sections.map(({ heading, lines }, index): SectionAbove => {
+  const sections = chain.sections.map(({ heading, lines }): SectionAbove => {
     const text = leftOut(heading) ? "" : headingWords(heading);
-    return {
-      heading: skipTitle !== "" && text === skipTitle ? "" : text,
-      lines: index === 0 && !ownLines ? [] : bounded(lines),
-    };
+    return { heading: skipTitle !== "" && text === skipTitle ? "" : text, lines: bounded(lines) };
   });
   // Lines before the first heading open the whole Note.
-  return [...sections, { lines: sections.length === 0 && !ownLines ? [] : bounded(chain.first) }];
+  return [...sections, { lines: bounded(chain.first) }];
 }
 
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
@@ -1125,8 +1124,9 @@ export function sentenceContext(
   const skipTitle = title.trim();
   const anchor = outerList ?? block;
   // Own-section prose lines frame lists and tables (multi-paragraph lead-ins); outer-section
-  // opening lines and lines before the first heading frame every sentence under a heading.
-  // Whether they count is the anchor's own, so what `read` keeps for it serves every sentence.
+  // opening lines and lines before the first heading frame every sentence under a heading, and
+  // the heading itself. Whether they count is the anchor's own, so what `read` keeps for it
+  // serves every sentence.
   const ownLines = LISTS.has(anchor.nodeName) || anchor.nodeName === "table";
   const sections = read?.sections.get(anchor) ?? sectionsAbove(anchor, skipTitle, read, ownLines);
   read?.sections.set(anchor, sections);
