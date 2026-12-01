@@ -75,9 +75,9 @@ const nextSentences = (given: boolean) =>
   ` Its result gives the note's next sentences, with their own task${given ? " and Passages" : ""}, while any are left: judge them the same way and report them with their task, until it gives none.`;
 
 /**
- * What a page of sentences carries in place of the rules once this connection was given them in
- * the check (#3948), so that a model without them knows it and asks for them again; in a check of
- * every sentence again, that call says so, or it would start a check of the rest.
+ * What the page of a sentence too long to come beside the rules carries in place of them, just
+ * after they came alone (#3948), so that a model without them knows it and asks for them again; in
+ * a check of every sentence again, that call says so, or it would start a check of the rest.
  */
 export const rulesGivenLine = (again = false): string =>
   `Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call \`check_mind_yourself\` with this \`task\`${again ? " and `again: true`" : ""}: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them, or starts the check over if IncarnaMind no longer holds it.`;

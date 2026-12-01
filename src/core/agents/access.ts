@@ -943,6 +943,20 @@ type DirectPage<R> =
       ) => P;
     };
 
+/**
+ * Where a check page goes, for what it says of the rules (#3948): to a call, to the call just after
+ * the rules came alone, or in a report's result.
+ */
+type RulesWay = "call" | "afterAlone" | "handed";
+
+/** Sentences of a report's task its result's page gives first, to report again (#3948). */
+interface Redo {
+  /** By sentence id: given no result, or a supported or contradicted one IncarnaMind couldn't confirm. */
+  why: ReadonlyMap<string, "unreported" | "unconfirmed">;
+  /** By sentence id, what the working or run the report gave for it got wrong. */
+  problems: ReadonlyMap<string, readonly string[]>;
+}
+
 /** Code to run over a sheet's or CSV file's rows, or the Library's lists, as `run_analysis` takes it. */
 export interface AgentAnalysisInput {
   title?: string;
@@ -1126,12 +1140,6 @@ export const MAX_CHECKS_AN_HOUR = 20;
 /** The most results one `report_check` takes: more than a Note an agent writes holds. */
 const MAX_REPORTED_SENTENCES = 2000;
 
-/**
- * How many tokens of our results a connection is given after a check's rules before its next page
- * carries them again (#3948): a bound on a compaction or clearing of old results the AI's app
- * does without telling us.
- */
-const RULES_KEPT_TOKENS = 30_000;
 /** The call for the next sentences, which in a check of every sentence again must say so. */
 const callFor = (again: boolean) =>
   again ? "check_mind_yourself (again: true)" : "check_mind_yourself";
@@ -2868,33 +2876,29 @@ export function createAgentAccess(
     "publish_canvas",
     "update_canvas",
   ]);
-  /** Tokens of every result this connection gave, to tell how far back a check's rules are. */
-  let givenTokens = 0;
-  /** By Note, the rules this connection was last given in its check, and `givenTokens` just after. */
-  const rulesGiven = new Map<string, { rules: JudgingRules; at: number }>();
+  /** By Note, the rules this connection was last given in its check. */
+  const rulesGiven = new Map<string, JudgingRules>();
   /** Notes whose last check result to this connection was their rules alone (#3948). */
   const rulesAlone = new Set<string>();
   /**
-   * What a page of a check of `mindId` says of the rules: with `mayLeaveOut` (a report's result, or
-   * the call just after the rules came alone), only `RULES_GIVEN` when this connection was given
-   * rules that cover the page within the last `RULES_KEPT_TOKENS`; else the rules, as `sent`.
+   * What a page of a check of `mindId` says of the rules (#3948): the rules, as `sent`, but on the
+   * page just after they came alone, which says only `RULES_GIVEN` when they cover it. A model
+   * whose app dropped earlier results unseen still has them in front of it; a page in a report's
+   * result says the rules this connection was given are the same.
    */
   const howFor = (
     mindId: string,
     need: JudgingRules,
-    mayLeaveOut: boolean,
+    way: RulesWay,
   ): { how: string; sent?: JudgingRules } => {
-    const last = rulesGiven.get(mindId)?.rules;
+    const last = rulesGiven.get(mindId);
     const same = last?.given === need.given && last.folderId === need.folderId;
     const covers =
       same &&
       (!need.framed || last.framed) &&
       (!need.sheets || last.sheets) &&
       (!need.notRead || last.notRead);
-    const at = rulesGiven.get(mindId)?.at ?? 0;
-    if (covers && mayLeaveOut && givenTokens - at <= RULES_KEPT_TOKENS) {
-      return { how: RULES_GIVEN };
-    }
+    if (covers && way === "afterAlone") return { how: RULES_GIVEN };
     const sent =
       same && last
         ? {
@@ -2904,7 +2908,11 @@ export function createAgentAccess(
             notRead: need.notRead || last.notRead,
           }
         : need;
-    return { how: rulesText(sent), sent };
+    const how = rulesText(sent);
+    return {
+      how: covers && way === "handed" ? `${t("agents.check.rulesRepeated")}\n${how}` : how,
+      sent,
+    };
   };
 
   /**
@@ -2986,10 +2994,7 @@ export function createAgentAccess(
       const bounded = RAW_BEFORE_TELL.has(tool)
         ? done.result
         : (fitResult(done.result as object) as T);
-      givenTokens += resultSize(bounded as object).tokens;
-      if (done.rules?.sent) {
-        rulesGiven.set(done.rules.mindId, { rules: done.rules.sent, at: givenTokens });
-      }
+      if (done.rules?.sent) rulesGiven.set(done.rules.mindId, done.rules.sent);
       if (done.rules?.alone) rulesAlone.add(done.rules.mindId);
       record(
         "done",
@@ -4934,6 +4939,29 @@ export function createAgentAccess(
       { count, given, task },
     );
   };
+  /** A report's sentences to report again, by the ids its task gave them (`byNumber`). */
+  const redoOf = (
+    byNumber: ReadonlyMap<number, string> | undefined,
+    unreported: readonly number[],
+    unconfirmed: readonly number[],
+    workings: readonly { n: number; problem: string }[],
+  ): Redo => {
+    const why = new Map<string, "unreported" | "unconfirmed">();
+    for (const n of unreported) {
+      const id = byNumber?.get(n);
+      if (id !== undefined) why.set(id, "unreported");
+    }
+    for (const n of unconfirmed) {
+      const id = byNumber?.get(n);
+      if (id !== undefined) why.set(id, "unconfirmed");
+    }
+    const problems = new Map<string, string[]>();
+    for (const { n, problem } of workings) {
+      const id = byNumber?.get(n);
+      if (id !== undefined && why.has(id)) problems.set(id, [...(problems.get(id) ?? []), problem]);
+    }
+    return { why, problems };
+  };
   const sentenceIdOf = (each: {
     n: number;
     text: string;
@@ -5152,10 +5180,10 @@ export function createAgentAccess(
   /**
    * The next page of a check of `mind` its own AI was asked for in chat (#3342), as
    * `check_mind_yourself` gives it, or as `report_check` hands it on `around` what the report
-   * says (#3948). A sentence that fits only on a page of its own without the rules waits for one:
-   * the rules go alone before it, or the report says to call for it. With `lead`, the page first
-   * says what that check gave out and the results of it that stand: this check's, or the plain one
-   * a check of every sentence again begins over.
+   * says (#3948). A sentence that fits only on a page of its own waits for one: the rules go alone
+   * before it, or the report says to call for it. With `lead`, the page first says what that check gave out and the
+   * results of it that stand: this check's, or the plain one a check of every sentence again
+   * begins over. With `redo`, a report's sentences to report again come first, and it says so.
    */
   const directPage = <R extends object>(
     pairing: AdmittedPairing,
@@ -5164,9 +5192,10 @@ export function createAgentAccess(
     scopeMindId: string,
     notRead: string | null,
     runKey: string,
-    mayLeaveOut: boolean,
+    way: RulesWay,
     lead: DirectCheck | null,
     around: (page: AgentCheckTask) => R,
+    redo?: Redo,
   ): DirectPage<R> => {
     const found = deps.checkTask(
       mind.id,
@@ -5190,9 +5219,15 @@ export function createAgentAccess(
     } = found.value;
     const check = directCheck(pairing.id, mind.id);
     const doneInAgain = every ? check.again : undefined;
-    const pendingSentences = doneInAgain
+    const inOrder = doneInAgain
       ? allSentences.filter((each) => !doneInAgain.ids.has(sentenceIdOf(each)))
       : allSentences;
+    const pendingSentences = redo
+      ? [
+          ...inOrder.filter((each) => redo.why.has(sentenceIdOf(each))),
+          ...inOrder.filter((each) => !redo.why.has(sentenceIdOf(each))),
+        ]
+      : inOrder;
     if (doneInAgain && pendingSentences.length === 0) doneInAgain.done = true;
     // A landed result stands while its sentence is in the Note as it was judged and isn't still to
     // judge: an edit gives the sentence another id, and a changed Document gives it again.
@@ -5282,9 +5317,42 @@ export function createAgentAccess(
           sheets: sheets !== undefined && sheets.length > 0,
           notRead: notRead !== null,
         },
-        mayLeaveOut,
+        way,
       );
       const rules: { how: string; sent?: JudgingRules } = howTo.sent ? howTo : { how: pointer };
+      // Named by their numbers on this page, so a model that left them out sees them (#3948).
+      const redoLead = (list: typeof pendingSentences): string | undefined => {
+        if (!redo) return undefined;
+        const line = (
+          why: "unreported" | "unconfirmed",
+          keys: readonly [MessageKey, MessageKey],
+        ) => {
+          const ns = list.flatMap((each) =>
+            redo.why.get(sentenceIdOf(each)) === why ? [each.n] : [],
+          );
+          return ns.length === 0
+            ? []
+            : [
+                t(ns.length === 1 ? keys[0] : keys[1], {
+                  sentences: unitsOf(ns.map(String), deps.language()),
+                }),
+              ];
+        };
+        const lines = [
+          ...line("unreported", [
+            "agents.check.redoUnreported.one",
+            "agents.check.redoUnreported.other",
+          ]),
+          ...line("unconfirmed", [
+            "agents.check.redoUnconfirmed.one",
+            "agents.check.redoUnconfirmed.other",
+          ]),
+          ...list.flatMap((each) =>
+            (redo.problems.get(sentenceIdOf(each)) ?? []).map((problem) => `${each.n}: ${problem}`),
+          ),
+        ];
+        return lines.length > 0 ? lines.join("\n") : undefined;
+      };
       const tooLongText = (count: number) =>
         count > 0
           ? t(
@@ -5413,17 +5481,21 @@ export function createAgentAccess(
           sheetsNext: number | undefined,
           sheetNotes: readonly string[],
           how = rules.how,
-        ) =>
-          buildTask(
-            eligible.slice(0, count),
+        ) => {
+          const list = eligible.slice(0, count);
+          // The page just after the rules came alone is a call's, which no report leads.
+          const first = how === pointer ? undefined : redoLead(list);
+          return buildTask(
+            list,
             eligible.length - count,
             eligible.length,
             useSheets,
             sheetsNext,
             sheetNotes,
             tooLongItems.length,
-            how,
+            first === undefined ? how : `${first}\n${how}`,
           );
+        };
         const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number => {
           if (!sheets || sheets.length === 0) {
             return fitWhile(eligible.length, (count) =>
@@ -5449,10 +5521,12 @@ export function createAgentAccess(
         const shownCount = fitting(rules.how, around);
         if (shownCount === 0) {
           // Too long beside the rules or a report, it may still fit a page of its own.
-          if (fitting(pointer, (page) => page) > 0) {
-            if (!rules.sent) {
-              return { kind: "waits", ...(tooLongNotice !== undefined && { tooLongNotice }) };
-            }
+          const ownPage = fitting(pointer, (page) => page) > 0;
+          // A report's result never carries the rules alone: the next call has room for them.
+          if (ownPage && way === "handed") {
+            return { kind: "waits", ...(tooLongNotice !== undefined && { tooLongNotice }) };
+          }
+          if (ownPage && rules.sent) {
             if (!check.tasks.has(task)) check.tasks.set(task, new Map());
             return {
               kind: "alone",
@@ -10117,6 +10191,15 @@ export function createAgentAccess(
           }
           const sheetsFrom = input?.sheetsFrom;
           if (sheetsFrom !== undefined) {
+            const sheetsNow = deps.checkSheets?.(
+              mind.id,
+              checkReach(pairing),
+              libraryVersionOf(pairing, scopeMindId),
+            );
+            // Models have taken sheetsFrom for paging an ordinary Note's sentences (#3948).
+            if (sheetsNow?.ok && sheetsNow.value.sheets.length === 0) {
+              throw new AgentRefusedError("invalid", t("agents.check.sheetsFromNotWorkbook"));
+            }
             const share = grant?.kind === "check" ? grant.share : undefined;
             const requestedTask =
               typeof input?.task === "string" && input.task.trim() !== ""
@@ -10241,7 +10324,7 @@ export function createAgentAccess(
                     ...holds,
                     notRead: checkNotRead !== null,
                   },
-                  afterAlone,
+                  afterAlone ? "afterAlone" : "call",
                 );
                 sent = rules.sent;
                 return rules.how;
@@ -10262,14 +10345,12 @@ export function createAgentAccess(
                     left: share.left,
                     how: drawn.value.how,
                   }),
-                  more: t(sent ? "agents.check.rulesAlone" : "agents.check.nextOnCall", {
-                    call: callFor(false),
-                  }),
+                  more: t("agents.check.rulesAlone", { call: callFor(false) }),
                 },
                 count: 0,
                 documentIds: [],
                 effects,
-                rules: { mindId: mind.id, sent, alone: sent !== undefined },
+                rules: { mindId: mind.id, sent, alone: true },
               };
             }
             // Rules drawn for sentences that all turned out too long were never given.
@@ -10320,7 +10401,7 @@ export function createAgentAccess(
             scopeMindId,
             checkNotRead,
             runKey,
-            afterAlone,
+            afterAlone ? "afterAlone" : "call",
             goesOn ? check : (over ?? null),
             (page) => page,
           );
@@ -10333,7 +10414,7 @@ export function createAgentAccess(
             };
           }
           if (next.kind === "waits") {
-            throw new Error("A page of its own without the rules always holds its first sentence.");
+            throw new Error("Only a report's result leaves a page to the next call.");
           }
           const { task, title, tooLongNotice, sheets, sheetFraming } = next;
           const packDirectSheets = next.packSheets;
@@ -10417,7 +10498,7 @@ export function createAgentAccess(
           const reach = reachOf(pairing);
           const inScope = reach.documentIds;
           const worked = new Set<string>();
-          const workings: string[] = [];
+          const workings: { n: number; problem: string }[] = [];
           const confirmed = new Map<string, Citation | null>();
           const citationOfToken = (given: string): Citation | null => {
             const trimmed = given.trim();
@@ -10462,7 +10543,7 @@ export function createAgentAccess(
             const working = isRecord(each.working)
               ? workedFrom(each.working, citationOfToken, cited)
               : undefined;
-            if (working && !working.ok) workings.push(`${each.n}: ${working.problem}`);
+            if (working && !working.ok) workings.push({ n: each.n, problem: working.problem });
             const run = working
               ? working.ok
                 ? working.worked
@@ -10473,9 +10554,10 @@ export function createAgentAccess(
             if (run?.ok) for (const id of run.backing.documentIds) worked.add(id);
             // The run's report named it too; told here beside the sentence, the agent can cite its quote.
             if (run && !run.ok && run.reason === "number-not-worked-out" && run.detail) {
-              workings.push(
-                `${each.n}: the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
-              );
+              workings.push({
+                n: each.n,
+                problem: `the run's code writes ${run.detail} itself, and no quote cited with this sentence gives it: cite the quote that states it with the sentence, or work the figure out without it`,
+              });
             }
             return [
               {
@@ -10593,15 +10675,20 @@ export function createAgentAccess(
             evidenceUnkept,
             left,
           } = landed.value;
-          const check = share
+          const held = share
             ? undefined
             : deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
           // The task's check: this one, or the plain one a check of every sentence again is over.
-          const holder = check?.tasks.has(task)
-            ? check
-            : check?.over?.tasks.has(task)
-              ? check.over
+          const holder = held?.tasks.has(task)
+            ? held
+            : held?.over?.tasks.has(task)
+              ? held.over
               : undefined;
+          // A report of the plain check, before a check of every sentence again begun over it landed
+          // anything, carries the plain check on, as a plain call does (#3948).
+          const resumes = holder !== undefined && holder === held?.over && held.landed.size === 0;
+          if (resumes) resumeCheck(pairing.id, mind.id, holder);
+          const check = resumes ? holder : held;
           const byNumber = holder?.tasks.get(task);
           // Numbers no longer in the task whose sentences a report of this check already landed.
           const landedBefore = new Set(
@@ -10703,7 +10790,8 @@ export function createAgentAccess(
               cite: citeText,
             });
           });
-          const lines = [
+          // A page handed with this report says itself which sentences to report again (#3948).
+          const linesOf = (sayAgain: boolean): string[] => [
             ...evidenceLines,
             ...(changed.length > 0
               ? [
@@ -10741,12 +10829,12 @@ export function createAgentAccess(
                   ),
                 ]
               : []),
-            ...(again
+            ...(again && sayAgain
               ? [
                   share
                     ? t("agents.check.reportAgain.shared", { task })
                     : t("agents.check.reportAgain"),
-                  ...workings,
+                  ...workings.map(({ n, problem }) => `${n}: ${problem}`),
                 ]
               : []),
             ...(explainIn
@@ -10773,6 +10861,7 @@ export function createAgentAccess(
                 : [];
             }),
           ];
+          const lines = linesOf(true);
           if (task === NOTHING_LEFT_TASK && lines.length === 0) {
             lines.push(t("agents.check.reportNothingLeft"));
           }
@@ -10892,7 +10981,7 @@ export function createAgentAccess(
                       ...holds,
                       notRead: checkNotRead !== null,
                     },
-                    true,
+                    "handed",
                   );
                   sent = rules.sent;
                   return rules.how;
@@ -10909,15 +10998,14 @@ export function createAgentAccess(
             }
           }
           // A check asked for in chat hands its next page on here too, unless the report asks for
-          // something again first, so that a page with no rules only reaches the conversation that
-          // reported the one before (#3948).
-          const redo =
-            again ||
-            explainIn !== null ||
-            changed.length > 0 ||
-            evidenceUnkept.some((each) => !each.ended);
+          // something else first. Sentences given no result, or one IncarnaMind couldn't confirm,
+          // come first on it, named, so a model that left them out once doesn't again (#3948).
+          const asksFirst =
+            explainIn !== null || changed.length > 0 || evidenceUnkept.some((each) => !each.ended);
           let page: DirectPage<AgentReported> | null = null;
-          if (!share && !redo && morePending && !againUntracked) {
+          if (!share && !asksFirst && morePending && !againUntracked) {
+            const redo = again ? redoOf(byNumber, unreported, unconfirmed, workings) : undefined;
+            const redoReport = again ? reportOf(linesOf(false)) : baseReport;
             try {
               page = directPage(
                 pairing,
@@ -10926,9 +11014,14 @@ export function createAgentAccess(
                 scopeMindId,
                 checkNotRead,
                 reportRunKey,
-                true,
+                "handed",
                 null,
-                ({ mindId: _mindId, title: _title, ...given }) => ({ ...baseReport, ...given }),
+                // The rules alone, with no sentence, leave the report to say what to report again.
+                ({ mindId: _mindId, title: _title, ...given }) => ({
+                  ...(given.sentences.length > 0 ? redoReport : baseReport),
+                  ...given,
+                }),
+                redo,
               );
             } catch (error) {
               if (error instanceof StoppedCall) throw error;
@@ -10983,8 +11076,9 @@ export function createAgentAccess(
           const endedUnkept = evidenceUnkept.filter((each) => each.ended).length;
           const shown = page?.kind === "page" || page?.kind === "alone" ? page : null;
           const drawnWaits = more?.ok === true && more.value.waits === true;
-          // Rules drawn for sentences that all turned out too long were never given.
-          const given = shown ? shown.sent : next || drawnWaits ? sent : undefined;
+          // Rules drawn for sentences that all turned out too long, or left to the next call, were
+          // never given.
+          const given = shown ? shown.sent : next ? sent : undefined;
           const marksTooLong =
             page?.kind === "waits" || page?.kind === "none" ? page.tooLongNotice : undefined;
           const after = marksTooLong !== undefined ? [...lines, marksTooLong] : lines;
@@ -10996,31 +11090,19 @@ export function createAgentAccess(
                 ? shown.result
                 : drawProblem !== null
                   ? reportOf([...after, drawProblem])
-                  : drawnWaits && given && more?.ok
-                    ? {
-                        ...reportOf([
-                          ...after,
-                          t("agents.check.rulesAlone", { call: callFor(false) }),
-                        ]),
-                        how: more.value.how,
-                      }
-                    : drawnWaits || page?.kind === "waits"
-                      ? reportOf([
-                          ...after,
-                          t("agents.check.nextOnCall", {
-                            call: callFor(!share && moreAgainPending),
-                          }),
-                        ])
-                      : marksTooLong !== undefined
-                        ? reportOf(after)
-                        : baseReport;
+                  : drawnWaits || page?.kind === "waits"
+                    ? reportOf([
+                        ...after,
+                        t("agents.check.nextOnCall", {
+                          call: callFor(!share && moreAgainPending),
+                        }),
+                      ])
+                    : marksTooLong !== undefined
+                      ? reportOf(after)
+                      : baseReport;
           return {
             result,
-            rules: {
-              mindId: mind.id,
-              sent: given,
-              alone: page?.kind === "alone" || (drawnWaits && given !== undefined),
-            },
+            rules: { mindId: mind.id, sent: given, alone: page?.kind === "alone" },
             count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([

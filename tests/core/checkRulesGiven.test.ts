@@ -1,12 +1,13 @@
 /**
- * A check's rules go to a run once, with its first sentences, and again once more than
- * `RULES_KEPT_TOKENS` of results have gone to it since (#3948): every other page of sentences says
- * that the rules were given and how to have them again, so that a model never judges a sentence
- * without them unknowingly. A page the AI asked for in chat comes in the result of the report
- * before it, and a sentence is too long, or not, the same way whether its page holds the rules.
+ * A check's rules come with every page of its sentences (#3948), so that a model whose app dropped
+ * earlier results unseen still has them; a page in a report's result says they are the same as
+ * the ones this connection was given. Only a sentence too long to come beside them has its page
+ * after them alone, saying they were given and how to have them again. A page the AI asked for in
+ * chat comes in the result of the report before it, with the sentences the report left to report
+ * again first, and a sentence is too long, or not, the same way whether its page holds the rules.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { RULES_GIVEN, rulesGivenLine } from "../../src/core/agents/ownCheck";
+import { RULES_GIVEN } from "../../src/core/agents/ownCheck";
 import { RESULT_BYTES, RESULT_TOKENS, resultSize } from "../../src/core/agents/resultBound";
 import { translate } from "../../src/shared/i18n";
 import {
@@ -25,7 +26,7 @@ import { noteCheckView } from "../helpers/noteCheckView";
 import { type Agent, called, type Given, runner, written } from "../helpers/ownRunShared";
 
 const RULES = "Judge every sentence below by these rules";
-const KEPT = 30_000;
+const REPEATED = translate("en", "agents.check.rulesRepeated");
 
 /** A page of a check as the agent reads it, from `check_mind_yourself` or a report's result. */
 interface Page extends Given {
@@ -35,8 +36,6 @@ interface Page extends Given {
   counts?: Record<string, number>;
   notRead?: string;
 }
-
-const tokensOf = (given: unknown) => resultSize(given as object).tokens;
 
 /** A sentence of about 380 characters with no end inside it, numbered so no two are alike. */
 const longSentence = (at: number) =>
@@ -78,11 +77,11 @@ async function library(sentences: readonly string[]) {
   return { core, dataDir, keychain, model, folder, pairing, launch, agent, mindId, harbour };
 }
 
-/** What the agent is given by one call, and how many tokens of results that was. */
+/** What the agent is given by one call. */
 async function page(agent: Agent, name: string, args: Record<string, unknown>) {
   const call = await called(agent, name, args);
   expect(call.refused, call.text).toBe(false);
-  return { given: call.given as Page, tokens: tokensOf(call.given) };
+  return { given: call.given as Page };
 }
 
 /** Every sentence of `given` reported not found, which needs no Citation. */
@@ -142,13 +141,13 @@ const withinBound = (given: Page) => {
 
 const PIERS = Array.from({ length: 220 }, (_, at) => longSentence(at + 1));
 
-describe("a check asked for in chat gives its rules once (#3948)", () => {
+describe("a check asked for in chat gives its rules with every page (#3948)", () => {
   beforeAll(async () => {
     await buildAgentShim();
   }, 120_000);
 
-  // protects=a check asked for in chat hands its next page in the report's result, saying the rules were given instead of giving them again, until every sentence has a result; fails_when=a report's result holds no next page, or a page in it repeats the rules or says nothing of them
-  it("hands each next page on in the report's result, with the line that the rules were given", async () => {
+  // protects=a check asked for in chat hands its next page in the report's result, with the rules, first saying they are the same as before, until every sentence has a result, each page within the bound; fails_when=a report's result holds no next page, or a page in it comes without the rules, or without the line that they are the same
+  it("hands each next page on in the report's result, with the rules and the line that they are the same", async () => {
     const { core, agent, mindId } = await library(PIERS);
     try {
       const first = await page(agent, "check_mind_yourself", { mindId });
@@ -156,33 +155,31 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
       expect(first.given.more).toContain(
         "report these with report_check, whose result gives the next",
       );
+      expect(first.given.how).not.toContain(REPEATED);
       const given = new Set<string>();
-      let calls = 1;
       for (let next = first.given; (next.sentences ?? []).length > 0; ) {
         for (const sentence of next.sentences ?? []) {
           expect(given.has(sentence.text)).toBe(false);
           given.add(sentence.text);
         }
         const reported = await report(agent, mindId, next);
-        calls += 1;
         withinBound(reported.given);
         if ((reported.given.sentences ?? []).length > 0) {
-          expect(reported.given.how).toBe(RULES_GIVEN);
+          expect(reported.given.how?.startsWith(`${REPEATED}\n`)).toBe(true);
+          expect(reported.given.how).toContain(RULES);
         } else {
           expect(reported.given.how).toBeUndefined();
         }
         next = reported.given;
       }
       expect(given.size).toBe(PIERS.length);
-      // One call for the rules, then one report a page: the pages without the rules hold more.
-      expect(calls).toBeLessThan(6);
     } finally {
       await agent.close();
       await core.close();
     }
   }, 120_000);
 
-  // protects=in a check of every sentence again, a page handed on in a report's result says to ask for the rules with again: true, and that call gives them with the held sentences; fails_when=the page's line or its count of what remains leaves out again: true, so the call would start a check of the rest instead
+  // protects=in a check of every sentence again, a page handed on in a report's result comes with the rules and says in its count of what remains to call with again: true, and that call gives the rules with the held sentences; fails_when=the count leaves out again: true, so the call would start a check of the rest instead
   it("says again: true on a page of a check of every sentence again", async () => {
     const { core, agent, mindId } = await library(PIERS);
     try {
@@ -195,7 +192,7 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
       const first = await page(agent, "check_mind_yourself", { mindId, again: true });
       expect(first.given.how).toContain(RULES);
       const second = await report(agent, mindId, first.given);
-      expect(second.given.how).toBe(rulesGivenLine(true));
+      expect(second.given.how).toContain(RULES);
       expect(second.given.more).toContain("again: true");
       const held = (second.given.sentences ?? []).map(({ text }) => text);
       expect(held.length).toBeGreaterThan(0);
@@ -216,7 +213,7 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
     try {
       const first = await page(agent, "check_mind_yourself", { mindId });
       const second = await report(agent, mindId, first.given);
-      expect(second.given.how).toBe(RULES_GIVEN);
+      expect(second.given.how).toContain(RULES);
       const held = (second.given.sentences ?? []).map(({ n, text }) => ({ n, text }));
       expect(held.length).toBeGreaterThan(0);
       const again = await page(agent, "check_mind_yourself", { mindId });
@@ -349,6 +346,57 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
     120_000,
   );
 
+  // protects=a report of a plain check's page after a call with again: true began a check of every sentence again over it, before anything landed in that, lands in the plain check and hands on the plain check's next page, and a plain call after it carries the plain check on with every result it holds; fails_when=the report hands a page of the check of every sentence again, or its results aren't counted in the plain check
+  it("carries the plain check on after a report of its page, once again: true began over it", async () => {
+    const { core, agent, mindId } = await library(PIERS);
+    const plainRecord = checkRecord();
+    try {
+      const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+      plainRecord.gave(first);
+      const handed = (await report(agent, mindId, first)).given;
+      plainRecord.landed(first);
+      plainRecord.gave(handed);
+      const begun = (await page(agent, "check_mind_yourself", { mindId, again: true })).given;
+      expect(begun.sentences?.[0]?.text).toBe(PIERS[0]);
+
+      const after = (await report(agent, mindId, handed)).given;
+      expect(after.marked).toBe((handed.sentences ?? []).length);
+      plainRecord.landed(handed);
+      plainRecord.gave(after);
+      const handedTexts = new Set((handed.sentences ?? []).map(({ text }) => text));
+      expect((after.sentences ?? []).length).toBeGreaterThan(0);
+      for (const { text } of after.sentences ?? []) expect(handedTexts.has(text)).toBe(false);
+      expect(after.sentences?.[0]?.text).not.toBe(PIERS[0]);
+      expect(after.more ?? "").not.toContain("again: true");
+
+      const carried = (await page(agent, "check_mind_yourself", { mindId })).given;
+      expect(carried.how).toContain(plainRecord.stand());
+      expect(carried.sentences?.[0]?.text).toBe(after.sentences?.[0]?.text);
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=sheetsFrom on a Note that is no workbook, as a model paging its sentences sends it, is refused saying it is only for a workbook's sheet parts and that the sentences come without it; fails_when=the refusal speaks of a workbook task the AI was never given, or doesn't say how the sentences come
+  it("refuses sheetsFrom on a Note that is no workbook, saying the sentences come without it", async () => {
+    const { core, agent, mindId } = await library(PIERS.slice(0, 40));
+    try {
+      const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+      for (const args of [
+        { task: first.task, sheetsFrom: 34 },
+        { again: true, sheetsFrom: 34 },
+      ]) {
+        const refused = await called(agent, "check_mind_yourself", { mindId, ...args });
+        expect(refused.refused).toBe(true);
+        expect(refused.text).toContain(translate("en", "agents.check.sheetsFromNotWorkbook"));
+      }
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
   // protects=the line a call naming a task of this check gets counts, among the results this check holds, only those that still stand: once the User edits sentence 1 and removes sentence 2 after their results landed in a check of what is left, or edits sentence 10 in one of every sentence again, those are not counted, and the edited sentence is given again on the same page; fails_when=the line counts a result whose sentence was edited or removed since, so it tells the AI not to judge again a sentence that same page gives it
   it.each([false, true])(
     "counts only the results that stand once the User edits judged sentences (again: %s)",
@@ -365,7 +413,7 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
         const handed = (await report(agent, mindId, first)).given;
         const firstTexts = (first.sentences ?? []).map(({ text }) => text);
         expect(firstTexts.length).toBe(34);
-        expect((handed.sentences ?? []).length).toBe(70);
+        const given = firstTexts.length + (handed.sentences ?? []).length;
         expect(firstTexts).toContain(note[at]);
         if (removed) expect(firstTexts).toContain(removed);
 
@@ -388,12 +436,12 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
         expect(later.how).toContain(
           handed.task === first.task
             ? translate("en", "agents.check.reportedStand.other", {
-                given: 104,
+                given,
                 task: handed.task ?? "",
                 count: holds,
               })
             : translate("en", "agents.check.reportedStandTasks", {
-                given: 104,
+                given,
                 tasks: 2,
                 task: handed.task ?? "",
                 count: holds,
@@ -661,40 +709,94 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
     }
   }, 120_000);
 
-  // protects=a report that leaves a sentence to report again hands no page on, and the next call gives the rules with what is left; fails_when=the report's result hands on sentences beside the ones to report again, or the next call omits the rules
-  it("hands no page on after a report that asks for a sentence again, and gives the rules next", async () => {
+  // protects=a report that leaves a sentence out, or gives a supported result IncarnaMind can't confirm, hands the next page on with those sentences first, before one the User edited earlier in the Note, the page's first line naming them by their numbers on it and why, then the rules; a report that leaves them out again gets them first again, and once they are reported the page goes on with the rest; fails_when=the report's result hands no page, buries the sentences among the rest or doesn't name them, or a sentence left out twice is dropped
+  it("hands the next page on after a report that leaves sentences to report again, those first and named", async () => {
     const { core, agent, mindId } = await library(PIERS);
+    const redoLines = (unreported: number, unconfirmed: number) =>
+      [
+        translate("en", "agents.check.redoUnreported.one", { sentences: String(unreported) }),
+        translate("en", "agents.check.redoUnconfirmed.one", { sentences: String(unconfirmed) }),
+      ].join("\n");
+    const reportAgain = translate("en", "agents.check.reportAgain");
     try {
       const first = await page(agent, "check_mind_yourself", { mindId });
-      const second = await report(agent, mindId, first.given);
-      expect(second.given.how).toBe(RULES_GIVEN);
-      const [left, ...rest] = second.given.sentences ?? [];
-      if (!left) throw new Error("The second page held no sentence.");
-      const partly = await page(agent, "report_check", {
-        mindId,
-        task: second.given.task,
-        results: rest.map((sentence) => ({ n: sentence.n, verdict: "not found" })),
-      });
-      expect(partly.given.unreported).toEqual([left.n]);
-      expect(partly.given.sentences).toBeUndefined();
-      expect(partly.given.how).toBeUndefined();
-      const next = await page(agent, "check_mind_yourself", { mindId });
-      expect(next.given.how).toContain(RULES);
-      expect(next.given.sentences?.[0]).toMatchObject({ n: left.n, text: left.text });
+      const second = (await report(agent, mindId, first.given)).given;
+      const [left, unsure, ...rest] = second.sentences ?? [];
+      if (!left || !unsure || rest.length === 0) throw new Error("The second page was too short.");
+      const edited = PIERS[0]?.replace("Pier 1 handled", "Pier 1 still handled") ?? "";
+      const client = await connectToMind(core, mindId);
+      editMind(client, (blocks) =>
+        blocks.map((block) =>
+          block.content?.[0]?.text === PIERS[0]
+            ? { ...block, content: [{ type: "text", text: edited }] }
+            : block,
+        ),
+      );
+      await client.settled();
+      const partly = (
+        await page(agent, "report_check", {
+          mindId,
+          task: second.task,
+          results: [
+            { n: unsure.n, verdict: "supported", cites: [] },
+            ...rest.map((sentence) => ({ n: sentence.n, verdict: "not found" })),
+          ],
+        })
+      ).given;
+      withinBound(partly);
+      expect(partly.unreported).toEqual([left.n]);
+      expect(partly.unconfirmed).toEqual([unsure.n]);
+      expect(partly.next ?? "").not.toContain(reportAgain);
+      const [firstAgain, secondAgain, thirdAgain] = partly.sentences ?? [];
+      expect([firstAgain?.text, secondAgain?.text, thirdAgain?.text]).toEqual([
+        left.text,
+        unsure.text,
+        edited,
+      ]);
+      if (!firstAgain || !secondAgain) throw new Error("The page held too few sentences.");
+      expect(
+        partly.how?.startsWith(`${redoLines(firstAgain.n, secondAgain.n)}\n${REPEATED}\n`),
+      ).toBe(true);
+      expect(partly.how).toContain(RULES);
+
+      const after = (partly.sentences ?? []).slice(2);
+      const leftOutAgain = (
+        await page(agent, "report_check", {
+          mindId,
+          task: partly.task,
+          results: after.map((sentence) => ({ n: sentence.n, verdict: "not found" })),
+        })
+      ).given;
+      expect(leftOutAgain.unreported).toEqual([firstAgain.n, secondAgain.n]);
+      const [thirdLeft, thirdUnsure] = leftOutAgain.sentences ?? [];
+      expect([thirdLeft?.text, thirdUnsure?.text]).toEqual([left.text, unsure.text]);
+      expect(leftOutAgain.how).toContain(
+        translate("en", "agents.check.redoUnreported.other", {
+          sentences: `${thirdLeft?.n}, ${thirdUnsure?.n}`,
+        }),
+      );
+
+      const reported = (await report(agent, mindId, leftOutAgain)).given;
+      expect(reported.unreported).toEqual([]);
+      expect(reported.how?.startsWith(`${REPEATED}\n`)).toBe(true);
+      const texts = (reported.sentences ?? []).map(({ text }) => text);
+      expect(texts).not.toContain(left.text);
+      expect(texts).not.toContain(unsure.text);
     } finally {
       await agent.close();
       await core.close();
     }
   }, 120_000);
 
-  // protects=a report from a connection that was never given the rules in this check, as a second connection, a subagent the AI's app connects on its own or a second agent has, has its next page with the rules; fails_when=such a report's next page carries only the line that the rules were given
-  it("gives the rules with the next page to a second connection or a second agent", async () => {
+  // protects=a report from a connection that was never given the rules in this check, as a second connection, a subagent the AI's app connects on its own or a second agent has, has its next page with the rules, never told they are the same as before; fails_when=such a report's next page says the rules are the same as ones it was never given
+  it("gives the rules with the next page to a second connection or a second agent, as new", async () => {
     const { core, agent, launch, mindId, folder } = await library(PIERS);
     const other = await connectLegacyAgent(launch);
     try {
       const first = await page(agent, "check_mind_yourself", { mindId });
       const fromOther = await report(other, mindId, first.given);
       expect(fromOther.given.how).toContain(RULES);
+      expect(fromOther.given.how).not.toContain(REPEATED);
       expect((fromOther.given.sentences ?? []).length).toBeGreaterThan(0);
 
       const { pairing: codex, launch: codexLaunch } = await core.connectAgent({
@@ -707,6 +809,7 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
         await core.askAgent({ pairingId: codex.id, mindId, ask: { kind: "check" } });
         const fromSecond = await report(second, mindId, fromOther.given);
         expect(fromSecond.given.how).toContain(RULES);
+        expect(fromSecond.given.how).not.toContain(REPEATED);
         expect((fromSecond.given.sentences ?? []).length).toBeGreaterThan(0);
       } finally {
         await second.close();
@@ -718,7 +821,7 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
     }
   }, 120_000);
 
-  // protects=a run whose report reaches IncarnaMind after the app restarted mid-check has its next page with the rules; fails_when=the restarted app hands it a page with only the line that the rules were given
+  // protects=a run whose report reaches IncarnaMind after the app restarted mid-check lands, and its next page has the rules, not told they are the same as before, as the restarted app gave none; fails_when=the report doesn't land, or its next page comes without the rules or says they are the same
   it("gives the rules with the next page after the app restarts mid-check", async () => {
     const { core, dataDir, keychain, model, agent, launch, mindId } = await library(PIERS);
     const first = await page(agent, "check_mind_yourself", { mindId });
@@ -739,44 +842,18 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
       // The first page the resumed run is given holds the rules.
       expect((next.sentences ?? []).length).toBeGreaterThan(0);
       expect(next.how).toContain(RULES);
+      expect(next.how).not.toContain(REPEATED);
     } finally {
       await resumed.close();
       await restarted.close();
     }
   }, 120_000);
 
-  // protects=once more than 30,000 tokens of results have gone to a connection since a check's rules, the next page in a report's result carries them again, and never before; fails_when=a page after the bound has only the line, or one within it the rules
-  it("gives the rules again once more than 30,000 tokens of results went out since", async () => {
-    const { core, agent, mindId, harbour } = await library(PIERS);
-    try {
-      const first = await page(agent, "check_mind_yourself", { mindId });
-      let since = 0;
-      const seen: boolean[] = [];
-      for (let next = first.given, step = 0; (next.sentences ?? []).length > 0; step += 1) {
-        // Results of other calls count as much as the check's own.
-        while (step === 1 && since <= KEPT) {
-          since += (await page(agent, "read_passages", { documentId: harbour.id })).tokens;
-        }
-        const reported = await report(agent, mindId, next);
-        const rules = reported.given.how?.includes(RULES) === true;
-        if ((reported.given.sentences ?? []).length > 0) {
-          expect(rules, `${since} tokens since the rules`).toBe(since > KEPT);
-          seen.push(rules);
-        }
-        since = rules ? 0 : since + reported.tokens;
-        next = reported.given;
-      }
-      expect(seen.slice(0, 2)).toEqual([false, true]);
-    } finally {
-      await agent.close();
-      await core.close();
-    }
-  }, 180_000);
-
-  // protects=a sentence too long beside the rules but not on a page of its own is given, whether it falls on a page with the rules or one without, and one too long for a page of its own is marked too long either way; fails_when=a sentence is marked too long because its page held the rules, or the rules come with no sentence and no word to call again
+  // protects=a sentence too long beside the rules but not on a page of its own is given, first or after another, on the page just after the rules came alone, the one page that says they were given in place of them, and a report with no room for the rules beside it says to call for the next sentence rather than carry them alone; one too long for a page of its own is marked too long either way; fails_when=a sentence is marked too long because its page held the rules or followed a report, the rules come with no sentence and no word to call again, or the page after them comes without the line that they were given
   it("splits a Note the same way whether a sentence's page holds the rules", async () => {
     const big = `The quay log for the winter ${"lists every berth and crane hour by day ".repeat(450)}in full`;
     const huge = `The quay log for the year ${"lists every berth and crane hour by day ".repeat(900)}in full`;
+    const nextOnCall = translate("en", "agents.check.nextOnCall", { call: "check_mind_yourself" });
     for (const sentences of [
       ["The crane opened in March.", big, huge],
       [big, "The crane opened in March.", huge],
@@ -787,20 +864,26 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
         const said: string[] = [];
         let next = (await page(agent, "check_mind_yourself", { mindId })).given;
         expect(next.how).toContain(RULES);
-        for (let calls = 0; calls < 6; calls += 1) {
+        for (let calls = 0; calls < 8; calls += 1) {
           withinBound(next);
-          said.push(next.more ?? "", next.how ?? "");
+          said.push(next.more ?? "", next.how ?? "", next.next ?? "");
           for (const sentence of next.sentences ?? []) given.push(sentence.text);
           if ((next.sentences ?? []).length > 0) {
             next = (await report(agent, mindId, next)).given;
           } else if (next.more?.includes("too long to come with")) {
             expect(next.how).toContain(RULES);
             next = (await page(agent, "check_mind_yourself", { mindId })).given;
-            expect(next.how).toBe(RULES_GIVEN);
+            expect(next.how?.endsWith(RULES_GIVEN)).toBe(true);
+            expect(next.how).not.toContain(RULES);
+          } else if (next.next?.includes(nextOnCall)) {
+            expect(next.how).toBeUndefined();
+            next = (await page(agent, "check_mind_yourself", { mindId })).given;
           } else {
             break;
           }
         }
+        // A report's result has no room for the rules beside it: it says to call for the next.
+        expect(said.some((each) => each.includes(nextOnCall))).toBe(sentences[0] !== big);
         expect(given.sort()).toEqual(["The crane opened in March.", big].sort());
         const done = (await page(agent, "check_mind_yourself", { mindId })).given;
         expect(done.sentences).toEqual([]);
@@ -813,7 +896,7 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
   }, 180_000);
 });
 
-describe("a check started in IncarnaMind gives each run its rules once (#3948)", () => {
+describe("a check started in IncarnaMind gives each run its rules with every draw (#3948)", () => {
   beforeAll(async () => {
     await buildAgentShim();
   }, 120_000);
@@ -825,26 +908,17 @@ describe("a check started in IncarnaMind gives each run its rules once (#3948)",
   );
   const LINES = LOG.slice(0, 15);
 
-  // protects=a run's later draws, in its reports' results, say the rules were given, and carry them again once more than 30,000 tokens of results went to it since; fails_when=a later draw says nothing of the rules, or repeats them within the bound, or omits them past it
-  it("says the rules were given on later draws, and gives them again past the bound", async () => {
-    const draws: { how?: string; since: number }[] = [];
+  // protects=a run's later draws, in its reports' results, carry the rules again, first saying they are the same as before; fails_when=a later draw comes without the rules or without that line, or the first draw says they are the same
+  it("gives the rules on every later draw, saying they are the same", async () => {
+    const draws: (string | undefined)[] = [];
     const run = runner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       let next = (await page(agent, "check_mind_yourself", { mindId })).given;
-      draws.push({ how: next.how, since: 0 });
-      let since = 0;
+      draws.push(next.how);
       while ((next.sentences ?? []).length > 0 && next.task) {
-        if (draws.length === 2) {
-          const documentId = (next.passages as { documentId?: string }[] | undefined)?.[0]
-            ?.documentId;
-          while (since <= KEPT) {
-            since += (await page(agent, "read_passages", { documentId })).tokens;
-          }
-        }
-        const reported = await report(agent, mindId, next);
-        next = reported.given;
-        if ((next.sentences ?? []).length > 0) draws.push({ how: next.how, since });
-        since = next.how?.includes(RULES) ? 0 : since + reported.tokens;
+        next = (await report(agent, mindId, next)).given;
+        withinBound(next);
+        if ((next.sentences ?? []).length > 0) draws.push(next.how);
       }
       return { kind: "finished", reply: "" };
     });
@@ -853,18 +927,20 @@ describe("a check started in IncarnaMind gives each run its rules once (#3948)",
       await core.checkWithOwnAi(mindId);
       await ended();
       expect(run.runs).toHaveLength(1);
-      expect(draws.map(({ how }) => (how?.includes(RULES) ? "rules" : how))).toEqual([
-        "rules",
-        RULES_GIVEN,
-        "rules",
-      ]);
-      expect(draws[2]?.since).toBeGreaterThan(KEPT);
+      expect(draws.length).toBeGreaterThan(2);
+      const [first, ...later] = draws;
+      expect(first).toContain(RULES);
+      expect(first).not.toContain(REPEATED);
+      for (const how of later) {
+        expect(how?.startsWith(`${REPEATED}\n`)).toBe(true);
+        expect(how).toContain(RULES);
+      }
     } finally {
       await core.close();
     }
   }, 180_000);
 
-  // protects=a run whose Note's scope gains a Document read in part after its first draw is given, on the next page its report hands on, which Documents were read in part and the rules that say a part can't speak for the whole; fails_when=the report's next page has no notRead, or says the rules were given when the rules sent held nothing of parts not read
+  // protects=a run whose Note's scope gains a Document read in part after its first draw is given, on the next page its report hands on, which Documents were read in part and the rules that say a part can't speak for the whole, not said to be the same as before; fails_when=the report's next page has no notRead, or rules without what they say of parts not read, or says they are the same as the ones sent before, which held nothing of them
   it("tells a run of a Document read in part since its rules came, on the page its report hands on", async () => {
     let addLedger: () => Promise<void> = async () => undefined;
     const pages: Page[] = [];
@@ -899,6 +975,7 @@ describe("a check started in IncarnaMind gives each run its rules once (#3948)",
       expect(next?.notRead).toContain('"HugeLedger"');
       expect(next?.how).toContain(RULES);
       expect(next?.how).toContain("notRead");
+      expect(next?.how).not.toContain(REPEATED);
     } finally {
       await core.close();
     }

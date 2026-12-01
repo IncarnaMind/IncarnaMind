@@ -8891,6 +8891,16 @@ export const en = {
     "These are the rules to judge the note’s sentences by; its next sentence is too long to come with them. Call {call} for it.",
   "agents.check.nextOnCall":
     "The note’s next sentence is too long to come with this report. Call {call} for it.",
+  "agents.check.rulesRepeated":
+    "These rules are the same as before, repeated here so they are in front of you.",
+  "agents.check.redoUnreported.one":
+    "Sentence {sentences} comes first: your report gave it no result.",
+  "agents.check.redoUnreported.other":
+    "Sentences {sentences} come first: your report gave them no result.",
+  "agents.check.redoUnconfirmed.one":
+    "Sentence {sentences} comes first: IncarnaMind couldn’t take your report’s result for it. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
+  "agents.check.redoUnconfirmed.other":
+    "Sentences {sentences} come first: IncarnaMind couldn’t take your report’s results for them. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
   "agents.check.sentenceTooLong.one":
     "1 sentence was too long to check in one piece and was marked not checked.",
   "agents.check.sentenceTooLong.other":
@@ -9103,6 +9113,8 @@ export const en = {
   "agents.check.reportNothingLeft":
     "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
   "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
+  "agents.check.sheetsFromNotWorkbook":
+    "This note isn’t a workbook, so it has no sheet parts: sheetsFrom is only for a workbook note, with the sheetsNext a result gave. Call check_mind_yourself without sheetsFrom for this note’s sentences; each report_check result gives the next ones.",
   "agents.check.sheetsFromNoTask":
     "You don’t hold an active workbook check task for this note: call check_mind_yourself without sheetsFrom first.",
   "agents.check.sheetsTaskMismatch":

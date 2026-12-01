@@ -273,19 +273,22 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     ]);
   });
 
-  // protects=a ✓ in the User's Note always rests on words that are in their Document; fails_when=an agent's supported with no Citation, or with one it made up, is marked Supported
+  // protects=a ✓ in the User's Note always rests on words that are in their Document, and the report's result gives those sentences out again first, saying why; fails_when=an agent's supported with no Citation, or with one it made up, is marked Supported, or the report's result doesn't give it out again
   it("marks Not checked a supported or contradicted result with no Citation it can confirm, and gives it out again", async () => {
     const { core, agent, mindId, coast } = await paired();
     const given = await task(agent, mindId);
 
-    const reported = structured<Reported>(
+    const reported = structured<Reported & { sentences?: { text: string }[]; how?: string }>(
       await report(agent, mindId, given.task, [
         { n: 1, verdict: "supported", cites: [], explanation: "It is well known." },
         { n: 2, verdict: "contradicted", cites: ["[cite:made-up]"], explanation: "Not so." },
       ]),
     );
     expect(reported).toMatchObject({ marked: 2, unconfirmed: [1, 2], unreported: [3, 4] });
-    expect(reported.next).toContain("check_mind_yourself");
+    expect(reported.sentences?.map((each) => each.text)).toEqual([SPRING, NEAP, PENGUINS, SOURCES]);
+    expect(reported.how).toContain(
+      translate("en", "agents.check.redoUnconfirmed.other", { sentences: "1, 2" }),
+    );
     expect((await marks(core, mindId, coast.id)).map((each) => [each.text, each.state])).toEqual([
       [SPRING, "not-checked"],
       [NEAP, "not-checked"],

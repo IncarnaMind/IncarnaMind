@@ -967,7 +967,12 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
       );
     const report = async (given: string, results: unknown[]) =>
-      structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+      structured<{
+        marked: number;
+        unconfirmed: number[];
+        next: string | null;
+        sentences?: { text: string }[];
+      }>(
         await agent.callTool({
           name: "report_check",
           arguments: { mindId: made.mindId, task: given, results },
@@ -998,9 +1003,9 @@ describe("an agent reads its Note as the User sees it, and its check and the Not
       { n: byText("610"), verdict: "nothing to check" },
       { n: 6, verdict: "nothing to check" },
     ]);
-    // A value cell's figure is checked whatever a check calls it: it is given again.
+    // A value cell's figure is checked whatever a check calls it: it is given again at once.
     expect(first).toMatchObject({ marked: 2, unconfirmed: [byText("610")] });
-    expect(first.next).not.toBeNull();
+    expect(first.sentences?.map((each) => each.text)).toEqual(["610"]);
     expect(await pageRows(core, made.mindId)).toMatchObject({ toCheck: 1 });
     const again = await task();
     expect(again.sentences).toEqual([

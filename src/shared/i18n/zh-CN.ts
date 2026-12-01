@@ -8324,6 +8324,13 @@ export const zhCN = {
     "以上是判断这篇笔记中句子的规则；下一句太长，无法和规则一起给出。请调用 {call} 获取这一句。",
   "agents.check.nextOnCall":
     "这篇笔记的下一句太长，无法随这次交回的结果一起给出。请调用 {call} 获取这一句。",
+  "agents.check.rulesRepeated": "以下规则与之前相同，在这里重复一遍，方便你对照。",
+  "agents.check.redoUnreported.one": "第 {sentences} 句排在最前：你交回的结果里没有这一句。",
+  "agents.check.redoUnreported.other": "第 {sentences} 句排在最前：你交回的结果里没有这些句子。",
+  "agents.check.redoUnconfirmed.one":
+    "第 {sentences} 句排在最前：IncarnaMind 无法采用你交回的这一句的结果。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的 cite 引用、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
+  "agents.check.redoUnconfirmed.other":
+    "第 {sentences} 句排在最前：IncarnaMind 无法采用你交回的这些句子的结果。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的 cite 引用、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
   "agents.check.sentenceTooLong.one": "有 1 句话太长，无法一次核对，已标为未核对。",
   "agents.check.sentenceTooLong.other": "有 {count} 句话太长，无法一次核对，已标为未核对。",
   "agents.check.reportLeft":
@@ -8515,6 +8522,8 @@ export const zhCN = {
   "agents.check.reportNothingLeft":
     "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",
+  "agents.check.sheetsFromNotWorkbook":
+    "这篇笔记不是工作簿，没有工作表分段：sheetsFrom 只用于工作簿笔记，值为结果给出的 sheetsNext。请不带 sheetsFrom 调用 check_mind_yourself 获取这篇笔记的句子；每次 report_check 的结果会给出接下来的句子。",
   "agents.check.sheetsFromNoTask":
     "你目前没有这篇笔记进行中的工作簿核对任务：请先不带 sheetsFrom 调用 check_mind_yourself。",
   "agents.check.sheetsTaskMismatch":

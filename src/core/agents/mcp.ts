@@ -781,8 +781,18 @@ export function createAgentServer(
         "Check a Note list_minds marks yours, the Note this conversation is in, or one the User asked you to check, when they ask if it's right or ask for a check, or when writing it says to: returns its sentences with no result yet and how to judge them. Hand your results to report_check.",
       inputSchema: z.object({
         mindId: z.string(),
-        again: z.boolean().optional().describe("Every sentence, results or not, to judge again."),
-        sheetsFrom: z.number().int().min(0).optional().describe("Offset from sheetsNext."),
+        again: z
+          .boolean()
+          .optional()
+          .describe(
+            "Only when the User asks to check the Note again: every sentence, results or not, is judged again. To carry on a check, leave it out.",
+          ),
+        sheetsFrom: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Only for a workbook Note's sheet parts: the sheetsNext a result gave."),
         task: z.string().optional().describe("Task id."),
       }),
       outputSchema: z.object({
