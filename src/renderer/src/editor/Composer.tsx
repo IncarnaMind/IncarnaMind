@@ -23,7 +23,7 @@ import {
   scopeIds,
 } from "../../../shared/searchScope";
 import { useAnswers } from "../answers";
-import { queueAsk } from "../askQueue";
+import { giveBackQueuedAsk, queueAsk } from "../askQueue";
 import { useAgentsToAsk, useReadAgentsToAsk } from "../askYourAi";
 import { composerHandle, useHandle } from "../commands/handles";
 import { shortcutLabel } from "../commands/keymap";
@@ -712,6 +712,8 @@ export function Composer({
     // box and is asked when it is done, so a second Enter never asks it twice (#2866). The
     // button is Stop meanwhile.
     if (answerBeingWritten() !== null) {
+      // An ask from outside the box returns any displaced waiting Question to the box unsent.
+      if (said !== undefined) giveBackQueuedAsk(key);
       queueAsk({
         input,
         draft: {
@@ -766,12 +768,12 @@ export function Composer({
   const hasMessage = useHasMessage();
   const latestAsk = useRef(ask);
   latestAsk.current = ask;
-  // Asked once the Answer being written is done, as Enter would be.
+  // Goes through `ask` at once: asked immediately if idle, or queued in sight via `queueAsk` (#2866) while an Answer streams.
   useEffect(() => {
-    if (askWanted === null || writing !== null) return;
+    if (askWanted === null) return;
     useComposer.getState().askTaken();
     void latestAsk.current(askWanted);
-  }, [askWanted, writing]);
+  }, [askWanted]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Typing in an input method: its keys are its own.
