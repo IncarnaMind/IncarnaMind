@@ -230,65 +230,124 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
     }
   }, 120_000);
 
-  // protects=a check_mind_yourself call that names a task of this check, once a report of it landed, says how many sentences this check gave out, under which tasks (the last named), and for how many of them it holds a result that stands, as the line before the sentences still to judge, in a check of what is left (an AI whose context was cleared after its first report) and in one of every sentence again; the first call, a call naming a task before any report landed, a call naming no task of the check (another chat on the same connection) and a call that begins a check of every sentence again say nothing of them; fails_when=one of those calls is told results stand, or the call that names the check's task isn't, or is told a count or a task other than those this check gave out and holds
-  it("says what this check gave out and holds, only to a call that names a task of it", async () => {
-    const { core, agent, mindId } = await library(PIERS);
-    const stillToJudge = translate("en", "agents.check.stillToJudge");
-    let record = checkRecord();
-    const ask = async (args: Record<string, unknown>) => {
-      const { given } = await page(agent, "check_mind_yourself", { mindId, ...args });
-      withinBound(given);
-      return given;
-    };
-    const tell = async (given: Page) => {
-      const handed = (await report(agent, mindId, given)).given;
-      record.landed(given);
-      record.gave(handed);
-      return handed;
-    };
-    try {
-      const first = await ask({});
-      expect(first.how).not.toContain(EARLIER);
-      record.gave(first);
-      const unreported = await ask({ task: first.task });
-      expect(unreported.how).not.toContain(EARLIER);
-      record.gave(unreported);
-      const handed = await tell(first);
-      const otherChat = await ask({});
-      expect(otherChat.how).not.toContain(EARLIER);
-      record.gave(otherChat);
+  // protects=any check_mind_yourself call that carries a check on, once a result of it landed, named task or not, on the AI's connection or a new one (another chat, a reconnect), says how many sentences this check gave out, under which tasks (the last named), and for how many of them it holds a result that stands, before the sentences still to judge; the first call and a call before any result landed say nothing of them; fails_when=a call that carries the check on after a result landed isn't told, or is told a count or a task other than those this check gave out and holds, or a call before any landed is told results stand
+  it.each([false, true])(
+    "says what this check gave out and holds to any call that carries it on (new connection: %s)",
+    async (reconnect) => {
+      const { core, agent, launch, mindId } = await library(PIERS);
+      const other = reconnect ? await connectLegacyAgent(launch) : agent;
+      const stillToJudge = translate("en", "agents.check.stillToJudge");
+      const record = checkRecord();
+      const ask = async (on: Agent, args: Record<string, unknown>) => {
+        const { given } = await page(on, "check_mind_yourself", { mindId, ...args });
+        withinBound(given);
+        record.gave(given);
+        return given;
+      };
+      const tell = async (on: Agent, given: Page) => {
+        const handed = (await report(on, mindId, given)).given;
+        record.landed(given);
+        record.gave(handed);
+        return handed;
+      };
+      try {
+        const first = await ask(agent, {});
+        expect(first.how).not.toContain(EARLIER);
+        const before = await ask(agent, { task: first.task });
+        expect(before.how).not.toContain(EARLIER);
+        const handed = await tell(agent, first);
+        const firstCount = (first.sentences ?? []).length;
 
-      const later = await ask({ task: handed.task });
-      expect(later.how).toContain(`${record.stand()} ${stillToJudge}`);
-      const firstCount = (first.sentences ?? []).length;
-      expect(later.how).toContain(`and holds a result for ${firstCount} of them.`);
-      expect(later.how).toMatch(
-        new RegExp(`gave out ${firstCount + (handed.sentences ?? []).length} sentences`),
-      );
-      record.gave(later);
-      const thirdHanded = await tell(later);
-      const third = await ask({ task: thirdHanded.task });
-      expect(third.how).toContain(record.stand());
-      expect(third.how).toContain(
-        `and holds a result for ${firstCount + (later.sentences ?? []).length} of them.`,
-      );
+        const facts = record.stand();
+        const plain = await ask(other, {});
+        expect(plain.how).toContain(`${facts} ${stillToJudge}`);
+        expect(plain.how).toContain(`and holds a result for ${firstCount} of them.`);
+        expect(plain.sentences?.[0]?.text).toBe(handed.sentences?.[0]?.text);
 
-      const begun = await ask({ again: true, task: handed.task });
-      expect(begun.how).not.toContain(EARLIER);
-      expect(begun.sentences?.[0]?.text).toBe(PIERS[0]);
-      record = checkRecord();
-      record.gave(begun);
-      const againHanded = await tell(begun);
-      const againLater = await ask({ again: true, task: againHanded.task });
-      expect(againLater.how).toContain(`${record.stand()} ${stillToJudge}`);
-      expect(againLater.how).toContain(
-        `and holds a result for ${(begun.sentences ?? []).length} of them.`,
-      );
-    } finally {
-      await agent.close();
-      await core.close();
-    }
-  }, 120_000);
+        const named = record.stand();
+        const later = await ask(other, { task: handed.task });
+        expect(later.how).toContain(`${named} ${stillToJudge}`);
+        const thirdHanded = await tell(other, later);
+        const thirdFacts = record.stand();
+        const third = await ask(agent, {});
+        expect(third.how).toContain(thirdFacts);
+        expect(third.how).toContain(
+          `and holds a result for ${firstCount + (later.sentences ?? []).length} of them.`,
+        );
+        expect(third.sentences?.[0]?.text).toBe(thirdHanded.sentences?.[0]?.text);
+      } finally {
+        if (reconnect) await other.close();
+        await agent.close();
+        await core.close();
+      }
+    },
+    120_000,
+  );
+
+  // protects=a check_mind_yourself call with again: true while a plain check goes on and holds results, on the AI's connection or a new one, gets every sentence again as it asked, led by what the plain check gave out and holds and that again: true is for when the User asks to check again; a call without again after it carries the plain check on, with its facts and the sentences still to judge in it, and its report goes on in the plain check; a check of every sentence again that a report of it landed in goes on for any call, with its own facts; fails_when=the again call isn't told what the plain check holds or how to carry it on, the call without again goes on with the check of every sentence again or begins a new check, or a call that carries a check of every sentence again on isn't told its facts
+  it.each([false, true])(
+    "leads a call with again: true during a plain check with what that check holds, and carries the plain check on after it (new connection: %s)",
+    async (reconnect) => {
+      const { core, agent, launch, mindId } = await library(PIERS);
+      const other = reconnect ? await connectLegacyAgent(launch) : agent;
+      const stillToJudge = translate("en", "agents.check.stillToJudge");
+      const untracked = translate("en", "agents.check.againUntracked");
+      const plainRecord = checkRecord();
+      try {
+        const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+        plainRecord.gave(first);
+        const handed = (await report(agent, mindId, first)).given;
+        plainRecord.landed(first);
+        plainRecord.gave(handed);
+        const firstCount = (first.sentences ?? []).length;
+        const handedCount = (handed.sentences ?? []).length;
+
+        const begun = (await page(other, "check_mind_yourself", { mindId, again: true })).given;
+        withinBound(begun);
+        expect(begun.sentences?.[0]?.text).toBe(PIERS[0]);
+        expect(begun.how).not.toContain(EARLIER);
+        expect(begun.how).toContain(
+          translate("en", "agents.check.againOverTasks", {
+            given: firstCount + handedCount,
+            tasks: 2,
+            task: handed.task ?? "",
+            count: firstCount,
+          }),
+        );
+
+        const facts = plainRecord.stand();
+        const carried = (await page(other, "check_mind_yourself", { mindId })).given;
+        withinBound(carried);
+        expect(carried.how).toContain(`${facts} ${stillToJudge}`);
+        expect(carried.sentences?.[0]?.text).toBe(handed.sentences?.[0]?.text);
+        plainRecord.gave(carried);
+        const after = (await report(other, mindId, carried)).given;
+        expect(after.next ?? "").not.toContain(untracked);
+        expect(after.more ?? "").not.toContain("again: true");
+        plainRecord.landed(carried);
+
+        const againRecord = checkRecord();
+        const fresh = (await page(other, "check_mind_yourself", { mindId, again: true })).given;
+        againRecord.gave(fresh);
+        expect(fresh.sentences?.[0]?.text).toBe(PIERS[0]);
+        const againHanded = (await report(other, mindId, fresh)).given;
+        againRecord.landed(fresh);
+        againRecord.gave(againHanded);
+        const againFacts = againRecord.stand();
+        const againLater = (await page(agent, "check_mind_yourself", { mindId, again: true }))
+          .given;
+        expect(againLater.how).toContain(`${againFacts} ${stillToJudge}`);
+        const plainDuring = (await page(other, "check_mind_yourself", { mindId })).given;
+        expect(plainDuring.how).toContain(`${againFacts} ${stillToJudge}`);
+        expect(plainDuring.more).toContain("again: true");
+      } finally {
+        if (reconnect) await other.close();
+        await agent.close();
+        await core.close();
+      }
+    },
+    120_000,
+  );
 
   // protects=the line a call naming a task of this check gets counts, among the results this check holds, only those that still stand: once the User edits sentence 1 and removes sentence 2 after their results landed in a check of what is left, or edits sentence 10 in one of every sentence again, those are not counted, and the edited sentence is given again on the same page; fails_when=the line counts a result whose sentence was edited or removed since, so it tells the AI not to judge again a sentence that same page gives it
   it.each([false, true])(

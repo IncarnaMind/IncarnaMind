@@ -54,6 +54,10 @@ interface Held {
   reported: Set<string>;
   /** The tasks given since this check began, so a report of an older one isn't counted in it. */
   tasks: Set<string>;
+  /** Whether a plain check goes on, or would on a call without again once one over it ends. */
+  plainGoing: boolean;
+  /** Whether the check of every sentence going on began over a plain one. */
+  over: boolean;
 }
 
 async function setUp() {
@@ -87,6 +91,8 @@ async function setUp() {
       again: false,
       reported: new Set(),
       tasks: new Set(),
+      plainGoing: false,
+      over: false,
     });
   }
   return { core, launch, agent, held };
@@ -120,12 +126,16 @@ describe("a check asked for in chat, in any order (#3948)", () => {
         if (given.task) note.tasks.add(given.task);
       };
       const ask = async (note: Held, again: boolean) => {
-        // A plain call while a check of every sentence again is going on goes on with it.
-        const every = again || note.again;
+        // A plain call while a check of every sentence again is going on goes on with it, unless
+        // that check landed nothing and began over a plain one, which then goes on.
+        const resumes = !again && note.again && note.reported.size === 0 && note.over;
+        const every = !resumes && (again || note.again);
+        if (every && !note.again) note.over = note.plainGoing;
         if (every !== note.again || (again && note.reported.size === 0)) {
           note.reported.clear();
           note.tasks.clear();
         }
+        if (!every) note.plainGoing = true;
         note.again = every;
         const call = await called(live(), "check_mind_yourself", {
           mindId: note.mindId,
@@ -155,6 +165,7 @@ describe("a check asked for in chat, in any order (#3948)", () => {
           ).toEqual([]);
           note.again = false;
         }
+        if (result.counts) note.plainGoing = false;
         take(note, result);
       };
 

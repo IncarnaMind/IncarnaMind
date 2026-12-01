@@ -9048,6 +9048,12 @@ export const en = {
   "agents.check.reportedStandTasks":
     "Earlier in this check IncarnaMind gave out {given} sentences under {tasks} tasks, the last {task}, and holds a result for {count} of them. Those results stand, though they may no longer be in your context: the sentences and the tasks came from IncarnaMind. Don’t judge them again or tell the User they are in doubt.",
   "agents.check.stillToJudge": "These are the sentences still to judge.",
+  "agents.check.againOver.one":
+    "The check of this note in progress gave out 1 sentence under task {task} and holds its result, which stands. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
+  "agents.check.againOver.other":
+    "The check of this note in progress gave out {given} sentences under task {task} and holds a result for {count} of them, which stand. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
+  "agents.check.againOverTasks":
+    "The check of this note in progress gave out {given} sentences under {tasks} tasks, the last {task}, and holds a result for {count} of them, which stand. again: true, as in this call, judges every sentence again: it is for when the User asks for the note to be checked again. To carry on with the check in progress instead, call check_mind_yourself without again.",
   "agents.check.reportNothingLeft":
     "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
   "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",

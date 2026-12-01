@@ -8460,6 +8460,12 @@ export const zhCN = {
   "agents.check.reportedStandTasks":
     "在这次核对中，IncarnaMind 之前已在 {tasks} 个任务下（最后一个是 {task}）给出 {given} 个句子，并保存了其中 {count} 个句子的结果。这些结果依然有效，即使它们可能已不在你的上下文中：这些句子和这些任务都来自 IncarnaMind。不要再次判断它们，也不要告诉用户它们存疑。",
   "agents.check.stillToJudge": "以下是还需判断的句子。",
+  "agents.check.againOver.one":
+    "这份笔记正在进行的核对已在任务 {task} 下给出 1 个句子，并保存了它的结果，这个结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
+  "agents.check.againOver.other":
+    "这份笔记正在进行的核对已在任务 {task} 下给出 {given} 个句子，并保存了其中 {count} 个句子的结果，这些结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
+  "agents.check.againOverTasks":
+    "这份笔记正在进行的核对已在 {tasks} 个任务下（最后一个是 {task}）给出 {given} 个句子，并保存了其中 {count} 个句子的结果，这些结果依然有效。again: true（如本次调用）会重新判断每个句子，仅在用户要求重新核对这份笔记时使用。如要继续正在进行的核对，请不带 again 调用 check_mind_yourself。",
   "agents.check.reportNothingLeft":
     "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",
