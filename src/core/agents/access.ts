@@ -1102,10 +1102,9 @@ export interface PersistedReplyCitations {
 /** Results per page of a search. */
 export const SEARCH_PAGE_SIZE = 5;
 /**
- * The most Passages of one Document its result shows in a search by Document: a figure asked for
- * by its label was, in every Document that held it, among its three best (#3989).
+ * The most Passages of one Document its result shows in a search by Document (#3989).
  */
-export const SEARCH_PASSAGES_PER_RESULT = 3;
+export const SEARCH_PASSAGES_PER_RESULT = 2;
 /** The most characters of a Passage a result carries. */
 export const PASSAGE_CHARS = 1200;
 /** The most Passages read before or after one. */
@@ -4305,44 +4304,52 @@ export function createAgentAccess(
       hits: DocumentHits<PhraseSentence>;
     }[] = [];
     for (const document of ordered) {
-      // Let a Stop through on a long scan: the matching itself never waits (#3970).
-      if (Date.now() > ranUntil) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        ranUntil = Date.now() + PHRASE_SCAN_SLICE_MS;
-      }
-      stopped();
       const sentences: PhraseSentence[] = [];
-      const passages = deps.passagesBetween(document.id, 0, Number.MAX_SAFE_INTEGER);
-      // Each sentence by its place: what a Passage repeats of the one before is read once (#3970).
-      const unrepeated = new Map(
-        withoutOverlap(passages, repeatedOf).map((passage) => [
-          passage.passageId,
-          passage.text.length,
-        ]),
-      );
-      for (const [order, passage] of passages.entries()) {
-        if (!characters.some((each) => mayHoldRaw(passage.text, each))) continue;
-        chars += passage.text.length;
-        if (chars > MAX_PARTED_CHARS) {
-          throw new AgentRefusedError("invalid", t("agents.search.phrasesTooMuch"));
+      let previous: WindowedPassage | undefined;
+      let order = 0;
+      for (let at = 0; ; ) {
+        // Let a Stop through on a long scan: the matching itself never waits (#3970).
+        if (Date.now() > ranUntil) {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          ranUntil = Date.now() + PHRASE_SCAN_SLICE_MS;
         }
-        const words = wordSet(passage.text);
-        if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
-        // A sentence too long for a handle still holds its phrase: it is counted, never shown.
-        const handled = new Map(citeSpansOf(passage.text).map((span) => [span.start, span]));
-        const repeats = passage.text.length - (unrepeated.get(passage.passageId) ?? 0);
-        const end = passage.text.trimEnd().length;
-        for (const each of sentenceSpansOf(passage.text, { requireWord: true })) {
-          sentences.push({
-            text: each.text,
-            overlap: each.end <= repeats ? "repeated" : each.start < repeats ? "runsOn" : "new",
-            passage: order,
-            endsPassage: each.end >= end,
-            quotable: handled.has(each.start),
-            from: passage,
-            span: handled.get(each.start) ?? null,
-          });
+        stopped();
+        const batch = deps.passagesBetween(document.id, at, at + PART_BATCH - 1);
+        const first = batch[0];
+        if (!first || first.position < at) break;
+        for (const passage of batch) {
+          const before = previous;
+          previous = passage;
+          const index = order;
+          order += 1;
+          chars += passage.text.length;
+          if (chars > MAX_PARTED_CHARS) {
+            throw new AgentRefusedError("invalid", t("agents.search.phrasesTooMuch"));
+          }
+          if (!characters.some((each) => mayHoldRaw(passage.text, each))) continue;
+          const words = wordSet(passage.text);
+          if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
+          // A sentence too long for a handle still holds its phrase: it is counted, never shown.
+          const handled = new Map(citeSpansOf(passage.text).map((span) => [span.start, span]));
+          // Each sentence by its place: what a Passage repeats of the one before is read once (#3970).
+          const repeats = repeatedOf(before, passage);
+          const end = passage.text.trimEnd().length;
+          for (const each of sentenceSpansOf(passage.text, { requireWord: true })) {
+            sentences.push({
+              text: each.text,
+              overlap: each.end <= repeats ? "repeated" : each.start < repeats ? "runsOn" : "new",
+              passage: index,
+              endsPassage: each.end >= end,
+              quotable: handled.has(each.start),
+              from: passage,
+              span: handled.get(each.start) ?? null,
+            });
+          }
         }
+        if (batch.length < PART_BATCH) break;
+        const last = batch.at(-1);
+        if (!last || last.position < at) break;
+        at = last.position + 1;
       }
       scanned.push({
         document,

@@ -21,6 +21,7 @@ import {
 } from "../../src/core/agents/askedChecks";
 import type { AgentCitation } from "../../src/core/agents/citations";
 import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
+import { MAX_PARTED_CHARS } from "../../src/core/agents/readParts";
 import type { KeptRequest } from "../../src/core/agents/requests";
 import { partBoundFor, resultSize } from "../../src/core/agents/resultBound";
 import {
@@ -44,6 +45,7 @@ import {
   type Mind,
 } from "../../src/core/api";
 import { transcriptUnits } from "../../src/core/documents/formats/vtt";
+import { buildPassages } from "../../src/core/documents/passages";
 import type { WindowedPassage } from "../../src/core/documents/search";
 import { libraryLists, libraryVersion } from "../../src/core/library/lists";
 import { translate } from "../../src/shared/i18n";
@@ -1588,6 +1590,106 @@ describe("a phrase search the agent stops (#3970)", () => {
     expect(again.nextFrom).toBeGreaterThan(0);
     const next = await access.searchPhrases({ phrases: ["twice a month"], from: again.nextFrom });
     expect(next.documents.length).toBeGreaterThan(0);
+  });
+
+  // protects=a phrase search reads a candidate Document in bounded batches and counts every Passage read against its text budget, not only Passages matching the phrase, so one very large Document holding two matches stops at the budget rather than reading whole (#3989); fails_when=all Passages of the Document are loaded at once or non-matching Passages are excluded from the budget
+  it("refuses a very large candidate Document once the text read passes the budget", async () => {
+    const total = 30_000;
+    const filler =
+      "Along the northern pier, cargo barges unload timber, coal, and stone slabs before dusk while the watchmen check the lanterns. ".repeat(
+        8,
+      );
+    const matching = `${filler} 码头在春季启用了新的电子站牌系统。`;
+    const hits = new Set([1, total - 2]);
+    let passagesRead = 0;
+    let charsRead = 0;
+    let maxSpan = 0;
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["ledger"],
+        documentsNamed: (ids) =>
+          ids.map((id) => ({ id, name: "Harbour ledger", kind: "markdown" })),
+        phraseDocuments: () => new Set(["ledger"]),
+        passagesBetween: (documentId, from, to) => {
+          maxSpan = Math.max(maxSpan, to - from + 1);
+          const start = Math.max(0, from);
+          const end = Math.min(total - 1, to);
+          const batch = [];
+          for (let position = start; position <= end; position += 1) {
+            const text = hits.has(position) ? matching : filler;
+            batch.push({
+              ...passageOf(documentId, "Harbour ledger"),
+              passageId: `p-${position}`,
+              position,
+              text,
+            });
+          }
+          passagesRead += batch.length;
+          for (const each of batch) charsRead += each.text.length;
+          return batch;
+        },
+      },
+    );
+    await expect(access.searchPhrases({ phrases: ["电子站牌系统"] })).rejects.toThrow(
+      "too much to look through at once",
+    );
+    expect(maxSpan).toBeLessThanOrEqual(64);
+    expect(charsRead).toBeGreaterThan(MAX_PARTED_CHARS);
+    expect(charsRead).toBeLessThanOrEqual(MAX_PARTED_CHARS + 64 * matching.length);
+    expect(passagesRead).toBeLessThan(total);
+  });
+
+  // protects=batched phrase scanning keeps overlap deduplication across batch boundaries so a matching sentence repeated at the end of batch 1 and the start of batch 2 is counted and shown once (#3989); fails_when=a sentence repeated across consecutive batches is reported twice
+  it("deduplicates an overlapping matching sentence across a batch boundary", async () => {
+    const shared = "The spring tides reached the upper mark.";
+    const plain =
+      "Cargo barges unloaded timber, coal, and stone slabs along the northern pier before dusk while watchmen checked the moorings.";
+    // Build real overlapping Passages so `repeatedStart` sees a genuine boundary overlap.
+    const built = buildPassages([
+      {
+        page: null,
+        text: Array.from({ length: 40 }, (_, i) =>
+          i === 18 ? `${plain} ${shared}` : `${plain} Entry ${i + 1}.`,
+        ).join("\n\n"),
+      },
+    ]);
+    const pairAt = built.findIndex(
+      (each, i) => each.text.includes(shared) && (built[i + 1]?.text.includes(shared) ?? false),
+    );
+    expect(pairAt).toBeGreaterThanOrEqual(0);
+    const left = built[pairAt]?.text ?? "";
+    const right = built[pairAt + 1]?.text ?? "";
+    const total = 70;
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["ledger"],
+        documentsNamed: (ids) =>
+          ids.map((id) => ({ id, name: "Harbour ledger", kind: "markdown" })),
+        phraseDocuments: () => new Set(["ledger"]),
+        passagesBetween: (documentId, from, to) => {
+          const start = Math.max(0, from);
+          const end = Math.min(total - 1, to);
+          const batch = [];
+          for (let position = start; position <= end; position += 1) {
+            const text = position === 63 ? left : position === 64 ? right : plain;
+            batch.push({
+              ...passageOf(documentId, "Harbour ledger"),
+              passageId: `p-${position}`,
+              position,
+              text,
+            });
+          }
+          return batch;
+        },
+      },
+    );
+    const found = await access.searchPhrases({ phrases: ["spring tides"] });
+    expect(found.documents).toHaveLength(1);
+    expect(found.documents[0]?.sentences).toHaveLength(1);
+    expect(found.documents[0]?.sentences?.[0]?.quote).toBe(shared);
+    expect(found.documents[0]?.more).toBeUndefined();
   });
 
   // protects=a search names as not read only the Documents it searched, never one filed in its Folder while it ran; fails_when=a Document added during the search is counted and named as one it couldn't read
