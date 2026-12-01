@@ -1993,10 +1993,11 @@ describe("an outside agent has its Note checked (#3317)", () => {
         arguments: { title: "Plain note", folderId: folder.id, markdown: "Growth is about 5%." },
       }),
     );
-    const noteTask = structured<{ sheets?: string[] }>(
+    const noteTask = structured<{ how: string; sheets?: string[] }>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteId } }),
     );
     expect(noteTask.sheets).toBeUndefined();
+    expect(noteTask.how).not.toContain("When `sheets` are included");
   });
 
   // protects=the frozen in-app check request holds none of the new own-AI wording from #3506, while check_mind_yourself carries it (#3506); fails_when=any own-AI-only wording leaks into the in-app claim-check prompt.
@@ -2047,19 +2048,19 @@ describe("an outside agent has its Note checked (#3317)", () => {
       "displays an approximate Document figure",
       "what the writer explicitly labels as their own assumption",
       "source or reference list",
-      "When `sheets` are included",
       "always give `change` when contradicted",
       "label or qualifier the Passage never states or denies",
     ];
     for (const phrase of ownOnlyPhrases) {
       expect(ownTask.how).toContain(phrase);
     }
+    expect(ownTask.how).not.toContain("When `sheets` are included");
 
     calls.length = 0;
     await core.checkMind({ requestId: "in-app-check", mindId, mode: "all" });
     const inAppText = calls.map((call) => `${call.system ?? ""}\n${call.prompt}`).join("\n");
     expect(inAppText.length).toBeGreaterThan(0);
-    for (const phrase of ownOnlyPhrases) {
+    for (const phrase of [...ownOnlyPhrases, "When `sheets` are included"]) {
       expect(inAppText).not.toContain(phrase);
     }
   });

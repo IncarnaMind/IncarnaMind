@@ -2614,13 +2614,17 @@ describe("Library field in check prompts and replies (#2525)", () => {
   });
 
   test("shares the figure-comparison principle across every check path (#4038)", () => {
-    const howVariants = [
+    const plainHowVariants = [
       howToJudge(null, false, false, false),
       howToJudge("folder-1", false, false, false),
       howToJudge(null, true, false, false),
       howToJudge("folder-1", true, false, false),
       howToJudge(null, false, true, false),
       howToJudge(null, true, true, false),
+    ];
+    const sheetHowVariants = [
+      howToJudge(null, false, false, false, true),
+      howToJudge(null, true, false, false, true),
       howToJudge(null, false, false, true),
       howToJudge(null, true, false, true),
       howToJudge("folder-1", true, true, true),
@@ -2630,7 +2634,8 @@ describe("Library field in check prompts and replies (#2525)", () => {
       checkInstructions("structured-output", "en"),
       judgingRules(),
       sentenceBatchInstructions("en"),
-      ...howVariants,
+      ...plainHowVariants,
+      ...sheetHowVariants,
     ];
     for (const instructions of shared) {
       expect(instructions).toContain(
@@ -2640,7 +2645,12 @@ describe("Library field in check prompts and replies (#2525)", () => {
         "they must be the same amount at the precision the sentence writes it",
       );
     }
-    for (const how of howVariants) {
+    for (const how of plainHowVariants) {
+      expect(how).not.toContain("When `sheets` are included");
+      expect(how).not.toContain("when a numeric cell carries `grouped`");
+    }
+    for (const how of sheetHowVariants) {
+      expect(how).toContain("When `sheets` are included");
       expect(how).toContain("when a numeric cell carries `grouped`");
     }
   });

@@ -86,6 +86,7 @@ export const howToJudge = (
   given = false,
   framed = false,
   rows = false,
+  sheets = rows,
 ): string =>
   [
     "Judge every sentence below by these rules, one sentence at a time, each on its own.",
@@ -93,7 +94,11 @@ export const howToJudge = (
     ownJudgingRules(),
     "- library unsettled: the sentence is about the User's Library or files as a collection — even without the word \"Library\" and even if a Passage touches one topic — nothing in the Library's lists or Passages contradicts it, and the lists (names, kinds, Folders, Tags and saved notes only) do not hold enough to settle the whole sentence (such as an unstored file property, what the files cover or are about, or a name with only a close or partial match).",
     "- nothing to check: the sentence says nothing about its subject for a Document to state. It is only about the note or file itself (a source or reference list line or table row that only names a source, its link or location, and what it was used for — any figure, benchmark or fact the row itself asserts is judged like any sentence — what the note covers or leaves out, how or for whom it was written, or a remark on the date the note is being written such as today's date), a greeting, a question, or a bare title. A sentence that states what currency, unit or scale the Documents use for their figures is a factual claim about the Documents, never nothing to check.",
-    "When `sheets` are included, they hold the workbook's sheets (titles, unit lines, cover or notes sheets, section headings and notes) as context for the numbered items to judge: an item with `cell` is one cell of its sheet (with `row` and `column` when present; when a numeric cell carries `grouped`, that is the same figure with thousands commas — copy `change.replace` from `text`) — read its row and sheet in `sheets` to tell its units (applying a sheet's own unit line first, or a whole-workbook unit line on a cover or notes sheet when that sheet has none), whether the cell states a factual claim against the Documents or only labels its row or notes the file itself (`nothing to check`), whether its row sits in a Sources or assumptions section, and whether a plain numeric cell displays an approximate Document outlook (never mark a plain numeric cell overstated solely for displaying \"about 5%\" as 5.0%); judge only the numbered items.",
+    ...(sheets
+      ? [
+          "When `sheets` are included, they hold the workbook's sheets (titles, unit lines, cover or notes sheets, section headings and notes) as context for the numbered items to judge: an item with `cell` is one cell of its sheet (with `row` and `column` when present; when a numeric cell carries `grouped`, that is the same figure with thousands commas — copy `change.replace` from `text`) — read its row and sheet in `sheets` to tell its units (applying a sheet's own unit line first, or a whole-workbook unit line on a cover or notes sheet when that sheet has none), whether the cell states a factual claim against the Documents or only labels its row or notes the file itself (`nothing to check`), whether its row sits in a Sources or assumptions section, and whether a plain numeric cell displays an approximate Document outlook (never mark a plain numeric cell overstated solely for displaying \"about 5%\" as 5.0%); judge only the numbered items.",
+        ]
+      : []),
     "When `notRead` is included or a run's report names sheets outside the run, a sentence speaking for a whole (a count of parts, a total, a largest or smallest, or that none exists) is supported only by evidence covering that whole: work it out over every part the claim speaks of with `run_analysis`, and never mark it supported while parts it speaks of stay unread or outside the run.",
     ...(framed
       ? [
