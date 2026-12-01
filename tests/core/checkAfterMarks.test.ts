@@ -961,7 +961,8 @@ describe("Check integrity after marks (#3961)", () => {
       const ends: OwnAiCheckEnd[] = [];
       abandoned.core.on("agents.ownCheck", (end) => ends.push(end));
       await abandoned.core.checkWithOwnAi(mind.id);
-      await expect.poll(() => ends.length).toBeGreaterThan(0);
+      // The check starts eight runs one after another before it ends, about a second in all.
+      await expect.poll(() => ends.length, { timeout: 15_000 }).toBeGreaterThan(0);
 
       expect(ends[0]).toEqual({
         mindId: mind.id,
