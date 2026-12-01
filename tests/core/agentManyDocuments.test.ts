@@ -1501,7 +1501,6 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     expect(plan).toBeDefined();
     expect(totalParts).toBeGreaterThanOrEqual(4);
 
-    // Find which parts of W hold B, and which part holds none of B.
     const folderParts: Part[] = [];
     for (let part = 1; part <= totalParts; part += 1) {
       folderParts.push(
@@ -1529,7 +1528,6 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     if (!folderMidB) throw new Error("Missing B in middle part.");
 
     for (const target of [{ documentId: bDoc.id }, { documentIds: [bDoc.id] }] as const) {
-      // Middle part returns exactly that part's share of B, same plan and numbering, no new plan.
       const mid = await call<Part & { alone?: string }>(agent, "read_passages", {
         ...target,
         part: midPart,
@@ -1543,7 +1541,6 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       expect(mid.out.documents[0]).toEqual(folderMidB);
       expect(mid.out.documents[0]?.state).toContain(`plan ${plan}`);
 
-      // Reading all parts of B in W yields every numbered sentence 1..2400 exactly once.
       const collected: number[] = [];
       for (const part of bParts) {
         const res = await call<Part & { alone?: string }>(agent, "read_passages", {
@@ -1559,7 +1556,6 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       }
       expect(collected).toEqual(Array.from({ length: 2_400 }, (_, i) => i + 1));
 
-      // A part in W that holds nothing of B says so and names the parts that hold B.
       const none = await call<Part & { alone?: string }>(agent, "read_passages", {
         ...target,
         part: emptyPart,
@@ -1578,7 +1574,6 @@ describe("writing from many Documents in few rounds (#3970)", () => {
         }),
       );
 
-      // Parts past the end of W are refused with noSuchPart.
       for (const beyond of [totalParts + 1, 999]) {
         const refused = await agent.callTool({
           name: "read_passages",
@@ -1591,7 +1586,6 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       }
     }
 
-    // A Document NOT in W falls back to its own plan and says so.
     for (const target of [
       { documentId: outsideDoc.id },
       { documentIds: [outsideDoc.id] },
@@ -1612,6 +1606,26 @@ describe("writing from many Documents in few rounds (#3970)", () => {
           own: own.out.plan,
         }),
       );
+    }
+
+    const privateFolder = await core.createLibraryGroup({
+      name: "Private",
+      description: "Closed.",
+    });
+    await core.assignDocumentGroup(bDoc.id, privateFolder.id);
+    for (const lang of ["en", "zh-CN"] as const) {
+      await core.updateSettings({ user: { language: lang } });
+      for (const target of [{ documentId: bDoc.id }, { documentIds: [bDoc.id] }] as const) {
+        const gone = await agent.callTool({
+          name: "read_passages",
+          arguments: { ...target, part: midPart, plan },
+        });
+        expect(gone.isError, JSON.stringify({ lang, target })).toBe(true);
+        expect(resultText(gone)).toContain(
+          translate(lang, "agents.read.goneAskedAll", { names: `“${bDoc.name}”` }),
+        );
+        expect(resultText(gone)).not.toContain("documentIds");
+      }
     }
 
     await agent.close();
@@ -1651,7 +1665,6 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     expect(bigEn?.noParts).toBe(translate("en", "agents.list.noParts"));
     expect(smallEn?.noParts).toBe(translate("en", "agents.list.notCounted"));
 
-    // The small Folder still reads whole in one part when read_passages counts it.
     const smallPart = await call<Part>(agent, "read_passages", {
       folderId: smallFolder.id,
       part: 1,

@@ -582,7 +582,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const line = request?.prompt.split("\n").find((each) => each.startsWith("Its Folder"));
     expect(line).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 11 Documents; their whole text is about [0-9,]+ tokens in 2 parts\\. To look up a fact in one or two of them, search; for a place in it \\(its start or its end\\), read that part; for a request over all or most of them, ask read_passages with folderId and plan [a-z0-9]+ for parts 1 to 2 at once, no list_minds first\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 11 Documents; their whole text is about [0-9,]+ tokens in 2 parts\\. To look up a fact in one or two of them, search; for a place in one of them \\(its start or its end\\), read the part that holds it; for a request over all or most of them, ask read_passages with folderId and plan [a-z0-9]+ for parts 1 to 2 at once, no list_minds first, and read_mind \\(named: true\\) in the same turn when writing to the note\\.$`,
       ),
     );
     // The estimate of what the parts hold, not the ceiling they are planned on.
@@ -617,7 +617,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
     const [line] = lines;
     expect(line).toBe(
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part, small enough to read whole for any request: read_passages with folderId, part 1 and cited: true, no list_minds first.`,
+      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part, small enough to read whole for any request: read_passages with folderId, part 1 and cited: true, no list_minds first, and read_mind (named: true) in the same turn when writing to the note.`,
     );
     expect(tokensSaid(line)).toBeLessThan(20_000);
   });
@@ -692,7 +692,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         expect(line).toContain("small enough to read whole for any request");
       } else {
         expect(served).toBeGreaterThanOrEqual(20_000);
-        expect(line).toContain("for a place in it (its start or its end), read that part");
+        expect(line).toContain(
+          "for a place in one of them (its start or its end), read the part that holds it",
+        );
       }
     },
     120_000,
@@ -705,7 +707,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     const [line] = lines;
     expect(line).toBe(
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 4 Documents; their whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part. To look up a fact in one or two of them, search; for a place in it (its start or its end), read that part; for a request over all or most of them, read_passages with folderId, part 1 and cited: true, no list_minds first.`,
+      `Its Folder “Harbour” (folderId: ${folderId}) holds 4 Documents; their whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part. To look up a fact in one or two of them, search; for a place in one of them (its start or its end), read the part that holds it; for a request over all or most of them, read_passages with folderId, part 1 and cited: true, no list_minds first, and read_mind (named: true) in the same turn when writing to the note.`,
     );
     expect(tokensSaid(line)).toBeGreaterThanOrEqual(20_000);
   });
@@ -721,7 +723,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
     const [line] = lines;
     expect(line).toBe(
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part. To look up a fact in it, search; for a place in it (its start or its end), read that part; for a request over all of it, read_passages with folderId, part 1 and cited: true, no list_minds first.`,
+      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part. To look up a fact in it, search; for a place in it (its start or its end), read that part; for a request over all of it, read_passages with folderId, part 1 and cited: true, no list_minds first, and read_mind (named: true) in the same turn when writing to the note.`,
     );
     expect(tokensSaid(line)).toBeGreaterThanOrEqual(20_000);
   });
@@ -735,7 +737,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const [line] = lines;
     expect(line).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first, and read_mind \\(named: true\\) in the same turn when writing to the note\\.$`,
       ),
     );
     expect(tokensSaid(line)).toBeLessThan(20_000);
@@ -760,7 +762,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(new Set(lines).size).toBe(1);
     expect(lines[0]).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 12 Documents; their whole text is about [0-9,]+ tokens in 2 parts\\. To look up a fact in one or two of them, search; for a place in it \\(its start or its end\\), read that part; for a request over all or most of them, ask read_passages with folderId and plan P for parts 1 to 2 at once, no list_minds first\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 12 Documents; their whole text is about [0-9,]+ tokens in 2 parts\\. To look up a fact in one or two of them, search; for a place in one of them \\(its start or its end\\), read the part that holds it; for a request over all or most of them, ask read_passages with folderId and plan P for parts 1 to 2 at once, no list_minds first, and read_mind \\(named: true\\) in the same turn when writing to the note\\.$`,
       ),
     );
     const alone = await folderLinesFor(["码头报告里一共记录了多少次雾天停航？"], {
@@ -816,7 +818,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(new Set(lines).size).toBe(1);
     expect(lines[0]).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${harbourId}\\) holds 1 Document; its whole text is about [0-9,]+ tokens in ([2-9]) parts, likely more than can be read in one go\\. To look up a fact, search; for a place in it \\(its start or its end\\), read that part; for a request over all of it, read its parts in order with read_passages, folderId and plan P, a few at a time, no list_minds first, and say in the answer which parts were not read\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${harbourId}\\) holds 1 Document; its whole text is about [0-9,]+ tokens in ([2-9]) parts, likely more than can be read in one go\\. To look up a fact, search; for a place in it \\(its start or its end\\), read that part; for a request over all of it, read its parts in order with read_passages, folderId and plan P, a few at a time, no list_minds first, and read_mind \\(named: true\\) in the same turn when writing to the note, and say in the answer which parts were not read\\.$`,
       ),
     );
     expect(tokensSaid(lines[0])).toBeGreaterThanOrEqual(140_000);

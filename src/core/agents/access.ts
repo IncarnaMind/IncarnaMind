@@ -4064,7 +4064,6 @@ export function createAgentAccess(
     };
   };
 
-  /** Whether `plan` carries any planned segment of `documentId`. */
   const planHolds = (plan: PartPlan, documentId: string) =>
     plan.plan.some((inPart) => inPart.some((segment) => segment.documentId === documentId));
 
@@ -4154,7 +4153,9 @@ export function createAgentAccess(
       const gone = documentIds.filter((id) => !reach.has(id));
       const named = gone.flatMap((id) => kept?.names.get(id) ?? []);
       if (kept !== undefined && named.length > 0) {
-        throw new NotReachedError(t("agents.read.goneAsked", { names: namesSaid(named) }));
+        const key =
+          gone.length === documentIds.length ? "agents.read.goneAskedAll" : "agents.read.goneAsked";
+        throw new NotReachedError(t(key, { names: namesSaid(named) }));
       }
       if (gone.length > 0) throw new NotReachedError(t("agents.problem.not-found"));
     }

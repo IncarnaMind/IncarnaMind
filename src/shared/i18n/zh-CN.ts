@@ -8342,7 +8342,7 @@ export const zhCN = {
     "这不是整篇文档：其 {total} 个段落中还有 {count} 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
   "agents.list.noParts": "内容太多，这里无法分成几部分：请用搜索。",
   "agents.list.notCounted":
-    "这次列表没有统计部分数：用 folderId 和 part 1 调用 read_passages 即可统计。",
+    "本次列表未统计部分数：用 folderId 和 part 1 调用 read_passages 即可统计。",
   "agents.list.reading":
     "带有 parts 和 plan 时，read_passages 可读取文件夹全文。查找某个事实时请用搜索；要看开头或结尾等具体位置时，直接读对应的部分；涉及全文的请求可一次读取全部部分，达到 {tokens} 个 token 及以上时每次按顺序读几部分，并在回答中说明哪些部分没有读。",
   "agents.read.partsTooMuch":
@@ -8365,6 +8365,8 @@ export const zhCN = {
   "agents.read.gone": "本部分不含 {names}：统计各部分之后已被删除、移走或不再共享。",
   "agents.read.goneAsked":
     "统计这些部分之后已被删除或不再共享：{names}。请用不含它们的 documentIds、不带 plan 重新读取第 1 部分。",
+  "agents.read.goneAskedAll":
+    "统计这些部分之后已被删除或不再共享：{names}。请求读取的文档已全部不可用。",
   "agents.read.passageUnknown":
     "该文档中没有段落“{passageId}”。去掉 passageId 即可从头读取该文档，或使用 search 或 read_passages 返回的 passageId。",
   "agents.read.partsOrOne":

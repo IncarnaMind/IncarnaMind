@@ -8938,6 +8938,8 @@ export const en = {
     "Not in this part: {names}, deleted, moved or no longer shared since the parts were counted.",
   "agents.read.goneAsked":
     "Deleted or no longer shared since these parts were counted: {names}. Read part 1 again with documentIds that leave them out, and no plan.",
+  "agents.read.goneAskedAll":
+    "Deleted or no longer shared since these parts were counted: {names}. Nothing asked for is left to read.",
   "agents.read.passageUnknown":
     "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
   "agents.read.partsOrOne":

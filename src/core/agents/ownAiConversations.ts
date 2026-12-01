@@ -507,22 +507,28 @@ function folderLines(folder: AgentNoteFolderParts | null): string[] {
         : [`${holds}.${unread}`];
   }
   const size = `${folder.documents === 1 ? "its" : "their"} whole text is about ${aboutTokens(whole.tokens)} tokens in ${whole.parts === 1 ? "one part" : `${whole.parts} parts`}`;
+  const noteRead = "and read_mind (named: true) in the same turn when writing to the note";
   const read =
     whole.plan === undefined
-      ? "read_passages with folderId, part 1 and cited: true, no list_minds first"
-      : `ask read_passages with folderId and plan ${whole.plan} for parts 1 to ${whole.parts} at once, no list_minds first`;
+      ? `read_passages with folderId, part 1 and cited: true, no list_minds first, ${noteRead}`
+      : `ask read_passages with folderId and plan ${whole.plan} for parts 1 to ${whole.parts} at once, no list_minds first, ${noteRead}`;
+  const place =
+    folder.documents === 1
+      ? "for a place in it (its start or its end), read that part"
+      : "for a place in one of them (its start or its end), read the part that holds it";
   if (whole.tokens < SMALL_FOLDER_TOKENS) {
     return [`${holds}; ${size}, small enough to read whole for any request: ${read}.${unread}`];
   }
   if (whole.tokens >= ONE_READ_TOKENS && whole.plan !== undefined) {
+    const all = folder.documents === 1 ? "all of it, read its" : "all of them, read their";
     return [
-      `${holds}; ${size}, likely more than can be read in one go. To look up a fact, search; for a place in it (its start or its end), read that part; for a request over all of it, read its parts in order with read_passages, folderId and plan ${whole.plan}, a few at a time, no list_minds first, and say in the answer which parts were not read.${unread}`,
+      `${holds}; ${size}, likely more than can be read in one go. To look up a fact, search; ${place}; for a request over ${all} parts in order with read_passages, folderId and plan ${whole.plan}, a few at a time, no list_minds first, ${noteRead}, and say in the answer which parts were not read.${unread}`,
     ];
   }
   const ways =
     folder.documents === 1
-      ? `To look up a fact in it, search; for a place in it (its start or its end), read that part; for a request over all of it, ${read}.`
-      : `To look up a fact in one or two of them, search; for a place in it (its start or its end), read that part; for a request over all or most of them, ${read}.`;
+      ? `To look up a fact in it, search; ${place}; for a request over all of it, ${read}.`
+      : `To look up a fact in one or two of them, search; ${place}; for a request over all or most of them, ${read}.`;
   return [`${holds}; ${size}. ${ways}${unread}`];
 }
 
