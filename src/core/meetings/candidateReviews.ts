@@ -43,7 +43,8 @@ interface Options {
   meetingSummaryDocument(meetingId: string, documentId: string): Document | null;
   walledFolder(mindId: string): string | null;
   language(): Language;
-  extract(documentId: string): Promise<void>;
+  /** Waits up to `ms`, else a few seconds, for a Document's newest version to be read. */
+  extract(documentId: string, ms?: number): Promise<void>;
   readTranscript(documentId: string): Promise<Uint8Array>;
   transcriptIsFinishing(meetingId: string): boolean;
   pendingSpeakers(meetingId: string): Promise<void> | null;
@@ -74,10 +75,10 @@ export function createMeetingCandidateReview({
     }
   }
 
-  async function currentSummaryCues(meetingId: string, documentId: string) {
+  async function currentSummaryCues(meetingId: string, documentId: string, waitMs?: number) {
     try {
       if (!meetingSummaryDocument(meetingId, documentId)) return null;
-      await extract(documentId);
+      await extract(documentId, waitMs);
       const doc = meetingSummaryDocument(meetingId, documentId);
       if (!doc?.contentHash || documents.currentVersion(documentId) !== doc.contentHash)
         return null;
@@ -282,8 +283,9 @@ export function createMeetingCandidateReview({
       meetingId: string,
       documentId: string,
       line: TranscriptActionLine,
+      waitMs?: number,
     ) {
-      const checked = await currentSummaryCues(meetingId, documentId);
+      const checked = await currentSummaryCues(meetingId, documentId, waitMs);
       const doc = checked && meetingSummaryDocument(meetingId, documentId);
       return checked && doc && doc.contentHash === checked.contentHash
         ? transcriptActionSources(checked.cues, doc.speakers, line)

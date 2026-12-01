@@ -1,11 +1,31 @@
 import { expect, test, vi } from "vitest";
 import type { SystemCalendarEvent } from "../../src/core/adapters";
 import { createFakeSystemCalendar } from "../../src/core/calendars/fakeSystem";
+import { captureLog } from "../helpers/agents";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { judgesNothing, scriptedModel, scriptedModels } from "../helpers/models";
 import { savedCues, stoppedMeeting, transcribingCore, until } from "../helpers/transcription";
+
+const unreadable = vi.hoisted(() => ({ name: null as string | null }));
+
+// A file another program holds, as an antivirus holds one on Windows right after it is written.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    readFile: async (
+      path: Parameters<typeof real.readFile>[0],
+      options: Parameters<typeof real.readFile>[1] = null,
+    ) => {
+      if (unreadable.name && String(path).endsWith(unreadable.name)) {
+        throw Object.assign(new Error(`EBUSY: ${String(path)}`), { code: "EBUSY" });
+      }
+      return real.readFile(path, options);
+    },
+  };
+});
 
 function invitation(title: string, start: number, email = "lee@example.test"): SystemCalendarEvent {
   const origin = manualClock().now().getTime();
@@ -306,6 +326,57 @@ test("preparing with a connected client sends only its permitted Documents and n
     });
     expect(calls).toHaveLength(2);
   } finally {
+    core.close();
+  }
+});
+
+// protects=one earlier Meeting whose saved Transcript can't be read leaves the brief of the others (#1741); fails_when=its read error rejects the whole brief
+test("an earlier Meeting whose Transcript can't be read leaves the others' history in the brief, said once in the log", async () => {
+  const events = [invitation("Planning", -65), invitation("Sync", -35), invitation("Review", 55)];
+  const system = createFakeSystemCalendar({
+    access: "allowed",
+    calendars: [{ id: "work", title: "Work", source: "Local", kind: "local" }],
+    events,
+  });
+  const dataDir = await createTempDataFolder();
+  const log = captureLog();
+  const { core, record } = await transcribingCore(dataDir, { systemCalendar: system, log });
+  try {
+    await core.connectCalendar("mac");
+    const visible = await core.listCalendarEvents({
+      from: events[0]?.start ?? "",
+      to: events.at(-1)?.end ?? "",
+    });
+    const take = async (title: string) => {
+      const event = visible.find((row) => row.title === title);
+      if (!event) throw new Error(`Missing test calendar event: ${title}`);
+      return (await core.takeEventNotes(event.id)).mindId;
+    };
+    const recorded = async (title: string) => {
+      const meeting = await core.createMeeting({ mindId: await take(title) });
+      await core.startMeeting({ meetingId: meeting.id });
+      record(9_000);
+      await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+      const { document } = await stoppedMeeting(core, dataDir, meeting.id);
+      const [cue] = await savedCues(core, meeting.id);
+      if (!cue) throw new Error("Missing synthetic spoken line.");
+      await core.addMeetingTranscriptAction(meeting.id, document.id, cue);
+      return meeting.id;
+    };
+    const planning = await recorded("Planning");
+    const sync = await recorded("Sync");
+    const next = await take("Review");
+    const meetingsOf = async () =>
+      (await core.getMeetingBriefHistory(next)).map((item) => item.meetingId).sort();
+    expect(await meetingsOf()).toEqual([planning, sync].sort());
+
+    unreadable.name = `${planning}.vtt`;
+    expect(await meetingsOf()).toEqual([sync]);
+    expect(log.lines.filter((line) => line.includes("meetings.brief"))).toEqual([
+      `warn meetings.brief.historyUnread ${JSON.stringify({ meetingId: planning, code: "EBUSY" })}`,
+    ]);
+  } finally {
+    unreadable.name = null;
     core.close();
   }
 });

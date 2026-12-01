@@ -261,7 +261,7 @@ import {
 } from "./documents";
 import { createEvidence, parseCheckedDocument, passageResult } from "./documents/evidence";
 import { pdfIsLocked, pdfOpensWith, pdfTablePages } from "./documents/extract";
-import { hashBytes, kindOf, statIdentity } from "./documents/files";
+import { hashBytes, isGone, kindOf, statIdentity } from "./documents/files";
 import { openWordPackage } from "./documents/formats/docxPackage";
 import { readPageSetup } from "./documents/formats/docxPages";
 import { extractPptx } from "./documents/formats/pptx";
@@ -298,6 +298,7 @@ import {
   ChatNotReadyError,
   ConsentDeclinedError,
   ConsentNeededError,
+  errorCodeOf,
   FileWriteCancelledError,
   InvalidInputError,
   isRecord,
@@ -6350,30 +6351,41 @@ export function createCore(adapters: CoreAdapters): Core {
     }
     return result;
   };
-  /** Resolves once a Document is no longer queued or being read; `ms` null waits as long as it takes. */
-  const settled = (documentId: string, ms: number | null) =>
+  /**
+   * Resolves once a Document is no longer queued or being read, at `version` when given, or is
+   * removed; `ms` null waits as long as it takes.
+   */
+  const settled = (documentId: string, ms: number | null, version?: string) =>
     new Promise<void>((resolve) => {
-      const busy = (status: DocumentStatus | null) =>
-        status === "queued" || status === "extracting";
-      let status: DocumentStatus | null = null;
+      const waiting = (document: Pick<Document, "status" | "contentHash">) =>
+        document.status === "queued" ||
+        document.status === "extracting" ||
+        (version !== undefined && document.contentHash !== version);
+      let document: Document | null = null;
       try {
-        status = documents.get(documentId).status;
+        document = documents.get(documentId);
       } catch {
         // Deleted meanwhile: there is nothing to wait for.
       }
-      if (!busy(status)) {
+      if (!document || !waiting(document)) {
         resolve();
         return;
       }
       const done = () => {
         if (timer !== null) clearTimeout(timer);
-        stop();
+        for (const stop of stops) stop();
         resolve();
       };
       const timer = ms === null ? null : setTimeout(done, ms);
-      const stop = events.on("document.status", (document) => {
-        if (document.id === documentId && !busy(document.status)) done();
-      });
+      const stops = [
+        events.on("document.status", (changed) => {
+          if (changed.id === documentId && !waiting(changed)) done();
+        }),
+        // A Document removed, with its Note or its Folder, has no status again (#1741).
+        events.on("documents.removed", (ids) => {
+          if (ids.includes(documentId)) done();
+        }),
+      ];
     });
   /** Resolves once a Document's newest version has its Passages, or after `ms` with the last version's. */
   const extracted = (documentId: string, ms: number) => settled(documentId, ms);
@@ -7570,17 +7582,60 @@ export function createCore(adapters: CoreAdapters): Core {
     return doc;
   }
 
-  async function meetingItemSources(meetingId: string, itemId: number) {
+  /** Each saved Transcript file's size, time and hash, as `savedTranscriptRead` last read it. */
+  const savedTranscripts = new Map<string, { size: number; mtimeMs: number; hash: string }>();
+  /**
+   * Waits, until `deadline` (on `performance.now()`), for a stopped Meeting's Transcript Document to
+   * read the file Stop saved. Its summary goes on from the saved lines before that reading (#1741),
+   * and its items' sources are looked up in the Document: an earlier version lacks the last lines
+   * they quote. Past the wait, or with the file unreadable, they come from the version last read.
+   */
+  async function savedTranscriptRead(meetingId: string, documentId: string, deadline: number) {
+    const doc = meetingSummaryDocument(meetingId, documentId);
+    if (!doc || meetings.get(meetingId).transcript?.state !== "saved") return;
+    let hash: string;
+    try {
+      const file = await stat(doc.path);
+      const seen = savedTranscripts.get(documentId);
+      if (seen?.size === file.size && seen.mtimeMs === file.mtimeMs) hash = seen.hash;
+      else {
+        hash = hashBytes(await readFile(doc.path));
+        savedTranscripts.set(documentId, { size: file.size, mtimeMs: file.mtimeMs, hash });
+      }
+    } catch (error) {
+      if (!isGone(error)) unreadTranscript(meetingId, error);
+      return;
+    }
+    if (hash === documents.currentVersion(documentId)) return;
+    documents.checkNow(doc.path).catch((error: unknown) => unreadTranscript(meetingId, error));
+    await settled(documentId, Math.max(0, deadline - performance.now()), hash);
+  }
+  const unreadTranscript = (meetingId: string, error: unknown) =>
+    adapters.log?.warn("meetings.savedTranscript.unread", { meetingId, code: errorCodeOf(error) });
+
+  /**
+   * `waitForSaved`: within the same few seconds, first wait for the Library to read the file Stop
+   * saved.
+   */
+  async function meetingItemSources(meetingId: string, itemId: number, waitForSaved: boolean) {
     const documentId = meetings.transcriptOf(meetingId);
     if (!documentId) return null;
+    const deadline = performance.now() + LIVE_TRANSCRIPT_WAIT_MS;
+    if (waitForSaved) await savedTranscriptRead(meetingId, documentId, deadline);
+    const waitMs = Math.max(0, deadline - performance.now());
     const line = meetings.summaryItemEvidence(meetingId, itemId)?.line;
     if (line) {
-      const sources = await candidateReviews.transcriptActionSources(meetingId, documentId, line);
+      const sources = await candidateReviews.transcriptActionSources(
+        meetingId,
+        documentId,
+        line,
+        waitMs,
+      );
       return meetings.summaryItemEvidence(meetingId, itemId)?.documentId === documentId
         ? { documentId, sources }
         : null;
     }
-    await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS);
+    await extracted(documentId, waitMs);
     if (!meetingSummaryDocument(meetingId, documentId)) return null;
     const evidence = meetings.summaryItemEvidence(meetingId, itemId);
     const version = documents.currentVersion(documentId);
@@ -7627,7 +7682,10 @@ export function createCore(adapters: CoreAdapters): Core {
       earlier: () => earlierBriefMeetings(mindId),
       currentVersion: (id) => documents.currentVersion(id),
       indexed: transcriptCues,
-      itemSources: meetingItemSources,
+      // The brief and its Keep look each earlier Transcript up as the Library last read it, never
+      // waiting for the file Stop saved (#1741).
+      itemSources: (meetingId, itemId) => meetingItemSources(meetingId, itemId, false),
+      log: adapters.log ?? silentLogger,
       cite: citing.citeUnit,
     });
   }
@@ -7758,7 +7816,7 @@ export function createCore(adapters: CoreAdapters): Core {
     meetingSummaryDocument,
     walledFolder,
     language: () => settings.get().language,
-    extract: (documentId) => extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS),
+    extract: (documentId, ms = LIVE_TRANSCRIPT_WAIT_MS) => extracted(documentId, ms),
     readTranscript: async (documentId) => readFile(await documents.filePath(documentId)),
     closed: () => lifetime.signal.aborted,
     failed(meetingId, error) {
@@ -10198,7 +10256,8 @@ export function createCore(adapters: CoreAdapters): Core {
     pauseMeeting: async (meetingId) => meetings.pause(meetingId),
     resumeMeeting: async (meetingId) => resumeMeeting(meetingId),
     stopMeeting: async (meetingId) => stopMeeting(meetingId),
-    getMeetingSummaryItemSources: meetingItemSources,
+    getMeetingSummaryItemSources: (meetingId, itemId) =>
+      meetingItemSources(meetingId, itemId, true),
     canReviewMeetingSummaryCandidates: async (meetingId) => candidateReviews.canReview(meetingId),
     getMeetingSummaryCandidates: candidateReviews.get,
     reviewMeetingSummaryCandidates: candidateReviews.review,

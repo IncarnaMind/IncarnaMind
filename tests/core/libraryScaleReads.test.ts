@@ -5,8 +5,14 @@ import type { Core } from "../../src/core";
 import { ALL_SHARED_ID } from "../../src/core/api";
 import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
 import { replyingModel } from "../helpers/models";
+import { waitForTagging } from "../helpers/tags";
 
 /**
  * The window asks for a Note's figure schedule and the Documents added since a Note's checks again
@@ -117,6 +123,15 @@ test("an agent lent an example lists 12 Notes with about as many reads as 2", as
     // The core reads a Note again for ⌘K's search half a second after it is stored, and a search
     // does so at once: left to its timer, that reading could land in the count.
     await core.searchMinds("tides");
+    // The examples' Documents are read and tagged in the background: left to run, that work lands
+    // in one count and not the other (#1741).
+    const examples = (await core.listDocuments()).map(({ id }) => id);
+    await waitForProcessing(core, examples);
+    await waitForTagging(
+      core,
+      examples,
+      ({ tagging }) => tagging !== "pending" && tagging !== "tagging",
+    );
     counts.push(await readsUntilAnswered(list));
   }
   // Read for each Note, the examples and their requests took about 120 reads a Note: 339 for 2
