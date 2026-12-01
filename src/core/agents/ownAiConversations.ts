@@ -476,24 +476,24 @@ function meetingLines(meeting: OwnAiLiveMeeting | null): string[] {
  */
 function folderLines(folder: AgentNoteFolderParts | null): string[] {
   if (folder === null) return [];
-  const where =
+  const count = `${folder.documents} Document${folder.documents === 1 ? "" : "s"}`;
+  const holds =
     folder.name === ""
-      ? `The Documents in no Folder (folderId: ${folder.folderId})`
-      : `Its Folder “${folder.name}” (folderId: ${folder.folderId})`;
-  const holds = `${where} holds ${folder.documents} Document${folder.documents === 1 ? "" : "s"}`;
+      ? `It is in no Folder, as ${count} ${folder.documents === 1 ? "is" : "are"} (folderId: ${folder.folderId}).`
+      : `Its Folder “${folder.name}” (folderId: ${folder.folderId}) holds ${count}.`;
   const unread = folder.unread === undefined ? "" : ` ${folder.unread}`;
   if (folder.parts === undefined) {
     return folder.tooMuch
-      ? [`${holds}, more than read_passages gives whole: search them.${unread}`]
+      ? [`${holds} They are too much to count into parts here: search them.${unread}`]
       : unread === ""
         ? []
-        : [`${holds}.${unread}`];
+        : [`${holds}${unread}`];
   }
   const parts =
     folder.plan === undefined
       ? "in one part: read_passages with folderId, part 1 and cited: true"
       : `in ${folder.parts} parts with plan ${folder.plan}: ask read_passages for parts 1 to ${folder.parts} at once with that plan, no list_minds first`;
-  return [`${holds}. When the request needs their whole text, it comes ${parts}.${unread}`];
+  return [`${holds} When the request needs their whole text, it comes ${parts}.${unread}`];
 }
 
 /**

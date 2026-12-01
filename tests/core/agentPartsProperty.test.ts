@@ -38,8 +38,11 @@ const PLANS_KEPT = 16;
 /** More plans than one connection keeps, so the one being read is pushed out. */
 const PUSHING_PLANS = PLANS_KEPT + 1;
 
-/** Plain lines; dialogue whose sentences end in a quote mark or a bracket; lines longer than a part. */
-type Style = "plain" | "quoted" | "long";
+/**
+ * Plain lines; dialogue whose sentences end in a quote mark or a bracket; lines longer than a part;
+ * minutes, each motion followed by the same short sentences as every other.
+ */
+type Style = "plain" | "quoted" | "long" | "repeated";
 
 interface Held {
   id: string;
@@ -71,13 +74,16 @@ function library(seed: number) {
       ? `${tag} line ${at}: ${`the harbour office counted ${at * 7} sailings at berth ${at % 9} and the duty manager noted each one `.repeat(60)}end.`
       : style === "quoted"
         ? `${tag} Q-${String(at).padStart(4, "0")} "Ok." "No." "Yes." (Sure.)(Fine.)"Right.""Go." "Stop."`
-        : `${tag} line ${at}: the harbour office counted ${at * 7 + 3} sailings at berth ${at % 9}.`;
+        : style === "repeated"
+          ? `${tag} motion ${at} on berth ${at % 9} was put to the vote. Carried. Yes. No change.`
+          : `${tag} line ${at}: the harbour office counted ${at * 7 + 3} sailings at berth ${at % 9}.`;
   const add = (excluded: boolean) => {
     made += 1;
     const id = `d${made}`;
     const kind = rand.next() < 0.2 ? "transcript" : "markdown";
+    const roll = kind === "markdown" && rand.next() < 0.08 ? null : rand.next();
     const style: Style =
-      kind === "markdown" && rand.next() < 0.08 ? "long" : rand.next() < 0.3 ? "quoted" : "plain";
+      roll === null ? "long" : roll < 0.3 ? "quoted" : roll < 0.45 ? "repeated" : "plain";
     const size = rand.next();
     const count =
       style === "long"

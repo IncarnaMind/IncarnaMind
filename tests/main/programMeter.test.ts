@@ -1287,6 +1287,39 @@ describe("the meter, on Linux's /proc", () => {
     expect(live.each.reports[0]).toContain("(EACCES): /proc/600/fd/3");
   });
 
+  // protects=a process that makes itself not dumpable while its open files are read is stopped at once, whichever of its reads is refused first, never metered on what was read before the refusal (#1741); fails_when=a refusal on one fd's link or size, or on its maps, by a live process is skipped and the run goes on counting less than it holds
+  test.each([
+    ["one fd's link", { links: { 3: err("EACCES"), 4: "/work/kept (deleted)" } }, "/proc/600/fd/3"],
+    [
+      "one fd's size",
+      {
+        links: { 3: "/work/a (deleted)", 4: "/work/kept (deleted)" },
+        sizes: { 3: err("EACCES"), 4: { device: 9, inode: "4", bytes: 5 * MB } },
+      },
+      "/proc/600/fd/3",
+    ],
+    ["its maps", { links: { 4: "/work/kept (deleted)" }, mapsErr: "EACCES" }, "/proc/600/maps"],
+  ] as const)(
+    "a live process refused after its fd folder was listed, on %s, is stopped at once, told which read was refused",
+    async (_where, refused, path) => {
+      const { c, meters, each } = linux({
+        600: {
+          leader: {
+            fds: ["3", "4"],
+            sizes: { 4: { device: 9, inode: "4", bytes: 5 * MB } },
+            ...refused,
+            stat: statLine({ comm: "probe" }),
+          },
+        },
+      });
+      await run(meters, c, 2, 250);
+      expect(each.uses.map((u) => u.folder)).toEqual([0, "unknown"]);
+      expect(each.reports).toEqual([
+        `DiskReadError: A disk read for process 600 failed (EACCES): ${path} (probe: state R, flags 0x0, vsize 4096; NSpid 9000 8999 7)`,
+      ]);
+    },
+  );
+
   test("maps past the cap are read no further and leave the disk unknown, not stopped, that turn", async () => {
     let chunks = 0;
     const counted = () =>

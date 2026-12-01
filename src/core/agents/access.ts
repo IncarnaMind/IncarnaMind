@@ -33,6 +33,7 @@
  * Citations as tokens. Every call is recorded for the pairing's activity list.
  */
 
+import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import { ownTextLength, turnWaits, waitsForUser } from "../../shared/askedChanges";
 import type { NodeJSON } from "../../shared/blockJson";
@@ -181,6 +182,7 @@ import {
   HANDLE_STAND_IN,
   type PassageCiteLookup,
   type PassageCiteRegistry,
+  type PassagePlace,
   type PassageSentenceSpan,
   sentenceSpansOf,
   sentenceTag,
@@ -434,7 +436,7 @@ export interface AgentNoteFolderParts {
   parts?: number;
   /** The plan its parts are read with, `cited`, when they are more than one. */
   plan?: string;
-  /** Its Documents hold more than one plan reads: they are searched. */
+  /** Its Documents hold more than the Folder's line counts into parts (#3970): they are searched. */
   tooMuch?: true;
   /** Its Documents not read, still being read, failed or with no text. */
   unread?: string;
@@ -2116,11 +2118,8 @@ const larger = (a: JsonSize, b: JsonSize): JsonSize => ({
   bytes: Math.max(a.bytes, b.bytes),
 });
 
-/** Where a Passage is in its Document, which its handles keep (#3970). */
-const placeOf = (passage: WindowedPassage) => ({
-  documentId: passage.documentId,
-  position: passage.position,
-});
+/** The Transcript versions whose text before each Passage one connection keeps counted. */
+const MAX_COUNTED_VERSIONS = 8;
 
 /** A Passage a part gives, and the window of its text it gives. */
 interface PartEntry {
@@ -3043,6 +3042,45 @@ export function createAgentAccess(
     const passage = findPassageInScope(pairing, inScope, id);
     if (!passage) throw new NotReachedError(notFound(id));
     return passage;
+  };
+
+  // What the text before each Passage of the Transcript versions counted last comes to (#3970).
+  const counted = new Map<string, readonly string[]>();
+  /**
+   * What a Transcript version's text before each of its Passages comes to, by position; null when
+   * the version stored now is another.
+   */
+  const textBefore = (documentId: string, contentHash: string): readonly string[] | null => {
+    const key = `${documentId} ${contentHash}`;
+    const known = counted.get(key);
+    if (known) return known;
+    const passages = deps.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
+    if (passages.some((each, at) => each.contentHash !== contentHash || each.position !== at)) {
+      return null;
+    }
+    const before = [""];
+    for (const passage of passages) {
+      const last = before.at(-1) ?? "";
+      before.push(createHash("sha256").update(`${last}\u0000${passage.text}`).digest("hex"));
+    }
+    counted.set(key, before);
+    for (const oldest of counted.keys()) {
+      if (counted.size <= MAX_COUNTED_VERSIONS) break;
+      counted.delete(oldest);
+    }
+    return before;
+  };
+  /** Where a Passage is in its Document, which its handles keep (#3970). */
+  const placeOf = (passage: WindowedPassage): PassagePlace => {
+    const before =
+      passage.documentKind === "transcript"
+        ? textBefore(passage.documentId, passage.contentHash)?.[passage.position]
+        : undefined;
+    return {
+      documentId: passage.documentId,
+      position: passage.position,
+      ...(before !== undefined && { before }),
+    };
   };
 
   const passageReading = (
@@ -5505,7 +5543,7 @@ export function createAgentAccess(
         });
         return null;
       }
-      const found = handledPassage(pairing, inScope, looked, index);
+      const found = handledPassage(pairing, inScope, looked);
       const passage = found === "changed" ? null : found;
       if (passage && deps.notCited(passage.passageId)) {
         throw new AgentRefusedError("invalid", WORKINGS_NOT_CITED);
@@ -5634,22 +5672,28 @@ export function createAgentAccess(
   };
 
   /**
-   * The Passage a handle's sentence is in now: its own; or, its Document stored again since, as a
-   * Meeting being recorded is with each word said, the one at its place, if its sentence there is
-   * still the same words (#3970). "changed" when the Document is reached and that sentence isn't.
+   * The Passage a handle's sentence is in now: its own; or, a Transcript stored again since, as one
+   * being recorded is with each word said, the one at its place, while every word of the Transcript
+   * up to that sentence still stands (#3970). Words alike are not enough: a short sentence such as
+   * "Carried." repeats, and an edit above it moves another one into its place. "changed" when the
+   * Document is reached and the sentence can't be found where it was.
    */
   const handledPassage = (
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
     looked: PassageCiteLookup,
-    index: number,
   ): WindowedPassage | "changed" | null => {
     const own = findPassageInScope(pairing, inScope, looked.passageId);
     if (own) return own;
     const place = looked.place;
     if (!place || !inScope.has(place.documentId)) return null;
     const now = deps.passagesBetween(place.documentId, place.position, place.position)[0];
-    return now && citeSpansOf(now.text)[index - 1]?.text === looked.quote ? now : "changed";
+    if (!now || place.before === undefined) return "changed";
+    const said = citeSpansOf(now.text);
+    const stands =
+      looked.leading.every((sentence, at) => said[at]?.text === sentence) &&
+      textBefore(now.documentId, now.contentHash)?.[now.position] === place.before;
+    return stands ? now : "changed";
   };
 
   /**
@@ -5670,7 +5714,7 @@ export function createAgentAccess(
   } => {
     const looked = passageCites.lookup(pairing.id, handle, index);
     if (!looked) return { status: "unknown", passage: null, citation: null, changed: false };
-    const found = handledPassage(pairing, inScope, looked, index);
+    const found = handledPassage(pairing, inScope, looked);
     const passage = found === "changed" ? null : found;
     if (!passage || deps.notCited(passage.passageId)) {
       return { status: "out-of-scope", passage: null, citation: null, changed: false };

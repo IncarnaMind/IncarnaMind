@@ -49,6 +49,11 @@ export interface PassageSentenceSpan {
 export interface PassagePlace {
   documentId: string;
   position: number;
+  /**
+   * A Transcript's: what all its text before the Passage came to, so a later version's Passage at
+   * this place is taken for it only while every word before it still stands.
+   */
+  before?: string;
 }
 
 export interface PassageCiteEntry {
@@ -64,6 +69,8 @@ export interface PassageCiteLookup {
   passageId: string;
   contentHash: string;
   quote: string;
+  /** The Passage's sentences up to and including the one looked up. */
+  leading: readonly string[];
   place?: PassagePlace;
 }
 
@@ -295,6 +302,7 @@ export function createPassageCiteRegistry(options?: {
         passageId: entry.passageId,
         contentHash: entry.contentHash,
         quote: span.text,
+        leading: entry.spans.slice(0, index).map((each) => each.text),
         ...(entry.place && { place: entry.place }),
       };
     },

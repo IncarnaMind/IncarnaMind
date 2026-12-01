@@ -887,7 +887,11 @@ const passageOf = (documentId: string, documentName: string): WindowedPassage =>
 });
 
 /** Documents as Passages by position, each its own version, that a test can change in place. */
-function partedLibrary(texts: Record<string, string[]>, deps: Partial<AgentAccessDeps> = {}) {
+function partedLibrary(
+  texts: Record<string, string[]>,
+  deps: Partial<AgentAccessDeps> = {},
+  kind: WindowedPassage["documentKind"] = "markdown",
+) {
   const held = new Map(
     Object.entries(texts).map(([documentId, each]) => [
       documentId,
@@ -939,6 +943,7 @@ function partedLibrary(texts: Record<string, string[]>, deps: Partial<AgentAcces
         asked += Math.max(0, last - from + 1);
         return document.texts.slice(from, last + 1).map((text, at) => ({
           ...passageOf(documentId, nameOf(documentId)),
+          documentKind: kind,
           passageId: document.ids[from + at] ?? "",
           contentHash: `v${document.version}`,
           position: from + at,
@@ -1436,6 +1441,73 @@ describe("a read by parts while its Documents change (#3970)", () => {
     for (const [id, each] of Object.entries(texts)) {
       expect(words((joined.get(id) ?? []).join(""))).toBe(words(each.join("")));
     }
+  });
+});
+
+describe("a handle read from a Transcript stored again since (#3970)", () => {
+  /** A Transcript of pilots' requests and the "Yes." after each, four to a Passage. */
+  const said = (at: number) => `Pilot ${at} asks for berth ${at % 9}.\nYes.`;
+  const transcript = () => {
+    const attached: string[] = [];
+    const library = partedLibrary(
+      {
+        meeting: Array.from({ length: 6 }, (_, passage) =>
+          Array.from({ length: 4 }, (_, line) => said(passage * 4 + line)).join("\n"),
+        ),
+      },
+      {
+        citing: {
+          citeQuote: (passageId, quote) => {
+            attached.push(`${passageId}: ${quote}`);
+            return {
+              passageId,
+              documentId: "meeting",
+              documentName: "Report meeting",
+              contentHash: "",
+              pageFrom: null,
+              pageTo: null,
+              location: null,
+              quote,
+              check: "found",
+              checkReason: null,
+            };
+          },
+          locate: () => null,
+        },
+      },
+      "transcript",
+    );
+    return { ...library, attached };
+  };
+  /** Each Passage's last "Yes." by its handle, as read with cited: true. */
+  const lastYes = async (library: ReturnType<typeof transcript>) => {
+    const read = await library.access.readPassages({ documentId: "meeting", cited: true });
+    return read.passages.map(
+      (each) => [...each.text.matchAll(/(\[cite:[a-z0-9]+\.\d+\]) Yes\./g)].at(-1)?.[1] ?? "",
+    );
+  };
+
+  // protects=a Transcript stored again as more is said keeps its handles: each attaches to its own "Yes." at its place in the new version; fails_when=a handle dies with the version it was read in
+  it("attaches each handle to its own sentence once more is said", async () => {
+    const library = transcript();
+    const handles = await lastYes(library);
+    library.append("meeting", [said(24)]);
+    await library.access.checkCitations({ text: handles.map((each) => `Yes ${each}.`).join(" ") });
+    expect(library.attached).toEqual(handles.map((_, at) => `meeting-v2-${at}: Yes.`));
+  });
+
+  // protects=a remark laid out above a handle's sentence, as a late one is, moves another "Yes." into its place, and the handle is refused rather than attached to it; those above the change still attach (#3970); fails_when=a handle after the added remark attaches to the "Yes." the shift put at its place
+  it("refuses a handle whose place a remark added above it moved", async () => {
+    const library = transcript();
+    const handles = await lastYes(library);
+    library.insert("meeting", 2, said(99));
+    const checked = await library.access.checkCitations({
+      text: handles.map((each) => `Yes ${each}.`).join(" "),
+    });
+    expect(library.attached).toEqual(["meeting-v2-0: Yes.", "meeting-v2-1: Yes."]);
+    expect(
+      checked.citations.filter((each) => each.check !== "found").map((each) => each.cite),
+    ).toEqual(handles.slice(2));
   });
 });
 
