@@ -17,6 +17,7 @@ import type {
   RunStop,
   ThirdPartyReason,
 } from "../../api";
+import { MindReadOnlyError, NotFoundError } from "../../errors";
 import type { LibraryLists } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
@@ -486,4 +487,32 @@ export async function runChecks(
     throw outcomeError.error;
   }
   return { checked, stop };
+}
+
+/**
+ * Settles a check request's unfinished "checking" marks on exit without double-reporting a
+ * read-only or missing Note failure already logged by the run itself.
+ */
+export function settleUnfinishedCheck(
+  settle: () => void,
+  mindId: string,
+  runFailure: unknown,
+): void {
+  if (runFailure instanceof MindReadOnlyError || runFailure instanceof NotFoundError) return;
+  try {
+    settle();
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      runFailure instanceof Error &&
+      error.name === runFailure.name &&
+      error.message === runFailure.message
+    ) {
+      return;
+    }
+    console.error(
+      `The sentences still checked in Mind ${mindId} couldn't be marked stopped:`,
+      error,
+    );
+  }
 }

@@ -136,7 +136,7 @@ import {
   withRecordCites,
 } from "./recordCites";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
-import { type EarlierCheck, earlierOf, notCheckedMark } from "./runChecks";
+import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
 import type { BatchCall } from "./sentenceBatch";
 import {
   markedSentences as allMarks,
@@ -1360,53 +1360,61 @@ export function createChecks(options: ChecksOptions) {
 
     let checked = 0;
     const ran = checkRunOf(options, ready.prepared, signal, mindId);
-    const { outcomeError } = await runClaimChecks(
-      queued,
-      (sentence, attempt) =>
-        attempt(claimCheck, checkRequest(sentence, evidenceScope, ready.prepared, mindId, signal)),
-      {
-        ...ran,
-        ...(options.waiting && {
-          onPause: waitLine(ran.timers.now, (until) => options.waiting?.(input.requestId, until)),
-        }),
-        onOutcome(sentence, outcome) {
-          if (signal.aborted) return;
-          if ("result" in outcome && outcome.result.verdict !== "not-checked") checked++;
-          const at = options.now().toISOString();
-          const kept = content.edit(mindId, (blocks) =>
-            updateCheck(blocks, sentence.id, (check) =>
-              "result" in outcome
-                ? noteResult(
-                    check,
-                    outcome.result,
-                    at,
-                    blocks,
-                    mindId,
-                    sentence.claim,
-                    sentence.priorParts,
-                    sentence.before,
-                    sentence.previous,
-                  )
-                : notCheckedMark(
-                    check,
-                    blocks,
-                    { withResult: noteResult, mindId, at },
-                    outcome.reason,
-                    outcome.detail,
-                  ),
-            ),
-          );
-          if (kept) retainEvidence(mindId);
+    let runFailure: unknown = null;
+    try {
+      const { outcomeError } = await runClaimChecks(
+        queued,
+        (sentence, attempt) =>
+          attempt(
+            claimCheck,
+            checkRequest(sentence, evidenceScope, ready.prepared, mindId, signal),
+          ),
+        {
+          ...ran,
+          ...(options.waiting && {
+            onPause: waitLine(ran.timers.now, (until) => options.waiting?.(input.requestId, until)),
+          }),
+          onOutcome(sentence, outcome) {
+            if (signal.aborted) return;
+            if ("result" in outcome && outcome.result.verdict !== "not-checked") checked++;
+            const at = options.now().toISOString();
+            const kept = content.edit(mindId, (blocks) =>
+              updateCheck(blocks, sentence.id, (check) =>
+                "result" in outcome
+                  ? noteResult(
+                      check,
+                      outcome.result,
+                      at,
+                      blocks,
+                      mindId,
+                      sentence.claim,
+                      sentence.priorParts,
+                      sentence.before,
+                      sentence.previous,
+                    )
+                  : notCheckedMark(
+                      check,
+                      blocks,
+                      { withResult: noteResult, mindId, at },
+                      outcome.reason,
+                      outcome.detail,
+                    ),
+              ),
+            );
+            if (kept) retainEvidence(mindId);
+          },
         },
-      },
-    );
-    if (outcomeError !== null) {
-      console.error(`A mark for Note ${mindId} couldn't be written:`, outcomeError.error);
-      throw outcomeError.error;
-    }
-    if (signal.aborted) {
-      settleStopped(mindId, input.requestId);
-      return { kind: "cancelled" };
+      );
+      if (outcomeError !== null) {
+        console.error(`A mark for Note ${mindId} couldn't be written:`, outcomeError.error);
+        throw outcomeError.error;
+      }
+      if (signal.aborted) return { kind: "cancelled" };
+    } catch (error) {
+      runFailure = error;
+      throw error;
+    } finally {
+      settleUnfinishedCheck(() => settleStopped(mindId, input.requestId), mindId, runFailure);
     }
     return {
       kind: "checked",
