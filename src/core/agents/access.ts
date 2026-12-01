@@ -2554,17 +2554,24 @@ export function createAgentAccess(
     return { how: rulesText(sent), sent };
   };
 
-  /** What a call of a stopped run tells the AI: that the User stopped it, or what it lost. */
-  const stoppedCall = (hears: CallHears | null = null) =>
-    new StoppedCall(
+  /**
+   * What a call of a stopped run tells the AI: that the User stopped it, what it lost, or that its
+   * check reached its time limit.
+   */
+  const stoppedCall = (hears: CallHears | null = null) => {
+    const checkStoppedFor = grant?.kind === "check" ? grant.stoppedFor?.() : null;
+    return new StoppedCall(
       t(
         hears?.unshared?.()
           ? "agents.problem.noLongerShared"
-          : grant?.kind === "check" && grant.unshared?.()
+          : checkStoppedFor === "unshared"
             ? "agents.problem.checkUnshared"
-            : "agents.problem.stopped",
+            : checkStoppedFor === "time-limit"
+              ? "agents.problem.checkTimedOut"
+              : "agents.problem.stopped",
       ),
     );
+  };
 
   async function call<T>(
     tool: AgentToolName,
@@ -2665,8 +2672,8 @@ export function createAgentAccess(
   /**
    * Refused once the run a call is part of was stopped while the call read what it needed: the
    * answer goes to the AI alone, and the User, who pressed Stop, sees no line for it (ADR-0034).
-   * A run stopped because its Note, or a Document its check needs, is no longer shared tells the
-   * AI that instead.
+   * A run stopped because its Note, or a Document its check needs, is no longer shared, or because
+   * its check reached its time limit, tells the AI that instead.
    */
   const notStopped = (hears: CallHears | null) => {
     if (hears?.stopped() || (grant?.kind === "check" && grant.stopped?.()))

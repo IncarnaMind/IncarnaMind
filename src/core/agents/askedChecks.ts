@@ -70,10 +70,11 @@ export interface CheckRun {
    */
   stopped?: () => boolean;
   /**
-   * Whether it stopped because its Note, or a Document its check needs, isn't shared with this AI,
-   * not by the User's Stop.
+   * Why it stopped when the User didn't stop it: its Note, or a Document its check needs, isn't
+   * shared with this AI, or the check reached its time limit; null for the User's Stop, Local mode
+   * or a take-back.
    */
-  unshared?: () => boolean;
+  stoppedFor?: () => "unshared" | "time-limit" | null;
   /** The Note's sentences this run draws from, with the runs beside it (#3946). */
   share?: CheckShare;
   /**

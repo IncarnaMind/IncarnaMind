@@ -8363,6 +8363,8 @@ export const zhCN = {
     "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
   "agents.problem.checkUnshared":
     "这篇笔记或其核对所需的文档未共享给此智能体，这次核对已停止，没有写入任何内容。",
+  "agents.problem.checkTimedOut":
+    "这次核对已达到 IncarnaMind 的时间上限，已停止。已经提交的结果依然有效，之后不再接收任何内容。",
   "agents.problem.stopped": "用户已在 IncarnaMind 中停止这个请求，没有写入任何内容。",
   "agents.problem.noLongerShared":
     "这篇笔记已不再共享给此智能体，这个请求已停止，没有写入任何内容。",

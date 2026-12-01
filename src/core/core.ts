@@ -7830,8 +7830,17 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix, unshared) =>
-      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated, runPrefix, unshared),
+    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix, stoppedFor) =>
+      agents.checkGrant(
+        pairingId,
+        mindId,
+        stopped,
+        share,
+        called,
+        onRepeated,
+        runPrefix,
+        stoppedFor,
+      ),
     replyCheckGrant: (
       pairingId,
       turnId,
@@ -7840,7 +7849,7 @@ export function createCore(adapters: CoreAdapters): Core {
       called,
       onRepeated,
       runPrefix,
-      unshared,
+      stoppedFor,
     ) =>
       agents.replyCheckGrant(
         pairingId,
@@ -7850,7 +7859,7 @@ export function createCore(adapters: CoreAdapters): Core {
         called,
         onRepeated,
         runPrefix,
-        unshared,
+        stoppedFor,
       ),
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),

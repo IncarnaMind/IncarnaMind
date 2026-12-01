@@ -8942,6 +8942,8 @@ export const en = {
     "{paragraph} already has changes waiting in IncarnaMind. Accept or reject them there first.",
   "agents.problem.checkUnshared":
     "This note, or a Document its check needs, isn’t shared with you in IncarnaMind, so this check stopped and nothing was written.",
+  "agents.problem.checkTimedOut":
+    "This check reached its time limit in IncarnaMind, so it stopped. The results you already reported stand, and nothing more is taken.",
   "agents.problem.stopped": "The User stopped this request in IncarnaMind, so nothing was written.",
   "agents.problem.noLongerShared":
     "This note is no longer shared with you in IncarnaMind, so this request stopped and nothing was written.",
