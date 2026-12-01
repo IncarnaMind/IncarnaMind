@@ -25,6 +25,7 @@ import { mindCheckOf, sentenceKey, writeMindCheck } from "../../src/shared/mindC
 import { setMindModel } from "../../src/shared/mindModel";
 import { readOpinionSentences } from "../../src/shared/opinions";
 import { recordCiteSettingsOf, writeRecordCiteChoice } from "../../src/shared/recordCiteChoices";
+import { captureLog } from "../helpers/agents";
 import {
   checkGenerate,
   checkReply,
@@ -116,9 +117,12 @@ async function setUp(
 ) {
   const checks: ModelCall[] = [];
   const finds: GenerateCall[] = [];
+  /** Sentences whose check the provider fails. */
+  const failing = new Set<string>();
   const model = scriptedModel(
     (call) => {
       checks.push(call);
+      if (failing.has(sentenceOf(call))) throw new Error("The provider failed.");
       return checkReply(call, PLANS);
     },
     {
@@ -146,7 +150,8 @@ async function setUp(
   );
   const dataDir = await createTempDataFolder();
   const clock = manualClock("2026-10-02T14:20:00.000Z");
-  const adapters = { createChatModel: scriptedModels(model).createChatModel, now: clock.now };
+  const log = captureLog();
+  const adapters = { createChatModel: scriptedModels(model).createChatModel, now: clock.now, log };
   const core = startCore(dataDir, adapters);
   if (billed) {
     core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
@@ -188,6 +193,8 @@ async function setUp(
     finds,
     clock,
     restart,
+    log,
+    failing,
   };
 }
 
@@ -626,6 +633,43 @@ describe("Check this note", () => {
     });
   });
 
+  // protects=each sentence check of Check this note leaves a log line as it starts and as it lands, a failed one with its reason, with the Note's id, the run and the sentence's id and never its words, so a check that never lands shows where it waited (#1741); fails_when=a check leaves no line, or a line carries the Note's words
+  test("each sentence's check is logged as it starts and as it lands, failed ones with their reason, by id, never with the Note's words (#1741)", async () => {
+    const { core, mindId, log, failing } = await setUp();
+    failing.add(PENGUINS);
+    await core.checkMind(request(mindId, "all"));
+    const logged = log.lines
+      .filter((line) => line.includes(" check.sentence."))
+      .map((line) => {
+        const [level, event, ...fields] = line.split(" ");
+        return { level, event, fields: JSON.parse(fields.join(" ")) as Record<string, unknown> };
+      });
+    const of = (event: string) => logged.filter((each) => each.event === event);
+    const ids = (event: string) => of(event).map(({ fields }) => fields.sentence);
+    const run = { mindId, run: "run-all", sentence: expect.any(String) };
+
+    expect(of("check.sentence.started")).toEqual(
+      [MOON, YEARLY, PENGUINS].map(() => ({
+        level: "info",
+        event: "check.sentence.started",
+        fields: run,
+      })),
+    );
+    expect(new Set(ids("check.sentence.started")).size).toBe(3);
+    expect(ids("check.sentence.landed").sort()).toEqual(ids("check.sentence.started").sort());
+    expect(of("check.sentence.landed").map(({ fields }) => fields)).toEqual(
+      expect.arrayContaining([
+        { ...run, verdict: "supported", written: true },
+        { ...run, verdict: "contradicted", written: true },
+        { ...run, verdict: "not-checked", reason: "failed", written: true },
+      ]),
+    );
+    expect(of("check.sentence.failed")).toEqual([]);
+    for (const words of [MOON, YEARLY, PENGUINS, "Spring tides", "Penguins"]) {
+      expect(log.lines.join("\n")).not.toContain(words);
+    }
+  });
+
   test("a sentence the reply leaves undecided is asked about once more, with its own number, and checked once decided (#1682)", async () => {
     const { core, client, mindId, folderId, finds } = await setUp(
       undefined,
@@ -929,7 +973,8 @@ describe("Check this note", () => {
         },
       },
     );
-    core = startCore(await createTempDataFolder(), { createChatModel: () => model });
+    const log = captureLog();
+    core = startCore(await createTempDataFolder(), { createChatModel: () => model, log });
     core.on("consent.requested", (asked) => void core?.respondToConsent(asked.requestId, true));
     await core.saveChatProvider({
       kind: "anthropic",
@@ -956,6 +1001,10 @@ describe("Check this note", () => {
       [MOON, YEARLY, PENGUINS].map(() => ({ state: "not-checked", reason: "cost-cap" })),
     );
     expect(runsIn(checks)).toEqual([]);
+    // Each sentence stopped is logged as failed, with the reason (#1741).
+    const failed = log.lines.filter((line) => line.startsWith("warn check.sentence.failed "));
+    expect(failed).toHaveLength(3);
+    for (const line of failed) expect(line).toContain('"reason":"cost-cap"');
     expect(mindCheckOf(client.doc)?.stop).toEqual({ reason: "cost-cap" });
     // The claims not checked are what is left to check, so nothing counts as unchanged.
     expect(await core.planMindCheck(mind.id, "changed")).toMatchObject({
