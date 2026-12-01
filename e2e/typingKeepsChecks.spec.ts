@@ -148,7 +148,9 @@ for (const [language, first, second, gap, typed] of [
       if (!point) throw new Error("The first sentence's figure isn't shown.");
       await window.mouse.move(point.x, point.y, { steps: 6 });
       await window.mouse.click(point.x, point.y);
-      await window.keyboard.type(typed);
+      // In one input, as an input method gives it: key by key, a pause of over half a second on a
+      // loaded runner splits ⌘Z's step in two, and one ⌘Z takes back only the end of it (#1741).
+      await window.keyboard.insertText(typed);
       await expect(editor).toContainText(`${typed}10`);
       await expect
         .poll(async () => placeOf(await stored(window, mindId), `${typed}10`).at)
