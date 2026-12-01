@@ -5,12 +5,12 @@
  */
 import { writeFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { OwnAiRunner } from "../../src/core/adapters";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
-import { unitsOf } from "../../src/shared/i18n/join";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
-import { checkingModel } from "../helpers/checks";
+import { checkingModel, numberRuns } from "../helpers/checks";
 import {
   addAndProcess,
   createSourceFolder,
@@ -19,11 +19,12 @@ import {
 } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind, takeResultOff } from "../helpers/minds";
-import { type Agent, called } from "../helpers/ownRunShared";
+import { type Agent, called, mindIdOf, runner } from "../helpers/ownRunShared";
 
 interface Page {
   task?: string;
   sentences?: { n: number; text: string }[];
+  how?: string;
   next?: string | null;
   counts?: Record<string, number>;
   marked?: number;
@@ -35,9 +36,14 @@ const longSentence = (at: number) =>
 
 const LOG = (first: string) => ["# Harbour log", "", first, "", "The quays were busy."].join("\n");
 
-/** A User's Library with the harbour log, and a Note of `sentences` the agent wrote. */
-async function library(sentences: readonly string[]) {
-  const { core } = await startAgentsCore(checkingModel({}, []), {}, { modelSetUp: false });
+/**
+ * A User's Library with the harbour log, and a Note of `sentences` the agent wrote; with `ownAi`,
+ * the Check button runs Claude Code through it.
+ */
+async function library(sentences: readonly string[], ownAi?: OwnAiRunner) {
+  const { core } = await startAgentsCore(checkingModel({}, []), ownAi ? { ownAi } : {}, {
+    modelSetUp: false,
+  });
   const sources = await createSourceFolder();
   const [log] = await addAndProcess(core, [
     await writeSourceFile(sources, "Harbour log.md", LOG(sentences[0] ?? "")),
@@ -48,6 +54,7 @@ async function library(sentences: readonly string[]) {
   await core.setAgentsEnabled(true);
   const { pairing, launch } = await core.connectAgent({
     name: "Claude Code",
+    ...(ownAi && { client: "claude-code" }),
     folderIds: [folder.id],
     propose: true,
   });
@@ -97,26 +104,12 @@ const numberOf = (given: Page, text: string) => {
   return found;
 };
 
-/** "1–34, 40": each run of following numbers as its first and last. */
-const runsOf = (numbers: readonly number[]) => {
-  const runs: number[][] = [];
-  for (const n of [...new Set(numbers)].sort((a, b) => a - b)) {
-    const last = runs.at(-1);
-    if (last && n === (last.at(-1) ?? 0) + 1) last.push(n);
-    else runs.push([n]);
-  }
-  return unitsOf(
-    runs.map((run) => (run.length === 1 ? String(run[0]) : `${run[0]}–${run.at(-1)}`)),
-    "en",
-  );
-};
-
 /** What a report says of the sentences whose result from the check of every sentence again stands. */
 const againStands = (numbers: readonly number[]) =>
   translate(
     "en",
     numbers.length === 1 ? "agents.check.againStands.one" : "agents.check.againStands",
-    { sentences: runsOf(numbers) },
+    { sentences: numberRuns(numbers) },
   );
 
 /** A Citation of `quote`, which the harbour log holds word for word. */
@@ -566,6 +559,54 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
       expect(late.refused).toBe(true);
       expect(late.text).toBe(translate("en", "agents.check.taskUnknown"));
       expect([...(await states()).values()]).toEqual(note.map(() => "own-view"));
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=a chat check's facts line never counts a result a run the Check button started landed on a sentence since, after the User took the chat check's result off it; fails_when=the facts line still counts that sentence as the chat check's
+  it("leaves out of a chat check's facts a result the Check button's run landed since", async () => {
+    const note = Array.from({ length: 50 }, (_, at) => longSentence(at + 1));
+    // The first run judges its first draw and stops; the others stop at once, so some is left.
+    const run = runner(async (agent, request) => {
+      if (request !== run.runs[0]) return { kind: "finished", reply: "" };
+      const mindId = mindIdOf(request);
+      const { given } = await called(agent, "check_mind_yourself", { mindId });
+      await called(agent, "report_check", {
+        mindId,
+        task: given.task,
+        results: (given.sentences ?? []).map(({ n }) => ({ n, verdict: "own view" })),
+      });
+      return { kind: "finished", reply: "" };
+    });
+    const { core, agent, mindId, states } = await library(note, run.adapter);
+    try {
+      const ended: unknown[] = [];
+      core.on("agents.ownCheck", (end) => ended.push(end));
+      const first = await page(agent, "check_mind_yourself", { mindId });
+      await page(agent, "report_check", {
+        mindId,
+        task: first.task,
+        results: all(first, "not found"),
+      });
+      const third = note[2] ?? "";
+      await takeResultOff(await connectToMind(core, mindId), third);
+      await core.checkWithOwnAi(mindId);
+      await expect.poll(() => ended.length, { timeout: 30_000 }).toBeGreaterThan(0);
+      expect((await states()).get(third)).toBe("own-view");
+
+      const next = await page(agent, "check_mind_yourself", { mindId });
+      const kept = (first.sentences ?? []).filter(({ text }) => text !== third);
+      expect(next.how ?? "").toContain(
+        translate("en", "agents.check.holds.other", {
+          count: kept.length,
+          sentences: translate("en", "agents.check.holdsOfTask", {
+            numbers: numberRuns(kept.map(({ n }) => n)),
+            task: first.task ?? "",
+          }),
+        }),
+      );
     } finally {
       await agent.close();
       await core.close();

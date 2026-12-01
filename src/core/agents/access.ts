@@ -1691,10 +1691,12 @@ export interface DirectCheck {
    * the sentence each number of each named.
    */
   tasks: Map<string, Map<number, string>>;
-  /** The sentences whose reported results landed and stand. */
-  landed: Set<string>;
-  /** Of `landed`, those reported nothing to check, which a list of every sentence leaves out. */
-  nothing: Set<string>;
+  /**
+   * Each sentence a report of it landed, with the id of the result that report put on it, or null
+   * for one reported nothing to check, which a list of every sentence leaves out. The result stands
+   * as its own while the sentence holds that id: any later check gives it another (#3948).
+   */
+  landed: Map<string, string | null>;
   /** Whether a report ended it; it is kept so a late report of it is still known as its own. */
   ended: boolean;
   /**
@@ -5143,8 +5145,7 @@ export function createAgentAccess(
     if (going && !start) return going;
     const check: DirectCheck = {
       tasks: new Map(),
-      landed: new Set(),
-      nothing: new Set(),
+      landed: new Map(),
       ended: false,
       began: nextInOrder(),
       givenAt: new Map(),
@@ -5179,7 +5180,7 @@ export function createAgentAccess(
    * when none stands.
    */
   const overLine = (check: DirectCheck, stands: (id: string) => boolean): string | null => {
-    const count = [...check.landed].filter(stands).length;
+    const count = [...check.landed.keys()].filter(stands).length;
     const withSentences = [...check.tasks].filter(([, numbers]) => numbers.size > 0);
     const task = withSentences.at(-1)?.[0];
     if (count === 0 || task === undefined) return null;
@@ -5218,18 +5219,25 @@ export function createAgentAccess(
     return sentences.ok ? sentences.value.sentences : null;
   };
   /**
-   * Whether a result a check landed stands: its sentence is in the Note as it was judged (`now`,
-   * their ids) and isn't still to judge. An edit gives the sentence another id; a result the User
-   * took off, or one whose Document changed, leaves it to judge.
+   * Whether a result a check `landed` stands as its own: its sentence is in the Note as it was
+   * judged and holds that result still (`now`, the result each sentence holds by its id), and
+   * isn't still to judge. An edit gives the sentence another id; a result the User took off, or
+   * one whose Document changed, leaves it to judge; any later check's result has another id.
    */
   const standsAmong = (
-    now: ReadonlySet<string>,
+    now: ReadonlyMap<string, string | null>,
     toJudge: readonly Parameters<typeof sentenceIdOf>[0][],
-    nothing: ReadonlySet<string>,
+    landed: ReadonlyMap<string, string | null>,
   ): ((id: string) => boolean) => {
     const open = new Set(toJudge.map(sentenceIdOf));
-    return (id) => (now.has(id) || nothing.has(id)) && !open.has(id);
+    return (id) => {
+      const result = landed.get(id);
+      return result !== undefined && !open.has(id) && (now.get(id) ?? null) === result;
+    };
   };
+  /** The result each of a Note's `sentences` holds now, by the sentence's id. */
+  const resultsNow = (sentences: CheckTask["sentences"]) =>
+    new Map(sentences.map((each) => [sentenceIdOf(each), each.result ?? null]));
   /** "1–34, 40": each run of following numbers as its first and last. */
   const numberRuns = (numbers: readonly number[]): string => {
     const sorted = [...new Set(numbers)].sort((a, b) => a - b);
@@ -5323,7 +5331,7 @@ export function createAgentAccess(
    */
   const heldIn = (
     tasks: ReadonlyMap<string, ReadonlyMap<number, string>>,
-    landed: ReadonlySet<string>,
+    landed: Iterable<string>,
     stands: (id: string) => boolean = () => true,
   ) => {
     const taskOf = new Map<string, { task: string; n: number }>();
@@ -5666,24 +5674,24 @@ export function createAgentAccess(
       : inOrder;
     if (doneInAgain && pendingSentences.length === 0) doneInAgain.done = true;
     const read = (all: boolean) => sentencesNow(pairing, mind.id, all, scopeMindId, runKey);
-    const inNote = way === "handed" || lead !== null ? (every ? allSentences : read(true)) : null;
-    const now = inNote ? new Set(inNote.map(sentenceIdOf)) : null;
+    const inNote = way === "handed" || lead !== null ? read(true) : null;
+    const now = inNote ? resultsNow(inNote) : null;
     // A check of every sentence again leaves out of its pages what it judged, even a sentence whose
     // result the User took off since: whether a result stands is read from the Note.
     const toJudge = now ? (every ? read(false) : pendingSentences) : null;
     const standsIn = (subject: DirectCheck): ((id: string) => boolean) | null =>
-      now && toJudge ? standsAmong(now, toJudge, subject.nothing) : null;
+      now && toJudge ? standsAmong(now, toJudge, subject.landed) : null;
     const overStands = lead && lead !== check ? standsIn(lead) : null;
     const overWords = lead && overStands ? overLine(lead, overStands) : null;
     // The page just after the rules came alone leaves the facts out: they came with the rules, and
     // that page is sized for the sentence that had no room beside them.
     const checkStands =
       way === "handed" || (way === "call" && lead === check) ? standsIn(check) : null;
-    const held = checkStands ? heldIn(check.tasks, check.landed, checkStands) : [];
+    const held = checkStands ? heldIn(check.tasks, check.landed.keys(), checkStands) : [];
     const total = new Set([
       ...[...check.tasks.values()]
         .flatMap((numbers) => [...numbers.values()])
-        .filter((id) => now?.has(id) !== false || check.nothing.has(id)),
+        .filter((id) => now?.has(id) !== false || check.landed.get(id) === null),
       ...pendingSentences.map(sentenceIdOf),
     ]).size;
     const factsOf = (list: readonly { n: number }[]) =>
@@ -11235,10 +11243,10 @@ export function createAgentAccess(
           const toJudge = inNote
             ? sentencesNow(pairing, mind.id, false, scopeMindId, reportRunKey)
             : null;
-          const now = inNote ? new Set(inNote.map(sentenceIdOf)) : null;
+          const now = inNote ? resultsNow(inNote) : null;
           const passHolds = new Set(
             againLanded.flatMap(({ n, id, pass }) =>
-              now && toJudge && standsAmong(now, toJudge, pass.nothing)(id) ? [n] : [],
+              now && toJudge && standsAmong(now, toJudge, pass.landed)(id) ? [n] : [],
             ),
           );
           // A task none of the checks of this Note by this AI kept gave is refused as unknown,
@@ -11276,6 +11284,7 @@ export function createAgentAccess(
             explainIn,
             evidenceUnkept,
             left,
+            results,
             rowsNotGiven = [],
             rowsNotListed = [],
             rowsNotAnswered = [],
@@ -11293,14 +11302,16 @@ export function createAgentAccess(
           const rowsTold = [
             ...new Set([...rowsNotMap, ...rowsUnlisted, ...rowsUnanswered, ...rowsUnread]),
           ].slice(0, ROWS_NOT_GIVEN);
-          // Numbers no longer in the task whose sentences a report of this check already landed.
+          // Numbers no longer in the task: those whose sentences a report of this check landed, and
+          // those only an earlier page of the task gave, left off a page drawn for it since.
           const landedBefore = new Set(
             unknown.filter((n) => {
               const id = byNumber?.get(n);
               return id !== undefined && holder?.landed.has(id) === true;
             }),
           );
-          const outside = unknown.filter((n) => !landedBefore.has(n));
+          const offPage = unknown.filter((n) => !landedBefore.has(n) && byNumber?.has(n) === true);
+          const outside = unknown.filter((n) => !landedBefore.has(n) && byNumber?.has(n) !== true);
           if (holder && byNumber) {
             // Only results that stand: not those this report is told to give again.
             const notStanding = new Set([
@@ -11314,13 +11325,8 @@ export function createAgentAccess(
             for (const each of judged) {
               const id = byNumber.get(each.n);
               if (id === undefined || notStanding.has(each.n)) continue;
-              // A sentence's result is held by the one check whose report landed it last.
-              for (const other of checks) {
-                other.landed.delete(id);
-                other.nothing.delete(id);
-              }
-              holder.landed.add(id);
-              if (each.verdict === "nothing-to-check") holder.nothing.add(id);
+              const result = each.verdict === "nothing-to-check" ? null : results.get(id);
+              if (result !== undefined) holder.landed.set(id, result);
             }
           }
           const trackedAgain = held?.again;
@@ -11450,7 +11456,17 @@ export function createAgentAccess(
                     landedBefore.size === 1
                       ? "agents.check.alreadyReported.one"
                       : "agents.check.alreadyReported",
-                    { sentences: unitsOf([...landedBefore].map(String), deps.language()) },
+                    { sentences: numberRuns([...landedBefore]) },
+                  ),
+                ]
+              : []),
+            ...(offPage.length > 0
+              ? [
+                  t(
+                    offPage.length === 1
+                      ? "agents.check.offLatestPage.one"
+                      : "agents.check.offLatestPage",
+                    { sentences: numberRuns(offPage) },
                   ),
                 ]
               : []),

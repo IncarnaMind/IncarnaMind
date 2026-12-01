@@ -9083,6 +9083,10 @@ export const en = {
   "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
   "agents.check.alreadyReported.one": "Sentence {sentences} was already reported in this check.",
   "agents.check.alreadyReported": "Sentences {sentences} were already reported in this check.",
+  "agents.check.offLatestPage.one":
+    "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
+  "agents.check.offLatestPage":
+    "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
   "agents.check.againStands.one":
     "Sentence {sentences} has a result from the check of every sentence again, which began after this page was given: that result stands, and this report’s result for it wasn’t kept.",
   "agents.check.againStands":

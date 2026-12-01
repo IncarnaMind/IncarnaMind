@@ -1,11 +1,16 @@
 /**
  * A check asked for in chat, in seeded random sequences of an AI's calls and the User's changes
  * (#3948): plain pages, checks of every sentence again begun, carried on and run to their end, a
- * second and a third, plain calls after one, results taken off, sentences edited and deleted, and
- * late reports of any page of any check before. Whatever the sequence, a report never replaces a
- * result that a check of every sentence again begun after its page was given landed, while that
- * result stands; every line saying what a check holds, or which results stand, is true of the Note
- * when given; and an honest run then reaches the end with every sentence marked.
+ * second and a third, plain calls after one, results taken off one at a time or a stretch at once,
+ * sentences edited and deleted, and late reports of any page of any check before, also in the
+ * middle of another check. After every call and report:
+ * - a report never replaced a result that a check of every sentence again begun after its page
+ *   was given landed, while that result stands;
+ * - each facts line counts exactly the results its own check's reports landed last that still
+ *   stand: none another check's report replaced since, none the User took off;
+ * - each line saying a result stands names one a check of every sentence again landed after the
+ *   page was given.
+ * Once each sequence's steps are done, an honest run reaches the end with every sentence marked.
  *
  * Each report gives every sentence the verdict other than its mark's, so whatever lands shows.
  */
@@ -29,9 +34,9 @@ function seeded(seed: number) {
   };
 }
 
-/** A sentence of about 380 characters, so a Note of 45 takes two pages. */
+/** A sentence of about 870 characters, so a check of the Note's 45 takes several pages. */
 const sentenceOf = (at: number) =>
-  `Berth ${at} took ${at * 5 + 2} ships in April while the harbour master logged every mooring, ${"the tide gauge, the crane hours and the pilot boarding times for the south quay ".repeat(4)}and filed the log on day ${at}.`;
+  `Berth ${at} took ${at * 5 + 2} ships in April while the harbour master logged every mooring, ${"the tide gauge, the crane hours and the pilot boarding times for the south quay ".repeat(10)}and filed the log on day ${at}.`;
 
 const NOTE = Array.from({ length: 45 }, (_, at) => sentenceOf(at + 1));
 const STEPS = 100;
@@ -51,6 +56,8 @@ interface Page {
   /** The step it was given at. */
   at: number;
   pass?: Pass;
+  /** Whether it surely came from a plain check. */
+  plain: boolean;
 }
 
 interface Result {
@@ -151,7 +158,29 @@ async function sequence(seed: number) {
       .find((each) => each.task === task && each.sentences.some((s) => s.n === n))
       ?.sentences.find((s) => s.n === n)?.text;
 
-  /** Every line a result leads with about what its check holds is true of the Note now. */
+  /**
+   * The checks the tasks belong to, as far as the AI can tell: tasks a facts line names together,
+   * the page it leads, and every page of the check its calls go on are one check's. Where a call
+   * may begin a check or go on, it is taken to go on, which can only make two checks look like one.
+   */
+  const checkOf = new Map<string, string>();
+  const rootOf = (task: string): string => {
+    const up = checkOf.get(task);
+    if (up === undefined || up === task) return task;
+    const root = rootOf(up);
+    checkOf.set(task, root);
+    return root;
+  };
+  const together = (tasks: readonly string[]) => {
+    const [first, ...rest] = tasks.map(rootOf);
+    for (const each of rest) if (first !== undefined && each !== first) checkOf.set(each, first);
+  };
+
+  /**
+   * Every facts line counts exactly the results its check's own reports landed last that still
+   * stand: each sentence it names holds a result a report of that check landed last, and every
+   * result a report of a task it names, or of the page it leads, landed last is named.
+   */
   const factsTrue = (result: Result, now: ReadonlyMap<string, string>) => {
     const lines = `${result.next ?? ""}\n${result.how ?? ""}`
       .split("\n")
@@ -163,20 +192,66 @@ async function sequence(seed: number) {
       const [, count, named = ""] = said ?? [];
       // Past its bound the line counts by task, naming no sentence to read back.
       if (!said || named.startsWith("of ")) continue;
-      let total = 0;
+      const tasks: string[] = [];
+      const texts: string[] = [];
       for (const part of named.split("; ")) {
         const of = /^(.+) of task (\S+)$/.exec(part);
         expect(of, line).not.toBeNull();
         const [, runs = "", task = ""] = of ?? [];
+        tasks.push(task);
         for (const n of numbersIn(runs)) {
-          total += 1;
           const text = textOf(task, n);
           expect(text, `${line}: sentence ${n} of task ${task} was never given`).toBeDefined();
-          expect(now.has(text ?? ""), `${line}: “${text}” has no result`).toBe(true);
+          texts.push(text ?? "");
         }
       }
-      expect(total, line).toBe(Number(count));
+      expect(texts.length, line).toBe(Number(count));
+      expect(new Set(texts).size, `${line} names a sentence twice`).toBe(texts.length);
+      const its = [...tasks, ...(result.task && result.sentences?.length ? [result.task] : [])];
+      together(its);
+      const check = rootOf(its[0] ?? "");
+      for (const text of texts) {
+        const from = landedFrom.get(text);
+        expect(now.has(text) && from !== undefined, `${line}: “${text}” holds no result`).toBe(
+          true,
+        );
+        expect(
+          rootOf(from?.task ?? ""),
+          `${line}: another check's report landed “${text}” last`,
+        ).toBe(check);
+      }
+      const counted = new Set(texts);
+      for (const [text, from] of landedFrom) {
+        if (!now.has(text) || !its.includes(from.task)) continue;
+        expect(
+          counted.has(text),
+          `${line} leaves out “${text}”, landed last by task ${from.task}`,
+        ).toBe(true);
+      }
     }
+  };
+
+  /**
+   * The check the AI's calls go on: a report that gives counts ends it, and a page carries it on.
+   * A plain call during a check of every sentence again that has landed nothing goes on with the
+   * plain check it began over, if any.
+   */
+  let going: { task: string; plain: boolean; ended: boolean; over?: string } | undefined;
+  const goOn = (result: Result, via: "again" | "plain" | "handed") => {
+    const task = result.task;
+    if (task !== undefined) {
+      const begins =
+        via !== "handed" && (!going || going.ended || (via === "again" && going.plain));
+      if (begins || !going) {
+        const over =
+          via === "again" && going?.plain === true && !going.ended ? going.task : undefined;
+        going = { task, plain: via !== "again", ended: false, ...(over && { over }) };
+      } else {
+        together([going.task, task, ...(via === "plain" && going.over ? [going.over] : [])]);
+      }
+      if ((result.sentences ?? []).length > 0) going.ended = false;
+    }
+    if (via === "handed" && result.counts && going) going.ended = true;
   };
 
   /** Takes in a page the AI was given, and checks what the result says. */
@@ -185,6 +260,7 @@ async function sequence(seed: number) {
     via: "again" | "plain" | "handed",
     now: ReadonlyMap<string, string>,
   ) => {
+    goOn(result, via);
     factsTrue(result, now);
     const sure = !mayGo;
     if (via === "again") mayGo = true;
@@ -196,7 +272,13 @@ async function sequence(seed: number) {
       pass = { began: at, sure };
       passOf.set(result.task, pass);
     }
-    const page: Page = { task: result.task, sentences, at, ...(pass && { pass }) };
+    const page: Page = {
+      task: result.task,
+      sentences,
+      at,
+      ...(pass && { pass }),
+      plain: going?.plain === true,
+    };
     pages.push(page);
     lastGiven.set(result.task, at);
     return page;
@@ -271,10 +353,11 @@ async function sequence(seed: number) {
       const text = page.sentences.find((each) => each.n === n)?.text ?? "";
       expect(after.has(text), `sentence ${n}, said to have a result that stands`).toBe(true);
       expect(after.get(text)).toBe(before.get(text));
-      expect(
-        landedFrom.get(text)?.at ?? -1,
-        `sentence ${n}'s result came after its page`,
-      ).toBeGreaterThan(givenAt);
+      const from = landedFrom.get(text);
+      expect(from?.plain, `sentence ${n}'s result is from a plain check`).toBe(false);
+      expect(from?.at ?? -1, `sentence ${n}'s result came before its page`).toBeGreaterThan(
+        givenAt,
+      );
     }
     return { page: take(result, "handed", after), ended: result.counts !== undefined };
   };
@@ -311,23 +394,30 @@ async function sequence(seed: number) {
     tally.steps += 1;
     const roll = random();
     const latest = pages.at(-1);
-    if (roll < 0.28 && latest) await report(latest);
-    else if (roll < 0.44) {
+    if (roll < 0.22 && latest) await report(latest);
+    else if (roll < 0.32) {
       const earlier = pick(pages);
       if (earlier) await report(earlier);
-    } else if (roll < 0.53) await ask(false);
-    else if (roll < 0.62) await ask(true);
-    else if (roll < 0.7) await runToEnd(true);
-    else if (roll < 0.76) await runToEnd(false);
-    else if (roll < 0.84) {
+    } else if (roll < 0.42) {
+      // A late report of another check's page heard in the middle of the one going on.
+      if (latest) await report(latest);
+      const other = pick(pages.filter((each) => going && rootOf(each.task) !== rootOf(going.task)));
+      if (other) await report(other);
+    } else if (roll < 0.5) await ask(false);
+    else if (roll < 0.58) await ask(true);
+    else if (roll < 0.65) await runToEnd(true);
+    else if (roll < 0.71) await runToEnd(false);
+    else if (roll < 0.8) {
+      // The User takes off the results of one sentence or of a stretch of them.
       const marked = [...(await marks()).keys()];
-      const text = pick(marked);
-      if (text) {
-        at += 1;
+      const from = Math.floor(random() * marked.length);
+      const taken = marked.slice(from, from + (random() < 0.5 ? 1 : 2 + Math.floor(random() * 20)));
+      if (taken.length > 0) at += 1;
+      for (const text of taken) {
         await takeResultOff(client, text);
         landedFrom.delete(text);
       }
-    } else if (roll < 0.93) {
+    } else if (roll < 0.92) {
       await change((now) => {
         const text = pick(now);
         return text
@@ -375,9 +465,9 @@ describe("a check asked for in chat over checks before it (#3948)", () => {
     console.info(`check history property: ${JSON.stringify(tally)}`);
   });
 
-  // protects=whatever the order of plain pages, checks of every sentence again begun, carried on and ended, a second and third one, plain calls after one, results taken off, sentences edited and deleted, and late reports of any page of any check before, a report never replaces a result a check of every sentence again begun after its page landed while that result stands, every facts line and every line about such results is true of the Note when given, and an honest run reaches the end with every sentence marked; fails_when=such a result changes under a late report, a line names a sentence with no result or one whose result came before the page, or the honest run ends with a sentence unmarked or never ends
+  // protects=whatever the order of plain pages, checks of every sentence again begun, carried on and ended, a second and third one, plain calls after one, results taken off, sentences edited and deleted, and late reports of any page of any check before, after every call and report no result a later check of every sentence again landed and that stands was replaced, every facts line counts exactly its own check's standing results and every line about results that stand is true; once the steps are done, an honest run reaches the end with every sentence marked; fails_when=such a result changes under a late report, a facts line counts a result another check's report landed last or one taken off, or leaves out one its check holds, a line says a plain check's result stands, or the honest run ends with a sentence unmarked or never ends
   it.each([1, 2, 3, 4, 5, 6, 7, 8])(
-    "keeps later checks' results and says only what holds (seed %i)",
+    "keeps later checks' results and says only what holds at every step, then ends (seed %i)",
     async (seed) => {
       await sequence(seed);
     },

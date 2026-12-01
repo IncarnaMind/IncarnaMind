@@ -8493,6 +8493,10 @@ export const zhCN = {
   "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
   "agents.check.alreadyReported.one": "第 {sentences} 句已在这次核对中交回过结果。",
   "agents.check.alreadyReported": "第 {sentences} 句已在这次核对中交回过结果。",
+  "agents.check.offLatestPage.one":
+    "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
+  "agents.check.offLatestPage":
+    "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出这些句子时再交回。",
   "agents.check.againStands.one":
     "第 {sentences} 句在这一页给出之后开始的重新核对每个句子中已有结果，这个结果依然有效；这次交回的该句结果未保存。",
   "agents.check.againStands":

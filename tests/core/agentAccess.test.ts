@@ -303,6 +303,7 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
       changesNotKept: [],
       explainIn: null,
       evidenceUnkept: [],
+      results: new Map(),
     };
     const ending = (sentences: ReturnType<typeof scoped>[]) =>
       accessChecking(
@@ -2588,6 +2589,7 @@ describe("an example the User asks their AI in (#3791)", () => {
             changesNotKept: [],
             explainIn: null,
             evidenceUnkept: [],
+            results: new Map(),
           },
         }),
         askedChecks: {
@@ -2684,6 +2686,7 @@ describe("an example the User asks their AI in (#3791)", () => {
         changesNotKept: [],
         explainIn: null,
         evidenceUnkept: [],
+        results: new Map(),
       },
     }));
     const noteA: Mind = {
@@ -2832,6 +2835,7 @@ describe("an example the User asks their AI in (#3791)", () => {
         changesNotKept: [],
         explainIn: null,
         evidenceUnkept: [],
+        results: new Map(),
       },
     }));
     const access = accessChecking(vi.fn(), undefined, {

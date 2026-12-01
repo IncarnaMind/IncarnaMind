@@ -18,11 +18,11 @@ import {
   connectLegacyAgent,
   startAgentsCore,
 } from "../helpers/agents";
-import { checkingModel } from "../helpers/checks";
+import { checkingModel, numberRuns } from "../helpers/checks";
 import { createMemoryKeychain, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind } from "../helpers/minds";
+import { editMind, takeResultOff } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
 import { noteCheckView } from "../helpers/noteCheckView";
 import { type Agent, called, type Given, runner, written } from "../helpers/ownRunShared";
@@ -98,26 +98,13 @@ const report = (agent: Agent, mindId: string, given: Page) =>
 const HOLDS = "IncarnaMind holds";
 const STANDS = translate("en", "agents.check.countedStands");
 
-/** "1–34, 40": numbers as a page of a check says them. */
-const runs = (numbers: readonly number[]) => {
-  const sorted = [...numbers].sort((a, b) => a - b);
-  const said: string[] = [];
-  for (let at = 0; at < sorted.length; ) {
-    let end = at;
-    while (end + 1 < sorted.length && sorted[end + 1] === (sorted[end] ?? 0) + 1) end += 1;
-    said.push(end === at ? String(sorted[at]) : `${sorted[at]}–${sorted[end]}`);
-    at = end + 1;
-  }
-  return said.join(", ");
-};
-
 /** What a page of a check says it holds: the next of the check's `total` sentences, by number. */
 const nextLine = (given: Page, total: number) => {
   const numbers = (given.sentences ?? []).map(({ n }) => n);
   return translate(
     "en",
     numbers.length === 1 ? "agents.check.nextOfCheck.one" : "agents.check.nextOfCheck.other",
-    { count: numbers.length, total, numbers: runs(numbers), task: given.task ?? "" },
+    { count: numbers.length, total, numbers: numberRuns(numbers), task: given.task ?? "" },
   );
 };
 
@@ -154,7 +141,7 @@ function checkRecord() {
         .flatMap((task) => {
           const numbers = byTask.get(task);
           return numbers
-            ? [translate("en", "agents.check.holdsOfTask", { numbers: runs(numbers), task })]
+            ? [translate("en", "agents.check.holdsOfTask", { numbers: numberRuns(numbers), task })]
             : [];
         })
         .join("; ");
@@ -534,6 +521,77 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
     120_000,
   );
 
+  // protects=a report of a page whose task a late report's reply drew again shorter says the sentences left off the latest page are no longer on it, not that they are outside the check, and a later page gives them again; fails_when=they are said not to be in this check or already reported, or the next page leaves them out
+  it("says sentences left off a task's latest page aren't on it, and gives them again", async () => {
+    const note = PIERS.slice(0, 120);
+    const { core, agent, launch, mindId } = await library(note);
+    const other = await connectLegacyAgent(launch);
+    try {
+      const first = (await page(agent, "check_mind_yourself", { mindId, again: true })).given;
+      const handed = (await report(agent, mindId, first)).given;
+      // A late report of the first page, naming numbers no page gave, is answered with a page of
+      // the same task that its longer lead leaves shorter.
+      const noPageGave = Array.from({ length: 100 }, (_, at) => ({
+        n: 9001 + at * 2,
+        verdict: "not found",
+      }));
+      const redrawn = (
+        await page(other, "report_check", {
+          mindId,
+          task: first.task,
+          results: [...notFound(first), ...noPageGave],
+        })
+      ).given;
+      expect(redrawn.task).toBe(handed.task);
+      const onLatest = new Set((redrawn.sentences ?? []).map(({ n }) => n));
+      const leftOff = (handed.sentences ?? []).filter(({ n }) => !onLatest.has(n));
+      expect(leftOff.length).toBeGreaterThan(1);
+
+      const late = (await report(agent, mindId, handed)).given;
+      expect(late.next).toContain(
+        translate("en", "agents.check.offLatestPage", {
+          sentences: numberRuns(leftOff.map(({ n }) => n)),
+        }),
+      );
+      expect(late.next).not.toContain("not in this check");
+      expect(late.next).not.toContain("already reported");
+      expect((late.sentences ?? []).map(({ text }) => text)).toEqual(
+        expect.arrayContaining(leftOff.map(({ text }) => text)),
+      );
+    } finally {
+      await other.close();
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
+  // protects=a late report of a page of a check of every sentence again that ended, after the User took its results off and a plain check landed new ones, says those sentences were already reported in this check; fails_when=they are said not to be in this check
+  it("says a pass's sentences were already reported after a later check landed new results", async () => {
+    const note = PIERS.slice(0, 60);
+    const { core, agent, mindId } = await library(note);
+    try {
+      const first = (await page(agent, "check_mind_yourself", { mindId, again: true })).given;
+      let given = (await report(agent, mindId, first)).given;
+      while ((given.sentences ?? []).length > 0) given = (await report(agent, mindId, given)).given;
+      expect(given.counts).toBeDefined();
+      const client = await connectToMind(core, mindId);
+      for (const { text } of first.sentences ?? []) await takeResultOff(client, text);
+      given = (await page(agent, "check_mind_yourself", { mindId })).given;
+      while ((given.sentences ?? []).length > 0) given = (await report(agent, mindId, given)).given;
+
+      const late = (await report(agent, mindId, first)).given;
+      expect(late.next).toContain(
+        translate("en", "agents.check.alreadyReported", {
+          sentences: numberRuns((first.sentences ?? []).map(({ n }) => n)),
+        }),
+      );
+      expect(late.next).not.toContain("not in this check");
+    } finally {
+      await agent.close();
+      await core.close();
+    }
+  }, 120_000);
+
   // protects=a report that names sentences of its task a report of this check already landed, as a late report from another chat of a page redrawn smaller for it, says they were already reported in this check, and keeps "not in this check" for numbers its task never held; fails_when=such sentences are said not to be in this check, or numbers the task never held are said already reported
   it("says sentences a report of this check already landed were already reported", async () => {
     const note = PIERS.slice(0, 120);
@@ -560,7 +618,7 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
         })
       ).given;
       expect(late.next).toContain(
-        `Sentences ${reportedAgain.join(", ")} were already reported in this check.`,
+        `Sentences ${numberRuns(reportedAgain)} were already reported in this check.`,
       );
       expect(late.next).toContain(
         translate("en", "agents.check.unknownSentence.one", { sentences: "9999" }),
@@ -959,7 +1017,7 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       const named = () =>
         [...held]
           .map(([task, numbers]) =>
-            translate("en", "agents.check.holdsOfTask", { numbers: runs(numbers), task }),
+            translate("en", "agents.check.holdsOfTask", { numbers: numberRuns(numbers), task }),
           )
           .join("; ");
       let next = first;
@@ -1031,7 +1089,10 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
       const named = () =>
         [...held.keys()]
           .map((task) =>
-            translate("en", "agents.check.holdsOfTask", { numbers: runs([1, 3, 5, 7]), task }),
+            translate("en", "agents.check.holdsOfTask", {
+              numbers: numberRuns([1, 3, 5, 7]),
+              task,
+            }),
           )
           .join("; ");
       const counted = () =>

@@ -170,6 +170,8 @@ export interface CheckTask {
     row?: string;
     column?: string;
     rowText?: string;
+    /** Read with `peek`: the id of the result the sentence holds now, which a later one replaces. */
+    result?: string;
   }[];
   /** True when any open sentence carries structural framing in `frames` (#3973). */
   framed?: boolean;
@@ -406,6 +408,8 @@ export interface LandedCheck {
   explainIn: { language: Language; sentences: number[] } | null;
   /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
   evidenceUnkept: EvidenceUnkeptResult[];
+  /** The id of each result this report marked, by its sentence's line (#3948). */
+  results: ReadonlyMap<string, string>;
   /** Whether the task was given in a check of every sentence again (#3941). */
   again?: true;
   /**
@@ -985,6 +989,19 @@ export function createSheetDeliveryStore(workbookTasks: ReadonlySet<string>): Sh
 export function createJudgedOutside(options: JudgedOutsideOptions) {
   const { content } = options;
 
+  /** The marks each line carries on its words as they are now, the Note read once. */
+  const marksCarried = (blocks: Y.XmlFragment) => {
+    const byElement = new Map<Y.XmlElement, ReturnType<typeof markedSentences>>();
+    for (const mark of markedSentences(blocks)) {
+      const list = byElement.get(mark.element);
+      if (list) list.push(mark);
+      else byElement.set(mark.element, [mark]);
+    }
+    return (line: Pick<Line, "element" | "from" | "to" | "text">) =>
+      (byElement.get(line.element) ?? []).filter(
+        ({ from, to, check }) => from < line.to && to > line.from && check.text === line.text,
+      );
+  };
   /**
    * Whether a sentence holds no result that stands for the agent now: the Note counts it as not
    * checked yet, as the Note's own Check reads it, or its result no longer stands for `reader`
@@ -996,27 +1013,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     reader: Reader | null,
     resolvedBasis?: ResolvedWorkbookBasis,
   ): ((sentence: Line) => boolean) => {
-    const marks = markedSentences(blocks);
-    const marksByElement = new Map<Y.XmlElement, typeof marks>();
-    for (const mark of marks) {
-      const list = marksByElement.get(mark.element);
-      if (list) list.push(mark);
-      else marksByElement.set(mark.element, [mark]);
-    }
+    const carried = marksCarried(blocks);
     const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
-    return (sentence) => {
-      if (isLineSkipped(sentence, skipped, resolvedBasis)) return false;
-      const elementMarks = marksByElement.get(sentence.element);
-      if (!elementMarks) return true;
-      return !elementMarks.some(
-        ({ from, to, check }) =>
-          from < sentence.to &&
-          to > sentence.from &&
-          check.text === sentence.text &&
-          isSettled(check) &&
-          reading?.ofSentence(sentence, check).state !== "needs-recheck",
+    return (sentence) =>
+      !isLineSkipped(sentence, skipped, resolvedBasis) &&
+      !carried(sentence).some(
+        ({ check }) =>
+          isSettled(check) && reading?.ofSentence(sentence, check).state !== "needs-recheck",
       );
-    };
   };
 
   /** The sentences `isPending` holds, in the Note's order. */
@@ -1043,20 +1047,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     resolvedBasis?: ResolvedWorkbookBasis,
   ) => {
     if (share.landed.size === 0) return;
-    const marks = markedSentences(blocks);
-    const marksByElement = new Map<Y.XmlElement, typeof marks>();
-    for (const mark of marks) {
-      const list = marksByElement.get(mark.element);
-      if (list) list.push(mark);
-      else marksByElement.set(mark.element, [mark]);
-    }
+    const carriedBy = marksCarried(blocks);
     const reading = reader ? readingOf(blocks, reader, skipped, resolvedBasis) : null;
     for (const line of lines) {
       const id = lineId(line);
       if (!share.landed.has(id) || isLineSkipped(line, skipped, resolvedBasis)) continue;
-      const carried = (marksByElement.get(line.element) ?? []).filter(
-        ({ from, to, check }) => from < line.to && to > line.from && check.text === line.text,
-      );
+      const carried = carriedBy(line);
       const stands = carried.some(
         ({ check }) => reading?.ofSentence(line, check).state !== "needs-recheck",
       );
@@ -1348,6 +1344,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         if (!peek && sheets.length > 0 && sentences.length > 0) workbookTasks.add(task);
         const frames: CheckFrame[] = [];
         const frameIds = new Map<string, number>();
+        const carried = peek ? marksCarried(blocks) : null;
+        const resultOf = (sentence: Line) => {
+          const result = carried?.(sentence).find(({ check }) => isSettled(check))?.check.id;
+          return result === undefined ? {} : { result };
+        };
         const givenSentences = sentences.map((sentence, index) => {
           const ctx = sentenceContexts[index];
           let frame: number | undefined;
@@ -1377,6 +1378,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...(ctx?.row !== undefined && { row: ctx.row }),
             ...(ctx?.column !== undefined && { column: ctx.column }),
             ...(rowText && { rowText }),
+            ...resultOf(sentence),
           };
         });
         const framed =
@@ -1826,6 +1828,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const evidenceUnkept: EvidenceUnkeptResult[] = [];
         const reported = new Set<number>();
         const landedResult = new Set<number>();
+        const results = new Map<string, string>();
         let runPrevInvalid = prevInvalidByRun.get(effectiveRunKey);
         let unrepaired = unrepairedByRun.get(effectiveRunKey);
         let unkeptRun = unkeptByRun.get(effectiveRunKey);
@@ -2256,6 +2259,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           markSentence(item.sentence.element, item.sentence.from, item.sentence.to, item.fullMark);
           marked++;
           landedResult.add(item.each.n);
+          results.set(item.id, item.fullMark.id);
           clearUnrepaired(item.id);
           runPrevInvalid?.delete(item.id);
         }
@@ -2322,6 +2326,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 ? { language, sentences: explainAgain }
                 : null,
             evidenceUnkept,
+            results,
             ...(kept?.mindId === mindId && kept.every && { again: true }),
           },
         };
