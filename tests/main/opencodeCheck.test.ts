@@ -213,15 +213,17 @@ const LEGACY_IMPORT = "20260805200742_import_legacy_credentials";
  * The User's own OpenCode store, as the stand-in keeps it: one with no migration pending, or,
  * `pending`, one an OpenCode older than its legacy import made.
  */
-const seedUserStore = async (credentials: Credential[], { pending = false } = {}) => {
-  await mkdir(dirname(userStorePath()), { recursive: true });
+const seedUserStore = async (
+  credentials: Credential[],
+  { pending = false, path = userStorePath() } = {},
+) => {
+  await mkdir(dirname(path), { recursive: true });
   await writeFile(
-    userStorePath(),
+    path,
     JSON.stringify(pending ? { credentials } : { credentials, migrations: [LEGACY_IMPORT] }),
   );
 };
-const userStoreNow = async () => {
-  const path = userStorePath();
+const userStoreNow = async (path = userStorePath()) => {
   if (!existsSync(path)) return null;
   const info = await stat(path);
   return {
@@ -515,6 +517,7 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     expect(starts.map((each) => each.args)).toEqual([
       ["mcp", "list", "--standalone"],
       ["debug", "agents", "--standalone"],
+      ["debug", "paths", "db"],
       ["auth", "export", "--standalone"],
       ["auth", "import", "--standalone"],
       ["acp", "--log-level", "none"],
@@ -547,13 +550,13 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
       { integrationID: "deepseek", type: "key", keyHash: sha256(MARKER_KEY) },
     ]);
 
-    // The export opens the User's store by its path with their own data and state folders, as
-    // their own OpenCode would, sealed as the check is, in the run's working folder, naming no
-    // provider; the import takes the key on its standard input, in the run's own folders.
+    // The export opens the User's store as their own OpenCode would, the database it picks with
+    // their own data and state folders, sealed as the check is, in the run's working folder, naming
+    // no provider; the import takes the key on its standard input, in the run's own folders.
     const [exported, imported] = await authSteps();
     expect(exported).toMatchObject({
       step: "export",
-      OPENCODE_DB: userStorePath(),
+      OPENCODE_DB: null,
       XDG_DATA_HOME: shell.XDG_DATA_HOME,
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
       OPENCODE_DISABLE_CLAUDE_CODE: "1",
@@ -561,6 +564,7 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     const exportStart = starts.find((each) => each.args[1] === "export");
     expect(Object.keys(exportStart?.env ?? {})).not.toContain("XDG_DATA_HOME");
     expect(Object.keys(exportStart?.env ?? {})).not.toContain("XDG_STATE_HOME");
+    expect(Object.keys(exportStart?.env ?? {})).not.toContain("OPENCODE_DB");
     expect(String(exported?.XDG_STATE_HOME)).not.toContain("incarnamind-opencode-check-");
     expect(String(exported?.cwd)).toContain("incarnamind-opencode-check-");
     expect(String(exported?.configContent)).toContain('"default_agent":"incarnamind_check"');
@@ -631,6 +635,74 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     expect(await readFile(legacyPath, "utf8")).toBe(legacy);
     expect(await readdir(scratchRoot)).toEqual([]);
     expect(await filesHolding(MARKER_KEY)).toEqual([legacyPath]);
+    expect(lines.join("\n")).not.toContain(MARKER_KEY);
+  });
+
+  // protects=the hand-over opens the database the User's own OpenCode opens, as OpenCode itself picks it: a release build its opencode.db, another channel's build its own, and the User's own OPENCODE_DB where they set one; one it wouldn't open is never opened, migrated or made (#3967); fails_when=IncarnaMind picks the file and the export applies OpenCode's pending migrations to a database of another channel the User's own start never opens, or makes a new one
+  it.each([
+    {
+      name: "a release build, beside only another channel's database",
+      channel: undefined,
+      named: undefined,
+      store: "opencode-preview.db",
+      end: { kind: "failed", reason: "signed-out" },
+      handed: [],
+    },
+    {
+      name: "a build of that channel",
+      channel: "preview",
+      named: undefined,
+      store: "opencode-preview.db",
+      end: { kind: "finished", reply: "Done." },
+      handed: [{ integrationID: "deepseek", type: "key", keyHash: sha256(MARKER_KEY) }],
+    },
+    {
+      name: "a release build the User points at their own database",
+      channel: undefined,
+      named: "work.db",
+      store: "work.db",
+      end: { kind: "finished", reply: "Done." },
+      handed: [{ integrationID: "deepseek", type: "key", keyHash: sha256(MARKER_KEY) }],
+    },
+  ])("hands over from the database $name opens", async (each) => {
+    const dataFolder = dirname(userStorePath());
+    const store = join(dataFolder, each.store);
+    // Made by an OpenCode older than its legacy import: opening it would apply that migration.
+    await seedUserStore([keyFor("deepseek")], { pending: true, path: store });
+    shell.extra = {
+      ...(each.channel && { INCARNAMIND_TEST_OPENCODE_CHANNEL: each.channel }),
+      ...(each.named && { OPENCODE_DB: each.named }),
+    };
+    const before = await userStoreNow(store);
+    const besideBefore = (await readdir(dataFolder)).sort();
+    const lines = consoleLines();
+    await mode("check-needs-sign-in");
+
+    const end = await makeOwnAi().run({
+      client: "opencode",
+      server: SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check note mind-1",
+      signal: new AbortController().signal,
+    });
+
+    expect(end).toEqual(each.end);
+    expect((await jsonFile<Record<string, unknown>>("env.json")).credentials).toEqual(each.handed);
+    const asked = starts.find((step) => step.args[0] === "debug" && step.args[1] === "paths");
+    const exported = starts.find((step) => step.args[1] === "export");
+    for (const step of [asked, exported]) {
+      if (step) expect(Object.keys(step.env)).not.toContain("OPENCODE_DB");
+    }
+    expect(asked?.args).toEqual(["debug", "paths", "db"]);
+    expect(exported !== undefined).toBe(each.handed.length > 0);
+    if (each.handed.length > 0) {
+      expect(await userStoreNow(store)).not.toEqual(before);
+    } else {
+      expect(await userStoreNow(store)).toEqual(before);
+    }
+    expect((await readdir(dataFolder)).sort()).toEqual(besideBefore);
+    expect(await readdir(scratchRoot)).toEqual([]);
     expect(lines.join("\n")).not.toContain(MARKER_KEY);
   });
 
@@ -964,8 +1036,9 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     },
   );
 
-  // protects=a hand-over that fails ends the check before OpenCode is asked anything, in words that never say the User isn't signed in, with the run's folder gone and the key in no log, error or file, whatever OpenCode printed (#3967); fails_when=a failed export reads as signed out, the check goes on without the sign-in, or what OpenCode printed reaches the log
+  // protects=a hand-over that fails ends the check before OpenCode is asked anything, in words that never say the User isn't signed in, with the run's folder gone and the key in no log, error or file, whatever OpenCode printed (#3967); fails_when=a failed export, or an OpenCode that can't name its database, reads as signed out, the check goes on without the sign-in, or what OpenCode printed reaches the log
   it.each([
+    ["OpenCode can't name its database", "debug-paths-fail", [keyFor("deepseek")]],
     ["the export fails", "auth-export-fail", [keyFor("deepseek")]],
     [
       "the export prints something other than sign-ins",
@@ -1012,7 +1085,6 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     const work = await mkdtemp(join(bin, "hand-over-"));
     const handOver = await handOverOpenCodeSignIn({
       path: join(bin, "opencode"),
-      userStore: userStorePath(),
       sealed: {},
       scratch: {
         XDG_DATA_HOME: join(work, "data"),

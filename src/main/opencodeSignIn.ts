@@ -5,8 +5,8 @@
  * What it exports is held in memory only, and goes nowhere but the import's standard input.
  */
 import type { ChildProcess } from "node:child_process";
-import { readdir, stat } from "node:fs/promises";
-import { resolve } from "node:path";
+import { stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { stopProcessTree } from "../core/execution";
 import { drained, object, processes } from "./agentCommand";
 
@@ -157,47 +157,51 @@ async function quietly(
 }
 
 /**
- * The User's OpenCode database: `OPENCODE_DB` (resolved from the data folder, as OpenCode does),
- * else the data folder's `opencode.db`, else the newest `opencode-<channel>.db` a build of another
- * channel keeps. Null where there is none: the export is then given no path, so it never makes one.
+ * The database the User's own OpenCode opens, as OpenCode itself names it with the export's
+ * variables: a release build's `opencode.db`, another channel's build its own, or the User's own
+ * `OPENCODE_DB`. Null where it isn't made yet or is kept in memory: the export would make one,
+ * and OpenCode's first start of a database takes the User's earlier stores into it.
  */
-export async function openCodeDatabaseOf(
-  environment: Readonly<Record<string, string | undefined>>,
-  dataFolder: string,
-): Promise<string | null> {
-  const fileAt = async (path: string) => {
-    const info = await stat(path).catch(() => null);
-    return info?.isFile() ? { path, at: info.mtimeMs } : null;
-  };
-  const named = environment.OPENCODE_DB?.trim();
-  if (named === ":memory:") return null;
-  if (named) return (await fileAt(resolve(dataFolder, named)))?.path ?? null;
-  const plain = await fileAt(resolve(dataFolder, "opencode.db"));
-  if (plain) return plain.path;
-  const names = await readdir(dataFolder).catch(() => [] as string[]);
-  const channels = await Promise.all(
-    names
-      .filter((name) => /^opencode-[A-Za-z0-9._-]+\.db$/.test(name))
-      .map((name) => fileAt(resolve(dataFolder, name))),
-  );
-  const newest = channels.filter((each) => each !== null).sort((a, b) => b.at - a.at)[0];
-  return newest?.path ?? null;
+async function storeOf(
+  run: { path: string; sealed: Record<string, string>; cwd: string; signal: AbortSignal },
+  timeoutMs: number,
+): Promise<{ kind: "named"; store: string | null } | { kind: "failed" | "stopped" }> {
+  const asked = await quietly(run.path, ["debug", "paths", "db"], {
+    env: run.sealed,
+    cwd: run.cwd,
+    signal: run.signal,
+    timeoutMs,
+  });
+  if (asked.kind !== "exited") return asked;
+  const named = asked.code === 0 ? asked.stdout.toString("utf8").trim() : "";
+  if (named === ":memory:") return { kind: "named", store: null };
+  if (!isAbsolute(named) || named.includes("\n")) {
+    console.warn(`OpenCode's debug paths ended with code ${asked.code} and no database named.`);
+    return { kind: "failed" };
+  }
+  try {
+    return { kind: "named", store: (await stat(named)).isFile() ? named : null };
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return { kind: "named", store: null };
+    console.warn("OpenCode check couldn't look at the User's OpenCode database:", errorCode(error));
+    return { kind: "failed" };
+  }
 }
 
 /**
  * Passes the User's OpenCode sign-in to a check run's own store: `auth export` from the User's
- * store, then `auth import` into the run's. The export opens the User's store with their own data
- * and state folders, as their own next start of OpenCode would: opening it applies OpenCode's
- * pending migrations, one of which takes in the data folder's legacy `auth.json` once, and run with
- * any other data folder it would record that one as done with nothing taken in. All three run
- * `--standalone`, so none reaches the User's background service, and the export names no provider:
- * naming one records the folder it runs in as a project in the User's store. OAuth sign-ins are
- * left out. `sealed`: variables all three take on top of the login shell's; `scratch`: the run's
- * folders, for the import and the list only.
+ * store, then `auth import` into the run's. The export opens the User's store as their own next
+ * start of OpenCode would, the database OpenCode picks with their own data and state folders:
+ * opening it applies OpenCode's pending migrations, one of which takes in the data folder's legacy
+ * `auth.json` once, and run with any other data folder it would record that one as done with
+ * nothing taken in. The export, the import and the list run `--standalone`, so none reaches the
+ * User's background service, and the export names no provider: naming one records the folder it
+ * runs in as a project in the User's store. OAuth sign-ins are left out. `sealed`: variables every
+ * command takes on top of the login shell's; `scratch`: the run's folders, for the import and the
+ * list only.
  */
 export async function handOverOpenCodeSignIn(run: {
   path: string;
-  userStore: string | null;
   sealed: Record<string, string>;
   scratch: Record<string, string>;
   cwd: string;
@@ -206,10 +210,12 @@ export async function handOverOpenCodeSignIn(run: {
 }): Promise<SignInHandOver> {
   const timeoutMs = run.timeoutMs ?? HAND_OVER_MS;
   const reachable = new Set<string>();
-  if (run.userStore === null) return { kind: "handed", leftOut: new Map(), reachable };
+  const named = await storeOf(run, timeoutMs);
+  if (named.kind !== "named") return named;
+  if (named.store === null) return { kind: "handed", leftOut: new Map(), reachable };
 
   const exported = await quietly(run.path, ["auth", "export", "--standalone"], {
-    env: { ...run.sealed, OPENCODE_DB: run.userStore },
+    env: run.sealed,
     cwd: run.cwd,
     signal: run.signal,
     timeoutMs,

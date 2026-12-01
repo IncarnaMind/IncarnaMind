@@ -9,7 +9,7 @@
  */
 import { rmSync } from "node:fs";
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { OwnAiEnd, OwnAiFailure, OwnAiProgress } from "../core/adapters";
@@ -26,8 +26,7 @@ import {
   preflightOpenCodeCheck,
 } from "./opencode";
 import { mergeOpenCodeToolCall, refusalOfOpenCode } from "./opencodeAsks";
-import { handOverOpenCodeSignIn, openCodeDatabaseOf, signInLeftOutFor } from "./opencodeSignIn";
-import { opencodeDataOf } from "./ownPlaces";
+import { handOverOpenCodeSignIn, signInLeftOutFor } from "./opencodeSignIn";
 
 const CHECK_RUN_FOLDER_PREFIX = "incarnamind-opencode-check-";
 const CHECK_RUN_MARK = ".incarnamind-opencode-check-run";
@@ -328,13 +327,6 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
     await mkdir(dataDir, { mode: 0o700 });
     await mkdir(opencodeDataDir, { mode: 0o700 });
 
-    const home = environment.HOME || environment.USERPROFILE || homedir();
-    const rawUserData = opencodeDataOf(environment);
-    const userDataDir = rawUserData.startsWith("~/")
-      ? join(home, rawUserData.slice(2))
-      : rawUserData;
-    const userStore = await openCodeDatabaseOf(environment, userDataDir);
-
     const scratchEnv: Record<string, string> = {
       XDG_DATA_HOME: dataDir,
       OPENCODE_DB: scratchDb,
@@ -391,7 +383,6 @@ export async function runOpenCodeCheck(run: OpenCodeCheckRun): Promise<OwnAiEnd>
 
     const handOver = await handOverOpenCodeSignIn({
       path: run.path,
-      userStore,
       sealed: { ...OPENCODE_CHECK_SHORT_ENV, OPENCODE_CONFIG_CONTENT: precheck.content },
       scratch: scratchEnv,
       cwd: workDir,

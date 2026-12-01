@@ -1,7 +1,7 @@
 // Stands in for the User's OpenCode command line in tests of a Note's conversation (#3653,
-// ADR-0026): `--version`, `debug agents --standalone` (pinned 2.4.2 JSON shape), `auth export`,
-// `auth import` and `auth list` (#3967), and `acp` (newline-delimited JSON-RPC 2.0 on stdio,
-// without `--standalone`). Keeps sessions in
+// ADR-0026): `--version`, `debug agents --standalone` (pinned 2.4.2 JSON shape), `debug paths db`,
+// `auth export`, `auth import` and `auth list` (#3967), and `acp` (newline-delimited JSON-RPC 2.0
+// on stdio, without `--standalone`). Keeps sessions in
 // sessions.json beside INCARNAMIND_TEST_OWN_AI_MODE_FILE, logs every request in requests.jsonl,
 // every permission answer in answers.jsonl, spawn env in env.json, and debug invocations in
 // debug-args.json, and each start that would fetch OpenCode's model catalog in
@@ -17,7 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
@@ -314,11 +314,13 @@ if (args[0] === "debug" && args[1] === "agents") {
   process.exit(0);
 }
 
-// OpenCode 2's sign-in store (#3967): its database, at OPENCODE_DB or else the data folder's
-// opencode.db, keeps the credentials (here as JSON, under "credentials") and the migrations it has
-// applied. Opening one that hasn't applied 20260805200742_import_legacy_credentials, a new one or
-// one an older OpenCode made, takes in the data folder's legacy auth.json, keys of integrations it
-// already holds aside, and records the migration as done, as OpenCode 2.4.2's does.
+// OpenCode 2's sign-in store (#3967): its database, where OpenCode 2.4.2's databasePath puts it
+// (OPENCODE_DB from the data folder, else a release's opencode.db or another channel's own, the
+// channel here INCARNAMIND_TEST_OPENCODE_CHANNEL's), keeps the credentials (here as JSON, under
+// "credentials") and the migrations it has applied. Opening one that hasn't applied
+// 20260805200742_import_legacy_credentials, a new one or one an older OpenCode made, takes in the
+// data folder's legacy auth.json, keys of integrations it already holds aside, and records the
+// migration as done, as OpenCode 2.4.2's does.
 // What the fake notes beside its mode file names what came, never a key.
 const ENV_KEYS = {
   ANTHROPIC_API_KEY: "anthropic",
@@ -327,7 +329,17 @@ const ENV_KEYS = {
 };
 const signInDataDir = () =>
   join(process.env.XDG_DATA_HOME || join(process.env.HOME || ".", ".local", "share"), "opencode");
-const credentialStore = () => process.env.OPENCODE_DB || join(signInDataDir(), "opencode.db");
+const RELEASE_CHANNELS = ["latest", "dev", "beta", "next", "prod"];
+const credentialStore = () => {
+  const channel = process.env.INCARNAMIND_TEST_OPENCODE_CHANNEL || "latest";
+  const name =
+    process.env.OPENCODE_DB ??
+    (RELEASE_CHANNELS.includes(channel) ||
+    ["1", "true"].includes(process.env.OPENCODE_DISABLE_CHANNEL_DB ?? "")
+      ? "opencode.db"
+      : `opencode-${channel.replace(/[^a-zA-Z0-9._-]/g, "-")}.db`);
+  return name === ":memory:" ? name : resolve(signInDataDir(), name);
+};
 const readStore = (path) => {
   try {
     const value = JSON.parse(readFileSync(path, "utf8"));
@@ -413,6 +425,15 @@ const hang = async () => {
   setInterval(() => {}, 1000);
   await new Promise(() => {});
 };
+
+if (args[0] === "debug" && args[1] === "paths" && args[2] === "db") {
+  if (mode === "debug-paths-fail") {
+    console.error(`Unknown command: ${args.join(" ")}`);
+    process.exit(1);
+  }
+  process.stdout.write(`${credentialStore()}\n`);
+  process.exit(0);
+}
 
 if (args[0] === "auth") {
   const step = args[1];
