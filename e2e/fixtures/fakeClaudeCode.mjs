@@ -104,10 +104,25 @@ const writtenInChinese = (sentences) => {
 };
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
 // Atomic replace so a polling spec never reads a truncated or half-written sidecar file (#1741).
+// On Windows, renameSync throws EPERM/EBUSY when the polling spec holds a read handle on the target.
+const atomicPause = new Int32Array(new SharedArrayBuffer(4));
 const writeAtomic = (path, content) => {
   const temp = `${path}.tmp.${process.pid}`;
   writeFileSync(temp, content);
-  renameSync(temp, path);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(temp, path);
+      return;
+    } catch (error) {
+      const code = error && typeof error === "object" ? error.code : undefined;
+      if (process.platform === "win32" && (code === "EPERM" || code === "EBUSY") && attempt < 20) {
+        Atomics.wait(atomicPause, 0, 0, 15);
+        continue;
+      }
+      rmSync(temp, { force: true });
+      throw error;
+    }
+  }
 };
 const readOr = (path, fallback) => {
   try {
