@@ -14,7 +14,7 @@ import { readChartData, valueCitations } from "../../shared/charts";
 import { readClaimCheck, restsOn } from "../../shared/claimChecks";
 import { boundTablesIn, calculatedFiguresIn, figureRunsFor } from "../../shared/figureRuns";
 import { countingCheckOf } from "../../shared/markKeys";
-import { perBlock } from "../../shared/memo";
+import { perBlockText, perElement } from "../../shared/memo";
 import {
   CHART_NODE,
   CITATION_NODE,
@@ -75,41 +75,55 @@ function chartCitations(chart: Y.XmlElement): CitationFields[] {
 
 function figureCheckCitations(
   fragment: Y.XmlFragment | Y.XmlElement | Y.XmlText,
-): CitationFields[] {
+): readonly CitationFields[] {
+  if (fragment instanceof Y.XmlElement) return elementCheckCitations(fragment);
   const cited: CitationFields[] = [];
-  const add = (raw: unknown) => {
-    if (!isRecord(raw) || raw.figures == null) return;
-    const check = readClaimCheck(raw);
-    if (!check) throw new Error("The figure Check's record is invalid.");
-    cited.push(...restsOn(check).map((citation) => ({ ...citation })));
-  };
-  const visit = (parent: Y.XmlFragment | Y.XmlElement | Y.XmlText) => {
-    if (parent instanceof Y.XmlText) {
-      for (const run of parent.toDelta() as { attributes?: Record<string, unknown> }[])
-        add(countingCheckOf(run.attributes)?.attrs);
-      return;
-    }
-    if (parent instanceof Y.XmlElement) add(parent.getAttribute(CLAIM_CHECK_MARK));
-    for (const child of parent.toArray()) {
-      if (child instanceof Y.XmlElement || child instanceof Y.XmlText) visit(child);
-    }
-  };
-  visit(fragment);
+  if (fragment instanceof Y.XmlText) {
+    for (const run of fragment.toDelta() as { attributes?: Record<string, unknown> }[])
+      addFigureCheck(countingCheckOf(run.attributes)?.attrs, cited);
+    return cited;
+  }
+  for (const child of fragment.toArray()) {
+    if (child instanceof Y.XmlElement || child instanceof Y.XmlText)
+      cited.push(...figureCheckCitations(child));
+  }
   return cited;
 }
 
-/** A top-level Block's calculated figures, the Block itself when it has any, and its figure Checks' Citations. */
-const figureBlock = perBlock((block) => {
+function addFigureCheck(raw: unknown, cited: CitationFields[]): void {
+  if (!isRecord(raw) || raw.figures == null) return;
+  const check = readClaimCheck(raw);
+  if (!check) throw new Error("The figure Check's record is invalid.");
+  cited.push(...restsOn(check).map((citation) => ({ ...citation })));
+}
+
+/** An element's figure Checks' Citations, read again only where a change touched (#3948). */
+const elementCheckCitations = perElement((element): readonly CitationFields[] => {
+  const cited: CitationFields[] = [];
+  addFigureCheck(element.getAttribute(CLAIM_CHECK_MARK), cited);
+  for (const child of element.toArray()) {
+    if (child instanceof Y.XmlElement || child instanceof Y.XmlText)
+      cited.push(...figureCheckCitations(child));
+  }
+  return cited;
+});
+
+/**
+ * A top-level Block's calculated figures and bound tables, the Block itself when it has any: none
+ * reads a check's marks, so marking a long table's cells reads none of it again (#3948).
+ */
+const figureNodes = perBlockText((block) => {
   const node = nodeOf(block);
   const figures = calculatedFiguresIn([node]);
   // An Analysis's own table rests on its run's inputs, as a figure of it does (#2378).
   const tables = boundTablesIn([node]);
-  return {
-    node: figures.length > 0 || tables.length > 0 ? node : null,
-    figures,
-    tables,
-    checked: figureCheckCitations(block),
-  };
+  return { node: figures.length > 0 || tables.length > 0 ? node : null, figures, tables };
+});
+
+/** A top-level Block's calculated figures, the Block itself when it has any, and its figure Checks' Citations. */
+const figureBlock = (block: Y.XmlElement) => ({
+  ...figureNodes(block),
+  checked: figureCheckCitations(block),
 });
 
 /**
