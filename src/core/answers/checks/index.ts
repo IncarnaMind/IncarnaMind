@@ -1360,53 +1360,64 @@ export function createChecks(options: ChecksOptions) {
 
     let checked = 0;
     const ran = checkRunOf(options, ready.prepared, signal, mindId);
-    const { outcomeError } = await runClaimChecks(
-      queued,
-      (sentence, attempt) =>
-        attempt(claimCheck, checkRequest(sentence, evidenceScope, ready.prepared, mindId, signal)),
-      {
-        ...ran,
-        ...(options.waiting && {
-          onPause: waitLine(ran.timers.now, (until) => options.waiting?.(input.requestId, until)),
-        }),
-        onOutcome(sentence, outcome) {
-          if (signal.aborted) return;
-          if ("result" in outcome && outcome.result.verdict !== "not-checked") checked++;
-          const at = options.now().toISOString();
-          const kept = content.edit(mindId, (blocks) =>
-            updateCheck(blocks, sentence.id, (check) =>
-              "result" in outcome
-                ? noteResult(
-                    check,
-                    outcome.result,
-                    at,
-                    blocks,
-                    mindId,
-                    sentence.claim,
-                    sentence.priorParts,
-                    sentence.before,
-                    sentence.previous,
-                  )
-                : notCheckedMark(
-                    check,
-                    blocks,
-                    { withResult: noteResult, mindId, at },
-                    outcome.reason,
-                    outcome.detail,
-                  ),
-            ),
-          );
-          if (kept) retainEvidence(mindId);
+    try {
+      const { outcomeError } = await runClaimChecks(
+        queued,
+        (sentence, attempt) =>
+          attempt(
+            claimCheck,
+            checkRequest(sentence, evidenceScope, ready.prepared, mindId, signal),
+          ),
+        {
+          ...ran,
+          ...(options.waiting && {
+            onPause: waitLine(ran.timers.now, (until) => options.waiting?.(input.requestId, until)),
+          }),
+          onOutcome(sentence, outcome) {
+            if (signal.aborted) return;
+            if ("result" in outcome && outcome.result.verdict !== "not-checked") checked++;
+            const at = options.now().toISOString();
+            const kept = content.edit(mindId, (blocks) =>
+              updateCheck(blocks, sentence.id, (check) =>
+                "result" in outcome
+                  ? noteResult(
+                      check,
+                      outcome.result,
+                      at,
+                      blocks,
+                      mindId,
+                      sentence.claim,
+                      sentence.priorParts,
+                      sentence.before,
+                      sentence.previous,
+                    )
+                  : notCheckedMark(
+                      check,
+                      blocks,
+                      { withResult: noteResult, mindId, at },
+                      outcome.reason,
+                      outcome.detail,
+                    ),
+              ),
+            );
+            if (kept) retainEvidence(mindId);
+          },
         },
-      },
-    );
-    if (outcomeError !== null) {
-      console.error(`A mark for Note ${mindId} couldn't be written:`, outcomeError.error);
-      throw outcomeError.error;
-    }
-    if (signal.aborted) {
-      settleStopped(mindId, input.requestId);
-      return { kind: "cancelled" };
+      );
+      if (outcomeError !== null) {
+        console.error(`A mark for Note ${mindId} couldn't be written:`, outcomeError.error);
+        throw outcomeError.error;
+      }
+      if (signal.aborted) return { kind: "cancelled" };
+    } finally {
+      try {
+        settleStopped(mindId, input.requestId);
+      } catch (error) {
+        console.error(
+          `The sentences still checked in Mind ${mindId} couldn't be marked stopped:`,
+          error,
+        );
+      }
     }
     return {
       kind: "checked",

@@ -1091,11 +1091,16 @@ export function createMindCheck(options: MindCheckOptions) {
         showEarly();
       }
       early.drop();
+      try {
+        options.settleStopped(mindId, requestId);
+      } catch (error) {
+        console.error(
+          `The sentences still checked in Mind ${mindId} couldn't be marked stopped:`,
+          error,
+        );
+      }
     }
-    if (signal.aborted) {
-      options.settleStopped(mindId, requestId);
-      return { kind: "cancelled" };
-    }
+    if (signal.aborted) return { kind: "cancelled" };
     const sentences = content.read(mindId, (blocks) => markedSentences(blocks).length);
     if (input.figureIds === null && input.blockIds === null)
       content.editSettings(mindId, (settings) =>

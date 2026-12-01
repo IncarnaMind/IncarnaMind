@@ -737,21 +737,29 @@ export function createVerify(options: VerifyOptions) {
     });
     if (queued.length === 0) return { kind: "nothing" };
 
-    const { checked, stop } = await runChecks(options, {
-      mindId,
-      requestId,
-      queued,
-      scope: check.scope,
-      prepared: ready.prepared,
-      ...(reach !== null && { outside: true }),
-      thirdParty: [{ via: "read", source: "checked-document" }],
-      signal,
-    });
-    if (signal.aborted) {
-      options.settleStopped(mindId, requestId);
-      return { kind: "cancelled" };
+    try {
+      const { checked, stop } = await runChecks(options, {
+        mindId,
+        requestId,
+        queued,
+        scope: check.scope,
+        prepared: ready.prepared,
+        ...(reach !== null && { outside: true }),
+        thirdParty: [{ via: "read", source: "checked-document" }],
+        signal,
+      });
+      if (signal.aborted) return { kind: "cancelled" };
+      return { kind: "checked", claims: queued.length, checked, stop };
+    } finally {
+      try {
+        options.settleStopped(mindId, requestId);
+      } catch (error) {
+        console.error(
+          `The sentences still checked in Mind ${mindId} couldn't be marked stopped:`,
+          error,
+        );
+      }
     }
-    return { kind: "checked", claims: queued.length, checked, stop };
   }
 
   /**
