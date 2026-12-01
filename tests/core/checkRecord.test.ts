@@ -13,6 +13,7 @@ import {
   PROPOSAL_ATTRIBUTE,
   type RecordCiteResult,
 } from "../../src/core";
+import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { translatorFor } from "../../src/core/checkRecord/labels";
 import { readRecord } from "../../src/core/checkRecord/read";
 import { setProposal } from "../../src/core/proposals/write";
@@ -3600,6 +3601,205 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const pairingSerialized = JSON.stringify(pairingRecord);
     for (const leaked of ["WALLED-FAILED-997", "Secret", "Private Folder"]) {
       expect(pairingSerialized).not.toContain(leaked);
+    }
+  });
+
+  // protects=a contradicted Part's workedOut line with no reason text never leaks a figure from an unstored walled Document into CSV, PDF or check_mind, while still showing workedOut when its arithmetic adds up over the Passages the record shows for that Part (#3973); fails_when=a figure from an unstored walled Document appears in CSV, PDF or check_mind, or valid working over shown Passages is dropped.
+  test("withholds a Part's working line unless it adds up over the Passages shown for that Part", async () => {
+    const { printed, printer } = fakePrinter();
+    const sources = await createTempDataFolder();
+    const out = await createTempDataFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      now: manualClock(NOW).now,
+      printer,
+    });
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    await core.setOutputLocation(out);
+    const [openA, openC, secretB] = await addAndProcess(core, [
+      await writeSourceFile(sources, "OpenA.md", "# Open A\n\nPort A logged 412 sailings.\n"),
+      await writeSourceFile(sources, "OpenC.md", "# Open C\n\nPort C logged 388 sailings.\n"),
+      await writeSourceFile(
+        sources,
+        "SecretB.md",
+        "# Secret B\n\nPrivate B logged 991 sailings.\n",
+      ),
+    ]);
+    if (!openA || !openC || !secretB) throw new Error("Expected test Documents");
+    const openFolder = await core.createLibraryGroup({ name: "Open Folder", description: "" });
+    const privateFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(openA.id, openFolder.id);
+    await core.assignDocumentGroup(openC.id, openFolder.id);
+    await core.assignDocumentGroup(secretB.id, privateFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const createdRes = (await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Worked out wall",
+          folderId: openFolder.id,
+          markdown: "Initial line.",
+        },
+      })) as { isError?: boolean; structuredContent?: { mindId: string } };
+      expect(createdRes.isError ?? false).toBe(false);
+      const mindId = createdRes.structuredContent?.mindId;
+      if (!mindId) throw new Error("Expected created mindId");
+      const client = await connectToMind(core, mindId);
+
+      const citeOf = (doc: typeof openA, passageId: string, quote: string) => ({
+        documentId: doc.id,
+        documentName: doc.name,
+        contentHash: doc.contentHash,
+        passageId,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote,
+        check: "found" as const,
+        checkReason: null,
+      });
+      const citeA = citeOf(openA, "p-open-a", "Port A logged 412 sailings.");
+      const citeC = citeOf(openC, "p-open-c", "Port C logged 388 sailings.");
+
+      const soleLeaked = "Combined traffic across ports reached 1,500 sailings.";
+      const multiPartA = "Port A logged 412 sailings";
+      const multiPartB = "combined traffic reached 1,500 sailings";
+      const multiLeaked = `${multiPartA} and ${multiPartB}.`;
+      const validWorked = "Open ports logged 1,000 sailings in total.";
+      const leakedWorking = "412 + 991 = 1403, not 1,500";
+      const validWorking = "412 + 388 = 800, under 1,000";
+
+      writeMind(client, [
+        paragraph(
+          randomUUID(),
+          text(soleLeaked, {
+            type: "claimCheck",
+            attrs: checked(openA, soleLeaked, "contradicted", localModel, {
+              scope: { folderId: openFolder.id, widened: false },
+              evidence: citeA,
+              says: null,
+              parts: [
+                {
+                  ...pendingPart({ span: { start: 0, end: soleLeaked.length }, kind: "fact" }),
+                  verdict: "contradicted",
+                  evidence: [citeA],
+                  says: null,
+                  workedOut: leakedWorking,
+                  versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+                },
+              ],
+              versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+            }),
+          }),
+        ),
+        paragraph(
+          randomUUID(),
+          text(multiLeaked, {
+            type: "claimCheck",
+            attrs: checked(openA, multiLeaked, "contradicted", localModel, {
+              scope: { folderId: openFolder.id, widened: false },
+              evidence: citeA,
+              says: null,
+              parts: [
+                {
+                  ...pendingPart({ span: { start: 0, end: multiPartA.length }, kind: "fact" }),
+                  verdict: "supported",
+                  evidence: [citeA],
+                  says: "Open A confirms 412 sailings.",
+                  versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+                },
+                {
+                  ...pendingPart({
+                    span: { start: multiPartA.length + 5, end: multiLeaked.length - 1 },
+                    kind: "fact",
+                  }),
+                  verdict: "contradicted",
+                  evidence: [citeA],
+                  says: null,
+                  workedOut: leakedWorking,
+                  versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+                },
+              ],
+              versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+            }),
+          }),
+        ),
+        paragraph(
+          randomUUID(),
+          text(validWorked, {
+            type: "claimCheck",
+            attrs: checked(openA, validWorked, "contradicted", localModel, {
+              scope: { folderId: openFolder.id, widened: false },
+              evidence: citeA,
+              says: null,
+              parts: [
+                {
+                  ...pendingPart({ span: { start: 0, end: validWorked.length }, kind: "fact" }),
+                  verdict: "contradicted",
+                  evidence: [citeA, citeC],
+                  says: null,
+                  workedOut: validWorking,
+                  versions: [
+                    { documentId: openA.id, contentHash: openA.contentHash },
+                    { documentId: openC.id, contentHash: openC.contentHash },
+                  ],
+                },
+              ],
+              versions: [
+                { documentId: openA.id, contentHash: openA.contentHash },
+                { documentId: openC.id, contentHash: openC.contentHash },
+              ],
+            }),
+          }),
+        ),
+      ]);
+      await client.settled();
+
+      const saved = await core.saveCheckRecord(mindId);
+      if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+      const csvName = `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`;
+      const csvText = readFileSync(join(out, csvName), "utf8");
+      const htmlText = printed.at(-1)?.body ?? "";
+
+      // Unstored walled Document B's figure must never appear in CSV or PDF.
+      for (const leaked of ["991", "1403", leakedWorking]) {
+        expect(csvText).not.toContain(leaked);
+        expect(htmlText).not.toContain(leaked);
+      }
+      // Legitimate working adding up over shown Passages A + C still appears in CSV and PDF.
+      expect(csvText).toContain(validWorking);
+      expect(htmlText).toContain(validWorking);
+
+      // check_mind (through the outside agent interface) must also withhold B's figure and keep valid working.
+      const checkedOut = (await agent.callTool({
+        name: "check_mind",
+        arguments: { mindId },
+      })) as { isError?: boolean; structuredContent?: unknown };
+      expect(checkedOut.isError ?? false).toBe(false);
+      const serialized = JSON.stringify(checkedOut.structuredContent ?? checkedOut);
+      for (const leaked of ["991", "1403", leakedWorking]) {
+        expect(serialized).not.toContain(leaked);
+      }
+      expect(serialized).toContain(validWorking);
+
+      // The mark stored on the Note itself does not change.
+      const soleMark = markedSentences(client.blocks).find(
+        (each) => each.check.text === soleLeaked,
+      );
+      expect(soleMark?.check.parts?.[0]?.workedOut).toBe(leakedWorking);
+    } finally {
+      await agent.close();
     }
   });
 });

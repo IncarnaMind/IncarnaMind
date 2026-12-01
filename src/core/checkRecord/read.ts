@@ -54,6 +54,7 @@ import {
   emptyHealth,
 } from "../../shared/noteHealth";
 import { readOpinionSentences, resolveOpinions } from "../../shared/opinions";
+import { workingAddsUp } from "../../shared/plainFigures";
 import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
 import {
   citationSignOffBasis,
@@ -484,6 +485,22 @@ function partCheckOf(
   return { model: model(providerId, modelId), at };
 }
 
+/**
+ * A Part's working line is shown in the record only when its arithmetic adds up over the quotes
+ * of the Passages the record shows for that Part; otherwise it is withheld so figures from an
+ * unstored walled Passage cannot enter the record (#3973).
+ */
+function shownWorkedOut(
+  part: ClaimCheckPart,
+  evidence: RecordDocument | null,
+  moreEvidence: readonly RecordDocument[],
+): string | null {
+  const worked = workedOutOf(part);
+  if (worked === null) return null;
+  const quotes = [evidence, ...moreEvidence].flatMap((doc) => (doc?.quote ? [doc.quote] : []));
+  return workingAddsUp(worked, quotes) === true ? worked : null;
+}
+
 function buildPartItem(
   part: ClaimCheckPart,
   label: string | null,
@@ -501,7 +518,8 @@ function buildPartItem(
     staleForReach || hasWalled || supported || part.verdict === null
       ? null
       : part.verdict === "contradicted"
-        ? (partReasonText(sources.t, sources.language, part) ?? workedOutOf(part))
+        ? (partReasonText(sources.t, sources.language, part) ??
+          shownWorkedOut(part, evidence, moreEvidence))
         : partReasonText(sources.t, sources.language, part);
   return {
     hasWalled,
@@ -525,6 +543,8 @@ function soleSentenceSays(
   result: SentenceResult,
   solePart: ClaimCheckPart | null,
   hasStoredPassages: boolean,
+  evidence: RecordDocument | null,
+  moreEvidence: readonly RecordDocument[],
   sources: Pick<RecordSources, "t" | "language">,
 ): string | null {
   if (shown.state === "not-checked") {
@@ -535,7 +555,8 @@ function soleSentenceSays(
     return (
       check.says ??
       (solePart
-        ? (partReasonText(sources.t, sources.language, solePart) ?? workedOutOf(solePart))
+        ? (partReasonText(sources.t, sources.language, solePart) ??
+          shownWorkedOut(solePart, evidence, moreEvidence))
         : null)
     );
   }
@@ -768,7 +789,16 @@ export function readRecord(sources: RecordSources): {
       says =
         staleForReach || hasWalled
           ? null
-          : soleSentenceSays(check, shown, result, solePart, candidates.length > 0, sources);
+          : soleSentenceSays(
+              check,
+              shown,
+              result,
+              solePart,
+              candidates.length > 0,
+              evidence,
+              moreEvidence,
+              sources,
+            );
     }
     const walledReason =
       (hasWalled &&
