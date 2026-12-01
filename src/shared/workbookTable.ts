@@ -50,7 +50,7 @@ export const WORKBOOK_UNIT_SYMBOL =
 const ROW_LINE = /^Row (\d+): /;
 const SHEET_HEADER_NAME = /^Sheet "(.+)"(?: \([A-Z]+\d+:[A-Z]+\d+\))?:$/;
 const OMITTED_ROWS_FOOTER = /^… \(\d+ more rows omitted\)$/;
-const CELL_SKIP_KEY = /^cell:(.+):(\d+):([0-9a-z]{1,11})$/;
+const CELL_SKIP_KEY = /^cell:(.+):(\d+):([0-9a-z]{1,11})((?:\n.+)*)$/;
 
 /** Extracts the sheet name from a `Sheet "Name":` or `Sheet "Name" (A1:B2):` header line. */
 export function sheetNameOfHeader(headerLine: string): string | null {
@@ -188,21 +188,24 @@ export const workbookItemKey = (blockId: string, occurrence: number, text: strin
 /**
  * Skip key for a per-cell workbook item judged `nothing to check`: keyed by paragraph Block id,
  * positional sentence index within that cell (`0, 1, 2, ...`), and the item's `basisHash` so
- * editing its row label, unit, header or framing withdraws the skip immediately (#3920).
+ * editing its row label, unit, header or framing withdraws the skip immediately (#3920), or its
+ * `workbookReadBy` record so only its own row and the rows it was read by do (#3986).
  */
-export const workbookSkipKey = (
-  blockId: string,
-  sentenceIndex: number,
-  basisHash: string,
-): string => `cell:${blockId}:${sentenceIndex}:${basisHash}`;
+export const workbookSkipKey = (blockId: string, sentenceIndex: number, basis: string): string =>
+  `cell:${blockId}:${sentenceIndex}:${basis}`;
+
+/** A per-cell skip key's parts, with the `basisHash` or the `workbookReadBy` record it was kept by. */
+export type WorkbookSkip = { blockId: string; sentenceIndex: number } & (
+  | { basisHash: string; readBy?: never }
+  | { readBy: string; basisHash?: never }
+);
 
 /** Parses a per-cell skip key created by `workbookSkipKey`; null for any other skip entry. */
-export function parseWorkbookSkipKey(
-  entry: string,
-): { blockId: string; sentenceIndex: number; basisHash: string } | null {
+export function parseWorkbookSkipKey(entry: string): WorkbookSkip | null {
   const match = CELL_SKIP_KEY.exec(entry);
   if (!match?.[1] || !match[2] || !match[3]) return null;
-  return { blockId: match[1], sentenceIndex: Number(match[2]), basisHash: match[3] };
+  const cell = { blockId: match[1], sentenceIndex: Number(match[2]) };
+  return match[4] ? { ...cell, readBy: match[3] + match[4] } : { ...cell, basisHash: match[3] };
 }
 
 /** Parses the Excel row number from a `WorkbookCheck.cells` entry like `"Actual!B2"`. */
@@ -1299,7 +1302,8 @@ function computeItemBasis(
   return { claim, localContext, basisHash, rowText };
 }
 
-type SkipMatcher = (item: IndexedItem, basisHash: string) => boolean;
+/** The skip keys that stand for an item: none when it isn't skipped. */
+type SkipMatcher = (basis: ItemBasis) => readonly string[];
 
 interface ItemBasis {
   item: IndexedItem;
@@ -1379,19 +1383,18 @@ export function workbookBases(
   };
 }
 
-function resolveFileAlone(
-  bases: WorkbookBases,
-  isSkippedMatch: SkipMatcher,
-): ResolvedWorkbookBasis {
+function resolveFileAlone(bases: WorkbookBases, skipsOf: SkipMatcher): ResolvedWorkbookBasis {
   const items = new Map<string, WorkbookItemBasis>();
   const activeSkippedItems = new Set<string>();
   const validSkipKeys = new Set<string>();
 
-  for (const { item, rowText, claim, context, basisHash, skipKey } of bases.items) {
-    const skipped = isSkippedMatch(item, basisHash);
+  for (const basis of bases.items) {
+    const { item, rowText, claim, context, basisHash, skipKey } = basis;
+    const standing = skipsOf(basis);
+    const skipped = standing.length > 0;
     if (skipped) {
       activeSkippedItems.add(item.key);
-      validSkipKeys.add(skipKey);
+      for (const key of standing) validSkipKeys.add(key);
     }
     const entry: WorkbookItemBasis = {
       blockId: item.sentence.blockId,
@@ -1424,7 +1427,10 @@ function resolveFileAlone(
 export const resolveBasesWithActiveSkips = (
   bases: WorkbookBases,
   activeSkippedItems: ReadonlySet<string>,
-): ResolvedWorkbookBasis => resolveFileAlone(bases, (item) => activeSkippedItems.has(item.key));
+): ResolvedWorkbookBasis =>
+  resolveFileAlone(bases, ({ item, skipKey }) =>
+    activeSkippedItems.has(item.key) ? [skipKey] : [],
+  );
 
 /**
  * Evaluates every eligible per-cell workbook item's exact basis given a known set of skipped item
@@ -1448,28 +1454,38 @@ export function resolveBases(
   bases: WorkbookBases,
   skipped: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  const hashesByIndexKey = new Map<string, Set<string>>();
+  const skipsByIndexKey = new Map<string, { entry: string; skip: WorkbookSkip }[]>();
   for (const entry of skipped) {
-    const parsed = parseWorkbookSkipKey(entry);
-    if (!parsed) continue;
-    const indexKey = `${parsed.blockId}\u0000${parsed.sentenceIndex}`;
-    let set = hashesByIndexKey.get(indexKey);
-    if (!set) {
-      set = new Set();
-      hashesByIndexKey.set(indexKey, set);
-    }
-    set.add(parsed.basisHash);
+    const skip = parseWorkbookSkipKey(entry);
+    if (!skip) continue;
+    const indexKey = `${skip.blockId}\u0000${skip.sentenceIndex}`;
+    skipsByIndexKey.set(indexKey, [...(skipsByIndexKey.get(indexKey) ?? []), { entry, skip }]);
   }
-  return resolveFileAlone(
-    bases,
-    (item, basisHash) => hashesByIndexKey.get(item.cellIndexKey)?.has(basisHash) === true,
-  );
+  return resolveFileAlone(bases, (basis) => {
+    const skips = skipsByIndexKey.get(basis.item.cellIndexKey) ?? [];
+    const bySheet = skips.flatMap(({ entry, skip }) =>
+      skip.basisHash === basis.basisHash ? [entry] : [],
+    );
+    const byRows = skips.flatMap(({ entry, skip }) =>
+      skip.readBy === undefined ? [] : [{ entry, readBy: skip.readBy }],
+    );
+    if (byRows.length === 0) return bySheet;
+    // A skip by rows decides alone, as a figure's record does; the whole-sheet one beside it is
+    // kept for builds before #3986, which read only that.
+    const read = byRows.flatMap(({ entry, readBy }) =>
+      readBy === workbookReadBy(basis, workbookReadByRows(readBy), bases.sheetRows())
+        ? [entry]
+        : [],
+    );
+    return read.length > 0 ? [...read, ...bySheet] : [];
+  });
 }
 
 /**
  * Resolves every eligible per-cell workbook item's standing basis and active skips in a single
  * file-alone pass (#3920): a skip entry stands iff its stored `basisHash` matches the item's live
- * basis under its row neighbours and file-alone sheet framing.
+ * basis under its row neighbours and file-alone sheet framing, or its `workbookReadBy` record
+ * matches its row and the rows it names as they are now (#3986).
  */
 export function resolveWorkbookBasis(
   tables: readonly WorkbookTableInput[],
@@ -1491,11 +1507,14 @@ export function resolveWorkbookBasisForCarry(
   fromSkippedByCell: ReadonlyMap<string, ReadonlySet<string>>,
   importedPages?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  return resolveFileAlone(workbookBases(tables, storedSheets, importedPages), (item, basisHash) => {
-    if (!item.cell.cellRef) return false;
-    const cellKey = `${item.cell.cellRef}\u0000${item.sentenceIndex}`;
-    return fromSkippedByCell.get(cellKey)?.has(basisHash) === true;
-  });
+  return resolveFileAlone(
+    workbookBases(tables, storedSheets, importedPages),
+    ({ item, basisHash, skipKey }) =>
+      item.cell.cellRef &&
+      fromSkippedByCell.get(`${item.cell.cellRef}\u0000${item.sentenceIndex}`)?.has(basisHash)
+        ? [skipKey]
+        : [],
+  );
 }
 
 /**

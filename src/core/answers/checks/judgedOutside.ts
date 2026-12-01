@@ -40,6 +40,7 @@ import {
   workbookItemKey,
   workbookReadBy,
   workbookRowsNamed,
+  workbookSkipKey,
 } from "../../../shared/workbookTable";
 import {
   ANSWER_BLOCK,
@@ -2107,6 +2108,19 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               if (basis) {
                 deleteCellSkips(item.sentence.blockId, basis.sentenceIndex);
                 addSkip(basis.skipKey);
+                const readBy =
+                  basis.cellRef !== undefined && (item.each.rows || item.each.rowsBySheet)
+                    ? readByOf(item.each, basis.cellRef, handoutEval)
+                    : undefined;
+                for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
+                if (readBy && readBy.rows.length > 0)
+                  addSkip(
+                    workbookSkipKey(
+                      item.sentence.blockId,
+                      basis.sentenceIndex,
+                      workbookReadBy(basis, readBy.rows, handoutEval.sheetRows()),
+                    ),
+                  );
               }
             } else {
               addSkip(item.sentence.key);

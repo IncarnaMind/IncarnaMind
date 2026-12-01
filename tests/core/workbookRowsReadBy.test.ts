@@ -2,10 +2,12 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
+import { MIND_SETTINGS_FIELD } from "../../src/core/api";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { readClaimCheck, storedCheck } from "../../src/shared/claimChecks";
 import { countingCheckOf } from "../../src/shared/markKeys";
-import { workbookReadBy } from "../../src/shared/workbookTable";
+import { readMindCheck } from "../../src/shared/mindCheck";
+import { parseWorkbookSkipKey, workbookReadBy } from "../../src/shared/workbookTable";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { type Handed, handOver, started, structured } from "../helpers/handedFiles";
@@ -40,7 +42,7 @@ function* elementsOf(parent: Y.XmlFragment | Y.XmlElement): Generator<Y.XmlEleme
   }
 }
 
-/** Two sheets: a unit row on the first, a note row on the second. */
+/** Two sheets: a unit row and a note row on the first, a note row on the second. */
 async function workbookNote() {
   const { core, coast, writer, files } = await started();
   for (const provider of await core.listChatProviders()) await core.deleteChatProvider(provider.id);
@@ -55,7 +57,8 @@ async function workbookNote() {
     .text("A3", "Moorings")
     .number("B3", 2200)
     .text("A5", "Units")
-    .text("B5", "£ thousands");
+    .text("B5", "£ thousands")
+    .text("A6", "Figures are budgets.");
   book
     .sheet("Costs")
     .text("A1", "Item")
@@ -84,10 +87,14 @@ async function workbookNote() {
     return citations.find((each) => each.cite !== null)?.cite;
   };
 
-  /** Checks the Note as the agent does, all it is given; each report's reply, and the figures drawn. */
+  /**
+   * Checks the Note as the agent does, all it is given; each report's reply, the figures drawn and
+   * every cell it asks of.
+   */
   const check = async ({ rows, byCell = {} }: Reading = {}) => {
     const replies: Record<string, unknown>[] = [];
     const drawn: string[] = [];
+    const asked: string[] = [];
     for (;;) {
       const given = structured<{
         task?: string;
@@ -97,6 +104,7 @@ async function workbookNote() {
       if (!given.task || sentences.length === 0) break;
       const results = [];
       for (const { n, text, cell } of sentences) {
+        asked.push(cell ?? text);
         const own = cell ? byCell[cell] : undefined;
         if (text === "14000" || text === "2200") {
           drawn.push(cell ?? text);
@@ -114,7 +122,7 @@ async function workbookNote() {
       );
     }
     await client.settled();
-    return { replies, drawn };
+    return { replies, drawn, asked };
   };
 
   /** Each figure's mark as the Note shows it, in the workbook's order. */
@@ -233,6 +241,48 @@ describe("A workbook's figure, read by the rows the agent names (#3986)", () => 
       "2200: needs-recheck",
       "14000: needs-recheck",
     ]);
+  });
+
+  // protects=a cell found nothing to check is read by the rows named for its sheet too, so a change to another row asks it again of none but the cells on a named row, read by their sheet as a whole; fails_when=every text cell of the workbook is asked again after any framing edit, or one stays unasked after a row named for its sheet changes
+  test("a cell with nothing to check, read by the rows named for its sheet", async () => {
+    const note = await workbookNote();
+    await note.check({ rows: { Inputs: ["Inputs!5"], Costs: ["Costs!4"] } });
+
+    const onNamedRows = ["Inputs!A5", "Inputs!B5", "Costs!A4"];
+    note.edit("Figures are budgets.", "Figures are forecasts.");
+    expect((await note.check()).asked.sort()).toEqual([...onNamedRows, "Inputs!A6"].sort());
+    note.edit("Figures are forecasts.", "Figures are budgets.");
+    expect((await note.check()).asked.sort()).toEqual([...onNamedRows, "Inputs!A6"].sort());
+
+    note.edit("£ thousands", "£ millions");
+    expect((await note.check()).asked.sort()).toEqual(
+      [...onNamedRows, "Inputs!A2", "Inputs!B2", "Inputs!A3", "Inputs!B3", "Inputs!A6"].sort(),
+    );
+  });
+
+  // protects=a cell's skip by the rows it was read by decides in place of its whole-sheet one, as a figure's record does; fails_when=a cell read by another sheet's row stays skipped after that row changes
+  test("a cell with nothing to check, read by another sheet's row", async () => {
+    const note = await workbookNote();
+    await note.check({ rows: { Inputs: ["Inputs!5"], Costs: ["Inputs!3"] } });
+
+    note.edit("Moorings", "Berths");
+    expect((await note.check()).asked.sort()).toEqual(
+      ["Inputs!A3", "Inputs!B3", "Costs!A2", "Costs!B2", "Costs!A4"].sort(),
+    );
+  });
+
+  // protects=a build before #3986 reads only a cell's whole-sheet skip, so it is kept beside the one by rows; fails_when=a cell skipped by the rows it was read by has no whole-sheet skip, and those builds ask it again
+  test("a cell with nothing to check keeps its whole-sheet skip beside the one by rows", async () => {
+    const note = await workbookNote();
+    await note.check({ rows: { Inputs: ["Inputs!5"], Costs: ["Costs!4"] } });
+    const skips = (readMindCheck(note.client.doc.getMap(MIND_SETTINGS_FIELD))?.skipped ?? [])
+      .flatMap((entry) => parseWorkbookSkipKey(entry) ?? [])
+      .map((skip) => ({ cell: `${skip.blockId}:${skip.sentenceIndex}`, byRows: !skip.basisHash }));
+    const byRows = skips.filter((skip) => skip.byRows).map((skip) => skip.cell);
+    const bySheet = skips.filter((skip) => !skip.byRows).map((skip) => skip.cell);
+    expect(byRows).toHaveLength(4);
+    expect(bySheet).toHaveLength(7);
+    expect(bySheet).toEqual(expect.arrayContaining(byRows));
   });
 
   // protects=rows named that `sheets` doesn't give are said back and kept out of the record; fails_when=the reply is silent about them, or the record names a row nobody was given
