@@ -33,8 +33,8 @@ vi.mock("../../src/main/conversationsFolder", async (actual) => {
   const real = await actual<typeof import("../../src/main/conversationsFolder")>();
   return {
     ...real,
-    createMover: (root: string) => {
-      const mover = real.createMover(root);
+    createMover: (root: string, deleted?: (key: string) => boolean) => {
+      const mover = real.createMover(root, deleted);
       return {
         ...mover,
         moveEntry: (from: string, to: string, name: string) =>

@@ -824,10 +824,34 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   };
 
+  /**
+   * Has the agent remove a deleted conversation's files; once it has, they no longer wait to be
+   * removed at the next start.
+   */
+  async function purged(id: string): Promise<void> {
+    const { runner } = options;
+    if (!runner) return;
+    try {
+      if (!(await runner.purge(id))) {
+        options.log.warn("agents.ownAiConversation.notPurged", {});
+        return;
+      }
+      if (options.lifetime.aborted) return;
+      db.run("UPDATE own_ai_conversations SET purge_pending = 0, updated_at = ? WHERE id = ?", [
+        options.now(),
+        id,
+      ]);
+    } catch (error) {
+      options.log.warn("agents.ownAiConversation.purgeFailed", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
+
   /** Conversations currently inside `forget()`: stopped runs never hand on to queued/held turns. */
   const deleting = new Map<string, number>();
   const isDeleting = (conversationId: string) => (deleting.get(conversationId) ?? 0) > 0;
-  /** Legacy split conversation ids whose one-time shared-folder purge is currently in flight. */
+  /** Deleted conversations whose files the start is removing now. */
   const purgingPending = new Set<string>();
 
   /**
@@ -850,9 +874,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (!recheck) {
         for (const id of idSet) held.delete(id);
       }
-      const going = [...running.values()].filter((each) => idSet.has(each.conversationId));
-      for (const each of going) each.stop.abort();
-      await Promise.all(going.map((each) => each.ended));
+      const runsOn = () => [...running.values()].filter((each) => idSet.has(each.conversationId));
+      // Until none runs: one begun as the others ended would write after the files are removed
+      // (#3985). With `recheck`, one begun meanwhile is a live Note's, which keeps it (#3731).
+      for (let going = runsOn(); going.length > 0; going = recheck ? [] : runsOn()) {
+        for (const each of going) each.stop.abort();
+        await Promise.all(going.map((each) => each.ended));
+      }
       const at = options.now();
       const deletedTurnIds: string[] = [];
       deletedIds = db.transaction(() => {
@@ -864,8 +892,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           )) {
             deletedTurnIds.push(row.id);
           }
+          // Its files stay to be removed until the purge says they are, whatever stops it first (#3985).
           db.run(
-            `UPDATE own_ai_conversations SET title = NULL, deleted_at = ?, updated_at = ?
+            `UPDATE own_ai_conversations SET title = NULL, deleted_at = ?, updated_at = ?, purge_pending = 1
              WHERE id = ? AND deleted_at IS NULL`,
             [at, at, id],
           );
@@ -900,17 +929,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         held.delete(id);
         lastEnded.delete(id);
       }
-      const { runner } = options;
-      if (!runner) return deletedIds;
-      for (const id of deletedIds) {
-        try {
-          if (!(await runner.purge(id))) options.log.warn("agents.ownAiConversation.notPurged", {});
-        } catch (error) {
-          options.log.warn("agents.ownAiConversation.purgeFailed", {
-            error: error instanceof Error ? error.name : "unknown",
-          });
-        }
-      }
+      for (const id of deletedIds) await purged(id);
       return deletedIds;
     } finally {
       const deletedSet = new Set(deletedIds);
@@ -2891,30 +2910,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * transcript included (#3731, ADR-0034).
      */
     async dropPurged(): Promise<void> {
-      const { runner } = options;
-      if (runner) {
+      if (options.runner) {
         const pending = db.all<{ id: string }>(
           "SELECT id FROM own_ai_conversations WHERE purge_pending = 1",
         );
         for (const { id } of pending) {
           if (options.lifetime.aborted) break;
-          if (purgingPending.has(id)) continue;
+          if (purgingPending.has(id) || isDeleting(id)) continue;
           purgingPending.add(id);
           try {
-            const ok = await runner.purge(id);
-            if (options.lifetime.aborted) break;
-            if (ok) {
-              db.run(
-                "UPDATE own_ai_conversations SET purge_pending = 0, updated_at = ? WHERE id = ?",
-                [options.now(), id],
-              );
-            } else {
-              options.log.warn("agents.ownAiConversation.notPurged", {});
-            }
-          } catch (error) {
-            options.log.warn("agents.ownAiConversation.purgeFailed", {
-              error: error instanceof Error ? error.name : "unknown",
-            });
+            await purged(id);
           } finally {
             purgingPending.delete(id);
           }
