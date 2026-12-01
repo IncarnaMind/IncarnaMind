@@ -41,11 +41,12 @@ export const MAX_PARTED_CHARS = 16_000_000;
 export const MAX_PARTED_PASSAGES = MAX_ENTRIES_PER_PAIRING - 1_000;
 
 /** The comma before an item of a JSON list. */
-const COMMA: JsonSize = { wide: 0, other: 1, bytes: 1 };
+const COMMA: JsonSize = { wide: 0, other: 1, ascii: 1, bytes: 1 };
 
 const plus = (a: JsonSize, b: JsonSize): JsonSize => ({
   wide: a.wide + b.wide,
   other: a.other + b.other,
+  ascii: a.ascii + b.ascii,
   bytes: a.bytes + b.bytes,
 });
 

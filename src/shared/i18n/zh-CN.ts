@@ -8353,6 +8353,15 @@ export const zhCN = {
     "这些文档在前面的部分读取之后、本部分之前有了改动：{names}。用 read_passages 并把 documentIds 设为 rereadIds，从第 1 部分起重新读取它们。",
   "agents.read.planGone":
     "这些文档的第 {part} 部分没有可用的 plan：未提供，或已不再保留。请不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+  "agents.read.handles.with":
+    "这个 plan 是带 cited 建立的，所以各部分都带 [cite:…] 标识。如不需要，请以 cited: false、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+  "agents.read.handles.without":
+    "这个 plan 是不带 cited 建立的，所以各部分不带 [cite:…] 标识。如需引用，请以 cited: true、不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
+  "agents.read.gone": "本部分不含 {names}：统计各部分之后已被删除、移走或不再共享。",
+  "agents.read.goneAsked":
+    "统计这些部分之后已被删除或不再共享：{names}。请用不含它们的 documentIds、不带 plan 重新读取第 1 部分。",
+  "agents.read.passageUnknown":
+    "该文档中没有段落“{passageId}”。去掉 passageId 即可从头读取该文档，或使用 search 或 read_passages 返回的 passageId。",
   "agents.read.partsOrOne":
     "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
   "agents.read.unread": "未读取：“{document}”（{why}）。",
@@ -8668,6 +8677,8 @@ export const zhCN = {
     "未添加：该句引用标识无效或已过期，请带 cited: true 重新读取该段落。",
   "agents.propose.citationHandleOutOfReach":
     "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",
+  "agents.propose.citationHandleChanged":
+    "未添加：读取之后该文档有了改动，这句话已不在原来的位置。请带 cited: true 重新读取。",
   "agents.propose.citationMalformed":
     "未添加：引用标记格式有误。请使用 cited: true 返回的句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的引用标识。",
   "agents.propose.citationTooManyFiles":

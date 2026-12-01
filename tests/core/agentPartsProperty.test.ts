@@ -410,6 +410,33 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     }
   };
 
+  /**
+   * A part's Document as its Passages: those given, or its one text with handles cut where the
+   * handles start to name another Passage, what comes before the first handle with the first. Lines
+   * longer than a Passage end in pieces no handle names: then its last Passage is not known.
+   */
+  const piecesOf = (document: AgentPartResult["documents"][number]) => {
+    if (document.passages) return document.passages;
+    const unknown = held.get(document.documentId)?.style === "long";
+    const text = document.text ?? "";
+    const pieces: AgentReadResult["passages"] = [];
+    let start = 0;
+    let passageId: string | null = null;
+    for (const found of text.matchAll(HANDLE)) {
+      const at = passageCites.lookup("pairing", found[1] ?? "", Number(found[2]))?.passageId;
+      if (at === undefined || at === passageId) continue;
+      if (passageId !== null) {
+        pieces.push({ passageId, location: null, text: text.slice(start, found.index) });
+        start = found.index ?? start;
+      }
+      passageId = at;
+    }
+    if (passageId !== null) pieces.push({ passageId, location: null, text: text.slice(start) });
+    else if (text !== "") pieces.push({ passageId: "", location: null, text });
+    if (unknown) pieces.push({ passageId: "", location: null, text: "" });
+    return pieces;
+  };
+
   /** A Passage's place in its Document, from its id or a `next` that names it. */
   const positionOf = (passageId: string) => Number(passageId.split("~")[0]?.split(".")[2]);
   const onward = (said: Said | null) => said?.kind === "next" || said?.kind === "nextLater";
@@ -637,6 +664,13 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
             await called("read_passages part 1, lost", asking).catch(() => undefined);
           }
           const read = await called("read_passages part", asking);
+          // A part of a plan says so when the call's cited is not the plan's, and only then.
+          const served = plan !== undefined ? planCited : null;
+          if ((read.handles !== undefined) !== (served !== null && citing !== served)) {
+            problems.push(
+              `part ${part} of a plan ${served ? "with" : "without"} cited, asked with ${citing}, ${read.handles ? "says" : "doesn't say"} so`,
+            );
+          }
           if (part === 1) {
             if (plan !== undefined && read.plan !== plan) {
               problems.push(`part 1 asked with plan ${plan} came from plan ${read.plan}`);
@@ -692,12 +726,20 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
       const rest = Array.from({ length: of - 1 }, (_, at) => at + 2);
       if (inOneTurn) rest.sort(() => rand.next() - 0.5);
       const settle = async (part: number, read: AgentPartResult): Promise<boolean> => {
-        const passages = read.documents.flatMap((each) => each.passages);
+        if (read.documents.some((each) => (each.text !== undefined) !== planCited)) {
+          problems.push(
+            `part ${part} of a plan ${planCited ? "with" : "without"} cited mixes up its shape`,
+          );
+        }
+        const given = new Map(read.documents.map((each) => [each.documentId, piecesOf(each)]));
+        const passages = [...given.values()].flat();
         quoting("read_passages part", passages);
         const handles = passages.some((each) => each.text.match(HANDLE));
         // Lines longer than a Passage come in pieces no handle stands before.
         const quotable = read.documents.some(
-          (each) => each.passages.length > 0 && held.get(each.documentId)?.style !== "long",
+          (each) =>
+            (given.get(each.documentId) ?? []).length > 0 &&
+            held.get(each.documentId)?.style !== "long",
         );
         if (planCited ? quotable && !handles : handles) {
           problems.push(
@@ -706,13 +748,14 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
         }
         guard(part, read, asked, planCited);
         for (const document of read.documents) {
-          take(document.documentId, [part, 0], document.passages);
+          const pieces = given.get(document.documentId) ?? [];
+          take(document.documentId, [part, 0], pieces);
           const said = heard(
             `part ${part}`,
             document.documentId,
             document.state,
             document.next,
-            document.passages,
+            pieces,
           );
           saids.set(`${part} ${document.documentId}`, said);
           if (

@@ -43,6 +43,7 @@ import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
+import { until } from "../helpers/transcription";
 
 const TIDES = [
   "# Tides",
@@ -1013,7 +1014,9 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
         },
       }),
     );
-    expect(created.citations.find((each) => each.cite === handle)?.check).toBe("not-found");
+    const report = created.citations.find((each) => each.cite === handle);
+    expect(report?.check).toBe("not-found");
+    expect(report?.text).toBe(translate("en", "agents.propose.citationHandleChanged"));
     const inspected = await inspectMind(core, created.mindId);
     expect(inspected.citations).toHaveLength(0);
     expect(inspected.text).not.toMatch(/\[cite:/);
@@ -1202,6 +1205,73 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
   });
 
   // protects=a recorded meeting Transcript read with cited:true tags every sentence in both text and timedText, and attaches verified Transcript Citations in one call; fails_when=timedText misses sentence handles or Transcript citations fail to attach
+  // protects=handles read from a live Transcript still attach to their words once more is said, though each new version stores every Passage under a new id, as the Document is the same and the words still stand where they were (#3970); fails_when=a handle dies with every version and says its passage is no longer shared, untrue of a Transcript still shared
+  it("attaches handles read from a live Transcript after more is said", async () => {
+    const remarks = Array.from(
+      { length: 60 },
+      (_, at) =>
+        `Remark ${String(at + 1).padStart(3, "0")} puts the tide gauge at ${(at + 1) * 7} centimetres. The pilot boat logged it at berth ${(at % 9) + 1}.`,
+    );
+    const { core, hear } = await startMeetingAgentsCore({ mine: remarks, theirs: remarks });
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const meeting = await core.createMeeting({ folderId: null });
+    await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+    let said = 0;
+    let transcriptId = "";
+    const speak = async () => {
+      hear(2000, "microphone");
+      hear(1000, null);
+      const transcript = await until(core, meeting.id, (now) => now.lines > said);
+      said = transcript.lines;
+      transcriptId = transcript.documentId ?? "";
+    };
+    for (let at = 0; at < 4; at += 1) await speak();
+    const read = structured<{ passages: { passageId: string; timedText?: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: transcriptId, cited: true },
+      }),
+    );
+    const handed = [
+      ...read.passages
+        .map((each) => each.timedText ?? "")
+        .join("\n")
+        .matchAll(/(\[cite:[a-z2-9]{6}\.\d+\]) (?:\[[^\]]+\] )*(Remark \d{3} puts[^.]*\.)/g),
+    ].map((found) => ({ handle: found[1] ?? "", sentence: found[2] ?? "" }));
+    expect(handed.length).toBeGreaterThan(2);
+    const firstIds = read.passages.map((each) => each.passageId);
+    for (let at = 0; at < 4; at += 1) await speak();
+    const again = structured<{ passages: { passageId: string }[] }>(
+      await agent.callTool({ name: "read_passages", arguments: { documentId: transcriptId } }),
+    );
+    expect(again.passages.map((each) => each.passageId)).not.toContain(firstIds[0]);
+
+    const created = structured<CreatedOut>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Gauge readings",
+          markdown: handed.map((each) => `- ${each.sentence} ${each.handle}`).join("\n"),
+        },
+      }),
+    );
+    expect(created).toMatchObject({ uncited: [], found: handed.length });
+    const inspected = await inspectMind(core, created.mindId);
+    expect(inspected.citations.map((each) => each.quote)).toEqual(
+      handed.map((each) => expect.stringContaining(each.sentence)),
+    );
+    expect(inspected.citations.every((each) => each.documentId === transcriptId)).toBe(true);
+    await core.stopMeeting(meeting.id);
+    await agent.close();
+  });
+
   it("reads a recorded meeting Transcript end to end with cited:true and cites it in one call", async () => {
     const { core, recordMeeting } = await startMeetingAgentsCore({
       mine: ["Move the North crossing to 07:10. Inform the pier master tonight."],
