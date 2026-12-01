@@ -63,6 +63,28 @@ function harbourBudget(book: WorkbookBuilder) {
     .text("A4", "Costs exclude VAT.");
 }
 
+/** Rent and Fuel under a units row and a note on Fuel; Rent on a second sheet under a VAT note. */
+function fuelBudget(book: WorkbookBuilder) {
+  book
+    .sheet("Budget")
+    .text("A1", "Item")
+    .text("B1", "2026")
+    .text("A2", "Rent")
+    .number("B2", 14000)
+    .text("A4", "Fuel")
+    .number("B4", 2200)
+    .text("A8", "Units")
+    .text("B8", "£ thousands")
+    .text("A9", "Fuel includes harbour dues.");
+  book
+    .sheet("Costs")
+    .text("A1", "Item")
+    .text("B1", "2026")
+    .text("A2", "Rent")
+    .number("B2", 14000)
+    .text("A8", "Costs exclude VAT.");
+}
+
 async function workbookNote(build = harbourBudget) {
   const { core, coast, writer, files } = await started();
   for (const provider of await core.listChatProviders()) await core.deleteChatProvider(provider.id);
@@ -271,26 +293,7 @@ describe("A workbook's figure, read by the rows without figures that apply to it
 
   // protects=a figure named by its label, as one model sent it, is not read: the row it was given for applies to every figure until the figure is named by its row; fails_when=the row the model said it read the figure by is edited and the figure stays Supported
   test("a figure named by its label: the row applies to every figure until it is named by its row", async () => {
-    const note = await workbookNote((book) => {
-      book
-        .sheet("Budget")
-        .text("A1", "Item")
-        .text("B1", "2026")
-        .text("A2", "Rent")
-        .number("B2", 14000)
-        .text("A4", "Fuel")
-        .number("B4", 2200)
-        .text("A8", "Units")
-        .text("B8", "£ thousands")
-        .text("A9", "Fuel includes harbour dues.");
-      book
-        .sheet("Costs")
-        .text("A1", "Item")
-        .text("B1", "2026")
-        .text("A2", "Rent")
-        .number("B2", 14000)
-        .text("A8", "Costs exclude VAT.");
-    });
+    const note = await workbookNote(fuelBudget);
     const byLabel = { "Budget!8": "all", "Budget!9": ["Fuel"], "Costs!8": "all" };
     const { sheets, replies } = await note.check({ rows: byLabel });
     expect(sheets[0]).toMatch(/^Rows without figures: Budget!8, Budget!9, Costs!8\. /);
@@ -309,6 +312,28 @@ describe("A workbook's figure, read by the rows without figures that apply to it
       "2200: needs-recheck",
       "14000: supported",
     ]);
+  });
+
+  // protects=a figure named by its cell is read as its row, and a cell that holds no figure (its label's) is not read, so the row applies to every figure; fails_when=a narrowing by a figure's cell isn't kept, or one by a label's cell leaves the figures Supported after the note changes
+  test("a figure named by its cell is read as its row; a cell without a figure is not", async () => {
+    const note = await workbookNote(fuelBudget);
+    const byCell = { "Budget!8": "all", "Budget!9": ["Budget!B4"], "Costs!8": "all" };
+    const { replies } = await note.check({ rows: byCell });
+    expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual([]);
+    note.edit("Fuel includes harbour dues.", "Fuel excludes harbour dues.");
+    expect(await note.marks()).toEqual([
+      "14000: supported",
+      "2200: needs-recheck",
+      "14000: supported",
+    ]);
+
+    const byLabelCell = await workbookNote(fuelBudget);
+    const told = await byLabelCell.check({
+      rows: { "Budget!8": "all", "Budget!9": ["Budget!A4"], "Costs!8": "all" },
+    });
+    expect(told.replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual(["Budget!A4"]);
+    byLabelCell.edit("Fuel includes harbour dues.", "Fuel excludes harbour dues.");
+    expect(await byLabelCell.marks()).toEqual(ALL_ASK);
   });
 
   // protects=column headings, its own sheet's and another's, ask every figure when they change, as before rows were asked: no answer speaks of them; fails_when=an edit of one sheet's headings leaves another sheet's figures Supported
@@ -449,6 +474,7 @@ describe("a figure's record of the rows it was read by, as marks keep it", () =>
       withoutFigures: ["Inputs!5", "Inputs!6"],
       framingEveryFigure: ["Inputs!1"],
       withFigures: ["Inputs!2", "Inputs!3"],
+      figureCells: ["Inputs!B2", "Inputs!B3"],
     };
     expect(workbookReadBy(item, ["Inputs!5"], sheetRows, kinds)).toBe("1u83uk39pjw\nInputs!5");
   });
