@@ -14,6 +14,7 @@ import { openDatabase } from "../src/core/storage";
 import { LOG_FILE } from "../src/main/log";
 import type { PageText } from "../src/shared/citedPage";
 import { findQuoteInPieces } from "../src/shared/quoteMatch";
+import { xlsxPackage } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   createDataFolder,
@@ -266,4 +267,77 @@ test("a picture the compositor drops is asked for again on the next frame, and t
   ).toHaveLength(1);
   expect(log).toMatch(/citedPage\.drawing kind=\w+ outcome=drawn .*pictures=2 failed=1/);
   expect(log).not.toContain("citedPage.notSaved");
+});
+
+const cell = (ref: string, value: string) =>
+  `<c r="${ref}" t="inlineStr"><is><t>${value}</t></is></c>`;
+/** A sheet with no frozen panes whose second row holds these cells, the rows around it one cell each. */
+const ledger = (cells: string[]) =>
+  xlsxPackage({
+    sheets: [
+      {
+        name: "Ledger",
+        xml: `<sheetData><row r="1">${cell("A1", "Harbour ledger")}</row><row r="2">${cells.join("")}</row><row r="3">${cell("A3", "End of ledger")}</row></sheetData>`,
+      },
+    ],
+  });
+
+test("a sheet's cited row with something in it far right of the window is saved from its first column to the window's edge, however few of its columns are drawn in view", async () => {
+  test.setTimeout(90_000);
+  const library = join(await realpath(sources), "Library");
+  await mkdir(library, { recursive: true });
+  const files = {
+    Dredging: ledger([
+      cell("A2", "Kestrel"),
+      cell("C2", "Osprey"),
+      cell("BE2", "Dredging: arrears payable within thirty ledger days"),
+    ]),
+    Ballast: ledger([cell("A2", "Kestrel"), cell("BZ2", "Ballast: tonnage of twelve barges")]),
+  };
+  const paths = await Promise.all(
+    Object.entries(files).map(async ([name, data]) => {
+      const path = join(library, `${name}.xlsx`);
+      await writeFile(path, data);
+      return path;
+    }),
+  );
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  await dismissChatSetup(window);
+  await useLocalChatModel(window);
+  try {
+    const core = await bridge(window);
+    await core.evaluate((incarnamind, given) => incarnamind.addDocuments(given), paths);
+    const items = window.getByTestId("document-list-item");
+    await expect(items).toHaveCount(paths.length);
+    for (let index = 0; index < paths.length; index++) {
+      await expect(items.nth(index)).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    }
+    // Each quotes the clause in the row's far cell, past the columns drawn in view.
+    for (const question of [
+      "In quotation marks: when are the dredging arrears payable within thirty ledger days?",
+      "In quotation marks: what ballast tonnage, twelve barges?",
+    ]) {
+      const asked = await core.evaluate(
+        (incarnamind, text) => incarnamind.askInConversation({ text }),
+        question,
+      );
+      if (!asked.asked) throw new Error("The Question wasn't asked.");
+    }
+    await expect
+      .poll(() => savedPages().map((page) => page.name), { timeout: 60_000 })
+      .toEqual(["Ballast", "Dredging"]);
+    // The window's whole width, 1,000 px drawn at twice that, with the row's cells in it.
+    expect(
+      savedPages().map((page) => ({
+        name: page.name,
+        width: page.width,
+        cells: (JSON.parse(page.text) as PageText[]).map((run) => run.text),
+      })),
+    ).toEqual([
+      { name: "Ballast", width: 2000, cells: ["Kestrel"] },
+      { name: "Dredging", width: 2000, cells: ["Kestrel", "Osprey"] },
+    ]);
+  } finally {
+    await app.close();
+  }
 });

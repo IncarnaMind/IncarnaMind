@@ -42,7 +42,7 @@ import { ProblemLine } from "../components/ProblemLine";
 import { useLanguage, useT } from "../i18n";
 import { useNoAiConnected } from "../ownAiPanel";
 import { useAppStore, type ViewerTarget } from "../store";
-import { useCitedArea } from "./citedArea";
+import { CitedAreaContext, useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { FileStates } from "./FileStates";
 import { CitationMark, MARK_HEIGHT, quoteMarkOf, quoteTone, useMarkMeasure } from "./quoteMark";
@@ -783,11 +783,15 @@ function Grid({
     return Math.min(end, columns.last + 1);
   }, [model, columns]);
   const markReach = measured?.full ?? 0;
-  const firstColumn = Math.max(pinned, columns.indexAt(view.left - markReach) - COLUMN_OVERSCAN);
-  const lastColumn = Math.min(
-    columns.last,
-    columns.indexAt(view.left + view.width + markReach) + COLUMN_OVERSCAN,
-  );
+  // A cited page drawn to save it (#133) draws every column, so its area still runs to the cited
+  // rows' last column with something in it, however far past the window that is.
+  const capturing = useContext(CitedAreaContext) !== null;
+  const firstColumn = capturing
+    ? pinned
+    : Math.max(pinned, columns.indexAt(view.left - markReach) - COLUMN_OVERSCAN);
+  const lastColumn = capturing
+    ? columns.last
+    : Math.min(columns.last, columns.indexAt(view.left + view.width + markReach) + COLUMN_OVERSCAN);
   const gapWidth = columns.start(firstColumn) - columns.start(pinned);
   const tailWidth = columns.total - columns.start(Math.max(lastColumn, pinned - 1) + 1);
   /** The columns drawn, and where those around the view start when a gap is drawn before them. */
