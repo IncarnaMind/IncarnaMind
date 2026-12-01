@@ -82,6 +82,7 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   unmoved: "failed",
   other: "failed",
   "too-much": "too-much",
+  "too-long": "failed",
 };
 
 export interface OwnAiChecksOptions {
