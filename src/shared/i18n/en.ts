@@ -8922,6 +8922,8 @@ export const en = {
   "agents.read.since.again": "read every part again from part 1, which counts them all.",
   "agents.read.reread":
     "Changed before this part after their earlier parts were read: {names}. read_passages with documentIds set to rereadIds, from part 1, reads them again.",
+  "agents.read.recounted":
+    "list_minds counted these parts again after earlier parts were read, and they changed: read from part 1 again.",
   "agents.read.partsForgotten":
     "The plan for these parts isn’t kept any more, as after many other reads by part: read from part 1 again, which counts them.",
   "agents.read.partsOrOne":

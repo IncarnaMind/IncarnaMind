@@ -403,6 +403,10 @@ export function createAgentServer(
           .optional()
           .describe("Documents that changed before this part after earlier parts were read."),
         rereadIds: z.array(z.string()).optional(),
+        recounted: z
+          .string()
+          .optional()
+          .describe("Present when the parts were counted again after earlier parts were read."),
       }),
       annotations: READ_ONLY,
     },

@@ -8350,6 +8350,8 @@ export const zhCN = {
   "agents.read.since.again": "请从第 1 部分起重新读取每一部分，第 1 部分会把它们都算进去。",
   "agents.read.reread":
     "这些文档在前面的部分读取之后、本部分之前有了改动：{names}。用 read_passages 并把 documentIds 设为 rereadIds，从第 1 部分起重新读取它们。",
+  "agents.read.recounted":
+    "前面的部分读取之后，list_minds 重新统计了这些部分，且划分已改变：请从第 1 部分起重新读取。",
   "agents.read.partsForgotten":
     "这些部分的划分已不再保留，例如在多次其他分部分读取之后：请从第 1 部分起重新读取，第 1 部分会重新划分。",
   "agents.read.partsOrOne":

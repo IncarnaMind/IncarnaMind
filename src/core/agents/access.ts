@@ -388,6 +388,8 @@ export interface AgentPartResult {
   reread?: string;
   /** Their ids, to read them again by `documentIds` from part 1. */
   rereadIds?: string[];
+  /** Present when list_minds counted these parts again, and otherwise, after earlier parts were read. */
+  recounted?: string;
 }
 
 /** A sentence a phrase search found, with what a Citation of it needs. */
@@ -1946,6 +1948,10 @@ interface CountedDocument {
   passages: readonly { position: number; words: string }[];
 }
 
+function samePlan(a: PartPlan, b: PartPlan): boolean {
+  return JSON.stringify([a.ids, a.plan]) === JSON.stringify([b.ids, b.plan]);
+}
+
 /** A short fingerprint of a Passage's words, to tell one that changed from one only stored again. */
 function wordsPrint(text: string): string {
   let hash = 0x811c9dc5;
@@ -1963,6 +1969,10 @@ interface PartPlan {
   split: ReadonlyMap<string, CountedDocument>;
   /** The split Documents a part has named as changed before it: each once a plan. */
   reread: Set<string>;
+  /** The parts served from this plan so far. */
+  served: Set<number>;
+  /** Counted by `list_minds` after parts of an earlier count, other than this one, were read. */
+  recounted: boolean;
 }
 
 interface PhraseSentence extends PlacedSentence {
@@ -3257,7 +3267,17 @@ export function createAgentAccess(
     const split = new Map(
       [...counted].filter(([documentId]) => (segments.get(documentId) ?? 0) > 1),
     );
-    return { plan: { ids: documentIds, plan, split, reread: new Set() }, chars };
+    return {
+      plan: {
+        ids: documentIds,
+        plan,
+        split,
+        reread: new Set(),
+        served: new Set(),
+        recounted: false,
+      },
+      chars,
+    };
   };
 
   /** The Documents filed in a Folder, as `list_minds` lists them: those the pairing reaches, by name. */
@@ -3270,27 +3290,34 @@ export function createAgentAccess(
   };
 
   /**
-   * A part of a Folder's Documents or of those named, each Document's Passages without what they
-   * repeat of the one before. One that doesn't fit whole, as when a Passage runs longer than its
-   * words weighed, is cut where it stops fitting and says where to read on: never cut silently.
+   * The Passages a Document holds past `last` now, read in batches while what they show, without
+   * what each repeats of the one before, could still fit one part; and the first Passage past those
+   * read, if the Document holds more, so the part always says where to read on (#3970).
    */
-  /**
-   * The Passages a Document holds past `after` now, read in batches only while they could still
-   * fit one part: the first left out stays, so the part says where to read on (#3970).
-   */
-  const tailOf = (documentId: string, after: number): WindowedPassage[] => {
+  const tailOf = (
+    documentId: string,
+    last: WindowedPassage | undefined,
+    after: number,
+  ): { tail: WindowedPassage[]; beyond?: string } => {
     const tail: WindowedPassage[] = [];
-    let chars = 0;
-    for (let from = after + 1; chars <= bound.bytes; from += TAIL_BATCH) {
+    let previous = last;
+    let shown = 0;
+    let from = after + 1;
+    while (shown <= bound.bytes) {
       const batch = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1);
+      if (batch.length === 0) return { tail };
+      const trimmed = withoutOverlap(previous ? [previous, ...batch] : batch);
+      const lengths = new Map(trimmed.map((each) => [each.passageId, each.text.length]));
       for (const passage of batch) {
+        if (shown > bound.bytes) break;
         tail.push(passage);
-        chars += passage.text.length;
-        if (chars > bound.bytes) break;
+        shown += lengths.get(passage.passageId) ?? 0;
       }
-      if (batch.length === 0) break;
+      previous = tail.at(-1);
+      from = (previous?.position ?? from) + 1;
     }
-    return tail;
+    const beyond = deps.passagesBetween(documentId, from, from + TAIL_BATCH - 1)[0];
+    return { tail, ...(beyond && { beyond: beyond.passageId }) };
   };
 
   /**
@@ -3329,6 +3356,11 @@ export function createAgentAccess(
     };
   };
 
+  /**
+   * A part of a Folder's Documents or of those named, each Document's Passages without what they
+   * repeat of the one before. One that doesn't fit whole, as when a Passage runs longer than its
+   * words weighed, is cut where it stops fitting and says where to read on: never cut silently.
+   */
   const readPart = async (
     pairing: AdmittedPairing,
     reach: ReadonlySet<string>,
@@ -3406,6 +3438,8 @@ export function createAgentAccess(
     if (!segments) {
       throw new AgentRefusedError("invalid", t("agents.read.noSuchPart", { part, parts }));
     }
+    const recounted = using.recounted && part !== 1 && !using.served.has(1);
+    using.served.add(part);
     // A Document's last segment reads to its end as it is now, so one written to or spoken into
     // since the plan comes whole, as far as the part has room; one no longer asked for is left
     // out, one not read now is unread.
@@ -3419,10 +3453,11 @@ export function createAgentAccess(
         Math.max(0, segment.from - 1),
         segment.to,
       );
-      const passages =
+      const { tail, beyond } =
         ends.get(segment.documentId) === segment.to
-          ? [...counted, ...tailOf(segment.documentId, counted.at(-1)?.position ?? segment.to)]
-          : counted;
+          ? tailOf(segment.documentId, counted.at(-1), counted.at(-1)?.position ?? segment.to)
+          : { tail: [] };
+      const passages = [...counted, ...tail];
       if (changedBefore(using, segment, passages[0]?.contentHash)) {
         using.reread.add(segment.documentId);
         reread.push(segment.documentId);
@@ -3434,6 +3469,7 @@ export function createAgentAccess(
         {
           documentId: segment.documentId,
           document: first.documentName,
+          beyond,
           shown: passages.flatMap((passage) => {
             const kept =
               passage.position >= segment.from ? shown.get(passage.passageId) : undefined;
@@ -3458,23 +3494,19 @@ export function createAgentAccess(
       ...(unreadSaid !== null && { unread: unreadSaid }),
       ...since,
       ...rereadOf(reread),
+      ...(recounted && { recounted: t("agents.read.recounted") }),
     };
     const build = (count: number, measuring: boolean): AgentPartResult => {
       let room = count;
       let cut = 0;
-      const documents = read.map(({ documentId, document, shown }) => {
+      const documents = read.map(({ documentId, document, shown, beyond }) => {
         const kept = shown
           .slice(0, Math.max(0, room))
           .map(({ passage, window }) => readEntry(pairing, passage, window, cited, measuring));
         room -= kept.length;
-        const rest = shown[kept.length];
-        if (rest) cut += 1;
-        return {
-          documentId,
-          document,
-          passages: kept,
-          ...(rest && { next: rest.passage.passageId }),
-        };
+        const next = shown[kept.length]?.passage.passageId ?? beyond;
+        if (next !== undefined) cut += 1;
+        return { documentId, document, passages: kept, ...(next !== undefined && { next }) };
       });
       return {
         part,
@@ -7308,6 +7340,7 @@ export function createAgentAccess(
         let room = MAX_LISTED_PART_CHARS;
         // A later page of the listing gives the parts an earlier page counted: what the agent reads.
         const countedBefore: typeof listedPlans = after === null ? new Map() : listedPlans;
+        const readBefore = listedPlans;
         listedPlans = new Map();
         const partsIn = (folderId: string) => {
           const documentIds = filedIn(folderId, reach);
@@ -7332,6 +7365,14 @@ export function createAgentAccess(
           const { plan, chars } = partsOf(readIds, room);
           room -= chars;
           if (plan === null || plan.plan.length === 0) return said;
+          const before = [readBefore.get(folderId), partReads.get(`folder:${folderId}`)].find(
+            (each) => each !== undefined && each.served.size > 0,
+          );
+          if (before !== undefined && samePlan(before, plan)) {
+            listedPlans.set(folderId, before);
+            return { parts: before.plan.length, ...said };
+          }
+          plan.recounted = before !== undefined;
           listedPlans.set(folderId, plan);
           return { parts: plan.plan.length, ...said };
         };

@@ -6,6 +6,7 @@
  * counts, so every part is asked for at once. Both stay within what the program keeps in its
  * model's view.
  */
+import { writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { RESULT_BYTES } from "../../src/core/agents/resultBound";
 import { ALL_SHARED_ID, NOT_IN_A_FOLDER_ID } from "../../src/core/api";
@@ -21,6 +22,7 @@ import {
   addAndProcess,
   createSourceFolder,
   linkWithoutFolderAndProcess,
+  waitForDocuments,
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
@@ -46,6 +48,7 @@ interface Part {
   unread?: string;
   since?: string;
   sinceIds?: string[];
+  recounted?: string;
 }
 interface Found {
   phrases: { phrase: string; documents: number; without: number }[];
@@ -265,6 +268,72 @@ async function readOneByOne(agent: Agent, documentIds: readonly string[]) {
   return { calls, rounds: longest, texts };
 }
 
+/** A log line of about 130 characters, numbered so each line can be counted. */
+const logLine = (n: number) =>
+  `Line ${String(n).padStart(4, "0")} of the grow log: the gauge at berth ${n % 17} read ${(n * 37) % 900} centimetres, as the night watch wrote it down.`;
+const growLog = (lines: number) =>
+  `${Array.from({ length: lines }, (_, at) => logLine(at + 1)).join("\n\n")}\n`;
+const logLines = (text: string) =>
+  [...text.matchAll(/Line (\d{4}) of the grow log/g)].map((each) => Number(each[1]));
+const lines = (count: number) => Array.from({ length: count }, (_, at) => at + 1);
+
+/**
+ * grow.md, a log of 20 lines alone in the Folder "Log", and the long report in "Reports", shared
+ * with Claude Code; `grow` saves the log as 1,500 lines, the first 20 unchanged, and waits until
+ * the new version is read.
+ */
+async function growingLog() {
+  const { core } = await startAgentsCore(replyingModel());
+  const source = await createSourceFolder();
+  const path = await writeSourceFile(source, "grow.md", growLog(20));
+  const long = report(0);
+  await writeSourceFile(source, `${long.name}.md`, long.text);
+  const documents = await linkWithoutFolderAndProcess(core, source);
+  const log = documents.find((each) => each.path === path);
+  const longReport = documents.find((each) => each.path !== path);
+  if (!log || !longReport) throw new Error("The log or the report wasn't read.");
+  const folder = await core.createLibraryGroup({ name: "Log", description: "" });
+  const reportsFolder = await core.createLibraryGroup({ name: "Reports", description: "" });
+  await core.assignDocumentGroup(log.id, folder.id);
+  await core.assignDocumentGroup(longReport.id, reportsFolder.id);
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [folder.id, reportsFolder.id],
+  });
+  const agent = await connectLegacyAgent(launch);
+  const grow = async () => {
+    await writeFile(path, growLog(1500));
+    await core.reconcileDocuments();
+    await waitForDocuments(core, (all) => {
+      const now = all.find((each) => each.id === log.id);
+      expect(now?.contentHash).not.toBe(log.contentHash);
+      expect(now?.status).toBe("ready");
+    });
+  };
+  return { agent, folder, log, longReport, grow };
+}
+
+/** A part's text of one Document, then the rest of it read on from its `next`, each read kept whole. */
+async function readOnToEnd(
+  agent: Agent,
+  read: Part["documents"][number],
+  cited: boolean,
+): Promise<string> {
+  const texts = read.passages.map((each) => withoutHandles(each.text));
+  for (let from = read.next ?? null; from !== null; ) {
+    const on: Called<Read> = await call<Read>(agent, "read_passages", {
+      from,
+      ...(cited && { cited }),
+    });
+    expectKeptWhole(on.text);
+    texts.push(...on.out.passages.map((each) => withoutHandles(each.text)));
+    from = on.out.next;
+  }
+  return texts.join("");
+}
+
 describe("writing from many Documents in few rounds (#3970)", () => {
   // protects=a Folder's whole text comes in parts list_minds counts, each asked for at once, joining with no gap or overlap; fails_when=a part is missing, repeated, past the bound, or reading takes more than one round after the list
   it.each([37, 67])("reads %i Documents' whole text in one round of parts", async (count) => {
@@ -452,6 +521,132 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     const whole = documents.filter((each) => each.id !== left.id).map((each) => each.id);
     expect(new Set(told)).toEqual(new Set([...whole, ...finished]));
     expect(new Set(passages).size).toBe(passages.length);
+    await agent.close();
+  });
+
+  // protects=a fresh list_minds in the middle of a read counts a Folder's parts again: a later part served from a count other than the one part 1 came from says so in one line until part 1 is read again, and a count with the same parts keeps the one read from (#3970); fails_when=later parts come from a newer count without saying so, which can repeat or skip Documents
+  it("says when a later part comes from a newer count of the Folder's parts", async () => {
+    const { core, agent, folder } = await reports(37);
+    const count = async () =>
+      (await call<Listed>(agent, "list_minds", {})).out.folders.find(
+        (each) => each.id === folder.id,
+      )?.parts ?? 0;
+    const read = async (part: number) =>
+      (await call<Part>(agent, "read_passages", { folderId: folder.id, part })).out;
+    const parts = await count();
+    expect(parts).toBeGreaterThan(1);
+    expect((await read(1)).recounted).toBeUndefined();
+    expect(await count()).toBe(parts);
+    expect((await read(2)).recounted).toBeUndefined();
+    const written = report(150);
+    const [added] = await addAndProcess(core, [
+      await writeSourceFile(await createSourceFolder(), `${written.name}.md`, written.text),
+    ]);
+    if (!added) throw new Error("The Document wasn't read.");
+    await core.assignDocumentGroup(added.id, folder.id);
+    await count();
+    expect((await read(2)).recounted).toContain("part 1");
+    expect((await read(1)).recounted).toBeUndefined();
+    expect((await read(2)).recounted).toBeUndefined();
+    await agent.close();
+  });
+
+  // protects=a Folder's only Document, grown from 20 lines to 1,500 after list_minds counted one part, comes in that part with what fits and where to read on, and reading on gives every line once to its end (#3970); fails_when=the part ends where its fetched text fits, with no next and no line saying more is left, so the AI writes from 14% of the Document as if from all of it
+  it.each([false, true])(
+    "says where to read on in a Folder's part when its Document grew (cited: %s)",
+    async (cited) => {
+      const { agent, folder, log, grow } = await growingLog();
+      const listed = await call<Listed>(agent, "list_minds", {});
+      expect(listed.out.folders.find((each) => each.id === folder.id)?.parts).toBe(1);
+      await grow();
+      const part = await call<Part>(agent, "read_passages", {
+        folderId: folder.id,
+        part: 1,
+        ...(cited && { cited }),
+      });
+      expectKeptWhole(part.text);
+      const read = part.out.documents.find((each) => each.documentId === log.id);
+      if (!read) throw new Error("The part doesn't hold the log.");
+      expect(read.next).toBeDefined();
+      expect(part.out.left).toBeDefined();
+      expect(logLines(await readOnToEnd(agent, read, cited))).toEqual(lines(1500));
+      await agent.close();
+    },
+  );
+
+  // protects=a Document read by documentIds whose last part comes after it grew: part 2 gives what fits and where to read on, and reading on gives every line once to its end (#3970); fails_when=a part after part 1 drops the grown end in silence
+  it("says where to read on in a later part when its Document grew", async () => {
+    const { agent, log, longReport, grow } = await growingLog();
+    const documentIds = [longReport.id, log.id];
+    const first = await call<Part>(agent, "read_passages", { documentIds, part: 1 });
+    const parts = first.out.parts;
+    expect(parts).toBeGreaterThan(1);
+    expect(first.out.documents.map((each) => each.documentId)).not.toContain(log.id);
+    await grow();
+    const last = await call<Part>(agent, "read_passages", { documentIds, part: parts });
+    expectKeptWhole(last.text);
+    const read = last.out.documents.find((each) => each.documentId === log.id);
+    if (!read) throw new Error("The last part doesn't hold the log.");
+    expect(read.next).toBeDefined();
+    expect(last.out.left).toBeDefined();
+    expect(logLines(await readOnToEnd(agent, read, false))).toEqual(lines(1500));
+    await agent.close();
+  });
+
+  // protects=a Meeting's Transcript that grows by 40,000 characters between the count of its parts and its last part comes in that part with where to read on, and reading on gives every remark once to the last one said (#3970); fails_when=the last part stops where its fetched text fits and says nothing more is left while the Meeting records
+  it("says where to read on in a live Transcript's part after more is said", async () => {
+    // Lines of everyday length, so each Passage holds several and repeats the last of the one before.
+    const remarks = Array.from({ length: 200 }, (_, at) =>
+      Array.from(
+        { length: 6 },
+        (_, k) =>
+          `${k === 0 ? `Remark ${String(at + 1).padStart(3, "0")}.` : `In remark ${at + 1}`} the harbour master read figure ${(at + 1) * 97 + k * 13} at berth ${k + 1}.`,
+      ).join(" "),
+    );
+    const { core, hear } = await startMeetingAgentsCore({ mine: remarks, theirs: remarks });
+    const source = await createSourceFolder();
+    const long = report(0);
+    await writeSourceFile(source, `${long.name}.md`, long.text);
+    const [longReport] = await linkWithoutFolderAndProcess(core, source);
+    if (!longReport) throw new Error("The report wasn't read.");
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+    });
+    const agent = await connectLegacyAgent(launch);
+    const meeting = await core.createMeeting({ folderId: null });
+    await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+    let said = 0;
+    let transcriptId: string | null = null;
+    const speak = async () => {
+      hear(2000, "microphone");
+      hear(1000, null);
+      const transcript = await until(core, meeting.id, (now) => now.lines > said);
+      said = transcript.lines;
+      transcriptId = transcript.documentId;
+    };
+    for (let at = 0; at < 2; at += 1) await speak();
+    if (transcriptId === null) throw new Error("The Transcript has no Document.");
+    const documentIds = [longReport.id, transcriptId];
+    const first = await call<Part>(agent, "read_passages", { documentIds, part: 1 });
+    const parts = first.out.parts;
+    expect(parts).toBeGreaterThan(1);
+    const before = said;
+    const grown = () => remarks.slice(before, said).join("").length;
+    while (grown() < 40_000) await speak();
+    const last = await call<Part>(agent, "read_passages", { documentIds, part: parts });
+    expectKeptWhole(last.text);
+    const read = last.out.documents.find((each) => each.documentId === transcriptId);
+    if (!read) throw new Error("The last part doesn't hold the Transcript.");
+    expect(read.next).toBeDefined();
+    expect(last.out.left).toBeDefined();
+    const text = await readOnToEnd(agent, read, false);
+    expect([...text.matchAll(/Remark (\d{3})\./g)].map((each) => Number(each[1]))).toEqual(
+      lines(said),
+    );
+    await core.stopMeeting(meeting.id);
     await agent.close();
   });
 
