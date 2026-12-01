@@ -122,7 +122,7 @@ export interface ConversationHears {
    * rest of that call, for the request the run was on as it started: the AI may take a request
    * sent meanwhile before the call ends (#3765).
    */
-  calling?(tool: AgentToolName): CallHears;
+  calling?(tool: AgentToolName, summary?: string): CallHears;
   /** A call refused before it started, as its activity row records it. */
   called?(call: RunCall): void;
 }

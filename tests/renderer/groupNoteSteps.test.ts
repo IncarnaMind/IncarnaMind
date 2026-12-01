@@ -176,20 +176,16 @@ describe("groupNoteSteps (#3940)", () => {
   });
 });
 
-describe("trailingReadRun and liveReadRun (#3940)", () => {
-  // protects=the live working line keeps showing the active read run between consecutive calls instead of flickering to Thinking, and switches immediately when the AI speaks or runs another tool; fails_when=the line flickers between reads or stays stuck on reading after moving on
-  test("holds the trailing read count across thinking gaps and clears on other steps", () => {
+describe("trailingReadRun and liveReadRun (#3940, #4046)", () => {
+  // protects=once read_passages has returned and the AI is thinking or silent, liveReadRun returns null so the working line shows Thinking rather than hanging on Reading, while trailingReadRun still counts the finished reads for the step list (#4046); fails_when=a finished read keeps liveReadRun non-null during thinking or silence
+  test("clears liveReadRun as soon as doing leaves read_passages, including thinking and silence (#4046)", () => {
     const oneRead = [readDoc("d1", "Ferry interview 1")];
     const twoReads = [readDoc("d1", "Ferry interview 1"), readDoc("d2", "Ferry interview 2")];
     expect(trailingReadRun(oneRead)).toHaveLength(1);
-    expect(liveReadRun(oneRead, { kind: "thinking" })).toEqual({
-      count: 1,
-      summary: "Ferry interview 1",
-    });
-    expect(liveReadRun(twoReads, { kind: "thinking" })).toEqual({
-      count: 2,
-      summary: "Ferry interview 2",
-    });
+    expect(trailingReadRun(twoReads)).toHaveLength(2);
+    expect(liveReadRun(oneRead, { kind: "thinking" })).toBeNull();
+    expect(liveReadRun(twoReads, { kind: "thinking" })).toBeNull();
+    expect(liveReadRun(twoReads, null)).toBeNull();
     expect(
       liveReadRun([...twoReads, { kind: "said", text: "Here is the summary." }], {
         kind: "thinking",
@@ -206,6 +202,34 @@ describe("trailingReadRun and liveReadRun (#3940)", () => {
     expect(
       liveReadRun(twoReads, { kind: "background", reply: "Running", command: true }),
     ).toBeNull();
+  });
+
+  // protects=multi-Document read_passages steps collapse immediately into Read N Documents done while liveReadRun clears on thinking (#4046); fails_when=a multi-Document read stays at 1 Document or lingers as live reading once thinking begins
+  test("groups multi-Document read_passages steps into Read N Documents done and clears liveReadRun on thinking (#4046)", () => {
+    const partOne: NoteStep[] = [
+      readDoc("d1", "Harbour A"),
+      readDoc("d2", "Harbour B"),
+      readDoc("d3", "Harbour C"),
+    ];
+    expect(groupNoteSteps(partOne)).toEqual([
+      {
+        kind: "reads",
+        documents: [
+          { key: "id:d1", documentId: "d1", summary: "Harbour A" },
+          { key: "id:d2", documentId: "d2", summary: "Harbour B" },
+          { key: "id:d3", documentId: "d3", summary: "Harbour C" },
+        ],
+      },
+    ]);
+    expect(liveReadRun(partOne, { kind: "thinking" })).toBeNull();
+    expect(
+      liveReadRun(partOne, {
+        kind: "call",
+        tool: "read_passages",
+        summary: "Harbour D",
+        count: 4,
+      }),
+    ).toEqual({ count: 4, summary: "Harbour D" });
   });
 
   // protects=parallel in-flight Document reads show their live count immediately, while a second read run after a Note change counts only its own run; fails_when=parallel reads stay at 1 or a second read run inflates with earlier reads

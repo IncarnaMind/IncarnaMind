@@ -879,6 +879,141 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     }
   });
 
+  // protects=once read_passages returns, doing switches immediately to thinking and stays plain thinking through both silence (quiet) and incoming reasoning text (#4046); fails_when=doing stays on read_passages after its result returns or raw thoughts leak onto the line
+  it("switches immediately to plain thinking when read_passages returns, across silence and incoming thoughts (#4046)", async () => {
+    const afterRead = gate();
+    const continueRun = gate();
+    let reportDocId = "";
+    const run = runner(async (agent, request) => {
+      const read = { documentId: reportDocId };
+      request.progress?.({ kind: "tool", name: "read_passages", input: read });
+      await agent.callTool({ name: "read_passages", arguments: read });
+      afterRead.reached();
+      await continueRun.shut;
+      request.progress?.({ kind: "thinking", text: "Comparing ¶12 against internal doc id." });
+      await pause(50);
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, reportId, turns, ended } = await written(run.adapter, { quietMs: 80 });
+    reportDocId = reportId;
+
+    await core.askInNote({ mindId, words: "summarise the ferry report" });
+    await afterRead.at;
+    // Immediately after read_passages returns (before any progress event), doing is already thinking.
+    await expect
+      .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+      .toEqual({ kind: "thinking" });
+    // Across a long silent stretch (past quietMs), doing stays thinking and marks quiet.
+    await expect
+      .poll(() => turns.filter((turn) => turn.state === "working").at(-1))
+      .toMatchObject({ doing: { kind: "thinking" }, quiet: true });
+
+    continueRun.open();
+    await ended();
+
+    const afterQuiet = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
+    expect(afterQuiet.at(-1)).toEqual({ kind: "thinking" });
+    for (const doing of afterQuiet) {
+      expect(JSON.stringify(doing)).not.toMatch(/Comparing ¶12|internal doc id/);
+    }
+  });
+
+  // protects=when two calls run in parallel in one turn and one finishes while the other still runs, doing names the still-running call and only switches to thinking once both have returned (#4046); fails_when=ending the first parallel call drops the line to thinking or leaves the finished call named
+  it("names the still-running sibling call when one of two parallel calls finishes first (#4046)", async () => {
+    const held = gate();
+    const afterRead = gate();
+    const finishHeld = gate();
+    let reportDocId = "";
+    const run = runner(async (agent, request) => {
+      request.progress?.({ kind: "tool", name: "publish_canvas" });
+      const publishing = agent.callTool({ name: "publish_canvas", arguments: PAGE });
+      await held.at;
+      const read = { documentId: reportDocId };
+      request.progress?.({ kind: "tool", name: "read_passages", input: read });
+      await agent.callTool({ name: "read_passages", arguments: read });
+      afterRead.reached();
+      await finishHeld.shut;
+      held.open();
+      await publishing;
+      await pause(300);
+      return { kind: "finished", reply: "Published." };
+    });
+    const { core, mindId, reportId, turns, ended } = await written(run.adapter, { held });
+    reportDocId = reportId;
+
+    await core.askInNote({ mindId, words: "publish the report page" });
+    await afterRead.at;
+    await expect
+      .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+      .toMatchObject({ kind: "call", tool: "publish_canvas", summary: PAGE.title });
+
+    finishHeld.open();
+    await ended();
+    const working = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
+    expect(working.at(-1)).toEqual({ kind: "thinking" });
+  });
+
+  // protects=a single multi-Document read_passages call records every Document it returned as its own step immediately on return (so the UI shows Read N Documents) and switches doing to thinking (#4046); fails_when=only the first Document is recorded or doing stays on read_passages
+  it("records every Document from a multi-Document read_passages call immediately and switches to thinking (#4046)", async () => {
+    const afterRead = gate();
+    const release = gate();
+    let folderId = "";
+    const run = runner(async (agent) => {
+      await agent.callTool({ name: "read_passages", arguments: { folderId, part: 1 } });
+      afterRead.reached();
+      await release.shut;
+      return { kind: "finished", reply: "Read all three." };
+    });
+    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(run.adapter);
+    folderId = harbourId;
+    const extras = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "North Pier.md",
+        "# North Pier\n\nNorth pier ran 900 trips.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "South Pier.md",
+        "# South Pier\n\nSouth pier ran 800 trips.\n",
+      ),
+    ]);
+    for (const each of extras) await core.assignDocumentGroup(each.id, harbourId);
+
+    await core.askInNote({ mindId, words: "read every harbour report" });
+    await afterRead.at;
+    await expect
+      .poll(() => {
+        const latest = turns.filter((turn) => turn.state === "working").at(-1);
+        return {
+          doing: latest?.doing,
+          readDocIds: (latest?.steps ?? []).flatMap((step) =>
+            step.kind === "call" && step.tool === "read_passages" && step.documentId
+              ? [step.documentId]
+              : [],
+          ),
+        };
+      })
+      .toEqual({
+        doing: { kind: "thinking" },
+        readDocIds: expect.arrayContaining([reportId, ...extras.map((each) => each.id)]),
+      });
+
+    const latest = turns.filter((turn) => turn.state === "working").at(-1);
+    const readSteps = (latest?.steps ?? []).flatMap((step) =>
+      step.kind === "call" && step.tool === "read_passages" ? [step] : [],
+    );
+    expect(readSteps).toHaveLength(3);
+    expect(readSteps.map((step) => step.summary).sort()).toEqual([
+      "North Pier",
+      "Report",
+      "South Pier",
+    ]);
+
+    release.open();
+    await ended();
+  });
+
   // protects=a request asks Claude Code's sign-in before each run: signed out, nothing starts and the line says so at once, which a run ending as signed out takes twice as long to say (#3677); fails_when=a signed-out request starts a run first, or the sign-in is asked once and then taken as given
   it("asks the sign-in before each request, and starts nothing while signed out", async () => {
     let status: OwnAiStatus = { kind: "signed-out" };

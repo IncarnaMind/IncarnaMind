@@ -1883,7 +1883,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ) {
             taken.failed = true;
           }
-          if (now.calls === 0 && !ownGoing(now)) now.doing = { kind: "thinking" };
+          now.doing = remainingDoing(now);
         } else if (step.state === "going") {
           now.calledSince = true;
           // A tool it names by its own name only ("ToolSearch") says nothing to the User: the line
@@ -1909,6 +1909,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         else {
           const named = namedIn(step.name, step.input);
           if (named === null) return;
+          const matching = [...now.activeCalls]
+            .reverse()
+            .find((each) => each.tool === step.name && each.summary === "");
+          if (matching) matching.summary = named;
+          else {
+            const queued = now.pendingSummaries.get(step.name) ?? [];
+            queued.push(named);
+            now.pendingSummaries.set(step.name, queued);
+          }
           doingCall(now, step.name, named);
         }
       } else if (step.kind === "writing") {
@@ -1926,7 +1935,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       tellWorking();
     };
-    const ownGoing = (of: Taken) => of.steps.some((step) => step.kind === "own" && step.going);
+    const remainingDoing = (of: Taken): NoteDoing | null => {
+      const runningCall = of.activeCalls.at(-1);
+      if (runningCall) {
+        return {
+          kind: "call",
+          tool: runningCall.tool,
+          summary: runningCall.summary,
+          count: of.named.get(runningCall.tool)?.size ?? 0,
+        };
+      }
+      for (let index = of.steps.length - 1; index >= 0; index -= 1) {
+        const step = of.steps[index];
+        if (step?.kind === "own" && step.going) {
+          return step.action.kind === "other" ? null : { kind: "own", action: step.action };
+        }
+      }
+      return { kind: "thinking" };
+    };
     /** The step of the agent's own call `id`, begun now in `of` if it wasn't heard yet. */
     const ownStep = (of: Taken, id: string | null, action: NoteAction) => {
       const known = id === null ? undefined : ownSteps.get(id);
@@ -2113,27 +2139,48 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
-      if (call.outcome === "done" || call.tool !== "read_passages") {
-        doingCall(of, call.tool, call.summary);
-      }
       const ids = call.documentIds ?? [];
       if (call.outcome === "done" && call.tool === "search") for (const id of ids) of.found.add(id);
-      const [read] = call.tool === "read_passages" && call.outcome === "done" ? ids : [];
+      const readIds =
+        call.tool === "read_passages" && call.outcome === "done" ? [...new Set(ids)] : [];
+      if (readIds.length <= 1 && (call.outcome === "done" || call.tool !== "read_passages")) {
+        doingCall(of, call.tool, call.summary);
+      }
       const mind = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
       const other = mind?.kind === "mind" && mind.mindId !== mindId ? mind.mindId : undefined;
-      if (read) {
-        of.found.add(read);
-        const sofar = (of.readOf.get(read) ?? 0) + (call.count ?? 0);
-        of.readOf.set(read, sofar);
-        const total = passagesIn(read);
-        const part = total > 0 && sofar < total ? Math.round((sofar / total) * 100) : undefined;
-        of.steps.push({
-          kind: "call",
-          tool: call.tool,
-          summary: call.summary,
-          documentId: read,
-          ...(part !== undefined && { part }),
-        });
+      if (readIds.length > 0) {
+        const single = readIds.length === 1;
+        const seen = of.named.get(call.tool) ?? new Set<string>();
+        let lastName = "";
+        for (const read of readIds) {
+          of.found.add(read);
+          const name =
+            (single ? call.summary : options.documentNamed?.(pairing.id, { documentId: read })) ||
+            call.summary;
+          if (name !== "") {
+            seen.add(name);
+            lastName = name;
+          }
+          const sofar = single ? (of.readOf.get(read) ?? 0) + (call.count ?? 0) : undefined;
+          if (sofar !== undefined) of.readOf.set(read, sofar);
+          const total = single ? passagesIn(read) : 0;
+          const part =
+            sofar !== undefined && total > 0 && sofar < total
+              ? Math.round((sofar / total) * 100)
+              : undefined;
+          of.steps.push({
+            kind: "call",
+            tool: call.tool,
+            summary: name,
+            documentId: read,
+            ...(part !== undefined && { part }),
+          });
+        }
+        of.named.set(call.tool, seen);
+        if (!single) {
+          of.calledSince = true;
+          of.doing = { kind: "call", tool: call.tool, summary: lastName, count: seen.size };
+        }
       } else {
         of.steps.push({
           kind: "call",
@@ -2150,11 +2197,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // Only this run's own calls and changes: another run of the connection, or the User's own
     // session of it, tells nothing here.
     const grant = options.conversationGrant(pairing.id, front, {
-      calling: () => {
+      calling: (tool, summary = "") => {
         const of = current ?? latest;
+        const queued = of.pendingSummaries.get(tool);
+        let initialSummary = summary;
+        if (initialSummary === "") {
+          initialSummary = queued?.shift() ?? "";
+        } else if (queued && queued[0] === initialSummary) {
+          queued.shift();
+        }
+        const active = { tool, summary: initialSummary };
         calls += 1;
         of.calls += 1;
+        of.activeCalls.push(active);
         heard();
+        doingCall(of, tool, initialSummary);
+        tellWorking();
         return {
           own: of.own,
           // Applied in the Note while a request works on it: never between one's end and the next.
@@ -2166,12 +2224,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ended: () => {
             calls -= 1;
             of.calls -= 1;
+            const at = of.activeCalls.lastIndexOf(active);
+            if (at >= 0) of.activeCalls.splice(at, 1);
             heard();
             if (of.calls === 0) closeLater(of);
             // Its result goes back to the AI, which works on its next step: the line never names
-            // as going on a call that has ended.
-            if (of.calls === 0 && current === of && !ownGoing(of)) {
-              of.doing = { kind: "thinking" };
+            // as going on a call that has ended, and restores any sibling call still running.
+            if (current === of) {
+              of.doing = remainingDoing(of);
               tellWorking();
             }
           },
@@ -3105,6 +3165,8 @@ interface Taken {
   calledSince: boolean;
   /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
   calls: number;
+  activeCalls: { tool: AgentToolName; summary: string }[];
+  pendingSummaries: Map<AgentToolName, string[]>;
   closing: (() => void) | null;
   /** The changes it applied in the Note asked from, by their request ids. */
   own: Set<string>;
@@ -3126,6 +3188,8 @@ const taking = (turnId: string, startedAt: string): Taken => ({
   readOf: new Map(),
   calledSince: false,
   calls: 0,
+  activeCalls: [],
+  pendingSummaries: new Map(),
   closing: null,
   own: new Set(),
 });

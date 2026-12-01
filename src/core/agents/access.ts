@@ -2933,7 +2933,7 @@ export function createAgentAccess(
       }
       throw error;
     }
-    hears = (grant?.kind === "conversation" && grant.calling?.(tool)) || null;
+    hears = (grant?.kind === "conversation" && grant.calling?.(tool, summary)) || null;
     try {
       const done = await run(pairing, hears);
       const bounded = RAW_BEFORE_TELL.has(tool)

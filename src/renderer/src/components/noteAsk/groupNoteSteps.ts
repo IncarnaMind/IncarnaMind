@@ -160,10 +160,5 @@ export function liveReadRun(
     const summary = doing.summary || trailing.at(-1)?.summary || "";
     return { count, summary };
   }
-  if (doing === null || doing.kind === "thinking") {
-    const trailing = trailingReadRun(steps);
-    if (trailing.length === 0) return null;
-    return { count: trailing.length, summary: trailing.at(-1)?.summary ?? "" };
-  }
   return null;
 }
