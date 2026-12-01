@@ -51,7 +51,7 @@ import { ySyncOf } from "../../../shared/markKeys";
 import { sameScope } from "../../../shared/searchScope";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
-import { type ChangedTextBlock, changedTextBlocks } from "./changedBlocks";
+import { type ChangedTextBlock, changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
 
 /** Every attribute a check's mark keeps: all of `StoredClaimCheck`, never read from pasted HTML. */
 const ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
@@ -542,6 +542,13 @@ export interface ShownClaim extends ClaimSpan {
   holdsWithItsText?: boolean;
 }
 
+interface ClaimDecoration {
+  from: number;
+  to: number;
+  kind: "node" | "inline";
+  attrs: Record<string, string>;
+}
+
 interface ClaimState {
   context: ClaimContext;
   claims: readonly ShownClaim[];
@@ -557,6 +564,8 @@ interface ClaimState {
   hasReadNote: boolean;
   /** Stable identity token while every claim's `check` and `shown` remain identical (#3943). */
   checksToken: object;
+  /** Cached per-claim decoration descriptors, shifted per block without rescanning unchanged blocks. */
+  claimDecorations: readonly ClaimDecoration[];
   decorations: DecorationSet;
 }
 
@@ -882,22 +891,24 @@ export function claimWash(
     : null;
 }
 
-function decorationsFor(
+function claimDecorationsFor(
   doc: ProseMirrorNode,
   claims: readonly ShownClaim[],
   inline: boolean,
   rooms: ReadonlyMap<string, number>,
   everyResult: boolean,
-): Decoration[] {
-  const decorations: Decoration[] = [];
+): ClaimDecoration[] {
+  const items: ClaimDecoration[] = [];
   for (const claim of claims) {
     const { shown, check, from, to, kind } = claim;
     const wash = claimWash(shown, check, everyResult);
     if (wash) {
-      const look = { class: `claim-wash claim-wash--${wash}` };
-      decorations.push(
-        kind === "chart" ? Decoration.node(from, to, look) : Decoration.inline(from, to, look),
-      );
+      items.push({
+        from,
+        to,
+        kind: kind === "chart" ? "node" : "inline",
+        attrs: { class: `claim-wash claim-wash--${wash}` },
+      });
     }
     // A folded Mind draws each mark at its sentence's end, in the text, so the fold's 40px gutter
     // stays the text's: the sentence's last word or Citation marker keeps the mark's room in its own
@@ -910,15 +921,26 @@ function decorationsFor(
           ? doc.textBetween(claim.sentence.to, claim.sentence.to + 1, "", "")
           : "";
       const trailing = after !== "" && !/\s/u.test(after) ? INLINE_GAP : 0;
-      decorations.push(
-        Decoration.inline(claim.sentence.to - 1, claim.sentence.to, {
+      items.push({
+        from: claim.sentence.to - 1,
+        to: claim.sentence.to,
+        kind: "inline",
+        attrs: {
           class: INLINE_ROOM,
           style: `padding-right: ${(rooms.get(claim.check.id) ?? 0) + INLINE_GAP + trailing}px`,
-        }),
-      );
+        },
+      });
     }
   }
-  return decorations;
+  return items;
+}
+
+function materializeClaimDecorations(items: readonly ClaimDecoration[]): Decoration[] {
+  return items.map((item) =>
+    item.kind === "node"
+      ? Decoration.node(item.from, item.to, item.attrs)
+      : Decoration.inline(item.from, item.to, item.attrs),
+  );
 }
 
 function stateOf(
@@ -929,6 +951,7 @@ function stateOf(
   everyResult = false,
 ): ClaimState {
   const { claims, kept, hasReadNote } = readAllClaims(doc, context);
+  const claimDecorations = claimDecorationsFor(doc, claims, inline, rooms, everyResult);
   return {
     context,
     claims,
@@ -938,7 +961,8 @@ function stateOf(
     everyResult,
     hasReadNote,
     checksToken: {},
-    decorations: DecorationSet.create(doc, decorationsFor(doc, claims, inline, rooms, everyResult)),
+    claimDecorations,
+    decorations: DecorationSet.create(doc, materializeClaimDecorations(claimDecorations)),
   };
 }
 
@@ -961,6 +985,10 @@ function shiftKept(kept: KeptMark, by: number): KeptMark {
   return by === 0 ? kept : { ...kept, from: kept.from + by, to: kept.to + by };
 }
 
+function shiftClaimDecoration(deco: ClaimDecoration, by: number): ClaimDecoration {
+  return by === 0 ? deco : { ...deco, from: deco.from + by, to: deco.to + by };
+}
+
 function applyChangedBlocks(
   tr: Transaction,
   prev: ClaimState,
@@ -972,13 +1000,16 @@ function applyChangedBlocks(
   const note = noteOf(doc);
   const nextClaims: ShownClaim[] = [];
   const nextKept: KeptMark[] = [];
+  const nextClaimDecorations: ClaimDecoration[] = [];
   let hasReadNote = false;
   let sameChecks = true;
   let claimIndex = 0;
   let keptIndex = 0;
+  let decoIndex = 0;
   let shift = 0;
-  let decorations = prev.decorations.map(tr.mapping, doc);
-  const addedDecorations: Decoration[] = [];
+  const mapDecorations = stepsStayWithinChanged(tr, changed);
+  let decorations = mapDecorations ? prev.decorations.map(tr.mapping, doc) : DecorationSet.empty;
+  const addedDecorations: ClaimDecoration[] = [];
 
   for (const { beforeFrom, beforeTo, afterFrom, afterTo, block } of changed) {
     while (claimIndex < prev.claims.length) {
@@ -1005,7 +1036,18 @@ function applyChangedBlocks(
       if (!each || each.from >= beforeTo) break;
       keptIndex++;
     }
-    if (afterFrom + 1 < afterTo - 1) {
+    while (decoIndex < prev.claimDecorations.length) {
+      const each = prev.claimDecorations[decoIndex];
+      if (!each || each.from >= beforeFrom) break;
+      nextClaimDecorations.push(shiftClaimDecoration(each, shift));
+      decoIndex++;
+    }
+    while (decoIndex < prev.claimDecorations.length) {
+      const each = prev.claimDecorations[decoIndex];
+      if (!each || each.from >= beforeTo) break;
+      decoIndex++;
+    }
+    if (mapDecorations && afterFrom + 1 < afterTo - 1) {
       const stale = decorations
         .find(afterFrom, afterTo)
         .filter((deco) => deco.from >= afterFrom + 1 && deco.to <= afterTo - 1);
@@ -1043,7 +1085,9 @@ function applyChangedBlocks(
       sameChecks = false;
     }
     if (blockClaims.length > 0) {
-      addedDecorations.push(...decorationsFor(doc, blockClaims, inline, rooms, everyResult));
+      const blockDecos = claimDecorationsFor(doc, blockClaims, inline, rooms, everyResult);
+      nextClaimDecorations.push(...blockDecos);
+      if (mapDecorations) addedDecorations.push(...blockDecos);
     }
     shift = afterTo - beforeTo;
   }
@@ -1058,7 +1102,19 @@ function applyChangedBlocks(
     if (each) nextKept.push(shiftKept(each, shift));
     keptIndex++;
   }
-  if (addedDecorations.length > 0) decorations = decorations.add(doc, addedDecorations);
+  while (decoIndex < prev.claimDecorations.length) {
+    const each = prev.claimDecorations[decoIndex];
+    if (each) nextClaimDecorations.push(shiftClaimDecoration(each, shift));
+    decoIndex++;
+  }
+  if (!mapDecorations) {
+    decorations =
+      nextClaimDecorations.length > 0
+        ? DecorationSet.create(doc, materializeClaimDecorations(nextClaimDecorations))
+        : DecorationSet.empty;
+  } else if (addedDecorations.length > 0) {
+    decorations = decorations.add(doc, materializeClaimDecorations(addedDecorations));
+  }
   return {
     context,
     claims: nextClaims,
@@ -1068,6 +1124,7 @@ function applyChangedBlocks(
     everyResult,
     hasReadNote,
     checksToken: sameChecks ? prev.checksToken : {},
+    claimDecorations: nextClaimDecorations,
     decorations,
   };
 }

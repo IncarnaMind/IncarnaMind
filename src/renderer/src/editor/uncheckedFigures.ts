@@ -16,7 +16,7 @@ import { misreadDigits, numberDigits } from "../../../shared/misreadWords";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { translateNow } from "../i18n";
 import { openCited } from "../openCited";
-import { changedTextBlocks } from "./changedBlocks";
+import { changedTextBlocks, stepsStayWithinChanged } from "./changedBlocks";
 import { hideMarkCard, showMarkCard } from "./markCards";
 
 interface FigureSource {
@@ -225,22 +225,6 @@ function uncheckedInParagraph(node: ProseMirrorNode): readonly UncheckedFigure[]
   return found;
 }
 
-/** The decorations for one paragraph of an Answer, its text starting at `base`. */
-function decorationsIn(node: ProseMirrorNode, base: number): Decoration[] {
-  const found = uncheckedInParagraph(node);
-  if (found.length === 0) return [];
-  return found.flatMap(({ from, to, source }): Decoration[] => [
-    Decoration.inline(base + from, base + to, {
-      class: "unchecked-figure-wash",
-      "data-testid": "unchecked-figure",
-    }),
-    Decoration.widget(base + to, () => markFor(source), {
-      side: 1,
-      key: `unchecked-figure:${base + from}:${source.word}`,
-    }),
-  ]);
-}
-
 function hasAnswerBlock(doc: ProseMirrorNode): boolean {
   let answers = false;
   doc.descendants((node) => {
@@ -258,39 +242,75 @@ function inAnswerBlock(doc: ProseMirrorNode, pos: number): boolean {
   return false;
 }
 
-/** Every unchecked figure in an Answer's paragraphs, a Note's Blocks' or the assistant's own. */
-export function uncheckedFigureDecorations(doc: ProseMirrorNode): Decoration[] {
-  const answers = hasAnswerBlock(doc);
-  const decorations: Decoration[] = [];
+interface BlockUnchecked {
+  from: number;
+  to: number;
+  items: readonly ReturnType<typeof uncheckedInParagraph>[number][];
+}
+
+function materializeBlockUnchecked(block: BlockUnchecked): Decoration[] {
+  const base = block.from + 1;
+  return block.items.flatMap(({ from, to, source }): Decoration[] => [
+    Decoration.inline(base + from, base + to, {
+      class: "unchecked-figure-wash",
+      "data-testid": "unchecked-figure",
+    }),
+    Decoration.widget(base + to, () => markFor(source), {
+      side: 1,
+      key: `unchecked-figure:${base + from}:${source.word}`,
+    }),
+  ]);
+}
+
+function shiftBlockUnchecked(block: BlockUnchecked, by: number): BlockUnchecked {
+  return by === 0 ? block : { ...block, from: block.from + by, to: block.to + by };
+}
+
+function collectUncheckedBlocks(doc: ProseMirrorNode, answers: boolean): BlockUnchecked[] {
+  const blocks: BlockUnchecked[] = [];
   if (!answers) {
     doc.descendants((node, pos) => {
       if (node.type.name !== "paragraph") return true;
-      decorations.push(...decorationsIn(node, pos + 1));
+      const items = uncheckedInParagraph(node);
+      if (items.length > 0) blocks.push({ from: pos, to: pos + node.nodeSize, items });
       return false;
     });
-    return decorations;
+    return blocks;
   }
   doc.forEach((block, offset) => {
     if (block.type.name !== ANSWER_BLOCK) return;
     block.descendants((node, at) => {
       if (node.type.name !== "paragraph") return true;
-      decorations.push(...decorationsIn(node, offset + 1 + at + 1));
+      const items = uncheckedInParagraph(node);
+      const pos = offset + 1 + at;
+      if (items.length > 0) blocks.push({ from: pos, to: pos + node.nodeSize, items });
       return false;
     });
   });
-  return decorations;
+  return blocks;
+}
+
+/** Every unchecked figure in an Answer's paragraphs, a Note's Blocks' or the assistant's own. */
+export function uncheckedFigureDecorations(doc: ProseMirrorNode): Decoration[] {
+  return collectUncheckedBlocks(doc, hasAnswerBlock(doc)).flatMap(materializeBlockUnchecked);
 }
 
 interface UncheckedFiguresState {
   hasAnswers: boolean;
+  blocks: readonly BlockUnchecked[];
   decorations: DecorationSet;
 }
 
 function initUncheckedState(doc: ProseMirrorNode): UncheckedFiguresState {
   const hasAnswers = hasAnswerBlock(doc);
+  const blocks = collectUncheckedBlocks(doc, hasAnswers);
   return {
     hasAnswers,
-    decorations: DecorationSet.create(doc, uncheckedFigureDecorations(doc)),
+    blocks,
+    decorations:
+      blocks.length > 0
+        ? DecorationSet.create(doc, blocks.flatMap(materializeBlockUnchecked))
+        : DecorationSet.empty,
   };
 }
 
@@ -316,26 +336,62 @@ export const UncheckedFigures = Extension.create({
             if (changed === null) return initUncheckedState(transaction.doc);
             if (changed.length === 0) return prev;
             const doc = transaction.doc;
-            const added: Decoration[] = [];
+            const mapDecorations = stepsStayWithinChanged(transaction, changed);
             const hasStale = prev.decorations !== DecorationSet.empty;
-            let decorations = hasStale
-              ? prev.decorations.map(transaction.mapping, doc)
-              : prev.decorations;
-            for (const { afterFrom, afterTo, block } of changed) {
-              if (block.type.name !== "paragraph") continue;
-              if (hasStale && afterFrom + 1 < afterTo - 1) {
+            let decorations =
+              mapDecorations && hasStale
+                ? prev.decorations.map(transaction.mapping, doc)
+                : DecorationSet.empty;
+            const nextBlocks: BlockUnchecked[] = [];
+            const added: Decoration[] = [];
+            let blockIndex = 0;
+            let shift = 0;
+            for (const { beforeFrom, beforeTo, afterFrom, afterTo, block } of changed) {
+              while (blockIndex < prev.blocks.length) {
+                const each = prev.blocks[blockIndex];
+                if (!each || each.from >= beforeFrom) break;
+                nextBlocks.push(shiftBlockUnchecked(each, shift));
+                blockIndex++;
+              }
+              while (blockIndex < prev.blocks.length) {
+                const each = prev.blocks[blockIndex];
+                if (!each || each.from >= beforeTo) break;
+                blockIndex++;
+              }
+              if (mapDecorations && hasStale && afterFrom + 1 < afterTo - 1) {
                 const stale = decorations
                   .find(afterFrom, afterTo)
                   .filter((deco) => deco.from >= afterFrom + 1 && deco.to <= afterTo - 1);
                 if (stale.length > 0) decorations = decorations.remove(stale);
               }
-              if (prev.hasAnswers && !inAnswerBlock(doc, afterFrom)) continue;
-              const next = decorationsIn(block, afterFrom + 1);
-              if (next.length > 0) added.push(...next);
+              if (
+                block.type.name === "paragraph" &&
+                (!prev.hasAnswers || inAnswerBlock(doc, afterFrom))
+              ) {
+                const items = uncheckedInParagraph(block);
+                if (items.length > 0) {
+                  const entry: BlockUnchecked = { from: afterFrom, to: afterTo, items };
+                  nextBlocks.push(entry);
+                  if (mapDecorations) added.push(...materializeBlockUnchecked(entry));
+                }
+              }
+              shift = afterTo - beforeTo;
             }
-            if (added.length === 0 && !hasStale) return prev;
-            if (added.length > 0) decorations = decorations.add(doc, added);
-            return { hasAnswers: prev.hasAnswers, decorations };
+            while (blockIndex < prev.blocks.length) {
+              const each = prev.blocks[blockIndex];
+              if (each) nextBlocks.push(shiftBlockUnchecked(each, shift));
+              blockIndex++;
+            }
+            if (prev.blocks.length === 0 && nextBlocks.length === 0) return prev;
+            if (!mapDecorations) {
+              decorations =
+                nextBlocks.length > 0
+                  ? DecorationSet.create(doc, nextBlocks.flatMap(materializeBlockUnchecked))
+                  : DecorationSet.empty;
+            } else if (added.length > 0) {
+              decorations = decorations.add(doc, added);
+            }
+            return { hasAnswers: prev.hasAnswers, blocks: nextBlocks, decorations };
           },
         },
         props: {

@@ -17,6 +17,7 @@ import { countingCheckOf, isCheckKey } from "../../shared/markKeys";
 import { perBlockText, perElement } from "../../shared/memo";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
+  ANALYSIS_TABLE_NODE,
   CALCULATED_FIGURE_NODE,
   CHART_NODE,
   CITATION_NODE,
@@ -131,7 +132,10 @@ const elementCheckCitations = perElement((element): readonly CitationFields[] =>
 
 function mayHoldFigureOrBoundTable(element: Y.XmlElement): boolean {
   if (element.nodeName === CALCULATED_FIGURE_NODE) return true;
-  if (element.nodeName === "table" && element.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null)
+  if (
+    (element.nodeName === "table" || element.nodeName === ANALYSIS_TABLE_NODE) &&
+    element.getAttribute(ANALYSIS_TABLE_ATTRIBUTE) != null
+  )
     return true;
   for (const child of element.toArray()) {
     if (child instanceof Y.XmlElement && mayHoldFigureOrBoundTable(child)) return true;

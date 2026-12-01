@@ -19,7 +19,7 @@ import { frontTabOfMind, groupsMerged } from "./layoutSlice";
 import { startCheckAsking, useMindCheck } from "./mindCheck";
 import { useAppStore } from "./store";
 
-export { setFigureRows, useFigureRows } from "./figureRows";
+export { clearFigureRows, publishFigureRows, useFigureRows } from "./figureRows";
 
 /** The longest a deferred initial schedule fetch waits for the window to be idle. */
 const FIRST_SCHEDULE_MS = 1_000;

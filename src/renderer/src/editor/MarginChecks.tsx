@@ -439,7 +439,7 @@ export function MarginChecks({
   const widths = useRef(new Map<string, number>());
   /** Last inputs measured for each mark's width, so unchanged marks skip DOM width reads (#3943). */
   const widthSnapshots = useRef(
-    new Map<string, { claim: ShownClaim; shown: boolean; folded: boolean }>(),
+    new Map<string, { claim: ShownClaim; shown: boolean; folded: boolean; mayVary: boolean }>(),
   );
 
   useEffect(() => {
@@ -525,31 +525,32 @@ export function MarginChecks({
   useEffect(() => {
     const element = layer.current;
     if (!element) return;
-    const shownById = new Map<string, ShownClaim>();
+    const shownById = new Map<string, { claim: ShownClaim; mayVary: boolean }>();
     const measureDomIds = new Set<string>();
     let changed = false;
     for (const mark of marks) {
       if (!mark.claim || !mark.shown) continue;
       const id = mark.claim.check.id;
-      shownById.set(id, mark.claim);
+      const markKey = mark.key.slice("claim:".length);
+      const mayVary =
+        firstReadingShown(mark.claim) !== null ||
+        markDisplayInfo(editor, mark.claim, readOnly, quotedByKey.get(markKey)).plus;
+      shownById.set(id, { claim: mark.claim, mayVary });
       const prev = widthSnapshots.current.get(id);
       if (
         !prev ||
         prev.folded !== folded ||
         prev.shown !== mark.shown ||
+        prev.mayVary !== mayVary ||
         !claimVisuallySame(prev.claim, mark.claim)
       ) {
-        const markKey = mark.key.slice("claim:".length);
-        const mayVary =
-          firstReadingShown(mark.claim) !== null ||
-          markDisplayInfo(editor, mark.claim, readOnly, quotedByKey.get(markKey)).plus;
         if (mayVary) {
           measureDomIds.add(id);
         } else {
           const effective = widths.current.get(id) ?? PLAIN_MARK_WIDTH;
           widths.current.set(id, PLAIN_MARK_WIDTH);
           if (effective !== PLAIN_MARK_WIDTH) changed = true;
-          widthSnapshots.current.set(id, { claim: mark.claim, shown: true, folded });
+          widthSnapshots.current.set(id, { claim: mark.claim, shown: true, folded, mayVary });
         }
       }
     }
@@ -563,8 +564,15 @@ export function MarginChecks({
           const effective = widths.current.get(id) ?? PLAIN_MARK_WIDTH;
           widths.current.set(id, width);
           if (width !== effective) changed = true;
-          const claim = shownById.get(id);
-          if (claim) widthSnapshots.current.set(id, { claim, shown: true, folded });
+          const entry = shownById.get(id);
+          if (entry) {
+            widthSnapshots.current.set(id, {
+              claim: entry.claim,
+              shown: true,
+              folded,
+              mayVary: entry.mayVary,
+            });
+          }
         }
       }
     }
@@ -584,7 +592,7 @@ export function MarginChecks({
 
   useLayoutEffect(() => {
     let frame = 0;
-    let warmBoxesTimer: ReturnType<typeof setTimeout> | undefined;
+    let warmBoxesTimer: number | undefined;
     /** Whether the next frame measures every mark, rather than those in the `touched` blocks. */
     let all = true;
     /** Whether the next frame reads how the marks show again: the checks or the selection changed. */
@@ -1104,7 +1112,8 @@ export function MarginChecks({
         clearTimeout(warmBoxesTimer);
         warmBoxesTimer = window.setTimeout(() => {
           warmBoxesTimer = undefined;
-          if (editor.isDestroyed) return;
+          // Do not record post-edit heights while a measurement frame is pending.
+          if (editor.isDestroyed || frame !== 0 || touched.size > 0) return;
           // Include `.tableWrapper` (what `nodeDOM(tableAt)` returns) so the first edit or check
           // landing in a table hits `boxes` instead of triggering a full re-measure (#3943).
           for (const el of editor.view.dom.querySelectorAll<HTMLElement>(
@@ -1446,6 +1455,60 @@ export function MarginChecks({
     prevActiveIdRef.current = activeMarkId;
   }, [activeMarkId]);
 
+  const prevLiveKeysRef = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const liveKeys = new Set<string>();
+    for (const mark of marks) {
+      if (mark.claim !== null) liveKeys.add(mark.key.slice("claim:".length));
+    }
+    const interactions = interactionsRef.current;
+    for (const id of prevLiveKeysRef.current) {
+      if (liveKeys.has(id)) continue;
+      closePeekingClaim(place, id);
+      const inter = interactions.get(id);
+      if (inter) {
+        inter.mounted = false;
+        inter.askers.clear();
+        inter.stopKeyboardTakesOver?.();
+        inter.stopKeyboardTakesOver = null;
+        window.clearTimeout(inter.timer);
+        interactions.delete(id);
+      }
+    }
+    for (const [id, inter] of interactions) {
+      if (liveKeys.has(id)) continue;
+      inter.mounted = false;
+      inter.askers.clear();
+      inter.stopKeyboardTakesOver?.();
+      inter.stopKeyboardTakesOver = null;
+      window.clearTimeout(inter.timer);
+      closePeekingClaim(place, id);
+      interactions.delete(id);
+    }
+    prevLiveKeysRef.current = liveKeys;
+    setQuotedByKey((prev) => {
+      let pruned = false;
+      for (const id of prev.keys()) {
+        if (!liveKeys.has(id)) {
+          pruned = true;
+          break;
+        }
+      }
+      if (!pruned) return prev;
+      const next = new Map<string, QuotedWordsOnPage>();
+      for (const [id, value] of prev) {
+        if (liveKeys.has(id)) next.set(id, value);
+      }
+      return next;
+    });
+  }, [marks, place]);
+  useEffect(
+    () => () => {
+      for (const id of prevLiveKeysRef.current) closePeekingClaim(place, id);
+    },
+    [place],
+  );
+
   const openMark = activeMarkId ? (nextMarksByKey.get(activeMarkId) ?? null) : null;
   const openClaim = openMark?.claim && openMark.claim.kind !== "chart" ? openMark.claim : null;
   const [, setOpenAnchorTick] = useState(0);
@@ -1595,7 +1658,10 @@ export function MarginChecks({
         const mark = marksByKeyRef.current.get(key);
         const claim = mark ? liveClaimFor(mark) : null;
         if (!claim || claim.kind === "chart") return;
-        const accept = acceptKeyed(event.nativeEvent, cardRef.current);
+        const accept = acceptKeyed(
+          event.nativeEvent,
+          key === activeMarkId ? cardRef.current : null,
+        );
         if (accept) {
           event.preventDefault();
           if (!event.repeat) accept.click();

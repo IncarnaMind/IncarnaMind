@@ -190,7 +190,7 @@ import { WordMarkerKeys } from "../editor/wordMarkerKeys";
 import { WordPaste } from "../editor/wordPaste";
 import { setWritingPlace, WritingPlace } from "../editor/writingPlace";
 import { requestEdit, startEditing, TRANSLATE_LANGUAGES, useEdits } from "../editWithAi";
-import { setFigureRows, useFigureSchedule } from "../figures";
+import { clearFigureRows, publishFigureRows, useFigureSchedule } from "../figures";
 import { useFirstOpen } from "../firstOpen";
 import { translateNow, useT } from "../i18n";
 import { useJudgedNow } from "../judgedNow";
@@ -344,10 +344,19 @@ function MindCheckContextSync({
     () => (schedule && schedule.basis === fingerprintOfMind(doc) ? schedule.rows : null),
     [schedule, doc],
   );
+  const figureRowsPublisher = useRef<symbol | null>(null);
+  if (figureRowsPublisher.current === null) figureRowsPublisher.current = Symbol(mindId);
   useEffect(() => {
-    setFigureRows(mindId, rows);
+    const publisher = figureRowsPublisher.current;
+    if (publisher) publishFigureRows(mindId, publisher, rows);
   }, [mindId, rows]);
-  useEffect(() => () => setFigureRows(mindId, null), [mindId]);
+  useEffect(
+    () => () => {
+      const publisher = figureRowsPublisher.current;
+      if (publisher) clearFigureRows(mindId, publisher);
+    },
+    [mindId],
+  );
   const figureContexts = useMemo(
     () => (rows ? new Map(rows.map((row) => [row.id, row.context ?? ""])) : null),
     [rows],

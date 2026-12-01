@@ -188,6 +188,7 @@ import {
   keepFocusInside,
   returnAtEnds,
 } from "./cardFocus";
+import { placeChange } from "./changePlacement";
 import { useCardPlace } from "./checkPlace";
 import type { NumberedCitation } from "./citationNumbers";
 import { useReadableQuote } from "./citationScan";
@@ -490,14 +491,30 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
     selector: ({ editor: current }) => {
       const found = claimNow(current.state, markKey, given);
       const cited = citationsOf(current.state, found);
+      const changeKey = readOnly
+        ? ""
+        : (() => {
+            const placed = placeChange(current.state, found);
+            return placed.ok
+              ? `ok:${placed.edits.map((e) => `${e.from - found.sentence.from}:${e.to - found.sentence.from}:${e.text}`).join(",")}`
+              : placed.why;
+          })();
+      const correctionsKey = readOnly
+        ? ""
+        : correctionsFor(current, found)
+            .map((c) => `${c.span?.start ?? ""}:${c.span?.end ?? ""}:${c.correction.from}`)
+            .join("|");
       return {
         claim: found,
         cited,
         editable: current.isEditable,
+        rowText: rowAt(current, found.sentence.from),
+        changeKey,
+        correctionsKey,
         citedKey: cited
           .map(
             (each) =>
-              `${each.number}:${each.attributes.check ?? ""}:${each.attributes.quote ?? ""}:${each.attributes.quotedWords ?? ""}`,
+              `${each.number}:${each.attributes.documentId ?? ""}:${each.attributes.contentHash ?? ""}:${each.attributes.passageId ?? ""}:${each.attributes.pageFrom ?? ""}:${each.attributes.pageTo ?? ""}:${each.attributes.location ?? ""}:${each.attributes.check ?? ""}:${each.attributes.quote ?? ""}:${each.attributes.quotedWords ?? ""}`,
           )
           .join("|"),
       };
@@ -505,6 +522,9 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
     equalityFn: (a, b) =>
       b !== null &&
       a.editable === b.editable &&
+      a.rowText === b.rowText &&
+      a.changeKey === b.changeKey &&
+      a.correctionsKey === b.correctionsKey &&
       a.citedKey === b.citedKey &&
       readsTheSame(a.claim, b.claim),
   });
@@ -587,7 +607,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
   );
 
   /**
-   * After an action the card goes, and the focus stays in the Mind.
+   * After an action the card goes, and the focus stays in the Note.
    * `inNote`: the action changed the note, so the focus goes back once React
    * has taken the card out, or the removal would take it from the note and
    * ⌘Z would reach the window's undo instead (#1620).
@@ -1821,9 +1841,25 @@ export function ClaimCard({
     const measure = () => setScrolls(area.scrollHeight > area.clientHeight + 1);
     const observer = new ResizeObserver(measure);
     observer.observe(area);
-    for (const child of area.children) observer.observe(child);
+    const observed = new Set<Element>();
+    const syncChildren = () => {
+      const current = new Set(area.children);
+      for (const prev of observed) {
+        if (!current.has(prev)) {
+          observer.unobserve(prev);
+          observed.delete(prev);
+        }
+      }
+      for (const child of current) {
+        if (!observed.has(child)) {
+          observer.observe(child);
+          observed.add(child);
+        }
+      }
+    };
+    syncChildren();
     const children = new MutationObserver(() => {
-      for (const child of area.children) observer.observe(child);
+      syncChildren();
       measure();
     });
     children.observe(area, { childList: true });

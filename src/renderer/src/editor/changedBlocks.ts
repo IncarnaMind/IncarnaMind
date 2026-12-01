@@ -1,4 +1,5 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Transaction } from "@tiptap/pm/state";
 
 /** A text block an edit changed, with its span before and after the edit. */
 export interface ChangedTextBlock {
@@ -65,4 +66,26 @@ export function textBlocksChanged(
 ): number[] | null {
   const changed = changedTextBlocks(before, after);
   return changed ? changed.map((each) => each.afterFrom) : null;
+}
+
+/**
+ * Whether every step in `tr` only touches ranges inside `changed`. False for whole-document
+ * replacements (such as Yjs sync updates, Undo, Redo, or remote writes), where mapping a
+ * `DecorationSet` through `tr.mapping` drops decorations in unchanged blocks.
+ */
+export function stepsStayWithinChanged(
+  tr: Transaction,
+  changed: readonly ChangedTextBlock[],
+): boolean {
+  for (const step of tr.steps) {
+    let outside = false;
+    step.getMap().forEach((oldStart, oldEnd) => {
+      if (outside) return;
+      if (!changed.some((each) => oldStart >= each.beforeFrom && oldEnd <= each.beforeTo)) {
+        outside = true;
+      }
+    });
+    if (outside) return false;
+  }
+  return true;
 }

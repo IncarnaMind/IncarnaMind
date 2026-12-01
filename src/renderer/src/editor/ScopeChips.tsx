@@ -154,7 +154,14 @@ export function ScopeChips({
           { count: chips.length },
         )
       : null;
-  const chipLayoutKey = `${shown.map((c) => `${c.kind}:${c.id}:${c.name ?? ""}:${c.count ?? ""}:${c.deleted ? 1 : 0}`).join("|")}|${more}|${counted ?? ""}|${back?.label ?? ""}|${expanded ? 1 : 0}|${hints ? 1 : 0}`;
+  const describedShown = shown.map((chip) => ({ chip, ...describe(chip) }));
+  const moreLabel = long
+    ? expanded
+      ? t("scope.chip.fewer")
+      : t("scope.chip.more", { count: more })
+    : "";
+  const backShown = Boolean(back && chips.length > 1 && !hideBackChip);
+  const chipLayoutKey = `${describedShown.map(({ chip, name, walled }) => `${chip.kind}:${chip.id}:${name}:${chip.count ?? ""}:${chip.deleted ? 1 : 0}:${walled ? 1 : 0}`).join("|")}|${moreLabel}|${counted ?? ""}|${backShown ? (back?.label ?? "") : ""}|${expanded ? 1 : 0}|${hints ? 1 : 0}`;
   useChipFloors(list, inRow, chipLayoutKey);
   return (
     <ul
@@ -169,9 +176,8 @@ export function ScopeChips({
       aria-label={t("scope.picker.label")}
       className={className}
     >
-      {shown.map((chip) => {
+      {describedShown.map(({ chip, name, own, walled, title }) => {
         const { deleted } = chip;
-        const { name, own, walled, title } = describe(chip);
         const remove = removal(chip, name);
         const label = deleted ? (
           <>
