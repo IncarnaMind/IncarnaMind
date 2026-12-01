@@ -8920,6 +8920,10 @@ export const en = {
     "{count} Documents were read after these parts were counted, so aren’t in them: {restart}",
   "agents.read.since.relist": "call list_minds again, then read every part it counts.",
   "agents.read.since.again": "read every part again from part 1, which counts them all.",
+  "agents.read.reread":
+    "Changed before this part after their earlier parts were read: {names}. read_passages with documentIds set to rereadIds, from part 1, reads them again.",
+  "agents.read.partsForgotten":
+    "The plan for these parts isn’t kept any more, as after many other reads by part: read from part 1 again, which counts them.",
   "agents.read.partsOrOne":
     "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
   "agents.read.unread": "Not read: “{document}” ({why}).",

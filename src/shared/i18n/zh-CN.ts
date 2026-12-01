@@ -8348,6 +8348,10 @@ export const zhCN = {
   "agents.read.since.many": "有 {count} 篇文档在统计各部分之后才读取完成，所以不在其中：{restart}",
   "agents.read.since.relist": "请再次调用 list_minds，然后读取它统计的每一部分。",
   "agents.read.since.again": "请从第 1 部分起重新读取每一部分，第 1 部分会把它们都算进去。",
+  "agents.read.reread":
+    "这些文档在前面的部分读取之后、本部分之前有了改动：{names}。用 read_passages 并把 documentIds 设为 rereadIds，从第 1 部分起重新读取它们。",
+  "agents.read.partsForgotten":
+    "这些部分的划分已不再保留，例如在多次其他分部分读取之后：请从第 1 部分起重新读取，第 1 部分会重新划分。",
   "agents.read.partsOrOne":
     "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
   "agents.read.unread": "未读取：“{document}”（{why}）。",

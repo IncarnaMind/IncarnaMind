@@ -398,6 +398,11 @@ export function createAgentServer(
             "Documents read after these parts were counted, so not in them, and how to read them.",
           ),
         sinceIds: z.array(z.string()).optional(),
+        reread: z
+          .string()
+          .optional()
+          .describe("Documents that changed before this part after earlier parts were read."),
+        rereadIds: z.array(z.string()).optional(),
       }),
       annotations: READ_ONLY,
     },
