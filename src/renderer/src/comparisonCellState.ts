@@ -37,6 +37,34 @@ interface ComparisonCellState {
 
 const keyOf = (ref: CellRef) => comparisonCellKey(ref.tableId, ref.documentId, ref.questionId);
 
+let pendingCardOpen: { key: string; timer: number; stop: () => void } | null = null;
+
+/** Cancels a pending click-to-open card timer (for `key`, or any cell when omitted). */
+export function cancelCellCardOpen(key?: string): void {
+  if (!pendingCardOpen || (key !== undefined && pendingCardOpen.key !== key)) return;
+  const current = pendingCardOpen;
+  pendingCardOpen = null;
+  window.clearTimeout(current.timer);
+  current.stop();
+}
+
+/** Delays opening a cell's card for double-click detection, cancelling on any Escape before it opens. */
+export function scheduleCellCardOpen(key: string, open: () => void, delayMs: number): void {
+  cancelCellCardOpen();
+  const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") cancelCellCardOpen();
+  };
+  window.addEventListener("keydown", onKey, true);
+  const stop = () => window.removeEventListener("keydown", onKey, true);
+  const timer = window.setTimeout(() => {
+    if (pendingCardOpen?.timer !== timer) return;
+    pendingCardOpen = null;
+    stop();
+    open();
+  }, delayMs);
+  pendingCardOpen = { key, timer, stop };
+}
+
 /** Brings the focus back to a cell a frame later, unless the User is typing in it by then. */
 function focus(ref: CellRef | null): void {
   if (!ref) return;
@@ -56,6 +84,7 @@ export const useComparisonCells = create<ComparisonCellState>()((set, get) => ({
   checkProblems: {},
   checking: {},
   select(handle, mode = "single") {
+    cancelCellCardOpen();
     const current = {
       tableId: handle.tableId,
       documentId: handle.documentId,
@@ -87,6 +116,7 @@ export const useComparisonCells = create<ComparisonCellState>()((set, get) => ({
     focus(current);
   },
   selectAll(handle) {
+    cancelCellCardOpen();
     const cells = comparisonCellsSelectable(handle);
     const first = cells[0];
     if (!first) return;
@@ -101,6 +131,7 @@ export const useComparisonCells = create<ComparisonCellState>()((set, get) => ({
     }));
   },
   openCard(ref, replace = false) {
+    cancelCellCardOpen();
     set((state) => ({
       current: ref,
       card: { ...ref, replace },
@@ -108,11 +139,13 @@ export const useComparisonCells = create<ComparisonCellState>()((set, get) => ({
     }));
   },
   closeCard() {
+    cancelCellCardOpen();
     const current = get().current;
     set({ card: null });
     focus(current);
   },
   startEdit(ref, first) {
+    cancelCellCardOpen();
     set((state) => ({
       current: ref,
       card: null,
@@ -124,6 +157,7 @@ export const useComparisonCells = create<ComparisonCellState>()((set, get) => ({
     set({ editing: null });
   },
   clearSelection(tableId) {
+    cancelCellCardOpen();
     set((state) => {
       const { [tableId]: _gone, ...selected } = state.selected;
       return { selected };
