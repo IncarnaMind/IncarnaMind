@@ -1508,10 +1508,6 @@ export function createAgents(options: AgentsOptions) {
       }
     },
 
-    /**
-     * Reached Document ids and first two names (or Folder info) for a live `read_passages` or
-     * quoting progress event; null once the connection is gone or nothing is reached (#3677, #3977).
-     */
     readNamed(pairingId: string, ref: AgentReadNamedRef) {
       let access = replyCitations.get(pairingId);
       if (!access) {

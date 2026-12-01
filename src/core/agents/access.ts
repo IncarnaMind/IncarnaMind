@@ -1032,7 +1032,7 @@ export interface AgentAccess {
   ): { report: AgentCheckedCitation; citation: Citation | null }[];
   /**
    * Reached Document ids and first two names (or Folder info) for a live `read_passages` or
-   * quoting progress event (#3677, #3977); computes scope once and batches name lookup.
+   * quoting progress event; null when nothing is reached (#3677, #3977).
    */
   readNamed(ref: AgentReadNamedRef): AgentReadNamed | null;
   /** Opens a Citation in IncarnaMind's viewer, at its quote, in front: chat apps won't open links. */

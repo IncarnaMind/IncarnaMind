@@ -178,7 +178,6 @@ export interface OwnAiConversationsOptions {
   stopReplyChecks?(turnIds: readonly string[]): void;
   /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
   releaseReplyRetention?(turnIds: readonly string[]): void;
-  /** Reached Document ids and first two names (or Folder info) for a live read or quote; else null. */
   readNamed?(pairingId: string, ref: AgentReadNamedRef): AgentReadNamed | null;
   /** The Folder a Note is in and the parts its Documents' whole text is read in; else null. */
   noteFolderParts?(pairingId: string, mindId: string): AgentNoteFolderParts | null;

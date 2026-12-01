@@ -1047,8 +1047,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   // protects=live read_passages(documentIds) progress with 1,000 ids in a 1,002-Document Library computes scope once and batches the first two names instead of looping per id (#3977); fails_when=1,000 ids rebuild scope 1,000 times and stall the main process
   it("resolves 1,000 documentIds in a 1,002-Document Library in one pass without leaking unshared names", async () => {
     const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
-    let thousandIds: string[] = [];
-    let unsharedIds: string[] = [];
+    const thousandIds: string[] = [];
+    const unsharedIds: string[] = [];
     let progressMs = -1;
     const run = runner(async (_agent, request) => {
       const started = performance.now();
