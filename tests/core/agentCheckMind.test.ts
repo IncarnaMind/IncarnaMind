@@ -1911,9 +1911,9 @@ describe("an outside agent has its Note checked (#3317)", () => {
       sheets?: string[];
     }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: handed.mindId } }));
 
-    // Above the sheets, what report_check's rows is for, with one of their own rows as its example (#3986).
+    // Above the sheets, the rows without figures report_check's rows answers for (#3986).
     expect(wbTask.sheets).toHaveLength(4);
-    expect(wbTask.sheets?.[0]).toMatch(/^In report_check `rows`, .* as "Notes![0-9]+": /);
+    expect(wbTask.sheets?.[0]).toMatch(/^Rows without figures: Notes!/);
     expect(wbTask.sheets?.[1]).toContain('Sheet "Notes":');
     expect(wbTask.sheets?.[1]).toContain("All amounts in USD thousands unless stated otherwise.");
     expect(wbTask.sheets?.[2]).toContain('Sheet "Summary":');

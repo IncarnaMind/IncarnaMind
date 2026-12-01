@@ -33,6 +33,10 @@ const textCell = (text: string): WorkbookRowCell => ({ text, isFormula: false, i
 const typedCell = (text: string): WorkbookRowCell => ({ text, isFormula: false, isTyped: true });
 const formulaCell = (text: string): WorkbookRowCell => ({ text, isFormula: true, isTyped: false });
 
+/** Sheets as delivered, each row back under the "Row 8" the basis keeps in place of "PL!8" (#3986). */
+const asStored = (sheets: readonly string[]): string =>
+  sheets.join("\n").replace(/^[^\n!]+!(\d+): /gm, "Row $1: ");
+
 describe("workbookTable shared rules (#3920)", () => {
   test("workbookFingerprint uses targetHash (cyrb53 base36) and parseWorkbookSkipKey round-trips", () => {
     const inputs = [
@@ -1739,7 +1743,7 @@ describe("workbookTable shared rules (#3920)", () => {
             ...(sheetsNext !== undefined && { sheetsNext }),
           }),
         });
-        const packedText = packed.sheets.join("\n");
+        const packedText = asStored(packed.sheets);
         for (const line of basisFramingRows) {
           expect(packedText).toContain(line);
         }
@@ -2142,7 +2146,7 @@ describe("workbookTable shared rules (#3920)", () => {
         cursor = packed.sheetsNext;
         if (cursor === undefined) break;
       }
-      const deliveredText = deliveredParts.join("\n");
+      const deliveredText = asStored(deliveredParts);
 
       const revItem = basis.items.get(workbookItemKey(`p-${count}-c2`, 0, "120"));
       expect(revItem?.rowText).toBe("PL\nRow 2: Item: Revenue | Unit: £k | FY25: 120");

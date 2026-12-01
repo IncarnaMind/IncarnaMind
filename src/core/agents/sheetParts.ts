@@ -45,34 +45,39 @@ export { sheetNameOfCellRef, sheetNameOfHeader };
 export const sheetContinuationNotice = (nextOffset: number): string =>
   `Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: ${nextOffset} (and follow each sheetsNext) to read every remaining part before judging.`;
 
+/** The most rows without figures the line above a check's sheets names; the rest apply to every figure. */
+const ROWS_WITHOUT_FIGURES_NAMED = 20;
+
 /**
  * The sheets as an agent is given them: each row by the name `report_check`'s `rows` takes back,
- * "Budget!8" in place of "Row 8", so naming a row it read is a copy; above a check's first part,
- * what `rows` is for, with the last row of its first sheet as the example, a row an agent copying
- * it by mistake names too many rather than too few (#3986). The rows' own lines, which what
- * figures were judged with keeps, stay as they are.
+ * "Budget!8" in place of "Row 8", so naming a row is a copy; above a check's first part, its rows
+ * without figures and the one question `rows` answers of them, with the first as "all" and a
+ * shape, not an answer, for the other form (#3986). The rows' own lines, which what figures were
+ * judged with keeps, stay as they are.
  */
-export function sheetsAsGiven(sheets: readonly string[], first: boolean): string[] {
-  let example: string | undefined;
+export function sheetsAsGiven(
+  sheets: readonly string[],
+  first: boolean,
+  withoutFigures: readonly string[] = [],
+): string[] {
   const named = sheets.map((sheet) => {
     let name: string | null = null;
-    let last: string | undefined;
-    const text = sheet
+    return sheet
       .split("\n")
       .map((line) => {
         name = sheetNameOfHeader(line) ?? name;
         const row = name === null ? undefined : ROW_NUM_PREFIX.exec(line);
-        if (!row) return line;
-        last = `${name}!${row[1]}`;
-        return `${last}: ${line.slice(row[0].length)}`;
+        return row ? `${name}!${row[1]}: ${line.slice(row[0].length)}` : line;
       })
       .join("\n");
-    example ??= last;
-    return text;
   });
+  const [example] = withoutFigures;
   if (!first || example === undefined) return named;
+  const listed = withoutFigures.slice(0, ROWS_WITHOUT_FIGURES_NAMED).join(", ");
+  const unnamed = withoutFigures.length - ROWS_WITHOUT_FIGURES_NAMED;
+  const more = unnamed > 0 ? ` and ${unnamed} more` : "";
   return [
-    `In report_check \`rows\`, name each row here you read these figures by, as "${example}": unit lines, notes, headings above the column's own. If unsure, none.`,
+    `Rows without figures: ${listed}${more}. In report_check, say which figures each applies to: rows: {"${example}": "all", "<row>": ["<figure's row>"]}. "all": its sheet's figures. Left out: every figure.`,
     ...named,
   ];
 }
@@ -88,6 +93,8 @@ export interface SheetFramingInput {
   headerLine: string;
   class1Lines: readonly string[];
   class2Lines: readonly string[];
+  /** The sheet's rows that hold no figure, by "Sheet!row" (#3986). */
+  rowsWithoutFigures?: readonly string[];
 }
 
 export interface OmittedSheetClass2 {
@@ -374,13 +381,15 @@ export function packWorkbookSheets(options: {
   from: number | undefined;
   buildResult: (sheets: string[], sheetsNext: number | undefined) => unknown;
   plan?: SheetFramingPlan;
+  /** The rows without figures a check's first part names above its sheets (#3986). */
+  withoutFigures?: readonly string[];
   maxTokens?: number;
   maxBytes?: number;
 }): PackedWorkbookSheets {
   const maxTokens = options.maxTokens ?? SHEET_RESULT_MAX_TOKENS;
   const maxBytes = options.maxBytes ?? SHEET_RESULT_MAX_BYTES;
   const given = (candidateSheets: readonly string[]): string[] =>
-    sheetsAsGiven(candidateSheets, options.from === undefined);
+    sheetsAsGiven(candidateSheets, options.from === undefined, options.withoutFigures);
   const fits = (candidateSheets: string[], sheetsNext: number | undefined): boolean =>
     fitsSheetResultBound(
       options.buildResult(given(candidateSheets), sheetsNext),

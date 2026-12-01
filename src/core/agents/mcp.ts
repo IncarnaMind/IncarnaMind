@@ -799,14 +799,13 @@ export function createAgentServer(
                 "Or, for a figure you worked out yourself from numbers Passages give, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure.",
               ),
             explanation: z.string().optional(),
-            rows: z.array(z.string()).optional().describe("Where they differ from its sheet's."),
           }),
         ),
         rows: z
-          .record(z.string(), z.array(z.string()))
+          .record(z.string(), z.union([z.string(), z.array(z.union([z.string(), z.number()]))]))
           .optional()
           .describe(
-            "With `sheets`: for each sheet whose items you report, every row of `sheets` you read them by, as \"Sheet!row\": unit lines, notes, headings above the column's own, on any sheet; not an item's own row. When unsure, name none.",
+            'With `sheets`: for each row without figures it lists, "all" (every figure on its sheet) or the rows of the figures it applies to. One left out applies to every figure.',
           ),
       }),
       outputSchema: z.object({
@@ -826,7 +825,9 @@ export function createAgentServer(
         rowsNotGiven: z
           .array(z.string())
           .optional()
-          .describe("Rows named that `sheets` doesn't give, left out."),
+          .describe(
+            "Rows named that aren't rows without figures, or that `sheets` doesn't give; left out.",
+          ),
         next: z.string().nullable(),
         task: z.string().optional().describe("The next sentences' task, to pass to report_check."),
         frames: z

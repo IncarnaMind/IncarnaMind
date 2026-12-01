@@ -714,11 +714,12 @@ export interface AgentReportInput {
     otherwise?: string[];
     /** The change that makes the sentence state what its quotes say (#3715). */
     change?: ClaimChange;
-    /** The rows of `sheets` this workbook figure was read by, where they aren't its sheet's (#3986). */
-    rows?: string[];
   }[];
-  /** For a workbook, the rows of `sheets` its figures were read by, by each figure's sheet (#3986). */
-  rows?: Record<string, string[]>;
+  /**
+   * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on
+   * its sheet, or the rows of the figures it applies to (#3986).
+   */
+  rows?: Record<string, string | (string | number)[]>;
 }
 
 export interface AgentReported {
@@ -734,7 +735,7 @@ export interface AgentReported {
   unreported: number[];
   /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
   changed?: number[];
-  /** Rows named as what figures were read by that `sheets` doesn't give, left out (#3986). */
+  /** Rows named in `rows` that aren't rows without figures, or that `sheets` doesn't give, left out (#3986). */
   rowsNotGiven?: string[];
   /** What to do about those, or with the next sentences; null when there is nothing. */
   next: string | null;
@@ -3544,6 +3545,7 @@ export function createAgentAccess(
         sheets,
         framingSheets: orderedFraming,
         plan,
+        withoutFigures: sheetFraming?.flatMap((each) => each.rowsWithoutFigures ?? []),
         from: undefined,
         buildResult: (partSheets, sheetsNext) =>
           build({ ...head, sentences, passages, left, sheets: partSheets, sheetsNext, sheetNotes }),
@@ -8190,6 +8192,7 @@ export function createAgentAccess(
               sheets,
               framingSheets: orderedFraming,
               plan,
+              withoutFigures: sheetFraming?.flatMap((each) => each.rowsWithoutFigures ?? []),
               from: undefined,
               buildResult: (partSheets, sheetsNext) => build(partSheets, sheetsNext, sheetNotes),
               maxTokens: bound.tokens,
@@ -8511,12 +8514,9 @@ export function createAgentAccess(
             }
             return confirmed.get(token) ?? null;
           };
-          const rowsBySheet: Record<string, readonly unknown[]> = {};
-          if (isRecord(input.rows)) {
-            for (const [sheet, rows] of Object.entries(input.rows)) {
-              if (Array.isArray(rows)) rowsBySheet[sheet] = rows;
-            }
-          }
+          const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)
+            ? input.rows
+            : undefined;
           const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
@@ -8560,8 +8560,7 @@ export function createAgentAccess(
                     : null,
                 otherwise,
                 change,
-                ...(Array.isArray(each.rows) && { rows: each.rows }),
-                ...(Object.keys(rowsBySheet).length > 0 && { rowsBySheet }),
+                ...(rowsApply && { rowsApply }),
               },
             ];
           });

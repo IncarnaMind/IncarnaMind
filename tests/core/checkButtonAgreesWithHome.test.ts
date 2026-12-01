@@ -204,13 +204,13 @@ async function notes() {
   };
 
   /**
-   * Checks the Note as the agent does: each claim by `verdicts`, read by `rows` on a workbook;
-   * `draw` only hands the task out and reports nothing, a check under way.
+   * Checks the Note as the agent does: each claim by `verdicts`; `draw` only hands the task out
+   * and reports nothing, a check under way.
    */
   const check = async (
     mindId: string,
     verdicts: { rent: Verdict; moorings: Verdict },
-    { draw = false, rows = { rent: ["Budget!5"], moorings: ["Budget!5"] } } = {},
+    { draw = false } = {},
   ) => {
     for (;;) {
       const given = structured<{ task?: string; sentences?: { n: number; text: string }[] }>(
@@ -231,12 +231,7 @@ async function notes() {
           continue;
         }
         const cites = [await cite(which === "rent" ? RENT : MOORINGS)];
-        results.push({
-          n,
-          verdict: verdicts[which],
-          cites,
-          ...(/^\d+$/.test(text) && { rows: rows[which] }),
-        });
+        results.push({ n, verdict: verdicts[which], cites });
       }
       await agent.callTool({
         name: "report_check",
@@ -346,14 +341,10 @@ const STATES: {
   {
     name: "both",
     async reach(on, { mindId, workbook }) {
-      await on.check(
-        mindId,
-        { rent: "contradicted", moorings: "supported" },
-        { rows: { rent: ["Budget!5"], moorings: ["Budget!6"] } },
-      );
+      await on.check(mindId, { rent: "contradicted", moorings: "supported" });
       const { client } = await on.read(mindId, workbook, "en");
-      if (workbook) retype(client, "Figures are budgets.", "Figures are forecasts.");
-      else retype(client, "Moorings", "Berths");
+      // A row's label asks only that row's figures, so Rent's stays one that needs a look.
+      retype(client, "Moorings", "Berths");
       await client.settled();
     },
   },

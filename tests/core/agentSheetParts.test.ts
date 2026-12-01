@@ -25,13 +25,14 @@ import {
 } from "../../src/shared/workbookTable";
 
 describe("workbook sheet result bound and paging (#3974)", () => {
-  // protects=#3986: an agent is given each row of `sheets` by the name report_check's rows takes back, with what rows are for above them, an example from its own rows; fails_when=a row reads "Row 2" for the agent to turn into a name, or the line above is missing or names a row the check doesn't have
+  // protects=#3986: an agent is given each row of `sheets` by the name report_check's rows takes back, with the rows without figures named above them and the form with the first as "all"; fails_when=a row reads "Row 2" for the agent to turn into a name, or the line is missing, or carries an answer to copy
   test("returns full sheets, each row by its name, when the whole result fits inside the #3941 bound", () => {
-    const sheets = ['Sheet "PL":\nRow 1: Item | Amount\nRow 2: Revenue | 100'];
-    const framingSheets = ['Sheet "PL":\nRow 1: Item | Amount'];
+    const sheets = ['Sheet "PL":\nRow 1: Item | Amount\nRow 2: Revenue | 100\nRow 3: Units | £k'];
+    const framingSheets = ['Sheet "PL":\nRow 1: Item | Amount\nRow 3: Units | £k'];
     const packed = packWorkbookSheets({
       sheets,
       framingSheets,
+      withoutFigures: ["PL!3"],
       from: undefined,
       buildResult: (partSheets, sheetsNext) => ({
         how: "Judge.",
@@ -40,10 +41,12 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       }),
     });
     expect(packed.sheets).toEqual([
-      'In report_check `rows`, name each row here you read these figures by, as "PL!2": unit lines, notes, headings above the column\'s own. If unsure, none.',
-      'Sheet "PL":\nPL!1: Item | Amount\nPL!2: Revenue | 100',
+      'Rows without figures: PL!3. In report_check, say which figures each applies to: rows: {"PL!3": "all", "<row>": ["<figure\'s row>"]}. "all": its sheet\'s figures. Left out: every figure.',
+      'Sheet "PL":\nPL!1: Item | Amount\nPL!2: Revenue | 100\nPL!3: Units | £k',
     ]);
     expect(packed.sheetsNext).toBeUndefined();
+    expect(sheetsAsGiven(sheets, false, ["PL!3"])).toEqual([packed.sheets[1]]);
+    expect(sheetsAsGiven(sheets, true, [])).toEqual([packed.sheets[1]]);
   });
 
   test("falls back to framingSheets whole when full previews pass the bound but framing rows fit", () => {

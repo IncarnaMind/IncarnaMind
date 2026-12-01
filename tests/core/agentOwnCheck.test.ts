@@ -2866,9 +2866,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Budget!A2",
         "Budget!B2",
       ]);
-      expect(afterEditTask.sheets?.[1]).toContain("Units!3: 2026 | 110");
-      expect(afterEditTask.sheets?.[1]).toContain("Units!4:  | Other income | 110");
-      expect(afterEditTask.sheets?.[2]).toContain("Budget!2: Revenue | 250 | 150");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Units!3: 2026 | 110");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Units!4:  | Other income | 110");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Budget!2: Revenue | 250 | 150");
     });
 
     it("P1-1, P1-2, and O(N) perf: preserves fresh col-A marks across calls, keeps Call-1 marks standing with Accept live when Call 2 skips numeric year sibling, and lands 300 cells well under 1 s (#3920)", async () => {

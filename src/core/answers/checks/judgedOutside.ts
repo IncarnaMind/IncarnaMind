@@ -33,13 +33,13 @@ import {
   resolveWorkbookSheets,
   unmarkedRowAboveChanged,
   type WorkbookBases,
-  type WorkbookRowsNamed,
+  type WorkbookRowsApplying,
   type WorkbookSheetFraming,
   type WorkbookTableInput,
   workbookBases,
   workbookItemKey,
   workbookReadBy,
-  workbookRowsNamed,
+  workbookRowsApplying,
   workbookSkipKey,
 } from "../../../shared/workbookTable";
 import {
@@ -128,8 +128,8 @@ export type Worked =
       versions?: readonly CheckedVersion[];
     };
 
-/** One result of a report, with the rows of `sheets` a workbook's figure was read by (#3986). */
-export interface JudgedSentence extends WorkbookRowsNamed {
+/** One result of a report, with what its `rows` says each row without figures applies to (#3986). */
+export interface JudgedSentence extends WorkbookRowsApplying {
   /** The sentence's number in the task. */
   n: number;
   verdict: JudgedVerdict;
@@ -388,7 +388,7 @@ export interface LandedCheck {
   unknown: number[];
   /** Each change given that wasn't kept, and why. */
   changesNotKept: { n: number; why: ChangeNotKept }[];
-  /** Rows the agent named as what a figure was read by that `sheets` doesn't give, as named (#3986). */
+  /** Rows the agent named in `rows` that aren't rows without figures, or that `sheets` doesn't give, as named (#3986). */
   rowsNotGiven?: string[];
   /**
    * The results marked with an explanation in another language than the Note's, the first time in
@@ -610,12 +610,16 @@ function workbookSheetsOf(
   const sheetFraming: WorkbookSheetFraming[] = resolvedSheets
     ? sortedPages.flatMap((page) => {
         const entry = resolvedSheets[page];
-        return entry && (entry.class1Lines.length > 0 || entry.class2Lines.length > 0)
+        return entry &&
+          (entry.class1Lines.length > 0 ||
+            entry.class2Lines.length > 0 ||
+            entry.rowsWithoutFigures.length > 0)
           ? [
               {
                 headerLine: entry.headerLine,
                 class1Lines: entry.class1Lines,
                 class2Lines: entry.class2Lines,
+                rowsWithoutFigures: entry.rowsWithoutFigures,
               },
             ]
           : [];
@@ -1774,10 +1778,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const explainAgain: number[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const rowsNotGiven = new Set<string>();
-        let rowsNamed: ReturnType<typeof workbookRowsNamed> | undefined;
-        const readByOf = (named: WorkbookRowsNamed, cellRef: string, by: ResolvedWorkbookBasis) => {
-          rowsNamed ??= workbookRowsNamed(by.sheetRows());
-          return rowsNamed(named, cellRef);
+        let applying: ReturnType<typeof workbookRowsApplying> | undefined;
+        const readByOf = (
+          said: Readonly<Record<string, unknown>>,
+          cellRef: string,
+          by: ResolvedWorkbookBasis,
+        ) => {
+          applying ??= workbookRowsApplying(by.sheetRows(), by.rowsFraming());
+          return applying(said, cellRef);
         };
         const evidenceUnkept: EvidenceUnkeptResult[] = [];
         const reported = new Set<number>();
@@ -1961,8 +1969,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               : undefined;
           const workbookBasisHash = workbookItem?.basisHash;
           const readBy =
-            workbookItem?.cellRef !== undefined && handoutEval && (each.rows || each.rowsBySheet)
-              ? readByOf(each, workbookItem.cellRef, handoutEval)
+            workbookItem?.cellRef !== undefined && handoutEval && each.rowsApply
+              ? readByOf(each.rowsApply, workbookItem.cellRef, handoutEval)
               : undefined;
           for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
           const mark: ClaimCheckAttributes = {
@@ -1993,9 +2001,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
                   ...(workbookItem &&
                     handoutEval &&
-                    readBy &&
-                    readBy.rows.length > 0 && {
-                      rows: workbookReadBy(workbookItem, readBy.rows, handoutEval.sheetRows()),
+                    readBy && {
+                      rows: workbookReadBy(
+                        workbookItem,
+                        readBy.rows,
+                        handoutEval.sheetRows(),
+                        handoutEval.rowsFraming(),
+                      ),
                     }),
                 }
               : { framing: framing(sentence.element) },
@@ -2109,16 +2121,21 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 deleteCellSkips(item.sentence.blockId, basis.sentenceIndex);
                 addSkip(basis.skipKey);
                 const readBy =
-                  basis.cellRef !== undefined && (item.each.rows || item.each.rowsBySheet)
-                    ? readByOf(item.each, basis.cellRef, handoutEval)
+                  basis.cellRef !== undefined && item.each.rowsApply
+                    ? readByOf(item.each.rowsApply, basis.cellRef, handoutEval)
                     : undefined;
                 for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
-                if (readBy && readBy.rows.length > 0)
+                if (readBy)
                   addSkip(
                     workbookSkipKey(
                       item.sentence.blockId,
                       basis.sentenceIndex,
-                      workbookReadBy(basis, readBy.rows, handoutEval.sheetRows()),
+                      workbookReadBy(
+                        basis,
+                        readBy.rows,
+                        handoutEval.sheetRows(),
+                        handoutEval.rowsFraming(),
+                      ),
                     ),
                   );
               }

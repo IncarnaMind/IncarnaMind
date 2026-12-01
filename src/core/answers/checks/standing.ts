@@ -519,7 +519,8 @@ export function judgedWithOf(
 
 /**
  * What a file's line would be judged with now, of the kinds its result recorded: a workbook's
- * figure whose result names the rows it was read by, by those rows (#3986); else by the file.
+ * figure whose result kept the framing rows that apply to it, by those rows (#3986); else by the
+ * file.
  */
 function fileNow(
   sentence: SelectedSentence,
@@ -537,7 +538,12 @@ function fileNow(
       : undefined;
   if (item && recorded.rows !== undefined && resolvedBasis) {
     return {
-      rows: workbookReadBy(item, workbookReadByRows(recorded.rows), resolvedBasis.sheetRows()),
+      rows: workbookReadBy(
+        item,
+        workbookReadByRows(recorded.rows),
+        resolvedBasis.sheetRows(),
+        resolvedBasis.rowsFraming(),
+      ),
     };
   }
   return recorded.file !== undefined
