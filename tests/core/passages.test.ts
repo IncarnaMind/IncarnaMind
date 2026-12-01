@@ -4,6 +4,7 @@ import {
   approximateTokens,
   buildPassages,
   PASSAGE_PARAMETERS,
+  repeatedStart,
 } from "../../src/core/documents/passages";
 import type { WindowedPassage } from "../../src/core/documents/search";
 
@@ -232,6 +233,69 @@ describe("Passages", () => {
       expect(approximateTokens(passage.text)).toBeLessThanOrEqual(PASSAGE_PARAMETERS.maxTokens);
     }
     expect(passages.map((passage) => passage.text).join("")).toContain("After.");
+  });
+
+  // protects=Passages previously stored for a >500-token word with a lone low surrogate at a 500-unit cut read back without duplicating the overlap, and a lone high surrogate word also reads back once character for character; fails_when=pushWords stops stepping past an unpaired low surrogate so repeatedStart returns 0 on stored Passages built with 501-unit cuts.
+  test("reads stored Passages with lone low or lone high surrogates at word cuts without repeating the overlap", () => {
+    const loneLow = "ab\uDF0A".repeat(1_200);
+    // Stored boundaries built by 501-unit cuts stepping past the lone low surrogate at offset 500.
+    const storedLowRanges: readonly [number, number][] = [
+      [0, 1503],
+      [1002, 2505],
+      [2004, 3600],
+    ];
+    const storedLow = storedLowRanges.map(([start, end], position) =>
+      windowed(position, loneLow.slice(start, end)),
+    );
+    const [low0, low1, low2] = storedLow;
+    if (!low0 || !low1 || !low2) throw new Error("Missing stored lone-low Passages.");
+    expect(repeatedStart(low0.text, low1.text)).toBe(501);
+    expect(repeatedStart(low1.text, low2.text)).toBe(501);
+    expect(
+      withoutOverlap(storedLow)
+        .map((passage) => passage.text)
+        .join(""),
+    ).toBe(loneLow);
+
+    const builtLow = buildPassages([{ page: null, text: loneLow }]);
+    expect(builtLow.map((passage) => passage.text)).toEqual(storedLow.map((each) => each.text));
+
+    // Also verify the 200k-character lone-low-surrogate word stores the same 199 Passages and matches sampled pairs.
+    const bigLow = "ab\uDF0A".repeat(66_667);
+    const builtBigLow = buildPassages([{ page: null, text: bigLow }]);
+    expect(builtBigLow).toHaveLength(199);
+    for (const index of [0, 50, 100, 197]) {
+      const start = index * 1002;
+      const nextStart = (index + 1) * 1002;
+      const prev = bigLow.slice(start, Math.min(bigLow.length, start + 1503));
+      const next = bigLow.slice(
+        nextStart,
+        index === 197 ? bigLow.length : Math.min(bigLow.length, nextStart + 1503),
+      );
+      expect(repeatedStart(prev, next)).toBe(501);
+    }
+
+    // Lone high surrogate: cuts stay at 500-unit boundaries and read back once character for character.
+    const loneHigh = "ab\uD800".repeat(1_200);
+    const storedHighRanges: readonly [number, number][] = [
+      [0, 2000],
+      [1500, 3500],
+      [3000, 3600],
+    ];
+    const storedHigh = storedHighRanges.map(([start, end], position) =>
+      windowed(position, loneHigh.slice(start, end)),
+    );
+    const [high0, high1, high2] = storedHigh;
+    if (!high0 || !high1 || !high2) throw new Error("Missing stored lone-high Passages.");
+    expect(repeatedStart(high0.text, high1.text)).toBe(500);
+    expect(repeatedStart(high1.text, high2.text)).toBe(500);
+    expect(
+      withoutOverlap(storedHigh)
+        .map((passage) => passage.text)
+        .join(""),
+    ).toBe(loneHigh);
+    const builtHigh = buildPassages([{ page: null, text: loneHigh }]);
+    expect(builtHigh.map((passage) => passage.text)).toEqual(storedHigh.map((each) => each.text));
   });
 });
 

@@ -145,8 +145,11 @@ function pushWords(text: string, start: number, end: number, maxWordTokens: numb
       if (next < word.length) {
         const before = word.charCodeAt(next - 1);
         const after = word.charCodeAt(next);
-        if (before >= 128 || after >= 128 || (before === 0x0d && after === 0x0a)) {
-          const boundary = cut + graphemeBoundary(word.slice(cut), next - cut);
+        if (after >= 0xdc00 && after <= 0xdfff && !(before >= 0xd800 && before <= 0xdbff)) {
+          // Lone low surrogate: keep the step past it so Passages stored before this change read back without repeating.
+          next++;
+        } else if (before >= 128 || after >= 128 || (before === 0x0d && after === 0x0a)) {
+          const boundary = cut + graphemeBoundary(word.slice(cut, next + 257), next - cut);
           if (boundary > cut) {
             next = boundary;
           } else if (after >= 0xdc00 && after <= 0xdfff) {
