@@ -317,6 +317,13 @@ test("words nothing in the Library matches are asked about in the assistant, by 
   await expect(line.getByTestId("library-ask")).toHaveText("Ask about “harbour tide tables”");
   await window.keyboard.press("Enter");
   await expect(asked.last()).toContainText("harbour tide tables");
+  // Composer holds the next library-ask click while an answer is still streaming (#1741).
+  await expect(window.getByTestId("assistant-answer").last()).toHaveAttribute(
+    "data-status",
+    "done",
+    { timeout: 30_000 },
+  );
+  await expect(window.getByTestId("composer-stop")).toHaveCount(0);
 
   await setLanguage(window, "zh-CN");
   await search.fill("潮汐时刻表");
