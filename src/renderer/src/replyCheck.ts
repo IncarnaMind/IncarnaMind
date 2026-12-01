@@ -6,7 +6,7 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 import type { AgentPairing, NoteCitation, OwnAiCheckProblem, ReplyCheckEnd } from "../../core/api";
-import { runnerName } from "./askedAgent";
+import { ownCheckProblemKey, runnerName } from "./askedAgent";
 import { core } from "./core";
 import { type CheckButtonView, checkButtonOf } from "./editor/checkButtonState";
 import { type CheckRow, checkRows } from "./editor/healthCounts";
@@ -23,6 +23,8 @@ export interface ReplyCheckRunState {
   versions?: { found: string; lowest: string };
   /** Some of its marks landed before it stopped (#3955). */
   marked?: true;
+  /** For "sign-in-oauth": the AI model's provider whose sign-in the check can't use. */
+  provider?: string;
 }
 
 export const useReplyChecks = create<{
@@ -46,6 +48,7 @@ function onReplyCheckEnd(end: ReplyCheckEnd): void {
         state: "failed",
         problem: end.problem ?? "failed",
         ...(end.marked && { marked: true }),
+        ...(end.provider !== undefined && { provider: end.provider }),
       };
     } else if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
       next[end.turnId] = {
@@ -93,6 +96,7 @@ export async function startReplyCheck(turnId: string, pairingId?: string): Promi
               pairing: started.pairing,
               problem: started.problem,
               ...(started.versions && { versions: started.versions }),
+              ...(started.provider !== undefined && { provider: started.provider }),
             },
     },
   }));
@@ -176,12 +180,15 @@ export function useReplyCheckView({
   const agent = run?.pairing ? runnerName({ agent: run.pairing, background: true }) : "";
   const working = run?.state === "working";
   const failed = run?.state === "failed";
+  const problem = run?.problem ?? "failed";
+  const problemKey = ownCheckProblemKey(problem, run?.pairing?.client);
   const why =
     failed && run
-      ? t(`agents.ownCheck.problem.${run.problem ?? "failed"}`, {
+      ? t(problemKey, {
           agent,
           found: run.versions?.found ?? "",
           lowest: run.versions?.lowest ?? "",
+          provider: run.provider ?? "",
         })
       : null;
   const problemText = why !== null && run?.marked ? t("agents.ownCheck.marksStay", { why }) : why;

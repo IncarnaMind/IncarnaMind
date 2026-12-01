@@ -60,8 +60,10 @@ import {
   type OPENCODE_UNASKED_MODE,
   opencodeStatus,
   opencodeVersion,
+  preflightOpenCodeCheck,
 } from "./opencode";
 import { deleteOpenCodeSessions, runOpenCodeConversation, sweepOpenCodeRuns } from "./opencodeAcp";
+import { runOpenCodeCheck, sweepOpenCodeCheckRuns } from "./opencodeCheck";
 import { modelsIn } from "./ownAiModels";
 import {
   codexHomeOf,
@@ -337,7 +339,7 @@ export function createOwnAiWhenPlaced(
   return {
     choosesModes: (client) => any().choosesModes(client),
     installed: (client) => any().installed(client),
-    status: (client) => any().status(client),
+    status: (client, use) => any().status(client, use),
     async run(request) {
       if (!request.conversation) return any().run(request);
       const runner = withFolder();
@@ -914,11 +916,18 @@ export function createOwnAi({
         ) => {
           const env = await processes.environment();
           const home = env.HOME || env.USERPROFILE || homedir();
-          const dir = expandHome(opencodeConfigOf(env), home);
+          const xdgDir = expandHome(
+            join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode"),
+            home,
+          );
+          const customDir = env.OPENCODE_CONFIG_DIR?.trim()
+            ? expandHome(env.OPENCODE_CONFIG_DIR.trim(), home)
+            : null;
+          const dirs = [...new Set([xdgDir, ...(customDir ? [customDir] : [])])];
           const custom = opencodeConfigFileOf(env);
           const watched = [
             ...(custom ? [expandHome(custom, home)] : []),
-            ...(dir ? [join(dir, "opencode.json"), join(dir, "opencode.jsonc")] : []),
+            ...dirs.flatMap((dir) => [join(dir, "opencode.json"), join(dir, "opencode.jsonc")]),
           ];
           const stamps = await Promise.all(
             watched.map((file) =>
@@ -977,14 +986,113 @@ export function createOwnAi({
     }
   }
 
-  /** A request of a Note's conversation on OpenCode; background Checks stay sealed and excluded. */
+  /** A sealed background Check on OpenCode over ACP (#3967, ADR-0032). */
+  async function runOpenCodeSealedCheck(
+    request: Parameters<OwnAiRunner["run"]>[0],
+    path: string,
+    tools: readonly string[],
+  ): ReturnType<OwnAiRunner["run"]> {
+    const identity = await identityOf(path);
+    let version =
+      identity !== null && opencodePassed?.identity === identity ? opencodePassed.version : "";
+    if (version === "") {
+      const checked = await opencodeVersion(path, request.signal);
+      if (checked.kind !== "ok") return { kind: "failed", reason: "unsupported" };
+      version = checked.version;
+    }
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(runMs)]);
+    try {
+      return await runOpenCodeCheck({
+        path,
+        server: request.server,
+        tools,
+        instructions: request.instructions,
+        prompt: request.prompt,
+        ...(request.waitForToolsListed && { waitForToolsListed: request.waitForToolsListed }),
+        ...(opencodeToolsReadyMs !== undefined && { toolsReadyMs: opencodeToolsReadyMs }),
+        ...(opencodeToolsSettleMs !== undefined && { toolsSettleMs: opencodeToolsSettleMs }),
+        ...(opencodeScratchRoot !== undefined && { scratchRoot: opencodeScratchRoot }),
+        preflight: async (
+          cwd,
+          preflightConfigContent,
+          inheritedConfigContent,
+          preflightSignal,
+          extraEnv,
+        ) => {
+          const env = await processes.environment();
+          const home = env.HOME || env.USERPROFILE || homedir();
+          const xdgDir = expandHome(
+            join(env.XDG_CONFIG_HOME || join(home, ".config"), "opencode"),
+            home,
+          );
+          const customDir = env.OPENCODE_CONFIG_DIR?.trim()
+            ? expandHome(env.OPENCODE_CONFIG_DIR.trim(), home)
+            : null;
+          const dirs = [...new Set([xdgDir, ...(customDir ? [customDir] : [])])];
+          const custom = opencodeConfigFileOf(env);
+          const watched = [
+            ...(custom ? [expandHome(custom, home)] : []),
+            ...dirs.flatMap((dir) => [join(dir, "opencode.json"), join(dir, "opencode.jsonc")]),
+          ];
+          const stamps = await Promise.all(
+            watched.map((file) =>
+              stat(file)
+                .then((info) => `${file}:${info.mtimeMs}:${info.size}`)
+                .catch(() => `${file}:-`),
+            ),
+          );
+          const cacheKey = [
+            version,
+            identity ?? path,
+            inheritedConfigContent,
+            stamps.join("|"),
+          ].join("\u0000");
+          if (opencodeCheckPreflightCache === cacheKey) return true;
+          const ok = await preflightOpenCodeCheck(
+            path,
+            cwd,
+            preflightConfigContent,
+            preflightSignal,
+            undefined,
+            extraEnv,
+          );
+          if (ok && !preflightSignal.aborted) opencodeCheckPreflightCache = cacheKey;
+          return ok;
+        },
+        ...(request.progress && { progress: request.progress }),
+        ...(request.started && { started: request.started }),
+        signal,
+        maxBytes: maxRunBytes,
+        maxReplyChars: MAX_REPLY_CHARS,
+        stallMs,
+        ...(noted && { processes: noted }),
+      });
+    } catch (error) {
+      if (request.signal.aborted) throw error;
+      if (error instanceof StalledError) return { kind: "failed", reason: "stalled" };
+      if (signal.aborted) return { kind: "failed", reason: "timeout" };
+      if (error instanceof OutputTooLargeError) return { kind: "failed", reason: "too-much" };
+      console.warn(
+        "A check run on the User's own OpenCode failed:",
+        error instanceof Error ? error.message : "unknown",
+      );
+      return { kind: "failed", reason: "other" };
+    }
+  }
+
+  /** A Note's conversation or a sealed background Check on OpenCode (#3653, #3967). */
   async function runOnOpenCode(
     request: Parameters<OwnAiRunner["run"]>[0],
   ): ReturnType<OwnAiRunner["run"]> {
-    if (!request.conversation || !request.own) return { kind: "failed", reason: "unsupported" };
     const path = await opencode();
     if (path === null) return { kind: "failed", reason: "unsupported" };
-    return runOpenCodeOwn(request, path, request.conversation, request.own);
+    if (request.conversation && request.own) {
+      return runOpenCodeOwn(request, path, request.conversation, request.own);
+    }
+    if (request.conversation || request.own || request.tools === "all") {
+      return { kind: "failed", reason: "unsupported" };
+    }
+    return runOpenCodeSealedCheck(request, path, request.tools);
   }
 
   // A run's folder that outlived its app holds what Codex logged of a Note or an OpenCode grant token.
@@ -993,6 +1101,9 @@ export function createOwnAi({
   );
   sweepOpenCodeRuns(opencodeScratchRoot).catch((error: unknown) =>
     console.warn("Could not look for OpenCode runs' folders left behind:", error),
+  );
+  sweepOpenCodeCheckRuns(opencodeScratchRoot).catch((error: unknown) =>
+    console.warn("Could not look for OpenCode check runs' folders left behind:", error),
   );
   // What a conversation's run started, noted while it ran, still running after a crash (#3653).
   const noted = keptIn ? join(keptIn, RUNNING) : undefined;
@@ -1016,6 +1127,7 @@ export function createOwnAi({
   // as an update does, so a request starts it only for its sign-in first (#3677).
   let versionPassed: string | null = null;
   let opencodePassed: { identity: string; version: string } | null = null;
+  let opencodeCheckPreflightCache: string | null = null;
   const opencodeModeCache = new Map<
     string,
     { cacheKey: string; mode: typeof OPENCODE_UNASKED_MODE | null }
@@ -1095,7 +1207,7 @@ export function createOwnAi({
       return handled && ok;
     },
 
-    async status(client): Promise<OwnAiStatus> {
+    async status(client, use): Promise<OwnAiStatus> {
       if (client === "codex") {
         const path = await codex();
         return path === null ? { kind: "missing" } : codexStatus(path);
@@ -1105,6 +1217,14 @@ export function createOwnAi({
         if (path === null) return { kind: "missing" };
         const identity = await identityOf(path);
         if (identity !== null && opencodePassed?.identity === identity) return { kind: "ready" };
+        // A plain `acp` starts the User's plugins and MCP servers, so a check's run is the first
+        // start of its server, sealed.
+        if (use === "check") {
+          const version = await opencodeVersion(path);
+          return version.kind === "ok"
+            ? { kind: "ready" }
+            : { kind: version.kind === "absent" ? "missing" : "unsupported" };
+        }
         const checked = await opencodeStatus(path, undefined, noted);
         if (checked.status.kind === "ready" && identity !== null && checked.version) {
           opencodePassed = { identity, version: checked.version };

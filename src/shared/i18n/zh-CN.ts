@@ -8120,7 +8120,8 @@ export const zhCN = {
   "consent.flow.hosted-agents": "在后台运行你的 AI",
   "consent.flow.hosted-agents.purpose":
     "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
-  "consent.flow.hosted-agents.purpose.opencode": "在你于笔记底部提问时，在这台电脑上启动 OpenCode",
+  "consent.flow.hosted-agents.purpose.opencode":
+    "在你点“核对”或在笔记底部提问时，在这台电脑上启动 OpenCode",
   "consent.flow.agent-install": "安装 Claude Code",
   "consent.flow.agent-install.purpose": "从 Anthropic 下载并安装 Claude Code 到你的用户文件夹",
   "consent.data.installer-request":
@@ -8132,7 +8133,7 @@ export const zhCN = {
   "agents.install.settings.detail": "从 Anthropic 下载并安装 Claude Code 到你的用户文件夹。",
   "agents.install.short": "安装",
   "agents.install.jobs.title": "后台核对笔记",
-  "agents.install.jobs.detail": "需要这台电脑上的 Claude Code 或 Codex。",
+  "agents.install.jobs.detail": "需要这台电脑上的 Claude Code、Codex 或 OpenCode。",
   "agents.install.progress.title": "正在安装 Claude Code…",
   "agents.install.progress.detail":
     "正在运行 Anthropic 安装程序并安装到 {directory}，通常不到一分钟。",
@@ -9004,6 +9005,8 @@ export const zhCN = {
   "agents.ownCheck.problem.no-answer": "{agent} 在这台电脑上没有响应，核对没有开始。再试一次。",
   "agents.ownCheck.problem.plan-limit":
     "{agent} 已停止：你的 Claude 订阅或 API 密钥已达用量上限。稍后再试。",
+  "agents.ownCheck.problem.plan-limit.other":
+    "{agent} 已停止：你的订阅或 API 密钥已达用量上限。稍后再试。",
   "agents.ownCheck.problem.billing": "{agent} 已停止：它登录的账号无法计费。检查账单后再试。",
   "agents.ownCheck.problem.stalled": "{agent} 没有回应了，核对已停止。再试一次。",
   "agents.ownCheck.problem.compaction": "核对已停止：{agent} 压缩对话十分钟仍未完成。再试一次。",
@@ -9037,6 +9040,10 @@ export const zhCN = {
   "agents.ownCheck.problem.service": "{agent} 未完成就停止了。在 {agent} 中检查登录状态和用量。",
   "agents.ownCheck.problem.too-much":
     "{agent} 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。",
+  "agents.ownCheck.problem.sign-in-unshared":
+    "{agent} 未能把登录信息交给这次核对，核对没有开始。再试一次。",
+  "agents.ownCheck.problem.sign-in-oauth":
+    "核对无法使用这种 {provider} 登录。在 {agent} 中添加 {provider} 的 API 密钥，再点“再次核对”。",
   "agents.ownCheck.marksStay": "{why}已核对的句子保留标记。",
   "agents.ownCheck.problem.unavailable": "无法连上你的 AI 来核对。在“设置”中连接后再试。",
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).

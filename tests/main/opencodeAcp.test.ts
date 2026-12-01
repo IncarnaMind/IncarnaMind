@@ -722,8 +722,8 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(await converse().ended).toEqual({ kind: "failed", reason: "signed-out" });
   });
 
-  // protects=< 2.4.2 guard blocks `run` directly without ever spawning `opencode acp`, and background Checks (no `own`/`conversation`) are always rejected as unsupported; fails_when=old OpenCode runs acp or background Check starts OpenCode
-  it("blocks < 2.4.2 before spawning acp and rejects background Checks on OpenCode", async () => {
+  // protects=< 2.4.2 guard blocks both conversations and Checks directly without ever spawning `opencode acp`, and unsealed `tools: "all"` without `own`/`conversation` is always rejected as unsupported; fails_when=old OpenCode runs acp or unsealed `tools: "all"` starts OpenCode
+  it("blocks < 2.4.2 before spawning acp and rejects unsealed tools:all runs without conversation", async () => {
     await mode("old-version");
     expect(await converse().ended).toEqual({ kind: "failed", reason: "unsupported" });
     expect(starts.map((each) => each.args)).toEqual([["--version"]]);
@@ -740,7 +740,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       await own.run({
         client: "opencode",
         server: SERVER,
-        tools: ["check_mind_yourself", "report_check"],
+        tools: "all",
         instructions: INSTRUCTIONS,
         prompt: "Check it.",
         signal: new AbortController().signal,

@@ -13591,6 +13591,10 @@ export type OwnAiCheckProblem =
   | "changed"
   /** It printed more of one request than IncarnaMind keeps, and was stopped (#3955). */
   | "too-much"
+  /** The sealed check couldn't be given the agent's sign-in (#3967). */
+  | "sign-in-unshared"
+  /** The check's model needs the agent's OAuth sign-in, which a check can't use (#3967). */
+  | "sign-in-oauth"
   | "failed";
 
 /**
@@ -13607,6 +13611,8 @@ export type OwnAiCheckStart =
       problem: OwnAiCheckProblem;
       /** For "too-old": the version found and the lowest IncarnaMind needs. */
       versions?: { found: string; lowest: string };
+      /** For "sign-in-oauth": the AI model's provider whose sign-in the check can't use. */
+      provider?: string;
     };
 
 /** A check on the User's own AI started in the background (#3937). */
@@ -13626,6 +13632,8 @@ export interface OwnAiCheckEnd {
   unkept?: number;
   /** It failed after some of its marks landed, which stay, with sentences still to check (#3955). */
   marked?: true;
+  /** For "sign-in-oauth": the AI model's provider whose sign-in the check can't use. */
+  provider?: string;
 }
 
 /**
@@ -13689,6 +13697,8 @@ export interface ReplyCheckEnd {
   unkept?: number;
   /** As a Note's check's (`OwnAiCheckEnd`). */
   marked?: true;
+  /** As a Note's check's (`OwnAiCheckEnd`). */
+  provider?: string;
 }
 
 /**
@@ -13737,7 +13747,15 @@ export interface NoteRequestInput {
  * the connection may only read and the request would change something.
  */
 export type NoteTurnProblem =
-  | Exclude<OwnAiCheckProblem, "reading" | "partly-checked" | "changed" | "evidence-unkept">
+  | Exclude<
+      OwnAiCheckProblem,
+      | "reading"
+      | "partly-checked"
+      | "changed"
+      | "evidence-unkept"
+      | "sign-in-unshared"
+      | "sign-in-oauth"
+    >
   | "read-only"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"

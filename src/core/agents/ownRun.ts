@@ -1,7 +1,7 @@
 /**
  * A check the User pressed with no model set up, run on their own command-line AI in the background
- * (ADR-0032, #3606, #3639): one run of the agent, Claude Code or Codex, with no window opened and no
- * chat kept in its app, given IncarnaMind's server with a grant for that Note and the check's Tools
+ * (ADR-0032, #3606, #3639, #3967): one run of the agent, Claude Code, Codex, or OpenCode, with no
+ * window opened and no chat kept in its app, given IncarnaMind's server with a grant for that Note
  * alone (./askedChecks), which goes when the run ends, however it ends. Its marks land as they do
  * from the link route; the windows hear how it ended. An agent that can't run it so, or no agent at
  * all, leaves the check to the link.
@@ -57,7 +57,13 @@ const MOST_RUNS = 4;
 /** How long a Note's check may take, all its runs together: as long as the User is told one may. */
 const CHECK_MS = 15 * 60_000;
 /** Endings no further run gets past, and so the first the User is told of. */
-const HALTING: readonly OwnAiFailure[] = ["signed-out", "billing", "plan-limit"];
+const HALTING: readonly OwnAiFailure[] = [
+  "signed-out",
+  "sign-in-oauth",
+  "sign-in-unshared",
+  "billing",
+  "plan-limit",
+];
 
 const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   "signed-out": "signed-out",
@@ -72,7 +78,6 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
-  // A check's sealed run registers no hook and excludes OpenCode.
   update: "failed",
   "bad-config": "failed",
   "tools-unavailable": "failed",
@@ -82,6 +87,8 @@ const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   unmoved: "failed",
   other: "failed",
   "too-much": "too-much",
+  "sign-in-unshared": "sign-in-unshared",
+  "sign-in-oauth": "sign-in-oauth",
 };
 
 export interface OwnAiChecksOptions {
@@ -97,7 +104,12 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
-  ): { launch: AgentLaunch; end(): Promise<void> };
+    withdrawAsk?: boolean,
+  ): {
+    launch: AgentLaunch;
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    end(): Promise<void>;
+  };
   replyCheckGrant?(
     pairingId: string,
     turnId: string,
@@ -106,7 +118,11 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
-  ): { launch: AgentLaunch; end(): Promise<void> };
+  ): {
+    launch: AgentLaunch;
+    waitForToolsListed?(signal: AbortSignal): Promise<void>;
+    end(): Promise<void>;
+  };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
   /**
@@ -153,7 +169,9 @@ type CheckTarget =
 
 /** The command line a pairing's agent runs on, if IncarnaMind can start it for a check. */
 export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
-  pairing.client === "claude-code" || pairing.client === "codex" ? pairing.client : null;
+  pairing.client === "claude-code" || pairing.client === "codex" || pairing.client === "opencode"
+    ? pairing.client
+    : null;
 
 export function createOwnAiChecks(options: OwnAiChecksOptions) {
   const running = new Map<
@@ -192,7 +210,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       if (!(await runner.installed(client))) continue;
       // Nothing of the User's agent is started, its `--version` included, before the consent.
       if (!(await options.consented(pairing))) continue;
-      const status = await runner.status(client);
+      const status = await runner.status(client, "check");
       if (status.kind === "ready") return { pairing, client };
       if (status.kind === "missing" || status.kind === "unsupported") continue;
       if (status.kind === "signed-out") return { kind: "problem", pairing, problem: "signed-out" };
@@ -320,6 +338,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     let live = 0;
     let firstEnd: OwnAiEnd | null = null;
     let failed: OwnAiFailure | null = null;
+    let failedProvider: string | undefined;
     const rank = (reason: OwnAiFailure) => {
       const at = HALTING.indexOf(reason);
       return at < 0 ? HALTING.length : at;
@@ -422,27 +441,33 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       // A check that judged every sentence is done whatever limit ended its runs, its own clock
       // too; one stopped part way keeps the marks that landed, and its line says so (#3955).
       const marked = marks ? { marked: true as const } : {};
-      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked"> = lost
-        ? { outcome: "failed", problem: lost }
-        : signal.aborted && !outOfTime()
-          ? { outcome: "stopped", problem: null }
-          : landed && judgedAll()
-            ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-            : outOfTime()
-              ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
-              : failed
-                ? { outcome: "failed", problem: PROBLEM_OF[failed], ...marked }
-                : landed && anyRefused
+      const outcome: Pick<OwnAiCheckEnd, "outcome" | "problem" | "unkept" | "marked" | "provider"> =
+        lost
+          ? { outcome: "failed", problem: lost }
+          : signal.aborted && !outOfTime()
+            ? { outcome: "stopped", problem: null }
+            : landed && judgedAll()
+              ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+              : outOfTime()
+                ? { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked }
+                : failed
                   ? {
                       outcome: "failed",
-                      problem: "partly-checked",
-                      ...(notChecked > 0 && { unkept: notChecked }),
+                      problem: PROBLEM_OF[failed],
+                      ...marked,
+                      ...(failedProvider !== undefined && { provider: failedProvider }),
                     }
-                  : landed
-                    ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
-                    : anyRefused
-                      ? { outcome: "failed", problem: refusedProblem ?? "failed" }
-                      : { outcome: "failed", problem: "no-marks" };
+                  : landed && anyRefused
+                    ? {
+                        outcome: "failed",
+                        problem: "partly-checked",
+                        ...(notChecked > 0 && { unkept: notChecked }),
+                      }
+                    : landed
+                      ? { outcome: "landed", problem: null, ...(unkept > 0 && { unkept }) }
+                      : anyRefused
+                        ? { outcome: "failed", problem: refusedProblem ?? "failed" }
+                        : { outcome: "failed", problem: "no-marks" };
       if (!begun) {
         // Nothing reached the agent's model. One that can't be held to IncarnaMind's Tools as it
         // is leaves the check to the link with nothing said; any other says why in the press's line.
@@ -451,7 +476,12 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           told({ kind: "link" });
         } else {
           options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
-          told({ kind: "problem", pairing, problem: outcome.problem ?? "failed" });
+          told({
+            kind: "problem",
+            pairing,
+            problem: outcome.problem ?? "failed",
+            ...(outcome.provider !== undefined && { provider: outcome.provider }),
+          });
         }
         return;
       }
@@ -480,7 +510,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       const first = runs === 1;
       const runStop = new AbortController();
       const runStopped = () => stopped() || runStop.signal.aborted;
-      // Each run gets its own grant so a late repeated refusal aborts ONLY that run (#3961).
+      // Each run gets its own grant so a late repeated refusal aborts ONLY that run (#3961), and an
+      // OpenCode run waits for its own Tools to be listed, never a sibling's (#3967).
       const onRunRepeated: NonNullable<CheckRun["onRepeated"]> = (detail) => {
         anyRefused = true;
         refusedProblem ??= detail?.cause ?? "failed";
@@ -506,6 +537,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               called,
               onRunRepeated,
               runPrefix,
+              first,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
@@ -517,6 +549,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         .run({
           client,
           server: runGrant.launch,
+          ...(runGrant.waitForToolsListed && { waitForToolsListed: runGrant.waitForToolsListed }),
           tools: CHECK_RUN_TOOLS,
           instructions: share ? NOTE_INSTRUCTIONS : INSTRUCTIONS,
           prompt,
@@ -553,6 +586,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
             (failed === null || rank(end.reason) < rank(failed))
           ) {
             failed = end.reason;
+            failedProvider = end.provider;
           }
           if (
             live === 0 &&

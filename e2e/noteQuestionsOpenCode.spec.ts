@@ -203,11 +203,12 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
       noteInView: true,
       allowInView: true,
     });
-    await expect(consent).toContainText("start OpenCode on this computer when you ask in a note");
+    await expect(consent).toContainText(
+      "start OpenCode on this computer when you press Check or ask in a note",
+    );
     await expect(consent.getByTestId("consent-opencode-note")).toHaveText(
       "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
     );
-    await expect(consent).not.toContainText("press Check");
     await expect(consent).not.toContainText("call help");
     await expect(consent).toContainText("OpenCode keeps each conversation on this computer");
     await expect(consent).toContainText("your global OpenCode configuration");

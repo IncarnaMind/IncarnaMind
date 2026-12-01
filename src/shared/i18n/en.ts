@@ -8670,7 +8670,7 @@ export const en = {
   "consent.flow.hosted-agents.purpose":
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
   "consent.flow.hosted-agents.purpose.opencode":
-    "start OpenCode on this computer when you ask in a note",
+    "start OpenCode on this computer when you press Check or ask in a note",
   "consent.flow.agent-install": "Install Claude Code",
   "consent.flow.agent-install.purpose":
     "download and install Claude Code from Anthropic into your user folder",
@@ -8685,7 +8685,7 @@ export const en = {
     "Downloads and installs Claude Code from Anthropic into your user folder.",
   "agents.install.short": "Install",
   "agents.install.jobs.title": "Background note checks",
-  "agents.install.jobs.detail": "Needs Claude Code or Codex on this computer.",
+  "agents.install.jobs.detail": "Needs Claude Code, Codex, or OpenCode on this computer.",
   "agents.install.progress.title": "Installing Claude Code…",
   "agents.install.progress.detail":
     "Running Anthropic’s installer into {directory}. This usually takes under a minute.",
@@ -9642,6 +9642,8 @@ export const en = {
     "{agent} didn’t answer on this computer, so the check didn’t start. Try again.",
   "agents.ownCheck.problem.plan-limit":
     "{agent} stopped: your Claude plan or API key has reached its limit. Try again later.",
+  "agents.ownCheck.problem.plan-limit.other":
+    "{agent} stopped: your plan or API key has reached its limit. Try again later.",
   "agents.ownCheck.problem.billing":
     "{agent} stopped: its account can’t be billed. Check its billing, then try again.",
   "agents.ownCheck.problem.compaction":
@@ -9687,6 +9689,11 @@ export const en = {
   // A check that kept more than a run may, or one that stopped after some of its marks landed (#3955).
   "agents.ownCheck.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one check, so the check stopped. Try again.",
+  // A sealed check gets the agent's keys only: an OAuth sign-in renewed in it would leave the agent's own dead (#3967).
+  "agents.ownCheck.problem.sign-in-unshared":
+    "{agent} couldn’t pass its sign-in to the check, so the check didn’t start. Try again.",
+  "agents.ownCheck.problem.sign-in-oauth":
+    "A check can’t use this {provider} sign-in. Add an API key for it in {agent}, then Check again.",
   "agents.ownCheck.marksStay": "{why} The sentences it checked keep their marks.",
   "agents.ownCheck.problem.unavailable":
     "Couldn’t reach your AI to run this check. Connect it in Settings and try again.",

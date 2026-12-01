@@ -74,8 +74,8 @@ describe("OpenCode connect/consent disclosure and NoteModelChoice copy", () => {
         ),
       ).toBe(
         language === "en"
-          ? "start OpenCode on this computer when you ask in a note"
-          : "在你于笔记底部提问时，在这台电脑上启动 OpenCode",
+          ? "start OpenCode on this computer when you press Check or ask in a note"
+          : "在你点“核对”或在笔记底部提问时，在这台电脑上启动 OpenCode",
       );
       expect(
         consentPurposeKey({

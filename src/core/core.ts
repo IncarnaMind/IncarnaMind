@@ -7828,8 +7828,17 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     askable: (mindId) => agents.askable(mindId),
-    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix) =>
-      agents.checkGrant(pairingId, mindId, stopped, share, called, onRepeated, runPrefix),
+    checkGrant: (pairingId, mindId, stopped, share, called, onRepeated, runPrefix, withdrawAsk) =>
+      agents.checkGrant(
+        pairingId,
+        mindId,
+        stopped,
+        share,
+        called,
+        onRepeated,
+        runPrefix,
+        withdrawAsk,
+      ),
     replyCheckGrant: (pairingId, turnId, scopeMindId, stopped, called, onRepeated, runPrefix) =>
       agents.replyCheckGrant(
         pairingId,

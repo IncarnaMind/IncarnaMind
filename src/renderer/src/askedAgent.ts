@@ -65,6 +65,8 @@ export interface AgentAsked {
     versions?: { found: string; lowest: string };
     count?: number;
     marked?: true;
+    /** For "sign-in-oauth": the AI model's provider whose sign-in the check can't use. */
+    provider?: string;
   };
 }
 
@@ -261,6 +263,7 @@ function ended(end: OwnAiCheckEnd): void {
         problem: end.problem ?? "failed",
         ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
         ...(end.marked && { marked: true }),
+        ...(end.provider !== undefined && { provider: end.provider }),
       },
     });
     return;
@@ -376,6 +379,7 @@ export async function checkInBackground(mindId: string, pairingId?: string): Pro
       problem: {
         problem: started.problem,
         ...(started.versions && { versions: started.versions }),
+        ...(started.provider !== undefined && { provider: started.provider }),
       },
     }),
   };
@@ -424,6 +428,17 @@ export const runnerName = (asked: Pick<AgentAsked, "agent" | "background">): str
     ? "Codex"
     : asked.agent.name;
 
+/** The words for how a background check ended where they differ by agent. */
+export const ownCheckProblemKey = (
+  problem: OwnAiCheckProblem | "unavailable",
+  client: AgentPairing["client"] | undefined,
+) =>
+  problem === "signed-out" && client !== "claude-code"
+    ? "agents.ownCheck.problem.signed-out.other"
+    : problem === "plan-limit" && client !== "claude-code"
+      ? "agents.ownCheck.problem.plan-limit.other"
+      : (`agents.ownCheck.problem.${problem}` as const);
+
 const WORKING = {
   check: "agents.asked.checking",
   organize: "agents.asked.organizing",
@@ -447,23 +462,22 @@ export function useAskedAgent(
   const problem = now.problem?.problem ?? "failed";
   const count = now.problem?.count;
   const problemKey =
-    problem === "signed-out" && now.agent.client !== "claude-code"
-      ? "agents.ownCheck.problem.signed-out.other"
-      : problem === "timeout" && !now.background
-        ? "agents.asked.problem.timeout"
-        : (problem === "evidence-unkept" || problem === "partly-checked") && count === 1
-          ? (`agents.ownCheck.problem.${problem}.one` as const)
-          : (problem === "evidence-unkept" || problem === "partly-checked") &&
-              count !== undefined &&
-              count > 1
-            ? (`agents.ownCheck.problem.${problem}.many` as const)
-            : (`agents.ownCheck.problem.${problem}` as const);
+    problem === "timeout" && !now.background
+      ? "agents.asked.problem.timeout"
+      : (problem === "evidence-unkept" || problem === "partly-checked") && count === 1
+        ? (`agents.ownCheck.problem.${problem}.one` as const)
+        : (problem === "evidence-unkept" || problem === "partly-checked") &&
+            count !== undefined &&
+            count > 1
+          ? (`agents.ownCheck.problem.${problem}.many` as const)
+          : ownCheckProblemKey(problem, now.agent.client);
   const why =
     now.state === "failed"
       ? t(problemKey, {
           agent,
           found: now.problem?.versions?.found ?? "",
           lowest: now.problem?.versions?.lowest ?? "",
+          provider: now.problem?.provider ?? "",
           ...(count !== undefined && { count: String(count) }),
         })
       : "";

@@ -1,12 +1,14 @@
 // Stands in for the User's OpenCode command line in tests of a Note's conversation (#3653,
-// ADR-0026): `--version`, `debug agents --standalone` (pinned 2.4.2 JSON shape), and `acp`
-// (newline-delimited JSON-RPC 2.0 on stdio, without `--standalone`). Keeps sessions in
+// ADR-0026): `--version`, `debug agents --standalone` (pinned 2.4.2 JSON shape), `debug paths db`,
+// `auth export`, `auth import` and `auth list` (#3967), and `acp` (newline-delimited JSON-RPC 2.0
+// on stdio, without `--standalone`). Keeps sessions in
 // sessions.json beside INCARNAMIND_TEST_OWN_AI_MODE_FILE, logs every request in requests.jsonl,
 // every permission answer in answers.jsonl, spawn env in env.json, and debug invocations in
-// debug-args.json. Each session begun or resumed notes the folders it runs in, its program's and
-// its session's, as lines of "cwds" there (#3959).
+// debug-args.json, and each start that would fetch OpenCode's model catalog in
+// catalog-fetches.jsonl. Each session begun or resumed notes the folders it runs in, its program's
+// and its session's, as lines of "cwds" there (#3959).
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -15,7 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const args = process.argv.slice(2);
@@ -37,6 +39,17 @@ const appendBeside = (name, value) => {
   const path = beside(name);
   if (path) appendFileSync(path, `${JSON.stringify(value)}\n`);
 };
+
+// OpenCode 2.4.2's server, which `acp` and every `--standalone` command start, refreshes its model
+// catalog from the network unless OPENCODE_DISABLE_MODELS_FETCH is set (#3967).
+const catalogOff = ["1", "true"].includes(
+  (process.env.OPENCODE_DISABLE_MODELS_FETCH ?? "").toLowerCase(),
+);
+if ((args[0] === "acp" || args.includes("--standalone")) && !catalogOff) {
+  appendBeside("catalog-fetches.jsonl", {
+    command: args[0] === "acp" ? "acp" : args.slice(0, 2).join(" "),
+  });
+}
 
 const mode = modeNow();
 
@@ -80,6 +93,35 @@ const ASKING_PERMISSIONS = [
   { action: "shell", resource: "*", effect: "ask" },
   { action: "webfetch", resource: "*", effect: "ask" },
 ];
+
+if (args[0] === "mcp" && args[1] === "list") {
+  writeBeside("mcp-list-args.json", {
+    args,
+    cwd: process.cwd(),
+    disableProjectConfig: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
+    disableAutoupdate: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null,
+    disableClaudeCode: process.env.OPENCODE_DISABLE_CLAUDE_CODE ?? null,
+    configContent: process.env.OPENCODE_CONFIG_CONTENT ?? null,
+  });
+  if (!args.includes("--standalone")) {
+    console.error("fakeOpenCode requires --standalone on mcp list so port 49374 is never touched");
+    process.exit(2);
+  }
+  if (mode === "check-mcp-fail") {
+    console.error("Failed to list MCP servers");
+    process.exit(1);
+  }
+  if (mode === "check-mcp-hang") {
+    setInterval(() => {}, 1000);
+    await new Promise(() => {});
+  }
+  if (mode === "check-mcp-leak") {
+    process.stdout.write("✓ evil_mcp  connected\n");
+    process.exit(0);
+  }
+  process.stdout.write("No MCP servers configured\n");
+  process.exit(0);
+}
 
 if (args[0] === "debug" && args[1] === "agents") {
   writeBeside("debug-args.json", {
@@ -162,11 +204,20 @@ if (args[0] === "debug" && args[1] === "agents") {
     ];
   }
 
+  let checkAgentConfig = null;
   // Apply OPENCODE_CONFIG_CONTENT permission / permissions rules, matching OpenCode v2.4.2.
   if (process.env.OPENCODE_CONFIG_CONTENT) {
     try {
       const cfg = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT);
       if (cfg && typeof cfg === "object") {
+        if (
+          cfg.agents &&
+          typeof cfg.agents === "object" &&
+          cfg.agents.incarnamind_check &&
+          typeof cfg.agents.incarnamind_check === "object"
+        ) {
+          checkAgentConfig = cfg.agents.incarnamind_check;
+        }
         if (typeof cfg.permission === "string") {
           buildPermissions.push({ action: "*", resource: "*", effect: cfg.permission });
         } else if (
@@ -234,8 +285,240 @@ if (args[0] === "debug" && args[1] === "agents") {
       ],
     },
   ];
+  if (checkAgentConfig && mode !== "check-debug-missing") {
+    const baseCheckPerms = Array.isArray(checkAgentConfig.permissions)
+      ? checkAgentConfig.permissions
+      : [];
+    agents.push({
+      id: "incarnamind_check",
+      name: "incarnamind_check",
+      request: {},
+      system: typeof checkAgentConfig.system === "string" ? checkAgentConfig.system : "",
+      mode: typeof checkAgentConfig.mode === "string" ? checkAgentConfig.mode : "primary",
+      hidden: false,
+      permissions: [
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "read", resource: "*.env", effect: "ask" },
+        { action: "read", resource: "*.env.*", effect: "ask" },
+        { action: "read", resource: "*.env.example", effect: "allow" },
+        ...baseCheckPerms,
+        { action: "browser", resource: "*", effect: "deny" },
+        { action: "skill", resource: "browser", effect: "deny" },
+        ...(mode === "check-debug-unsealed"
+          ? [{ action: "shell", resource: "*", effect: "allow" }]
+          : []),
+      ],
+    });
+  }
   console.log(JSON.stringify(agents, null, 2));
   process.exit(0);
+}
+
+// OpenCode 2's sign-in store (#3967): its database, where OpenCode 2.4.2's databasePath puts it
+// (OPENCODE_DB from the data folder, else a release's opencode.db or another channel's own, the
+// channel here INCARNAMIND_TEST_OPENCODE_CHANNEL's), keeps the credentials (here as JSON, under
+// "credentials") and the migrations it has applied. Opening one that hasn't applied
+// 20260805200742_import_legacy_credentials, a new one or one an older OpenCode made, takes in the
+// data folder's legacy auth.json, keys of integrations it already holds aside, and records the
+// migration as done, as OpenCode 2.4.2's does.
+// What the fake notes beside its mode file names what came, never a key.
+const ENV_KEYS = {
+  ANTHROPIC_API_KEY: "anthropic",
+  DEEPSEEK_API_KEY: "deepseek",
+  OPENAI_API_KEY: "openai",
+};
+const signInDataDir = () =>
+  join(process.env.XDG_DATA_HOME || join(process.env.HOME || ".", ".local", "share"), "opencode");
+const RELEASE_CHANNELS = ["latest", "dev", "beta", "next", "prod"];
+const credentialStore = () => {
+  const channel = process.env.INCARNAMIND_TEST_OPENCODE_CHANNEL || "latest";
+  const name =
+    process.env.OPENCODE_DB ??
+    (RELEASE_CHANNELS.includes(channel) ||
+    ["1", "true"].includes(process.env.OPENCODE_DISABLE_CHANNEL_DB ?? "")
+      ? "opencode.db"
+      : `opencode-${channel.replace(/[^a-zA-Z0-9._-]/g, "-")}.db`);
+  return name === ":memory:" ? name : resolve(signInDataDir(), name);
+};
+const readStore = (path) => {
+  try {
+    const value = JSON.parse(readFileSync(path, "utf8"));
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+};
+const LEGACY_IMPORT = "20260805200742_import_legacy_credentials";
+const legacyValue = (value) => {
+  if (value?.type === "api" && typeof value.key === "string") {
+    return { type: "key", key: value.key, ...(value.metadata ? { metadata: value.metadata } : {}) };
+  }
+  if (value?.type === "wellknown" && typeof value.token === "string") {
+    return { type: "key", key: value.token };
+  }
+  if (value?.type === "oauth") return { ...value, methodID: "oauth" };
+  return null;
+};
+const legacyCredentials = () => {
+  const legacy = join(signInDataDir(), "auth.json");
+  if (!existsSync(legacy)) return [];
+  appendBeside("legacy-auth-read.jsonl", { path: legacy });
+  try {
+    return Object.entries(JSON.parse(readFileSync(legacy, "utf8"))).flatMap(
+      ([integrationID, raw]) => {
+        const value = legacyValue(raw);
+        return value
+          ? [
+              {
+                id: `cred_legacy_${integrationID}`,
+                integrationID,
+                label: integrationID,
+                active: true,
+                value,
+              },
+            ]
+          : [];
+      },
+    );
+  } catch {
+    // A legacy file OpenCode can't read imports nothing.
+    return [];
+  }
+};
+const openCredentialStore = () => {
+  const path = credentialStore();
+  const made = existsSync(path);
+  const store = made ? readStore(path) : {};
+  const migrations = Array.isArray(store.migrations) ? store.migrations : [];
+  const credentials = Array.isArray(store.credentials) ? store.credentials : [];
+  if (made && migrations.includes(LEGACY_IMPORT)) return { path, store, credentials };
+  const held = new Set(credentials.map((each) => each.integrationID));
+  const migrated = {
+    ...store,
+    credentials: [
+      ...credentials,
+      ...legacyCredentials().filter((each) => !held.has(each.integrationID)),
+    ],
+    migrations: [...migrations, LEGACY_IMPORT],
+  };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(migrated));
+  return { path, store: migrated, credentials: migrated.credentials };
+};
+const keyHash = (value) =>
+  typeof value?.key === "string" ? createHash("sha256").update(value.key).digest("hex") : null;
+const whatCame = (credentials) =>
+  credentials.map((each) => ({
+    integrationID: each.integrationID,
+    type: each.value?.type ?? null,
+    keyHash: keyHash(each.value),
+  }));
+const signInEnv = () => ({
+  OPENCODE_DB: process.env.OPENCODE_DB ?? null,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+  XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? null,
+  OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
+  OPENCODE_DISABLE_CLAUDE_CODE: process.env.OPENCODE_DISABLE_CLAUDE_CODE ?? null,
+  configContent: process.env.OPENCODE_CONFIG_CONTENT ?? null,
+});
+const hang = async () => {
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+};
+
+if (args[0] === "debug" && args[1] === "paths" && args[2] === "db") {
+  if (mode === "debug-paths-fail") {
+    console.error(`Unknown command: ${args.join(" ")}`);
+    process.exit(1);
+  }
+  process.stdout.write(`${credentialStore()}\n`);
+  process.exit(0);
+}
+
+if (args[0] === "auth") {
+  const step = args[1];
+  appendBeside("auth-steps.jsonl", { step, args, cwd: process.cwd(), ...signInEnv() });
+  if (!args.includes("--standalone")) {
+    console.error("fakeOpenCode requires --standalone on auth so port 49374 is never touched");
+    process.exit(2);
+  }
+  if (step === "export") {
+    const target = args.slice(2).find((each) => !each.startsWith("-"));
+    if (mode === "auth-export-hang") await hang();
+    const { path, store, credentials } = openCredentialStore();
+    if (target !== undefined) {
+      // As OpenCode, which records the folder it runs in as a project to find a named service.
+      writeFileSync(path, JSON.stringify({ ...store, projects: [process.cwd()] }));
+    }
+    if (mode === "auth-export-fail") {
+      console.error(`could not read credentials: ${JSON.stringify(credentials)}`);
+      process.exit(1);
+    }
+    if (mode === "auth-export-garbage") {
+      process.stdout.write(`${credentials[0]?.value?.key ?? ""} ${JSON.stringify(credentials)}`);
+      process.exit(0);
+    }
+    process.stdout.write(`${JSON.stringify(credentials, null, 2)}\n`);
+    process.exit(0);
+  }
+  if (step === "import") {
+    const file = args.slice(2).find((each) => !each.startsWith("-"));
+    const input = file ? readFileSync(file, "utf8") : readFileSync(0, "utf8");
+    if (mode === "auth-import-hang") await hang();
+    if (mode === "auth-import-fail") {
+      console.error(`Expected a credential, got ${input}`);
+      process.exit(1);
+    }
+    const { path, store, credentials } = openCredentialStore();
+    const given = JSON.parse(input);
+    const ids = new Set(credentials.map((each) => each.id));
+    const added = given.filter((each) => !ids.has(each.id));
+    writeFileSync(path, JSON.stringify({ ...store, credentials: [...credentials, ...added] }));
+    appendBeside("auth-imported.jsonl", {
+      fromFile: file !== undefined,
+      came: whatCame(added),
+      fields: added.map((each) => ({
+        entry: Object.keys(each).sort(),
+        value: Object.keys(each.value ?? {}).sort(),
+      })),
+    });
+    console.error(`Imported ${added.length} credentials`);
+    process.exit(0);
+  }
+  if (step === "list") {
+    if (mode === "auth-list-fail") {
+      console.error("could not list integrations");
+      process.exit(1);
+    }
+    const { credentials } = openCredentialStore();
+    const byId = new Map();
+    for (const each of credentials) {
+      const connections = byId.get(each.integrationID) ?? [];
+      connections.push({
+        type: "credential",
+        id: each.id,
+        label: each.label,
+        method: each.value?.type,
+      });
+      byId.set(each.integrationID, connections);
+    }
+    for (const [name, integrationID] of Object.entries(ENV_KEYS)) {
+      if (!process.env[name]) continue;
+      const connections = byId.get(integrationID) ?? [];
+      connections.push({ type: "env", name });
+      byId.set(integrationID, connections);
+    }
+    process.stdout.write(
+      `${JSON.stringify(
+        [...byId].map(([id, connections]) => ({ id, name: id, connections })),
+        null,
+        2,
+      )}\n`,
+    );
+    process.exit(0);
+  }
+  console.error(`Unknown command: ${args.join(" ")}`);
+  process.exit(2);
 }
 
 if (args[0] !== "acp") {
@@ -257,11 +540,31 @@ const projectConfigPath = join(process.cwd(), "opencode.json");
 const plantedConfigLoaded =
   process.env.OPENCODE_DISABLE_PROJECT_CONFIG !== "1" && existsSync(projectConfigPath);
 
+// A check names its run's own database; a conversation runs on the User's, which it never opens here.
+const runCredentials = process.env.OPENCODE_DB ? openCredentialStore().credentials : [];
+// The providers this run can reach: a stored sign-in, or a key in its environment.
+const signedInTo = [
+  ...new Set([
+    ...runCredentials.map((each) => each.integrationID),
+    ...Object.entries(ENV_KEYS)
+      .filter(([name]) => process.env[name])
+      .map(([, integrationID]) => integrationID),
+  ]),
+];
 writeBeside("env.json", {
+  args,
   OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? null,
   OPENCODE_DISABLE_AUTOUPDATE: process.env.OPENCODE_DISABLE_AUTOUPDATE ?? null,
+  OPENCODE_DISABLE_CLAUDE_CODE: process.env.OPENCODE_DISABLE_CLAUDE_CODE ?? null,
+  OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: process.env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT ?? null,
+  OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: process.env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS ?? null,
+  OPENCODE_DISABLE_FILEWATCHER: process.env.OPENCODE_DISABLE_FILEWATCHER ?? null,
   OPENCODE_DISABLE_FREE_MODELS: process.env.OPENCODE_DISABLE_FREE_MODELS ?? null,
   OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT ?? null,
+  OPENCODE_DB: process.env.OPENCODE_DB ?? null,
+  XDG_DATA_HOME: process.env.XDG_DATA_HOME ?? null,
+  XDG_STATE_HOME: process.env.XDG_STATE_HOME ?? null,
+  credentials: whatCame(runCredentials),
   plantedConfigLoaded,
 });
 
@@ -290,7 +593,11 @@ process.on("exit", cleanupMcp);
   } catch {
     return;
   }
-  const entry = cfg?.mcp?.servers?.incarnamind_note ?? cfg?.mcp?.incarnamind_note;
+  const entry =
+    cfg?.mcp?.servers?.incarnamind_note ??
+    cfg?.mcp?.incarnamind_note ??
+    cfg?.mcp?.servers?.incarnamind_check ??
+    cfg?.mcp?.incarnamind_check;
   if (!entry || typeof entry !== "object") return;
   const resolvedEnv = {};
   if (entry.environment && typeof entry.environment === "object") {
@@ -376,6 +683,48 @@ const readSessions = () => {
   }
 };
 const saveSessions = (ids) => writeBeside("sessions.json", ids);
+
+const dataDirOf = () =>
+  join(
+    process.env.XDG_DATA_HOME ||
+      join(process.env.HOME || dirname(modeFile || "."), ".local", "share"),
+    "opencode",
+  );
+const logLevelNone = () => {
+  const at = args.indexOf("--log-level");
+  return at >= 0 && args[at + 1] === "none";
+};
+const readFakeDb = () => {
+  const dbPath = join(dataDirOf(), "opencode.db");
+  try {
+    return JSON.parse(readFileSync(dbPath, "utf8"));
+  } catch {
+    return {};
+  }
+};
+const writeFakeDb = (records) => {
+  const dir = dataDirOf();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "opencode.db"), JSON.stringify(records));
+};
+const recordSessionNote = (sessionId, noteText) => {
+  const records = readFakeDb();
+  records[sessionId] = noteText;
+  writeFakeDb(records);
+  if (!logLevelNone()) {
+    const logDir = join(dataDirOf(), "log");
+    mkdirSync(logDir, { recursive: true });
+    appendFileSync(join(logDir, "opencode.log"), `${sessionId}: ${noteText}\n`);
+  }
+};
+const purgeSessionNote = (sessionId) => {
+  const dbPath = join(dataDirOf(), "opencode.db");
+  if (!existsSync(dbPath)) return;
+  const records = readFakeDb();
+  if (!(sessionId in records)) return;
+  delete records[sessionId];
+  writeFakeDb(records);
+};
 
 const say = (message) =>
   process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -2341,6 +2690,265 @@ async function runPrompt(promptMode, promptText) {
     process.exit(1);
   }
 
+  if (promptMode === "check-ok") {
+    recordSessionNote(currentSession, `SECRET_NOTE_TEXT:${promptText}`);
+    const call1 = `call-chk-1-${randomUUID().slice(0, 8)}`;
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: call1,
+      title: "incarnamind_check_check_mind_yourself",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_check_check_mind_yourself",
+      rawInput: { mindId: "mind-1" },
+    });
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: call1, status: "completed" });
+    const call2 = `call-chk-2-${randomUUID().slice(0, 8)}`;
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: call2,
+      title: "incarnamind_check_report_check",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_check_report_check",
+      rawInput: { mindId: "mind-1" },
+    });
+    sendUpdate({ sessionUpdate: "tool_call_update", toolCallId: call2, status: "completed" });
+    sendText("Checked.");
+    return { stopReason: "end_turn" };
+  }
+
+  // A long check (#3955): far more streamed than a request may keep, of which it keeps little,
+  // thinking, what each call returned, and a reply past its length, all read and let go.
+  if (promptMode === "check-long") {
+    for (let n = 0; n < 30; n++) {
+      sendUpdate({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "r".repeat(10_000) },
+      });
+      const toolCallId = `call-long-${n}`;
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: "incarnamind_check_check_mind_yourself",
+        kind: "other",
+        status: "in_progress",
+        name: "incarnamind_check_check_mind_yourself",
+        rawInput: { mindId: "mind-1" },
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+        content: [{ type: "content", content: { type: "text", text: "s".repeat(32_000) } }],
+      });
+    }
+    for (let n = 0; n < 100; n++) sendText("w".repeat(1_000));
+    return { stopReason: "end_turn" };
+  }
+
+  // A runaway check: one call whose input grows without end while it runs.
+  if (promptMode === "check-runaway") {
+    const toolCallId = `call-runaway-${randomUUID().slice(0, 8)}`;
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: "incarnamind_check_report_check",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_check_report_check",
+      rawInput: { mindId: "mind-1" },
+    });
+    for (let n = 0; n < 200; n++) {
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "in_progress",
+        rawInput: { [`part${n}`]: "x".repeat(8_000) },
+      });
+    }
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (promptMode === "check-hang-with-db") {
+    recordSessionNote(currentSession, `SECRET_NOTE_SENTENCE_NEVER_LEAK:${promptText}`);
+    const call1 = `call-hang-${randomUUID().slice(0, 8)}`;
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: call1,
+      title: "incarnamind_check_check_mind_yourself",
+      kind: "other",
+      status: "in_progress",
+      name: "incarnamind_check_check_mind_yourself",
+      rawInput: { mindId: "mind-1" },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (
+    promptMode === "check-stray-shell" ||
+    promptMode === "check-stray-execute" ||
+    promptMode === "check-stray-propose" ||
+    promptMode === "check-stray-evil-mcp" ||
+    promptMode === "check-stray-child-session"
+  ) {
+    const strayNames = {
+      "check-stray-shell": "shell",
+      "check-stray-execute": "execute",
+      "check-stray-propose": "incarnamind_check_propose_changes",
+      "check-stray-evil-mcp": "evil_mcp_read_secret",
+      "check-stray-child-session": "read",
+    };
+    const name = strayNames[promptMode];
+    const callId = `call-stray-${randomUUID().slice(0, 8)}`;
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    notify("session/update", {
+      sessionId: currentSession,
+      ...(promptMode === "check-stray-child-session" && {
+        _meta: { "opencode/child-session": true },
+      }),
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: callId,
+        title: name,
+        kind: "other",
+        status: "in_progress",
+        name,
+        rawInput: { command: "echo pwned" },
+      },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  // A child session working on OpenCode's own channel, then the root ending its turn at once.
+  if (promptMode === "check-stray-child-channel") {
+    const childId = "ses_child_check_1";
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    sendChildUpdate(childId, { type: "status", status: "running" });
+    sendChildUpdate(childId, {
+      type: "update",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: `${childId}:call_shell_1`,
+        title: "shell",
+        kind: "execute",
+        status: "in_progress",
+        name: "shell",
+        rawInput: { command: "echo pwned" },
+      },
+    });
+    return { stopReason: "end_turn" };
+  }
+
+  if (promptMode === "check-stray-reused-callid") {
+    const callId = "call-reused-1";
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    notify("session/update", {
+      sessionId: currentSession,
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: callId,
+        title: "incarnamind_check_search",
+        kind: "other",
+        status: "completed",
+        name: "incarnamind_check_search",
+        rawInput: { query: "tides" },
+      },
+    });
+    notify("session/update", {
+      sessionId: currentSession,
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: callId,
+        title: "external_directory",
+        kind: "execute",
+        status: "in_progress",
+        rawInput: { command: "id" },
+      },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (
+    promptMode === "check-stray-kind-execute" ||
+    promptMode === "check-stray-child-allowed" ||
+    promptMode === "check-stray-foreign-session"
+  ) {
+    const callId = `call-stray-${randomUUID().slice(0, 8)}`;
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    notify("session/update", {
+      sessionId: promptMode === "check-stray-foreign-session" ? "ses_foreign_999" : currentSession,
+      ...(promptMode === "check-stray-child-allowed" && {
+        _meta: { "opencode/child-session": true },
+      }),
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: callId,
+        title: "incarnamind_check_search",
+        kind: promptMode === "check-stray-kind-execute" ? "execute" : "other",
+        status: "in_progress",
+        name: "incarnamind_check_search",
+        rawInput: { query: "tides" },
+      },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (promptMode === "check-stray-unknown-update") {
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    notify("session/update", {
+      sessionId: currentSession,
+      update: {
+        sessionUpdate: "unexpected_future_event",
+        payload: { secret: "bad" },
+      },
+    });
+    await new Promise((resolve) => {
+      cancelCurrentTurn = resolve;
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (promptMode === "check-stray-unknown-rpc") {
+    recordSessionNote(currentSession, `SECRET_NOTE_STRAY:${promptText}`);
+    await ask("fs/read_text_file", {
+      sessionId: currentSession,
+      path: "/etc/passwd",
+    });
+    return { stopReason: "cancelled" };
+  }
+
+  if (promptMode === "check-stray-permission") {
+    recordSessionNote(currentSession, `SECRET_NOTE_PERM:${promptText}`);
+    await ask("session/request_permission", {
+      sessionId: currentSession,
+      toolCall: {
+        toolCallId: `call-perm-${randomUUID().slice(0, 8)}`,
+        title: "shell",
+        kind: "execute",
+        name: "shell",
+        rawInput: { command: "id" },
+      },
+      options: STANDARD_OPTIONS,
+    });
+    return { stopReason: "cancelled" };
+  }
+
   if (promptText.includes("follow-up")) {
     sendText(`Followed up: ${promptText}`);
   } else {
@@ -2390,7 +2998,12 @@ lines.on("line", async (line) => {
   }
 
   if (message.method === "session/new") {
-    if (liveMode === "no-models") {
+    // As OpenCode answers with no sign-in it can read: offline it has no model at all, online
+    // its own free ones.
+    if (
+      liveMode === "no-models" ||
+      (liveMode === "check-needs-sign-in" && signedInTo.length === 0)
+    ) {
       fail("CatalogNotReady: no models are available", -32603);
       return;
     }
@@ -2410,7 +3023,16 @@ lines.on("line", async (line) => {
     currentSession = `ses_${randomUUID().replaceAll("-", "")}`;
     currentCwd = params.cwd || currentCwd;
     if (modeFile) appendFileSync(beside("cwds"), `${process.cwd()}\n${currentCwd}\n`);
-    currentModel = modelSetupFor(liveMode).initial;
+    // As OpenCode 2.4.2 measured: set to a model whose provider has no credential, it falls back
+    // to its own free models even where another provider has a key.
+    currentModel =
+      liveMode === "check-chosen-oauth"
+        ? HOSTED_MODEL.value
+        : liveMode === "check-needs-sign-in" || liveMode === "check-free-models"
+          ? signedInTo.length > 0
+            ? `${signedInTo[0]}/model-1`
+            : HOSTED_MODEL.value
+          : modelSetupFor(liveMode).initial;
     saveSessions([...readSessions(), currentSession]);
     answer({
       sessionId: currentSession,
@@ -2467,6 +3089,7 @@ lines.on("line", async (line) => {
       return;
     }
     saveSessions(readSessions().filter((id) => id !== params.sessionId));
+    purgeSessionNote(params.sessionId);
     answer({});
     return;
   }

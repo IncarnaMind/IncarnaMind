@@ -833,6 +833,8 @@ export interface AgentAnswer {
 export interface AgentAccess {
   /** Result-size bound for the connected AI program (#3941). */
   readonly resultBound?: ResultBound;
+  /** The Tools a run's grant lets it call; every Tool when absent. */
+  readonly tools?: readonly AgentToolName[];
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
   readPassages(input: AgentReadInput): Promise<AgentReadResult>;
   cite(input: AgentCiteInput): Promise<AgentCiteResult>;
@@ -4226,7 +4228,7 @@ export function createAgentAccess(
 
   /**
    * The Note (or reply check target, #3889) a check by the agent's own model takes: one it wrote,
-   * or one the User asked it to check.
+   * the Note its conversation is in (#3967), or one the User asked it to check.
    */
   const noteToCheck = (pairing: AdmittedPairing, mindId: unknown): Mind => {
     if (grant?.kind === "check") {
@@ -4238,6 +4240,9 @@ export function createAgentAccess(
         return { ...scopeMind, id: grant.mindId };
       }
       return mindInScope(pairing, grant.mindId);
+    }
+    if (grant?.kind === "conversation" && mindId === grant.front.mindId) {
+      return mindInScope(pairing, grant.front.mindId);
     }
     return typeof mindId === "string" && deps.askedChecks.holds(pairing.id, mindId)
       ? mindInScope(pairing, text(mindId, "mindId", 200))
@@ -5147,6 +5152,7 @@ export function createAgentAccess(
 
   return {
     resultBound: bound,
+    ...(grant && { tools: grant.tools }),
     search(input, signal) {
       const query = typeof input?.query === "string" ? input.query : "";
       return call<AgentSearchResult>("search", query, [READ_DOCUMENTS], async (pairing) => {

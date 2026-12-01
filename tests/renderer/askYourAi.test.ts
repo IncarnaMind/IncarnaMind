@@ -1022,6 +1022,38 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     },
   );
 
+  // protects=a check whose model needs an OAuth sign-in names that provider and the key to add, and one whose sign-in couldn't be handed over never says the User isn't signed in, in both languages (#3967); fails_when=the provider is missing from the words, or a failed hand-over reads as signed out
+  test.each([
+    [
+      "sign-in-oauth",
+      "en",
+      "A check can’t use this OpenAI sign-in. Add an API key for it in OpenCode, then Check again.",
+    ],
+    [
+      "sign-in-oauth",
+      "zh-CN",
+      "核对无法使用这种 OpenAI 登录。在 OpenCode 中添加 OpenAI 的 API 密钥，再点“再次核对”。",
+    ],
+    [
+      "sign-in-unshared",
+      "en",
+      "OpenCode couldn’t pass its sign-in to the check, so the check didn’t start. Try again.",
+    ],
+    ["sign-in-unshared", "zh-CN", "OpenCode 未能把登录信息交给这次核对，核对没有开始。再试一次。"],
+  ] as const)("a check ended by %s says so in %s", async (problem, language, words) => {
+    const opencode = pairing("OpenCode", "opencode");
+    user(NO_MODEL, [opencode], language);
+    bridge.background = {
+      kind: "problem",
+      pairing: opencode,
+      problem,
+      ...(problem === "sign-in-oauth" && { provider: "OpenAI" }),
+    };
+    expect(await askToCheck(MIND)).toBe(true);
+    const { part } = await askedLine();
+    expect(part("checks-asked")?.textContent).toBe(words);
+  });
+
   // protects=the Chinese words for an AI that never came; fails_when=Chinese gets English words
   test("says it in Chinese too", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
