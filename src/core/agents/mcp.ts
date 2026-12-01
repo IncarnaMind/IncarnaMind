@@ -602,6 +602,7 @@ export function createAgentServer(
               .optional()
               .describe("read_passages parts of its whole text: ask for all at once, with plan."),
             plan: z.string().optional(),
+            noParts: z.string().optional(),
             unread,
             documentList: z.array(
               z.object({ id: z.string(), name: z.string(), kind: z.string(), notRead }),

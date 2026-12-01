@@ -62,6 +62,7 @@ import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
 import type { ConversationHears, ConversationRun, RunCall, SelectedInBlock } from "./askedChecks";
 import { CITATION_OR_HANDLE_TAG } from "./inlineCitations";
+import { ONE_READ_TOKENS } from "./readParts";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -485,8 +486,8 @@ function aboutTokens(tokens: number): string {
 /**
  * The Note's Folder, how large its Documents' whole text is and the parts it is read in, so the
  * agent can choose between a search and reading every part in its first turn, with no listing
- * before (#3970). One line whatever the Folder holds or the request asks: never its Documents'
- * names.
+ * before, or a few parts at a time when the whole is more than one read holds (#3970). One line
+ * whatever the Folder holds or the request asks: never its Documents' names.
  */
 function folderLines(folder: AgentNoteFolderParts | null): string[] {
   if (folder === null) return [];
@@ -511,6 +512,11 @@ function folderLines(folder: AgentNoteFolderParts | null): string[] {
       : `ask read_passages for parts 1 to ${whole.parts} at once with plan ${whole.plan}, no list_minds first`;
   if (whole.tokens < SMALL_FOLDER_TOKENS) {
     return [`${holds}; ${size}, small enough to read whole for any request: ${read}.${unread}`];
+  }
+  if (whole.tokens >= ONE_READ_TOKENS && whole.plan !== undefined) {
+    return [
+      `${holds}; ${size}, likely more than can be read in one go. To look up a fact, search; for a request over all of it, read its parts in order with read_passages and plan ${whole.plan}, a few at a time, and say in the answer which parts were not read.${unread}`,
+    ];
   }
   const ways =
     folder.documents === 1

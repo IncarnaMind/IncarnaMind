@@ -8911,6 +8911,7 @@ export const en = {
     "Not the whole Document: its last passage of {total} is still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
   "agents.read.left.other":
     "Not the whole Document: {count} of its {total} passages are still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
+  "agents.list.noParts": "They are too much to count into parts here: search them.",
   "agents.read.partsTooMuch":
     "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
   "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
@@ -8953,6 +8954,11 @@ export const en = {
     "Not the whole Document: the rest of it is in {parts} of plan {plan}, so read that before you write about it.",
   "agents.read.state.nextLater":
     "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}, so read both before you write about it.",
+  // Of a whole text likely more than a model reads in one go (#3970).
+  "agents.read.state.laterBeyond":
+    "Not the whole Document: the rest of it is in {parts} of plan {plan}. If you answer without them, say in the answer which parts you didn’t read.",
+  "agents.read.state.nextLaterBeyond":
+    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}. If you answer without them, say in the answer what you didn’t read.",
   "agents.read.parts.one": "part {from}",
   "agents.read.parts.other": "parts {from} to {to}",
   "agents.problem.documentChanged":
@@ -10180,7 +10186,7 @@ export const en = {
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
   "noteAsk.problem.too-long":
-    "{agent} stopped: too many Documents for its model. Ask about fewer, or pick a model that reads more.",
+    "{agent} stopped: too much text for its model. Narrow what you ask about, or pick a model that reads more.",
   "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "error.agent.meetingUnavailable": "This meeting transcript is unavailable.",

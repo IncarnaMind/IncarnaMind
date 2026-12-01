@@ -339,9 +339,14 @@ const SAYINGS = [
   ["end", wording("agents.read.state.end", {})],
   ["endAfter", wording("agents.read.state.endAfter", { parts: ".+?" })],
   ["later", wording("agents.read.state.later", { parts: ".+?", plan: PLAN })],
+  ["later", wording("agents.read.state.laterBeyond", { parts: ".+?", plan: PLAN })],
   [
     "nextLater",
     wording("agents.read.state.nextLater", { count: "\\d+", parts: ".+?", plan: PLAN }),
+  ],
+  [
+    "nextLater",
+    wording("agents.read.state.nextLaterBeyond", { count: "\\d+", parts: ".+?", plan: PLAN }),
   ],
   ["next", wording("agents.read.left.one", { total: "\\d+" })],
   ["next", wording("agents.read.left.other", { count: "\\d+", total: "\\d+" })],

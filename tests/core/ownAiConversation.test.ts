@@ -692,6 +692,114 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(tokensSaid(alone.lines[0])).toBeGreaterThanOrEqual(wide);
   });
 
+  // protects=a Folder whose whole text is likely more than a model reads in one go says so, the same whatever the request: search for a fact, and for a request over all of it read the parts in order a few at a time and say in the answer which were not read, never every part at once; each part tells the AI what the other parts are and to say so if it answers without them (#3970); fails_when=the line or a part tells the AI to read more than its model holds before it writes
+  it("tells a Folder past one read to read its parts a few at a time, as each part does", async () => {
+    const rand = random(3970);
+    const reports = Array.from({ length: 13 }, (_, at) => terminalReport(at, rand)).join("\n\n");
+    const states: string[] = [];
+    const run = runner(async (agent, request) => {
+      const folderId = request.prompt.match(/\(folderId: ([^)]+)\)/)?.[1];
+      const plan = request.prompt.match(/with read_passages and plan ([a-z0-9]+)/)?.[1];
+      const first = structured<{ documents: { state: string }[] }>(
+        await agent.callTool({ name: "read_passages", arguments: { folderId, part: 1, plan } }),
+      );
+      states.push(...first.documents.map((each) => each.state.replace(/plan [a-z0-9]+/, "plan P")));
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, harbourId, reportId, sources, ended } = await written(run.adapter);
+    await core.assignDocumentGroup(reportId, null);
+    const [added] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Terminal reports.md", reports),
+    ]);
+    if (!added) throw new Error("The reports weren't added.");
+    await core.assignDocumentGroup(added.id, harbourId);
+    const asks = [
+      "summarise every report in the Folder",
+      "what does Terminal report 3 say about fog holds?",
+      "码头报告里一共记录了多少次雾天停航？",
+    ];
+    for (const [at, words] of asks.entries()) {
+      await core.askInNote({ mindId, words });
+      await ended(at + 1);
+    }
+    const lines = run.runs.map((each) =>
+      each.prompt
+        .split("\n")
+        .find((line) => line.startsWith("Its Folder"))
+        ?.replace(/plan [a-z0-9]+/, "plan P"),
+    );
+    expect(new Set(lines).size).toBe(1);
+    expect(lines[0]).toMatch(
+      new RegExp(
+        `^Its Folder “Harbour” \\(folderId: ${harbourId}\\) holds 1 Document; its whole text is about [0-9,]+ tokens in ([2-9]) parts, likely more than can be read in one go\\. To look up a fact, search; for a request over all of it, read its parts in order with read_passages and plan P, a few at a time, and say in the answer which parts were not read\\.$`,
+      ),
+    );
+    expect(tokensSaid(lines[0])).toBeGreaterThanOrEqual(140_000);
+    const parts = Number(lines[0]?.match(/in (\d+) parts/)?.[1]);
+    expect(states).toEqual(
+      asks.map(() =>
+        translate("en", "agents.read.state.laterBeyond", {
+          parts: translate(
+            "en",
+            parts === 2 ? "agents.read.parts.one" : "agents.read.parts.other",
+            {
+              from: 2,
+              to: parts,
+            },
+          ),
+          plan: "P",
+        }),
+      ),
+    );
+  }, 120_000);
+
+  // protects=a Folder past the text a listing counts into parts says why it has none, in list_minds as in the line, and its parts, still read on asking, don't ask to be read all first: each says what the others are and to say so if the answer goes without them (#3970); fails_when=list_minds shows no parts and no reason, or a part tells the AI to read every other part before it writes
+  it("says why a Folder too large to count has no parts, and its parts don't ask to be read all first", async () => {
+    const rand = random(3970);
+    const reports = Array.from({ length: 80 }, (_, at) => terminalReport(at, rand)).join("\n\n");
+    let listed: { id: string; parts?: number; noParts?: string }[] = [];
+    const states: string[] = [];
+    let parts = 0;
+    const run = runner(async (agent, request) => {
+      const folderId = request.prompt.match(/\(folderId: ([^)]+)\)/)?.[1];
+      listed = structured<{ folders: typeof listed }>(
+        await agent.callTool({ name: "list_minds", arguments: {} }),
+      ).folders;
+      const first = structured<{ parts: number; documents: { state: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { folderId, part: 1, cited: true },
+        }),
+      );
+      parts = first.parts;
+      states.push(...first.documents.map((each) => each.state.replace(/plan [a-z0-9]+/, "plan P")));
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, mindId, harbourId, reportId, sources, ended } = await written(run.adapter);
+    await core.assignDocumentGroup(reportId, null);
+    const [added] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Terminal reports.md", reports),
+    ]);
+    if (!added) throw new Error("The reports weren't added.");
+    await core.assignDocumentGroup(added.id, harbourId);
+    await core.askInNote({ mindId, words: "summarise every report in the Folder" });
+    await ended();
+    const line = run.runs[0]?.prompt.split("\n").find((each) => each.startsWith("Its Folder"));
+    expect(line).toBe(
+      `Its Folder “Harbour” (folderId: ${harbourId}) holds 1 Document. ${translate("en", "agents.list.noParts")}`,
+    );
+    const folder = listed.find((each) => each.id === harbourId);
+    expect(folder?.parts).toBeUndefined();
+    expect(folder?.noParts).toBe(translate("en", "agents.list.noParts"));
+    expect(parts).toBeGreaterThan(2);
+    expect(states).toEqual([
+      translate("en", "agents.read.state.laterBeyond", {
+        parts: translate("en", "agents.read.parts.other", { from: 2, to: parts }),
+        plan: "P",
+      }),
+    ]);
+  }, 180_000);
+
   // protects=a Folder with more than a plan reads says so and to search it, with no size or parts, as before (#3970); fails_when=the line offers a whole read no plan can serve
   it("sends a Folder past what a plan reads to search", async () => {
     const line = `${"码头今年共记录了雾天停航，维修人员前往现场。".repeat(5)}\n`;

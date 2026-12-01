@@ -224,6 +224,7 @@ import {
 import {
   MAX_PARTED_CHARS,
   MAX_PARTED_PASSAGES,
+  ONE_READ_TOKENS,
   type PartDocument,
   type PartSegment,
   planParts,
@@ -572,6 +573,8 @@ export interface AgentMindList {
     parts?: number;
     /** The plan those parts are read from, with `cited`, when there are two or more (#3970). */
     plan?: string;
+    /** Why there are no `parts` though Documents are read: too much to count here (#3970). */
+    noParts?: string;
     /** Its Documents not read, still being read, failed or with no text, and how many were. */
     unread?: string;
     /** Its Documents by name, the first `MAX_LISTED_DOCUMENTS`: never their text (#3363, #3364). */
@@ -2053,6 +2056,8 @@ export interface PartPlan {
   ends: ReadonlyMap<string, { position: number; chars: number }>;
   /** The split Documents a part has named as changed before it: each once a plan. */
   reread: Set<string>;
+  /** Its whole text is `ONE_READ_TOKENS` or more: its parts are read a few at a time. */
+  beyondOneRead: boolean;
 }
 
 /** Parts of a plan, `from` to `to`. */
@@ -2064,6 +2069,8 @@ interface PartRange {
 /** Later parts of the plan named by `plan`, which hold the rest of a Document. */
 interface LaterParts extends PartRange {
   plan: string;
+  /** As the plan's `beyondOneRead`: an answer may go without them, and says so. */
+  beyondOneRead: boolean;
 }
 
 /**
@@ -2090,8 +2097,10 @@ const ANY_STATE: readonly DocumentState[] = [
   { kind: "whole" },
   { kind: "end" },
   { kind: "endAfter", parts: { from: 1, to: 2 } },
-  { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN } },
-  { kind: "nextLater", count: 0, parts: { from: 1, to: 2, plan: SOME_PLAN } },
+  ...[false, true].flatMap((beyondOneRead): DocumentState[] => [
+    { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN, beyondOneRead } },
+    { kind: "nextLater", count: 0, parts: { from: 1, to: 2, plan: SOME_PLAN, beyondOneRead } },
+  ]),
   { kind: "next", count: 0, total: 0 },
 ];
 
@@ -3308,16 +3317,17 @@ export function createAgentAccess(
       case "endAfter":
         return t("agents.read.state.endAfter", { parts: partsSaid(state.parts) });
       case "later":
-        return t("agents.read.state.later", {
-          parts: partsSaid(state.parts),
-          plan: state.parts.plan,
-        });
+        return t(
+          state.parts.beyondOneRead ? "agents.read.state.laterBeyond" : "agents.read.state.later",
+          { parts: partsSaid(state.parts), plan: state.parts.plan },
+        );
       case "nextLater":
-        return t("agents.read.state.nextLater", {
-          count: state.count,
-          parts: partsSaid(state.parts),
-          plan: state.parts.plan,
-        });
+        return t(
+          state.parts.beyondOneRead
+            ? "agents.read.state.nextLaterBeyond"
+            : "agents.read.state.nextLater",
+          { count: state.count, parts: partsSaid(state.parts), plan: state.parts.plan },
+        );
       case "next":
         return t(state.count === 1 ? "agents.read.left.one" : "agents.read.left.other", {
           count: state.count,
@@ -3332,14 +3342,20 @@ export function createAgentAccess(
    * language may say one at more length.
    */
   const widestSaid = (...states: DocumentState[]): string => {
-    const parts = { from: WIDEST, to: WIDEST + 1, plan: SOME_PLAN };
+    const range = { from: WIDEST, to: WIDEST + 1 };
+    const later = (parts: LaterParts) => ({
+      ...range,
+      plan: SOME_PLAN,
+      beyondOneRead: parts.beyondOneRead,
+    });
     const said = states.flatMap((state) => {
       switch (state.kind) {
         case "endAfter":
+          return [stateSaid({ kind: state.kind, parts: range })];
         case "later":
-          return [stateSaid({ kind: state.kind, parts })];
+          return [stateSaid({ kind: state.kind, parts: later(state.parts) })];
         case "nextLater":
-          return [stateSaid({ kind: state.kind, count: WIDEST, parts })];
+          return [stateSaid({ kind: state.kind, count: WIDEST, parts: later(state.parts) })];
         case "next":
           return [
             stateSaid({ kind: "next", count: 1, total: WIDEST }),
@@ -3633,7 +3649,12 @@ export function createAgentAccess(
     const laterTo = numberIn(last);
     const later =
       laterFrom !== undefined && laterTo !== undefined && plan !== undefined
-        ? { from: laterFrom, to: laterTo, plan }
+        ? {
+            from: laterFrom,
+            to: laterTo,
+            plan,
+            beyondOneRead: planNamed(plan)?.beyondOneRead === true,
+          }
         : undefined;
     const live = deps.passage(from);
     // Every version stores each Passage again under a new id: a planned segment's follow reads on
@@ -3756,7 +3777,8 @@ export function createAgentAccess(
     const settled = stateRoom([
       { kind: "whole" },
       { kind: "endAfter", parts: { from: 1, to: 2 } },
-      { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN } },
+      { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN, beyondOneRead: false } },
+      { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN, beyondOneRead: true } },
     ]);
     // Grown since the count, a Document's end says so, with a next to read on from.
     const grown = stateRoom([{ kind: "next", count: 0, total: 0 }]);
@@ -3842,6 +3864,7 @@ export function createAgentAccess(
         split,
         ends,
         reread: new Set(),
+        beyondOneRead: tokens >= ONE_READ_TOKENS,
       },
       chars,
       tokens,
@@ -4043,7 +4066,8 @@ export function createAgentAccess(
     const goneNames = [
       ...new Set(segments.map((each) => each.documentId).filter((id) => !present.has(id))),
     ].flatMap((id) => using.names.get(id) ?? []);
-    const laterIn = (range: PartRange | undefined) => range && { ...range, plan: using.handle };
+    const laterIn = (range: PartRange | undefined) =>
+      range && { ...range, plan: using.handle, beyondOneRead: using.beyondOneRead };
     // A Document's last segment reads to its end as it is now, so one written to or spoken into
     // since the plan comes whole, as far as the part has room; one no longer asked for is left
     // out, one not read now is unread.
@@ -8145,7 +8169,9 @@ export function createAgentAccess(
           }
           const unreadIds = new Set(unread.map((each) => each.id));
           const readIds = documentIds.filter((id) => !unreadIds.has(id));
-          if (readIds.length === 0 || room <= 0) return said;
+          if (readIds.length === 0) return said;
+          const notParted = { ...said, noParts: t("agents.list.noParts") };
+          if (room <= 0) return notParted;
           // Counted for `cited`, as Notes and replies read them: a part is served as its plan is.
           const { plan, chars } = partsOf(
             pairing,
@@ -8155,7 +8181,8 @@ export function createAgentAccess(
             room,
           );
           room -= chars;
-          if (plan === null || plan.plan.length === 0) return said;
+          if (plan === null) return notParted;
+          if (plan.plan.length === 0) return said;
           const before = readBefore.get(folderId);
           const kept = before !== undefined && samePlan(before, plan) ? before : plan;
           listedPlans.set(folderId, kept);

@@ -8340,6 +8340,7 @@ export const zhCN = {
     "这不是整篇文档：其 {total} 个段落中还有最后 1 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
   "agents.read.left.other":
     "这不是整篇文档：其 {total} 个段落中还有 {count} 个未读，摘要或引文需要每个段落的全文，所以请先把 from 设为 next 接着读，再写关于它的内容。",
+  "agents.list.noParts": "内容太多，这里无法分成几部分：请用搜索。",
   "agents.read.partsTooMuch":
     "这些文档内容太多，无法整篇读取：请用 phrases 搜索，或一次少读几个文档。",
   "agents.read.noSuchPart": "没有第 {part} 部分：这些文档共分 {parts} 部分。",
@@ -8380,6 +8381,10 @@ export const zhCN = {
     "这不是整篇文档：其余内容在 plan {plan} 的{parts}，请先读取，再写关于它的内容。",
   "agents.read.state.nextLater":
     "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}，请都读完，再写关于它的内容。",
+  "agents.read.state.laterBeyond":
+    "这不是整篇文档：其余内容在 plan {plan} 的{parts}。如果没有读这些部分就回答，请在回答中说明哪些部分没有读。",
+  "agents.read.state.nextLaterBeyond":
+    "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}。如果没有读这些就回答，请在回答中说明哪些内容没有读。",
   "agents.read.parts.one": "第 {from} 部分",
   "agents.read.parts.other": "第 {from} 至 {to} 部分",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
@@ -9494,7 +9499,7 @@ export const zhCN = {
   "noteAsk.problem.service": "{agent} 未完成就停止了。",
   "noteAsk.problem.too-much": "{agent} 写出的内容超过了 IncarnaMind 为一次请求保留的上限，已停止。",
   "noteAsk.problem.too-long":
-    "{agent} 已停止：文档超出了这个 AI 模型一次能读取的量。减少要问的文档，或换一个能读取更多内容的模型。",
+    "{agent} 已停止：内容超出了这个 AI 模型一次能读取的量。缩小要问的范围，或换一个能读取更多内容的模型。",
   "noteAsk.kept": "{why}在此之前完成的内容都已保留。",
   "noteAsk.problem.read-only": "{agent} 只能读取。允许它提出修改吗？",
   "error.agent.meetingUnavailable": "这场会议的转写稿暂时无法读取。",
