@@ -1180,6 +1180,18 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["too-long", "agents.check.changeTooLong"],
 ];
 
+/** Reasons a change wasn't kept that ask the agent to re-report that sentence (#3973). */
+const ACTIONABLE_CHANGE_NOT_KEPT: ReadonlySet<ChangeNotKept> = new Set([
+  "not-once",
+  "citation",
+  "line-break",
+  "object",
+  "too-long",
+]);
+
+/** Max characters quoted per refused sentence in `report_check` feedback (#3973). */
+const REFUSED_SENTENCE_CHARS = 200;
+
 /**
  * The line `next` gives for results to explain again in the language of the text checked: a
  * Note's, or a reply's own, as a reply's check marks the reply (#3886).
@@ -10484,7 +10496,18 @@ export function createAgentAccess(
           } else if (!share) {
             checkRuns.set(mind.id, { scope: reportRunKey, going: true });
           }
-          const evidenceLines = evidenceUnkept.map(({ n, cite, ended }) => {
+          const quotedHeld = (items: readonly { n: number; text?: string }[]): string[] =>
+            items.flatMap(({ n, text }) =>
+              text !== undefined && text !== ""
+                ? [
+                    t("agents.check.sentenceHeld", {
+                      n: String(n),
+                      text: clip(text.replace(/\r?\n/g, " "), REFUSED_SENTENCE_CHARS),
+                    }),
+                  ]
+                : [],
+            );
+          const evidenceLines = evidenceUnkept.flatMap(({ n, cite, ended, text }) => {
             const citeText =
               cite.pageFrom !== null && cite.pageTo !== null
                 ? cite.pageFrom === cite.pageTo
@@ -10500,10 +10523,13 @@ export function createAgentAccess(
                 : cite.pageFrom !== null || cite.pageTo !== null
                   ? t("agents.check.evidenceCite.incomplete", { document: cite.document })
                   : t("agents.check.evidenceCite.plain", { document: cite.document });
-            return t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
-              n: String(n),
-              cite: citeText,
-            });
+            return [
+              t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
+                n: String(n),
+                cite: citeText,
+              }),
+              ...(!ended ? quotedHeld([{ n, text }]) : []),
+            ];
           });
           const lines = [
             ...evidenceLines,
@@ -10551,16 +10577,21 @@ export function createAgentAccess(
                       sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
                     },
                   ),
+                  ...quotedHeld(explainIn.texts ?? []),
                 ]
               : []),
             ...NOT_KEPT_LINES.flatMap(([why, key]) => {
-              const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
-              return sentences.length > 0
+              const matched = changesNotKept.filter((each) => each.why === why);
+              return matched.length > 0
                 ? [
                     t(key, {
-                      sentences: unitsOf(sentences.map(String), deps.language()),
+                      sentences: unitsOf(
+                        matched.map(({ n }) => String(n)),
+                        deps.language(),
+                      ),
                       max: CHANGE_CHARS,
                     }),
+                    ...(ACTIONABLE_CHANGE_NOT_KEPT.has(why) ? quotedHeld(matched) : []),
                   ]
                 : [];
             }),

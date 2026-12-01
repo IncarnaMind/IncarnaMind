@@ -319,6 +319,8 @@ export interface EvidenceUnkeptResult {
   reason: string;
   /** True when the same sentence failed for the same reason twice back-to-back and was marked not checked. */
   ended: boolean;
+  /** The sentence text IncarnaMind holds for `n`, when asking the agent to report it again (#3973). */
+  text?: string;
 }
 
 /** Checks a newly built mark's raw evidence before writing it; null when retention accepts every cite. */
@@ -381,13 +383,17 @@ export interface LandedCheck {
   changed: number[];
   /** Sentence numbers reported that are not in this check (#3961). */
   unknown: number[];
-  /** Each change given that wasn't kept, and why. */
-  changesNotKept: { n: number; why: ChangeNotKept }[];
+  /** Each change given that wasn't kept, why, and the sentence text IncarnaMind holds for `n` (#3973). */
+  changesNotKept: { n: number; why: ChangeNotKept; text?: string }[];
   /**
    * The results marked with an explanation in another language than the Note's, the first time in
    * this check a sentence's is, with the Note's language to report them again in (#3886).
    */
-  explainIn: { language: Language; sentences: number[] } | null;
+  explainIn: {
+    language: Language;
+    sentences: number[];
+    texts?: { n: number; text: string }[];
+  } | null;
   /** Results whose evidence couldn't be kept, either awaiting repair or ended as not checked (#3961). */
   evidenceUnkept: EvidenceUnkeptResult[];
   /**
@@ -1765,8 +1771,11 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const changed: number[] = [];
         const unknownSet = new Set<number>();
         const explainAgain: number[] = [];
+        const explainAgainTexts: { n: number; text: string }[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const evidenceUnkept: EvidenceUnkeptResult[] = [];
+        const heldTextOf = (sentence: Line): string =>
+          sentence.inWorkbookCell ? sentence.text : sentence.said;
         const reported = new Set<number>();
         const landedResult = new Set<number>();
         let runPrevInvalid = prevInvalidByRun.get(effectiveRunKey);
@@ -2045,6 +2054,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 cite: badEvidence.cite,
                 reason: badEvidence.reason,
                 ended: false,
+                text: heldTextOf(sentence),
               });
             }
             continue;
@@ -2123,6 +2133,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   cite: firstCiteOf(item.fullMark),
                   reason: keptOne.reason,
                   ended: false,
+                  text: heldTextOf(item.sentence),
                 });
                 continue;
               }
@@ -2153,9 +2164,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ) {
             explainAsked.add(item.id);
             explainAgain.push(item.each.n);
+            explainAgainTexts.push({ n: item.each.n, text: heldTextOf(item.sentence) });
           }
           if (item.givenChangeVal && "notKept" in item.givenChangeVal) {
-            changesNotKept.push({ n: item.each.n, why: item.givenChangeVal.notKept });
+            changesNotKept.push({
+              n: item.each.n,
+              why: item.givenChangeVal.notKept,
+              text: heldTextOf(item.sentence),
+            });
           }
           if (item.workbookItem)
             deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
@@ -2221,7 +2237,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             changesNotKept,
             explainIn:
               language !== null && explainAgain.length > 0
-                ? { language, sentences: explainAgain }
+                ? { language, sentences: explainAgain, texts: explainAgainTexts }
                 : null,
             evidenceUnkept,
           },
