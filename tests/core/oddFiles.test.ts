@@ -2,7 +2,7 @@ import { stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Core, DATABASE_FILE, type UnreadReason } from "../../src/core";
-import { notReadLineOfParts } from "../../src/core/documents/notRead";
+import { notReadLineOfDocument, notReadLineOfParts } from "../../src/core/documents/notRead";
 import { openDatabase } from "../../src/core/storage";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { skippedStep } from "../../src/shared/skippedFiles";
@@ -16,7 +16,13 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { encode, utf16 } from "../helpers/encodings";
-import { docxOf, encryptedOfficeFile, legacyOfficeFile, xlsxOf } from "../helpers/office";
+import {
+  compoundFile,
+  docxOf,
+  encryptedOfficeFile,
+  legacyOfficeFile,
+  xlsxOf,
+} from "../helpers/office";
 import { buildPdf, type PdfOptions } from "../helpers/pdf";
 import { pptxOf } from "../helpers/pptx";
 
@@ -47,12 +53,13 @@ const textPdf = (text: string, options: PdfOptions = {}) => buildPdf([{ lines: [
 
 /**
  * What a User sees of a file: it reads, and its text is there; it reads in part, and one line
- * says what wasn't; or it isn't read, and one line says why and what to do.
+ * says what wasn't; or it isn't read, and one line says why and what to do. `tools`: the line an
+ * agent's Tools give with the Document.
  */
 type Outcome =
   | { read: string }
   | { partly: string; zh?: string; text?: string }
-  | { refused: UnreadReason; line: string; zh?: string };
+  | { refused: UnreadReason; line: string; zh?: string; tools?: string };
 
 /** Each odd file of the no-model pass (#4032), built here, and what the User should see of it. */
 const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome: Outcome }[] = [
@@ -71,9 +78,13 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     outcome: { read: FRENCH },
   },
   {
+    // As Czech in Windows-1250, "crčme" reads as words too: too few letters to tell them apart.
     name: "Prices.md",
     bytes: () => encode("windows-1252", "# Tarifs\n\nCafé crème : 3,50 €\nThé glacé : 4,20 €\n"),
-    outcome: { read: "Café crème : 3,50 €" },
+    outcome: {
+      partly: "some characters couldn’t be read: save it as UTF-8 and add it again",
+      text: "Café crème : 3,50 €",
+    },
   },
   {
     // Latin-1 writes these letters in the same bytes as Windows-1252.
@@ -107,14 +118,20 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     outcome: { read: "營業收入較去年同期增加百分之十二" },
   },
   {
-    // Detection alone would read these four bytes as GB18030; the page says what they are.
+    // Detection alone would read this name as GB18030's 怀拍吕虾; the page says what it is.
     name: "Declared page.html",
-    bytes: () => encode("euc-kr", '<html><head><meta charset="euc-kr"></head><p>회의 자료</p>'),
-    outcome: { read: "회의 자료" },
+    bytes: () => encode("euc-jp", '<html><head><meta charset="euc-jp"></head><p>山田太郎</p>'),
+    outcome: { read: "山田太郎" },
   },
   {
     name: "Short Korean.txt",
     bytes: () => encode("euc-kr", "회의"),
+    outcome: { read: "회의" },
+  },
+  {
+    // Kanji alone, a name: as likely Chinese characters as Japanese ones.
+    name: "Name in EUC-JP.txt",
+    bytes: () => encode("euc-jp", "山田太郎"),
     outcome: {
       partly: "some characters couldn’t be read: save it as UTF-8 and add it again",
       zh: "有些字符未能读取：请另存为 UTF-8 编码，然后重新添加",
@@ -188,6 +205,28 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     },
   },
   {
+    // A Word document embedded in it keeps its own WordDocument stream, below the workbook's.
+    name: "Ledger with a letter.xlsx",
+    bytes: () => compoundFile(["Workbook"], { MBD0001A2B3: ["WordDocument", "\u0001CompObj"] }),
+    outcome: {
+      refused: "older-office",
+      line: "An older Office file: save it as .xlsx, then add it again.",
+    },
+  },
+  {
+    name: "Memo with a table.docx",
+    bytes: () => compoundFile(["WordDocument", "1Table"], { ObjectPool: ["Workbook"] }),
+    outcome: {
+      refused: "older-office",
+      line: "An older Office file: save it as .docx, then add it again.",
+    },
+  },
+  {
+    name: "PDF notes.txt",
+    bytes: () => "%PDF-1.7 is the header every PDF starts with.\nThe rest is objects.\n",
+    outcome: { read: "%PDF-1.7 is the header every PDF starts with." },
+  },
+  {
     name: "Locked.docx",
     bytes: () => encryptedOfficeFile(),
     outcome: {
@@ -242,13 +281,16 @@ const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome:
     },
   },
   {
-    // That it is a scan is what to act on; its attachment doesn't take that line's place.
+    // That it is a scan is what to act on, said first; its attachment is said after it.
     name: "Scanned with attachment.pdf",
     bytes: () =>
       buildPdf([{ image: true }], { attachments: [{ name: "Ledger.xlsx", data: "not read" }] }),
     outcome: {
       refused: "scan",
-      line: "A scan with no text that could be recognized (handwriting or a picture, say).",
+      line: "A scan with no text that could be recognized (handwriting or a picture, say). Also, the attached file “Ledger.xlsx” wasn’t read.",
+      zh: "扫描件，未识别出文字（可能是手写内容或图片）。另外，附件“Ledger.xlsx”未读取。",
+      tools:
+        'A scan with no text that could be recognized. The file "Ledger.xlsx" attached to it wasn\'t read.',
     },
   },
   {
@@ -319,6 +361,7 @@ describe("Odd files say what became of them (#4032)", () => {
         expect.soft(file && unreadFileText(file, en), name).toBe(`${name}: ${outcome.line}`);
         if (outcome.zh)
           expect.soft(file && unreadFileText(file, zh), name).toBe(`${name}：${outcome.zh}`);
+        if (outcome.tools) expect.soft(notReadLineOfDocument(document), name).toBe(outcome.tools);
         expect.soft((await core.readDocumentText(document.id)).pages, name).toEqual([]);
       }
     }
@@ -416,7 +459,55 @@ describe("A library an older version read is put right at the next start (#4032)
     expect(data?.failure?.reason).toBe("binary");
     expect(await second.searchPassages("quay", { mode: "keyword" })).toEqual([]);
   });
+
+  test("a text whose new reading isn't sure keeps the Passages a User may have cited", async () => {
+    // Four Cyrillic words: Windows-1251 by the evidence in them, but not surely.
+    const bytes = encode("windows-1251", "Имя;Сумма\nОльга;1200\n");
+    const folder = await createSourceFolder();
+    // As the version before read the bytes: not UTF-8 nor GB18030, so UTF-8 with what it couldn't read.
+    const file = await writeSourceFile(folder, "Payroll.csv", new TextDecoder().decode(bytes));
+    const dataDir = await createTempDataFolder();
+    const first = startCore(dataDir);
+    const [document] = await linkAndProcess(first, folder);
+    if (!document) throw new Error("The file isn't a Document.");
+    const before = await searchedFor(first, "1200", document.id);
+    first.close();
+    await writeFile(file, bytes);
+    const { mtimeMs } = await stat(file);
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run(
+        `UPDATE documents SET processing_version = 33, content_hash = ?, size = ?, file_mtime_ms = ?
+         WHERE id = ?`,
+        [sha256(bytes), BigInt(bytes.length), mtimeMs, document.id],
+      );
+    } finally {
+      db.close();
+    }
+
+    const second = startCore(dataDir);
+    const read: string[] = [];
+    second.on("document.status", (each) => {
+      if (each.status === "extracting") read.push(each.id);
+    });
+    const [kept] = await waitForProcessing(second, [document.id]);
+
+    expect(read).toEqual([document.id]);
+    expect(kept?.status).toBe("ready");
+    expect(before).toHaveLength(1);
+    expect(await searchedFor(second, "1200", document.id)).toEqual(before);
+    const [unread] = await second.listUnreadFiles(null);
+    expect(unread && unreadFileText(unread, en)).toBe(
+      "Payroll.csv: some characters couldn’t be read: save it as UTF-8 and add it again",
+    );
+  });
 });
+
+/** The Passages of one Document a keyword search finds. */
+async function searchedFor(core: Core, words: string, documentId: string) {
+  const found = await core.searchPassages(words, { mode: "keyword" });
+  return found.filter((each) => each.documentId === documentId);
+}
 
 describe("What the AI's Tools are told was not read of an odd file (#4032)", () => {
   const none = { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] };

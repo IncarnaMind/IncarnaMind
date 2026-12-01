@@ -108,7 +108,7 @@ import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
-import { notReadLineOfParts } from "./notRead";
+import { notReadLineOfParts, withNoText } from "./notRead";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import {
@@ -1326,9 +1326,22 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       if (row?.status !== "extracting") return undefined;
       indexName(row.id, row.name);
+      // The same bytes read again into other text whose encoding couldn't be told for sure
+      // (#4032): the text an earlier version read stays, as a User may have cited it; only a
+      // sure reading replaces it. The characters line says the text may be wrong.
+      const keptReading =
+        result.outcome === "ready" &&
+        result.contentHash === row.content_hash &&
+        result.parts?.characters === true &&
+        !samePassages(row.id, result.passages)
+          ? indexedStatus(row)
+          : null;
       // A version that can't be read keeps the rows of its last good one, which still hold the
       // name from an older pipeline; its name match would then count twice (#2042).
-      if (result.outcome !== "ready" && row.keywords_version < NAME_INDEX_CURRENT_SINCE) {
+      if (
+        (result.outcome !== "ready" || keptReading !== null) &&
+        row.keywords_version < NAME_INDEX_CURRENT_SINCE
+      ) {
         reindexPassages(row.id);
         // The rows are this version's now; the Passages they were built from, and so the
         // version the next start reads the file for, are not (#2185).
@@ -1338,6 +1351,15 @@ export function createDocuments(options: DocumentsOptions) {
         ]);
       }
       const at = now();
+      if (keptReading !== null && result.outcome === "ready") {
+        db.run(
+          `UPDATE documents SET status = ?, failure_reason = NULL, failure_message = NULL,
+             unread_parts = ?, processing_version = ?, updated_at = ?
+           WHERE id = ?`,
+          [keptReading, JSON.stringify(result.parts), BigInt(PROCESSING_VERSION), at, row.id],
+        );
+        return { status: keptReading, replaced: false };
+      }
       if (result.outcome === "file-unreadable") {
         const status = indexedStatus(row) ?? "queued";
         // Gone, or not readable now: the library works out which, and tells.
@@ -1352,11 +1374,12 @@ export function createDocuments(options: DocumentsOptions) {
       }
       if (result.outcome === "crashed" || result.outcome === "failed") {
         const kept = indexedStatus(row);
-        // The same bytes an older pipeline read, now refused for what they are (#4032): its
-        // Passages are that pipeline's misreading, not a last good version to keep.
+        // The same bytes an older pipeline read as text, now refused as binary data by their
+        // bytes (#4032): its Passages are that data's characters, not a last good version.
         const misread =
           result.outcome === "failed" &&
-          (result.reason === "binary" || result.reason === "misnamed") &&
+          (result.reason === "binary" ||
+            (result.reason === "misnamed" && result.binary === true)) &&
           result.contentHash === row.content_hash;
         if (kept !== null && !misread) {
           // Its content hash, Passages, pages and vectors are the last good version's still.
@@ -3585,9 +3608,11 @@ export function createDocuments(options: DocumentsOptions) {
       const rows = db.all<{
         id: string;
         name: string;
+        kind: DocumentKind;
+        status: DocumentStatus;
         unread_parts: string | null;
       }>(
-        `SELECT id, name, unread_parts FROM documents
+        `SELECT id, name, kind, status, unread_parts FROM documents
          WHERE ${where} AND file_status <> 'missing' AND unread_parts IS NOT NULL`,
         params,
       );
@@ -3595,7 +3620,8 @@ export function createDocuments(options: DocumentsOptions) {
       for (const row of rows) {
         const parts = parseUnreadParts(row.unread_parts);
         const unknown = row.unread_parts !== null && parts === null;
-        const line = notReadLineOfParts(parts, unknown);
+        const partly = notReadLineOfParts(parts, unknown);
+        const line = row.status === "no-text" ? withNoText(row.kind, partly) : partly;
         if (line) byId.set(row.id, { id: row.id, name: row.name, notRead: line });
       }
       if (!documentIds) return [...byId.values()];

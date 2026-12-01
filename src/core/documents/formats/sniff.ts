@@ -12,14 +12,16 @@ const startsWith = (bytes: Uint8Array, text: string): boolean =>
   [...text].every((char, index) => bytes[index] === char.charCodeAt(0));
 
 /**
- * The stream each older Office file keeps its content in. Excel 5's "Book" comes last: a deck's
- * own text, kept in UTF-16 as stream names are, may hold the word.
+ * The stream each older Office file keeps its content in, at the top of its compound file: an
+ * object embedded in it (a workbook's Word document, #4032) keeps its own streams further down.
+ * Excel 5's "Book" comes last: when the directory doesn't read, the names are looked for
+ * anywhere, and a deck's own text, kept in UTF-16 as stream names are, may hold the word.
  */
-const OLDER_STREAMS: readonly [Uint8Array, ContentKind][] = [
-  [streamName("WordDocument"), "doc"],
-  [streamName("PowerPoint Document"), "ppt"],
-  [streamName("Workbook"), "xls"],
-  [streamName("Book"), "xls"],
+const OLDER_STREAMS: readonly [string, ContentKind][] = [
+  ["WordDocument", "doc"],
+  ["PowerPoint Document", "ppt"],
+  ["Workbook", "xls"],
+  ["Book", "xls"],
 ];
 
 /** The folder of an Office package each kind keeps its parts in. */
@@ -35,11 +37,13 @@ const PACKAGE_FOLDERS: readonly [string, ContentKind][] = [
  * file locked with a password, which an Office package is kept in a compound file for.
  */
 export function contentKindOf(bytes: Uint8Array): ContentKind | null {
-  if (startsWith(bytes, "%PDF-")) return "pdf";
+  if (isPdf(bytes)) return "pdf";
   if (startsWith(bytes, "{\\rtf")) return "rtf";
   if (isCompoundFile(bytes)) {
     if (isEncryptedPackage(bytes)) return null;
-    return OLDER_STREAMS.find(([name]) => contains(bytes, name))?.[1] ?? null;
+    const top = topStreams(bytes);
+    const holds = (name: string) => (top ? top.has(name) : contains(bytes, streamName(name)));
+    return OLDER_STREAMS.find(([name]) => holds(name))?.[1] ?? null;
   }
   if (startsWith(bytes, "PK\u0003\u0004")) {
     let names: string[];
@@ -56,6 +60,68 @@ export function contentKindOf(bytes: Uint8Array): ContentKind | null {
   }
   return null;
 }
+
+/**
+ * A PDF: its header line, a version and a line break, and an object or the end-of-file marker
+ * a PDF has. A text that starts by naming the header (#4032) has neither.
+ */
+function isPdf(bytes: Uint8Array): boolean {
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 64 * 1024));
+  if (!/^%PDF-\d\.\d[\r\n]/.test(head)) return false;
+  const tail = new TextDecoder("latin1").decode(bytes.subarray(Math.max(0, bytes.length - 1024)));
+  return /\d+\s+\d+\s+obj\b/.test(head) || tail.includes("%%EOF");
+}
+
+/**
+ * The names of the streams and storages at the top of a compound file, from its directory (MS-CFB
+ * 2.6): the root entry's children, a tree by their left and right siblings. Null when the
+ * directory doesn't read.
+ */
+function topStreams(bytes: Uint8Array): Set<string> | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 512) return null;
+  const sectorSize = 1 << view.getUint16(30, true);
+  if (sectorSize !== 512 && sectorSize !== 4096) return null;
+  const offset = (sector: number) => (sector + 1) * sectorSize;
+  const fat: number[] = [];
+  for (let at = 0; at < 109; at++) {
+    const sector = view.getUint32(76 + at * 4, true);
+    if (sector >= 0xfffffffa) break;
+    for (
+      let entry = 0;
+      entry < sectorSize / 4 && offset(sector) + entry * 4 + 4 <= bytes.length;
+      entry++
+    ) {
+      fat.push(view.getUint32(offset(sector) + entry * 4, true));
+    }
+  }
+  const entries: number[] = [];
+  const seen = new Set<number>();
+  for (let sector = view.getUint32(48, true); sector < 0xfffffffa; sector = fat[sector] ?? END) {
+    if (seen.has(sector) || offset(sector + 1) > bytes.length) return null;
+    seen.add(sector);
+    for (let at = 0; at < sectorSize; at += 128) entries.push(offset(sector) + at);
+  }
+  const root = entries[0];
+  if (root === undefined) return null;
+  const names = new Set<string>();
+  const visited = new Set<number>();
+  const next = [view.getUint32(root + 76, true)];
+  for (let index = next.pop(); index !== undefined; index = next.pop()) {
+    if (index === NO_ENTRY) continue;
+    const at = entries[index];
+    if (at === undefined || visited.has(index)) return null;
+    visited.add(index);
+    const length = view.getUint16(at + 64, true);
+    if (length < 2 || length > 64) return null;
+    names.add(new TextDecoder("utf-16le").decode(bytes.subarray(at, at + length - 2)));
+    next.push(view.getUint32(at + 68, true), view.getUint32(at + 72, true));
+  }
+  return names;
+}
+
+const END = 0xfffffffe;
+const NO_ENTRY = 0xffffffff;
 
 /** The kinds each Document kind may be read from: its own, and none of the others. */
 const READ_AS: Partial<Record<DocumentKind, readonly ContentKind[]>> = {

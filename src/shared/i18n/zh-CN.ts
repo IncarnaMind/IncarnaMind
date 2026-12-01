@@ -203,6 +203,7 @@ export const zhCN = {
   "unread.more": "还有 {count} 个文件",
   "unread.show": "显示",
   "unread.file.reason": "：{reason}",
+  "unread.file.alsoParts": "{reason}另外，{parts}。",
   "unread.ocr": "识别文字",
   "unread.hide": "收起",
   "unread.reason.format":

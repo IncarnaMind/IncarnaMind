@@ -44,7 +44,7 @@ export function findUnreadDocuments(documents: readonly Document[]): UnreadFile[
     const unknown = document.unreadPartsUnknown;
     let reason: UnreadReason | null = null;
     // A file with no text says why it has none; only a workbook's hidden sheets are its parts. A
-    // scan's attached files go unnamed here: that it is a scan is what to act on (#4032).
+    // scan's attached files are said after that it is a scan, which is what to act on (#4032).
     if (document.status === "no-text")
       reason = (parts && sheetsUnreadOf(parts)) || unknown ? "parts" : noTextReason(document.kind);
     else if (document.status === "failed") reason = failedReason(document);
@@ -58,7 +58,7 @@ export function findUnreadDocuments(documents: readonly Document[]): UnreadFile[
       documentId: document.id,
       pages: reason === "pages" ? (document.failure?.pages ?? []) : [],
       ...(document.failure?.reason === "forms-unread" && { forms: true as const }),
-      ...(reason === "parts" && parts ? { parts } : {}),
+      ...(parts && (reason === "parts" || document.status === "no-text") ? { parts } : {}),
     });
   }
   return found;

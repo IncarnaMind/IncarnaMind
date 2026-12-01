@@ -1,4 +1,5 @@
-import type { Document, UnreadFile, UnreadParts } from "../api";
+import { noTextReason } from "../../shared/unreadFiles";
+import type { Document, DocumentKind, UnreadFile, UnreadParts } from "../api";
 
 const fmt = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
@@ -89,10 +90,28 @@ function sheetsNotReadLine(
 
 /** One short line for a Document's unread parts, or null when read whole. */
 export function notReadLineOfDocument(
-  document: Pick<Document, "fileStatus" | "unreadParts" | "unreadPartsUnknown">,
+  document: Pick<Document, "fileStatus" | "status" | "kind" | "unreadParts" | "unreadPartsUnknown">,
 ): string | null {
   if (document.fileStatus === "missing") return null;
-  return notReadLineOfParts(document.unreadParts, document.unreadPartsUnknown);
+  const line = notReadLineOfParts(document.unreadParts, document.unreadPartsUnknown);
+  return document.status === "no-text" ? withNoText(document.kind, line) : line;
+}
+
+/** Why a Document with no text has none, as the list says it (`noTextReason`). */
+const NO_TEXT: Readonly<Record<string, string>> = {
+  scan: "A scan with no text that could be recognized.",
+  picture: "A picture whose text couldn't be recognized.",
+  "empty-sheets": "Its sheets have no cells with anything in them.",
+  "empty-pictures": "There's no text in it; text inside pictures isn't read.",
+  empty: "There's no text in it.",
+};
+
+/**
+ * What else of a Document with no text wasn't read, after why it has none (#4032): a scan's
+ * attached files are never said as if the rest of it had been read.
+ */
+export function withNoText(kind: DocumentKind, line: string | null): string | null {
+  return line === null ? null : `${NO_TEXT[noTextReason(kind)] ?? NO_TEXT.empty} ${line}`;
 }
 
 export const MAX_NAMED_PARTIAL = 3;

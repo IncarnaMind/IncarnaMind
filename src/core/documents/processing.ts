@@ -36,6 +36,7 @@ import {
 } from "../referenceRecords/read";
 import { BOILERPLATE_PARAMETERS, stripBoilerplate } from "./boilerplate";
 import { creationDate, ownDate, pdfDate, sheetYearText, w3cDate } from "./creationDate";
+import { isBinary } from "./decode";
 import { addDepositionAnchors, hasPrintedLines } from "./deposition";
 import { ExtractionError, extractText, type PageReading, pdfMetadata } from "./extract";
 import { readableText } from "./fileProperties";
@@ -409,6 +410,8 @@ type Processed =
       message: string;
       /** "misnamed": what the file really is (#4032). */
       contentKind?: ContentKind;
+      /** "misnamed": its bytes are binary data, which an older version may have read as text. */
+      binary?: true;
     };
 
 /** The file couldn't be read: it is gone (`gone`), or can't be read now. */
@@ -924,6 +927,7 @@ async function processBytes(
             reason: error.reason,
             message: error.message,
             ...(error.contentKind && { contentKind: error.contentKind }),
+            ...(error.reason === "misnamed" && isBinary(bytes) && { binary: true as const }),
           }
         : { outcome: "failed", reason: "processing-error", message: messageOf(error) };
     return { processed, firstPages: [], unreadable: [] };

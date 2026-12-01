@@ -212,6 +212,7 @@ export const en = {
   "unread.more": "and {count} more",
   "unread.show": "Show",
   "unread.file.reason": ": {reason}",
+  "unread.file.alsoParts": "{reason} Also, {parts}.",
   "unread.ocr": "Read with OCR",
   "unread.hide": "Hide",
   "unread.reason.format":

@@ -183,15 +183,22 @@ export function unreadPartsText(parts: UnreadParts, t: Translate): string {
   return segments.join(t("unread.parts.separator"));
 }
 
-/** "Contract.doc: Format not read yet (.doc)…", as the list and the check record say it. */
+/**
+ * "Contract.doc: Format not read yet (.doc)…", as the list and the check record say it. A scan's
+ * line says it is one, then what of it else wasn't read: the files attached to it (#4032).
+ */
 export function unreadFileText(
   file: Pick<UnreadFile, "name" | "reason" | "extension" | "parts">,
   t: Translate,
 ): string {
+  const parts = file.parts ? unreadPartsText(file.parts, t) : "";
+  const why = t(UNREAD_REASON_KEYS[file.reason], { extension: file.extension ?? "" });
   const reason =
-    file.reason === "parts" && file.parts
-      ? unreadPartsText(file.parts, t)
-      : t(UNREAD_REASON_KEYS[file.reason], { extension: file.extension ?? "" });
+    file.reason === "parts" && parts
+      ? parts
+      : parts
+        ? t("unread.file.alsoParts", { reason: why, parts })
+        : why;
   return `${file.name}${t("unread.file.reason", { reason })}`;
 }
 

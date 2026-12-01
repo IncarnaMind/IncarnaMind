@@ -6,6 +6,8 @@
  */
 const tables = new Map<string, Map<string, number[]>>();
 
+const MULTIBYTE = new Set(["gb18030", "gbk", "big5", "shift_jis", "euc-jp", "euc-kr"]);
+
 function tableOf(encoding: string): Map<string, number[]> {
   const known = tables.get(encoding);
   if (known) return known;
@@ -21,7 +23,7 @@ function tableOf(encoding: string): Map<string, number[]> {
     if ([...char].length === 1 && !table.has(char)) table.set(char, bytes);
   };
   for (let byte = 0x80; byte <= 0xff; byte++) add([byte]);
-  if (encoding !== "windows-1252") {
+  if (MULTIBYTE.has(encoding)) {
     for (let lead = 0x81; lead <= 0xfe; lead++) {
       for (let trail = 0x40; trail <= 0xfe; trail++) add([lead, trail]);
     }

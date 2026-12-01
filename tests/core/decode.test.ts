@@ -51,6 +51,18 @@ describe("A text file in UTF-8, GBK or marked UTF-16 reads as it did (#4032)", (
     }
   });
 
+  test("Chinese quoting a Japanese word in kana reads byte for byte and sure", () => {
+    for (const text of [
+      "找不到麦克风。（テレビ）",
+      "根据你的文档计算得出（アニメ）",
+      "索尼（ソニー）新品发布会",
+      "这家店的拉面（ラーメン）很好吃。\n周末人很多。\n",
+    ]) {
+      const bytes = encode("gb18030", text);
+      expect(readText(bytes), text).toEqual({ text: decodedBefore(bytes), unsure: false });
+    }
+  });
+
   test("every GBK sentence of the interface reads byte for byte, and a file of them is sure", () => {
     expect(chinese.length).toBeGreaterThan(3000);
     for (const text of chinese) {
@@ -75,6 +87,7 @@ const FRENCH =
   "Le café de la gare ouvre à sept heures.\nRéunion prévue à l’hôtel de ville, côté rue.\n";
 const GERMAN =
   "Die Größe des Raums ist für zwölf Personen geeignet.\nÜbermorgen früh beginnt die Prüfung.\n";
+const RUSSIAN = "Отчёт о продажах за третий квартал.\nВстреча назначена на понедельник.\n";
 
 describe("A text file in another encoding reads as written, by the evidence in its bytes (#4032)", () => {
   test.each([
@@ -84,21 +97,70 @@ describe("A text file in another encoding reads as written, by the evidence in i
     ["EUC-KR", "euc-kr", KOREAN],
     ["Windows-1252 (French)", "windows-1252", FRENCH],
     ["Windows-1252 (German)", "windows-1252", GERMAN],
+    // Pairs of accented letters are valid GB18030 too, a Chinese character inside a word.
+    [
+      "Windows-1252 (a German CSV)",
+      "windows-1252",
+      "Name;Größe;Gewicht\nAnna;170;60\nBernd;182;80\n",
+    ],
+    [
+      "Windows-1252 (Portuguese)",
+      "windows-1252",
+      "Produto;Descrição;Preço\nCafé;Grão torrado;12,50\n",
+    ],
+    [
+      "Windows-1250 (Polish)",
+      "windows-1250",
+      "Spotkanie odbędzie się w poniedziałek rano.\nProszę przynieść dane.\n",
+    ],
+    ["Windows-1251 (Russian)", "windows-1251", RUSSIAN],
+    ["KOI8-R (Russian)", "koi8-r", RUSSIAN],
+    [
+      "Windows-1253 (Greek)",
+      "windows-1253",
+      "Η συνάντηση θα γίνει τη Δευτέρα.\nΠαρακαλώ φέρτε τα στοιχεία.\n",
+    ],
+    [
+      "Windows-1254 (Turkish)",
+      "windows-1254",
+      "Toplantı pazartesi sabahı yapılacak.\nLütfen verileri getirin.\n",
+    ],
+    [
+      "Windows-1255 (Hebrew)",
+      "windows-1255",
+      "הפגישה תתקיים ביום שני בבוקר.\nנא להביא את הנתונים.\n",
+    ],
   ])("%s", (_name, encoding, text) => {
     expect(readText(encode(encoding, text))).toEqual({ text, unsure: false });
   });
 
-  test("UTF-16 without its mark, told by the zero bytes on every other byte", () => {
-    for (const text of [ENGLISH.replace(/\r\n/g, "\n"), MIXED, `${TAIWAN}Line 3\n`]) {
+  test("UTF-16 without its mark, told by the zero bytes on every other byte or by its characters", () => {
+    for (const text of [
+      ENGLISH.replace(/\r\n/g, "\n"),
+      MIXED,
+      `${TAIWAN}Line 3\n`,
+      "会议纪要第三季度销售报告",
+      // 销 and 最 are U+9500 and U+6700: zero bytes on the other side.
+      "本季度公司整体销售额同比增长百分之十二，其中华东地区贡献最大。",
+    ]) {
       expect(readText(utf16(text, "le", false))).toEqual({ text, unsure: false });
       expect(readText(utf16(text, "be", false))).toEqual({ text, unsure: false });
     }
   });
 
-  test("a short text whose encoding can't be told keeps GB18030's reading, and says it isn't sure", () => {
-    // Two Hangul syllables are four bytes GB18030 reads as two Chinese characters.
-    const read = readText(encode("euc-kr", "회의"));
+  test("a text Chinese and Japanese read alike keeps GB18030's reading, and says it isn't sure", () => {
+    // Kanji alone, a name: as likely Chinese characters as Japanese ones.
+    const read = readText(encode("euc-jp", "山田太郎"));
     expect(read?.unsure).toBe(true);
+  });
+
+  test("a text in an encoding that can't be told is read, never called binary data", () => {
+    for (const [encoding, text] of [
+      ["windows-874", "การประชุมจะจัดขึ้นในวันจันทร์"],
+      ["windows-1257", "Ūdens"],
+    ] as const) {
+      expect(readText(encode(encoding, text))).not.toBeNull();
+    }
   });
 });
 
@@ -106,6 +168,15 @@ describe("Text with stray bytes, and binary data (#4032)", () => {
   test("a few stray zero bytes are left out, and the text is read sure", () => {
     const bytes = new TextEncoder().encode("Spring tides\u0000 happen at new moon.\n\u0000");
     expect(readText(bytes)).toEqual({ text: "Spring tides happen at new moon.\n", unsure: false });
+  });
+
+  test("a manual page's letters overstruck with a backspace read once, and sure", () => {
+    const page =
+      "N\bNA\bAM\bME\bE\n     ls - list directory contents\n     l\bls\bs [_\bO_\bP_\bT]\n";
+    expect(readText(new TextEncoder().encode(page))).toEqual({
+      text: "NAME\n     ls - list directory contents\n     ls [OPT]\n",
+      unsure: false,
+    });
   });
 
   test("a control code no text uses reads, and says some characters may be wrong", () => {
