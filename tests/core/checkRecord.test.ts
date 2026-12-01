@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, test } from "vitest";
@@ -13,21 +14,32 @@ import {
   PROPOSAL_ATTRIBUTE,
   type RecordCiteResult,
 } from "../../src/core";
+import {
+  createFirstReading,
+  type DecisionReader,
+} from "../../src/core/answers/checks/decisionFirst";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { translatorFor } from "../../src/core/checkRecord/labels";
 import { readRecord } from "../../src/core/checkRecord/read";
 import { setProposal } from "../../src/core/proposals/write";
-import { pendingPart } from "../../src/shared/claimParts";
+import { resolveCapabilities } from "../../src/core/providers/capabilities";
+import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
+import { checkWithParts, partWithResult, pendingPart } from "../../src/shared/claimParts";
+import { emptyFigureFinding } from "../../src/shared/figureChecks";
+import { readFigures } from "../../src/shared/figures";
+import { FORMULA_VERSION } from "../../src/shared/formula";
 import { LIBRARY_FACTS } from "../../src/shared/libraryFacts";
 import { addSignOff, citationSignOffBasis } from "../../src/shared/signOffs";
 import { setTextOrigin } from "../../src/shared/textOrigins";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, type Plan } from "../helpers/checks";
+import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { parseCsv, recordRows } from "../helpers/csv";
 import { addAndProcess, linkAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
+import { buildPdf } from "../helpers/pdf";
 import { fakePrinter } from "../helpers/printer";
 
 /*
@@ -4398,6 +4410,1196 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(
         marks.find((m) => m.check.text === zeroEvUnsup)?.check.parts?.[0]?.unsupported?.reason,
       ).toContain("991");
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=when a walled Document is only touched via an inline Citation (even with a non-live passageId), a named zero-passage search, or a partial-read notRead notice, its id lands in readBeyondEvidence and the judge's reason is withheld across CSV, PDF and check_mind (#4050); fails_when=any of those three paths omits the Document id or leaks its figure past a wall or reach boundary.
+  test("withholds reasons when a walled Document is only read via request.cited, named zero-passage search, or unreadPartial (#4050)", async () => {
+    const quoteA = "Port A logged 412 sailings in spring.";
+    const citedSentence = "Port A logged 500 sailings in spring.";
+    const namedSentence = "Port A logged 600 sailings in spring.";
+    const partialSentence = "Port A logged 700 sailings in spring.";
+    const citedReason = "Port A logs 412 while the cited ledger states 991.";
+    const namedReason = "Port A logs 412 while the searched ledger states 991.";
+    const partialReason = "Port A logs 412 while the partial ledger states 884.";
+
+    const plans: Record<string, Plan> = {
+      [citedSentence]: {
+        sort: "claim",
+        verdict: "contradicted",
+        quote: quoteA,
+        says: citedReason,
+      },
+      [namedSentence]: {
+        sort: "claim",
+        reply: (call) => {
+          const searches = call.results.filter((r) => r.tool === "search_documents");
+          if (searches.length <= 1) {
+            return {
+              calls: [
+                {
+                  tool: "search_documents",
+                  input: { document: "Ledger B", query: "zzzxxyy_no_match_token" },
+                },
+              ],
+            };
+          }
+          const shown = searches.flatMap((s) => shownPassages(s.text));
+          if (!call.results.some((r) => r.tool === "cite")) {
+            const p = shown.find((each) => each.text.includes(quoteA)) ?? shown[0];
+            return {
+              calls: [
+                {
+                  tool: "cite",
+                  input: { citations: [{ marker: 1, passage: p?.id, quote: quoteA }] },
+                },
+              ],
+            };
+          }
+          return {
+            text: `Verdict: contradicted\nExplanation: ${namedReason} [^1]\nEvidence: [1]`,
+          };
+        },
+      },
+      [partialSentence]: {
+        sort: "claim",
+        reply: (call) => {
+          const searches = call.results.filter((r) => r.tool === "search_documents");
+          if (searches.length <= 1) {
+            return {
+              calls: [
+                {
+                  tool: "search_documents",
+                  input: { document: "Partial B", query: "zzzxxyy_no_match_token" },
+                },
+              ],
+            };
+          }
+          const shown = searches.flatMap((s) => shownPassages(s.text));
+          if (!call.results.some((r) => r.tool === "cite")) {
+            const p = shown.find((each) => each.text.includes(quoteA)) ?? shown[0];
+            return {
+              calls: [
+                {
+                  tool: "cite",
+                  input: { citations: [{ marker: 1, passage: p?.id, quote: quoteA }] },
+                },
+              ],
+            };
+          }
+          return {
+            text: `Verdict: contradicted\nExplanation: ${partialReason} [^1]\nEvidence: [1]`,
+          };
+        },
+      },
+    };
+
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(checkingModel(plans), { printer });
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+    // Disjoint vocabulary so retrieveFirst never returns Ledger B or Partial B.
+    const fileB = await writeSourceFile(
+      sources,
+      "Ledger B.md",
+      "# Ledger B\n\nZebra quartz cobalt 991.",
+    );
+    const partialPath = join(sources, "Partial B.pdf");
+    await writeFile(
+      partialPath,
+      buildPdf([{ lines: ["Velvet titanium orchard 884."] }], {
+        xfa: '<?xml version="1.0"?><xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><record>unread</record></xfa:data></xfa:datasets></xdp:xdp>',
+      }),
+    );
+    const [openA, ledgerB, partialB] = await addAndProcess(core, [fileA, fileB, partialPath]);
+    if (!openA || !ledgerB || !partialB) throw new Error("Expected Open A, Ledger B and Partial B");
+
+    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+    const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(openA.id, openFolder.id);
+    await core.assignDocumentGroup(ledgerB.id, openFolder.id);
+    await core.assignDocumentGroup(partialB.id, openFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const created = (await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Prompt and search paths", folderId: openFolder.id, markdown: "Seed." },
+      })) as { isError?: boolean; structuredContent?: { mindId?: string } };
+      const mindId = created.structuredContent?.mindId;
+      if (!mindId) throw new Error("Expected mindId");
+      const client = await connectToMind(core, mindId);
+      writeMind(client, [
+        paragraph(
+          randomUUID(),
+          text("Port A logged 500 sailings in spring"),
+          {
+            type: "citation",
+            attrs: {
+              // Non-live passageId so citedSources skips session.show and ONLY request.cited records ledgerB.
+              passageId: "non-live-passage",
+              documentId: ledgerB.id,
+              documentName: ledgerB.name,
+              contentHash: ledgerB.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              quote: "Zebra quartz cobalt.",
+              check: "not-found",
+              checkReason: "quote-not-on-pages",
+            },
+          },
+          text("."),
+        ),
+        paragraph(randomUUID(), text(namedSentence)),
+        paragraph(randomUUID(), text(partialSentence)),
+      ]);
+      await client.settled();
+
+      const checkedRun = await core.checkMind({
+        requestId: randomUUID(),
+        mindId,
+        mode: "all",
+      });
+      expect(checkedRun.kind).toBe("checked");
+      await client.settled();
+
+      const marks = markedSentences(client.blocks);
+      expect(
+        marks.find((m) => m.check.text === citedSentence)?.check.parts?.[0]?.readBeyondEvidence,
+      ).toContain(ledgerB.id);
+      expect(
+        marks.find((m) => m.check.text === namedSentence)?.check.parts?.[0]?.readBeyondEvidence,
+      ).toContain(ledgerB.id);
+      expect(
+        marks.find((m) => m.check.text === partialSentence)?.check.parts?.[0]?.readBeyondEvidence,
+      ).toContain(partialB.id);
+
+      const readAll = async () => {
+        const saved = await core.saveCheckRecord(mindId);
+        if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+        const csvText = readFileSync(
+          join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const htmlText = printed.at(-1)?.body ?? "";
+        const cm = (await agent.callTool({ name: "check_mind", arguments: { mindId } })) as {
+          isError?: boolean;
+          structuredContent?: unknown;
+        };
+        expect(cm.isError ?? false).toBe(false);
+        return { csvText, htmlText, cmJson: JSON.stringify(cm.structuredContent) };
+      };
+
+      const openOut = await readAll();
+      for (const figure of ["991", "884"]) {
+        expect(openOut.csvText).toContain(figure);
+        expect(openOut.htmlText).toContain(figure);
+        expect(openOut.cmJson).toContain(figure);
+      }
+
+      await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
+      await core.assignDocumentGroup(partialB.id, otherFolder.id);
+      const outOfReach = await readAll();
+      expect(outOfReach.csvText).toContain("991");
+      expect(outOfReach.csvText).toContain("884");
+      expect(outOfReach.cmJson).not.toContain("991");
+      expect(outOfReach.cmJson).not.toContain("884");
+
+      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+      await core.assignDocumentGroup(partialB.id, walledFolder.id);
+      const walledOut = await readAll();
+      for (const secret of ["991", "884"]) {
+        expect(walledOut.csvText).not.toContain(secret);
+        expect(walledOut.htmlText).not.toContain(secret);
+        expect(walledOut.cmJson).not.toContain(secret);
+      }
+      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.cmJson).not.toContain("Private Folder");
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=when a walled Document is only referenced through request.figures worked-out figure inputs, its id lands in readBeyondEvidence and the judge's reason is withheld past a wall or out of reach (#4050); fails_when=worked-out figure inputs omit the Document id or leak its figure into CSV, PDF or check_mind.
+  test("withholds reasons when a walled Document is only read via request.figures worked-out inputs (#4050)", async () => {
+    const quoteA = "Port A logged 412 sailings in spring.";
+    const sentence = "Port A logged 500 sailings in spring.";
+    const reason = "Port A logs 412 while the worked figure input gives 991.";
+
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(
+      checkingModel({
+        [sentence]: { sort: "claim", verdict: "contradicted", quote: quoteA, says: reason },
+      }),
+      { printer },
+    );
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+    const fileB = await writeSourceFile(
+      sources,
+      "Ledger B.md",
+      "# Ledger B\n\nZebra quartz cobalt 991.",
+    );
+    const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
+    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+
+    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+    const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(openA.id, openFolder.id);
+    await core.assignDocumentGroup(ledgerB.id, openFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const created = (await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Worked figures path", folderId: openFolder.id, markdown: "Seed." },
+      })) as { isError?: boolean; structuredContent?: { mindId?: string } };
+      const mindId = created.structuredContent?.mindId;
+      if (!mindId) throw new Error("Expected mindId");
+      const client = await connectToMind(core, mindId);
+      writeMind(client, [
+        paragraph(
+          randomUUID(),
+          text("Port A logged "),
+          calculatedFigureNode(
+            {
+              label: "Sailings",
+              formula: "b - 491",
+              inputs: [
+                {
+                  name: "b",
+                  label: "Ledger B sailings",
+                  citation: {
+                    passageId: "p-ledger-b",
+                    documentId: ledgerB.id,
+                    documentName: ledgerB.name,
+                    contentHash: ledgerB.contentHash,
+                    pageFrom: 1,
+                    pageTo: 1,
+                    location: null,
+                    quote: "Zebra quartz cobalt 991.",
+                    check: "found",
+                    checkReason: null,
+                  },
+                  number: {
+                    chars: "991",
+                    at: 20,
+                    value: 991,
+                    scale: 1,
+                    scaleWord: null,
+                    unit: { kind: "plain" },
+                    decimals: 0,
+                    approximate: false,
+                    reading: null,
+                  },
+                  cell: null,
+                  unitStatement: null,
+                },
+              ],
+              value: 500,
+              unit: { kind: "plain" },
+              approximate: false,
+              shown: "500",
+              show: { language: "en", as: "number", decimals: 0, scale: null },
+              literals: [],
+              engine: FORMULA_VERSION,
+              written: null,
+            },
+            "fig-1",
+          ),
+          text(" sailings in spring."),
+        ),
+      ]);
+      await client.settled();
+
+      const checkedRun = await core.checkMind({
+        requestId: randomUUID(),
+        mindId,
+        mode: "all",
+      });
+      expect(checkedRun.kind).toBe("checked");
+      await client.settled();
+
+      const marks = markedSentences(client.blocks);
+      expect(marks[0]?.check.parts?.[0]?.readBeyondEvidence).toContain(ledgerB.id);
+
+      const readAll = async () => {
+        const saved = await core.saveCheckRecord(mindId);
+        if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+        const csvText = readFileSync(
+          join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const htmlText = printed.at(-1)?.body ?? "";
+        const cm = (await agent.callTool({ name: "check_mind", arguments: { mindId } })) as {
+          isError?: boolean;
+          structuredContent?: unknown;
+        };
+        expect(cm.isError ?? false).toBe(false);
+        return { csvText, htmlText, cmJson: JSON.stringify(cm.structuredContent) };
+      };
+
+      const openOut = await readAll();
+      expect(openOut.csvText).toContain("991");
+      expect(openOut.htmlText).toContain("991");
+      expect(openOut.cmJson).toContain("991");
+
+      await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
+      const outOfReach = await readAll();
+      expect(outOfReach.csvText).toContain("991");
+      expect(outOfReach.cmJson).not.toContain("991");
+
+      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+      const walledOut = await readAll();
+      expect(walledOut.csvText).not.toContain("991");
+      expect(walledOut.htmlText).not.toContain("991");
+      expect(walledOut.cmJson).not.toContain("991");
+      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.cmJson).not.toContain("Private Folder");
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=decisionFirst records every other Passage's Document in readBeyondEvidence so its verdict reason is withheld once another Document it read moves behind a wall or out of reach (#4050); fails_when=createFirstReading drops unread Document ids or leaks the reason past a wall.
+  test("withholds reasons when a walled Document is only read via decisionFirst (#4050)", async () => {
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(checkingModel({}), { printer });
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const quoteA = "Port A logged 412 sailings in spring (not 991).";
+    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+    const fileB = await writeSourceFile(
+      sources,
+      "Ledger B.md",
+      "# Ledger B\n\nHarbour B logged 991 sailings.",
+    );
+    const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
+    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+
+    const passageA = {
+      passageId: "p-df-a",
+      documentId: openA.id,
+      documentName: openA.name,
+      documentKind: "markdown" as const,
+      contentHash: openA.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      text: quoteA,
+      seq: 0,
+      position: 0,
+      windowFrom: 0,
+      windowTo: 0,
+    };
+    const passageB = {
+      passageId: "p-df-b",
+      documentId: ledgerB.id,
+      documentName: ledgerB.name,
+      documentKind: "markdown" as const,
+      contentHash: ledgerB.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      text: "Harbour B logged 991 sailings.",
+      seq: 0,
+      position: 0,
+      windowFrom: 0,
+      windowTo: 0,
+    };
+
+    const firstReading = createFirstReading({
+      language: () => "en",
+      walledDocument: () => null,
+      walledFolderName: () => null,
+      engine: {} as Parameters<typeof createFirstReading>[0]["engine"],
+      evidence: {
+        search: async () => ({ passages: [], excluded: [] }),
+        best: async () => ({ passages: [passageA, passageB], excluded: [] }),
+      },
+      documents: {
+        citationSource: (id) =>
+          id === passageA.passageId
+            ? {
+                passageId: passageA.passageId,
+                documentId: openA.id,
+                documentName: openA.name,
+                documentKind: "markdown",
+                contentHash: openA.contentHash,
+                pageFrom: 1,
+                pageTo: 1,
+                text: quoteA,
+                documentDeleted: false,
+                notCited: false,
+                yourNoteAt: null,
+                citedBy: null,
+              }
+            : null,
+        pageTexts: () => [{ page: 1, text: quoteA, kind: "page" }],
+        documentDate: () => null,
+        searchableCount: () => 2,
+        passagesBetween: () => [],
+        searchableLanguages: () => [],
+        searchableBySize: () => [
+          { id: openA.id, name: openA.name },
+          { id: ledgerB.id, name: ledgerB.name },
+        ],
+        savedBySearch: () => false,
+      },
+      recordAiUse: () => undefined,
+      now: () => new Date(NOW),
+    });
+
+    const reader: DecisionReader = {
+      model: { providerId: provider.id, modelId: "decision-model" },
+      lines: {
+        verdict: {
+          supported: 0.98,
+          contradicted: 0.9,
+          band: 0.005,
+          quote: { supported: 0.98, contradicted: 0.9 },
+          sameAmount: 0.92,
+          unsupported: 0.25,
+        },
+        firstReading: { supported: 0.8, contradicted: 0.5 },
+      },
+      ask: async (_state, questions) => {
+        const answers: Record<string, number> = {};
+        for (const key of Object.keys(questions)) {
+          if (key.endsWith("_p2")) answers[key] = 0.02;
+          else if (key.startsWith("C")) answers[key] = 0.96;
+          else answers[key] = 0.02;
+        }
+        return answers;
+      },
+    };
+
+    const claim = "Port A logged 500 sailings in spring.";
+    const outReading = await firstReading(
+      {
+        claim,
+        scope: { documentIds: null, excluded: new Map() },
+        model: {
+          model: {} as Parameters<typeof firstReading>[0]["model"]["model"],
+          provider: {
+            id: provider.id,
+            kind: "ollama",
+            catalogId: null,
+            endpoint: null,
+            baseUrl: null,
+            service: null,
+            hasApiKey: false,
+          },
+          modelId: "local-model",
+          support: "tools",
+          summarizesReasoning: false,
+          capabilities: resolveCapabilities({ catalog: { tools: true } }),
+        },
+        signal: new AbortController().signal,
+      },
+      reader,
+    );
+    expect(outReading && "result" in outReading).toBe(true);
+    if (!outReading || !("result" in outReading)) throw new Error("Expected decisionFirst result");
+    expect(outReading.result.parts?.[0]?.readBeyondEvidence).toEqual([ledgerB.id]);
+
+    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+    const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(openA.id, openFolder.id);
+    await core.assignDocumentGroup(ledgerB.id, openFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const created = (await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "DecisionFirst wall check",
+          folderId: openFolder.id,
+          markdown: "Seed.",
+        },
+      })) as { isError?: boolean; structuredContent?: { mindId?: string } };
+      const mindId = created.structuredContent?.mindId;
+      if (!mindId) throw new Error("Expected mindId");
+      const client = await connectToMind(core, mindId);
+      const basis = checked(openA, claim, "contradicted", localModel, {
+        scope: { folderId: openFolder.id, widened: false },
+      });
+      const mark = checkWithParts(basis, outReading.result.parts ?? []);
+      writeMind(client, [
+        paragraph(randomUUID(), text(claim, { type: "claimCheck", attrs: mark })),
+      ]);
+      await client.settled();
+
+      const readAll = async () => {
+        const saved = await core.saveCheckRecord(mindId);
+        if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+        const csvText = readFileSync(
+          join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const rows = recordRows(csvText);
+        const htmlText = printed.at(-1)?.body ?? "";
+        const cm = (await agent.callTool({ name: "check_mind", arguments: { mindId } })) as {
+          isError?: boolean;
+          structuredContent?: { claims?: { sentence: string; says: string | null }[] };
+        };
+        expect(cm.isError ?? false).toBe(false);
+        return { rows, htmlText, cm: cm.structuredContent };
+      };
+
+      const openOut = await readAll();
+      expect(openOut.rows[0]?.["What it says"]).toContain("991");
+      expect(openOut.cm?.claims?.[0]?.says).toContain("991");
+
+      await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
+      const outOfReach = await readAll();
+      expect(outOfReach.rows[0]?.["What it says"]).toContain("991");
+      expect(outOfReach.cm?.claims?.[0]?.says).toBeNull();
+
+      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+      const walledOut = await readAll();
+      expect(walledOut.rows[0]?.["What it says"]).toBe("");
+      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.cm?.claims?.[0]?.says).toBeNull();
+      expect(JSON.stringify(walledOut.cm)).not.toContain("Private Folder");
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=legacy absence marks carrying readDocuments without readBeyondEvidence also withhold reasons past a wall or out of reach across CSV, PDF and check_mind (#4050); fails_when=readDocuments is ignored in readRecord for keptInside or reach.
+  test("withholds reasons on legacy readDocuments marks past a wall or out of reach (#4050)", async () => {
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(checkingModel({}), { printer });
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const fileA = await writeSourceFile(
+      sources,
+      "Open A.md",
+      "# Open A\n\nPort A logged 412 sailings.",
+    );
+    const fileB = await writeSourceFile(
+      sources,
+      "Ledger B.md",
+      "# Ledger B\n\nHarbour B logged 991 sailings.",
+    );
+    const [openA, ledgerB] = await addAndProcess(core, [fileA, fileB]);
+    if (!openA || !ledgerB) throw new Error("Expected Open A and Ledger B");
+
+    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+    const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(openA.id, openFolder.id);
+    await core.assignDocumentGroup(ledgerB.id, openFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const created = (await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Legacy readDocuments", folderId: openFolder.id, markdown: "Seed." },
+      })) as { isError?: boolean; structuredContent?: { mindId?: string } };
+      const mindId = created.structuredContent?.mindId;
+      if (!mindId) throw new Error("Expected mindId");
+      const client = await connectToMind(core, mindId);
+      const partReadSentence = "No harbour exceeded 500 sailings.";
+      const checkReadSentence = "No winter ledger recorded 900 sailings.";
+      const writeLegacyMarks = async () => {
+        writeMind(client, [
+          paragraph(
+            randomUUID(),
+            text(partReadSentence, {
+              type: "claimCheck",
+              attrs: checked(openA, partReadSentence, "contradicted", localModel, {
+                scope: { folderId: openFolder.id, widened: false },
+                says: "Open A logs 412 while Ledger B logs 991.",
+                parts: [
+                  {
+                    ...pendingPart({
+                      span: { start: 0, end: partReadSentence.length },
+                      kind: "fact",
+                    }),
+                    verdict: "contradicted",
+                    evidence: [
+                      {
+                        passageId: "p-a",
+                        documentId: openA.id,
+                        documentName: openA.name,
+                        contentHash: openA.contentHash,
+                        pageFrom: 1,
+                        pageTo: 1,
+                        location: null,
+                        quote: "Port A logged 412 sailings.",
+                        check: "found",
+                        checkReason: null,
+                      },
+                    ],
+                    says: "Open A logs 412 while Ledger B logs 991.",
+                    readDocuments: [
+                      {
+                        documentId: ledgerB.id,
+                        documentName: ledgerB.name,
+                        contentHash: ledgerB.contentHash,
+                        locations: [],
+                      },
+                    ],
+                    versions: [
+                      { documentId: openA.id, contentHash: openA.contentHash },
+                      { documentId: ledgerB.id, contentHash: ledgerB.contentHash },
+                    ],
+                  },
+                ],
+              }),
+            }),
+          ),
+          paragraph(
+            randomUUID(),
+            text(checkReadSentence, {
+              type: "claimCheck",
+              attrs: checked(openA, checkReadSentence, "unsupported", localModel, {
+                scope: { folderId: openFolder.id, widened: false },
+                evidence: null,
+                says: null,
+                unsupported: {
+                  reason: "Ledger B shows 991 sailings without naming winter.",
+                  covered: null,
+                  uncovered: null,
+                },
+                readDocuments: [
+                  {
+                    documentId: ledgerB.id,
+                    documentName: ledgerB.name,
+                    contentHash: ledgerB.contentHash,
+                    locations: [],
+                  },
+                ],
+              }),
+            }),
+          ),
+        ]);
+        await client.settled();
+      };
+      await writeLegacyMarks();
+
+      const readAll = async () => {
+        const saved = await core.saveCheckRecord(mindId);
+        if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+        const csvText = readFileSync(
+          join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const htmlText = printed.at(-1)?.body ?? "";
+        const cm = (await agent.callTool({ name: "check_mind", arguments: { mindId } })) as {
+          isError?: boolean;
+          structuredContent?: unknown;
+        };
+        expect(cm.isError ?? false).toBe(false);
+        return { csvText, htmlText, cmJson: JSON.stringify(cm.structuredContent) };
+      };
+
+      const openOut = await readAll();
+      expect(openOut.csvText).toContain("991");
+      expect(openOut.htmlText).toContain("991");
+      expect(openOut.cmJson).toContain("991");
+
+      await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
+      const outOfReach = await readAll();
+      expect(outOfReach.csvText).toContain("991");
+      expect(outOfReach.cmJson).not.toContain("991");
+
+      // check_mind above re-checked stale readDocuments marks; restore them before checking the wall.
+      await writeLegacyMarks();
+      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+      const walledOut = await readAll();
+      expect(walledOut.csvText).not.toContain("991");
+      expect(walledOut.htmlText).not.toContain("991");
+      expect(walledOut.cmJson).not.toContain("991");
+      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.cmJson).not.toContain("Private Folder");
+    } finally {
+      await agent.close();
+    }
+  });
+
+  // protects=recordCites withholds passage, covered, uncovered, nearby and walled candidates past a wall in CSV/PDF and past reach in readRecord (#4050); fails_when=a walled or out-of-reach record cite leaks its passage, covered/uncovered text, nearby passage, or Document name.
+  test("withholds recordCites passage, covered, uncovered, nearby and candidates past a wall or out of reach (#4050)", async () => {
+    const { printed, printer } = fakePrinter();
+    const setup = await setUp({ printer });
+    const { core, client, mind, out, localModel, tides } = setup;
+    const sources = await createTempDataFolder();
+    const fileB = await writeSourceFile(
+      sources,
+      "Ledger B.md",
+      "# Ledger B\n\nHarbour B logged 991 sailings.",
+    );
+    const [ledgerB] = await addAndProcess(core, [fileB]);
+    if (!ledgerB) throw new Error("Expected Ledger B");
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+
+    const cites: RecordCiteResult[] = [
+      {
+        raw: "Ex. 7 at 3",
+        outcome: "partly",
+        documentId: ledgerB.id,
+        documentName: ledgerB.name,
+        contentHash: ledgerB.contentHash,
+        location: { kind: "page", from: 3, to: 3 },
+        pageFrom: 3,
+        pageTo: 3,
+        passage: "Harbour B logged 991 sailings in spring.",
+        covered: "991 sailings covered",
+        uncovered: "991 cargo uncovered",
+      },
+      {
+        raw: "ECF No. 41 at 5",
+        outcome: "choose",
+        documentId: ledgerB.id,
+        documentName: ledgerB.name,
+        contentHash: ledgerB.contentHash,
+        location: { kind: "page", from: 5, to: 5 },
+        pageFrom: 5,
+        pageTo: 5,
+        passage: "Candidate text 991.",
+        candidates: [
+          { id: ledgerB.id, name: ledgerB.name },
+          { id: tides.id, name: tides.name },
+        ],
+      },
+      {
+        raw: "Dkt. 41 at 6",
+        outcome: "not-found",
+        documentId: ledgerB.id,
+        documentName: ledgerB.name,
+        contentHash: ledgerB.contentHash,
+        location: { kind: "page", from: 6, to: 6 },
+        pageFrom: 6,
+        pageTo: 6,
+        passage: "Not found 991.",
+        nearby: {
+          location: { kind: "page", from: 7, to: 7 },
+          pageFrom: 7,
+          pageTo: 7,
+          passage: "Nearby passage mentions 991.",
+        },
+      },
+    ];
+    writeMind(client, [
+      paragraph(
+        randomUUID(),
+        text(RECORD_SENTENCE, {
+          type: "claimCheck",
+          attrs: checked(tides, RECORD_SENTENCE, "supported", localModel, {
+            recordCites: cites,
+          }),
+        }),
+      ),
+    ]);
+    await client.settled();
+
+    // 1. Open: all record-cite details appear in CSV and PDF.
+    const openSaved = await core.saveCheckRecord(mind.id);
+    if (openSaved.status !== "saved") throw new Error(`Not saved: ${openSaved.status}`);
+    const openCsv = readFileSync(
+      join(out, `${openSaved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    expect(openCsv).toContain("991 sailings covered");
+    expect(openCsv).toContain("Nearby passage mentions 991.");
+    expect(openCsv).toContain("Ledger B");
+
+    // 2. Outside reach (readRecord with reach excluding ledgerB): all fields withheld, no folder name.
+    const liveDocs = await core.listDocuments();
+    const reachRec = readRecord({
+      fragment: client.blocks,
+      documents: liveDocs,
+      kept: [],
+      folderId: null,
+      title: mind.title,
+      personId: null,
+      t: translatorFor("en"),
+      language: "en",
+      model: (_p, m) => ({ name: m ?? "", place: { kind: "this-computer" } }),
+      readQuote: (a) => a.quote ?? null,
+      reach: new Set([tides.id]),
+    });
+    expect(reachRec.recordCites).toHaveLength(3);
+    for (const item of reachRec.recordCites) {
+      expect(item.evidence).toBeNull();
+      expect(item.covered).toBeNull();
+      expect(item.uncovered).toBeNull();
+      expect(item.nearby).toBeNull();
+      expect(item.candidates.some((c) => c.id === ledgerB.id)).toBe(false);
+    }
+    expect(reachRec.recordCites[1]?.candidates.map((c) => c.id)).toEqual([tides.id]);
+
+    // 3. Walled: CSV and PDF withhold all 991/Ledger B fields and show "Kept inside Private Folder".
+    await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+    const walledSaved = await core.saveCheckRecord(mind.id);
+    if (walledSaved.status !== "saved") throw new Error(`Not saved: ${walledSaved.status}`);
+    const walledCsv = readFileSync(
+      join(out, `${walledSaved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    const walledHtml = printed.at(-1)?.body ?? "";
+    for (const secret of [
+      "991",
+      "Ledger B",
+      "sailings covered",
+      "cargo uncovered",
+      "Nearby passage",
+    ]) {
+      expect(walledCsv).not.toContain(secret);
+      expect(walledHtml).not.toContain(secret);
+    }
+    expect(walledCsv).toContain("Kept inside Private Folder");
+    expect(walledHtml).toContain("Kept inside Private Folder");
+    const rcRows = recordCiteRowsOf(walledCsv);
+    expect(rcRows[1]?.["Documents to choose from"]).toBe("Tides");
+  });
+
+  // protects=readBeyondEvidence is stored once on ClaimCheckPart (never duplicated on check, check.figures, check.remainder, part.figures[].result or part.remainder), part.working.rows is gated on walling/reach, and table row-anchoring preserves readBeyondEvidence (#4050); fails_when=readBeyondEvidence is duplicated across nested fields or dropped by row-anchoring or working.rows leaks past a wall.
+  test("stores readBeyondEvidence once on ClaimCheckPart across figures/remainder rollup, working.rows, and table row-anchoring (#4050)", async () => {
+    const quoteA = "Port A logged 412 sailings in spring.";
+    const rowReason = "Port A logs 412 while Ledger B logs 991 sailings.";
+
+    const { printed, printer } = fakePrinter();
+    const { core } = await startAgentsCore(
+      checkingModel({
+        "Spring Sailings: 500": {
+          sort: "claim",
+          verdict: "contradicted",
+          quote: quoteA,
+          says: rowReason,
+        },
+        "Sailings: 500": {
+          sort: "claim",
+          verdict: "contradicted",
+          quote: quoteA,
+          says: rowReason,
+        },
+        "500": {
+          sort: "claim",
+          verdict: "contradicted",
+          quote: quoteA,
+          says: rowReason,
+        },
+      }),
+      { printer },
+    );
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const sources = await createTempDataFolder();
+    const fileA = await writeSourceFile(sources, "Open A.md", `# Open A\n\n${quoteA}`);
+    const fileB = await writeSourceFile(
+      sources,
+      "Ledger B.md",
+      "# Ledger B\n\nSpring Sailings ledger B recorded 991 sailings.",
+    );
+    const fileC = await writeSourceFile(
+      sources,
+      "Open C.md",
+      "# Open C\n\nHarbour C logged 388 sailings.",
+    );
+    const [openA, ledgerB, openC] = await addAndProcess(core, [fileA, fileB, fileC]);
+    if (!openA || !ledgerB || !openC) throw new Error("Expected Open A, Ledger B, Open C");
+
+    const citeA = {
+      passageId: "p-open-a",
+      documentId: openA.id,
+      documentName: openA.name,
+      contentHash: openA.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: quoteA,
+      check: "found" as const,
+      checkReason: null,
+    };
+    const citeB = {
+      passageId: "p-ledger-b",
+      documentId: ledgerB.id,
+      documentName: ledgerB.name,
+      contentHash: ledgerB.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Spring Sailings ledger B recorded 991 sailings.",
+      check: "found" as const,
+      checkReason: null,
+    };
+
+    // (a) Single-storage invariant across figures + remainder rollup.
+    const figSentence = "Port A logged 500 sailings in spring.";
+    const [figReading] = readFigures(figSentence);
+    if (!figReading) throw new Error("Expected figure reading");
+    const finding = emptyFigureFinding({
+      id: "fig-rollup",
+      locator: {
+        kind: "text",
+        from: { blockId: "b1", offset: 14 },
+        to: { blockId: "b1", offset: 17 },
+      },
+      reading: figReading,
+      calculated: null,
+    });
+    const builtPart = partWithResult(
+      { kind: "fact", span: { start: 0, end: figSentence.length } },
+      {
+        verdict: "contradicted",
+        evidence: citeA,
+        says: "Port A logs 412 while figure check read 991.",
+        unsupported: null,
+        calculation: null,
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        versions: [
+          { documentId: openA.id, contentHash: openA.contentHash },
+          { documentId: ledgerB.id, contentHash: ledgerB.contentHash },
+          { documentId: openC.id, contentHash: openC.contentHash },
+        ],
+        excluded: [],
+        figures: [
+          {
+            ...finding,
+            result: {
+              verdict: "contradicted",
+              evidence: citeA,
+              says: "Port A logs 412 while figure check read 991.",
+              unsupported: null,
+              calculation: null,
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+              excluded: [],
+              readBeyondEvidence: [ledgerB.id, openA.id],
+            },
+          },
+        ],
+        remainder: {
+          verdict: "supported",
+          evidence: citeA,
+          says: null,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          versions: [{ documentId: openA.id, contentHash: openA.contentHash }],
+          excluded: [],
+          readBeyondEvidence: [openC.id],
+        },
+      },
+    );
+    const rollupMark = checkWithParts(checked(openA, figSentence, "contradicted", localModel), [
+      builtPart,
+    ]);
+    // Stored ONCE on ClaimCheckPart only, stripped from nested figure/remainder and top-level mark.
+    expect(rollupMark.parts?.[0]?.readBeyondEvidence).toEqual([ledgerB.id, openC.id]);
+    expect("readBeyondEvidence" in rollupMark).toBe(false);
+    expect("readBeyondEvidence" in (rollupMark.figures?.[0] ?? {})).toBe(false);
+    expect("readBeyondEvidence" in (rollupMark.remainder ?? {})).toBe(false);
+    expect("readBeyondEvidence" in (rollupMark.parts?.[0]?.figures?.[0]?.result ?? {})).toBe(false);
+    expect("readBeyondEvidence" in (rollupMark.parts?.[0]?.remainder ?? {})).toBe(false);
+
+    // (b) working.rows + (c) table row-anchoring checked end-to-end.
+    const openFolder = await core.createLibraryGroup({ name: "Open", description: "" });
+    const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
+    const walledFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(openA.id, openFolder.id);
+    await core.assignDocumentGroup(ledgerB.id, openFolder.id);
+    await core.assignDocumentGroup(openC.id, openFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const created = (await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Rollup working and table",
+          folderId: openFolder.id,
+          markdown: "Seed.",
+        },
+      })) as { isError?: boolean; structuredContent?: { mindId?: string } };
+      const mindId = created.structuredContent?.mindId;
+      if (!mindId) throw new Error("Expected mindId");
+      const client = await connectToMind(core, mindId);
+      const workingSentence = "Combined table sailings totaled 500.";
+      const workingMark = checkWithParts(
+        checked(openA, workingSentence, "contradicted", localModel, {
+          scope: { folderId: openFolder.id, widened: false },
+        }),
+        [
+          partWithResult(
+            { kind: "fact", span: { start: 0, end: workingSentence.length } },
+            {
+              verdict: "contradicted",
+              evidence: citeA,
+              says: "Analysis read Ledger B rows summing to 991.",
+              unsupported: null,
+              calculation: null,
+              working: {
+                title: "Sum sailings",
+                code: "sum(rows)",
+                rows: [{ citation: citeB, range: "A1:B10", count: 10 }],
+                ranAt: NOW,
+              },
+              citedCaseUnchecked: false,
+              citedCaseFound: false,
+              versions: [
+                { documentId: openA.id, contentHash: openA.contentHash },
+                { documentId: ledgerB.id, contentHash: ledgerB.contentHash },
+              ],
+              excluded: [],
+              readBeyondEvidence: [ledgerB.id],
+            },
+          ),
+        ],
+      );
+      // beyondEvidenceIds omits ledgerB because working.rows holds it; read.ts must still gate working.rows.
+      expect(workingMark.parts?.[0]?.readBeyondEvidence).toBeUndefined();
+
+      writeMind(client, [
+        paragraph(
+          randomUUID(),
+          text(figSentence, {
+            type: "claimCheck",
+            attrs: { ...rollupMark, scope: { folderId: openFolder.id, widened: false } },
+          }),
+        ),
+        paragraph(randomUUID(), text(workingSentence, { type: "claimCheck", attrs: workingMark })),
+        {
+          type: "table",
+          attrs: { id: randomUUID() },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableHeader", content: [paragraph(randomUUID(), text("Metric"))] },
+                { type: "tableHeader", content: [paragraph(randomUUID(), text("Sailings"))] },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                { type: "tableCell", content: [paragraph(randomUUID(), text("Spring"))] },
+                { type: "tableCell", content: [paragraph(randomUUID(), text("500"))] },
+              ],
+            },
+          ],
+        },
+      ]);
+      await client.settled();
+
+      const checkedRun = await core.checkMind({
+        requestId: randomUUID(),
+        mindId,
+        mode: "changed",
+      });
+      expect(checkedRun.kind).toBe("checked");
+      await client.settled();
+
+      const readAll = async () => {
+        const saved = await core.saveCheckRecord(mindId);
+        if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+        const csvText = readFileSync(
+          join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+          "utf8",
+        );
+        const htmlText = printed.at(-1)?.body ?? "";
+        const cm = (await agent.callTool({ name: "check_mind", arguments: { mindId } })) as {
+          isError?: boolean;
+          structuredContent?: unknown;
+        };
+        expect(cm.isError ?? false).toBe(false);
+        return { csvText, htmlText, cmJson: JSON.stringify(cm.structuredContent) };
+      };
+
+      const openOut = await readAll();
+      expect(openOut.csvText).toContain("991");
+      expect(openOut.htmlText).toContain("991");
+      expect(openOut.cmJson).toContain("991");
+
+      await core.assignDocumentGroup(ledgerB.id, otherFolder.id);
+      const outOfReach = await readAll();
+      expect(outOfReach.csvText).toContain("991");
+      expect(outOfReach.cmJson).not.toContain("991");
+
+      await core.assignDocumentGroup(ledgerB.id, walledFolder.id);
+      const walledOut = await readAll();
+      expect(walledOut.csvText).not.toContain("991");
+      expect(walledOut.htmlText).not.toContain("991");
+      expect(walledOut.cmJson).not.toContain("991");
+      expect(walledOut.htmlText).toContain("Kept inside Private Folder");
+      expect(walledOut.cmJson).not.toContain("Private Folder");
     } finally {
       await agent.close();
     }

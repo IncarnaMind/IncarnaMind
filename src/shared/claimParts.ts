@@ -1064,6 +1064,15 @@ export function pendingPart(plan: ClaimPartPlan): ClaimCheckPart {
   };
 }
 
+/** Strips `readBeyondEvidence` from a nested figure or remainder judgment so ids are stored once on the Part (#4050). */
+function withoutReadBeyond<T extends ClaimPartJudgment>(judgment: T): T {
+  if (!("readBeyondEvidence" in judgment) || judgment.readBeyondEvidence === undefined) {
+    return judgment;
+  }
+  const { readBeyondEvidence: _rolled, ...rest } = judgment;
+  return rest as T;
+}
+
 export function partWithResult(
   plan: ClaimPartPlan,
   result: ClaimCheckResult,
@@ -1124,6 +1133,12 @@ export function partWithResult(
     if (!receipt.has(key) || citation.id) receipt.set(key, citation);
   }
   const kept = [...receipt.values()];
+  const storedFigures = result.figures?.map((figure) => ({
+    ...figure,
+    result: withoutReadBeyond(figure.result),
+  }));
+  const storedRemainder =
+    result.remainder == null ? result.remainder : withoutReadBeyond(result.remainder);
   const built: ClaimCheckPart = {
     ...pendingPart(plan),
     verdict: result.verdict,
@@ -1133,8 +1148,8 @@ export function partWithResult(
     }),
     ...(result.kept && { kept: true }),
     ...(correction && { correction }),
-    ...(result.figures && { figures: result.figures }),
-    ...(result.remainder !== undefined && { remainder: result.remainder }),
+    ...(storedFigures && { figures: storedFigures }),
+    ...(storedRemainder !== undefined && { remainder: storedRemainder }),
     decidingEvidence: result.verdict !== "not-checked" && result.evidence ? 0 : null,
     versions: [...result.versions],
     excluded: [...result.excluded],

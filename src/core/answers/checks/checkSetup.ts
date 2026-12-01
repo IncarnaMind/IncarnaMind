@@ -209,7 +209,10 @@ const ROWS_NOT_READ =
 
 export function setUpRun(
   deps: Pick<ClaimCheckDependencies, "documents" | "evidence" | "callMark">,
-  request: Pick<ClaimCheckRequest, "claim" | "cited" | "scope" | "about" | "callIn" | "mindId">,
+  request: Pick<
+    ClaimCheckRequest,
+    "claim" | "cited" | "figures" | "sends" | "scope" | "about" | "callIn" | "mindId"
+  >,
   results: Pick<CheckResults, "readVersion" | "leftOut">,
   /** The model is offered `calculate`, the calculator Answers use (ADR-0021). */
   calculates = false,
@@ -282,11 +285,24 @@ export function setUpRun(
     ]),
   ];
   const notedPartial = new Set<string>(citedDocumentIds);
-  const readPassageDocuments = new Set<string>();
-  for (const passage of citedPassages) {
-    results.readVersion(passage.documentId, passage.contentHash);
-    readPassageDocuments.add(passage.documentId);
+  const promptDocuments = new Set<string>();
+  for (const cited of request.cited ?? []) {
+    if (cited.documentId) promptDocuments.add(cited.documentId);
   }
+  if (request.sends === undefined || request.sends.includes("worked-figures")) {
+    for (const figure of request.figures ?? []) {
+      for (const input of figure.calculated?.figure.inputs ?? []) {
+        if (input.citation.documentId) promptDocuments.add(input.citation.documentId);
+        if (input.unitStatement?.citation.documentId) {
+          promptDocuments.add(input.unitStatement.citation.documentId);
+        }
+      }
+      for (const citation of figure.analysisRecord?.citations ?? []) {
+        if (citation.documentId) promptDocuments.add(citation.documentId);
+      }
+    }
+  }
+  for (const passage of citedPassages) results.readVersion(passage.documentId, passage.contentHash);
   const citedShown = citedPassages.length > 0 ? session.show(citedPassages.map(asPassage)) : null;
   // A tool in the model's hands: it works a figure out from numbers quoted from the Passages and
   // tells the model the result. What that means for the sentence is the model's to say.
@@ -314,7 +330,6 @@ export function setUpRun(
           const named = id.trim().toLowerCase();
           const shown = session.shownPassages().find((each) => each.id.toLowerCase() === named);
           const source = shown ? scoped.citationSource(shown.passageId) : null;
-          if (source && !source.documentDeleted) readPassageDocuments.add(source.documentId);
           return source && !source.documentDeleted
             ? { source, units: scoped.pageTexts(source.documentId, source.contentHash, null, null) }
             : null;
@@ -353,9 +368,6 @@ export function setUpRun(
       searches++;
       lastSearchedDocIds = [];
       const result = await session.tools.searchDocuments(query, searchSignal, options);
-      if (result.passageCount > 0) {
-        for (const id of lastSearchedDocIds) readPassageDocuments.add(id);
-      }
       if (deps.documents.unreadPartial) {
         const namedId = options?.document
           ? (scoped.documentNamed?.(options.document) ?? null)
@@ -367,7 +379,10 @@ export function setUpRun(
           ]),
         ].filter((id) => !notedPartial.has(id));
         const partial = candidateIds.length > 0 ? deps.documents.unreadPartial(candidateIds) : [];
-        for (const entry of partial) notedPartial.add(entry.id);
+        for (const entry of partial) {
+          notedPartial.add(entry.id);
+          promptDocuments.add(entry.id);
+        }
         const summary = notReadSummary(partial.map(({ name, notRead }) => ({ name, notRead })));
         if (summary) {
           return {
@@ -397,7 +412,14 @@ export function setUpRun(
     decisions,
     citedShown,
     citedDocumentIds,
-    readDocumentIds: (): string[] => [...readPassageDocuments],
+    /** Records Document ids whose names were shown to the judge outside Passages (e.g. `notRead`). */
+    notePromptDocuments: (ids: readonly string[]) => {
+      for (const id of ids) if (id !== "") promptDocuments.add(id);
+    },
+    readDocumentIds: (): string[] => {
+      const read = session.documentsRead();
+      return [...new Set([...read.passages, ...read.searched, ...promptDocuments])];
+    },
     citedByTool: () => citedByTool,
     searches: () => searches,
     // The Passages a Citation quotes are shown from the scope, so a verdict on them has looked;

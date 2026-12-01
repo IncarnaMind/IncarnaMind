@@ -347,23 +347,34 @@ function walledFolderOf(
 
 function extraReadDocumentIds(part: ClaimCheckPart): string[] {
   const ids = new Set<string>();
-  for (const id of part.readBeyondEvidence ?? []) {
-    if (id !== "" && id !== LIBRARY_FACTS) ids.add(id);
-  }
+  const addId = (id: string | undefined) => {
+    if (typeof id === "string" && id !== "" && id !== LIBRARY_FACTS) ids.add(id);
+  };
+  for (const id of part.readBeyondEvidence ?? []) addId(id);
+  for (const read of part.readDocuments ?? []) addId(read.documentId);
+  for (const row of part.working?.rows ?? []) addId(row.citation.documentId);
   for (const figure of part.figures ?? []) {
-    if ("readBeyondEvidence" in figure.result && figure.result.readBeyondEvidence) {
-      for (const id of figure.result.readBeyondEvidence) {
-        if (id !== "" && id !== LIBRARY_FACTS) ids.add(id);
-      }
+    const result = figure.result;
+    if ("readBeyondEvidence" in result && result.readBeyondEvidence) {
+      for (const id of result.readBeyondEvidence) addId(id);
+    }
+    if ("readDocuments" in result && result.readDocuments) {
+      for (const read of result.readDocuments) addId(read.documentId);
+    }
+    if ("working" in result && result.working) {
+      for (const row of result.working.rows) addId(row.citation.documentId);
     }
   }
-  if (
-    part.remainder &&
-    "readBeyondEvidence" in part.remainder &&
-    part.remainder.readBeyondEvidence
-  ) {
-    for (const id of part.remainder.readBeyondEvidence) {
-      if (id !== "" && id !== LIBRARY_FACTS) ids.add(id);
+  if (part.remainder) {
+    const remainder = part.remainder;
+    if ("readBeyondEvidence" in remainder && remainder.readBeyondEvidence) {
+      for (const id of remainder.readBeyondEvidence) addId(id);
+    }
+    if ("readDocuments" in remainder && remainder.readDocuments) {
+      for (const read of remainder.readDocuments) addId(read.documentId);
+    }
+    if ("working" in remainder && remainder.working) {
+      for (const row of remainder.working.rows) addId(row.citation.documentId);
     }
   }
   return [...ids];
@@ -785,7 +796,12 @@ export function readRecord(sources: RecordSources): {
     const partRows = staleForReach || staleResult ? null : sentencePartRows(check);
     const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
     const markExtraIds = [
-      ...new Set((check.parts ?? []).flatMap((part) => extraReadDocumentIds(part))),
+      ...new Set([
+        ...(check.parts ?? []).flatMap((part) => extraReadDocumentIds(part)),
+        ...(check.readDocuments ?? [])
+          .map((each) => each.documentId)
+          .filter((id) => id !== "" && id !== LIBRARY_FACTS),
+      ]),
     ];
     const markWalled = walledFoldersOf(
       [...soleCandidates(check, solePart), ...(check.parts ?? []).flatMap(candidatesOfPart)],
@@ -927,6 +943,26 @@ export function readRecord(sources: RecordSources): {
             : checked,
     });
     for (const cite of check.recordCites ?? []) {
+      const citeId =
+        typeof cite.documentId === "string" &&
+        cite.documentId !== "" &&
+        cite.documentId !== LIBRARY_FACTS
+          ? cite.documentId
+          : null;
+      const citeWalled = citeId !== null && sources.keptInside ? sources.keptInside(citeId) : null;
+      const citeOutside = citeId !== null && sources.reach != null && !sources.reach.has(citeId);
+      const citeWithheld = citeWalled !== null || citeOutside;
+      const visibleCandidates = (cite.candidates ?? [])
+        .filter((candidate) => {
+          if (candidate.id === LIBRARY_FACTS) return true;
+          if (sources.reach != null && !sources.reach.has(candidate.id)) return false;
+          if (sources.keptInside && sources.keptInside(candidate.id) !== null) return false;
+          return true;
+        })
+        .map((candidate) => ({
+          id: candidate.id,
+          name: documents.find((each) => each.id === candidate.id)?.name ?? candidate.name,
+        }));
       recordCites.push({
         kind: "record-cite",
         sentence: recordSentence(sentence),
@@ -935,19 +971,21 @@ export function readRecord(sources: RecordSources): {
         to: cite.to ?? null,
         outcome: cite.outcome,
         origin,
-        evidence: recordCiteDocumentOf(cite, sources),
-        covered: cite.covered ?? null,
-        uncovered: cite.uncovered ?? null,
-        candidates: (cite.candidates ?? []).map((candidate) => ({
-          id: candidate.id,
-          name: documents.find((each) => each.id === candidate.id)?.name ?? candidate.name,
-        })),
-        nearby: cite.nearby
-          ? {
-              location: citedLocation(cite.nearby, sources.t, documents),
-              passage: cite.nearby.passage,
-            }
-          : null,
+        evidence: citeWithheld
+          ? citeWalled !== null && sources.reach == null
+            ? withheldDocument(citeWalled, sources.t)
+            : null
+          : recordCiteDocumentOf(cite, sources),
+        covered: citeWithheld ? null : (cite.covered ?? null),
+        uncovered: citeWithheld ? null : (cite.uncovered ?? null),
+        candidates: visibleCandidates,
+        nearby:
+          citeWithheld || !cite.nearby
+            ? null
+            : {
+                location: citedLocation(cite.nearby, sources.t, documents),
+                passage: cite.nearby.passage,
+              },
         check: checked,
       });
     }

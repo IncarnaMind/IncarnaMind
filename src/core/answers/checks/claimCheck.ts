@@ -299,6 +299,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
     decisions,
     citedShown,
     citedDocumentIds,
+    notePromptDocuments,
     readDocumentIds,
     citedByTool,
     looked,
@@ -403,13 +404,16 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   ];
   // Only Documents this check cites get notRead in the opening prompt; searched Documents carry
   // theirs on their own search result so an unrelated cut file adds 0 bytes to other checks (#3962).
-  const notRead =
+  const openingPartial =
     deps.documents.unreadPartial && citedDocumentIds.length > 0
-      ? notReadSummary(
-          deps.documents
-            .unreadPartial(citedDocumentIds)
-            .map(({ name, notRead: line }) => ({ name, notRead: line })),
-        )
+      ? deps.documents.unreadPartial(citedDocumentIds)
+      : [];
+  if (openingPartial.length > 0) {
+    notePromptDocuments(openingPartial.map((each) => each.id));
+  }
+  const notRead =
+    openingPartial.length > 0
+      ? notReadSummary(openingPartial.map(({ name, notRead: line }) => ({ name, notRead: line })))
       : null;
   let reply = "";
   let setAside: readonly string[] = [];
