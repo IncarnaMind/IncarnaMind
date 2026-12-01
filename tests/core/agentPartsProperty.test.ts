@@ -26,7 +26,7 @@ import { type MessageKey, translate } from "../../src/shared/i18n";
 import { accessAnswering } from "../helpers/fakeAgentAccess";
 import { random } from "../helpers/random";
 
-/** How many runs, and the first one's seed: PARTS_RUNS=5000 PARTS_SEED=1 runs 5,000 fresh ones. */
+/** How many runs, and the first one's seed: PARTS_RUNS=5000 PARTS_SEED=100000 runs 5,000 others. */
 const PARTS_RUNS = Number(process.env.PARTS_RUNS ?? 300);
 const PARTS_SEED = Number(process.env.PARTS_SEED ?? 3970);
 /** The most changes in one run: a Document growing faster than it is read is never read whole. */
