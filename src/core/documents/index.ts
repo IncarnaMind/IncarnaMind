@@ -44,7 +44,7 @@ import {
   type UnitLabel,
   type UnitText,
 } from "../../shared/units";
-import { parseUnreadParts } from "../../shared/unreadFiles";
+import { isContentKind, parseUnreadParts } from "../../shared/unreadFiles";
 import { silentLogger } from "../activityLog";
 import type { Logger } from "../adapters";
 import { dropPurgedHanded, isKeptCopy } from "../agentFiles/kept";
@@ -53,7 +53,9 @@ import { cleanQuote } from "../answers/citations";
 import type { CitedUnits } from "../answers/citedVersions";
 import type {
   AddDocumentsResult,
+  ContentKind,
   Document,
+  DocumentFailure,
   DocumentFailureReason,
   DocumentFileStatus,
   DocumentKind,
@@ -115,6 +117,7 @@ import {
   HAN_CURRENT_SINCE,
   type KeywordsJob,
   METADATA_VERSION,
+  MISNAMED_CURRENT_SINCE,
   NAME_INDEX_CURRENT_SINCE,
   PDF_PASSAGES_CURRENT_SINCE,
   PICTURES_CURRENT_SINCE,
@@ -418,6 +421,27 @@ function taggingOf(status: string, stored: string, classifiable: boolean): Taggi
     return stored as StoredTaggingState;
   if (status === "failed" || status === "no-text") return "skipped";
   return "pending";
+}
+
+/**
+ * A failure's reason as stored: a misnamed file's with what it really is, "misnamed:pdf" (#4032),
+ * so the Library can say what to rename it to without reading it again.
+ */
+const storedFailureReason = ({
+  reason,
+  contentKind,
+}: {
+  reason: DocumentFailureReason;
+  contentKind?: ContentKind;
+}): string => (reason === "misnamed" && contentKind ? `${reason}:${contentKind}` : reason);
+
+/** A stored failure reason, as a Document's failure says it. */
+function failureOfStored(stored: string | null): Pick<DocumentFailure, "reason" | "contentKind"> {
+  const [reason = "processing-error", kind = ""] = (stored ?? "processing-error").split(":");
+  return {
+    reason: reason as DocumentFailureReason,
+    ...(isContentKind(kind) && { contentKind: kind }),
+  };
 }
 
 /**
@@ -757,7 +781,7 @@ export function createDocuments(options: DocumentsOptions) {
         status === "extracting" || status === "queued" ? (scanProgress.get(row.id) ?? null) : null,
       failure: failed
         ? {
-            reason: (row.failure_reason ?? "processing-error") as DocumentFailureReason,
+            ...failureOfStored(row.failure_reason),
             message: row.failure_message ?? "",
             ...(row.failure_reason === "pages-unread" && { pages: unreadPages(row) }),
           }
@@ -1328,14 +1352,20 @@ export function createDocuments(options: DocumentsOptions) {
       }
       if (result.outcome === "crashed" || result.outcome === "failed") {
         const kept = indexedStatus(row);
-        if (kept !== null) {
+        // The same bytes an older pipeline read, now refused for what they are (#4032): its
+        // Passages are that pipeline's misreading, not a last good version to keep.
+        const misread =
+          result.outcome === "failed" &&
+          (result.reason === "binary" || result.reason === "misnamed") &&
+          result.contentHash === row.content_hash;
+        if (kept !== null && !misread) {
           // Its content hash, Passages, pages and vectors are the last good version's still.
           db.run(
             `UPDATE documents SET status = ?, failure_reason = ?, failure_message = ?, updated_at = ?
              WHERE id = ?`,
             [
               kept,
-              result.outcome === "failed" ? result.reason : "processing-error",
+              result.outcome === "failed" ? storedFailureReason(result) : "processing-error",
               result.message,
               at,
               row.id,
@@ -1441,7 +1471,7 @@ export function createDocuments(options: DocumentsOptions) {
       // A partial read keeps the readable text searchable (#397, #1818).
       const failure =
         result.outcome === "failed"
-          ? { reason: result.reason, message: result.message }
+          ? { reason: storedFailureReason(result), message: result.message }
           : result.outcome === "ready" && result.unread
             ? {
                 reason: result.unread.forms ? "forms-unread" : "pages-unread",
@@ -2283,6 +2313,16 @@ export function createDocuments(options: DocumentsOptions) {
        WHERE deleted_at IS NULL AND kind = 'xlsx' AND status = 'no-text'
          AND processing_version < ?`,
       [now(), BigInt(CURRENT_SINCE.xlsx)],
+    );
+    // A file that failed as unreadable may be another kind than its name says, or a text in an
+    // encoding an older pipeline refused (#4032): read once more, to say which.
+    db.run(
+      `UPDATE documents SET status = 'queued', updated_at = ?
+       WHERE deleted_at IS NULL AND status = 'failed' AND kind NOT IN ('web', 'transcript')
+         AND (failure_reason = 'unreadable'
+              OR (kind = 'image' AND failure_reason = 'picture-unreadable'))
+         AND processing_version < ?`,
+      [now(), BigInt(MISNAMED_CURRENT_SINCE)],
     );
     // A Word file, deck or workbook that failed as unreadable may keep its parts under other
     // names than the usual ones, which an older pipeline didn't look for (#2620): read once more.
@@ -3334,13 +3374,12 @@ export function createDocuments(options: DocumentsOptions) {
       const documents: Document[] = [];
       const skipped: SkippedFile[] = [];
       results.forEach((result, at) => {
-        const row =
-          result === "unreadable" || result === "unsupported-type" ? undefined : find(result);
+        const row = typeof result === "string" ? find(result) : undefined;
         if (row) documents.push(toDocument(row));
         else {
           skipped.push({
             path: paths[at] as string,
-            reason: result === "unsupported-type" ? "unsupported-type" : "unreadable",
+            reason: typeof result === "string" ? "unreadable" : result.skipped,
           });
         }
       });

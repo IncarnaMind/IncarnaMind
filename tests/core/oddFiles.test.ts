@@ -1,0 +1,443 @@
+import { stat, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { type Core, DATABASE_FILE, type UnreadReason } from "../../src/core";
+import { notReadLineOfParts } from "../../src/core/documents/notRead";
+import { openDatabase } from "../../src/core/storage";
+import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
+import { skippedStep } from "../../src/shared/skippedFiles";
+import { unreadFileText } from "../../src/shared/unreadFiles";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import {
+  createSourceFolder,
+  linkAndProcess,
+  sha256,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
+import { encode, utf16 } from "../helpers/encodings";
+import { docxOf, encryptedOfficeFile, legacyOfficeFile, xlsxOf } from "../helpers/office";
+import { buildPdf, type PdfOptions } from "../helpers/pdf";
+import { pptxOf } from "../helpers/pptx";
+
+const en = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
+const zh = (key: MessageKey, params?: MessageParams) => translate("zh-CN", key, params);
+
+const CHINESE = "第一季度港口费用为一百二十万元。\n潮汐表已经更新，请各部门按时查阅。\n";
+const TAIWAN =
+  "本公司董事會於民國一一五年三月十日通過年度財務報告。\n營業收入較去年同期增加百分之十二，主要來自海外市場。\n";
+const JAPANESE =
+  "東京の会議は来週の月曜日に行います。\n資料は事前に共有してください。よろしくお願いします。\n";
+const KOREAN = "다음 주 회의는 월요일 오전에 진행됩니다.\n자료는 미리 공유해 주시기 바랍니다.\n";
+const FRENCH =
+  "Le café de la gare ouvre à sept heures.\nRéunion prévue à l’hôtel de ville, côté rue.\n";
+
+/** Bytes that are no text: no zero byte among them, so only their characters tell. */
+function noise(length: number): Uint8Array {
+  let seed = 11;
+  return new Uint8Array(length).map(() => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return (seed >> 16) % 255 || 1;
+  });
+}
+
+const PICTURE_ONLY = `<p:pic><p:nvPicPr><p:cNvPr id="2" name="Picture 1"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdPicture"/></p:blipFill><p:spPr/></p:pic>`;
+
+const textPdf = (text: string, options: PdfOptions = {}) => buildPdf([{ lines: [text] }], options);
+
+/**
+ * What a User sees of a file: it reads, and its text is there; it reads in part, and one line
+ * says what wasn't; or it isn't read, and one line says why and what to do.
+ */
+type Outcome =
+  | { read: string }
+  | { partly: string; zh?: string; text?: string }
+  | { refused: UnreadReason; line: string; zh?: string };
+
+/** Each odd file of the no-model pass (#4032), built here, and what the User should see of it. */
+const CASES: readonly { name: string; bytes: () => Uint8Array | string; outcome: Outcome }[] = [
+  { name: "GBK notes.txt", bytes: () => encode("gb18030", CHINESE), outcome: { read: CHINESE } },
+  { name: "Big5 report.txt", bytes: () => encode("big5", TAIWAN), outcome: { read: TAIWAN } },
+  {
+    name: "Shift-JIS memo.txt",
+    bytes: () => encode("shift_jis", JAPANESE),
+    outcome: { read: JAPANESE },
+  },
+  { name: "EUC-JP memo.md", bytes: () => encode("euc-jp", JAPANESE), outcome: { read: JAPANESE } },
+  { name: "EUC-KR memo.txt", bytes: () => encode("euc-kr", KOREAN), outcome: { read: KOREAN } },
+  {
+    name: "Latin notes.txt",
+    bytes: () => encode("windows-1252", FRENCH),
+    outcome: { read: FRENCH },
+  },
+  {
+    name: "Prices.md",
+    bytes: () => encode("windows-1252", "# Tarifs\n\nCafé crème : 3,50 €\nThé glacé : 4,20 €\n"),
+    outcome: { read: "Café crème : 3,50 €" },
+  },
+  {
+    // Latin-1 writes these letters in the same bytes as Windows-1252.
+    name: "Latin-1 names.csv",
+    bytes: () =>
+      encode("windows-1252", "Name,Stadt\nJörg Müller,Köln\nBärbel Schäfer,Düsseldorf\n"),
+    outcome: { read: "Bärbel Schäfer\tDüsseldorf" },
+  },
+  {
+    name: "UTF-16 export.txt",
+    bytes: () => utf16(`Quarter\tDues\nQ1\t1,200\n${CHINESE}`, "le", false),
+    outcome: { read: `Quarter\tDues\nQ1\t1,200\n${CHINESE}` },
+  },
+  {
+    name: "One NUL.txt",
+    bytes: () => "Spring tides happen\u0000 at new moon.\n",
+    outcome: { read: "Spring tides happen at new moon." },
+  },
+  {
+    name: "Big5 ledger.csv",
+    bytes: () =>
+      encode(
+        "big5",
+        "項目,金額,說明\n港口費,1200,第一季度港口使用費\n營業收入,3400,主要來自海外市場的銷售收入\n管理費用,560,總公司辦公室租金及水電費用\n",
+      ),
+    outcome: { read: "主要來自海外市場的銷售收入" },
+  },
+  {
+    name: "Big5 page.html",
+    bytes: () => encode("big5", `<html><body><p>${TAIWAN}</p></body></html>`),
+    outcome: { read: "營業收入較去年同期增加百分之十二" },
+  },
+  {
+    // Detection alone would read these four bytes as GB18030; the page says what they are.
+    name: "Declared page.html",
+    bytes: () => encode("euc-kr", '<html><head><meta charset="euc-kr"></head><p>회의 자료</p>'),
+    outcome: { read: "회의 자료" },
+  },
+  {
+    name: "Short Korean.txt",
+    bytes: () => encode("euc-kr", "회의"),
+    outcome: {
+      partly: "some characters couldn’t be read: save it as UTF-8 and add it again",
+      zh: "有些字符未能读取：请另存为 UTF-8 编码，然后重新添加",
+    },
+  },
+  {
+    name: "Bell.txt",
+    bytes: () => `${FRENCH}\u0007${FRENCH}`,
+    outcome: {
+      partly: "some characters couldn’t be read: save it as UTF-8 and add it again",
+      text: "Réunion prévue",
+    },
+  },
+  {
+    name: "Binary.txt",
+    bytes: () => noise(4096),
+    outcome: {
+      refused: "binary",
+      line: "It holds binary data, not text.",
+      zh: "文件内容是二进制数据，不是文字。",
+    },
+  },
+  {
+    name: "Report.md",
+    bytes: () => textPdf("Harbour dues rose in the first quarter."),
+    outcome: {
+      refused: "misnamed",
+      line: "Its name doesn’t match its content: rename it to end in .pdf, then add it again.",
+      zh: "文件名与内容不符：请把扩展名改为 .pdf，然后重新添加。",
+    },
+  },
+  {
+    name: "Minutes.txt",
+    bytes: () => docxOf([{ text: "Minutes of the harbour board." }]),
+    outcome: {
+      refused: "misnamed",
+      line: "Its name doesn’t match its content: rename it to end in .docx, then add it again.",
+    },
+  },
+  {
+    name: "Budget.xlsx",
+    bytes: () => docxOf([{ text: "Not a workbook." }]),
+    outcome: {
+      refused: "misnamed",
+      line: "Its name doesn’t match its content: rename it to end in .docx, then add it again.",
+    },
+  },
+  {
+    name: "Contract.pdf",
+    bytes: () => docxOf([{ text: "A Word file under a PDF name." }]),
+    outcome: {
+      refused: "misnamed",
+      line: "Its name doesn’t match its content: rename it to end in .docx, then add it again.",
+    },
+  },
+  {
+    name: "Scan.docx",
+    bytes: () => textPdf("A PDF under a Word name."),
+    outcome: {
+      refused: "misnamed",
+      line: "Its name doesn’t match its content: rename it to end in .pdf, then add it again.",
+    },
+  },
+  {
+    name: "Letter.docx",
+    bytes: () => legacyOfficeFile(),
+    outcome: {
+      refused: "older-office",
+      line: "An older Office file: save it as .docx, then add it again.",
+      zh: "这是旧版 Office 文件：请另存为 .docx，然后重新添加。",
+    },
+  },
+  {
+    name: "Locked.docx",
+    bytes: () => encryptedOfficeFile(),
+    outcome: {
+      refused: "password",
+      line: "Password-protected. Remove the password and add it again.",
+    },
+  },
+  {
+    name: "Empty.txt",
+    bytes: () => "",
+    outcome: { refused: "empty", line: "There’s no text in it.", zh: "里面没有文字。" },
+  },
+  {
+    name: "Blank lines.md",
+    bytes: () => "  \n\n\t\n",
+    outcome: { refused: "empty", line: "There’s no text in it." },
+  },
+  {
+    name: "Empty.csv",
+    bytes: () => "",
+    outcome: { refused: "empty", line: "There’s no text in it." },
+  },
+  {
+    name: "Empty page.html",
+    bytes: () => "<html><body></body></html>",
+    outcome: { refused: "empty", line: "There’s no text in it." },
+  },
+  {
+    name: "Blank.xlsx",
+    bytes: () => xlsxOf([{ name: "Sheet1", rows: [] }]),
+    outcome: {
+      refused: "empty-sheets",
+      line: "Its sheets have no cells with anything in them.",
+      zh: "工作表中没有任何内容。",
+    },
+  },
+  {
+    name: "Photos.pptx",
+    bytes: () => pptxOf({ slides: [{ shapes: PICTURE_ONLY }] }),
+    outcome: {
+      refused: "empty-pictures",
+      line: "There’s no text in it; text inside pictures isn’t read.",
+      zh: "里面没有文字；图片中的文字不会读取。",
+    },
+  },
+  {
+    name: "Scanned.pdf",
+    bytes: () => buildPdf([{ image: true }]),
+    outcome: {
+      refused: "scan",
+      line: "A scan with no text that could be recognized (handwriting or a picture, say).",
+    },
+  },
+  {
+    // That it is a scan is what to act on; its attachment doesn't take that line's place.
+    name: "Scanned with attachment.pdf",
+    bytes: () =>
+      buildPdf([{ image: true }], { attachments: [{ name: "Ledger.xlsx", data: "not read" }] }),
+    outcome: {
+      refused: "scan",
+      line: "A scan with no text that could be recognized (handwriting or a picture, say).",
+    },
+  },
+  {
+    name: "Attached.pdf",
+    bytes: () =>
+      textPdf("Harbour dues: see the attached ledger.", {
+        attachments: [{ name: "Ledger.xlsx", data: "not read" }],
+      }),
+    outcome: {
+      partly: "the attached file “Ledger.xlsx” wasn’t read",
+      zh: "附件“Ledger.xlsx”未读取",
+      text: "see the attached ledger",
+    },
+  },
+  {
+    name: "Embedded.docx",
+    bytes: () =>
+      docxOf([{ text: "The figures are in the table below." }], {
+        embedded: [
+          { name: "Microsoft_Excel_Worksheet.xlsx", data: xlsxOf([{ name: "S", rows: [["1"]] }]) },
+        ],
+      }),
+    outcome: {
+      partly: "the embedded file “Microsoft_Excel_Worksheet.xlsx” wasn’t read",
+      zh: "嵌入的文件“Microsoft_Excel_Worksheet.xlsx”未读取",
+      text: "figures are in the table below",
+    },
+  },
+];
+
+/** The Document's text, its Units joined. */
+async function textOf(core: Core, documentId: string): Promise<string> {
+  const { pages } = await core.readDocumentText(documentId);
+  return pages.map((page) => page.text).join("\n");
+}
+
+describe("Odd files say what became of them (#4032)", () => {
+  test("each reads, reads in part with one line, or is refused in plain words", async () => {
+    const folder = await createSourceFolder();
+    for (const { name, bytes } of CASES) await writeSourceFile(folder, name, bytes());
+    const core = startCore(await createTempDataFolder());
+    const documents = await linkAndProcess(core, folder);
+    const unread = await core.listUnreadFiles(null);
+
+    for (const { name, outcome } of CASES) {
+      const document = documents.find((each) => each.path.endsWith(`/${name}`));
+      expect.soft(document, name).toBeDefined();
+      if (!document) continue;
+      const file = unread.find((each) => each.documentId === document.id);
+      if ("read" in outcome) {
+        expect.soft(document.status, name).toBe("ready");
+        expect.soft(file, name).toBeUndefined();
+        const text = await textOf(core, document.id);
+        for (const line of outcome.read.split("\n").filter(Boolean)) {
+          expect.soft(text, name).toContain(line);
+        }
+      } else if ("partly" in outcome) {
+        expect.soft(document.status, name).toBe("ready");
+        expect.soft(file?.reason, name).toBe("parts");
+        expect.soft(file && unreadFileText(file, en), name).toBe(`${name}: ${outcome.partly}`);
+        if (outcome.zh)
+          expect.soft(file && unreadFileText(file, zh), name).toBe(`${name}：${outcome.zh}`);
+        if (outcome.text)
+          expect.soft(await textOf(core, document.id), name).toContain(outcome.text);
+      } else {
+        expect.soft(["failed", "no-text"], name).toContain(document.status);
+        expect.soft(file?.reason, name).toBe(outcome.refused);
+        expect.soft(file && unreadFileText(file, en), name).toBe(`${name}: ${outcome.line}`);
+        if (outcome.zh)
+          expect.soft(file && unreadFileText(file, zh), name).toBe(`${name}：${outcome.zh}`);
+        expect.soft((await core.readDocumentText(document.id)).pages, name).toEqual([]);
+      }
+    }
+  });
+});
+
+describe("A skipped file's line follows why it was skipped (#4032)", () => {
+  test("a broken link, a name with no extension or spaces after it, and an old Word file", async () => {
+    const folder = await createSourceFolder();
+    const gone = join(folder, "Gone.pdf");
+    await symlink(join(folder, "Nowhere.pdf"), gone);
+    const files = [
+      gone,
+      await writeSourceFile(folder, "README", "Read me first.\n"),
+      await writeSourceFile(folder, "Report.pdf ", textPdf("Harbour dues.")),
+      await writeSourceFile(folder, "Letter.doc", "not read"),
+    ];
+    const core = startCore(await createTempDataFolder());
+
+    const { skipped } = await core.addDocuments(files);
+
+    expect(skipped.map(({ reason }) => reason)).toEqual([
+      "broken-link",
+      "no-extension",
+      "extension-spaces",
+      "unsupported-type",
+    ]);
+    const lines = (language: typeof en) =>
+      skipped.map(({ path, reason }) => {
+        const step = skippedStep(path.slice(folder.length + 1), reason);
+        return language(step.message, step.params);
+      });
+    expect(lines(en)).toEqual([
+      "It’s a link to a file that’s gone: add the file itself",
+      "Its name has no extension, such as .pdf: rename it, then add it",
+      "Its name has spaces after .pdf: remove them, then add it",
+      "Save it as .docx in Word, then add it",
+    ]);
+    expect(lines(zh)).toEqual([
+      "链接指向的文件已不存在：请添加原文件",
+      "文件名没有扩展名（如 .pdf）：请重命名，然后再添加",
+      "文件名在 .pdf 后有空格：请删除空格，然后再添加",
+      "请在 Word 中另存为 .docx，然后再添加",
+    ]);
+  });
+});
+
+describe("A library an older version read is put right at the next start (#4032)", () => {
+  test("a text it read in the wrong encoding is read again, a file it refused says what it is, and binary data it read goes", async () => {
+    const folder = await createSourceFolder();
+    await writeSourceFile(folder, "Big5 report.txt", encode("big5", TAIWAN));
+    await writeSourceFile(folder, "Report.md", textPdf("Harbour dues rose."));
+    const garbage = await writeSourceFile(folder, "Export.txt", "Ledger notes for the quay.\n");
+    const dataDir = await createTempDataFolder();
+    const first = startCore(dataDir);
+    const documents = await linkAndProcess(first, folder);
+    first.close();
+    const big5 = documents.find((each) => each.name === "Big5 report");
+    const pdf = documents.find((each) => each.name === "Report");
+    const binary = documents.find((each) => each.name === "Export");
+    if (!big5 || !pdf || !binary) throw new Error("The files aren't Documents.");
+    // As the version before left them: the Big5 text read, the PDF refused as unreadable, and
+    // binary data with no zero byte read as text, its Passages that data's characters.
+    const bytes = noise(4096);
+    await writeFile(garbage, bytes);
+    const { mtimeMs } = await stat(garbage);
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE documents SET processing_version = 33");
+      db.run("UPDATE documents SET status = 'failed', failure_reason = 'unreadable' WHERE id = ?", [
+        pdf.id,
+      ]);
+      db.run("UPDATE documents SET content_hash = ?, size = ?, file_mtime_ms = ? WHERE id = ?", [
+        sha256(bytes),
+        BigInt(bytes.length),
+        mtimeMs,
+        binary.id,
+      ]);
+    } finally {
+      db.close();
+    }
+
+    const second = startCore(dataDir);
+    const read: string[] = [];
+    second.on("document.status", (document) => {
+      if (document.status === "extracting") read.push(document.id);
+    });
+    const [again, refused, data] = await waitForProcessing(second, [big5.id, pdf.id, binary.id]);
+
+    expect(new Set(read)).toEqual(new Set([big5.id, pdf.id, binary.id]));
+    expect(again?.status).toBe("ready");
+    expect(await textOf(second, big5.id)).toContain("營業收入較去年同期增加百分之十二");
+    expect(refused?.failure).toMatchObject({ reason: "misnamed", contentKind: "pdf" });
+    expect(data?.status).toBe("failed");
+    expect(data?.failure?.reason).toBe("binary");
+    expect(await second.searchPassages("quay", { mode: "keyword" })).toEqual([]);
+  });
+});
+
+describe("What the AI's Tools are told was not read of an odd file (#4032)", () => {
+  const none = { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] };
+
+  test("one short line: characters that may be wrong, the files in it, beside a cut sheet", () => {
+    expect(notReadLineOfParts({ ...none, characters: true })).toBe(
+      "Some characters may be misread: the file's text encoding couldn't be told for sure.",
+    );
+    expect(notReadLineOfParts({ ...none, attachments: ["Ledger.xlsx"] })).toBe(
+      'The file "Ledger.xlsx" attached to it wasn\'t read.',
+    );
+    const many = notReadLineOfParts({
+      ...none,
+      rowsCut: [{ sheet: "", from: 200_001 }],
+      characters: true,
+      embedded: Array.from({ length: 40 }, (_, index) => `Object ${index}.xlsx`),
+    });
+    expect(many).toContain("200,001");
+    expect(many).toContain("Some characters may be misread");
+    expect(many).toContain("40 files embedded in it weren't read.");
+    expect(many).not.toContain("\n");
+    expect(many).not.toContain("Object 1");
+  });
+});

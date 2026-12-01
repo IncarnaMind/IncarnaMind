@@ -4714,8 +4714,16 @@ export type DocumentStatus =
   | "no-text";
 
 export type DocumentFailureReason =
-  /** The file isn't valid (a broken PDF or Office file), or a text file holds binary data. */
+  /** The file isn't valid: a broken PDF or Office file. */
   | "unreadable"
+  /** A text file (or one named as one) holds binary data, not text (#4032). */
+  | "binary"
+  /**
+   * Its content is plainly another kind of file than its name says (#4032): a PDF named `.md`, a
+   * Word 97–2003 file named `.docx`. `DocumentFailure.contentKind` says which. It isn't read as
+   * its name's kind, nor as its own.
+   */
+  | "misnamed"
   | "password-protected"
   /**
    * A Word, PowerPoint or Excel file too large to open: over 500 MB, or with
@@ -4753,7 +4761,15 @@ export interface DocumentFailure {
   message: string;
   /** "pages-unread": the scanned pages that couldn't be read, from 1; empty when none could be. */
   pages?: number[];
+  /** "misnamed": what the file really is. */
+  contentKind?: ContentKind;
 }
+
+/**
+ * What a file's first bytes say it is, where that can differ from its name (#4032): a PDF, a
+ * Word, Excel or PowerPoint file, an RTF file, or a Word, Excel or PowerPoint 97–2003 file.
+ */
+export type ContentKind = "pdf" | "docx" | "xlsx" | "pptx" | "rtf" | "doc" | "xls" | "ppt";
 
 /** Where reading a PDF's scanned pages, or a saved web page's pictures, is while it is processed. */
 export interface DocumentScanProgress {
@@ -6126,8 +6142,16 @@ export interface UnsupportedFile {
  * - "damaged": the file is broken, or couldn't be read;
  * - "too-large": too large to open;
  * - "pages": a PDF with page content that couldn't be read;
- * - "parts": a workbook read in part, whose hidden sheets or rows past the reading limit were
- *   left out (`UnreadFile.parts` says which). The rest of it is searched.
+ * - "parts": read in part (`UnreadFile.parts` says what wasn't): a workbook's hidden sheets or
+ *   rows past the reading limit, a text's characters that may not have been read right, a PDF's
+ *   attached files, a Word file's embedded ones. The rest of it is searched;
+ * - "binary": a text file that holds binary data (#4032);
+ * - "misnamed": another kind of file than its name says: rename it to end in `extension`;
+ * - "older-office": a Word, Excel or PowerPoint 97–2003 file under a newer one's name
+ *   (`extension` is its own: ".doc", ".xls", ".ppt"): save it in the newer format;
+ * - "empty": a file with no text in it, of a kind whose text is all there is;
+ * - "empty-pictures": a Word file or slides with no text, whose pictures' text isn't read;
+ * - "empty-sheets": a workbook none of whose cells has anything in it.
  */
 export type UnreadReason =
   | "format"
@@ -6137,7 +6161,13 @@ export type UnreadReason =
   | "damaged"
   | "too-large"
   | "pages"
-  | "parts";
+  | "parts"
+  | "binary"
+  | "misnamed"
+  | "older-office"
+  | "empty"
+  | "empty-pictures"
+  | "empty-sheets";
 
 /** What of a Document wasn't read when the rest was (#740). */
 export interface UnreadParts {
@@ -6147,6 +6177,15 @@ export interface UnreadParts {
   rowsCut: { sheet: string; from: number }[];
   /** Sheets after the limit was reached, from which nothing was read. */
   sheetsNotRead: string[];
+  /**
+   * A text's characters that may not have been read right (#4032): its encoding couldn't be told
+   * with confidence, or some of its bytes are no character in it.
+   */
+  characters?: true;
+  /** Files attached inside a PDF, by name, which aren't read (#4032). */
+  attachments?: string[];
+  /** Files embedded in a Word file (a workbook, say), by name, which aren't read (#4032). */
+  embedded?: string[];
 }
 
 /** A file in a Search scope that couldn't be read, with why (#740). */
@@ -6196,9 +6235,20 @@ export interface LinkedFolderPreview {
 
 export interface SkippedFile {
   path: string;
-  /** "unsupported-type": a kind IncarnaMind doesn't read yet. "unreadable": missing, a folder, or not readable. */
-  reason: "unsupported-type" | "unreadable";
+  /**
+   * "unsupported-type": a kind IncarnaMind doesn't read yet. "unreadable": missing, a folder, or
+   * not readable. "broken-link": a link to a file that isn't there. "no-extension": a name with
+   * no ending to tell its kind. "extension-spaces": a name with spaces after its ending (#4032).
+   */
+  reason: SkipReason;
 }
+
+export type SkipReason =
+  | "unsupported-type"
+  | "unreadable"
+  | "broken-link"
+  | "no-extension"
+  | "extension-spaces";
 
 export interface AddDocumentsResult {
   /** One per added file, in the order given. A file already added gives its existing Document. */

@@ -6,7 +6,7 @@
  * stops and the sheet says it was cut short. Ported from the office-formats spike.
  */
 import type { TextUnit } from "../../../shared/units";
-import { decodeText } from "../decode";
+import { readText } from "../decode";
 import { ExtractionError } from "./errors";
 import { type Cell, gridUnits, MAX_CELLS, MAX_ROWS, type Workbook } from "./grid";
 
@@ -66,6 +66,8 @@ export interface CsvResult {
   units: TextUnit[];
   /** The one sheet, as a workbook for the grid. */
   workbook: Workbook;
+  /** Some of its characters may not have been read right (#4032). */
+  unsure: boolean;
 }
 
 /** `limits`: how much is read, the index's by default; `run_code` reads more (ADR-0025). */
@@ -73,10 +75,9 @@ export function extractCsv(
   bytes: Uint8Array,
   limits = { rows: MAX_ROWS, cells: MAX_CELLS },
 ): CsvResult {
-  const text = decodeText(bytes);
-  if (text === null)
-    throw new ExtractionError("unreadable", "The file holds binary data, not text.");
-  const { rows, truncated } = parseCsv(text.replace(/^\uFEFF/, ""), limits.rows, limits.cells);
+  const read = readText(bytes);
+  if (read === null) throw new ExtractionError("binary", "The file holds binary data, not text.");
+  const { rows, truncated } = parseCsv(read.text.replace(/^\uFEFF/, ""), limits.rows, limits.cells);
   const cells: Cell[] = [];
   let columnCount = 0;
   rows.forEach((values, index) => {
@@ -105,5 +106,6 @@ export function extractCsv(
       sheetsNotRead: [],
       unreadable: [],
     },
+    unsure: read.unsure,
   };
 }

@@ -13,10 +13,11 @@ import type { Anchor, TextUnit, UnitTable } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
 import type { DocumentKind, UnreadParts } from "../api";
 import { isRecord } from "../errors";
-import { ExtractionError, extractUnits } from "./formats";
+import { ExtractionError, readUnits } from "./formats";
 import { extractCsv } from "./formats/csv";
 import { extractDocx } from "./formats/docx";
 import { extractPptx } from "./formats/pptx";
+import { refuseMisnamed } from "./formats/sniff";
 import { type FigureReading, readWebPage, webUnits } from "./formats/web";
 import { extractXlsx, unreadPartsOf } from "./formats/xlsx";
 import {
@@ -102,7 +103,11 @@ export interface ExtractedText {
   units: TextUnit[];
   /** PDF pages with unread content, and why; null when all could be read. `picture`: a picture Document's one page. */
   unread: { pages: number[]; message: string; forms?: true; picture?: true } | null;
-  /** What of the file wasn't read when the rest was (#740): a workbook's hidden sheets and rows; null when all was. */
+  /**
+   * What of the file wasn't read when the rest was: a workbook's hidden sheets and rows (#740), a
+   * text's characters that may be wrong, a PDF's attached files, a Word file's embedded ones
+   * (#4032); null when all was.
+   */
   parts: UnreadParts | null;
   /**
    * PDFs: by page number, the offsets in the page's text of the newlines the
@@ -130,6 +135,7 @@ export async function extractText(
   readPicture: ((src: string) => Promise<Uint8Array>) | null = null,
   readHiddenSheets = false,
 ): Promise<ExtractedText> {
+  refuseMisnamed(kind, bytes);
   if (kind === "pdf") return extractPdf(bytes, reading, password);
   if (kind === "image") return extractImage(bytes, reading);
   if (kind === "web" && reading && readPicture) {
@@ -146,14 +152,49 @@ export async function extractText(
     return { pageCount: null, units, unread: null, parts: unreadPartsOf(workbook), unreadable };
   }
   if (kind === "csv") {
-    const { units, workbook } = extractCsv(bytes);
-    return { pageCount: null, units, unread: null, parts: unreadPartsOf(workbook) };
+    const { units, workbook, unsure } = extractCsv(bytes);
+    const parts = partsWith(unreadPartsOf(workbook), unsure ? { characters: true } : {});
+    return { pageCount: null, units, unread: null, parts };
   }
-  if (kind === "docx" || kind === "pptx") {
-    const { units, unreadable } = await (kind === "docx" ? extractDocx(bytes) : extractPptx(bytes));
+  if (kind === "docx") {
+    const { units, unreadable, embedded } = await extractDocx(bytes);
+    return {
+      pageCount: null,
+      units,
+      unread: null,
+      parts: partsWith(null, { embedded }),
+      unreadable,
+    };
+  }
+  if (kind === "pptx") {
+    const { units, unreadable } = await extractPptx(bytes);
     return { pageCount: null, units, unread: null, parts: null, unreadable };
   }
-  return { pageCount: null, units: await extractUnits(kind, bytes), unread: null, parts: null };
+  const { units, unsure } = await readUnits(kind, bytes);
+  return {
+    pageCount: null,
+    units,
+    unread: null,
+    parts: partsWith(null, unsure ? { characters: true } : {}),
+  };
+}
+
+/**
+ * `parts` and what else of the file wasn't read (#4032), or null when all of it was. A file's
+ * text has no sheets, so its parts name none.
+ */
+function partsWith(
+  parts: UnreadParts | null,
+  more: Pick<UnreadParts, "characters" | "attachments" | "embedded">,
+): UnreadParts | null {
+  const { characters, attachments = [], embedded = [] } = more;
+  if (!characters && attachments.length === 0 && embedded.length === 0) return parts;
+  return {
+    ...(parts ?? { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] }),
+    ...(characters && { characters }),
+    ...(attachments.length > 0 && { attachments }),
+    ...(embedded.length > 0 && { embedded }),
+  };
 }
 
 /**
@@ -621,6 +662,21 @@ export async function pdfOpensWith(bytes: Uint8Array, password?: string): Promis
   }
 }
 
+/**
+ * The names of the files a page's annotations attach (#4032): IncarnaMind reads none of them, as
+ * it reads none of the files a PDF keeps in its own list of attachments.
+ */
+function attachedFiles(annotations: readonly unknown[]): string[] {
+  return annotations.flatMap((annotation) =>
+    isRecord(annotation) &&
+    annotation.subtype === "FileAttachment" &&
+    isRecord(annotation.file) &&
+    typeof annotation.file.filename === "string"
+      ? [annotation.file.filename]
+      : [],
+  );
+}
+
 /** Whether a PDF needs a password to open (#763). */
 export const pdfIsLocked = async (bytes: Uint8Array): Promise<boolean> =>
   !(await pdfOpensWith(bytes));
@@ -654,6 +710,14 @@ async function extractPdf(
     const metadata = await document.getMetadata();
     const xfa = isRecord(metadata.info) && metadata.info.IsXFAPresent === true;
     const signatures = await document.getSignatures();
+    const attachments = new Set<string>();
+    try {
+      const listed = (await document.getAttachments()) ?? new Map();
+      for (const each of listed.values()) attachments.add(each.filename);
+    } catch (error) {
+      // A broken list of attachments leaves them unnamed, not the text unread.
+      console.error("PDF: its attached files couldn't be listed", error);
+    }
     for (let number = 1; number <= document.numPages; number++) {
       const page = await document.getPage(number);
       const {
@@ -670,6 +734,7 @@ async function extractPdf(
         // The file's own highlights and notes (#327): a damaged one is left out, not the page.
         const annotations = await page.getAnnotations();
         fileAnnotations.push(...readFileAnnotations(number, annotations, content.items));
+        for (const name of attachedFiles(annotations)) attachments.add(name);
       } catch (error) {
         console.error(`PDF page ${number}: its annotations couldn't be read`, error);
       }
@@ -719,7 +784,14 @@ async function extractPdf(
     const units = pages.map((unit, index) =>
       withTables(withPrintedName(unit, names[index] ?? null), tables.get(unit.page)),
     );
-    return { pageCount: pages.length, units, unread, parts: null, keptBreaks, fileAnnotations };
+    return {
+      pageCount: pages.length,
+      units,
+      unread,
+      parts: partsWith(null, { attachments: [...attachments].filter(Boolean) }),
+      keptBreaks,
+      fileAnnotations,
+    };
   } catch (error) {
     if (reading?.signal.aborted) throw reading.signal.reason;
     const name = error instanceof Error ? error.name : "";

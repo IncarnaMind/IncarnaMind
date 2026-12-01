@@ -9,11 +9,40 @@ const shortName = (name: string): string =>
 /**
  * One short line saying what parts of a Document were not read (#3962); null when everything was
  * read (or, unless `includeHidden` is set, when only hidden sheets were left out). Stays bounded
- * to one short line regardless of how many sheets were left out.
+ * to one short line regardless of how many sheets or files were left out.
  */
 export function notReadLineOfParts(
   parts: UnreadParts | null | undefined,
   unknown = false,
+  options?: { atWholeLimit?: boolean; includeHidden?: boolean },
+): string | null {
+  const sheets = sheetsNotReadLine(parts, unknown, options);
+  const others = parts ? otherPartsLine(parts) : null;
+  return sheets && others ? `${sheets} ${others}` : (sheets ?? others);
+}
+
+/** What else of a file wasn't read (#4032): its characters that may be wrong, and the files in it. */
+function otherPartsLine(parts: UnreadParts): string | null {
+  const sentences: string[] = [];
+  if (parts.characters) {
+    sentences.push(
+      "Some characters may be misread: the file's text encoding couldn't be told for sure.",
+    );
+  }
+  for (const [names, where] of [
+    [parts.attachments ?? [], "attached to it"],
+    [parts.embedded ?? [], "embedded in it"],
+  ] as const) {
+    if (names.length === 1) {
+      sentences.push(`The file "${shortName(names[0] ?? "")}" ${where} wasn't read.`);
+    } else if (names.length > 1) sentences.push(`${names.length} files ${where} weren't read.`);
+  }
+  return sentences.length > 0 ? sentences.join(" ") : null;
+}
+
+function sheetsNotReadLine(
+  parts: UnreadParts | null | undefined,
+  unknown: boolean,
   options?: { atWholeLimit?: boolean; includeHidden?: boolean },
 ): string | null {
   const atWholeLimit = options?.atWholeLimit === true;

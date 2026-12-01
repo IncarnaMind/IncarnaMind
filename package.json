@@ -136,6 +136,7 @@
     "@xmldom/xmldom": "0.9.12",
     "ai": "7.0.129",
     "ajv": "8.20.0",
+    "chardet": "2.2.0",
     "cross-spawn": "7.0.6",
     "docx-preview": "0.4.1",
     "electron-updater": "6.8.10",

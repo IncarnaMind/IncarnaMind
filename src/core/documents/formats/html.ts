@@ -8,7 +8,7 @@
  * a Markdown file. Pure: the worker indexes with it and the viewer shows what
  * it made.
  */
-import { decodeText } from "../decode";
+import { type ReadText, readDecoded, readText } from "../decode";
 import { ExtractionError } from "./errors";
 import { decodeHtmlEntities } from "./htmlEntities";
 
@@ -146,14 +146,19 @@ interface Block {
  * `ExtractionError` when the bytes aren't text, or are too large to read here.
  */
 export function htmlMarkdown(bytes: Uint8Array): string {
+  return readHtml(bytes).markdown;
+}
+
+/** As `htmlMarkdown`, saying whether some of its characters may not have been read right (#4032). */
+export function readHtml(bytes: Uint8Array): { markdown: string; unsure: boolean } {
   if (bytes.byteLength > MAX_HTML_BYTES) {
     throw new ExtractionError("too-large", "Too large to open (limit 64 MB).");
   }
   const source = decodeHtml(bytes);
   if (source === null) {
-    throw new ExtractionError("unreadable", "The file holds binary data, not text.");
+    throw new ExtractionError("binary", "The file holds binary data, not text.");
   }
-  return htmlTextToMarkdown(source);
+  return { markdown: htmlTextToMarkdown(source.text), unsure: source.unsure };
 }
 
 /** The encoding a byte-order mark names, if there is one. */
@@ -214,22 +219,19 @@ function declaredCharset(bytes: Uint8Array): string | null {
 /**
  * A page's bytes as its own encoding says: a byte-order mark, else the
  * `<meta charset>` (Big5, GBK, Shift_JIS, windows-1252, and the labels the
- * platform knows), else the UTF-8 or GB18030 a text file is read as. An
- * unknown label falls back the same way. Null when the bytes are binary.
+ * platform knows), else as a text file is read (`readText`). An unknown label
+ * falls back the same way. Null when the bytes are binary.
  */
-function decodeHtml(bytes: Uint8Array): string | null {
+function decodeHtml(bytes: Uint8Array): ReadText | null {
   const label = bomCharset(bytes) ?? declaredCharset(bytes);
-  let text: string | null = null;
   if (label !== null) {
     try {
-      text = new TextDecoder(label).decode(bytes);
+      return readDecoded(new TextDecoder(label).decode(bytes), true);
     } catch {
-      text = null;
+      // A label the platform doesn't know: read as a text file is.
     }
   }
-  const decoded = text ?? decodeText(bytes);
-  if (decoded === null || decoded.includes("\u0000")) return null;
-  return decoded.replace(/\r\n?/g, "\n");
+  return readText(bytes);
 }
 
 /**
@@ -505,7 +507,7 @@ export function htmlTextToMarkdown(source: string): string {
 /** A saved .html file's title, from bytes decoded as the page says it is. */
 export function htmlTitleOf(bytes: Uint8Array): string | null {
   const source = decodeHtml(bytes);
-  return source === null ? null : htmlTitle(source);
+  return source === null ? null : htmlTitle(source.text);
 }
 
 /** A page's title as its `head` says, or null. */

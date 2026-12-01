@@ -239,6 +239,8 @@ export interface DocxRunning {
 /** Parts of a .docx, by name ("word/header1.xml"), written as broken XML, as a damaged file has them. */
 interface DocxDamage {
   broken?: readonly string[];
+  /** Files embedded in the text, as Insert › Object keeps a workbook: under word/embeddings/. */
+  embedded?: readonly { name: string; data: Buffer }[];
 }
 
 /**
@@ -316,8 +318,17 @@ export function docxOf(
             ({ id, name, tag }) =>
               `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${tag === "hdr" ? "header" : "footer"}" Target="${name}"/>`,
           )
+          .join("")}${(options.embedded ?? [])
+          .map(
+            ({ name }, index) =>
+              `<Relationship Id="rIdEmbedded${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="embeddings/${name}"/>`,
+          )
           .join("")}</Relationships>`,
       },
+      ...(options.embedded ?? []).map(({ name, data }) => ({
+        name: `word/embeddings/${name}`,
+        data,
+      })),
       {
         name: "word/document.xml",
         data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${W} ${R}><w:body>${body}${lastSection}</w:body></w:document>`,
