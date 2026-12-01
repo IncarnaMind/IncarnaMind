@@ -10,6 +10,7 @@ import { writeFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { partBoundFor, RESULT_BYTES } from "../../src/core/agents/resultBound";
 import { ALL_SHARED_ID, NOT_IN_A_FOLDER_ID } from "../../src/core/api";
+import { translate } from "../../src/shared/i18n";
 import {
   agentsAdapter,
   connectLegacyAgent,
@@ -1369,7 +1370,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
-  // protects=a listing of a Folder with more Documents than it names says how to reach the rest and offers no cursor, and read_passages refuses a mix of the one-Document and many-Document forms by saying what to send; fails_when=the model reads 50 of 67 names as a first page and calls list_minds with a Document's id as after, or a part is read from the wrong Documents
+  // protects=a listing of a Folder with more Documents than it names says how to reach the rest and offers no cursor, and read_passages refuses only what has no answer (a Document with its Folder of others, a Folder with ids, a part with from or passageId, a part of nothing) by saying the call to make; fails_when=the model reads 50 of 67 names as a first page and calls list_minds with a Document's id as after, or a part is read from the wrong Documents
   it("says how to reach a Folder's unlisted Documents, and what read_passages takes", async () => {
     const { agent, folder, documents } = await reports(67);
     const listed = await call<Listed>(agent, "list_minds", {});
@@ -1381,17 +1382,17 @@ describe("writing from many Documents in few rounds (#3970)", () => {
 
     const first = documents[0];
     if (!first) throw new Error("No Document.");
-    for (const args of [
-      { folderId: folder.id, documentId: first.id, part: 1 },
-      { folderId: folder.id, documentIds: [first.id], part: 1 },
-      { documentId: first.id, part: 2 },
-      { folderId: folder.id, from: "x", part: 1 },
-    ]) {
+    for (const [args, key] of [
+      [{ folderId: folder.id, documentId: first.id, part: 1 }, "agents.read.oneOrMany"],
+      [{ folderId: folder.id, documentIds: [first.id], part: 1 }, "agents.read.folderOrIds"],
+      [{ folderId: folder.id, from: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ documentId: first.id, from: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ documentId: first.id, passageId: "x", part: 1 }, "agents.read.partsOrOne"],
+      [{ part: 1 }, "agents.read.partOfWhat"],
+    ] as const) {
       const refused = await agent.callTool({ name: "read_passages", arguments: args });
       expect(refused.isError, JSON.stringify(args)).toBe(true);
-      expect(resultText(refused)).toContain(
-        "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId",
-      );
+      expect(resultText(refused)).toContain(translate("en", key));
     }
     const unplanned = await agent.callTool({
       name: "read_passages",
@@ -1400,6 +1401,80 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     expect(unplanned.isError).toBe(true);
     expect(resultText(unplanned)).toContain(
       "There’s no plan for part 2 of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
+    );
+    await agent.close();
+  });
+
+  // protects=a call that took a Folder's only Document's id from a listing and sent it with the part and the plan the Folder's line gave reads that part, as the Folder's read does (#3970); fails_when=it is refused as mixing one Document and many, and the AI loses a round or two to find the call that works
+  it("reads one Document's part by its id with its Folder's plan", async () => {
+    const { agent, folder, log, grow } = await growingLog();
+    await grow();
+    const listed = await call<Listed>(agent, "list_minds", {});
+    const row = listed.out.folders.find((each) => each.id === folder.id);
+    const parts = row?.parts ?? 0;
+    expect(parts).toBeGreaterThan(1);
+    const byFolder = await call<Part>(agent, "read_passages", {
+      folderId: folder.id,
+      part: parts,
+      plan: row?.plan,
+    });
+    const byDocument = await call<Part & { alone?: string }>(agent, "read_passages", {
+      documentId: log.id,
+      part: parts,
+      plan: row?.plan,
+    });
+    expect(byDocument.out).toEqual(byFolder.out);
+    expect(byDocument.out.alone).toBeUndefined();
+    const first = await call<Part>(agent, "read_passages", { documentId: log.id, part: 1 });
+    expect(first.out.part).toBe(1);
+    expect(first.out.documents.map((each) => each.documentId)).toEqual([log.id]);
+    expect(
+      await call<Part>(agent, "read_passages", {
+        documentId: log.id,
+        documentIds: [log.id],
+        part: 1,
+      }).then((each) => each.out.documents.map((document) => document.documentId)),
+    ).toEqual([log.id]);
+    const unplanned = await agent.callTool({
+      name: "read_passages",
+      arguments: { documentId: log.id, part: 2 },
+    });
+    expect(unplanned.isError).toBe(true);
+    expect(resultText(unplanned)).toContain(translate("en", "agents.read.planGone", { part: 2 }));
+    await agent.close();
+  });
+
+  // protects=one Document's part asked with the plan of its Folder of many is answered with that Document's own part, the one holding what the Folder's part held of it, by its own plan, and a line saying so (#3970); fails_when=it is refused, or answered with another Document's text or the Folder's part numbers
+  it("reads one Document's part by its own plan when the plan given is its Folder's", async () => {
+    const { agent, folder } = await reports(37);
+    const listed = await call<Listed>(agent, "list_minds", {});
+    const plan = listed.out.folders.find((each) => each.id === folder.id)?.plan;
+    const second = await call<Part>(agent, "read_passages", {
+      folderId: folder.id,
+      part: 2,
+      plan,
+    });
+    const inSecond = second.out.documents.find(
+      (each) => each.state === translate("en", "agents.read.state.whole"),
+    );
+    if (!inSecond) throw new Error("No Document whole in part 2.");
+    const own = await call<Part & { alone?: string }>(agent, "read_passages", {
+      documentId: inSecond.documentId,
+      part: 2,
+      plan,
+    });
+    expect(own.out.plan).not.toBe(plan);
+    expect(own.out.documents.map((each) => each.documentId)).toEqual([inSecond.documentId]);
+    expect(partText(own.out.documents[0] ?? inSecond)).toBe(partText(inSecond));
+    expect(own.out.alone).toBe(
+      translate("en", "agents.read.alone.wider", {
+        plan: plan ?? "",
+        count: 37,
+        part: own.out.part,
+        parts: own.out.parts,
+        document: inSecond.document,
+        own: own.out.plan,
+      }),
     );
     await agent.close();
   });

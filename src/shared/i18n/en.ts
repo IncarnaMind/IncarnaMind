@@ -8937,7 +8937,17 @@ export const en = {
   "agents.read.passageUnknown":
     "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
   "agents.read.partsOrOne":
-    "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
+    "from and passageId read on in one Document from a Passage, and part reads a counted part: not both in one call. Send read_passages with documentId and from or passageId, or with folderId, documentIds or documentId and part.",
+  "agents.read.folderOrIds":
+    "folderId and documentIds each say what to read: send read_passages with one of them and part.",
+  "agents.read.oneOrMany":
+    "documentId names one Document, and folderId or documentIds names others with it: send read_passages with documentId and part to read that one, or with folderId or documentIds and part, and no documentId, to read them all.",
+  "agents.read.partOfWhat":
+    "part is a part of what folderId, documentIds or documentId names: send read_passages with one of them and part.",
+  "agents.read.alone.wider":
+    "Plan {plan} reads {count} Documents: this is part {part} of {parts} of “{document}” alone, by its own plan {own}. Read on with that plan.",
+  "agents.read.alone.other":
+    "Plan {plan} reads other Documents: this is part {part} of {parts} of “{document}”, by its own plan {own}. Read on with that plan.",
   "agents.read.unread": "Not read: “{document}” ({why}).",
   "agents.unread.line": "Read {read} of {total} Documents. Not read: {names}.",
   "agents.unread.group": "{names} ({why})",

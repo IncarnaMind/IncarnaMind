@@ -399,6 +399,11 @@ export interface AgentPartResult {
     /** As a read of one Document says it: all of it, its end, or where the rest is (#3970). */
     state: string;
   }[];
+  /**
+   * Said when one Document's part was asked with a plan of other Documents: the part is of its own
+   * plan, which reads on (#3970).
+   */
+  alone?: string;
   /** Said when the call's `cited` is not its plan's, whose `cited` the parts come in (#3970). */
   handles?: string;
   /** The Documents this part held as counted that are deleted, moved or not shared since. */
@@ -4001,6 +4006,27 @@ export function createAgentAccess(
   };
 
   /**
+   * The part of `own`, one Document's plan, that holds what part `asked` of `wider` held of it; the
+   * first or last of its parts when that part held none of it, by which side it fell on.
+   */
+  const partHolding = (wider: PartPlan, own: PartPlan, documentId: string, asked: number) => {
+    const holds = (inPart: readonly PartSegment[]) =>
+      inPart.some((segment) => segment.documentId === documentId);
+    const segment = wider.plan[asked - 1]?.find((each) => each.documentId === documentId);
+    if (!segment) {
+      const first = wider.plan.findIndex(holds);
+      return first === -1 || asked - 1 < first ? 1 : own.plan.length;
+    }
+    const at = own.plan.findIndex((inPart) =>
+      inPart.some(
+        (each) =>
+          each.documentId === documentId && each.from <= segment.from && segment.from <= each.to,
+      ),
+    );
+    return at === -1 ? 1 : at + 1;
+  };
+
+  /**
    * A part of a Folder's Documents or of those named, each Document's Passages without what they
    * repeat of the one before. One that doesn't fit whole, as when a Passage runs longer than its
    * words weighed, is cut where it stops fitting and says where to read on: never cut silently.
@@ -4012,34 +4038,55 @@ export function createAgentAccess(
     reach: ReadonlySet<string>,
     input: AgentReadInput,
   ): Promise<{ result: AgentPartResult; passages: number }> => {
-    const citing = input.cited === true;
-    if (
-      (input.folderId !== undefined && input.documentIds !== undefined) ||
-      input.documentId !== undefined ||
-      input.passageId !== undefined ||
-      input.from !== undefined
-    ) {
+    if (input.passageId !== undefined || input.from !== undefined) {
       throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
     }
-    const part = whole(input.part, "part", 1, Number.MAX_SAFE_INTEGER, 1);
+    if (input.folderId !== undefined && input.documentIds !== undefined) {
+      throw new AgentRefusedError("invalid", t("agents.read.folderOrIds"));
+    }
+    const askedPart = whole(input.part, "part", 1, Number.MAX_SAFE_INTEGER, 1);
     // A later part is served only from the plan its own part 1 gave: counting anew, or serving
     // another reader's count of the same Documents, would drop or repeat text unsaid (#3970).
     const named = input.plan === undefined ? undefined : text(input.plan, "plan", 40);
-    const kept = named === undefined ? undefined : planNamed(named);
-    const given: PartsAsked | undefined =
+    let kept = named === undefined ? undefined : planNamed(named);
+    let given: PartsAsked | undefined =
       input.folderId !== undefined
         ? { folderId: text(input.folderId, "folderId", 200) }
         : input.documentIds !== undefined
           ? { documentIds: idsAsked(input.documentIds) }
           : undefined;
+    // One Document's part is a reading of that Document alone: a call that took its id from a
+    // listing, with the Folder's plan, was refused for naming it (#3970).
+    const one =
+      input.documentId === undefined ? undefined : text(input.documentId, "documentId", 200);
+    let wider: PartPlan | undefined;
+    if (one !== undefined) {
+      if (given !== undefined) {
+        if ("folderId" in given && !reachedFolders(deps, pairing).has(given.folderId)) {
+          throw new AgentRefusedError("outside-scope", t("agents.problem.outside-scope"));
+        }
+        const others = "folderId" in given ? filedIn(given.folderId, reach) : given.documentIds;
+        if (others.length !== 1 || others[0] !== one) {
+          throw new AgentRefusedError("invalid", t("agents.read.oneOrMany"));
+        }
+      }
+      given = { documentIds: [one] };
+      if (kept !== undefined && (kept.ids.length !== 1 || kept.ids[0] !== one)) {
+        wider = kept;
+        kept = undefined;
+      } else if (kept !== undefined) {
+        given = kept.asked;
+      }
+    }
     if (
-      (kept === undefined && (named !== undefined || part > 1)) ||
+      (kept === undefined && wider === undefined && (named !== undefined || askedPart > 1)) ||
       (kept !== undefined && given !== undefined && askedKey(given) !== askedKey(kept.asked))
     ) {
-      throw new AgentRefusedError("invalid", t("agents.read.planGone", { part }));
+      throw new AgentRefusedError("invalid", t("agents.read.planGone", { part: askedPart }));
     }
+    const citing = typeof input.cited === "boolean" ? input.cited : (wider?.cited ?? false);
     const asked = kept?.asked ?? given;
-    if (asked === undefined) throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
+    if (asked === undefined) throw new AgentRefusedError("invalid", t("agents.read.partOfWhat"));
     let documentIds: string[];
     if ("folderId" in asked) {
       if (!reachedFolders(deps, pairing).has(asked.folderId)) {
@@ -4082,6 +4129,7 @@ export function createAgentAccess(
     }
     const { plan, cited } = using;
     const parts = plan.length;
+    const part = wider && one !== undefined ? partHolding(wider, using, one, askedPart) : askedPart;
     const segments = plan[part - 1];
     if (!segments) {
       throw new AgentRefusedError("invalid", t("agents.read.noSuchPart", { part, parts }));
@@ -4090,6 +4138,17 @@ export function createAgentAccess(
     // write without the handles it asked for (#3970).
     const handles =
       typeof input.cited === "boolean" && input.cited !== cited ? handlesSaid(cited) : undefined;
+    const alone =
+      wider && one !== undefined
+        ? t(wider.ids.includes(one) ? "agents.read.alone.wider" : "agents.read.alone.other", {
+            plan: wider.handle,
+            count: wider.ids.length,
+            part,
+            parts,
+            document: deps.documentsNamed([one])[0]?.name ?? "",
+            own: using.handle,
+          })
+        : undefined;
     const present = new Set(documentIds);
     const goneNames = [
       ...new Set(segments.map((each) => each.documentId).filter((id) => !present.has(id))),
@@ -4247,6 +4306,7 @@ export function createAgentAccess(
         parts,
         plan: using.handle,
         documents,
+        ...(alone !== undefined && { alone }),
         ...(handles !== undefined && { handles }),
         ...(notRead !== null && { notRead }),
         ...unreadField,
@@ -6988,7 +7048,7 @@ export function createAgentAccess(
         [READ_DOCUMENTS],
         async (pairing) => {
           if (input?.part !== undefined) {
-            throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
+            throw new AgentRefusedError("invalid", t("agents.read.partOfWhat"));
           }
           const reach = new Set(scopeOf(pairing, undefined));
           const cited = input?.cited === true;

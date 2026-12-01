@@ -408,6 +408,7 @@ export function createAgentServer(
             }),
           )
           .optional(),
+        alone: z.string().optional(),
         handles: z.string().optional(),
         gone: z.string().optional(),
         left: z.string().optional(),
@@ -432,7 +433,10 @@ export function createAgentServer(
       }),
     },
     (input) =>
-      input.folderId !== undefined || input.documentIds !== undefined || input.plan !== undefined
+      input.folderId !== undefined ||
+      input.documentIds !== undefined ||
+      input.plan !== undefined ||
+      (input.documentId !== undefined && input.part !== undefined)
         ? answer("read_passages", () => access.readParts(input), partBound)
         : answer("read_passages", () => access.readPassages(input)),
   );

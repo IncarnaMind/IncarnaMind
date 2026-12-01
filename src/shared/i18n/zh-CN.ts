@@ -8364,7 +8364,17 @@ export const zhCN = {
   "agents.read.passageUnknown":
     "该文档中没有段落“{passageId}”。去掉 passageId 即可从头读取该文档，或使用 search 或 read_passages 返回的 passageId。",
   "agents.read.partsOrOne":
-    "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
+    "from 和 passageId 从某个段落起读一篇文档，part 读取分好的一部分：不要在一次调用里同时使用。请用 documentId 加 from 或 passageId 调用 read_passages，或用 folderId、documentIds 或 documentId 加 part 调用。",
+  "agents.read.folderOrIds":
+    "folderId 和 documentIds 都指定了要读的内容：请只用其中一个加 part 调用 read_passages。",
+  "agents.read.oneOrMany":
+    "documentId 指定一篇文档，而 folderId 或 documentIds 还指定了其他文档：要读这一篇，用 documentId 加 part 调用 read_passages；要全部读取，用 folderId 或 documentIds 加 part 调用，不带 documentId。",
+  "agents.read.partOfWhat":
+    "part 是 folderId、documentIds 或 documentId 所指内容的一部分：请用其中一个加 part 调用 read_passages。",
+  "agents.read.alone.wider":
+    "plan {plan} 读取 {count} 篇文档：这是“{document}”单独读取时 {parts} 部分中的第 {part} 部分，按它自己的 plan {own}。请用这个 plan 继续读。",
+  "agents.read.alone.other":
+    "plan {plan} 读取的是其他文档：这是“{document}”{parts} 部分中的第 {part} 部分，按它自己的 plan {own}。请用这个 plan 继续读。",
   "agents.read.unread": "未读取：“{document}”（{why}）。",
   "agents.unread.line": "已读取 {total} 篇文档中的 {read} 篇。未读取：{names}。",
   "agents.unread.group": "{names}（{why}）",
