@@ -33,6 +33,7 @@ interface Page extends Given {
   more?: string;
   documentId?: string;
   counts?: Record<string, number>;
+  notRead?: string;
 }
 
 const tokensOf = (given: unknown) => resultSize(given as object).tokens;
@@ -593,6 +594,46 @@ describe("a check started in IncarnaMind gives each run its rules once (#3948)",
         "rules",
       ]);
       expect(draws[2]?.since).toBeGreaterThan(KEPT);
+    } finally {
+      await core.close();
+    }
+  }, 180_000);
+
+  // protects=a run whose Note's scope gains a Document read in part after its first draw is given, on the next page its report hands on, which Documents were read in part and the rules that say a part can't speak for the whole; fails_when=the report's next page has no notRead, or says the rules were given when the rules sent held nothing of parts not read
+  it("tells a run of a Document read in part since its rules came, on the page its report hands on", async () => {
+    let addLedger: () => Promise<void> = async () => undefined;
+    const pages: Page[] = [];
+    const run = runner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const first = (await page(agent, "check_mind_yourself", { mindId })).given;
+      pages.push(first);
+      await addLedger();
+      pages.push((await report(agent, mindId, first)).given);
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, ended } = await written(run.adapter, LINES, { log: LOG });
+    addLedger = async () => {
+      const folderId = (await core.listMinds()).find((each) => each.id === mindId)?.folderId;
+      const rows = [
+        "Item,Amount",
+        ...Array.from({ length: 20_050 }, (_, at) => `Row ${at + 1},${at + 1}`),
+      ];
+      const [ledger] = await addAndProcess(core, [
+        await writeSourceFile(await createSourceFolder(), "HugeLedger.csv", rows.join("\n")),
+      ]);
+      if (!ledger || !folderId) throw new Error("The ledger wasn't added.");
+      await core.assignDocumentGroup(ledger.id, folderId);
+    };
+    try {
+      await core.checkWithOwnAi(mindId);
+      await ended();
+      const [first, next] = pages;
+      expect(first?.notRead).toBeUndefined();
+      expect(first?.how).not.toContain("notRead");
+      expect((next?.sentences ?? []).length).toBeGreaterThan(0);
+      expect(next?.notRead).toContain('"HugeLedger"');
+      expect(next?.how).toContain(RULES);
+      expect(next?.how).toContain("notRead");
     } finally {
       await core.close();
     }

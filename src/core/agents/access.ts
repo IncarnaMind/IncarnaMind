@@ -9177,6 +9177,7 @@ export function createAgentAccess(
             return fitWhile(nextMax, (n) => buildReported(uKept, rKept, n, cKept)).result;
           };
           const baseReport = reportOf(lines);
+          const checkNotRead = notReadOfCheck(pairing, mind);
           const withDraw = (part: DrawnPart): AgentReported => ({
             ...baseReport,
             next:
@@ -9196,8 +9197,8 @@ export function createAgentAccess(
             left: part.left,
             ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
             ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
+            ...(checkNotRead !== null && { notRead: checkNotRead }),
           });
-          const checkNotRead = notReadOfCheck(pairing, mind);
           let sent: JudgingRules | undefined;
           // Only the task held now draws more, not a report again on an earlier one (#3946).
           // Marks already landed: a search failure while drawing the next batch must never turn
@@ -9216,7 +9217,12 @@ export function createAgentAccess(
                 (holds) => {
                   const rules = howFor(
                     mind.id,
-                    { given: true, folderId: mind.folderId, ...holds, notRead: false },
+                    {
+                      given: true,
+                      folderId: mind.folderId,
+                      ...holds,
+                      notRead: checkNotRead !== null,
+                    },
                     true,
                   );
                   sent = rules.sent;
