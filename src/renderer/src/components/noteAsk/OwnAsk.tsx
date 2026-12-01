@@ -215,6 +215,10 @@ function escapesKept(text: string): ReactNode[] {
  */
 function useWide(element: RefObject<HTMLElement | null>, text: string): ReadonlySet<string> {
   const [wide, setWide] = useState<ReadonlySet<string>>(() => new Set());
+  // Where a scrollbar takes room, drawing a run in pieces can take away the scrollbar that made it
+  // too wide (#3988): while the text and the width of the box it scrolls in stay, a run once wide
+  // stays wide, so the two can't undo each other.
+  const found = useRef({ text: "", width: 0, wide: new Set<string>() });
   useMeasured(
     element,
     () => {
@@ -225,8 +229,12 @@ function useWide(element: RefObject<HTMLElement | null>, text: string): Readonly
         box.clientWidth -
         Number.parseFloat(edges.paddingLeft) -
         Number.parseFloat(edges.paddingRight);
+      const outer = (box.parentElement ?? box).offsetWidth;
+      if (found.current.text !== text || found.current.width !== outer) {
+        found.current = { text, width: outer, wide: new Set() };
+      }
       const range = document.createRange();
-      const next = new Set<string>();
+      const next = new Set<string>(found.current.wide);
       for (const kept of box.querySelectorAll("[data-kept]")) {
         let width = 0;
         // Its text alone: a piece drawn in it has a box of its own, counted again by its range.
@@ -237,6 +245,7 @@ function useWide(element: RefObject<HTMLElement | null>, text: string): Readonly
         }
         if (width > room + 0.5) next.add(kept.textContent ?? "");
       }
+      found.current.wide = next;
       setWide((was) =>
         was.size === next.size && [...next].every((each) => was.has(each)) ? was : next,
       );
