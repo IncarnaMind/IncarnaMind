@@ -292,26 +292,35 @@ const passageKey = (citation: Partial<CitationAttributes>): string =>
     citation.quote ?? null,
   ]);
 
+function resolvedDocumentIds(
+  citation: Partial<CitationAttributes>,
+  documents: RecordSources["documents"],
+): string[] {
+  const ids = new Set<string>();
+  if (typeof citation.documentId === "string" && citation.documentId !== "") {
+    ids.add(citation.documentId);
+  }
+  const live = liveDocumentOf(citation, documents);
+  if (live) ids.add(live.id);
+  return [...ids];
+}
+
 function canShowPassage(
   citation: Partial<CitationAttributes>,
-  sources: Pick<RecordSources, "reach" | "keptInside">,
+  sources: Pick<RecordSources, "documents" | "reach" | "keptInside">,
   staleForReach: boolean,
 ): boolean {
   if (staleForReach) return false;
-  const documentId =
-    typeof citation.documentId === "string" && citation.documentId !== ""
-      ? citation.documentId
-      : null;
+  const ids = resolvedDocumentIds(citation, sources.documents);
   if (sources.reach != null) {
-    if (documentId === null) return false;
-    if (documentId !== LIBRARY_FACTS && !sources.reach.has(documentId)) return false;
+    if (ids.length === 0) return false;
+    if (ids.some((id) => id !== LIBRARY_FACTS && !sources.reach?.has(id))) return false;
   }
-  if (documentId !== null && documentId !== LIBRARY_FACTS && sources.keptInside) {
-    if (sources.keptInside(documentId) !== null) return false;
+  if (sources.keptInside) {
+    if (ids.some((id) => id !== LIBRARY_FACTS && sources.keptInside?.(id) !== null)) return false;
   }
   return (
-    documentId !== null ||
-    (typeof citation.documentName === "string" && citation.documentName !== "")
+    ids.length > 0 || (typeof citation.documentName === "string" && citation.documentName !== "")
   );
 }
 
@@ -322,15 +331,41 @@ interface PassageCandidate {
 
 function walledFolderOf(
   citation: Partial<CitationAttributes>,
-  sources: Pick<RecordSources, "keptInside">,
+  sources: Pick<RecordSources, "documents" | "keptInside">,
 ): string | null {
-  const documentId =
-    typeof citation.documentId === "string" && citation.documentId !== ""
-      ? citation.documentId
-      : null;
-  if (documentId === null || documentId === LIBRARY_FACTS || !sources.keptInside) return null;
-  return sources.keptInside(documentId);
+  if (!sources.keptInside) return null;
+  for (const id of resolvedDocumentIds(citation, sources.documents)) {
+    if (id === LIBRARY_FACTS) continue;
+    const folder = sources.keptInside(id);
+    if (folder !== null) return folder;
+  }
+  return null;
 }
+
+function walledFoldersOf(
+  candidates: readonly PassageCandidate[],
+  sources: Pick<RecordSources, "documents" | "keptInside">,
+): Set<string> {
+  const folders = new Set<string>();
+  for (const candidate of candidates) {
+    const folder = walledFolderOf(candidate.citation, sources);
+    if (folder !== null) folders.add(folder.trim());
+  }
+  return folders;
+}
+
+const withheldDocument = (folder: string, t: RecordSources["t"]): RecordDocument => ({
+  name:
+    folder.trim() !== ""
+      ? t("citation.reason.kept-inside", { folder })
+      : t("checkRecord.keptInsideUnnamed"),
+  file: null,
+  deleted: false,
+  size: null,
+  sha256: null,
+  location: null,
+  quote: null,
+});
 
 function resolvePassages(
   candidates: readonly PassageCandidate[],
@@ -340,8 +375,18 @@ function resolvePassages(
   evidence: RecordDocument | null;
   judgedOn: Partial<CitationAttributes> | null;
   moreEvidence: RecordDocument[];
+  hasWalled: boolean;
+  walledFolders: Set<string>;
 } {
-  if (staleForReach) return { evidence: null, judgedOn: null, moreEvidence: [] };
+  if (staleForReach) {
+    return {
+      evidence: null,
+      judgedOn: null,
+      moreEvidence: [],
+      hasWalled: false,
+      walledFolders: new Set(),
+    };
+  }
   const seen = new Set<string>();
   const kept: PassageCandidate[] = [];
   const walledFolders = new Set<string>();
@@ -350,37 +395,26 @@ function resolvePassages(
     if (seen.has(key)) continue;
     seen.add(key);
     if (!canShowPassage(candidate.citation, sources, staleForReach)) {
-      if (sources.reach == null) {
-        const folder = walledFolderOf(candidate.citation, sources);
-        if (folder !== null) walledFolders.add(folder.trim());
-      }
+      const folder = walledFolderOf(candidate.citation, sources);
+      if (folder !== null) walledFolders.add(folder.trim());
       continue;
     }
     kept.push(candidate);
   }
+  const hasWalled = walledFolders.size > 0;
+  const withheldDocs =
+    sources.reach == null
+      ? [...walledFolders].map((folder) => withheldDocument(folder, sources.t))
+      : [];
   const [first, ...rest] = kept;
   if (!first) {
-    if (sources.reach == null && walledFolders.size > 0) {
-      const [firstFolder, ...moreFolders] = [...walledFolders];
-      const withheld = (folder: string): RecordDocument => ({
-        name:
-          folder.trim() !== ""
-            ? sources.t("citation.reason.kept-inside", { folder })
-            : sources.t("checkRecord.keptInsideUnnamed"),
-        file: null,
-        deleted: false,
-        size: null,
-        sha256: null,
-        location: null,
-        quote: null,
-      });
-      return {
-        evidence: firstFolder !== undefined ? withheld(firstFolder) : null,
-        judgedOn: null,
-        moreEvidence: moreFolders.map(withheld),
-      };
-    }
-    return { evidence: null, judgedOn: null, moreEvidence: [] };
+    return {
+      evidence: withheldDocs[0] ?? null,
+      judgedOn: null,
+      moreEvidence: withheldDocs.slice(1),
+      hasWalled,
+      walledFolders,
+    };
   }
   const toRecord = ({ citation, wholePassage }: PassageCandidate): RecordDocument => ({
     ...documentOf(citation, sources),
@@ -389,7 +423,9 @@ function resolvePassages(
   return {
     evidence: toRecord(first),
     judgedOn: first.citation,
-    moreEvidence: rest.map(toRecord),
+    moreEvidence: [...rest.map(toRecord), ...withheldDocs],
+    hasWalled,
+    walledFolders,
   };
 }
 
@@ -452,29 +488,32 @@ function buildPartItem(
   check: ClaimCheckAttributes,
   sources: RecordSources,
   staleForReach: boolean,
-): SentencePartItem {
-  const { evidence, judgedOn, moreEvidence } = resolvePassages(
+): { item: SentencePartItem; hasWalled: boolean } {
+  const { evidence, judgedOn, moreEvidence, hasWalled } = resolvePassages(
     candidatesOfPart(part),
     sources,
     staleForReach,
   );
   const supported = part.verdict === "supported";
   const says =
-    staleForReach || supported || part.verdict === null
+    staleForReach || hasWalled || supported || part.verdict === null
       ? null
       : part.verdict === "contradicted"
         ? (partReasonText(sources.t, sources.language, part) ?? workedOutOf(part))
         : partReasonText(sources.t, sources.language, part);
   return {
-    text: label ?? recordSentence(check.text.slice(part.span.start, part.span.end)),
-    resultKey: partVerdictKey(part),
-    word: partVerdictWord(part),
-    supported,
-    says,
-    evidence,
-    ...(moreEvidence.length > 0 && { moreEvidence }),
-    judgedOn,
-    check: partCheckOf(part, check, sources.model),
+    hasWalled,
+    item: {
+      text: label ?? recordSentence(check.text.slice(part.span.start, part.span.end)),
+      resultKey: partVerdictKey(part),
+      word: partVerdictWord(part),
+      supported,
+      says,
+      evidence,
+      ...(moreEvidence.length > 0 && { moreEvidence }),
+      judgedOn,
+      check: partCheckOf(part, check, sources.model),
+    },
   };
 }
 
@@ -665,6 +704,7 @@ export function readRecord(sources: RecordSources): {
     let moreEvidence: RecordDocument[] = [];
     let says: string | null = null;
     let parts: SentencePartItem[] | undefined;
+    let hasWalled = false;
     if (staleResult) {
       // Needs re-check and Edited since check stay on check.evidence and check.says only, with no fallback.
       const resolved = resolvePassages(
@@ -672,18 +712,40 @@ export function readRecord(sources: RecordSources): {
         sources,
         staleForReach,
       );
+      const allWalled = staleForReach
+        ? new Set<string>()
+        : walledFoldersOf(
+            [...soleCandidates(check, null), ...(check.parts ?? []).flatMap(candidatesOfPart)],
+            sources,
+          );
+      hasWalled = resolved.hasWalled || allWalled.size > 0;
       evidence = resolved.evidence;
       judgedOn = resolved.judgedOn;
-      moreEvidence = resolved.moreEvidence;
-      says = staleForReach ? null : check.says;
+      moreEvidence = [...resolved.moreEvidence];
+      if (sources.reach == null && !staleForReach && allWalled.size > 0) {
+        const extra = [...allWalled]
+          .filter((folder) => !resolved.walledFolders.has(folder))
+          .map((folder) => withheldDocument(folder, sources.t));
+        if (evidence === null && extra.length > 0) {
+          evidence = extra[0] ?? null;
+          moreEvidence.push(...extra.slice(1));
+        } else {
+          moreEvidence.push(...extra);
+        }
+      }
+      says = staleForReach || hasWalled ? null : check.says;
     } else if (partRows !== null) {
-      says =
-        !staleForReach && shown.state === "not-checked"
-          ? sentenceReasonText(sources.t, sources.language, shown, check)
-          : null;
-      parts = partRows.map(({ part, label }) =>
+      const builtParts = partRows.map(({ part, label }) =>
         buildPartItem(part, label, check, sources, staleForReach),
       );
+      parts = builtParts.map((each) => each.item);
+      hasWalled =
+        builtParts.some((each) => each.hasWalled) ||
+        walledFoldersOf(soleCandidates(check, null), sources).size > 0;
+      says =
+        !staleForReach && !hasWalled && shown.state === "not-checked"
+          ? sentenceReasonText(sources.t, sources.language, shown, check)
+          : null;
     } else {
       const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
       const candidates = soleCandidates(check, solePart);
@@ -691,12 +753,16 @@ export function readRecord(sources: RecordSources): {
       evidence = resolved.evidence;
       judgedOn = resolved.judgedOn;
       moreEvidence = resolved.moreEvidence;
-      says = staleForReach
-        ? null
-        : soleSentenceSays(check, shown, result, solePart, candidates.length > 0, sources);
+      hasWalled = resolved.hasWalled;
+      says =
+        staleForReach || hasWalled
+          ? null
+          : soleSentenceSays(check, shown, result, solePart, candidates.length > 0, sources);
     }
     const canShowToCite =
       !staleForReach && toCite !== null && canShowPassage(toCite.passage, sources, staleForReach);
+    const toCiteWalled =
+      hasWalled || (toCite !== null && walledFolderOf(toCite.passage, sources) !== null);
     sentences.push({
       kind: "sentence",
       text: recordSentence(sentence),
@@ -708,7 +774,7 @@ export function readRecord(sources: RecordSources): {
       row,
       toCite: canShowToCite
         ? {
-            says: toCite.part.says,
+            says: toCiteWalled ? null : toCite.part.says,
             evidence: documentOf(toCite.passage, sources),
             judgedOn: toCite.passage,
           }

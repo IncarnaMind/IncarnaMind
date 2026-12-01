@@ -2025,7 +2025,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     });
     expect(restricted.sentences[0]?.moreEvidence).toBeUndefined();
 
-    // 2. Reader where walledDoc is keptInside another Folder: only Tides is shown, never Secret.
+    // 2. Reader where walledDoc is keptInside another Folder: Tides stays shown, a withheld
+    //    Passage row notes the walled Folder, and the stored explanation is withheld.
     const walled = readRecord({
       fragment: client.blocks,
       language: "en",
@@ -2041,7 +2042,18 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       keptInside: (id) => (id === walledDoc.id ? "Private Folder" : null),
     });
     expect(walled.sentences[0]?.evidence?.name).toBe("Tides");
-    expect(walled.sentences[0]?.moreEvidence).toBeUndefined();
+    expect(walled.sentences[0]?.moreEvidence).toEqual([
+      {
+        name: "Kept inside Private Folder",
+        file: null,
+        deleted: false,
+        size: null,
+        sha256: null,
+        location: null,
+        quote: null,
+      },
+    ]);
+    expect(walled.sentences[0]?.says).toBeNull();
   });
 
   // protects=older stored claimCheck marks written before parts/unsupported.word existed still export cleanly without error, keeping Contradicted/Not found text intact while hiding "What it says" on Supported marks (#3973); fails_when=missing newer fields crash or change older Contradicted/Not found rows, or an older Supported mark leaks its stored "says" line.
@@ -2879,5 +2891,209 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const outside = readWith("en", new Set([tides.id]));
     expect(JSON.stringify(outside)).not.toContain("Secret");
     expect(JSON.stringify(outside)).not.toContain("Private Folder");
+  });
+
+  // protects=when a wall is added after a check, CSV and PDF exports withhold stored explanations (says/unsupported) for any sentence or part resting on a walled Passage, show "Kept inside …" even beside another open Passage of the same sentence, and also gate deleted citations that resolve by contentHash to a walled Document (#3973); fails_when=a stored explanation quotes a walled Document in CSV or HTML, an open+walled sentence omits the Kept inside Passage row, or a contentHash fallback bypasses the wall.
+  test("withholds stored explanations and notes Kept inside in CSV and PDF when a wall is added after the check", async () => {
+    const { printed, printer } = fakePrinter();
+    const setup = await setUp({ printer });
+    const { core, tides, localModel, out } = setup;
+    const sources = await createTempDataFolder();
+    const secretContent = "# Secret\n\nPrivate harbour revenue reached 991 million.\n";
+    const [secretDoc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Secret.md", secretContent),
+    ]);
+    if (!secretDoc) throw new Error("Expected Secret Document");
+    const openFolder = await core.createLibraryGroup({ name: "Open Folder", description: "" });
+    const privateFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+    });
+    await core.assignDocumentGroup(tides.id, openFolder.id);
+    await core.assignDocumentGroup(secretDoc.id, privateFolder.id);
+    const mind = await core.createMind({ title: "Walled notes", folderId: openFolder.id });
+    const client = await connectToMind(core, mind.id);
+
+    const singleWalled = "Harbour revenue doubled last year.";
+    const multiPart = "Spring tides arrive monthly, and private revenue doubled.";
+    const openAndWalled = "Spring tides and private harbour revenue rose together.";
+    const deletedThenReadded = "Archived harbour revenue was audited.";
+
+    const secretCite = {
+      documentId: secretDoc.id,
+      documentName: secretDoc.name,
+      contentHash: secretDoc.contentHash,
+      passageId: "p-secret",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Private harbour revenue reached 991 million.",
+      check: "found" as const,
+      checkReason: null,
+    };
+    const tidesCite = {
+      documentId: tides.id,
+      documentName: tides.name,
+      contentHash: tides.contentHash,
+      passageId: "p-tides",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: QUOTE,
+      check: "found" as const,
+      checkReason: null,
+    };
+
+    writeMind(client, [
+      paragraph(
+        randomUUID(),
+        text(singleWalled, {
+          type: "claimCheck",
+          attrs: checked(secretDoc, singleWalled, "unsupported", localModel, {
+            evidence: secretCite,
+            says: "WALLED-REVENUE-991 quoted from Secret.",
+            unsupported: {
+              word: "overstated",
+              reason: "WALLED-REVENUE-991 is overstated against Secret.",
+              covered: null,
+              uncovered: null,
+              quoted: secretCite,
+            },
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(multiPart, {
+          type: "claimCheck",
+          attrs: checked(tides, multiPart, "unsupported", localModel, {
+            says: "WALLED-PART-992 head summary.",
+            parts: [
+              {
+                ...pendingPart({ span: { start: 0, end: 27 }, kind: "fact" }),
+                verdict: "contradicted",
+                says: "OPEN-TIDES-EXPLANATION says spring tides happen twice a month.",
+                evidence: [tidesCite],
+                unsupported: null,
+                versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+              },
+              {
+                ...pendingPart({ span: { start: 33, end: multiPart.length }, kind: "fact" }),
+                verdict: "unsupported",
+                says: "WALLED-PART-992 quoted from Secret.",
+                evidence: [secretCite],
+                unsupported: {
+                  word: "overstated",
+                  reason: "WALLED-PART-992 overstated against Secret.",
+                  covered: null,
+                  uncovered: null,
+                  quoted: secretCite,
+                },
+                versions: [{ documentId: secretDoc.id, contentHash: secretDoc.contentHash }],
+              },
+            ],
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(openAndWalled, {
+          type: "claimCheck",
+          attrs: checked(tides, openAndWalled, "contradicted", localModel, {
+            evidence: tidesCite,
+            says: "WALLED-BOTH-993 combines Tides with Secret revenue.",
+            parts: [
+              {
+                ...pendingPart({ span: { start: 0, end: openAndWalled.length }, kind: "fact" }),
+                verdict: "contradicted",
+                says: "WALLED-BOTH-993 part reason from Secret.",
+                evidence: [tidesCite, secretCite],
+                unsupported: null,
+                versions: [
+                  { documentId: tides.id, contentHash: tides.contentHash },
+                  { documentId: secretDoc.id, contentHash: secretDoc.contentHash },
+                ],
+              },
+            ],
+          }),
+        }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(deletedThenReadded, {
+          type: "claimCheck",
+          attrs: checked(secretDoc, deletedThenReadded, "contradicted", localModel, {
+            evidence: {
+              ...secretCite,
+              documentId: "deleted-old-doc-id",
+            },
+            says: "WALLED-HASH-994 from deleted doc whose contentHash lives in Secret.",
+          }),
+        }),
+      ),
+    ]);
+    await client.settled();
+
+    // Wall the private folder AFTER the check marks were written.
+    await core.updateLibraryGroup(privateFolder.id, {
+      name: "Private Folder",
+      description: "",
+      keepInside: true,
+    });
+
+    const saved = await core.saveCheckRecord(mind.id);
+    expect(saved.status).toBe("saved");
+
+    const csvText = readFileSync(join(out, "Check record – Walled notes.csv"), "utf8");
+    const htmlText = printed.at(-1)?.body ?? "";
+    expect(htmlText).not.toBe("");
+    const rows = recordRows(csvText);
+
+    for (const secret of [
+      "WALLED-REVENUE-991",
+      "WALLED-PART-992",
+      "WALLED-BOTH-993",
+      "WALLED-HASH-994",
+      "Secret",
+      "Private harbour revenue reached 991 million.",
+    ]) {
+      expect(csvText).not.toContain(secret);
+      expect(htmlText).not.toContain(secret);
+    }
+
+    // Single walled sentence: Kept inside in Document, empty What it says.
+    const singleRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === singleWalled);
+    expect(singleRow?.Document).toBe("Kept inside Private Folder");
+    expect(singleRow?.["What it says"]).toBe("");
+
+    // Multi-part sentence: open part keeps Tides + its explanation; walled part shows Kept inside + empty What it says.
+    const openPartRow = rows.find(
+      (r) => r.Kind === "Part" && r.Sentence?.includes("Spring tides arrive monthly"),
+    );
+    expect(openPartRow?.Document).toBe("Tides");
+    expect(openPartRow?.["What it says"]).toContain("OPEN-TIDES-EXPLANATION");
+    const walledPartRow = rows.find(
+      (r) => r.Kind === "Part" && r.Sentence?.includes("private revenue doubled"),
+    );
+    expect(walledPartRow?.Document).toBe("Kept inside Private Folder");
+    expect(walledPartRow?.["What it says"]).toBe("");
+
+    // Open + walled sentence: shows Tides on the sentence row with empty What it says,
+    // plus a Passage row beneath naming Kept inside Private Folder.
+    const bothRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === openAndWalled);
+    expect(bothRow?.Document).toBe("Tides");
+    expect(bothRow?.["What it says"]).toBe("");
+    const bothPassageRow = rows.find((r) => r.Kind === "Passage" && r.Sentence === openAndWalled);
+    expect(bothPassageRow?.Document).toBe("Kept inside Private Folder");
+    expect(bothPassageRow?.["What it says"]).toBe("");
+
+    // Deleted documentId whose contentHash matches walled Secret is also gated.
+    const hashRow = rows.find((r) => r.Kind === "Sentence" && r.Sentence === deletedThenReadded);
+    expect(hashRow?.Document).toBe("Kept inside Private Folder");
+    expect(hashRow?.["What it says"]).toBe("");
+
+    // HTML keeps the open part's explanation and shows Kept inside Private Folder.
+    expect(htmlText).toContain("OPEN-TIDES-EXPLANATION");
+    expect(htmlText).toContain("Kept inside Private Folder");
   });
 });

@@ -3354,4 +3354,233 @@ describe("an outside agent has its Note checked (#3317)", () => {
       );
     }
   });
+
+  // protects=when a wall is added after a check, check_mind never leaks stored explanations (says/unsupported/part.says) or Document/Folder names for a single walled sentence, a walled part, or a sentence resting on one open and one walled Passage (#3973); fails_when=check_mind returns a walled Document's words in says or leaks the walled Folder name.
+  it("withholds stored explanations in check_mind for walled sentences, walled parts, and open+walled sentences after a wall is added", async () => {
+    const { core } = await startAgentsCore(scriptedModel(() => ({ text: "ok" })));
+    const sources = await createSourceFolder();
+    const [tides, secret] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Tides.md", TIDES),
+      await writeSourceFile(
+        sources,
+        "Secret.md",
+        "# Secret\n\nPrivate harbour revenue reached 991 million.\n",
+      ),
+    ]);
+    if (!tides || !secret) throw new Error("Expected Documents");
+    const openFolder = await core.createLibraryGroup({ name: "Open Folder", description: "" });
+    const privateFolder = await core.createLibraryGroup({
+      name: "Private Folder",
+      description: "",
+    });
+    await core.assignDocumentGroup(tides.id, openFolder.id);
+    await core.assignDocumentGroup(secret.id, privateFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [openFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const created = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Walled check mind",
+            folderId: openFolder.id,
+            markdown: "Placeholder.",
+          },
+        }),
+      );
+      const client = await connectToMind(core, created.mindId);
+      const singleWalled = "Harbour revenue doubled last year.";
+      const multiPart = "Spring tides arrive monthly, and private revenue doubled.";
+      const openAndWalled = "Spring tides and private harbour revenue rose together.";
+      const baseScope = {
+        folderIds: [],
+        tagIds: [],
+        documentIds: null,
+        widened: false,
+        chosen: null,
+      };
+      const versions = [
+        { documentId: tides.id, contentHash: tides.contentHash },
+        { documentId: secret.id, contentHash: secret.contentHash },
+      ];
+      const secretCite = {
+        documentId: secret.id,
+        documentName: secret.name,
+        contentHash: secret.contentHash,
+        passageId: "p-secret",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: "Private harbour revenue reached 991 million.",
+      };
+      const tidesCite = {
+        documentId: tides.id,
+        documentName: tides.name,
+        contentHash: tides.contentHash,
+        passageId: "p-tides",
+        pageFrom: 1,
+        pageTo: 1,
+        quote: TWICE,
+      };
+      const baseMark = {
+        request: "req-wall",
+        reason: null,
+        detail: null,
+        providerId: "anthropic",
+        modelId: "claude-haiku-5-5",
+        evidence: null,
+        unsupported: null,
+        calculation: null,
+        citedCaseUnchecked: false,
+        citedCaseFound: false,
+        scope: baseScope,
+        versions,
+        excluded: [],
+        checkedAt: "2026-12-01T12:00:00.000Z",
+      };
+
+      editMind(client, () => [
+        {
+          type: "paragraph",
+          attrs: { id: "p-1" },
+          content: [
+            {
+              type: "text",
+              text: singleWalled,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    ...baseMark,
+                    state: "unsupported",
+                    text: singleWalled,
+                    evidence: secretCite,
+                    says: "WALLED-REVENUE-991 quoted from Secret.",
+                    unsupported: {
+                      word: "overstated",
+                      reason: "WALLED-REVENUE-991 overstated against Secret.",
+                      quoted: secretCite,
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "p-2" },
+          content: [
+            {
+              type: "text",
+              text: multiPart,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    ...baseMark,
+                    state: "unsupported",
+                    text: multiPart,
+                    says: "WALLED-PART-992 head summary.",
+                    parts: [
+                      {
+                        span: { start: 0, end: 27 },
+                        verdict: "contradicted",
+                        says: "OPEN-TIDES-EXPLANATION says spring tides happen twice a month.",
+                        evidence: [tidesCite],
+                        citations: [],
+                      },
+                      {
+                        span: { start: 33, end: multiPart.length },
+                        verdict: "unsupported",
+                        says: "WALLED-PART-992 quoted from Secret.",
+                        evidence: [secretCite],
+                        citations: [],
+                        unsupported: {
+                          word: "overstated",
+                          reason: "WALLED-PART-992 overstated against Secret.",
+                          quoted: secretCite,
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "p-3" },
+          content: [
+            {
+              type: "text",
+              text: openAndWalled,
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    ...baseMark,
+                    state: "contradicted",
+                    text: openAndWalled,
+                    evidence: tidesCite,
+                    says: "WALLED-BOTH-993 combines Tides with Secret revenue.",
+                    parts: [
+                      {
+                        span: { start: 0, end: openAndWalled.length },
+                        verdict: "contradicted",
+                        says: "WALLED-BOTH-993 part reason from Secret.",
+                        evidence: [tidesCite, secretCite],
+                        citations: [],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ]);
+      await client.settled();
+
+      // Wall privateFolder AFTER the check marks were written.
+      await core.updateLibraryGroup(privateFolder.id, {
+        name: "Private Folder",
+        description: "",
+        keepInside: true,
+      });
+
+      const checked = structured<{
+        claims: {
+          sentence: string;
+          says: string | null;
+          document: string | null;
+          parts?: { word: string; says: string | null; document: string | null }[];
+        }[];
+      }>(await agent.callTool({ name: "check_mind", arguments: { mindId: created.mindId } }));
+
+      const serialized = JSON.stringify(checked);
+      for (const secretPhrase of [
+        "WALLED-REVENUE-991",
+        "WALLED-PART-992",
+        "WALLED-BOTH-993",
+        "Secret",
+        "Private Folder",
+        "Private harbour revenue reached 991 million.",
+      ]) {
+        expect(serialized).not.toContain(secretPhrase);
+      }
+
+      const openAndWalledClaim = checked.claims.find((c) => c.sentence === openAndWalled);
+      expect(openAndWalledClaim).toBeDefined();
+      expect(openAndWalledClaim?.says).toBeNull();
+    } finally {
+      await agent.close();
+    }
+  });
 });
