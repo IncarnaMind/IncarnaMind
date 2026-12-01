@@ -264,6 +264,7 @@ import {
   flattenFramingSheets,
   orderFramingSheets,
   packWorkbookSheets,
+  rowsWithoutFiguresOf,
   type SheetFramingInput,
   type SheetFramingPlan,
   type SheetLineEntry,
@@ -870,6 +871,12 @@ export interface AgentReportInput {
     /** The change that makes the sentence state what its quotes say (#3715). */
     change?: ClaimChange;
   }[];
+  /**
+   * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on
+   * its sheet, or the figures it applies to, by their rows or cells (#3986). Any value is taken:
+   * what can't be read is said back, and its rows count for every figure.
+   */
+  rows?: unknown;
 }
 
 export interface AgentReported {
@@ -885,6 +892,8 @@ export interface AgentReported {
   unreported: number[];
   /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
   changed?: number[];
+  /** What of `rows` couldn't be read, as the agent wrote it (#3986). */
+  rowsNotGiven?: string[];
   /** What to do about those, or with the next sentences; null when there is nothing. */
   next: string | null;
   /**
@@ -1277,6 +1286,9 @@ const LOCATION_CHARS = 200;
  * both would lose the rules' end (#3948).
  */
 const HELD_CHARS = 2_000;
+/** The most of `rows` a report tells back it couldn't read, each as long as this at most. */
+const ROWS_NOT_GIVEN = 20;
+const ROW_NAME_CHARS = 100;
 
 const FOR_CHAT =
   "In external chat outside IncarnaMind, replace each found token with its document name and location if given. Keep the exact tokens in Notes, Note-conversation replies, and check drafts.";
@@ -1571,8 +1583,11 @@ export interface AgentAccessDeps {
   citations: AgentCitations;
   /** The connected AI program's result-size bound (#3941); defaults to `DEFAULT_RESULT_BOUND`. */
   resultBound?(pairingId: string): ResultBound;
-  /** The connected AI program's bound of a part of many Documents (#3970); else `resultBound`'s. */
-  partBound?(pairingId: string): ResultBound;
+  /**
+   * The connected AI program's bound of a part of many Documents (#3970), else `resultBound`'s;
+   * `started`: IncarnaMind started the program for a Note's conversation.
+   */
+  partBound?(pairingId: string, started: boolean): ResultBound;
   /**
    * By pairing and handle, the plans counted for the requests the app hands over from a Note, which
    * the run's own connection reads with (#3970).
@@ -2689,7 +2704,7 @@ export function createAgentAccess(
   );
   const deps: AgentAccessDeps = { ...reach, lent };
   const bound = deps.resultBound?.(pairingId) ?? DEFAULT_RESULT_BOUND;
-  const partBound = deps.partBound?.(pairingId) ?? bound;
+  const partBound = deps.partBound?.(pairingId, grant?.kind === "conversation") ?? bound;
   const resultFits = (value: object) => resultFitsBound(value, bound);
   const fitWhile = <R extends object>(total: number, build: (count: number) => R) =>
     fitWhileBound(total, build, bound);
@@ -2997,7 +3012,8 @@ export function createAgentAccess(
       same &&
       (!need.framed || last.framed) &&
       (!need.sheets || last.sheets) &&
-      (!need.notRead || last.notRead);
+      (!need.notRead || last.notRead) &&
+      (!need.rows || last.rows);
     if (covers && way === "afterAlone") return { how: RULES_GIVEN };
     const sent =
       same && last
@@ -3006,6 +3022,7 @@ export function createAgentAccess(
             framed: need.framed || last.framed,
             sheets: need.sheets || last.sheets,
             notRead: need.notRead || last.notRead,
+            rows: need.rows || last.rows,
           }
         : need;
     const how = rulesText(sent);
@@ -5346,6 +5363,10 @@ export function createAgentAccess(
   /** The workbook `sheets` text this connection last received, so unchanged sheets aren't resent. */
   let lastSheetsKey: string | null = null;
 
+  const rowsAsked = (
+    sheets: readonly string[] | undefined,
+    sheetFraming: readonly SheetFramingInput[] | undefined,
+  ): boolean => (sheets?.length ?? 0) > 0 && rowsWithoutFiguresOf(sheetFraming).listed.length > 0;
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
    * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
@@ -5360,7 +5381,7 @@ export function createAgentAccess(
     every: boolean,
     build: (part: DrawnPart) => object,
     page: (part: DrawnPart) => object,
-    howOf: (holds: { framed: boolean; sheets: boolean }) => string,
+    howOf: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => string,
     includeUnchangedSheets = false,
   ): Promise<Judged<DrawnTask>> => {
     const take = (most: number) =>
@@ -5377,10 +5398,6 @@ export function createAgentAccess(
       }
       draws += 1;
       const { task, sheets, framingSheets, sheetFraming, frames } = drawn.value;
-      const how = howOf({
-        framed: drawn.value.framed === true,
-        sheets: sheets !== undefined && sheets.length > 0,
-      });
       const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
       if (!sheets || sheets.length === 0) {
         fallbackNonWorkbookTasks.add(task);
@@ -5423,6 +5440,11 @@ export function createAgentAccess(
           : undefined;
       const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
       const sentSheetFraming = sentSheets ? sheetFraming : undefined;
+      const how = howOf({
+        framed: drawn.value.framed === true,
+        sheets: sheets !== undefined && sheets.length > 0,
+        rows: rowsAsked(sentSheets, sentSheetFraming),
+      });
       heldTask = task;
       tasksGiven.push(task);
       let read: Awaited<ReturnType<typeof withPassages>>;
@@ -5656,6 +5678,7 @@ export function createAgentAccess(
         sheets,
         framingSheets: orderedFraming,
         plan,
+        withoutFigures: rowsWithoutFiguresOf(sheetFraming),
         from: undefined,
         buildResult: (partSheets, sheetsNext) => build(partSheets, sheetsNext, sheetNotes),
         maxTokens: bound.tokens,
@@ -5687,6 +5710,7 @@ export function createAgentAccess(
           framed: framed === true,
           sheets: sheets !== undefined && sheets.length > 0,
           notRead: notRead !== null,
+          rows: rowsAsked(sheets, sheetFraming),
         },
         way,
       );
@@ -5991,6 +6015,7 @@ export function createAgentAccess(
         sheets,
         framingSheets: orderedFraming,
         plan,
+        withoutFigures: rowsWithoutFiguresOf(sheetFraming),
         from: undefined,
         buildResult: (partSheets, sheetsNext) =>
           build({ ...head, sentences, passages, left, sheets: partSheets, sheetsNext, sheetNotes }),
@@ -11005,6 +11030,9 @@ export function createAgentAccess(
             }
             return confirmed.get(token) ?? null;
           };
+          const rowsApply: Record<string, unknown> | undefined = isRecord(input.rows)
+            ? input.rows
+            : undefined;
           const judged = input.results.flatMap((each: unknown): JudgedSentence[] => {
             if (!isRecord(each) || typeof each.n !== "number" || !Number.isInteger(each.n))
               return [];
@@ -11049,6 +11077,7 @@ export function createAgentAccess(
                     : null,
                 otherwise,
                 change,
+                ...(rowsApply && { rowsApply }),
               },
             ];
           });
@@ -11188,7 +11217,23 @@ export function createAgentAccess(
             explainIn,
             evidenceUnkept,
             left,
+            rowsNotGiven = [],
+            rowsNotListed = [],
+            rowsNotAnswered = [],
+            rowExample,
           } = landed.value;
+          const told = (rows: readonly string[]) =>
+            rows.slice(0, ROWS_NOT_GIVEN).map((row) => clip(row, ROW_NAME_CHARS));
+          const rowsNotMap =
+            input.rows !== undefined && input.rows !== null && !isRecord(input.rows)
+              ? told([JSON.stringify(input.rows)])
+              : [];
+          const rowsUnlisted = told(rowsNotListed);
+          const rowsUnanswered = told(rowsNotAnswered);
+          const rowsUnread = told(rowsNotGiven);
+          const rowsTold = [
+            ...new Set([...rowsNotMap, ...rowsUnlisted, ...rowsUnanswered, ...rowsUnread]),
+          ].slice(0, ROWS_NOT_GIVEN);
           const byNumber = holder?.tasks.get(task);
           // Numbers no longer in the task whose sentences a report of this check already landed.
           const landedBefore = new Set(
@@ -11295,6 +11340,21 @@ export function createAgentAccess(
           // A page handed with this report says itself which sentences to report again (#3948).
           const linesOf = (sayAgain: boolean): string[] => [
             ...evidenceLines,
+            ...(rowsNotMap.length > 0 ? [t("agents.check.rowsNotMap")] : []),
+            ...(rowsUnlisted.length > 0
+              ? [t("agents.check.rowsNotListed", { rows: rowsUnlisted.join(", ") })]
+              : []),
+            ...(rowsUnanswered.length > 0
+              ? [t("agents.check.rowsNotAnswered", { rows: rowsUnanswered.join(", ") })]
+              : []),
+            ...(rowsUnread.length > 0 && rowExample !== undefined
+              ? [
+                  t("agents.check.rowsNotRead", {
+                    rows: rowsUnread.join(", "),
+                    example: rowExample,
+                  }),
+                ]
+              : []),
             ...(changed.length > 0
               ? [
                   t(
@@ -11398,6 +11458,7 @@ export function createAgentAccess(
               unconfirmed,
               unreported,
               ...(changed.length > 0 && { changed }),
+              ...(rowsTold.length > 0 && { rowsNotGiven: rowsTold }),
               next: fullNext,
               ...end,
             };
@@ -11432,6 +11493,7 @@ export function createAgentAccess(
                 unconfirmed: unconfirmed.slice(0, uCount),
                 unreported: unreported.slice(0, rCount),
                 ...(cCount > 0 && { changed: changed.slice(0, cCount) }),
+                ...(rowsTold.length > 0 && { rowsNotGiven: rowsTold }),
                 next: nextText,
                 ...end,
               };

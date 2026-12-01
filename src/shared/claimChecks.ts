@@ -194,16 +194,19 @@ export function keepRecordCites<Check extends { versions: CheckedVersion[] }>(
 /** A check's attributes as its mark keeps them (`storedCheck`). */
 export type StoredClaimCheck = Omit<ClaimCheckAttributes, "judgedWith"> & {
   judgedWith?: JudgedWith | string;
+  /** The rows a workbook's figure was read by (`JudgedWith.rows`), beside its file's record. */
+  judgedRows?: string;
 };
 
 /**
  * A check's attributes as its mark keeps them: a record of a file's line alone stays the plain
- * string that builds before #3986 write and read, so they keep a deck's or a sheet's records.
+ * string that builds before #3986 write and read, so they keep a deck's or a sheet's records; the
+ * rows a sheet's figure was read by go beside it, which those builds leave aside.
  */
 export function storedCheck(check: ClaimCheckAttributes): StoredClaimCheck {
-  const judged = check.judgedWith;
-  return judged?.file !== undefined && Object.keys(judged).length === 1
-    ? { ...check, judgedWith: judged.file }
+  const { rows, ...judged } = check.judgedWith ?? {};
+  return judged.file !== undefined && Object.keys(judged).length === 1
+    ? { ...check, judgedWith: judged.file, ...(rows !== undefined && { judgedRows: rows }) }
     : { ...check };
 }
 
@@ -254,6 +257,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ? value.otherwise.filter((quote): quote is string => typeof quote === "string")
     : [];
   const judgedWith = readJudgedWith(value.judgedWith);
+  const judgedRows = text(value.judgedRows);
   const check: ClaimCheckAttributes = {
     id,
     request: text(value.request) ?? "",
@@ -286,7 +290,12 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(text(value.fromAnswer) !== null && { fromAnswer: text(value.fromAnswer) as string }),
     ...(value.citedOnly === true && { citedOnly: true }),
     ...(value.outside === true && { outside: true }),
-    ...(judgedWith && { judgedWith }),
+    ...(judgedWith && {
+      judgedWith:
+        judgedRows !== null && judgedWith.file !== undefined
+          ? { ...judgedWith, rows: judgedRows }
+          : judgedWith,
+    }),
   };
   if (value.parts !== undefined && value.parts !== null) {
     const parts = readClaimParts(value.parts, check.text, check.state);

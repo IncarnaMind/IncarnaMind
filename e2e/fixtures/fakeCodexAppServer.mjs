@@ -15,7 +15,8 @@
 // in a form the card can't show; "conv-wait" starts a process of its own, notes its id, then asks
 // and waits; "conv-steer" answers once a request is steered into its turn; "conv-subagent" runs a
 // subagent whose thread's turn starts and ends on the same connection; "conv-never" is set never
-// to ask; "conv-full" has full access; "conv-limit" ends as a plan's limit does;
+// to ask; "conv-full" has full access; "conv-limit" ends as a plan's limit does; "conv-too-long" ends
+// as a request past the model's context window does;
 // "conv-helper-then-bytes", "-silent", "-slow", "-limit" and "-error" say they wait on a subagent
 // whose turn then ends, and go on to keep too much, fall silent, run long, end as a plan's limit
 // does or fail;
@@ -587,6 +588,13 @@ async function act(mode, prompt) {
     ended("failed", {
       message: "You've hit your usage limit.",
       codexErrorInfo: "usageLimitExceeded",
+    });
+    return false;
+  } else if (mode === "conv-too-long") {
+    ended("failed", {
+      message:
+        "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+      codexErrorInfo: "contextWindowExceeded",
     });
     return false;
   } else if (mode.startsWith("conv-helper-then-")) {

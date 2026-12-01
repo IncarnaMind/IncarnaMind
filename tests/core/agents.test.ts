@@ -1514,8 +1514,10 @@ describe("outside agents", () => {
     // the plan its part 1 or list_minds gave (#3970); 4,525 before check_mind_yourself's again said
     // it is only for when the User asks to check the Note again, and its sheetsFrom that it is only
     // for a workbook Note's sheet parts, as models that lost their context reached for them to carry
-    // on a check or page through a Note's sentences (#3948).
-    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_557);
+    // on a check or page through a Note's sentences (#3948); 4,557 before report_check took which
+    // figures each of a workbook's rows without figures applies to, and said back what it couldn't
+    // read (#3986).
+    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_609);
     for (const tool of tools) {
       // Kiro's rule, the strictest: letters, digits and underscores, 64 characters with the prefix.
       expect(`mcp__incarnamind__${tool.name}`).toMatch(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/);

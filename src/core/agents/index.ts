@@ -696,13 +696,15 @@ export function createAgents(options: AgentsOptions) {
     return Number(row?.done ?? 0);
   };
 
+  const partBoundOf = (pairingId: string, started: boolean) =>
+    partBoundFor(findPairing(pairingId)?.client, started);
   /** One access per connection for its replies' Citations, which keeps what it read (#3677). */
   const replyCitations = new Map<string, ReturnType<typeof createAgentAccess>>();
   const accessDeps: AgentAccessDeps = {
     ...options.access,
     admit,
     resultBound: (id) => resultBoundFor(findPairing(id)?.client),
-    partBound: (id) => partBoundFor(findPairing(id)?.client),
+    partBound: partBoundOf,
     handedPlans: new Map(),
     reachOf,
     record,
@@ -1499,8 +1501,10 @@ export function createAgents(options: AgentsOptions) {
      * the Note's conversation hands the connection's AI; null for one it doesn't reach (#3970).
      */
     noteFolderParts(pairingId: string, mindId: string): AgentNoteFolderParts | null {
+      // Counted as the run IncarnaMind starts with this request reads them.
+      const started = { ...accessDeps, partBound: (id: string) => partBoundOf(id, true) };
       try {
-        return createAgentAccess(accessDeps, pairingId).noteFolderParts(mindId);
+        return createAgentAccess(started, pairingId).noteFolderParts(mindId);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         return null;

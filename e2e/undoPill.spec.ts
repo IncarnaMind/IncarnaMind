@@ -431,25 +431,35 @@ test("with groups merged, the band follows the page the focus moves to, not the 
     // Narrowed, the groups merge: one strip, and only the focused group's page is drawn.
     await setWindowSize(app, window, 900, 700);
     await motionSettled(window);
-    await expect(window.getByTestId("tab-group")).toHaveCount(1);
+    const group = window.getByTestId("tab-group");
+    const tabs = window.getByTestId("mind-tab");
+    await expect(group).toHaveCount(1);
+    await expect(tabs).toHaveCount(2);
     await window.keyboard.press("ControlOrMeta+1");
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+    const firstGroupId = await group.getAttribute("data-group-id");
+    expect(firstGroupId).toBeTruthy();
     const pill = window.getByTestId("undo-pill");
     await window.clock.install();
     await renameInTab(window, "Reef");
     await expect(pill).toBeVisible();
     const pillBox = await boxOf(pill);
     const abovePill = async () => {
-      const scroller = await boxOf(scrollerOf(window));
-      return Math.abs(scroller.y + scroller.height - pillBox.y);
+      const scroller = await scrollerOf(window).boundingBox();
+      return scroller
+        ? Math.abs(scroller.y + scroller.height - pillBox.y)
+        : Number.POSITIVE_INFINITY;
     };
     await expect.poll(abovePill).toBeLessThanOrEqual(1);
     // The merged strip lists both groups' tabs: the second moves the focus to a non-first group.
-    const tabs = window.getByTestId("mind-tab");
-    await expect(tabs).toHaveCount(2);
     await tabs.nth(1).click();
+    await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+    await expect(group).not.toHaveAttribute("data-group-id", firstGroupId ?? "");
     await expect.poll(abovePill).toBeLessThanOrEqual(1);
     // Back to the first group: its page is measured again, never the band left on the other.
     await window.keyboard.press("ControlOrMeta+1");
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+    await expect(group).toHaveAttribute("data-group-id", firstGroupId ?? "");
     await expect.poll(abovePill).toBeLessThanOrEqual(1);
   } finally {
     await app.close();

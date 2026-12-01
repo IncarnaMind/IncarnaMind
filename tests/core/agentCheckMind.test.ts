@@ -1911,13 +1911,15 @@ describe("an outside agent has its Note checked (#3317)", () => {
       sheets?: string[];
     }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: handed.mindId } }));
 
-    expect(wbTask.sheets).toHaveLength(3);
-    expect(wbTask.sheets?.[0]).toContain('Sheet "Notes":');
-    expect(wbTask.sheets?.[0]).toContain("All amounts in USD thousands unless stated otherwise.");
-    expect(wbTask.sheets?.[1]).toContain('Sheet "Summary":');
-    expect(wbTask.sheets?.[1]).toContain("GBP m unless stated");
-    expect(wbTask.sheets?.[2]).toContain('Sheet "Sources":');
-    expect(wbTask.sheets?.[2]).toContain("Board outlook of about 5% growth");
+    // Above the sheets, the rows without figures report_check's rows answers for (#3986).
+    expect(wbTask.sheets).toHaveLength(4);
+    expect(wbTask.sheets?.[0]).toMatch(/^Rows without figures: Notes!/);
+    expect(wbTask.sheets?.[1]).toContain('Sheet "Notes":');
+    expect(wbTask.sheets?.[1]).toContain("All amounts in USD thousands unless stated otherwise.");
+    expect(wbTask.sheets?.[2]).toContain('Sheet "Summary":');
+    expect(wbTask.sheets?.[2]).toContain("GBP m unless stated");
+    expect(wbTask.sheets?.[3]).toContain('Sheet "Sources":');
+    expect(wbTask.sheets?.[3]).toContain("Board outlook of about 5% growth");
     expect(wbTask.sentences.map((s) => s.text).join("\n")).not.toContain(
       "All amounts in USD thousands",
     );
@@ -1982,7 +1984,7 @@ describe("an outside agent has its Note checked (#3317)", () => {
     }
     const allLongSheets = longCollected.join("\n");
     expect(allLongSheets).toContain('Sheet "Notes":');
-    expect(allLongSheets).toContain("Row 250: Note line 250:");
+    expect(allLongSheets).toContain("Notes!250: Note line 250:");
     expect(allLongSheets).toContain('Sheet "Summary":');
 
     const { mindId: noteId } = structured<{ mindId: string }>(
@@ -2180,10 +2182,10 @@ describe("an outside agent has its Note checked (#3317)", () => {
     const allFraming = collectedSheets.join("\n");
     for (let i = 1; i <= 10; i++) {
       expect(allFraming).toContain(`Sheet "Notes ${i}":`);
-      expect(allFraming).toContain(`Row 1: Notes ${i} line 1:`);
-      expect(allFraming).toContain(`Row 60: Notes ${i} line 60:`);
+      expect(allFraming).toContain(`Notes ${i}!1: Notes ${i} line 1:`);
+      expect(allFraming).toContain(`Notes ${i}!60: Notes ${i} line 60:`);
       expect(allFraming).toContain(`Sheet "PL ${i}":`);
-      expect(allFraming).toContain(`Row 32: Units | £ thousands (PL ${i})`);
+      expect(allFraming).toContain(`PL ${i}!32: Units | £ thousands (PL ${i})`);
     }
 
     // With every part read, the report on the first page lands; the next page follows by its own call.

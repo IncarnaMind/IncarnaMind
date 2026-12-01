@@ -593,4 +593,91 @@ describe("a press where Details was pressed", () => {
     expect([details(shown), answered]).toEqual(["false", []]);
     elsewhere.remove();
   });
+
+  // protects=refocusing Details after a layout change (such as switching between one-row and split answers) honors preventScroll and does not call scrollIntoView behind useFit's back (#1741); fails_when=onFocus runs keyedInPlace during refocus and scrolls the card to the answers
+  test("refocusing Details when the answers split keeps focus without scrolling", async () => {
+    const callbacks: (() => void)[] = [];
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    const originalRect = window.Element.prototype.getBoundingClientRect;
+    const originalMatches = window.Element.prototype.matches;
+    const originalScrollIntoView = window.Element.prototype.scrollIntoView;
+    const scrolled: Element[] = [];
+    let toolbarWidth = 900;
+    try {
+      globalThis.ResizeObserver = class {
+        constructor(callback: () => void) {
+          callbacks.push(callback);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof ResizeObserver;
+      window.Element.prototype.getBoundingClientRect = function (this: Element) {
+        const width = this.tagName === "BUTTON" ? 160 : toolbarWidth;
+        return { top: 0, bottom: 32, left: 0, right: width, width, height: 32 } as DOMRect;
+      };
+      window.Element.prototype.matches = function (this: Element, selector: string) {
+        if (selector === ":focus-visible") return true;
+        return originalMatches.call(this, selector);
+      } as typeof originalMatches;
+      window.Element.prototype.scrollIntoView = function (this: Element) {
+        scrolled.push(this);
+      };
+
+      const shown = await shownCard();
+      const toolbar = part(shown, "own-ask-answers");
+      Object.defineProperty(toolbar, "clientWidth", {
+        configurable: true,
+        get: () => toolbarWidth,
+      });
+      await act(async () => {
+        for (const callback of callbacks) callback();
+      });
+      expect(toolbar.hasAttribute("data-split")).toBe(false);
+
+      // Press Details while focused so refocus tracks it across layout changes.
+      const before = part(shown, "own-ask-covers-more");
+      Object.defineProperty(document, "activeElement", {
+        configurable: true,
+        get: () => currentActive,
+      });
+      let currentActive: Element | null = before;
+      const originalFocus = window.HTMLElement.prototype.focus;
+      window.HTMLElement.prototype.focus = function (this: HTMLElement) {
+        currentActive = this;
+        this.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+      };
+      try {
+        await send(before, "click", { ...SPOT, detail: 0 });
+        expect(details(shown)).toBe("true");
+        scrolled.length = 0;
+
+        // Narrow the toolbar so the answers split and Details unmounts and remounts.
+        toolbarWidth = 360;
+        currentActive = document.body;
+        await act(async () => {
+          for (const callback of callbacks) callback();
+        });
+        expect(toolbar.hasAttribute("data-split")).toBe(true);
+        const after = part(shown, "own-ask-covers-more");
+        expect(after).not.toBe(before);
+        expect(currentActive).toBe(after);
+        expect(scrolled).toEqual([]);
+
+        // A real keyboard focus still brings Details into view.
+        await act(async () => {
+          after.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+        });
+        expect(scrolled.length).toBeGreaterThan(0);
+      } finally {
+        window.HTMLElement.prototype.focus = originalFocus;
+        delete (document as unknown as Record<string, unknown>).activeElement;
+      }
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+      window.Element.prototype.getBoundingClientRect = originalRect;
+      window.Element.prototype.matches = originalMatches;
+      window.Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
 });
