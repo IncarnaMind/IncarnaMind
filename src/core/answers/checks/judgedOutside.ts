@@ -549,8 +549,15 @@ export interface SheetDeliveryStore<P = unknown> {
 
 /** The tasks given most lately, each with its sentences as given: enough for any check under way. */
 const TASKS_KEPT = 200;
+/**
+ * A task's name, as long as `targetHash`'s longest (53 bits in base 36) whatever it hashes: the
+ * name is part of the task a sentence is sized in alone, so the same Note splits into sentences
+ * given and too long the same way whatever its block ids are (#3948).
+ */
+const taskName = (text: string) =>
+  targetHash(text).padStart(Number.MAX_SAFE_INTEGER.toString(36).length, "0");
 /** The task of a Note with no sentence left to give: the name of no sentences. */
-export const NOTHING_LEFT_TASK = targetHash("");
+export const NOTHING_LEFT_TASK = taskName("");
 /** Distinct hand-out table snapshots kept across tasks: bounds snapshot memory while sharing unchanged sheets (#3920). */
 export const WORKBOOK_SNAPSHOTS_KEPT = 16;
 
@@ -1039,7 +1046,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     resolvedBasis?: ResolvedWorkbookBasis,
     contextKeyOfLine?: (sentence: Line) => string,
   ) =>
-    targetHash(
+    taskName(
       sentences
         .map((each) => {
           const basis =

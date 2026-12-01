@@ -18,6 +18,7 @@ import {
 } from "../../src/core/agents/resultBound";
 import { estimateTokens } from "../../src/core/answers/context";
 import { translate } from "../../src/shared/i18n";
+import * as proposals from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -282,6 +283,25 @@ function noteOf(random: () => number): string {
   return [section(), `# ${heading}`, section(), "# Ledger", section()].join("\n\n");
 }
 
+/** An agent that makes Notes in a folder of one source, and checks them itself. */
+async function checkingAgent() {
+  const { core } = await startAgentsCore(checkingModel({}, []), undefined, { modelSetUp: false });
+  const sources = await createSourceFolder();
+  const [doc] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Depot.md", "# Depot\n\nThe crane opened in March.\n"),
+  ]);
+  if (!doc) throw new Error("The source wasn't read.");
+  const folder = await core.createLibraryGroup({ name: "Ops", description: "Ops." });
+  await core.assignDocumentGroup(doc.id, folder.id);
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    folderIds: [folder.id],
+    propose: true,
+  });
+  return { agent: await connectLegacyAgent(launch), folder };
+}
+
 describe("a Note's draw sizes each sentence as its task built whole (#3948)", () => {
   beforeAll(async () => {
     await buildAgentShim();
@@ -289,21 +309,7 @@ describe("a Note's draw sizes each sentence as its task built whole (#3948)", ()
 
   // protects=a draw marks too long exactly the sentences whose task alone, built whole, is over a limit, with its frames, its title and the count of those too long so far; fails_when=the draw's task without a sentence and the sentence's own size don't add up to the task built whole, or it gives a sentence the whole task refuses
   it("marks too long the sentences whose task built whole is over a limit, and gives every other", async () => {
-    const { core } = await startAgentsCore(checkingModel({}, []), undefined, { modelSetUp: false });
-    const sources = await createSourceFolder();
-    const [doc] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Depot.md", "# Depot\n\nThe crane opened in March.\n"),
-    ]);
-    if (!doc) throw new Error("The source wasn't read.");
-    const folder = await core.createLibraryGroup({ name: "Ops", description: "Ops." });
-    await core.assignDocumentGroup(doc.id, folder.id);
-    await core.setAgentsEnabled(true);
-    const { launch } = await core.connectAgent({
-      name: "Claude Code",
-      folderIds: [folder.id],
-      propose: true,
-    });
-    const agent = await connectLegacyAgent(launch);
+    const { agent, folder } = await checkingAgent();
     for (const seed of [1, 2, 3, 4]) {
       const { mindId } = structured<{ mindId: string }>(
         await agent.callTool({
@@ -456,4 +462,87 @@ describe("a Note's draw sizes each sentence as its task built whole (#3948)", ()
       }
     }
   }, 180_000);
+});
+
+describe("a Note splits into sentences given and too long the same way, whatever its task is named (#3948)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 120_000);
+
+  const EDGE = "Edge of the quay";
+  const LONGEST_NAME = Number.MAX_SAFE_INTEGER.toString(36);
+  const markdown = (waves: number, letters: number) =>
+    [
+      `${EDGE} ${"🌊".repeat(waves)}${"a".repeat(letters)}.`,
+      "The crane opened in March.",
+      "Ships berth at the north pier.",
+    ].join("\n\n");
+
+  /**
+   * The first draw of a new Note of `text`, with its task's name hashed to `hash`, and what the
+   * draw sized: a task is named after its sentences' block ids, which a Note is given at random,
+   * and ids that hash to one character are fewer than 1 in 10^14, so the hash stands in for them.
+   */
+  async function drawNamed(
+    agent: Awaited<ReturnType<typeof checkingAgent>>["agent"],
+    folderId: string,
+    text: string,
+    hash: string,
+  ) {
+    const { mindId } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Quay 码头", markdown: text, folderId },
+      }),
+    );
+    const realHash = proposals.targetHash;
+    const hashed = vi
+      .spyOn(proposals, "targetHash")
+      .mockImplementation((hashing) =>
+        hashing.includes(`\u0000${EDGE}`) ? hash : realHash(hashing),
+      );
+    const measured = vi.spyOn(resultBound, "jsonSize");
+    try {
+      const given = structured<Given>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const values = measured.mock.calls.map(([value]) => value);
+      const envelope = values.find((value): value is Envelope => "sentences" in value);
+      const edge = values.find(
+        (value): value is Sentence =>
+          "n" in value &&
+          "text" in value &&
+          typeof value.text === "string" &&
+          value.text.startsWith(EDGE),
+      );
+      if (!envelope || !edge) throw new Error("The edge sentence wasn't sized.");
+      return { given, envelope, edge };
+    } finally {
+      measured.mockRestore();
+      hashed.mockRestore();
+    }
+  }
+
+  // protects=a sentence on a limit is given or marked too long by the Note, not by how long its task's name happens to be (#3948); fails_when=a task named in fewer characters leaves room for a sentence a task named in eleven refuses, so the same Note is checked one way in one check and another way in the next
+  it("marks the same sentences too long when the task's name hashes to 1 character or to 11", async () => {
+    const { agent, folder } = await checkingAgent();
+    const probe = await drawNamed(agent, folder.id, markdown(2_000, 0), LONGEST_NAME);
+    const over = RESULT_BYTES + 1 - jsonSize(probe.envelope).bytes - jsonSize(probe.edge).bytes;
+    expect(over).toBeGreaterThan(0);
+    // The edge sentence's task alone is one byte over the bound with the longest name.
+    const text = markdown(2_000 + Math.floor(over / 4), over % 4);
+
+    const longest = await drawNamed(agent, folder.id, text, LONGEST_NAME);
+    const alone = resultSize(withSentence(longest.envelope, longest.edge));
+    expect(alone.bytes).toBe(RESULT_BYTES + 1);
+    expect(alone.tokens).toBeLessThan(RESULT_TOKENS);
+    expect(longest.given.more).toContain(
+      translate("en", "agents.check.sentenceTooLong.one", { count: 1 }),
+    );
+
+    const shortest = await drawNamed(agent, folder.id, text, "a");
+    expect(shortest.given.more).toBe(longest.given.more);
+    expect(shortest.given.sentences).toEqual(longest.given.sentences);
+    expect(shortest.given.task).toHaveLength(LONGEST_NAME.length);
+  }, 120_000);
 });
