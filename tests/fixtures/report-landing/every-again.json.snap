@@ -255,7 +255,7 @@
       "unreported": [],
       "next": null,
       "task": "<task3>",
-      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task` and `again: true`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them.",
+      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task` and `again: true`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them, or starts the check over if IncarnaMind no longer holds it.",
       "sentences": [
         {
           "n": 3,

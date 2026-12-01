@@ -600,7 +600,14 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
     structured<Reported>(
       await report(agent, mindId, again.task, [
         { n: numbered(SPRING), verdict: "supported", cites: [twice, largest] },
+        {
+          n: numbered(NEAP),
+          verdict: "contradicted",
+          cites: [largest, twice],
+          explanation: "Not neap.",
+        },
         { n: numbered(PENGUINS), verdict: "partly supported", cites: [largest, twice] },
+        { n: numbered(SOURCES), verdict: "own view", cites: [largest, twice] },
       ]),
     );
     expect(

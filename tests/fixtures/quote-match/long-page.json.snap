@@ -106,7 +106,7 @@
       "unreported": [],
       "next": "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
       "task": "<task2>",
-      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them.",
+      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them, or starts the check over if IncarnaMind no longer holds it.",
       "sentences": [
         {
           "n": 4,

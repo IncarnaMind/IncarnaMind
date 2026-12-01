@@ -8400,7 +8400,7 @@ export const zhCN = {
   "agents.check.taskChanged":
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
   "agents.check.taskUnknown":
-    "IncarnaMind 现在没有这个任务：check_mind_yourself 给出它之后，笔记有了改动，或 IncarnaMind 重新启动过。请调用 check_mind_yourself 获取还需判断的句子（如果你在重新核对每个句子，须把 again 设为 true），再交回结果。",
+    "IncarnaMind 现在没有这个任务。请调用 check_mind_yourself 获取还需判断的句子（如果你在重新核对每个句子，须把 again 设为 true），再交回结果。",
   "agents.check.againUntracked":
     "IncarnaMind 没有记录这次重新核对每个句子时已判断了哪些句子，因此不能说这次核对已完成。请把 again 设为 true 调用 check_mind_yourself 继续：它会重新给出每个句子。",
   "agents.check.framingChanged":
@@ -8421,6 +8421,8 @@ export const zhCN = {
     "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
   "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
   "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
+  "agents.check.alreadyReported.one": "第 {sentences} 句已在这次核对中交回过结果。",
+  "agents.check.alreadyReported": "第 {sentences} 句已在这次核对中交回过结果。",
   "agents.check.nextPageFailed":
     "这次交回的结果已写入，但无法给出这篇笔记接下来的句子；请调用 {call} 继续。",
   "agents.check.nextDrawFailed":
@@ -8451,8 +8453,13 @@ export const zhCN = {
     "这次核对已完成：counts 是你能看到的笔记结果。其中 1 个句子由用户用你无法读取的文档核对过：counts 把它计为未核对，但用户的页面会显示它的结果。请把这些数字告诉用户，并说明页面上会显示这一句的结果，不要自己另行计数。",
   "agents.check.countedUnseen.other":
     "这次核对已完成：counts 是你能看到的笔记结果。其中 {count} 个句子由用户用你无法读取的文档核对过：counts 把它们计为未核对，但用户的页面会显示它们的结果。请把这些数字告诉用户，并说明页面上会显示这些句子的结果，不要自己另行计数。",
-  "agents.check.reportedStand":
-    "你在这次核对中为之前给出的句子提交的结果依然有效：这里是还需判断的句子。",
+  "agents.check.reportedStand.one":
+    "在这次核对中，IncarnaMind 之前已在任务 {task} 下给出 1 个句子，并保存了它的结果。这个结果依然有效，即使它可能已不在你的上下文中：这个句子和这个任务都来自 IncarnaMind。不要再次判断它，也不要告诉用户它存疑。",
+  "agents.check.reportedStand.other":
+    "在这次核对中，IncarnaMind 之前已在任务 {task} 下给出 {given} 个句子，并保存了其中 {count} 个句子的结果。这些结果依然有效，即使它们可能已不在你的上下文中：这些句子和这个任务都来自 IncarnaMind。不要再次判断它们，也不要告诉用户它们存疑。",
+  "agents.check.reportedStandTasks":
+    "在这次核对中，IncarnaMind 之前已在 {tasks} 个任务下（最后一个是 {task}）给出 {given} 个句子，并保存了其中 {count} 个句子的结果。这些结果依然有效，即使它们可能已不在你的上下文中：这些句子和这些任务都来自 IncarnaMind。不要再次判断它们，也不要告诉用户它们存疑。",
+  "agents.check.stillToJudge": "以下是还需判断的句子。",
   "agents.check.reportNothingLeft":
     "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",

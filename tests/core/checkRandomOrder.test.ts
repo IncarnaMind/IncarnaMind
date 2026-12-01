@@ -97,7 +97,7 @@ describe("a check asked for in chat, in any order (#3948)", () => {
     await buildAgentShim();
   }, 120_000);
 
-  // protects=whatever order an AI's calls come in, duplicated, stale or out of order, with sentences left out, check_mind_yourself between reports, checks of every sentence again begun and dropped, and the connection replaced mid-check, two Notes at once, every sentence ends with one mark of its own verdict, and a report says a check of every sentence again is done only once a report of this check carried each sentence; fails_when=a sentence ends with no mark, two, or another sentence's verdict, or a check of every sentence again says it is done while a sentence of it was never reported in it
+  // protects=whatever order an AI's calls come in, duplicated, stale or out of order, with sentences left out, check_mind_yourself between reports, checks of every sentence again begun and plain calls made while one is going on, and the connection replaced mid-check, two Notes at once, every sentence ends with one mark of its own verdict, and a report says a check of every sentence again is done only once a report of this check carried each sentence; fails_when=a sentence ends with no mark, two, or another sentence's verdict, or a check of every sentence again says it is done while a sentence of it was never reported in it
   it.each([1, 2, 3, 4])(
     "ends with one mark of its own verdict on every sentence (seed %i)",
     async (seed) => {
@@ -120,11 +120,13 @@ describe("a check asked for in chat, in any order (#3948)", () => {
         if (given.task) note.tasks.add(given.task);
       };
       const ask = async (note: Held, again: boolean) => {
-        if (again !== note.again || (again && note.reported.size === 0)) {
+        // A plain call while a check of every sentence again is going on goes on with it.
+        const every = again || note.again;
+        if (every !== note.again || (again && note.reported.size === 0)) {
           note.reported.clear();
           note.tasks.clear();
         }
-        note.again = again;
+        note.again = every;
         const call = await called(live(), "check_mind_yourself", {
           mindId: note.mindId,
           ...(again && { again: true }),

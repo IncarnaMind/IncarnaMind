@@ -285,7 +285,7 @@
       "unreported": [],
       "next": null,
       "task": "<task2>",
-      "how": "#1403bd51f3bcae20 (441)",
+      "how": "#f6cb3af237083e6d (501)",
       "sentences": [
         {
           "n": 1,
@@ -660,9 +660,9 @@
         }
       ],
       "sheets": [
-        "#11ed9488f02b9388 (15703)"
+        "#9acba3f39b930763 (15593)"
       ],
-      "sheetsNext": 146,
+      "sheetsNext": 145,
       "more": "88 of 141 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -1516,7 +1516,7 @@
       "unreported": [],
       "next": null,
       "task": "<task4>",
-      "how": "#1403bd51f3bcae20 (441)",
+      "how": "#f6cb3af237083e6d (501)",
       "sentences": [
         {
           "n": 1,
@@ -1891,9 +1891,9 @@
         }
       ],
       "sheets": [
-        "#f9c5af6ecae396ff (15702)"
+        "#a821636b37057a26 (15592)"
       ],
-      "sheetsNext": 146,
+      "sheetsNext": 145,
       "more": "87 of 140 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -2310,7 +2310,7 @@
       "unreported": [],
       "next": null,
       "task": "<task5>",
-      "how": "#1403bd51f3bcae20 (441)",
+      "how": "#f6cb3af237083e6d (501)",
       "sentences": [
         {
           "n": 1,
@@ -2685,9 +2685,9 @@
         }
       ],
       "sheets": [
-        "#f9c5af6ecae396ff (15702)"
+        "#a821636b37057a26 (15592)"
       ],
-      "sheetsNext": 146,
+      "sheetsNext": 145,
       "more": "63 of 116 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -3128,7 +3128,7 @@
       "unreported": [],
       "next": null,
       "task": "<task6>",
-      "how": "#2b16f7eb796fc22f (441)",
+      "how": "#6dbed83ce2a3cca9 (501)",
       "sentences": [
         {
           "n": 1,
@@ -3503,9 +3503,9 @@
         }
       ],
       "sheets": [
-        "#a821636b37057a26 (15592)"
+        "#089ad2d9a98ce6fa (15482)"
       ],
-      "sheetsNext": 145,
+      "sheetsNext": 144,
       "more": "39 of 92 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -3970,7 +3970,7 @@
       "unreported": [],
       "next": null,
       "task": "<task7>",
-      "how": "#6f0bd3f28e7544b7 (441)",
+      "how": "#6dbed83ce2a3cca9 (501)",
       "sentences": [
         {
           "n": 1,
@@ -4836,7 +4836,7 @@
       "unreported": [],
       "next": null,
       "task": "<task8>",
-      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them.",
+      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them, or starts the check over if IncarnaMind no longer holds it.",
       "sentences": [
         {
           "n": 1,
@@ -5662,7 +5662,7 @@
       "unreported": [],
       "next": null,
       "task": "<task9>",
-      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them.",
+      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them, or starts the check over if IncarnaMind no longer holds it.",
       "sentences": [
         {
           "n": 1,

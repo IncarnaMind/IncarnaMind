@@ -80,7 +80,7 @@ const nextSentences = (given: boolean) =>
  * every sentence again, that call says so, or it would start a check of the rest.
  */
 export const rulesGivenLine = (again = false): string =>
-  `Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call \`check_mind_yourself\` with this \`task\`${again ? " and `again: true`" : ""}: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them.`;
+  `Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call \`check_mind_yourself\` with this \`task\`${again ? " and `again: true`" : ""}: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them, or starts the check over if IncarnaMind no longer holds it.`;
 
 export const RULES_GIVEN = rulesGivenLine();
 

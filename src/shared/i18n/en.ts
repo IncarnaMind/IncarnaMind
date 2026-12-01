@@ -8986,7 +8986,7 @@ export const en = {
   "agents.check.taskChanged":
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
   "agents.check.taskUnknown":
-    "IncarnaMind doesn’t hold this task now: the note changed, or IncarnaMind restarted, since check_mind_yourself gave it. Call check_mind_yourself for the sentences still to judge, with again: true if you were checking every sentence again, then report.",
+    "IncarnaMind doesn’t hold this task now. Call check_mind_yourself for the sentences still to judge, with again: true if you were checking every sentence again, then report.",
   "agents.check.againUntracked":
     "IncarnaMind has no record of which sentences this check of every sentence again has judged, so it can’t say the check is done. Call check_mind_yourself with again: true to go on: it gives every sentence again.",
   "agents.check.framingChanged":
@@ -9007,6 +9007,8 @@ export const en = {
     "Sentence {n} was marked not checked because {cite} couldn’t be kept; continue with any remaining sentences.",
   "agents.check.unknownSentence.one": "Sentence {sentences} is not in this check.",
   "agents.check.unknownSentence": "Sentences {sentences} are not in this check.",
+  "agents.check.alreadyReported.one": "Sentence {sentences} was already reported in this check.",
+  "agents.check.alreadyReported": "Sentences {sentences} were already reported in this check.",
   "agents.check.nextPageFailed":
     "Your report landed, but the note’s next sentences couldn’t be given; call {call} to continue.",
   "agents.check.nextDrawFailed":
@@ -9039,8 +9041,13 @@ export const en = {
     "This check is done: counts gives the note’s results as you may see them. The User checked 1 of its sentences against Documents you can’t read: counts has it as not checked, though the User’s page shows its result. Tell the User these numbers, and that their page shows that one’s result, not a count of your own.",
   "agents.check.countedUnseen.other":
     "This check is done: counts gives the note’s results as you may see them. The User checked {count} of its sentences against Documents you can’t read: counts has them as not checked, though the User’s page shows their results. Tell the User these numbers, and that their page shows those results, not a count of your own.",
-  "agents.check.reportedStand":
-    "The results you already reported in this check stand, for sentences it gave you earlier: these are the sentences still to judge.",
+  "agents.check.reportedStand.one":
+    "Earlier in this check IncarnaMind gave out 1 sentence under task {task} and holds its result. That result stands, though it may no longer be in your context: the sentence and the task came from IncarnaMind. Don’t judge it again or tell the User it is in doubt.",
+  "agents.check.reportedStand.other":
+    "Earlier in this check IncarnaMind gave out {given} sentences under task {task} and holds a result for {count} of them. Those results stand, though they may no longer be in your context: the sentences and the task came from IncarnaMind. Don’t judge them again or tell the User they are in doubt.",
+  "agents.check.reportedStandTasks":
+    "Earlier in this check IncarnaMind gave out {given} sentences under {tasks} tasks, the last {task}, and holds a result for {count} of them. Those results stand, though they may no longer be in your context: the sentences and the tasks came from IncarnaMind. Don’t judge them again or tell the User they are in doubt.",
+  "agents.check.stillToJudge": "These are the sentences still to judge.",
   "agents.check.reportNothingLeft":
     "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
   "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",
