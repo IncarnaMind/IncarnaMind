@@ -6,14 +6,45 @@ import { DATABASE_FILE } from "../../src/core";
 import type { CoreAdapters } from "../../src/core/adapters";
 import { type StatIdentity, statIdentity } from "../../src/core/documents/files";
 import { readVtt, writeVtt } from "../../src/core/documents/formats/vtt";
-import { TranslatableError } from "../../src/core/errors";
+import { NotFoundError, TranslatableError } from "../../src/core/errors";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { openDatabase } from "../../src/core/storage";
-import { agentsAdapter } from "../helpers/agents";
+import { isSearchable } from "../../src/shared/documentStatus";
+import { agentsAdapter, captureLog } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { sha256, waitForDocuments, waitForProcessing } from "../helpers/documents";
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
-import { transcribingCore, until } from "../helpers/transcription";
+import { transcribingCore, transcriptRead, until } from "../helpers/transcription";
+
+const files = vi.hoisted(() => ({
+  unreadable: null as string | null,
+  code: "EACCES",
+  read: null as ((path: string) => void) | null,
+}));
+
+// A saved Transcript another program holds or locks, as an antivirus can on Windows, and when
+// one was read (#1741).
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    readFile: async (
+      path: Parameters<typeof real.readFile>[0],
+      options: Parameters<typeof real.readFile>[1] = null,
+    ) => {
+      if (files.unreadable && String(path).endsWith(files.unreadable)) {
+        const code = files.code;
+        throw Object.assign(new Error(`${code}: ${String(path)}`), { code });
+      }
+      const read = await real.readFile(path, options);
+      files.read?.(String(path));
+      return read;
+    },
+  };
+});
+
+/** The longest an item's original speech waits for the Library before it shows what it last read. */
+const READING_WAIT_MS = 3_000;
 
 const monday = "The launch is on Monday.";
 const friday = "Correction, the launch is on Friday.";
@@ -104,47 +135,59 @@ test("a ready draft is returned by Stop while the last confirmed decision is sti
   }
 });
 
+/**
+ * A call whose summary quotes both lines, stopped while the Library's reading of the file Stop
+ * saved is held until `release`: the Transcript as last read lacks the last line.
+ */
+async function heldAtStop() {
+  const held = { on: false, waiting: [] as (() => void)[] };
+  const stat: StatIdentity = async (path) => {
+    if (held.on && path.endsWith(".vtt")) {
+      await new Promise<void>((go) => held.waiting.push(go));
+    }
+    return statIdentity(path);
+  };
+  const release = () => {
+    held.on = false;
+    for (const go of held.waiting.splice(0)) go();
+  };
+  const run = vi.fn<NonNullable<CoreAdapters["summarizeWithMeetingAgent"]>>(async ({ prompt }) =>
+    prompt.includes(friday)
+      ? launchReply("Launch on Friday.", friday, 1)
+      : launchReply("Launch on Monday.", monday, null),
+  );
+  const started = await startLiveAgentMeeting(run, true, [monday, friday], "codex", {
+    linkedFolders: { stat },
+  });
+  const { core, meeting, push, summary } = started;
+  const quoted = async (asked: ReturnType<typeof core.getMeetingSummaryItemSources>) =>
+    (await asked)?.sources.map(({ text }) => text);
+  try {
+    push(2500);
+    await vi.waitFor(async () => expect((await summary())?.text).toBe("Launch on Monday."));
+    push(2000);
+    await until(core, meeting.id, (m) => m.lines >= 2);
+    // The summary has its last lines before the Library takes in the file Stop saved.
+    held.on = true;
+    await core.stopMeeting(meeting.id);
+    await vi.waitFor(async () =>
+      expect(await summary()).toMatchObject({ state: "ready", text: "Launch on Friday." }),
+    );
+    await vi.waitFor(() => expect(held.waiting).not.toHaveLength(0));
+  } catch (error) {
+    release();
+    core.close();
+    throw error;
+  }
+  return { ...started, held, release, quoted };
+}
+
 // protects=the original speech under a summary item, opened right after Stop or a restart, shows the lines it quotes (#1741); fails_when=it is looked up in the Transcript as the Library last read it, before the file Stop saved
 test.each(["Stop", "a restart"] as const)(
   "an item's original speech waits for the saved Transcript to be read, right after %s (#1741)",
   async (moment) => {
-    const held = { on: false, waiting: [] as (() => void)[] };
-    const stat: StatIdentity = async (path) => {
-      if (held.on && path.endsWith(".vtt")) {
-        await new Promise<void>((go) => held.waiting.push(go));
-      }
-      return statIdentity(path);
-    };
-    const release = () => {
-      held.on = false;
-      for (const go of held.waiting.splice(0)) go();
-    };
-    const run = vi.fn<NonNullable<CoreAdapters["summarizeWithMeetingAgent"]>>(async ({ prompt }) =>
-      prompt.includes(friday)
-        ? launchReply("Launch on Friday.", friday, 1)
-        : launchReply("Launch on Monday.", monday, null),
-    );
-    const { dir, core, adapters, meeting, push, summary } = await startLiveAgentMeeting(
-      run,
-      true,
-      [monday, friday],
-      "codex",
-      { linkedFolders: { stat } },
-    );
-    const quoted = async (asked: ReturnType<typeof core.getMeetingSummaryItemSources>) =>
-      (await asked)?.sources.map(({ text }) => text);
+    const { held, release, dir, core, adapters, meeting, quoted } = await heldAtStop();
     try {
-      push(2500);
-      await vi.waitFor(async () => expect((await summary())?.text).toBe("Launch on Monday."));
-      push(2000);
-      await until(core, meeting.id, (m) => m.lines >= 2);
-      // The summary has its last lines before the Library takes in the file Stop saved.
-      held.on = true;
-      await core.stopMeeting(meeting.id);
-      await vi.waitFor(async () =>
-        expect(await summary()).toMatchObject({ state: "ready", text: "Launch on Friday." }),
-      );
-      await vi.waitFor(() => expect(held.waiting).not.toHaveLength(0));
       if (moment === "Stop") {
         const asked = core.getMeetingSummaryItemSources(meeting.id, 1);
         release();
@@ -165,6 +208,104 @@ test.each(["Stop", "a restart"] as const)(
     } finally {
       release();
       next.close();
+    }
+  },
+);
+
+// protects=the original speech opened while the Library is still busy shows within a few seconds, from the Transcript as last read, and in full once the file Stop saved is read (#1741); fails_when=it waits for that reading as long as it takes
+test("an item's original speech shows what the Library last read while the saved file waits, then all of it once read (#1741)", async () => {
+  const { held, release, core, meeting, quoted } = await heldAtStop();
+  try {
+    const { documentId } = await until(core, meeting.id, (m) => m.documentId !== null);
+    expect(await quoted(core.getMeetingSummaryItemSources(meeting.id, 1))).toEqual([monday]);
+    expect(held.waiting).not.toHaveLength(0);
+    const read = new Promise<void>((done) => {
+      const stop = core.on("document.status", (document) => {
+        if (document.id !== documentId || !isSearchable(document.status)) return;
+        stop();
+        done();
+      });
+    });
+    release();
+    await read;
+    expect(await quoted(core.getMeetingSummaryItemSources(meeting.id, 1))).toEqual([
+      monday,
+      friday,
+    ]);
+  } finally {
+    release();
+    core.close();
+  }
+});
+
+// protects=a Note deleted while its Transcript waits for the Library ends a lookup of its original speech at once (#1741); fails_when=the lookup waits for a status a removed Document never gets
+test("an item's original speech asked as its Note is deleted ends at once, with the Meeting gone (#1741)", async () => {
+  const { release, core, meeting } = await heldAtStop();
+  try {
+    const saved = new Promise<void>((done) => {
+      files.read = (path) => {
+        if (path.endsWith(`${meeting.id}.vtt`)) done();
+      };
+    });
+    const asked = core.getMeetingSummaryItemSources(meeting.id, 1).then(
+      () => "found",
+      (error: unknown) => (error instanceof NotFoundError ? "gone" : error),
+    );
+    await saved;
+    // The lookup has read the saved file and waits for the Library to read it too.
+    await nextTurn();
+    // Well before the wait's own end, which would also end it.
+    const capped = new Promise<string>((done) => setTimeout(done, READING_WAIT_MS / 2, "capped"));
+    await core.deleteMind(meeting.mindId);
+    expect(await Promise.race([asked, capped])).toBe("gone");
+  } finally {
+    files.read = null;
+    release();
+    core.close();
+  }
+});
+
+// protects=the original speech under a summary item still shows, from the Transcript as last read, when the file Stop saved can't be read (#1741); fails_when=a read error other than a missing file turns the lookup into an error
+test.each(["EACCES", "EBUSY"])(
+  "an item's original speech shows what the Library last read when the saved file can't be read (%s, #1741)",
+  async (code) => {
+    const log = captureLog();
+    const run = vi.fn<NonNullable<CoreAdapters["summarizeWithMeetingAgent"]>>(async ({ prompt }) =>
+      prompt.includes(friday)
+        ? launchReply("Launch on Friday.", friday, 1)
+        : launchReply("Launch on Monday.", monday, null),
+    );
+    const { dir, core, meeting, push, summary } = await startLiveAgentMeeting(
+      run,
+      true,
+      [monday, friday],
+      "codex",
+      { log },
+    );
+    try {
+      push(2500);
+      await vi.waitFor(async () => expect((await summary())?.text).toBe("Launch on Monday."));
+      push(2000);
+      await until(core, meeting.id, (m) => m.lines >= 2);
+      await core.stopMeeting(meeting.id);
+      const { documentId } = await until(
+        core,
+        meeting.id,
+        (m) => m.state === "saved" && !m.separating,
+      );
+      await transcriptRead(core, dir, meeting.id, documentId as string);
+      await vi.waitFor(async () =>
+        expect(await summary()).toMatchObject({ state: "ready", text: "Launch on Friday." }),
+      );
+      Object.assign(files, { unreadable: `${meeting.id}.vtt`, code });
+      const sources = await core.getMeetingSummaryItemSources(meeting.id, 1);
+      expect(sources?.sources.map(({ text }) => text)).toEqual([monday, friday]);
+      expect(log.lines.filter((line) => line.includes("savedTranscript"))).toEqual([
+        `warn meetings.savedTranscript.unread ${JSON.stringify({ meetingId: meeting.id, code })}`,
+      ]);
+    } finally {
+      files.unreadable = null;
+      core.close();
     }
   },
 );
