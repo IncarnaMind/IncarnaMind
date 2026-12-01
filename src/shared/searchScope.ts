@@ -56,10 +56,18 @@ export function hasSearchScope(scope: SearchScope): boolean {
 }
 
 /** Whether a Document counts among a Folder's or a Tag's: it is there, and has text to search or soon will. */
-export const holdsText = (document: Pick<Document, "status" | "fileStatus">): boolean =>
-  document.fileStatus !== "missing" &&
-  document.status !== "failed" &&
-  document.status !== "no-text";
+export const holdsText = (
+  document: Pick<Document, "status" | "fileStatus"> &
+    Partial<Pick<Document, "failure" | "pageCount">>,
+): boolean => {
+  if (document.fileStatus === "missing" || document.status === "no-text") return false;
+  if (document.status !== "failed") return true;
+  return (
+    (document.failure?.reason === "pages-unread" || document.failure?.reason === "forms-unread") &&
+    document.pageCount !== null &&
+    document.pageCount !== undefined
+  );
+};
 
 /** A Search scope as it is kept outside a Question's Block (JSON { folderIds, tagIds, documentIds }); null for anything else. */
 export function storedSearchScope(value: unknown): SearchScope | null {

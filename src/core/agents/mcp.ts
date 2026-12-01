@@ -463,6 +463,7 @@ export function createAgentServer(
             document: z.string().nullable(),
             location,
             text: z.string().nullable(),
+            notRead,
           }),
         ),
         left: z.string().optional(),

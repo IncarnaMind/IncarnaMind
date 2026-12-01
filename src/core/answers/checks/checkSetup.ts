@@ -268,7 +268,19 @@ export function setUpRun(
   // The words a Citation quotes don't say where they stand: a sheet row's year is in its
   // sheet's name and heading row, which the check reads only in the Passage itself (#1459).
   const citedPassages = citedSources(request.cited ?? [], scope, deps.documents);
-  const citedDocumentIds = [...new Set(citedPassages.map((each) => each.documentId))];
+  const inScope = scope.documentIds ? new Set(scope.documentIds) : null;
+  const citedDocumentIds = [
+    ...new Set([
+      ...citedPassages.map((each) => each.documentId),
+      ...(request.cited ?? []).flatMap((each) =>
+        each.documentId &&
+        (!inScope || inScope.has(each.documentId)) &&
+        !scope.excluded.has(each.documentId)
+          ? [each.documentId]
+          : [],
+      ),
+    ]),
+  ];
   const notedPartial = new Set<string>(citedDocumentIds);
   for (const passage of citedPassages) results.readVersion(passage.documentId, passage.contentHash);
   const citedShown = citedPassages.length > 0 ? session.show(citedPassages.map(asPassage)) : null;

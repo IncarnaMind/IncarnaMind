@@ -9114,6 +9114,7 @@ export const en = {
     "No change was kept for sentence {sentences}: it holds the character that stands for a Citation or figure in the sentence. To give one, report that sentence again with the same verdict and only the words around it.",
   "agents.check.changeTooLong":
     "No change was kept for sentence {sentences}: it is longer than one sentence can be ({max} characters). To give one, report that sentence again with the same verdict and a change of that sentence alone.",
+  "agents.check.sentenceHeld": "Sentence {n}: “{text}”",
   "agents.check.explainInChinese":
     "Marked with an explanation in English, and the note is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.explainInEnglish":

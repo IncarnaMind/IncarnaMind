@@ -480,6 +480,8 @@ export interface AgentCited {
   location: string | null;
   /** When not found: the Passage's text, to copy the quote from exactly; never a file's. */
   text: string | null;
+  /** When not found in a file read in part: which pages, form fields or sheets weren't read (#3995). */
+  notRead?: string;
 }
 
 export interface AgentCiteResult {
@@ -1191,6 +1193,18 @@ const NOT_KEPT_LINES: readonly (readonly [ChangeNotKept, MessageKey])[] = [
   ["object", "agents.check.changeObject"],
   ["too-long", "agents.check.changeTooLong"],
 ];
+
+/** Reasons a change wasn't kept that ask the agent to re-report that sentence (#3973). */
+const ACTIONABLE_CHANGE_NOT_KEPT: ReadonlySet<ChangeNotKept> = new Set([
+  "not-once",
+  "citation",
+  "line-break",
+  "object",
+  "too-long",
+]);
+
+/** Max characters quoted per refused sentence in `report_check` feedback (#3973). */
+const REFUSED_SENTENCE_CHARS = 200;
 
 /**
  * The line `next` gives for results to explain again in the language of the text checked: a
@@ -5405,6 +5419,7 @@ export function createAgentAccess(
         });
       } else {
         byKey.set(key, null);
+        const reason = t("agents.propose.citationNotFoundFile");
         failedReports.push({
           cite: clip(tag.raw, 120),
           check: "not-found",
@@ -5412,7 +5427,7 @@ export function createAgentAccess(
           location: null,
           quote: tag.quote,
           changed: false,
-          text: t("agents.propose.citationNotFoundFile"),
+          text: filed.notRead ? `${reason} ${filed.notRead}` : reason,
         });
       }
     }
@@ -7123,6 +7138,7 @@ export function createAgentAccess(
                 : null,
               // The agent has the file: IncarnaMind gives back nothing of it but where its quote is.
               text: null,
+              ...(!found && filed.notRead ? { notRead: filed.notRead } : {}),
             };
             if (!fits(answer, at)) break;
             continue;
@@ -10527,7 +10543,18 @@ export function createAgentAccess(
           } else if (!share) {
             checkRuns.set(mind.id, { scope: reportRunKey, going: true });
           }
-          const evidenceLines = evidenceUnkept.map(({ n, cite, ended }) => {
+          const quotedHeld = (items: readonly { n: number; text?: string }[]): string[] =>
+            items.flatMap(({ n, text }) =>
+              text !== undefined && text !== ""
+                ? [
+                    t("agents.check.sentenceHeld", {
+                      n: String(n),
+                      text: clip(text.replace(/\r?\n/g, " "), REFUSED_SENTENCE_CHARS),
+                    }),
+                  ]
+                : [],
+            );
+          const evidenceLines = evidenceUnkept.flatMap(({ n, cite, ended, text }) => {
             const citeText =
               cite.pageFrom !== null && cite.pageTo !== null
                 ? cite.pageFrom === cite.pageTo
@@ -10543,10 +10570,13 @@ export function createAgentAccess(
                 : cite.pageFrom !== null || cite.pageTo !== null
                   ? t("agents.check.evidenceCite.incomplete", { document: cite.document })
                   : t("agents.check.evidenceCite.plain", { document: cite.document });
-            return t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
-              n: String(n),
-              cite: citeText,
-            });
+            return [
+              t(ended ? "agents.check.evidenceUnkept.ended" : "agents.check.evidenceUnkept", {
+                n: String(n),
+                cite: citeText,
+              }),
+              ...(!ended ? quotedHeld([{ n, text }]) : []),
+            ];
           });
           const lines = [
             ...evidenceLines,
@@ -10609,16 +10639,21 @@ export function createAgentAccess(
                       sentences: unitsOf(explainIn.sentences.map(String), deps.language()),
                     },
                   ),
+                  ...quotedHeld(explainIn.texts ?? []),
                 ]
               : []),
             ...NOT_KEPT_LINES.flatMap(([why, key]) => {
-              const sentences = changesNotKept.filter((each) => each.why === why).map(({ n }) => n);
-              return sentences.length > 0
+              const matched = changesNotKept.filter((each) => each.why === why);
+              return matched.length > 0
                 ? [
                     t(key, {
-                      sentences: unitsOf(sentences.map(String), deps.language()),
+                      sentences: unitsOf(
+                        matched.map(({ n }) => String(n)),
+                        deps.language(),
+                      ),
                       max: CHANGE_CHARS,
                     }),
+                    ...(ACTIONABLE_CHANGE_NOT_KEPT.has(why) ? quotedHeld(matched) : []),
                   ]
                 : [];
             }),
