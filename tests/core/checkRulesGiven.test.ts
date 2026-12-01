@@ -290,6 +290,66 @@ describe("a check asked for in chat gives its rules once (#3948)", () => {
     }
   }, 120_000);
 
+  // protects=the line a call naming a task of this check gets counts, among the results this check holds, only those that still stand: once the User edits sentence 1 and removes sentence 2 after their results landed in a check of what is left, or edits sentence 10 in one of every sentence again, those are not counted, and the edited sentence is given again on the same page; fails_when=the line counts a result whose sentence was edited or removed since, so it tells the AI not to judge again a sentence that same page gives it
+  it.each([false, true])(
+    "counts only the results that stand once the User edits judged sentences (again: %s)",
+    async (again) => {
+      const note = PIERS.slice(0, 120);
+      const { core, agent, mindId } = await library(note);
+      const at = again ? 9 : 0;
+      const edited =
+        note[at]?.replace(`Pier ${at + 1} handled`, `Pier ${at + 1} still handled`) ?? "";
+      const removed = again ? undefined : note[1];
+      const every = again ? { again: true } : {};
+      try {
+        const first = (await page(agent, "check_mind_yourself", { mindId, ...every })).given;
+        const handed = (await report(agent, mindId, first)).given;
+        const firstTexts = (first.sentences ?? []).map(({ text }) => text);
+        expect(firstTexts.length).toBe(34);
+        expect((handed.sentences ?? []).length).toBe(70);
+        expect(firstTexts).toContain(note[at]);
+        if (removed) expect(firstTexts).toContain(removed);
+
+        const client = await connectToMind(core, mindId);
+        editMind(client, (blocks) =>
+          blocks
+            .filter((block) => block.content?.[0]?.text !== removed)
+            .map((block) =>
+              block.content?.[0]?.text === note[at]
+                ? { ...block, content: [{ type: "text", text: edited }] }
+                : block,
+            ),
+        );
+        await client.settled();
+
+        const later = (
+          await page(agent, "check_mind_yourself", { mindId, ...every, task: handed.task })
+        ).given;
+        const holds = again ? 33 : 32;
+        expect(later.how).toContain(
+          handed.task === first.task
+            ? translate("en", "agents.check.reportedStand.other", {
+                given: 104,
+                task: handed.task ?? "",
+                count: holds,
+              })
+            : translate("en", "agents.check.reportedStandTasks", {
+                given: 104,
+                tasks: 2,
+                task: handed.task ?? "",
+                count: holds,
+              }),
+        );
+        expect(later.how).toContain(`and holds a result for ${holds} of them.`);
+        expect((later.sentences ?? []).map(({ text }) => text)).toContain(edited);
+      } finally {
+        await agent.close();
+        await core.close();
+      }
+    },
+    120_000,
+  );
+
   // protects=a report that names sentences of its task a report of this check already landed, as a late report from another chat of a page redrawn smaller for it, says they were already reported in this check, and keeps "not in this check" for numbers its task never held; fails_when=such sentences are said not to be in this check, or numbers the task never held are said already reported
   it("says sentences a report of this check already landed were already reported", async () => {
     const note = PIERS.slice(0, 120);

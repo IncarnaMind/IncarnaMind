@@ -3496,11 +3496,12 @@ export function createAgentAccess(
     return check;
   };
   /**
-   * What earlier reports of an AI's check landed, said back with the task they came under, so an
-   * AI that can no longer see them doesn't doubt them (#3948); null before any landed.
+   * What an AI's check gave out and holds results for, said back with the task they came under, so
+   * an AI that can no longer see them doesn't doubt them (#3948); `stands` says which landed
+   * results still stand. Null when none does.
    */
-  const standLine = (check: DirectCheck): string | null => {
-    const count = check.landed.size;
+  const standLine = (check: DirectCheck, stands: (id: string) => boolean): string | null => {
+    const count = [...check.landed].filter(stands).length;
     const withSentences = [...check.tasks].filter(([, numbers]) => numbers.size > 0);
     const task = withSentences.at(-1)?.[0];
     if (count === 0 || task === undefined) return null;
@@ -3738,8 +3739,8 @@ export function createAgentAccess(
    * The next page of a check of `mind` its own AI was asked for in chat (#3342), as
    * `check_mind_yourself` gives it, or as `report_check` hands it on `around` what the report
    * says (#3948). A sentence that fits only on a page of its own without the rules waits for one:
-   * the rules go alone before it, or the report says to call for it. `stand` says what earlier
-   * reports of this check landed, and that their results stand.
+   * the rules go alone before it, or the report says to call for it. With `stand`, the page says
+   * what this check gave out and the results of it that stand.
    */
   const directPage = <R extends object>(
     pairing: AdmittedPairing,
@@ -3749,7 +3750,7 @@ export function createAgentAccess(
     notRead: string | null,
     runKey: string,
     mayLeaveOut: boolean,
-    stand: string | null,
+    stand: boolean,
     around: (page: AgentCheckTask) => R,
   ): DirectPage<R> => {
     const found = deps.checkTask(
@@ -3778,6 +3779,27 @@ export function createAgentAccess(
       ? allSentences.filter((each) => !doneInAgain.ids.has(sentenceIdOf(each)))
       : allSentences;
     if (doneInAgain && pendingSentences.length === 0) doneInAgain.done = true;
+    // A landed result stands while its sentence is in the Note as it was judged and isn't still to
+    // judge: an edit gives the sentence another id, and a changed Document gives it again.
+    const standing = (): string | null => {
+      if (!stand) return null;
+      const all = every
+        ? found
+        : deps.checkTask(
+            mind.id,
+            checkReach(pairing),
+            true,
+            libraryVersionOf(pairing, scopeMindId),
+            undefined,
+            true,
+            runKey,
+          );
+      if (!all.ok) return null;
+      const now = new Set(all.value.sentences.map(sentenceIdOf));
+      const toJudge = new Set(pendingSentences.map(sentenceIdOf));
+      return standLine(check, (id) => now.has(id) && !toJudge.has(id));
+    };
+    const standWords = standing();
     const title = clipLabel(mindName(mind));
     /**
      * A direct task's result with its workbook's sheets in what is left of the bound, the rest
@@ -3888,7 +3910,7 @@ export function createAgentAccess(
           title,
           task,
           how: withSheetNotes(
-            stand ? `${stand} ${t("agents.check.stillToJudge")}\n${how}` : how,
+            standWords ? `${standWords} ${t("agents.check.stillToJudge")}\n${how}` : how,
             sheetsNext,
             sheetNotes,
           ),
@@ -4018,7 +4040,7 @@ export function createAgentAccess(
                 mindId: mind.id,
                 title,
                 task,
-                how: stand ? `${stand}\n${rules.how}` : rules.how,
+                how: standWords ? `${standWords}\n${rules.how}` : rules.how,
                 sentences: [],
                 ...(notRead !== null && { notRead }),
                 more:
@@ -8731,7 +8753,7 @@ export function createAgentAccess(
             checkNotRead,
             runKey,
             afterAlone,
-            check.tasks.has(named) ? standLine(check) : null,
+            check.tasks.has(named),
             (page) => page,
           );
           if (next.kind === "page" || next.kind === "alone") {
@@ -9331,7 +9353,7 @@ export function createAgentAccess(
                 checkNotRead,
                 reportRunKey,
                 true,
-                null,
+                false,
                 ({ mindId: _mindId, title: _title, ...given }) => ({ ...baseReport, ...given }),
               );
             } catch (error) {
