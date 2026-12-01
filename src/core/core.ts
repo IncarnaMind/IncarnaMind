@@ -10877,6 +10877,7 @@ export function createCore(adapters: CoreAdapters): Core {
       consent.close();
       outputs.close();
       citationStyles.close();
+      canvases.close();
       documents.close();
       embeddingModel.close();
       rerankingModel.close();

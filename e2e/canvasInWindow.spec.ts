@@ -95,3 +95,38 @@ test("a Canvas an agent publishes is listed where Notes are, and opens from its 
     await agent.close();
   }
 });
+
+// protects=what an outside agent makes opens its tab while a frame or a Canvas's view in the window is loading (#1741); fails_when=main holds the open for a did-finish-load that only the window's own page sends
+test("a Canvas an agent publishes while a frame in the window is still loading opens its tab all the same", async () => {
+  const { app, window } = await launchApp(dataDir, { home });
+  await dismissChatSetup(window);
+  const agent = await connectCanvasAgent(window);
+  try {
+    // A frame the window's page added, held loading by a busy page, as a Canvas's page is for a
+    // moment while it is added: the window says it is loading, though its own page loaded long
+    // before (#1741).
+    await window.evaluate(() => {
+      setTimeout(() => {
+        const frame = document.createElement("iframe");
+        frame.srcdoc = "<p>held</p>";
+        frame.hidden = true;
+        document.body.append(frame);
+        const until = performance.now() + 3000;
+        while (performance.now() < until);
+        frame.remove();
+      });
+    });
+    const loading = () =>
+      app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().some((each) => each.webContents.isLoading()),
+      );
+    await expect.poll(loading, { intervals: [20] }).toBe(true);
+    const id = await publishCanvas(agent, "Tide chart", "<p>Spring tides follow the Moon.</p>");
+    expect(await loading(), "published while the frame was loading").toBe(true);
+    await expect(window.locator(`[data-testid="canvas-tab"][data-canvas-id="${id}"]`)).toBeVisible({
+      timeout: 15_000,
+    });
+  } finally {
+    await agent.close();
+  }
+});
