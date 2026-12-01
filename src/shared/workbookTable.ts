@@ -4,8 +4,9 @@
  * scale qualifier detection, per-cell skip keys, and file-alone sheet framing.
  * Pure logic on plain table inputs with no Node or Electron imports so core and renderer cannot drift.
  */
+import { holdsFigures } from "./figures";
 import { targetHash } from "./proposals";
-import { INLINE_NODE, type SentenceSpan, sentenceSpans } from "./sentences";
+import { INLINE_NODE, isClaim, type SentenceSpan, sentenceSpans } from "./sentences";
 
 /** A letter or digit: a formatted claim with none states nothing to check. */
 export const WORKBOOK_WORDS = /[\p{L}\p{N}]/u;
@@ -143,16 +144,7 @@ export const isWorkbookSectionRow = (texts: readonly string[]): boolean =>
 export const isOnlyWorkedOutRow = (cells: readonly WorkbookRowCell[]): boolean =>
   cells.some((cell) => cell.isFormula) && !cells.some((cell) => cell.isTyped);
 
-/**
- * Whether cell `column` of `cells` is an eligible per-cell workbook item (#3920):
- * - Section rows emit no items.
- * - Formula-only rows (`isOnlyWorkedOutRow`) skip only their formula cells, keeping non-formula
- *   text cells (e.g. "Approved by the board").
- * - Mixed rows emit every non-empty cell including formulas.
- * - `WORKBOOK_WORDS` is tested on the formatted claim so symbol cells (`✓`, `✗`, `—`, `×`) with a
- *   row label or column heading are emitted.
- */
-export const isWorkbookClaimCell = (
+const isWorkbookCell = (
   cells: readonly WorkbookRowCell[],
   column: number,
   text?: string,
@@ -170,16 +162,53 @@ export const isWorkbookClaimCell = (
 };
 
 /**
+ * Whether `text` in cell `column` only labels its row: the cell is the row label
+ * (`workbookRowLabel`) of an item cell to its right, which carries it in its own claim, and it
+ * would not count in a prose table either (no figure, and under `isClaim`'s three words).
+ */
+export function onlyLabelsItsRow(
+  cells: readonly WorkbookRowCell[],
+  column: number,
+  text: string,
+): boolean {
+  if (rowLabelColumn(cells, cells.length) !== column) return false;
+  if (!cells.some((_, at) => at > column && isWorkbookCell(cells, at))) return false;
+  return !isClaim(text) && !holdsFigures(text);
+}
+
+/**
+ * Whether cell `column` of `cells` is an eligible per-cell workbook item (#3920):
+ * - Section rows emit no items.
+ * - Formula-only rows (`isOnlyWorkedOutRow`) skip only their formula cells, keeping non-formula
+ *   text cells (e.g. "Approved by the board").
+ * - Mixed rows emit every non-empty cell including formulas.
+ * - `WORKBOOK_WORDS` is tested on the formatted claim so symbol cells (`✓`, `✗`, `—`, `×`) with a
+ *   row label or column heading are emitted.
+ * - A cell that only labels its row (`onlyLabelsItsRow`) is no item (#3506).
+ */
+export const isWorkbookClaimCell = (
+  cells: readonly WorkbookRowCell[],
+  column: number,
+  text?: string,
+  colHeading = "",
+): boolean =>
+  isWorkbookCell(cells, column, text, colHeading) &&
+  !onlyLabelsItsRow(cells, column, (text ?? cells[column]?.text ?? "").trim());
+
+function rowLabelColumn(cells: readonly WorkbookRowCell[], column: number): number {
+  for (let j = 0; j < column; j++) {
+    const cell = cells[j];
+    if (cell && cell.text !== "" && !cell.isTyped && !cell.isFormula) return j;
+  }
+  return -1;
+}
+
+/**
  * A workbook cell's row label: the first non-empty text cell (neither typed-in number nor formula)
  * to the left of `column` (`0 <= j < column`), or "" when none sits to its left (#3920).
  */
-export function workbookRowLabel(cells: readonly WorkbookRowCell[], column: number): string {
-  for (let j = 0; j < column; j++) {
-    const cell = cells[j];
-    if (cell && cell.text !== "" && !cell.isTyped && !cell.isFormula) return cell.text;
-  }
-  return "";
-}
+export const workbookRowLabel = (cells: readonly WorkbookRowCell[], column: number): string =>
+  cells[rowLabelColumn(cells, column)]?.text ?? "";
 
 /** Formats a column heading with any line breaks collapsed into " · ". */
 export const formatWorkbookColumnHeading = (heading: string): string =>

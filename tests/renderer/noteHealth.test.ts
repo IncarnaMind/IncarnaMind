@@ -901,14 +901,15 @@ describe("The check card's rows (#2831)", () => {
     }).claims;
 
     // Per-cell (#3920, cells present): mark on B3 does NOT hide C3, and skipping heading
-    // "Annual revenue summary" does NOT hide table cells A4 ("Overview") or B4 ("Annual revenue summary").
+    // "Annual revenue summary" does NOT hide table cell B4 ("Annual revenue summary"); A4
+    // ("Overview") only labels its row (#3506).
     const perCell = noteHealth(doc, {
       claims,
       citationCheck: (attributes) => attributes.check,
       skipped: new Set([sentenceKey("Annual revenue summary")]),
       workbook: perCellWb,
     });
-    expect(perCell.toCheck).toHaveLength(3);
+    expect(perCell.toCheck).toHaveLength(2);
 
     // Pre-#3920 legacy workbook (cells absent): keeps row-anchored behavior (mark-b3 covers c3;
     // row-claim skip covers b4).
@@ -1100,26 +1101,26 @@ describe("The check card's rows (#2831)", () => {
     ];
     const resolved = resolveWorkbookBasis(tableInput, undefined, new Set());
     const b4Skip = resolved.items.get(workbookItemKey("b4", 0, "Finance team"))?.skipKey ?? "";
-    const a4Skip = resolved.items.get(workbookItemKey("a4", 0, "Prepared by"))?.skipKey ?? "";
 
-    // With row 4 ("Prepared by | Finance team") skipped: toCheck holds a2 ("ISO 27001"),
-    // b2 ("✓"), a3 ("Total"), c3 ("Approved by the board") = 4; formula b3 excluded.
+    // With row 4 ("Prepared by | Finance team") skipped: toCheck holds b2 ("✓") and c3
+    // ("Approved by the board") = 2; formula b3 excluded, and the row labels a2 ("ISO 27001"),
+    // a3 ("Total") and a4 only label their rows (#3506).
     const beforeEdit = noteHealth(buildRichDoc("Prepared by"), {
       claims: [],
       citationCheck: (attributes) => attributes.check,
-      skipped: new Set([a4Skip, b4Skip]),
+      skipped: new Set([b4Skip]),
       verification: richVerification,
     });
-    expect(beforeEdit.toCheck).toHaveLength(4);
+    expect(beforeEdit.toCheck).toHaveLength(2);
 
-    // Editing "Prepared by" -> "Approved by" withdraws row 4's skips, adding a4 and b4 to toCheck (+2 = 6).
+    // Editing "Prepared by" -> "Approved by" withdraws row 4's skip, adding b4 to toCheck (+1 = 3).
     const afterEdit = noteHealth(buildRichDoc("Approved by"), {
       claims: [],
       citationCheck: (attributes) => attributes.check,
-      skipped: new Set([a4Skip, b4Skip]),
+      skipped: new Set([b4Skip]),
       verification: richVerification,
     });
-    expect(afterEdit.toCheck).toHaveLength(6);
+    expect(afterEdit.toCheck).toHaveLength(3);
 
     // P1-2: short-label symbol cells (HIPAA | ✓, HIPAA | —, SOC2 | ✗, GDPR | —) count in toCheck when unmarked!
     const shortVerification: Verification = {
@@ -1181,7 +1182,7 @@ describe("The check card's rows (#2831)", () => {
       citationCheck: (attributes) => attributes.check,
       verification: shortVerification,
     });
-    // All 4 row labels + all 4 symbol cells (✓, —, ✗, —) are counted in toCheck (never dropped by 3-word isClaim).
-    expect(shortHealth.toCheck).toHaveLength(8);
+    // All 4 symbol cells (✓, —, ✗, —) are counted in toCheck; their row labels only label their rows (#3506).
+    expect(shortHealth.toCheck).toHaveLength(4);
   });
 });

@@ -898,6 +898,8 @@ function MindEditorView({
     [rows],
   );
   const judgedNow = useJudgedNow(mindId, doc);
+  const verification = useVerification(doc);
+  const workbook = verification?.workbook ?? null;
   const walls = useWalls();
   const keptInside = useCallback(
     (documentId: string) => keptInsideName(walls, documentId, folderId),
@@ -914,6 +916,7 @@ function MindEditorView({
         figurePlaces,
         keptInside,
         judgedNow,
+        workbook,
       });
   }, [
     editor,
@@ -925,6 +928,7 @@ function MindEditorView({
     figurePlaces,
     keptInside,
     judgedNow,
+    workbook,
   ]);
 
   // The Citations and References in the Mind's citation style (#289), formatted off the
@@ -1296,7 +1300,6 @@ function MindEditorView({
   // An empty note of the User's own shows the guide until the first-run card has been seen (#1940).
   const progress = useAppStore((state) => state.settings?.device.gettingStarted);
   const guide = firstOpenOf(progress) && !progress?.seen && empty && !isExample && !readOnly;
-  const verification = useVerification(doc);
   const countShown = useCountSettings(doc).shown;
   const frame = useRef<HTMLDivElement>(null);
   useClickBelowNote(editor, frame);

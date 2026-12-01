@@ -51,6 +51,8 @@ import { ySyncOf } from "../../../shared/markKeys";
 import { sameScope } from "../../../shared/searchScope";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
+import type { WorkbookCheck } from "../../../shared/verification";
+import { onlyLabelsItsRowAt } from "./workbookCells";
 
 /** Every attribute a check's mark keeps: all of `StoredClaimCheck`, never read from pasted HTML. */
 const ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
@@ -433,6 +435,8 @@ export interface ClaimContext {
   keptInside?: ((documentId: string) => string | null) | null;
   /** What each result that keeps what it was judged with would be judged with now, as the core says (`useJudgedNow`). */
   judgedNow?: ReadonlyMap<string, JudgedWith> | null;
+  /** A verified workbook's cells: a mark on a cell that only labels its row isn't shown (#3506). */
+  workbook?: WorkbookCheck | null;
 }
 
 /** A result as it shows now, read as the core reads it, with what its line would be judged with now. */
@@ -691,6 +695,7 @@ export function claimsOf(
   const kept: KeptMark[] = [];
   const note = noteOf(doc);
   for (const span of claimSpans(doc)) {
+    if (onlyLabelsItsRowAt(doc, span.from, span.sentence.text, context.workbook)) continue;
     // A chart's check reads its points, which no reading keeps: it is read each time.
     const shown =
       span.kind === "chart"
@@ -1026,6 +1031,7 @@ export function setClaimContext(
     now.figurePlaces === context.figurePlaces &&
     now.keptInside === context.keptInside &&
     now.judgedNow === context.judgedNow &&
+    now.workbook === context.workbook &&
     now.footing === context.footing
   )
     return;

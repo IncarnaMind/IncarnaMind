@@ -9,6 +9,7 @@ import {
   isOnlyWorkedOutRow,
   isWorkbookClaimCell,
   isWorkbookSectionRow,
+  onlyLabelsItsRow,
   type WorkbookRowCell,
   workbookCellClaim,
   workbookRowLabel,
@@ -398,6 +399,24 @@ export interface TableClaim {
   frame?: string;
   /** Workbook cell address (`"Actual!B2"`), when recorded in `WorkbookCheck.cells` (#3920). */
   cell?: string;
+}
+
+/**
+ * Whether `sentence` is in a per-cell workbook's cell that only labels its row (`onlyLabelsItsRow`):
+ * no item of a check, so a mark an earlier check left on it is no result either (#3506).
+ */
+export function onlyLabelsItsRowIn(
+  sentence: Pick<SelectedSentence, "element" | "text">,
+  workbook?: WorkbookCells,
+  tableCache?: TableCache,
+): boolean {
+  if (!workbook || workbook.typed === null || workbook.cells === undefined) return false;
+  const found = tableOf(sentence.element, workbook, tableCache);
+  if (!found || found.cell.nodeName === "tableHeader") return false;
+  const rowCells = found.cached
+    ? cachedRowOf(found.cached, found.row, workbook).rowCells
+    : rowCellsOf(found.row, workbook);
+  return onlyLabelsItsRow(rowCells, found.column, sentence.text.trim());
 }
 
 /**
