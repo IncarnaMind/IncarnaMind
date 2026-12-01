@@ -1466,10 +1466,12 @@ test("the mode by the input names the User's own setting for the AI, offers Asks
     await expect(pill).toHaveText("Edits on its own");
     await choose("note-ask-mode-default");
     await expect(pill).toHaveText("Asks first");
-    expect((await modes()).at(-1)).toBe("set default");
+    // The pill shows the choice before the stand-in hears it, and the stand-in writes the mode down
+    // as it hears it (#1741).
+    await expect.poll(async () => (await modes()).at(-1)).toBe("set default");
     await writeFile(join(bin, "mode.noauto"), "1");
     await choose("note-ask-mode-auto");
-    expect((await modes()).at(-1)).toBe("set auto");
+    await expect.poll(async () => (await modes()).at(-1)).toBe("set auto");
     await expect(pill).toHaveText("Asks first");
     await pointAndClick(window, pill);
     await expect(menu.getByTestId("note-ask-mode-auto")).toContainText(
@@ -1818,6 +1820,30 @@ async function expectColumnBeside(window: Page, asked: string) {
   for (const group of groups) expect(group.left).toBeGreaterThanOrEqual(box.x + box.width - 1);
 }
 
+/**
+ * The width of the Note in group `index` as the conversation's column lands beside it, read in the
+ * same frame, before it is painted: a Note never shows a frame narrower than it reads (#1741).
+ */
+async function widthAsColumnLands(window: Page, index: number): Promise<() => Promise<number>> {
+  await window.evaluate((at) => {
+    const probe = globalThis as unknown as { columnLanded?: number };
+    delete probe.columnLanded;
+    const slot = document.querySelector('[data-testid="note-column-place"]');
+    if (!slot) return;
+    const observer = new MutationObserver(() => {
+      if (slot.childElementCount === 0) return;
+      observer.disconnect();
+      const measure = document
+        .querySelectorAll('[data-testid="tab-group"]')
+        [at]?.querySelector('[data-testid="mind-pane"] .mind-measure');
+      probe.columnLanded = measure?.getBoundingClientRect().width ?? 0;
+    });
+    observer.observe(slot, { childList: true });
+  }, index);
+  return () =>
+    window.evaluate(() => (globalThis as unknown as { columnLanded?: number }).columnLanded ?? 0);
+}
+
 /** The Note in group `index` keeps about 490px of text beside the column. */
 async function expectReadable(window: Page, index: number) {
   const measure = window
@@ -2109,8 +2135,10 @@ test("where the column doesn't fit beside the groups, measured on the tab area, 
     await arrange(window, [note(harbour), document]);
     await expectUpward(window, 0, HARBOUR_ASKED);
     await setSidebarShown(window, false);
+    const landed = await widthAsColumnLands(window, 0);
     await showConversation(window, 0, true);
     await expectColumnBeside(window, HARBOUR_ASKED);
+    expect(await landed()).toBeGreaterThanOrEqual(489);
     await expectReadable(window, 0);
     await expectWholeToolbar(window, 1);
     await setSidebarShown(window, true);

@@ -8743,6 +8743,7 @@ export const en = {
     "{folder} keeps its work inside it, so it can’t share an agent with other Folders.",
   "agents.problem.not-found":
     "No such passage, Document, note or Citation in the Folders shared with this agent.",
+  "agents.problem.not-read": "These Documents aren’t read yet, could not be read or have no text.",
   "agents.written.left.one":
     "One more Citation that needs a look wasn’t listed, to keep this answer short: call check_citations with written “{written}” and from {from}, or read_mind with mindId “{written}”.",
   "agents.written.left.other":
@@ -8831,6 +8832,17 @@ export const en = {
     "{count} more passages on this page didn’t fit: call search with from {from}, or narrow the query / read the Document with read_passages.",
   "agents.search.clipped":
     "This passage was clipped to fit: call read_passages with passageId “{passageId}” to read it in parts.",
+  "agents.search.phrasesTooMuch":
+    "There is too much to look through at once: pass folderIds for fewer Folders.",
+  "agents.search.phrasesLeft":
+    "{count} more Documents to show: call search with the same phrases and from {from}.",
+  "agents.search.phrasesClipped":
+    "Not every sentence found in “{document}” fit: more counts the rest; longer phrases find fewer.",
+  "agents.search.phrasesForgotten":
+    "The pages before this one aren’t kept any more, as after many other searches: call search with the same phrases from 0 again.",
+  "agents.search.phrasesNone":
+    "No sentence in these Documents holds {phrases}: send fewer words, only those every such sentence shares, without the names and figures that change.",
+  "agents.search.stopped": "The search was stopped before it finished.",
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
   "agents.write.refusedLeft.one":
@@ -8846,7 +8858,7 @@ export const en = {
   "agents.write.refusedLeftCanvas.other":
     "{count} more refused items weren’t listed, to keep this answer short: read_canvas with canvasId “{canvasId}” reads the Canvas.",
   "agents.mind.listDocsTrimmed":
-    "Some Folders hold more Documents than are listed here: search finds them.",
+    "Some Folders hold more Documents than are listed here, and list_minds lists no more of them: search with phrases, or read_passages by folderId, reaches them all.",
   "agents.mind.listFoldersLeft.one":
     "1 more Folder didn’t fit in this list: list_minds with after “{after}” lists it.",
   "agents.mind.listFoldersLeft.other":
@@ -8903,6 +8915,40 @@ export const en = {
     "Not the whole Document: its last passage of {total} is still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
   "agents.read.left.other":
     "Not the whole Document: {count} of its {total} passages are still to read, and a summary or a quote needs each passage’s full text, so read on with from set to next before you write about it.",
+  "agents.read.partsTooMuch":
+    "There is too much in these Documents to read whole: search them with phrases, or read fewer at once.",
+  "agents.read.noSuchPart": "There is no part {part}: these Documents take {parts}.",
+  "agents.read.since.line":
+    "Read after these parts were counted, so not in them: {names}. read_passages with documentIds set to sinceIds, from part 1, reads them.",
+  "agents.read.since.many":
+    "{count} Documents were read after these parts were counted, so aren’t in them: {restart}",
+  "agents.read.since.relist": "call list_minds again, then read every part it counts.",
+  "agents.read.since.again":
+    "read every part again from part 1 without plan, which counts them all.",
+  "agents.read.reread":
+    "Changed before this part after their earlier parts were read: {names}. read_passages with documentIds set to rereadIds, from part 1, reads them again.",
+  "agents.read.planGone":
+    "There’s no plan for part {part} of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
+  "agents.read.partsOrOne":
+    "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
+  "agents.read.unread": "Not read: “{document}” ({why}).",
+  "agents.unread.line": "Read {read} of {total} Documents. Not read: {names}.",
+  "agents.unread.group": "{names} ({why})",
+  "agents.unread.more": "and {count} more",
+  "agents.unread.why.reading": "still being read",
+  "agents.unread.why.failed": "could not be read",
+  "agents.unread.why.noText": "no text",
+  "agents.unread.relist":
+    "Parts hold the Documents read now: a part names any read after it was counted, and how to read them.",
+  "agents.read.state.whole": "All of it is here.",
+  "agents.read.state.end": "This reaches its end.",
+  "agents.read.state.endAfter": "This reaches its end; {parts} gave what comes before.",
+  "agents.read.state.later":
+    "Not the whole Document: the rest of it is in {parts} of plan {plan}, so read that before you write about it.",
+  "agents.read.state.nextLater":
+    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}, so read both before you write about it.",
+  "agents.read.parts.one": "part {from}",
+  "agents.read.parts.other": "parts {from} to {to}",
   "agents.problem.documentChanged":
     "“{document}” changed since you began reading it. Read it again from its start.",
   // Told with a result that can read as "nothing is there" (#3544): it names nothing outside.
@@ -9510,6 +9556,7 @@ export const en = {
   "agents.reason.no-folders": "it had no Folders to read",
   "agents.reason.outside-scope": "a Folder not shared with it",
   "agents.reason.not-found": "nothing like that in its Folders",
+  "agents.reason.not-read": "Documents that weren’t read",
   "agents.reason.chat-not-ready": "no AI model was ready",
   "agents.reason.invalid": "a request IncarnaMind couldn’t read",
   "agents.reason.failed": "something went wrong",
@@ -9822,6 +9869,9 @@ export const en = {
   "noteColumn.failed.propose_deck_changes": "Couldn’t change the deck",
   "noteColumn.failed.named": "Couldn’t finish “{summary}”",
   "noteColumn.failed.step": "Couldn’t complete a step",
+  "noteColumn.done.ownTool": "Used one of its own tools",
+  "noteColumn.done.helper": "Had a helper do part of the work",
+  "noteColumn.done.toolSearch": "Looked up the tools it needed",
   "noteColumn.step.failed": "couldn’t finish",
   "noteColumn.command.ran": "Ran a command",
   "noteColumn.command.denied": "Didn’t run a command: you denied it",
@@ -10067,6 +10117,11 @@ export const en = {
   "noteAsk.did.run_analysis": "Worked out figures",
   "noteAsk.did.publish_canvas": "Made a page",
   "noteAsk.did.save_as_word": "Made the Word file “{summary}”",
+  "noteAsk.did.read_mind.any": "Read the note",
+  "noteAsk.did.search.any": "Searched your Documents",
+  "noteAsk.did.propose_changes.any": "Changed the note",
+  "noteAsk.did.create_mind.any": "Wrote a new note",
+  "noteAsk.did.save_as_word.any": "Made a Word file",
   "noteAsk.did.show_citation": "Showed a citation",
   "noteAsk.did.list_sorting": "Looked through your Library",
   "noteAsk.did.propose_sorting": "Organized your Library",

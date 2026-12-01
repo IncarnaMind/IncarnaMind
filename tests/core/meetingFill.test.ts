@@ -1271,7 +1271,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     });
     // A Transcript whose one part fits beside the instructions only with the cap lowered.
     const long = (line: string) =>
-      `${line}, ${"and we went through each of the figures again ".repeat(66)}`.trim();
+      `${line}, ${"and we went through each of the figures again ".repeat(44)}`.trim();
     const { core, meeting, client } = await recorded(model, NOTES, undefined, undefined, {
       lines: { mine: MY_LINES.map(long), theirs: THEIR_LINES.map(long) },
       // A 12k window and an output cap of 4,096: at the app's 16k pick a part fits beside the cap.

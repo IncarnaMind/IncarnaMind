@@ -50,7 +50,7 @@ export interface LogCapture extends Logger {
   readonly lines: string[];
 }
 
-function captureLog(): LogCapture {
+export function captureLog(): LogCapture {
   const lines: string[] = [];
   const keep =
     (level: string) =>

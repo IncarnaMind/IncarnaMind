@@ -9880,6 +9880,12 @@ export interface MindContentSnapshot {
   cellFigures: CellFigurePlace[];
   /** Each total's footing against its table as the Note is now, which its verdict reads (#2998). */
   footing: FigureFootingNow[];
+  /**
+   * Its results that read otherwise now than what they were judged with, with what each would be
+   * judged with now, by id, as `judgedWithNow` gives them (#3986): a result left out reads as
+   * stored. Null while it is worked out, which `"mind.reframed"` tells of.
+   */
+  judged?: Readonly<Record<string, JudgedWith>> | null;
 }
 
 /** A total's footing as the Note's marks and numbers are now; `waiting` while a cell it counts is still being checked. */
@@ -14218,6 +14224,7 @@ export type AgentToolName = (typeof AGENT_TOOLS)[number];
  * - "no-folders": it has no Folders to read yet;
  * - "outside-scope": what it asked for is outside its Folders;
  * - "not-found": no such Passage, Document, Mind or Citation;
+ * - "not-read": the Documents it asked for aren't read yet, failed or have no text (#3970);
  * - "chat-not-ready": `ask` needs a chat model that is set up and allowed;
  * - "read-only": it may read but not propose changes (`AgentPairing.propose`);
  * - "changed": the Note changed since the agent read it, so its paragraphs' names may not hold, or
@@ -14235,6 +14242,7 @@ export type AgentProblem =
   | "no-folders"
   | "outside-scope"
   | "not-found"
+  | "not-read"
   | "chat-not-ready"
   | "read-only"
   | "changed"
@@ -17110,6 +17118,8 @@ export interface CoreEvents {
   "deck.proposals": { documentId: string; proposals: DeckProposal[] };
   /** A Mind's Checkpoints changed: one was saved, kept for good, or thinned out. Read `listCheckpoints` again. */
   "checkpoints.changed": { mindId: string };
+  /** A Note's results whose frame changed are worked out (`MindContentSnapshot.judged`): read it again. */
+  "mind.reframed": { mindId: string };
   /**
    * A Document was added or restored, or its processing status (or embedding
    * progress) changed, or its creation date, title or reference record was read

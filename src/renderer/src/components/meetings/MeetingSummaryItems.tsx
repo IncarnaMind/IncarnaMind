@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Meeting, MeetingSummaryItem } from "../../../../core/api";
 import { core } from "../../core";
 import { describeError } from "../../errors";
@@ -23,12 +23,15 @@ type SourcesState =
 function SummaryItemControls({
   meeting,
   item,
+  transcriptHash,
   description,
   edit,
   editDisabled,
 }: {
   meeting: Meeting;
   item: MeetingSummaryItem;
+  /** The version of the Meeting's Transcript the Library last read. */
+  transcriptHash: string | undefined;
   description: string;
   edit?: () => void;
   editDisabled: boolean;
@@ -38,25 +41,45 @@ function SummaryItemControls({
   const [sources, setSources] = useState<SourcesState | null>(null);
   const [openingFailed, setOpeningFailed] = useState(false);
   const request = useRef(0);
+  const lookup = useRef(0);
 
+  const load = async () => {
+    const attempt = request.current;
+    const asked = ++lookup.current;
+    const current = () => request.current === attempt && lookup.current === asked;
+    try {
+      const value = await core.getMeetingSummaryItemSources(meeting.id, item.id);
+      if (!current()) return;
+      setSources(value?.sources.length ? { state: "ready", value } : { state: "unavailable" });
+    } catch (error) {
+      if (!current()) return;
+      console.warn("Meeting summary speech lookup failed", describeError(error).reason);
+      // Asked again for a new reading, a failure leaves the speech already shown.
+      setSources((shown) => (shown?.state === "ready" ? shown : { state: "failed" }));
+    }
+  };
   const toggle = async () => {
-    const attempt = ++request.current;
+    ++request.current;
     setOpeningFailed(false);
     if (sources) {
       setSources(null);
       return;
     }
     setSources({ state: "loading" });
-    try {
-      const value = await core.getMeetingSummaryItemSources(meeting.id, item.id);
-      if (request.current !== attempt) return;
-      setSources(value?.sources.length ? { state: "ready", value } : { state: "unavailable" });
-    } catch (error) {
-      if (request.current !== attempt) return;
-      console.warn("Meeting summary speech lookup failed", describeError(error).reason);
-      setSources({ state: "failed" });
-    }
+    await load();
   };
+  // Shown from the Transcript as last read while the Library still reads the file Stop saved, the
+  // speech is asked again once that reading lands, as for any new version of the Transcript (#1741).
+  const shown = sources !== null;
+  const readHash = useRef(transcriptHash);
+  const reload = useEffectEvent(() => {
+    if (shown) void load();
+  });
+  useEffect(() => {
+    if (readHash.current === transcriptHash) return;
+    readHash.current = transcriptHash;
+    reload();
+  }, [transcriptHash]);
 
   const open = async (
     documentId: string,
@@ -324,11 +347,11 @@ export function MeetingSummaryItems({
                             item.text,
                             item.corrected,
                             transcriptId,
-                            transcriptHash,
                             meeting.summary?.throughMs,
                           ])}
                           meeting={meeting}
                           item={item}
+                          transcriptHash={transcriptHash}
                           description={rowId}
                           edit={
                             editing
