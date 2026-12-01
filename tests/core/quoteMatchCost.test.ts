@@ -16,8 +16,8 @@ import {
 } from "../helpers/ownRunShared";
 
 /**
- * A Note of `count` lines checked on the User's own Claude Code, every line cited from the log
- * that holds it: the pages normalised in each report, and how often each page was in the check.
+ * A Note of `count` lines from a log, checked on the User's own Claude Code, each line found in
+ * the log: the pages normalised in each report, and how often each page was in the check.
  */
 async function pagesNormalised(count: number) {
   const lines = Array.from(
@@ -71,8 +71,7 @@ async function pagesNormalised(count: number) {
       }
       return { kind: "finished", reply: "" };
     });
-    const { core, mindId, ended } = await written(run.adapter, lines, { cited: true, log: lines });
-    pagesRead();
+    const { core, mindId, ended } = await written(run.adapter, lines, { log: lines });
     await core.checkWithOwnAi(mindId);
     const [end] = await ended();
     counted(pagesRead());
