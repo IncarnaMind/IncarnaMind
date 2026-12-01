@@ -1457,6 +1457,7 @@ test("each question waiting is a card of its own: a second command opens at its 
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-two-withdrawn", "Print the board, then set up");
     await expect(card.getByTestId("own-ask-value")).toContainText("python3 - <<'EOF'");
+    await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
     await inNote(window, "note-ask-input").focus();
     await window.keyboard.press("Shift+Tab");
     await expect(card.getByTestId("own-ask-deny")).toBeFocused();
@@ -1690,6 +1691,9 @@ test("a press, or a touch, that came down on a card's answer while they took non
       const heard = await heardCount();
       const card = await askTimed(window, mode, "Do it with my own tools");
       await expect(card).toHaveAttribute("data-kind", kind);
+      // Its answers take the focus once a frame has drawn what it would do (#3988), well inside
+      // their wait.
+      await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
       await inNote(window, "note-ask-input").focus();
       await window.keyboard.press("Shift+Tab");
       if (answer === "once") {
