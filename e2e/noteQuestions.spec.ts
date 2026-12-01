@@ -3293,11 +3293,11 @@ async function pressesChecked(window: Page, card: Locator, place: string) {
   ]);
   for (const reached of reachable) {
     await placed(reached, foot / 2);
-    await card.getByTestId(reached).evaluate((target) => {
+    await card.getByTestId(reached).evaluate((target: HTMLElement) => {
       const tabbable = [...document.querySelectorAll<HTMLElement>("*")].filter(
         (node) => node.tabIndex >= 0 && node.checkVisibility({ visibilityProperty: true }),
       );
-      const before = tabbable[tabbable.findIndex((node) => node === target) - 1];
+      const before = tabbable[tabbable.indexOf(target) - 1];
       if (!before) throw new Error("Nothing comes before the answer to Tab from.");
       before.focus({ preventScroll: true });
     });
@@ -3560,10 +3560,10 @@ test("in the window's column, a card ending from 2 px above the column's edge to
       const where = await edgeShown(window, card, "own-ask-covers-more", past);
       await window.keyboard.press("Enter");
       await expect.poll(async () => [...where, await open()]).toEqual([...where, "true"]);
-      // Shut again where it shows whole.
-      await link.evaluate((node) => node.scrollIntoView({ block: "center" }));
+      // Shut again where the press keeps it. Not by scrolling it to the middle: that moves the
+      // window's own boxes too where the column can't, and the column's top goes out of the window.
       await window.keyboard.press("Enter");
-      await expect(link).toHaveAttribute("aria-expanded", "false");
+      await expect.poll(async () => [...where, await open()]).toEqual([...where, "false"]);
     }
     await scrolledTo(card, "end");
     await link.focus();
