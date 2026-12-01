@@ -204,6 +204,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(marks).toHaveCount(4);
     // Every mark, the ✓ and the one that can be cited included, shows with every result (#3358).
     await showEveryCheckResult(window);
+    // The local model checks the four sentences one at a time; wait for the run to finish before reading verdicts.
+    await expect(window.locator('[data-testid="claim-mark"][data-check="checking"]')).toHaveCount(
+      0,
+      { timeout: 30_000 },
+    );
     for (const [at, check] of [
       "supported",
       "unsupported",
