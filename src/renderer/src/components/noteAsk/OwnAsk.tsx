@@ -392,21 +392,28 @@ function linesToSee(text: HTMLElement): Drawn[] {
   return lines.slice(0, 2);
 }
 
+/** Where `element` shows what it holds, and the most of it any scroll could show (`room`). */
+interface View extends Drawn {
+  room: number;
+}
+
 /**
  * The part of the window `element` shows what it holds in: its own box, cut by every box around it
  * that clips and by the window. Null where nothing is drawn there, hidden or of no height.
  */
-function viewOf(element: HTMLElement): Drawn | null {
+function viewOf(element: HTMLElement): View | null {
   let top = 0;
   let bottom = window.innerHeight;
+  let room = window.innerHeight;
   for (let at: HTMLElement | null = element; at; at = at.parentElement) {
     const style = getComputedStyle(at);
     if (at !== element && style.overflowX === "visible" && style.overflowY === "visible") continue;
     const box = at.getBoundingClientRect();
     top = Math.max(top, box.top + at.clientTop);
     bottom = Math.min(bottom, box.top + at.clientTop + at.clientHeight);
+    room = Math.min(room, at.clientHeight);
   }
-  return bottom - top >= 1 ? { top, bottom } : null;
+  return bottom - top >= 1 ? { top, bottom, room } : null;
 }
 
 /** What a card would do, where it is drawn in the window now, and the view it is drawn in. */
@@ -416,7 +423,10 @@ interface Look {
   view: Drawn;
   /** Every part must have been read, not one of them. */
   every: boolean;
-  /** The parts are lines next to each other: read together where `view` holds them all. */
+  /**
+   * The parts are lines next to each other that the view could hold at once: read together, in one
+   * frame, never a line at a time as a scroll brings each in.
+   */
   together: boolean;
   /** How the parts are laid out: read again once that changes, as a narrower box wraps them. */
   layout: string;
@@ -474,10 +484,9 @@ function useDrawnOnce(
     whole.forEach((drawn, at) => {
       now.read[at] ||= drawn;
     });
-    const span = (parts.at(-1)?.bottom ?? 0) - (parts[0]?.top ?? 0);
-    now.together ||= !together || whole.every(Boolean) || span > view.bottom - view.top + 1;
+    now.together ||= whole.every(Boolean);
     const read = (_: Drawn, at: number) => now.read[at] === true;
-    if (every ? now.together && parts.every(read) : parts.some(read)) {
+    if (every ? (now.together || !together) && parts.every(read) : parts.some(read)) {
       setDrawn((before) =>
         before.question === question && before.done ? before : { question, done: true },
       );
@@ -536,11 +545,13 @@ function lookAt(
       parts,
       view,
       every: true,
-      // Lines next to each other are drawn apart by little more than their leading.
+      // Lines next to each other are drawn apart by little more than their leading. The view's
+      // room, not what of the box is in view now: a box half scrolled out still holds them both.
       together:
         first !== undefined &&
         second !== undefined &&
-        second.top - first.bottom <= (first.bottom - first.top) / 2,
+        second.top - first.bottom <= (first.bottom - first.top) / 2 &&
+        second.bottom - first.top <= view.room + 1,
       layout: `${Math.round(at.width)} ${Math.round(at.height)}`,
     };
   }
