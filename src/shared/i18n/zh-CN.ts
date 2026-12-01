@@ -9456,6 +9456,7 @@ export const zhCN = {
   "noteAsk.did.read_canvas": "读了页面",
   "noteAsk.did.read_request": "读了你的请求",
   "noteAsk.did.hand_over_file": "将“{summary}”加入了资料库",
+  "noteAsk.did.hand_over_file.any": "将文件加入了资料库",
   "noteAsk.did.read_deck": "读了演示文稿",
   "noteAsk.did.propose_deck_changes": "修改了演示文稿",
   "noteAsk.did.other": "调用了 IncarnaMind",

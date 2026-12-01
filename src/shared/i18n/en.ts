@@ -10128,6 +10128,7 @@ export const en = {
   "noteAsk.did.read_canvas": "Read a page",
   "noteAsk.did.read_request": "Read your request",
   "noteAsk.did.hand_over_file": "Added “{summary}” to your Library",
+  "noteAsk.did.hand_over_file.any": "Added a file to your Library",
   "noteAsk.did.read_deck": "Read the deck",
   "noteAsk.did.propose_deck_changes": "Changed the deck",
   "noteAsk.did.other": "Used IncarnaMind",

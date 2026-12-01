@@ -451,7 +451,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         const { also, saved } = await planned.kept();
         context.notStopped(hears);
         done.settle();
-        const handed: AgentHandedFileInfo = {
+        const handedInfo: AgentHandedFileInfo = {
           fileId: done.file.id,
           documentId: done.file.documentId,
           mindId: done.mindId,
@@ -463,7 +463,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         };
         return {
           ...(saved && { saved }),
-          ...(tool === "hand_over_file" && { handed, summary: done.file.title }),
+          ...(tool === "hand_over_file" && { handed: handedInfo, summary: done.file.title }),
           result: {
             ...also,
             ...handed,

@@ -703,8 +703,9 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
       });
       atSecondCheck.open();
 
-      // The failed turn tells the User about Committed (and NOT InFlight).
-      expect(turn?.state).toBe("failed");
+      // Committed work stays on a landed turn with the limit problem (#3955), and InFlight is gone.
+      expect(turn?.state).toBe("landed");
+      expect(turn?.problem).toBe(reason === "timeout" ? "timeout" : "failed");
       const steps = handedStepsOf(turn);
       expect(steps.map((step) => step.handed?.title)).toEqual(["Committed"]);
     },
