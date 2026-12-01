@@ -507,7 +507,7 @@ function setStyle(element: HTMLElement, name: string, value: string) {
  * the line that names what it would do, the thing itself once shown, or a change once shown; where
  * even all of that can't show them together (`short`), once those two lines have been drawn in the
  * box for this `question`, at some scroll. A command's first two lines with anything to see must
- * also have been drawn, at one scroll or across several (#3988). A
+ * also have been drawn for this `question`, together where they are next to each other (#3988). A
  * command's purpose takes up to three lines, fewer only where its heading, the purpose and two
  * lines of the command would not show together, and one beside the heading where even one under it
  * would not (`said` 0, #3988). A part pressed stays where it was pressed through what the press
@@ -651,7 +651,7 @@ function useFit(
           ].flatMap((part) => (part ? [part.getBoundingClientRect()] : []))),
     ];
     // A command is read once its first two lines with anything to see have been drawn in its own
-    // box and in view, at one scroll or across several (#3988).
+    // box and in view, together where they are next to each other (#3988).
     const text = command && thing ? shown?.querySelector<HTMLElement>(".own-ask-value") : null;
     const textAt = text?.getBoundingClientRect();
     let toSee: Drawn[] = [];
