@@ -348,7 +348,9 @@ test("a slow storage start leaves the first window showing its page", async () =
   test.setTimeout(90_000);
   const owner = start("held-storage");
   await expect
-    .poll(async () => (await events()).find((event) => event.kind === "storage-held"))
+    .poll(async () => (await events()).find((event) => event.kind === "storage-held"), {
+      timeout: FIRST_WINDOW_MS,
+    })
     .toMatchObject({
       pid: owner.pid,
       visibleWindows: 1,

@@ -1548,7 +1548,7 @@ const noteWaits = (window: Page) =>
     }
   });
 
-/** Sends `words` from the Note's input and waits for its card, the moment it comes into view. */
+/** Sends `words` from the Note's input and waits for its card, holding the renderer clock at mount. */
 async function askTimed(window: Page, mode: string, words: string): Promise<Locator> {
   await window.evaluate(() => {
     (globalThis as unknown as Waits).cardAt = null;
@@ -1556,20 +1556,26 @@ async function askTimed(window: Page, mode: string, words: string): Promise<Loca
   await nextRun(mode);
   await pointAndClick(window, inNote(window, "note-ask-input"));
   await window.keyboard.type(words);
+  // Pause the renderer clock before the card mounts so slow Playwright round-trips cannot burn
+  // through the 400 ms answer wait before the test's pointer/key down arrives (#1741).
+  await window.clock.pauseAt((await window.evaluate(() => Date.now())) + 1_000);
   await window.keyboard.press("Enter");
-  await window.waitForFunction(() => (globalThis as unknown as Waits).cardAt !== null, null, {
-    timeout: 20_000,
-  });
+  // Poll from Node because the renderer's own timers and rAF are paused until the card mounts.
+  await expect
+    .poll(() => window.evaluate(() => (globalThis as unknown as Waits).cardAt !== null), {
+      timeout: 20_000,
+    })
+    .toBe(true);
   return inNote(window, "own-ask-card");
 }
 
-/** Waits until `ms` after the card came into view. */
+/** Advances the paused renderer clock until `ms` after the card came into view. */
 async function untilAfterCard(window: Page, ms: number) {
   const left = await window.evaluate(
-    (at) => at - (performance.now() - ((globalThis as unknown as Waits).cardAt ?? 0)),
+    (at) => Math.ceil(at - (performance.now() - ((globalThis as unknown as Waits).cardAt ?? 0))),
     ms,
   );
-  if (left > 0) await window.waitForTimeout(left);
+  if (left > 0) await window.clock.runFor(left);
 }
 
 const lastDown = (window: Page) =>
@@ -1648,6 +1654,7 @@ test("a press, or a touch, that came down on a card's answer while they took non
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
     await noteWaits(window);
+    await window.clock.install();
     const cdp = await window.context().newCDPSession(window);
     const touch = (type: "touchStart" | "touchEnd", x = 0, y = 0) =>
       cdp.send("Input.dispatchTouchEvent", {
@@ -1655,7 +1662,7 @@ test("a press, or a touch, that came down on a card's answer while they took non
         touchPoints: type === "touchEnd" ? [] : [{ x, y }],
       });
 
-    // Down about 300 ms after the card appears, its answers still taking none; up after 500 ms.
+    // Down 300 ms after the card appears, its answers still taking none; up after 520 ms.
     const pressed: [string, string, "once" | "deny" | "suggested", "mouse" | "touch"][] = [
       ["ask-command", "command", "once", "mouse"],
       ["ask-write", "write", "deny", "mouse"],
@@ -1671,26 +1678,31 @@ test("a press, or a touch, that came down on a card's answer while they took non
       const before = (await outcomesOf(window, mindId)).length;
       const heard = await heardCount();
       const card = await askTimed(window, mode, "Do it with my own tools");
-      await expect(card).toHaveAttribute("data-kind", kind);
-      const target = card.getByTestId(`own-ask-${answer}`);
-      await untilAfterCard(window, 200);
-      const { x, y } = await centreOf(target);
-      if (by === "mouse") await window.mouse.move(x, y);
-      await untilAfterCard(window, 300);
-      if (by === "mouse") await window.mouse.down();
-      else await touch("touchStart", x, y);
-      expect([...at, await lastDown(window)]).toEqual([
-        ...at,
-        expect.objectContaining({ type: "pointerdown", waiting: true }),
-      ]);
-      await expect(card).not.toHaveAttribute("data-answers-wait");
-      await untilAfterCard(window, 520);
+      try {
+        await expect(card).toHaveAttribute("data-kind", kind);
+        const target = card.getByTestId(`own-ask-${answer}`);
+        await untilAfterCard(window, 200);
+        const { x, y } = await centreOf(target);
+        if (by === "mouse") await window.mouse.move(x, y);
+        await untilAfterCard(window, 300);
+        if (by === "mouse") await window.mouse.down();
+        else await touch("touchStart", x, y);
+        expect([...at, await lastDown(window)]).toEqual([
+          ...at,
+          expect.objectContaining({ type: "pointerdown", waiting: true }),
+        ]);
+        await untilAfterCard(window, 520);
+        await expect(card).not.toHaveAttribute("data-answers-wait");
+      } finally {
+        await window.clock.resume();
+      }
       if (by === "mouse") await window.mouse.up();
       else await touch("touchEnd");
       await window.waitForTimeout(800);
       expect([...at, await heardCount()]).toEqual([...at, heard]);
       await expect(card).toHaveAttribute("data-kind", kind);
       // A fresh one answers.
+      const { x, y } = await centreOf(card.getByTestId(`own-ask-${answer}`));
       if (by === "mouse") await window.mouse.click(x, y);
       else {
         await touch("touchStart", x, y);
@@ -1713,24 +1725,29 @@ test("a press, or a touch, that came down on a card's answer while they took non
       const before = (await outcomesOf(window, mindId)).length;
       const heard = await heardCount();
       const card = await askTimed(window, mode, "Do it with my own tools");
-      await expect(card).toHaveAttribute("data-kind", kind);
-      // Its answers take the focus once a frame has drawn what it would do (#3988), well inside
-      // their wait.
-      await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
-      await inNote(window, "note-ask-input").focus();
-      await window.keyboard.press("Shift+Tab");
-      if (answer === "once") {
-        await window.keyboard.press((await layoutOf(card)) === "row" ? "ArrowLeft" : "ArrowDown");
+      try {
+        await expect(card).toHaveAttribute("data-kind", kind);
+        // Its answers take the focus once a frame has drawn what it would do (#3988), well inside
+        // their wait.
+        await untilAfterCard(window, 100);
+        await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+        await inNote(window, "note-ask-input").focus();
+        await window.keyboard.press("Shift+Tab");
+        if (answer === "once") {
+          await window.keyboard.press((await layoutOf(card)) === "row" ? "ArrowLeft" : "ArrowDown");
+        }
+        await expect(card.getByTestId(`own-ask-${answer}`)).toBeFocused();
+        await untilAfterCard(window, 300);
+        await window.keyboard.down(key);
+        expect([...at, await lastDown(window)]).toEqual([
+          ...at,
+          expect.objectContaining({ type: "keydown", waiting: true }),
+        ]);
+        await untilAfterCard(window, 520);
+        await expect(card).not.toHaveAttribute("data-answers-wait");
+      } finally {
+        await window.clock.resume();
       }
-      await expect(card.getByTestId(`own-ask-${answer}`)).toBeFocused();
-      await untilAfterCard(window, 300);
-      await window.keyboard.down(key);
-      expect([...at, await lastDown(window)]).toEqual([
-        ...at,
-        expect.objectContaining({ type: "keydown", waiting: true }),
-      ]);
-      await expect(card).not.toHaveAttribute("data-answers-wait");
-      await untilAfterCard(window, 520);
       if (key === "Enter") {
         await window.keyboard.down(key);
         await window.waitForTimeout(50);
