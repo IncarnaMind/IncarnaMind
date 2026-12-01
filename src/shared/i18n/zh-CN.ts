@@ -8361,6 +8361,8 @@ export const zhCN = {
     "这次运行中，IncarnaMind 只为 hand_over_file 按路径打开文件。请使用共享给这个智能体的文档和笔记。",
   "agents.problem.read-only":
     "这个智能体只能读取。要让它新建笔记、对笔记提出修改，在“设置 → AI”中允许。",
+  "agents.problem.checkUnshared":
+    "这篇笔记或其核对所需的文档未共享给此智能体，这次核对已停止，没有写入任何内容。",
   "agents.problem.stopped": "用户已在 IncarnaMind 中停止这个请求，没有写入任何内容。",
   "agents.problem.changed": "智能体读取后，这篇笔记有了改动。重新读取，再提出修改。",
   "agents.problem.waiting": "{paragraph} 已有修订待处理。先在 IncarnaMind 中接受或拒绝。",

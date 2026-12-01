@@ -97,6 +97,7 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
+    unshared?: () => boolean,
   ): { launch: AgentLaunch; end(): Promise<void> };
   replyCheckGrant?(
     pairingId: string,
@@ -106,6 +107,7 @@ export interface OwnAiChecksOptions {
     called?: (call: RunCall) => void,
     onRepeated?: CheckRun["onRepeated"],
     runPrefix?: string,
+    unshared?: () => boolean,
   ): { launch: AgentLaunch; end(): Promise<void> };
   /** Waits until IncarnaMind's local agent socket is listening, or rejects if it can't open. */
   ensureReachable?(): Promise<void>;
@@ -373,6 +375,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       lost ??= options.heldBack(pairing, target.scopeMindId);
       if (lost) stop.abort();
     });
+    const unshared = () => lost === "access" || lost === "beyond-reach";
     const prompt =
       target.kind === "reply"
         ? `The User pressed Check on a reply in their note “${options.titleOf(target.scopeMindId)}” (mindId: ${target.targetId}). Check it.`
@@ -497,6 +500,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               called,
               onRunRepeated,
               runPrefix,
+              unshared,
             )
           : options.checkGrant(
               pairing.id,
@@ -506,6 +510,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               called,
               onRunRepeated,
               runPrefix,
+              unshared,
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {

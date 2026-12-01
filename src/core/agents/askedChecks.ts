@@ -69,6 +69,11 @@ export interface CheckRun {
    * adds no activity line (#3885, #3889).
    */
   stopped?: () => boolean;
+  /**
+   * Whether it stopped because its Note, or a Document its check needs, isn't shared with this AI,
+   * not by the User's Stop.
+   */
+  unshared?: () => boolean;
   /** The Note's sentences this run draws from, with the runs beside it (#3946). */
   share?: CheckShare;
   /**

@@ -2553,6 +2553,17 @@ export function createAgentAccess(
         : need;
     return { how: rulesText(sent), sent };
   };
+
+  /** What a call of a stopped run tells the AI: that the User stopped it, or what it lost. */
+  const stoppedCall = () =>
+    new StoppedCall(
+      t(
+        grant?.kind === "check" && grant.unshared?.()
+          ? "agents.problem.checkUnshared"
+          : "agents.problem.stopped",
+      ),
+    );
+
   async function call<T>(
     tool: AgentToolName,
     summary: string,
@@ -2591,9 +2602,7 @@ export function createAgentAccess(
       else if (grant?.kind === "conversation" || grant?.kind === "check") grant.called?.(heard);
     };
     let pairing: AdmittedPairing;
-    if (grant?.kind === "check" && grant.stopped?.()) {
-      throw new StoppedCall(t("agents.problem.stopped"));
-    }
+    if (grant?.kind === "check" && grant.stopped?.()) throw stoppedCall();
     try {
       if (grant && !grant.tools.includes(tool)) {
         throw new AgentRefusedError(
@@ -2656,9 +2665,7 @@ export function createAgentAccess(
    * answer goes to the AI alone, and the User, who pressed Stop, sees no line for it (ADR-0034).
    */
   const notStopped = (hears: CallHears | null) => {
-    if (hears?.stopped() || (grant?.kind === "check" && grant.stopped?.())) {
-      throw new StoppedCall(t("agents.problem.stopped"));
-    }
+    if (hears?.stopped() || (grant?.kind === "check" && grant.stopped?.())) throw stoppedCall();
   };
 
   /** The line that the User has more than the pairing reaches now, read after any wait; null if not. */

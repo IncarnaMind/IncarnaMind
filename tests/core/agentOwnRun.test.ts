@@ -428,6 +428,77 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     expect(await away.ended()).toMatchObject({ outcome: "failed", problem: "access" });
   });
 
+  // protects=a run stopped because its Note left the agent's shared Folders, or because its check came to need a Document not shared, tells its AI so on its next call, and lands nothing; fails_when=the AI is told "The User stopped this request" though the User stopped nothing
+  it("tells the run's AI what it lost when its Note or a Document leaves its reach mid-run", async () => {
+    const UNSHARED = translate("en", "agents.problem.checkUnshared");
+    const told: string[] = [];
+    let lose: () => Promise<void> = async () => undefined;
+    const losing = async (agent: Agent, request: RunRequest): Promise<RunEnd> => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = await sentencesOf(agent, mindId);
+      await lose();
+      const results = given.sentences.map(({ n }) => ({ n, verdict: "not found" }));
+      told.push(
+        refusal(
+          await agent.callTool({
+            name: "report_check",
+            arguments: { mindId, task: given.task, results },
+          }),
+        ),
+      );
+      return { kind: "finished", reply: "" };
+    };
+
+    const moved = await written(runner(losing).adapter);
+    const elsewhere = await moved.core.createLibraryGroup({ name: "Kept", description: "" });
+    lose = async () => {
+      await moved.core.moveToFolder({ mindIds: [moved.mindId], folderId: elsewhere.id });
+    };
+    await moved.core.checkWithOwnAi(moved.mindId);
+    expect(await moved.ended()).toMatchObject({ outcome: "failed", problem: "access" });
+    expect(told).toEqual([UNSHARED]);
+    expect(await moved.marks()).toEqual([]);
+
+    told.length = 0;
+    const widened = await written(
+      runner(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        const given = await sentencesOf(agent, mindId);
+        await lose();
+        refusal(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
+        const results = given.sentences.map(({ n }) => ({ n, verdict: "not found" }));
+        told.push(
+          refusal(
+            await agent.callTool({
+              name: "report_check",
+              arguments: { mindId, task: given.task, results },
+            }),
+          ),
+        );
+        return { kind: "finished", reply: "" };
+      }).adapter,
+    );
+    const hidden = await widened.core.createLibraryGroup({ name: "Private", description: "" });
+    const [secret] = await addAndProcess(widened.core, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "Secret.md",
+        "# Secret\n\nPrivate tides.\n",
+      ),
+    ]);
+    if (!secret) throw new Error("Secret wasn't added.");
+    await widened.core.assignDocumentGroup(secret.id, hidden.id);
+    const client = await connectToMind(widened.core, widened.mindId);
+    lose = async () => {
+      setMindScope(client.doc, folderScope(hidden.id));
+      await client.settled();
+    };
+    await widened.core.checkWithOwnAi(widened.mindId);
+    expect(await widened.ended()).toMatchObject({ outcome: "failed", problem: "beyond-reach" });
+    expect(told).toEqual([UNSHARED]);
+    expect(await widened.marks()).toEqual([]);
+  });
+
   // protects=a check whose every sentence got its mark before a limit stopped the run is done, and says so; one stopped part way, a check of every sentence again among them, keeps the marks that landed and is told so with why it stopped; one that marked nothing is told only why it stopped (#3955); fails_when=a complete check reads "Claude Code stopped before it finished", or a partial one hides that its marks stay
   it("lands a check done before a limit stopped it, and keeps the marks of one stopped part way", async () => {
     const complete = await written(
