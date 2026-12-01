@@ -1504,8 +1504,9 @@ describe("outside agents", () => {
     // marks a run's own change (#3753); 4,112 before search/read_passages took cited and
     // propose_changes/create_mind took one-call citations (#3753); 4,312 before check_mind_yourself
     // took sheetsFrom and its task, to read a workbook's sheets in parts (#3974); 4,360 before
-    // read_mind named a table on its own line and propose_changes said how a table is sent (#3958).
-    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_386);
+    // read_mind named a table on its own line and propose_changes said how a table is sent (#3958);
+    // 4,386 before check_mind_yourself named the Note a conversation is in (#3967).
+    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_394);
     for (const tool of tools) {
       // Kiro's rule, the strictest: letters, digits and underscores, 64 characters with the prefix.
       expect(`mcp__incarnamind__${tool.name}`).toMatch(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/);
