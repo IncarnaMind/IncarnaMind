@@ -286,6 +286,7 @@ test("a cell reads, then shows its words as they arrive and its checked Citation
   await acceptPlainTextKeys(window);
   await bridge(window).cloudModel();
   await addSuppliers(window);
+  await holdModel(app, "holdCellStart", true);
   await holdModel(app, "holdCellFinish", true);
   const table = await makeSlowTable(window);
   const cells = table.getByTestId("comparison-cell");
@@ -296,6 +297,8 @@ test("a cell reads, then shows its words as they arrive and its checked Citation
   await expect(cells.first().locator(".comparison-cell-reading")).toHaveText("Reading…");
   await expect(cells.first()).toHaveAttribute("aria-busy", "true");
   const readingHeight = (await cells.first().boundingBox())?.height;
+
+  await holdModel(app, "holdCellStart", false);
 
   // Then its words, with the status line unchanged and no Citation yet.
   await expect(cells.first()).toHaveAttribute("data-streaming", "true");
@@ -341,6 +344,7 @@ test("in Chinese, at a narrow width and with reduced motion, a cell reads withou
   await acceptPlainTextKeys(window);
   await bridge(window).cloudModel();
   await addSuppliers(window);
+  await holdModel(app, "holdCellStart", true);
   await holdModel(app, "holdCellFinish", true);
   const sheet = await openSheetFromSlash(window);
   await typeQuestions(window, ["Termination notice (slowly)"]);
@@ -353,6 +357,8 @@ test("in Chinese, at a narrow width and with reduced motion, a cell reads withou
   expect(
     await reading.evaluate((element) => getComputedStyle(element, "::before").animationName),
   ).toBe("none");
+
+  await holdModel(app, "holdCellStart", false);
 
   await expect(cell).toHaveAttribute("data-streaming", "true");
   const content = cell.locator(".comparison-cell-content");
