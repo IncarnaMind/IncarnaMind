@@ -78,7 +78,26 @@
         4
       ],
       "unreported": [],
-      "next": "Some sentences still have no result. Call check_mind_yourself again for those left. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file."
+      "next": null,
+      "task": "<task2>",
+      "how": "#926c0802b617c48c (16892)",
+      "frames": [
+        {
+          "id": 1,
+          "table": "Spring tides happen twice a month.",
+          "headers": "| Tide | Times a month | Rise (m) |",
+          "rowLine": "| Spring | 2 | 3 |"
+        }
+      ],
+      "sentences": [
+        {
+          "n": 1,
+          "text": "3",
+          "frame": 1,
+          "row": "Spring",
+          "column": "Rise (m)"
+        }
+      ]
     }
   },
   {
@@ -495,7 +514,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task2>",
-      "how": "#f98d933d144d7a0e (16473)",
+      "how": "#35060d8a8694d50b (16812)",
       "frames": [
         {
           "id": 1,

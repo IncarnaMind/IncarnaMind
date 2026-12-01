@@ -255,7 +255,7 @@
       "unreported": [],
       "next": null,
       "task": "<task3>",
-      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself` with this `task` and `again: true`: it returns them with as many of these sentences as fit beside them, or alone when the first is too long to come with them, or starts the check over if IncarnaMind no longer holds it.",
+      "how": "#7d92780bbc98e6f0 (16259)",
       "sentences": [
         {
           "n": 3,
@@ -453,7 +453,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task3>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "how": "#93a4fd3a0c6f78b4 (16519)",
       "sentences": [
         {
           "n": 3,

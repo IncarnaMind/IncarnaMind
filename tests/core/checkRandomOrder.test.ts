@@ -58,6 +58,8 @@ interface Held {
   plainGoing: boolean;
   /** Whether the check of every sentence going on began over a plain one. */
   over: boolean;
+  /** The tasks of the plain check that one began over. */
+  plainTasks: Set<string>;
 }
 
 async function setUp() {
@@ -93,6 +95,7 @@ async function setUp() {
       tasks: new Set(),
       plainGoing: false,
       over: false,
+      plainTasks: new Set(),
     });
   }
   return { core, launch, agent, held };
@@ -103,7 +106,7 @@ describe("a check asked for in chat, in any order (#3948)", () => {
     await buildAgentShim();
   }, 120_000);
 
-  // protects=whatever order an AI's calls come in, duplicated, stale or out of order, with sentences left out, check_mind_yourself between reports, checks of every sentence again begun and plain calls made while one is going on, and the connection replaced mid-check, two Notes at once, every sentence ends with one mark of its own verdict, and a report says a check of every sentence again is done only once a report of this check carried each sentence; fails_when=a sentence ends with no mark, two, or another sentence's verdict, or a check of every sentence again says it is done while a sentence of it was never reported in it
+  // protects=whatever order an AI's calls come in, duplicated, stale or out of order, with sentences left out, check_mind_yourself between reports, checks of every sentence again begun and plain calls and reports made while one is going on, and the connection replaced mid-check, two Notes at once, every sentence ends with one mark of its own verdict, and a report says a check of every sentence again is done only once a report of this check carried each sentence; fails_when=a sentence ends with no mark, two, or another sentence's verdict, or a check of every sentence again says it is done while a sentence of it was never reported in it
   it.each([1, 2, 3, 4])(
     "ends with one mark of its own verdict on every sentence (seed %i)",
     async (seed) => {
@@ -130,10 +133,13 @@ describe("a check asked for in chat, in any order (#3948)", () => {
         // that check landed nothing and began over a plain one, which then goes on.
         const resumes = !again && note.again && note.reported.size === 0 && note.over;
         const every = !resumes && (again || note.again);
-        if (every && !note.again) note.over = note.plainGoing;
+        if (every && !note.again) {
+          note.over = note.plainGoing;
+          note.plainTasks = new Set(note.over ? note.tasks : []);
+        }
         if (every !== note.again || (again && note.reported.size === 0)) {
           note.reported.clear();
-          note.tasks.clear();
+          note.tasks = new Set(resumes ? note.plainTasks : []);
         }
         if (!every) note.plainGoing = true;
         note.again = every;
@@ -154,6 +160,18 @@ describe("a check asked for in chat, in any order (#3948)", () => {
         });
         if (call.refused) return;
         const result = call.given as Page;
+        // A report of the plain check's page, before a report of the check of every sentence again
+        // begun over it carried any, carries the plain check on.
+        if (
+          note.again &&
+          note.over &&
+          note.reported.size === 0 &&
+          given.task &&
+          note.plainTasks.has(given.task)
+        ) {
+          note.again = false;
+          note.tasks = new Set(note.plainTasks);
+        }
         if (note.again && given.task && note.tasks.has(given.task)) {
           const unreported = new Set(result.unreported ?? []);
           for (const each of sent) if (!unreported.has(each.n)) note.reported.add(each.text);
@@ -165,7 +183,10 @@ describe("a check asked for in chat, in any order (#3948)", () => {
           ).toEqual([]);
           note.again = false;
         }
-        if (result.counts) note.plainGoing = false;
+        if (result.counts) {
+          note.plainGoing = false;
+          note.tasks.clear();
+        }
         take(note, result);
       };
 

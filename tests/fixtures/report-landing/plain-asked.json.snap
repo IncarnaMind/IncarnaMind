@@ -48,7 +48,19 @@
         5,
         6
       ],
-      "next": "Sentence 99 is not in this check.\nSome sentences still have no result. Call check_mind_yourself again for those left. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file."
+      "next": "Sentence 99 is not in this check.",
+      "task": "<task2>",
+      "how": "#e219335f5d9ab096 (16319)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Penguins nest on the cliffs above the harbour."
+        },
+        {
+          "n": 2,
+          "text": "The harbour wall is 12 metres high."
+        }
+      ]
     }
   },
   {
@@ -496,8 +508,8 @@
     "given": {
       "mindId": "<id1>",
       "title": "Coast notes",
-      "task": "<task2>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "task": "<task3>",
+      "how": "#b645e4236e394f49 (16519)",
       "sentences": [
         {
           "n": 1,
@@ -521,7 +533,15 @@
         2
       ],
       "unreported": [],
-      "next": "#92733946638a7e69 (476)"
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences.",
+      "task": "<task4>",
+      "how": "#818d82fe3a6822bd (16599)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "The harbour wall is 12 metres high."
+        }
+      ]
     }
   },
   {
@@ -853,8 +873,8 @@
     "given": {
       "mindId": "<id1>",
       "title": "Coast notes",
-      "task": "<task3>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "task": "<task4>",
+      "how": "#632ca7eeee4e2bba (16519)",
       "sentences": [
         {
           "n": 1,
@@ -1227,7 +1247,7 @@
     "given": {
       "mindId": "<id1>",
       "title": "Coast notes",
-      "task": "<task4>",
+      "task": "<task5>",
       "how": "#6eae47dfc7a3eb67 (16180)",
       "sentences": [
         {
