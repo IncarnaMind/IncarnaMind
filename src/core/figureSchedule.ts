@@ -15,6 +15,7 @@ import {
   claimCheckShown,
   figureBasisShown,
   figureCheckShown,
+  judgedShown,
   keepRecordCites,
   type LiveFooting,
   namedReason,
@@ -54,6 +55,7 @@ import {
   tableFiguresInBlocksAsync,
 } from "./answers/checks/figureOccurrences";
 import { checkedSentences, checkedSentencesInBlocks } from "./answers/checks/sentences";
+import { judgedNow } from "./answers/checks/standing";
 import { type AnswerDocuments, createCitationSession } from "./answers/citations";
 import type {
   AnalysisTableBinding,
@@ -95,6 +97,8 @@ type CheckedNow = Omit<ClaimCheckNow, "text" | "footing">;
 export interface FigureScheduleInput extends CheckedNow {
   mindId: string;
   name: string;
+  /** The Note's own title, which frames its sentences only once `TITLE_FRAMES` says it does. */
+  title: string;
   basis: string;
   blocks: Y.XmlFragment;
   /** The User, whose own check marks are theirs (#1933); null before they make one. */
@@ -1171,6 +1175,7 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
     occurrences.map((occurrence) => occurrence.id),
     input.personId ?? null,
   );
+  let judged: ReturnType<typeof judgedNow> | undefined;
   const rows = occurrences.map((occurrence, index): FigureScheduleRow => {
     const state = states[index];
     const existing = state?.finding ?? emptyFinding(occurrence);
@@ -1183,8 +1188,16 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
           ? sourceFootingsOf(existing, footing, findings, checked, input.documents)
           : [],
     };
-    const now = state && { ...state.now, footing: live };
-    const check = state?.child ?? state?.owner?.check ?? null;
+    const owner = state?.owner?.check;
+    const now = state && {
+      ...state.now,
+      footing: live,
+      judgedWith: () => {
+        judged ??= judgedNow(blocks, input.title);
+        return (owner && judged.get(owner.id)) ?? null;
+      },
+    };
+    const check = state?.child ?? owner ?? null;
     let shown: FigureScheduleRow["shown"] = { state: "not-checked", reason: "unread" };
     // A figure with a result of its own, from a check made before sentences were judged whole,
     // shows that; any other shows its sentence's check, which read the figure in the sentence.
@@ -1196,6 +1209,7 @@ export function figureSchedule(input: FigureScheduleInput): FigureSchedule {
       shown = !sameIdentity(occurrence, state.child)
         ? { state: "needs-recheck", why: "edited" }
         : figureCheckShown({ ...state.child, ...finding, context: state.child.context }, now);
+      if (owner) shown = judgedShown(owner, shown, now);
     } else if (now && state?.owner) {
       const parent = state.owner.check;
       const whole = claimCheckShown({ ...parent, figures: undefined }, now);

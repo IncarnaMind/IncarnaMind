@@ -136,7 +136,7 @@ import {
   withRecordCites,
 } from "./recordCites";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
-import { notCheckedMark } from "./runChecks";
+import { type EarlierCheck, earlierOf, notCheckedMark } from "./runChecks";
 import type { BatchCall } from "./sentenceBatch";
 import {
   markedSentences as allMarks,
@@ -155,6 +155,7 @@ import {
   unmarkSourceNames,
   updateCheck,
 } from "./sentences";
+import { framingReader } from "./standing";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
 import { createContradictionWatch, type WatchOptions } from "./watch";
@@ -606,6 +607,15 @@ const stopped = (check: ClaimCheckAttributes): ClaimCheckAttributes => {
   return withResult({ ...check, parts }, resultFromParts(parts), check.checkedAt);
 };
 
+/** `check` with the record `earlier` holds of what it was judged with, or none where it holds none. */
+function judgedAs(
+  check: ClaimCheckAttributes,
+  earlier: Pick<ClaimCheckAttributes, "judgedWith">,
+): ClaimCheckAttributes {
+  const { judgedWith: _, ...rest } = check;
+  return earlier.judgedWith ? { ...rest, judgedWith: earlier.judgedWith } : rest;
+}
+
 /**
  * `parts`, each keeping the result it had when its check again stayed inside a wall, or came back
  * Unsupported only because its deciding Passage is behind another wall (#1934); null when none did.
@@ -701,6 +711,9 @@ function chooseInput(value: unknown): ChooseRecordCiteSourceInput {
 
 export function createChecks(options: ChecksOptions) {
   const { content, chat } = options;
+  /** A Note's own title; an Answer's sentences have none. */
+  const titleOf = (targetId: string) =>
+    replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
 
   function noteResult(
     check: ClaimCheckAttributes,
@@ -711,7 +724,7 @@ export function createChecks(options: ChecksOptions) {
     sourceText = check.text,
     priorParts?: readonly ClaimCheckPart[],
     previous: ClaimCheckAttributes | null = null,
-    sameTextParts?: readonly ClaimCheckPart[],
+    sameText?: EarlierCheck,
     alreadyInNote = true,
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
@@ -736,19 +749,24 @@ export function createChecks(options: ChecksOptions) {
     ) {
       return before;
     }
+    // A verdict carried over wasn't judged again: it keeps what it was judged with (#3986).
+    let carried: Pick<ClaimCheckAttributes, "judgedWith"> | null = null;
     const keptParts =
       result.parts &&
       before.parts &&
       partsKeptInside(result.parts, before.parts, behindAnotherWall);
-    if (keptParts) result = resultFromParts(keptParts);
+    if (keptParts) {
+      result = resultFromParts(keptParts);
+      carried = before;
+    }
     const leftOut = result.parts?.some(
       (part) => part.verdict === "not-checked" && part.reason === "outside-scope",
     );
     const held =
-      leftOut && sameTextParts
+      leftOut && sameText
         ? checkedSentences(blocks).find((each) => each.check.id === check.id)
         : undefined;
-    if (held && sameTextParts && result.parts) {
+    if (held && sameText && result.parts) {
       const versions = options.watch.documentVersions();
       const stands = (part: ClaimCheckPart) => {
         const deciding =
@@ -759,14 +777,23 @@ export function createChecks(options: ChecksOptions) {
           restsOnItsCitation(part, held.citations, held.sentence)
         );
       };
-      const standing = partsStanding(result.parts, sameTextParts, stands);
-      if (standing) result = resultFromParts(standing);
+      const standing = partsStanding(result.parts, sameText.parts, stands);
+      if (standing) {
+        result = resultFromParts(standing);
+        carried = sameText;
+      }
     }
     // A mark not in the Note yet is the assistant's own write's, which says whose it is itself.
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
-    return withResult(check, result, at, sourceText, priorParts);
+    return withResult(
+      carried ? judgedAs(check, carried) : check,
+      result,
+      at,
+      sourceText,
+      priorParts,
+    );
   }
   /** The requests running, by id: how to stop each, and its Mind. */
   const running = new Map<
@@ -1168,6 +1195,7 @@ export function createChecks(options: ChecksOptions) {
     prepared: PreparedChatModel,
     scope: ClaimCheckScope,
     startedAt: string,
+    framing: string,
   ) {
     const priorOwners = markedSentences(blocks).filter(
       (each) =>
@@ -1176,7 +1204,7 @@ export function createChecks(options: ChecksOptions) {
     const physicalPrior =
       owner?.check ?? (priorOwners.length === 1 ? priorOwners[0]?.check : undefined);
     const prior = physicalPrior?.text === sentence.text ? physicalPrior : undefined;
-    const previous = owner?.parts ?? prior?.parts;
+    const previous = earlierOf(owner ? owner.check : prior, owner?.parts ?? prior?.parts);
     const check: ClaimCheckAttributes = {
       id: input.part?.id ?? randomUUID(),
       request: input.requestId,
@@ -1197,6 +1225,7 @@ export function createChecks(options: ChecksOptions) {
       versions: [],
       excluded: [],
       checkedAt: startedAt,
+      judgedWith: { framing },
     };
     const priorFigures =
       allMarks(blocks).find(
@@ -1296,6 +1325,7 @@ export function createChecks(options: ChecksOptions) {
       if (!again.ok) return [];
       waiting = again.waiting;
       const owner = input.part ? partOwner(blocks, input.part) : null;
+      const framing = framingReader(titleOf(mindId));
       const marked = again.sentences.flatMap((sentence) => {
         if (
           owner &&
@@ -1314,6 +1344,7 @@ export function createChecks(options: ChecksOptions) {
           ready.prepared,
           scope,
           startedAt,
+          framing(sentence.element),
         );
         markSentence(sentence.element, sentence.from, sentence.to, started.pending);
         if (input.part) removeOpinion(blocks, input.part.id);
@@ -1601,8 +1632,7 @@ export function createChecks(options: ChecksOptions) {
     citedOutside: (documentId) =>
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
-    titleOf: (targetId) =>
-      replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? ""),
+    titleOf,
     withResult: (check, result, at, blocks, targetId, sourceText) =>
       noteResult(
         check,

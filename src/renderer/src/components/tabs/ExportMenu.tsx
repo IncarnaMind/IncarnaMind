@@ -97,7 +97,7 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
   const { shown, more } = exportChoices(last);
   // Where the note stands (D266), read only while its menu is open.
   const mind = useAppStore((state) => state.minds.find((each) => each.id === mindId) ?? null);
-  const states = useMindNoteStates(menu.open && mind ? [mind] : []);
+  const states = useMindNoteStates(menu.open && mind ? [mind] : [], true);
   const noteState = mind ? (states.get(mind.id)?.state ?? null) : null;
   // The count the badge's card shows, so a note edited since its check says how many are still to check.
   const toCheck = mind ? (states.get(mind.id)?.health.toCheck.length ?? 0) : 0;

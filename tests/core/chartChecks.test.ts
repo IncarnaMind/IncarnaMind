@@ -236,6 +236,7 @@ test.each(["title", "row-label", "series-label", "shown", "coordinate"] as const
       blocks,
       versions: null,
       folderId: null,
+      title: "",
       scope: null,
       documents: NO_SOURCE_DOCUMENTS,
     });

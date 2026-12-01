@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task1>",
-      "how": "#f98d933d144d7a0e (16473)",
+      "how": "#b8f6a4a5cdec6bf2 (17160)",
       "frames": [
         {
           "id": 1,
@@ -130,6 +130,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "XyGoFdEp8AykYuywQmExIn"
+          },
           "parts": [
             {
               "span": {
@@ -224,6 +227,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "y2SqPKbJwcElzPyd7Uztfx"
+          },
           "parts": [
             {
               "span": {
@@ -318,6 +324,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "A96g8L8Pzj5EXVe_IW7-L1"
+          },
           "parts": [
             {
               "span": {
@@ -412,6 +421,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Rfts5p1HqBYbM5a50iD4Gq"
+          },
           "parts": [
             {
               "span": {
@@ -483,7 +495,7 @@
       "mindId": "<id1>",
       "title": "Tide table",
       "task": "<task2>",
-      "how": "#f98d933d144d7a0e (16473)",
+      "how": "#b8f6a4a5cdec6bf2 (17160)",
       "frames": [
         {
           "id": 1,
@@ -564,6 +576,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "XyGoFdEp8AykYuywQmExIn"
+          },
           "parts": [
             {
               "span": {
@@ -658,6 +673,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "y2SqPKbJwcElzPyd7Uztfx"
+          },
           "parts": [
             {
               "span": {
@@ -752,6 +770,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "dFLdgc5mbXSPXQLj85KNUw"
+          },
           "parts": [
             {
               "span": {
@@ -846,6 +867,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "A96g8L8Pzj5EXVe_IW7-L1"
+          },
           "parts": [
             {
               "span": {
@@ -940,6 +964,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Rfts5p1HqBYbM5a50iD4Gq"
+          },
           "parts": [
             {
               "span": {

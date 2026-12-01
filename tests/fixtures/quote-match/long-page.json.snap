@@ -92,7 +92,7 @@
         }
       ],
       "left": 3,
-      "how": "#28801cc0225c8342 (16615)"
+      "how": "#2a61d72f11659ff8 (17471)"
     }
   },
   {
@@ -106,7 +106,6 @@
       "unreported": [],
       "next": "More sentences of the note follow, with their task and passages: judge them the same way and hand them to report_check with this task.",
       "task": "<task2>",
-      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself`, which returns them with these sentences.",
       "sentences": [
         {
           "n": 4,
@@ -248,6 +247,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -366,6 +368,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -513,6 +518,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -631,6 +639,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -749,6 +760,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -850,6 +864,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -968,6 +985,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {

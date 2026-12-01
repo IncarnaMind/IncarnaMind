@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task1>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "how": "#9c986aae27f607c0 (16867)",
       "sentences": [
         {
           "n": 1,
@@ -60,6 +60,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "02jCnfZ8ff2uLxBW_z-6yD"
+          },
           "parts": [
             {
               "span": {
@@ -132,6 +135,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "02jCnfZ8ff2uLxBW_z-6yD"
+          },
           "parts": [
             {
               "span": {
@@ -203,7 +209,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "how": "#9c986aae27f607c0 (16867)",
       "sentences": [
         {
           "n": 1,
@@ -253,6 +259,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "02jCnfZ8ff2uLxBW_z-6yD"
+          },
           "parts": [
             {
               "span": {
@@ -325,6 +334,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "02jCnfZ8ff2uLxBW_z-6yD"
+          },
           "parts": [
             {
               "span": {
@@ -396,7 +408,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "how": "#9c986aae27f607c0 (16867)",
       "sentences": [
         {
           "n": 1,
@@ -446,6 +458,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "02jCnfZ8ff2uLxBW_z-6yD"
+          },
           "parts": [
             {
               "span": {
@@ -518,6 +533,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "02jCnfZ8ff2uLxBW_z-6yD"
+          },
           "parts": [
             {
               "span": {
@@ -589,7 +607,7 @@
       "mindId": "<id1>",
       "title": "Cliff notes",
       "task": "<task2>",
-      "how": "#6eae47dfc7a3eb67 (16180)",
+      "how": "#9c986aae27f607c0 (16867)",
       "sentences": [
         {
           "n": 1,

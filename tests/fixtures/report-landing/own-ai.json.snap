@@ -40,7 +40,7 @@
         }
       ],
       "left": 3,
-      "how": "#bab6da4ba36c0a81 (16605)"
+      "how": "#9f6aaa7fc52acd2c (17461)"
     }
   },
   {
@@ -56,7 +56,6 @@
       ],
       "next": "#ec2d2978ae92fb43 (519)",
       "task": "<task2>",
-      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself`, which returns them with these sentences.",
       "sentences": [
         {
           "n": 4,
@@ -142,6 +141,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -236,6 +238,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -361,6 +366,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -455,6 +463,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -549,6 +560,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -643,6 +657,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -737,6 +754,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -825,7 +845,7 @@
         }
       ],
       "left": 0,
-      "how": "#bab6da4ba36c0a81 (16605)"
+      "how": "#9f6aaa7fc52acd2c (17461)"
     }
   },
   {
@@ -889,6 +909,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -983,6 +1006,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1062,6 +1088,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1139,6 +1168,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1233,6 +1265,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1327,6 +1362,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1444,6 +1482,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1538,6 +1579,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1617,6 +1661,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1694,6 +1741,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1788,6 +1838,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
@@ -1882,6 +1935,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "judgedWith": {
+            "framing": "Uao6-6mb4-FHDovL8dq4bd"
+          },
           "parts": [
             {
               "span": {
