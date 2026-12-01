@@ -16,7 +16,10 @@ const FAILED: Record<string, UnreadReason> = {
  * scans some of whose pages are unread, and workbooks read in part. A file that
  * has gone isn't one: it is missing, and says so itself.
  */
-export function findUnreadDocuments(documents: readonly Document[]): UnreadFile[] {
+export function findUnreadDocuments(
+  documents: readonly Document[],
+  withPassages?: ReadonlySet<string>,
+): UnreadFile[] {
   const found: UnreadFile[] = [];
   for (const document of documents) {
     if (document.fileStatus === "missing") continue;
@@ -34,14 +37,18 @@ export function findUnreadDocuments(documents: readonly Document[]): UnreadFile[
           : (FAILED[document.failure?.reason ?? ""] ?? "damaged");
     else if (parts || unknown) reason = "parts";
     if (reason === null) continue;
+    const pages = reason === "pages" ? (document.failure?.pages ?? []) : [];
+    const forms = document.failure?.reason === "forms-unread";
+    const partial = reason === "pages" && (withPassages?.has(document.id) ?? false);
     found.push({
       id: document.id,
       name: basename(document.path) || document.name,
       reason,
       extension: null,
       documentId: document.id,
-      pages: reason === "pages" ? (document.failure?.pages ?? []) : [],
-      ...(document.failure?.reason === "forms-unread" && { forms: true as const }),
+      pages,
+      ...(forms && { forms: true as const }),
+      ...(partial && { partial: true as const }),
       ...(reason === "parts" && parts ? { parts } : {}),
     });
   }
