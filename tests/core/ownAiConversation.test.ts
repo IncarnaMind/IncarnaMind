@@ -89,6 +89,7 @@ const TIMETABLE = "On Tuesday the ferry runs at 07:10 and 18:40.";
 /** What the tests call of the command line's connection, on either protocol. */
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
+  listTools(): Promise<{ tools: { name: string; outputSchema?: unknown }[] }>;
 }
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
@@ -697,9 +698,18 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const rand = random(3970);
     const reports = Array.from({ length: 13 }, (_, at) => terminalReport(at, rand)).join("\n\n");
     const states: string[] = [];
+    let listed: { id: string; parts?: number; tokens?: number }[] = [];
+    let described = "";
     const run = runner(async (agent, request) => {
       const folderId = request.prompt.match(/\(folderId: ([^)]+)\)/)?.[1];
       const plan = request.prompt.match(/with read_passages and plan ([a-z0-9]+)/)?.[1];
+      listed = structured<{ folders: typeof listed }>(
+        await agent.callTool({ name: "list_minds", arguments: {} }),
+      ).folders;
+      const { tools } = await agent.listTools();
+      described = JSON.stringify(
+        tools.find((each) => each.name.endsWith("list_minds"))?.outputSchema,
+      );
       const first = structured<{ documents: { state: string }[] }>(
         await agent.callTool({ name: "read_passages", arguments: { folderId, part: 1, plan } }),
       );
@@ -736,6 +746,14 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     );
     expect(tokensSaid(lines[0])).toBeGreaterThanOrEqual(140_000);
     const parts = Number(lines[0]?.match(/in (\d+) parts/)?.[1]);
+    const folder = listed.find((each) => each.id === harbourId);
+    expect(folder?.parts).toBe(parts);
+    expect(
+      Math.abs((folder?.tokens ?? 0) - tokensSaid(lines[0])) / tokensSaid(lines[0]),
+    ).toBeLessThan(0.05);
+    expect(described).toContain(
+      "for a request over all of it, ask for every part at once, or from 140,000 tokens a few at a time and say in the answer which parts were not read.",
+    );
     expect(states).toEqual(
       asks.map(() =>
         translate("en", "agents.read.state.laterBeyond", {
@@ -757,7 +775,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   it("says why a Folder too large to count has no parts, and its parts don't ask to be read all first", async () => {
     const rand = random(3970);
     const reports = Array.from({ length: 80 }, (_, at) => terminalReport(at, rand)).join("\n\n");
-    let listed: { id: string; parts?: number; noParts?: string }[] = [];
+    let listed: { id: string; parts?: number; tokens?: number; noParts?: string }[] = [];
     const states: string[] = [];
     let parts = 0;
     const run = runner(async (agent, request) => {
@@ -790,6 +808,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     );
     const folder = listed.find((each) => each.id === harbourId);
     expect(folder?.parts).toBeUndefined();
+    expect(folder?.tokens).toBeUndefined();
     expect(folder?.noParts).toBe(translate("en", "agents.list.noParts"));
     expect(parts).toBeGreaterThan(2);
     expect(states).toEqual([

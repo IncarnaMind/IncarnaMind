@@ -571,6 +571,8 @@ export interface AgentMindList {
      * once the Folders listed before it took all the text a listing weighs.
      */
     parts?: number;
+    /** With `parts`: their whole text's size in tokens, by the estimate. */
+    tokens?: number;
     /** The plan those parts are read from, with `cited`, when there are two or more (#3970). */
     plan?: string;
     /** Why there are no `parts` though Documents are read: too much to count here (#3970). */
@@ -2056,8 +2058,8 @@ export interface PartPlan {
   ends: ReadonlyMap<string, { position: number; chars: number }>;
   /** The split Documents a part has named as changed before it: each once a plan. */
   reread: Set<string>;
-  /** Its whole text is `ONE_READ_TOKENS` or more: its parts are read a few at a time. */
-  beyondOneRead: boolean;
+  /** Its whole text's size by the estimate: from `ONE_READ_TOKENS` its parts are read a few at a time. */
+  tokens: number;
 }
 
 /** Parts of a plan, `from` to `to`. */
@@ -2069,7 +2071,7 @@ interface PartRange {
 /** Later parts of the plan named by `plan`, which hold the rest of a Document. */
 interface LaterParts extends PartRange {
   plan: string;
-  /** As the plan's `beyondOneRead`: an answer may go without them, and says so. */
+  /** The plan's whole text is `ONE_READ_TOKENS` or more: an answer may go without them, and says so. */
   beyondOneRead: boolean;
 }
 
@@ -3653,7 +3655,7 @@ export function createAgentAccess(
             from: laterFrom,
             to: laterTo,
             plan,
-            beyondOneRead: planNamed(plan)?.beyondOneRead === true,
+            beyondOneRead: (planNamed(plan)?.tokens ?? 0) >= ONE_READ_TOKENS,
           }
         : undefined;
     const live = deps.passage(from);
@@ -3864,7 +3866,7 @@ export function createAgentAccess(
         split,
         ends,
         reread: new Set(),
-        beyondOneRead: tokens >= ONE_READ_TOKENS,
+        tokens,
       },
       chars,
       tokens,
@@ -4067,7 +4069,7 @@ export function createAgentAccess(
       ...new Set(segments.map((each) => each.documentId).filter((id) => !present.has(id))),
     ].flatMap((id) => using.names.get(id) ?? []);
     const laterIn = (range: PartRange | undefined) =>
-      range && { ...range, plan: using.handle, beyondOneRead: using.beyondOneRead };
+      range && { ...range, plan: using.handle, beyondOneRead: using.tokens >= ONE_READ_TOKENS };
     // A Document's last segment reads to its end as it is now, so one written to or spoken into
     // since the plan comes whole, as far as the part has room; one no longer asked for is left
     // out, one not read now is unread.
@@ -8159,6 +8161,7 @@ export function createAgentAccess(
           // One part is read whole without a plan; more are each read with theirs.
           const told = (plan: PartPlan) => ({
             parts: plan.plan.length,
+            tokens: plan.tokens,
             ...(plan.plan.length > 1 && { plan: plan.handle }),
             ...said,
           });
