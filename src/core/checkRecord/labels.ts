@@ -1,10 +1,11 @@
 import { SENTENCE_RESULT_LABELS } from "../../shared/claimChecks";
+import type { HeadVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import type { CitationCheck, RecordCiteResult, SignOffNow } from "../api";
 import type { ModelDescription, ModelPlace } from "../chatModelNames";
 import type { Language } from "../language";
-import type { RecordCiteItem, RecordItem, TextOrigin } from "./read";
+import type { PartCheck, RecordCiteItem, RecordItem, TextOrigin } from "./read";
 import { recordCiteTranslatorFor } from "./strings";
 
 export type Translator = (key: MessageKey, params?: MessageParams) => string;
@@ -25,10 +26,16 @@ const CITATION_RESULTS: Readonly<Record<CitationCheck | "gone", MessageKey>> = {
   checking: "aiStatement.citations.checking",
 };
 
+const HEAD_WORDS: Readonly<Record<HeadVerdictWord, MessageKey>> = {
+  overstated: "claim.why.overstated",
+  "partly-supported": "claim.why.partly-supported",
+  "units-may-differ": "claim.why.unitsMayDiffer",
+};
+
 /** A result's words match the card's own verdict words, from existing strings. */
 export function resultKey(item: RecordItem): MessageKey {
   if (item.kind === "sentence") {
-    if (item.verdictWord) return `claim.why.${item.verdictWord}`;
+    if (item.verdictWord) return HEAD_WORDS[item.verdictWord];
     return SENTENCE_RESULT_LABELS[item.result];
   }
   return CITATION_RESULTS[item.result];
@@ -68,8 +75,9 @@ export const ORIGIN_LABELS: Readonly<Record<TextOrigin, MessageKey>> = {
   other: "checkRecord.origin.other",
 };
 
-export const KIND_LABELS: Readonly<Record<RecordItem["kind"], MessageKey>> = {
+export const KIND_LABELS: Readonly<Record<RecordItem["kind"] | "part", MessageKey>> = {
   sentence: "checkRecord.kind.sentence",
+  part: "checkRecord.kind.part",
   citation: "checkRecord.kind.citation",
 };
 
@@ -100,6 +108,17 @@ export function checkedBy(
   return model
     ? { name: model.name, place: placeText(model.place, t) }
     : { name: t("checkRecord.notRecorded"), place: null };
+}
+
+export function partCheckerOf(
+  check: PartCheck | null,
+  t: Translator,
+): { name: string; place: string | null; at: string | null } | null {
+  if (!check) return null;
+  const { model, at } = check;
+  return model
+    ? { name: model.name, place: placeText(model.place, t), at }
+    : { name: t("checkRecord.notRecorded"), place: null, at };
 }
 
 /**

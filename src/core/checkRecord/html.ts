@@ -11,6 +11,7 @@ import {
   checkersOf,
   KIND_LABELS,
   ORIGIN_LABELS,
+  partCheckerOf,
   personCheck,
   recordCiteResultLabel,
   recordTime,
@@ -19,7 +20,7 @@ import {
   type Translator,
   translatorFor,
 } from "./labels";
-import type { RecordCiteItem, RecordDocument, RecordItem } from "./read";
+import type { RecordCiteItem, RecordDocument, RecordItem, SentencePartItem } from "./read";
 import { shapeOf } from "./shapes";
 import { recordCiteTranslatorFor } from "./strings";
 
@@ -248,6 +249,44 @@ function renderFigures(
   ].join("");
 }
 
+function renderPart(part: SentencePartItem, context: RenderContext): string {
+  const { t, language } = context;
+  const quoteLabel = t("checkRecord.column.quote");
+  const source = evidenceDetails(part.evidence, quoteLabel, false, context);
+  const more = (part.moreEvidence ?? []).flatMap((extra) => {
+    const details = evidenceDetails(extra, quoteLabel, false, context);
+    return [details.document, details.passage, details.file];
+  });
+  const by = partCheckerOf(part.check, t);
+  const checked = by
+    ? detail(
+        t("checkRecord.checkedBy"),
+        [
+          escapeHtml(
+            by.place === null
+              ? by.name
+              : t("checkRecord.modelAt", { name: by.name, place: by.place }),
+          ),
+          ...(by.at ? [escapeHtml(recordTime(by.at, language, t))] : []),
+        ].join(" · "),
+      )
+    : null;
+  const says = part.supported ? null : part.says;
+  return [
+    '<li class="record-part">',
+    `<p class="record-detail"><b>${escapeHtml(t(part.resultKey))}</b> · ${escapeHtml(t(KIND_LABELS.part))} · ${escapeHtml(part.text)}</p>`,
+    ...present([
+      source.document,
+      source.passage,
+      says ? detail(t("checkRecord.column.says"), escapeHtml(says)) : null,
+      source.file,
+      ...more,
+      checked,
+    ]),
+    "</li>",
+  ].join("");
+}
+
 function renderItem(each: RecordItem, context: RenderContext): string {
   const { t, language } = context;
   const quoteLabel = t("checkRecord.column.quote");
@@ -259,6 +298,10 @@ function renderItem(each: RecordItem, context: RenderContext): string {
           return [details.document, details.passage, details.file];
         })
       : [];
+  const parts =
+    each.kind === "sentence" && each.parts && each.parts.length > 0
+      ? `<ul class="record-parts">${each.parts.map((part) => renderPart(part, context)).join("")}</ul>`
+      : null;
   const says = shownSays(each);
   const person =
     each.kind === "citation"
@@ -274,6 +317,7 @@ function renderItem(each: RecordItem, context: RenderContext): string {
       says ? detail(t("checkRecord.column.says"), escapeHtml(says)) : null,
       source.file,
       ...more,
+      parts,
       checkerDetails(each, context),
       person ? detail(t("checkRecord.column.person"), escapeHtml(person)) : null,
     ]),

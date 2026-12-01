@@ -5606,6 +5606,7 @@ export const en = {
   "checkRecord.models.one": "{model}, 1 sentence check",
   "checkRecord.models.other": "{model}, {count} sentence checks",
   "checkRecord.kind.sentence": "Sentence",
+  "checkRecord.kind.part": "Part",
   "checkRecord.kind.citation": "Citation",
   "checkRecord.sentences.heading": "Sentences checked against the Documents ({count})",
   "checkRecord.sentences.none": "No sentence has been checked.",

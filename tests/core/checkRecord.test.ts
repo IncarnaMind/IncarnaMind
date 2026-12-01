@@ -1697,6 +1697,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const csv = readFileSync(join(out, "Check record – All verdicts.csv"), "utf8");
     const rows = recordRows(csv).filter((row) => row.Kind === "Sentence");
     const rowFor = (sentence: string) => rows.find((row) => row.Sentence === sentence);
+    const rowsFor = (sentence: string) => rows.filter((row) => row.Sentence === sentence);
 
     const sizeA = String(statSync(fileA).size);
     const sizeB = String(statSync(fileB).size);
@@ -1713,17 +1714,29 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "What it says": "",
       Model: "Claude Code",
     });
-    expect(rowFor(outOverstated)).toMatchObject({
-      Result: "Overstated",
-      Document: "TidesA; TidesB",
-      File: `${basename(fileA)}; ${basename(fileB)}`,
-      "Size (bytes)": `${sizeA}; ${sizeB}`,
-      "SHA-256": `${shaA}; ${shaB}`,
-      Quote: `${TIDE_A}; ${TIDE_B}`,
-      "What it says":
-        "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
-      Model: "Claude Code",
-    });
+    expect(rowsFor(outOverstated)).toMatchObject([
+      {
+        Result: "Overstated",
+        Document: "TidesA",
+        File: basename(fileA),
+        "Size (bytes)": sizeA,
+        "SHA-256": shaA,
+        Quote: TIDE_A,
+        "What it says":
+          "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
+        Model: "Claude Code",
+      },
+      {
+        Result: "Overstated",
+        Document: "TidesB",
+        File: basename(fileB),
+        "Size (bytes)": sizeB,
+        "SHA-256": shaB,
+        Quote: TIDE_B,
+        "What it says": "",
+        Model: "",
+      },
+    ]);
     expect(rowFor(outPartly)).toMatchObject({
       Result: "Partly supported",
       Document: "TidesB",
@@ -1749,13 +1762,26 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       "What it says": "TidesB states 0.9 metres, not 9 metres.",
       Model: "Claude Code",
     });
-    expect(rowFor(outOwnView)).toMatchObject({
-      Result: "Writer’s own view",
-      Document: "TidesA; TidesB",
-      Quote: `${TIDE_A}; ${TIDE_B}`,
-      "What it says": "Guidance for passengers drawing on the 2.4 m and 0.9 m tidal rises.",
-      Model: "Claude Code",
-    });
+    expect(rowsFor(outOwnView)).toMatchObject([
+      {
+        Result: "Writer’s own view",
+        Document: "TidesA",
+        File: basename(fileA),
+        "Size (bytes)": sizeA,
+        Quote: TIDE_A,
+        "What it says": "Guidance for passengers drawing on the 2.4 m and 0.9 m tidal rises.",
+        Model: "Claude Code",
+      },
+      {
+        Result: "Writer’s own view",
+        Document: "TidesB",
+        File: basename(fileB),
+        "Size (bytes)": sizeB,
+        Quote: TIDE_B,
+        "What it says": "",
+        Model: "",
+      },
+    ]);
     expect(rowFor(outLibrary)).toMatchObject({
       Result: "Not checked",
       Document: "",
@@ -2044,5 +2070,700 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     const body = printed[0]?.body ?? "";
     expect(body).not.toContain("Old stored note confirming spring tides.");
     expect(body).toContain("Tides says spring tides happen at new moon.");
+  });
+
+  // protects=a two-part sentence's head carries the card's own head verdict word from check.unsupported (never borrowing a child part's word), each part exports its own Part row with its own word, reason and Passage, and check_mind returns the head word with a reach-gated parts list (#3973); fails_when=head verdict word is pulled from part B, part reasons cross to the head, or check_mind returns "overstated" at the head instead of parts.
+  test("multi-part sentence uses the card's head word and exports each part on its own row and in check_mind", async () => {
+    const { printed, printer } = fakePrinter();
+    const sources = await createTempDataFolder();
+    const out = await createTempDataFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      now: manualClock(NOW).now,
+      printer,
+    });
+    const file = await writeSourceFile(sources, "Tides.txt", QUOTE);
+    const [tides] = (await addAndProcess(core, [file])) as [Document];
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    const folder = await core.createLibraryGroup({ name: "Coast", description: "" });
+    await core.assignDocumentGroup(tides.id, folder.id);
+    await core.setOutputLocation(out);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const call = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+      const res = (await agent.callTool({ name, arguments: args })) as {
+        isError?: boolean;
+        structuredContent?: unknown;
+        content?: { text?: string }[];
+      };
+      expect(res.isError ?? false, res.content?.[0]?.text).toBe(false);
+      return res.structuredContent as T;
+    };
+
+    const partA = "Dolphins pass the breakwater";
+    const partB = "spring tides flood every berth";
+    const sentence = `${partA} and ${partB}.`;
+    const created = await call<{ mindId: string }>("create_mind", {
+      title: "Two parts",
+      folderId: folder.id,
+      markdown: sentence,
+    });
+    const tidesEvidence = {
+      passageId: "p-1",
+      documentId: tides.id,
+      documentName: "Tides",
+      contentHash: tides.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: QUOTE,
+      check: "found" as const,
+      checkReason: null,
+    };
+    const mark: ClaimCheckAttributes = {
+      ...checked(tides, sentence, "unsupported", localModel, {
+        scope: { folderId: folder.id, widened: false },
+        evidence: null,
+        says: null,
+        unsupported: {
+          word: "not-found",
+          reason: "No Document mentions dolphins.",
+          covered: null,
+          uncovered: null,
+          found: true,
+        },
+        parts: [
+          {
+            ...pendingPart({ span: { start: 0, end: partA.length }, kind: "fact" }),
+            verdict: "unsupported",
+            evidence: [],
+            unsupported: {
+              word: "not-found",
+              reason: "No Document mentions dolphins.",
+              covered: null,
+              uncovered: null,
+            },
+            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+          },
+          {
+            ...pendingPart({
+              span: { start: partA.length + 5, end: sentence.length - 1 },
+              kind: "fact",
+            }),
+            verdict: "unsupported",
+            evidence: [tidesEvidence],
+            unsupported: {
+              word: "overstated",
+              reason: "Tides says spring tides happen at new moon, not that every berth floods.",
+              covered: null,
+              uncovered: null,
+              found: true,
+            },
+            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+          },
+        ],
+      }),
+    };
+    const client = await connectToMind(core, created.mindId);
+    writeMind(client, [
+      paragraph(randomUUID(), text(sentence, { type: "claimCheck", attrs: mark })),
+    ]);
+    await client.settled();
+
+    const saved = await core.saveCheckRecord(created.mindId);
+    if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+    const csvName = `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`;
+    const csv = readFileSync(join(out, csvName), "utf8");
+    const rows = recordRows(csv);
+    expect(rows).toMatchObject([
+      {
+        Kind: "Sentence",
+        Sentence: sentence,
+        Result: "Unsupported",
+        Document: "",
+        Quote: "",
+        "What it says": "",
+      },
+      {
+        Kind: "Part",
+        Sentence: partA,
+        Result: "Not found",
+        Document: "",
+        Quote: "",
+        "What it says": "No Document mentions dolphins.",
+      },
+      {
+        Kind: "Part",
+        Sentence: partB,
+        Result: "Overstated",
+        Document: "Tides",
+        Quote: QUOTE,
+        "What it says": "Tides says spring tides happen at new moon, not that every berth floods.",
+      },
+    ]);
+    expect(summaryOf(csv).get("Sentences")).toBe("Unsupported 1");
+
+    const body = printed[0]?.body ?? "";
+    expect(body).toContain("Unsupported</b> · Sentence");
+    expect(body).toContain("Not found</b> · Part");
+    expect(body).toContain("Overstated</b> · Part");
+
+    const mindChecked = await call<{
+      claims: {
+        sentence: string;
+        result: string;
+        says: string | null;
+        document: string | null;
+        parts?: { word: string; says: string | null; document: string | null }[];
+      }[];
+    }>("check_mind", { mindId: created.mindId });
+    expect(mindChecked.claims).toEqual([
+      expect.objectContaining({
+        sentence,
+        result: "unsupported",
+        says: null,
+        document: null,
+        parts: [
+          { word: "not-found", says: null, document: null },
+          {
+            word: "overstated",
+            says: "Tides says spring tides happen at new moon, not that every berth floods.",
+            document: "Tides",
+          },
+        ],
+      }),
+    ]);
+
+    await core.updateSettings({ user: { language: "zh-CN" } });
+    const zhSaved = await core.saveCheckRecord(created.mindId);
+    if (zhSaved.status !== "saved") throw new Error(`Not saved: ${zhSaved.status}`);
+    const zhCsv = readFileSync(
+      join(out, `${zhSaved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    expect(recordRows(zhCsv).map((row) => [row.类型, row.核对结果])).toEqual([
+      ["句子", "无依据"],
+      ["部分", "未找到"],
+      ["部分", "夸大"],
+    ]);
+
+    await agent.close();
+  });
+
+  // protects=a supported part's workedOut line never crosses to the sentence head, to another unsupported part, or to check_mind (#3973); fails_when=workedOut from part A appears under "What it says" on the head, on part B, or in check_mind.
+  test("a supported part's workedOut never crosses to the head or an unsupported part", async () => {
+    const { printed, printer } = fakePrinter();
+    const sources = await createTempDataFolder();
+    const out = await createTempDataFolder();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      now: manualClock(NOW).now,
+      printer,
+    });
+    const file = await writeSourceFile(sources, "Tides.txt", QUOTE);
+    const [tides] = (await addAndProcess(core, [file])) as [Document];
+    const [provider] = await core.listChatProviders();
+    if (!provider) throw new Error("Missing provider");
+    const localModel = { providerId: provider.id, modelId: "local-model" };
+    const folder = await core.createLibraryGroup({ name: "Coast", description: "" });
+    await core.assignDocumentGroup(tides.id, folder.id);
+    await core.setOutputLocation(out);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const call = async <T>(name: string, args: Record<string, unknown>): Promise<T> => {
+      const res = (await agent.callTool({ name, arguments: args })) as {
+        isError?: boolean;
+        structuredContent?: unknown;
+        content?: { text?: string }[];
+      };
+      expect(res.isError ?? false, res.content?.[0]?.text).toBe(false);
+      return res.structuredContent as T;
+    };
+
+    const partA = "Spring tides come at new moon";
+    const partB = "whales sing in the harbour";
+    const sentence = `${partA} and ${partB}.`;
+    const created = await call<{ mindId: string }>("create_mind", {
+      title: "No cross reason",
+      folderId: folder.id,
+      markdown: sentence,
+    });
+    const tidesEvidence = {
+      passageId: "p-1",
+      documentId: tides.id,
+      documentName: "Tides",
+      contentHash: tides.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: QUOTE,
+      check: "found" as const,
+      checkReason: null,
+    };
+    const mark: ClaimCheckAttributes = {
+      ...checked(tides, sentence, "unsupported", localModel, {
+        scope: { folderId: folder.id, widened: false },
+        evidence: null,
+        says: null,
+        unsupported: { reason: null, covered: null, uncovered: null, found: true },
+        parts: [
+          {
+            ...pendingPart({ span: { start: 0, end: partA.length }, kind: "fact" }),
+            verdict: "supported",
+            evidence: [tidesEvidence],
+            workedOut: "Working of part A only.",
+            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+          },
+          {
+            ...pendingPart({
+              span: { start: partA.length + 5, end: sentence.length - 1 },
+              kind: "fact",
+            }),
+            verdict: "unsupported",
+            evidence: [],
+            unsupported: { reason: null, covered: null, uncovered: null, found: true },
+            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+          },
+        ],
+      }),
+    };
+    const client = await connectToMind(core, created.mindId);
+    writeMind(client, [
+      paragraph(randomUUID(), text(sentence, { type: "claimCheck", attrs: mark })),
+    ]);
+    await client.settled();
+
+    const saved = await core.saveCheckRecord(created.mindId);
+    if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+    const csv = readFileSync(
+      join(out, `${saved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+      "utf8",
+    );
+    const rows = recordRows(csv);
+    expect(rows).toMatchObject([
+      { Kind: "Sentence", Sentence: sentence, Result: "Unsupported", "What it says": "" },
+      { Kind: "Part", Sentence: partA, Result: "Supported", Document: "Tides", "What it says": "" },
+      { Kind: "Part", Sentence: partB, Result: "Unsupported", Document: "", "What it says": "" },
+    ]);
+    expect(csv).not.toContain("Working of part A only.");
+    expect(printed[0]?.body ?? "").not.toContain("Working of part A only.");
+
+    const mindChecked = await call<{
+      claims: {
+        sentence: string;
+        result: string;
+        says: string | null;
+        parts?: { word: string; says: string | null; document: string | null }[];
+      }[];
+    }>("check_mind", { mindId: created.mindId });
+    expect(mindChecked.claims).toEqual([
+      expect.objectContaining({
+        sentence,
+        result: "unsupported",
+        says: null,
+        parts: [
+          { word: "supported", says: null, document: "Tides" },
+          { word: "unsupported", says: null, document: null },
+        ],
+      }),
+    ]);
+
+    await agent.close();
+  });
+
+  // protects=multiple Passages under one sentence or part export as separate CSV rows with numeric sizes and lossless fields even when file names and quotes contain "; " (#3973); fails_when=csv.ts joins multiple Passages with "; ".
+  test("exports multiple Passages as separate CSV rows without joining on semicolons", async () => {
+    const setup = await setUp({ printer: fakePrinter().printer });
+    const sources = await createTempDataFolder();
+    const gullsQuote = "Gulls nest on the west cliff; terns nest on the spit.";
+    const gullsFile = await writeSourceFile(sources, "Gulls; Terns.txt", gullsQuote);
+    const [gulls] = (await addAndProcess(setup.core, [gullsFile])) as [Document];
+    const sentence = "Seabirds nest around the harbour during spring tides.";
+    const citeGulls = {
+      passageId: "p-gulls",
+      documentId: gulls.id,
+      documentName: "Gulls; Terns",
+      contentHash: gulls.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: gullsQuote,
+      check: "found" as const,
+      checkReason: null,
+    };
+    const citeTides = {
+      passageId: "p-tides",
+      documentId: setup.tides.id,
+      documentName: "Tides",
+      contentHash: setup.tides.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: QUOTE,
+      check: "found" as const,
+      checkReason: null,
+    };
+    const mark: ClaimCheckAttributes = {
+      ...checked(gulls, sentence, "unsupported", setup.localModel, {
+        scope: { folderId: setup.folderId, widened: false },
+        evidence: null,
+        says: null,
+        unsupported: {
+          word: "overstated",
+          reason: "Neither Document links seabird nesting to spring tides.",
+          covered: null,
+          uncovered: null,
+          found: true,
+        },
+        versions: [
+          { documentId: gulls.id, contentHash: gulls.contentHash },
+          { documentId: setup.tides.id, contentHash: setup.tides.contentHash },
+        ],
+        parts: [
+          {
+            ...pendingPart({ span: { start: 0, end: sentence.length }, kind: "fact" }),
+            verdict: "unsupported",
+            evidence: [citeGulls, citeTides],
+            restsOnEveryQuote: true,
+            unsupported: {
+              word: "overstated",
+              reason: "Neither Document links seabird nesting to spring tides.",
+              covered: null,
+              uncovered: null,
+              found: true,
+            },
+            versions: [
+              { documentId: gulls.id, contentHash: gulls.contentHash },
+              { documentId: setup.tides.id, contentHash: setup.tides.contentHash },
+            ],
+          },
+        ],
+      }),
+    };
+    writeMind(setup.client, [
+      paragraph(randomUUID(), text(sentence, { type: "claimCheck", attrs: mark })),
+    ]);
+    await setup.client.settled();
+
+    const csv = readFileSync((await saveRecord(setup, "csv")).path, "utf8");
+    const rows = recordRows(csv);
+    expect(rows).toMatchObject([
+      {
+        Kind: "Sentence",
+        Sentence: sentence,
+        Result: "Overstated",
+        Document: "Gulls; Terns",
+        File: "Gulls; Terns.txt",
+        "Size (bytes)": String(statSync(gullsFile).size),
+        Quote: gullsQuote,
+        "What it says": "Neither Document links seabird nesting to spring tides.",
+        Model: "local-model",
+      },
+      {
+        Kind: "Sentence",
+        Sentence: sentence,
+        Result: "Overstated",
+        Document: "Tides",
+        File: basename(setup.file),
+        "Size (bytes)": String(statSync(setup.file).size),
+        Quote: QUOTE,
+        "What it says": "",
+        Model: "",
+      },
+    ]);
+  });
+
+  // protects=needsRecheck (deleted/changed Document) and changed (edited sentence) stay on check.evidence and check.says only with no fallback to part Passages or reasons and no Part rows (#3973); fails_when=stale or edited sentences pull Passages or reasons from parts.
+  test("needsRecheck and changed stay on check.evidence and check.says with no fallback or part rows", async () => {
+    const setup = await setUp();
+    const { client, tides, localModel, folderId } = setup;
+    const staleSentence = "Harbour tides flood the pier and close the road.";
+    const editedBefore = "Spring tides reach three metres and flood the quay.";
+    const editedAfter = "Spring tides reach four metres and flood the quay.";
+    const citeTides = {
+      passageId: "p-1",
+      documentId: tides.id,
+      documentName: "Tides",
+      contentHash: tides.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: QUOTE,
+      check: "found" as const,
+      checkReason: null,
+    };
+    const makeMark = (textValue: string): ClaimCheckAttributes => {
+      const splitAt = textValue.indexOf(" and ");
+      return {
+        ...checked(tides, textValue, "unsupported", localModel, {
+          scope: { folderId, widened: false },
+          evidence: null,
+          says: null,
+          unsupported: {
+            word: "partly-supported",
+            reason: "Old part reason that should not show on stale check.",
+            covered: "Spring tides",
+            uncovered: "flood the pier",
+            found: true,
+            quoted: citeTides,
+          },
+          parts: [
+            {
+              ...pendingPart({ span: { start: 0, end: splitAt }, kind: "fact" }),
+              verdict: "unsupported",
+              evidence: [],
+              unsupported: {
+                word: "partly-supported",
+                reason: "Old part reason that should not show on stale check.",
+                covered: "Spring tides",
+                uncovered: "flood the pier",
+                found: true,
+                quoted: citeTides,
+              },
+              versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+            },
+            {
+              ...pendingPart({
+                span: { start: splitAt + 5, end: textValue.length - 1 },
+                kind: "fact",
+              }),
+              verdict: "unsupported",
+              evidence: [citeTides],
+              unsupported: {
+                reason: "Second part reason.",
+                covered: null,
+                uncovered: null,
+                found: true,
+              },
+              versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+            },
+          ],
+        }),
+      };
+    };
+    writeMind(client, [
+      paragraph(
+        randomUUID(),
+        text(staleSentence, { type: "claimCheck", attrs: makeMark(staleSentence) }),
+      ),
+      paragraph(
+        randomUUID(),
+        text(editedAfter, { type: "claimCheck", attrs: makeMark(editedBefore) }),
+      ),
+    ]);
+    await client.settled();
+
+    // First check the edited sentence while Tides still exists: result is Edited since check with no fallback.
+    const beforeDelete = recordRows(readFileSync((await saveRecord(setup, "csv")).path, "utf8"));
+    expect(beforeDelete.filter((row) => row.Sentence === editedAfter)).toEqual([
+      expect.objectContaining({
+        Kind: "Sentence",
+        Sentence: editedAfter,
+        Result: "Changed since checked",
+        Document: "",
+        Quote: "",
+        "What it says": "",
+      }),
+    ]);
+
+    // Delete Tides so the unedited sentence becomes Needs re-check: still no fallback and no Part rows.
+    await setup.core.deleteDocument(tides.id);
+    const afterDelete = recordRows(readFileSync((await saveRecord(setup, "csv")).path, "utf8"));
+    expect(afterDelete.filter((row) => row.Kind === "Part")).toEqual([]);
+    expect(afterDelete.find((row) => row.Sentence === staleSentence)).toMatchObject({
+      Kind: "Sentence",
+      Result: "Needs re-check",
+      Document: "",
+      File: "",
+      Quote: "",
+      "What it says": "",
+    });
+  });
+
+  // protects=a Passage reached via fallback on a part with restsOnPassage suppresses its line as a Quote, matching the card (#3973); fails_when=restsOnPassage only suppresses quote on check.evidence.
+  test("suppresses quote on a restsOnPassage fallback Passage", async () => {
+    const { printed, printer } = fakePrinter();
+    const setup = await setUp({ printer });
+    const { client, tides, localModel, folderId } = setup;
+    const sentence = "The harbour rules require reporting spring tides.";
+    const citeTides = {
+      passageId: "p-1",
+      documentId: tides.id,
+      documentName: "Tides",
+      contentHash: tides.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: QUOTE,
+      check: "found" as const,
+      checkReason: null,
+    };
+    const mark: ClaimCheckAttributes = {
+      ...checked(tides, sentence, "unsupported", localModel, {
+        scope: { folderId, widened: false },
+        evidence: null,
+        says: null,
+        unsupported: {
+          word: "overstated",
+          reason: "Tides describes spring tides without stating a reporting rule.",
+          covered: null,
+          uncovered: null,
+          found: true,
+        },
+        parts: [
+          {
+            ...pendingPart({ span: { start: 0, end: sentence.length }, kind: "fact" }),
+            verdict: "unsupported",
+            evidence: [citeTides],
+            restsOnPassage: true,
+            unsupported: {
+              word: "overstated",
+              reason: "Tides describes spring tides without stating a reporting rule.",
+              covered: null,
+              uncovered: null,
+              found: true,
+            },
+            versions: [{ documentId: tides.id, contentHash: tides.contentHash }],
+          },
+        ],
+      }),
+    };
+    writeMind(client, [
+      paragraph(randomUUID(), text(sentence, { type: "claimCheck", attrs: mark })),
+    ]);
+    await client.settled();
+
+    const csv = readFileSync((await saveRecord(setup, "csv")).path, "utf8");
+    await saveRecord(setup, "pdf");
+    expect(recordRows(csv)[0]).toMatchObject({
+      Document: "Tides",
+      Quote: "",
+      "What it says": "Tides describes spring tides without stating a reporting rule.",
+    });
+    expect(printed[0]?.body ?? "").not.toContain(`“${QUOTE}”`);
+  });
+
+  // protects=a walled Passage in the User's own export shows "Kept inside {folder}" rather than reading as if it rested on nothing or leaking the Document, a walled own-view sentence does not falsely claim "The Documents hold nothing on it", and an outside agent sees neither the Document nor the walled folder name (#3973); fails_when=hasPassages is counted after wall hiding, a walled export row is blank, or an outside reader sees the walled folder name.
+  test("marks walled Passages as Kept inside their Folder for the User without false own-view text or outside leaks", async () => {
+    const setup = await setUp();
+    const { client, tides, localModel, folderId } = setup;
+    const sources = await createTempDataFolder();
+    const [walledDoc] = (await addAndProcess(setup.core, [
+      await writeSourceFile(sources, "Secret.txt", "Private harbour revenue was £9 million."),
+    ])) as [Document];
+    const ownViewSentence = "Harbour fees should rise next year.";
+    const supportedSentence = "Harbour revenue was £9 million.";
+    const citeWalled = {
+      passageId: "p-walled",
+      documentId: walledDoc.id,
+      documentName: "Secret",
+      contentHash: walledDoc.contentHash,
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Private harbour revenue was £9 million.",
+      check: "found" as const,
+      checkReason: null,
+    };
+    const ownViewMark: ClaimCheckAttributes = {
+      ...checked(walledDoc, ownViewSentence, "unsupported", localModel, {
+        scope: { folderId, widened: false },
+        evidence: null,
+        says: null,
+        unsupported: { word: "own-view", reason: null, covered: null, uncovered: null },
+        parts: [
+          {
+            ...pendingPart({ span: { start: 0, end: ownViewSentence.length }, kind: "fact" }),
+            verdict: "unsupported",
+            evidence: [citeWalled],
+            unsupported: { word: "own-view", reason: null, covered: null, uncovered: null },
+            versions: [{ documentId: walledDoc.id, contentHash: walledDoc.contentHash }],
+          },
+        ],
+      }),
+    };
+    const supportedMark: ClaimCheckAttributes = {
+      ...checked(walledDoc, supportedSentence, "supported", localModel, {
+        scope: { folderId, widened: false },
+        evidence: citeWalled,
+        says: null,
+      }),
+    };
+    writeMind(client, [
+      paragraph(randomUUID(), text(ownViewSentence, { type: "claimCheck", attrs: ownViewMark })),
+      paragraph(
+        randomUUID(),
+        text(supportedSentence, { type: "claimCheck", attrs: supportedMark }),
+      ),
+    ]);
+    await client.settled();
+
+    const docs = await setup.core.listDocuments();
+    const readWith = (language: "en" | "zh-CN", reach: ReadonlySet<string> | null) =>
+      readRecord({
+        fragment: client.blocks,
+        language,
+        documents: docs,
+        kept: [],
+        folderId,
+        title: "",
+        t: translatorFor(language),
+        model: () => null,
+        readQuote: (attrs) => attrs.quote ?? null,
+        personId: null,
+        reach,
+        keptInside: (id) => (id === walledDoc.id ? "Private Folder" : null),
+      });
+
+    const userEn = readWith("en", null);
+    expect(userEn.sentences[0]).toMatchObject({
+      result: "ownView",
+      says: null,
+      judgedOn: null,
+      evidence: {
+        name: "Kept inside Private Folder",
+        file: null,
+        deleted: false,
+        size: null,
+        sha256: null,
+        location: null,
+        quote: null,
+      },
+    });
+    expect(userEn.sentences[1]).toMatchObject({
+      result: "supported",
+      judgedOn: null,
+      evidence: {
+        name: "Kept inside Private Folder",
+        file: null,
+        deleted: false,
+        size: null,
+        sha256: null,
+        location: null,
+        quote: null,
+      },
+    });
+    expect(JSON.stringify(userEn)).not.toContain("Secret");
+    expect(JSON.stringify(userEn)).not.toContain("Private harbour revenue");
+    expect(JSON.stringify(userEn)).not.toContain("hold nothing on it");
+
+    const userZh = readWith("zh-CN", null);
+    expect(userZh.sentences[0]?.evidence?.name).toBe("仅在“Private Folder”内使用");
+    expect(userZh.sentences[0]?.says).toBeNull();
+
+    // Outside reader: never leaks Secret OR the walled folder's name.
+    const outside = readWith("en", new Set([tides.id]));
+    expect(JSON.stringify(outside)).not.toContain("Secret");
+    expect(JSON.stringify(outside)).not.toContain("Private Folder");
   });
 });

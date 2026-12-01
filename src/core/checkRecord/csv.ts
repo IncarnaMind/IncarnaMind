@@ -8,6 +8,7 @@ import {
   checkersOf,
   KIND_LABELS,
   ORIGIN_LABELS,
+  partCheckerOf,
   personCheck,
   recordCiteResultLabel,
   resultKey,
@@ -15,7 +16,7 @@ import {
   type Translator,
   translatorFor,
 } from "./labels";
-import type { RecordCiteItem, RecordDocument, RecordItem } from "./read";
+import type { RecordCiteItem, RecordDocument, RecordItem, SentencePartItem } from "./read";
 import { type RecordCiteTranslator, recordCiteTranslatorFor } from "./strings";
 
 const COLUMNS: readonly MessageKey[] = [
@@ -71,49 +72,93 @@ function checkerCells(item: RecordItem, t: Translator): (string | null)[] {
   ];
 }
 
-function evidenceCells(
-  evidences: readonly RecordDocument[],
-  t: Translator,
-): (string | number | null)[] {
-  if (evidences.length === 0) return [null, null, null, null, null, null];
-  const [single] = evidences;
-  if (evidences.length === 1 && single) {
-    return [
-      single.name,
-      single.deleted ? t("checkRecord.documentDeleted") : single.file,
-      single.size,
-      single.sha256,
-      single.location,
-      single.quote,
-    ];
-  }
-  const join = (values: readonly (string | null)[]) =>
-    values.every((value) => value === null) ? null : values.map((value) => value ?? "").join("; ");
+function evidenceCells(evidence: RecordDocument | null, t: Translator): (string | number | null)[] {
+  if (!evidence) return [null, null, null, null, null, null];
   return [
-    join(evidences.map((each) => each.name)),
-    join(evidences.map((each) => (each.deleted ? t("checkRecord.documentDeleted") : each.file))),
-    join(evidences.map((each) => (each.size === null ? null : String(each.size)))),
-    join(evidences.map((each) => each.sha256)),
-    join(evidences.map((each) => each.location)),
-    join(evidences.map((each) => each.quote)),
+    evidence.name,
+    evidence.deleted ? t("checkRecord.documentDeleted") : evidence.file,
+    evidence.size,
+    evidence.sha256,
+    evidence.location,
+    evidence.quote,
   ];
 }
 
-function itemRow(item: RecordItem, t: Translator): (string | number | null)[] {
-  const evidences: RecordDocument[] = [
-    ...(item.evidence ? [item.evidence] : []),
-    ...(item.kind === "sentence" && item.moreEvidence ? item.moreEvidence : []),
+function partRows(
+  part: SentencePartItem,
+  origin: string | null,
+  t: Translator,
+): (string | number | null)[][] {
+  const kind = t(KIND_LABELS.part);
+  const result = t(part.resultKey);
+  const by = partCheckerOf(part.check, t);
+  const rows: (string | number | null)[][] = [
+    [
+      kind,
+      part.text,
+      result,
+      origin,
+      ...evidenceCells(part.evidence, t),
+      part.supported ? null : part.says,
+      by?.name ?? null,
+      by?.place ?? null,
+      by?.at ?? null,
+      null,
+    ],
   ];
-  return [
-    t(KIND_LABELS[item.kind]),
-    item.text,
-    t(resultKey(item)),
-    item.origin ? t(ORIGIN_LABELS[item.origin]) : null,
-    ...evidenceCells(evidences, t),
-    shownSays(item),
-    ...checkerCells(item, t),
-    item.kind === "citation" ? personCheck(item.signOff, (at) => at, t) : null,
+  for (const extra of part.moreEvidence ?? []) {
+    rows.push([
+      kind,
+      part.text,
+      result,
+      origin,
+      ...evidenceCells(extra, t),
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+  }
+  return rows;
+}
+
+function itemRows(item: RecordItem, t: Translator): (string | number | null)[][] {
+  const kind = t(KIND_LABELS[item.kind]);
+  const result = t(resultKey(item));
+  const origin = item.origin ? t(ORIGIN_LABELS[item.origin]) : null;
+  const rows: (string | number | null)[][] = [
+    [
+      kind,
+      item.text,
+      result,
+      origin,
+      ...evidenceCells(item.evidence, t),
+      shownSays(item),
+      ...checkerCells(item, t),
+      item.kind === "citation" ? personCheck(item.signOff, (at) => at, t) : null,
+    ],
   ];
+  if (item.kind === "sentence") {
+    for (const extra of item.moreEvidence ?? []) {
+      rows.push([
+        kind,
+        item.text,
+        result,
+        origin,
+        ...evidenceCells(extra, t),
+        null,
+        null,
+        null,
+        null,
+        null,
+      ]);
+    }
+    for (const part of item.parts ?? []) {
+      rows.push(...partRows(part, origin, t));
+    }
+  }
+  return rows;
 }
 
 function recordCiteColumns(t: Translator, rt: RecordCiteTranslator): string[] {
@@ -200,7 +245,7 @@ export function renderCsv(record: CheckRecord): string {
     [t("checkRecord.note")],
     [t("checkRecord.personNote")],
   ];
-  const items = [...record.sentences, ...record.citations].map((item) => itemRow(item, t));
+  const items = [...record.sentences, ...record.citations].flatMap((item) => itemRows(item, t));
   const recordCiteLines =
     record.recordCites.length === 0
       ? []

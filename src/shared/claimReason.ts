@@ -1,16 +1,29 @@
 /**
- * Plain-language wording for why a sentence was marked Not checked or Unsupported, shared by the
- * Note's cards (`src/renderer/src/cost.ts`, `ClaimPartRows.tsx`) and the exported check record
- * (`src/core/checkRecord/`).
+ * Plain-language verdict words and reasons for checked sentences and their parts, shared by the
+ * Note's cards (`src/renderer/src/unsupportedFixes.ts`, `ClaimPartRows.tsx`, `cost.ts`) and the
+ * exported check record (`src/core/checkRecord/`).
  */
 import type {
+  CitationAttributes,
   ClaimCheckAttributes,
   ClaimCheckFailure,
+  ClaimCheckPart,
   Money,
   UnsupportedReason,
 } from "../core/api";
 import type { Language } from "../core/language";
-import { absenceBesideFact, type ClaimCheckShown } from "./claimChecks";
+import {
+  absenceBesideFact,
+  type ClaimCheckShown,
+  claimMarkState,
+  foundElsewhere,
+  namedReason,
+  partFoundNothing,
+  saysNotFound,
+  workedOutOf,
+} from "./claimChecks";
+import { isOwnView } from "./claimParts";
+import { cardRows } from "./claimRows";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { citationLocation, formatLocation } from "./locations";
 import { budgetStopOf } from "./readBudget";
@@ -88,21 +101,158 @@ export function sentenceReasonText(
     : reasonText(t, language, shown.reason, check.detail, params);
 }
 
+export type HeadVerdictWord = "overstated" | "partly-supported" | "units-may-differ";
+
 /**
- * Plain-language reason stored on an Unsupported or Own view mark, in the same wording the card
- * shows (`ClaimPartRows.partReason`); null when none was recorded.
+ * The specific head verdict word for an unsupported sentence, taken strictly from
+ * `claimHeadStateKey` (matching `checkStateKey` on the Note's card). Never inspects parts.
+ */
+export function headUnsupportedWord(
+  shown: ClaimCheckShown,
+  check: ClaimCheckAttributes,
+  citations: number,
+): HeadVerdictWord | null {
+  if (shown.state === "kept") return null;
+  const key = claimHeadStateKey(shown, check, citations);
+  if (key === "claim.state.overstated") return "overstated";
+  if (key === "claim.state.partly-supported") return "partly-supported";
+  if (key === "claim.state.unitsMayDiffer") return "units-may-differ";
+  return null;
+}
+
+/**
+ * The card's head state key for a checked sentence, shared by `checkStateKey` in the card and
+ * the check record. Reads only the top-level mark (`check.unsupported`), never child parts.
+ */
+export function claimHeadStateKey(
+  shown: Exclude<ClaimCheckShown, { state: "kept" }>,
+  check: ClaimCheckAttributes,
+  citations: number,
+  markState: Exclude<ClaimCheckShown, { state: "kept" }>["state"] | "unsupported" = claimMarkState(
+    shown.state,
+    check,
+  ),
+): MessageKey {
+  const named = shown.state === "unsupported" ? namedReason(check.unsupported) : null;
+  if (named && markState === shown.state) return `claim.state.${named}`;
+  return markState !== shown.state
+    ? "claim.state.recordCite"
+    : foundElsewhere({ shown, check })
+      ? "claim.state.notYetCited"
+      : saysNotFound(shown, check, citations)
+        ? "claim.state.notFound"
+        : shown.state === "unsupported" && check.unsupported?.kind === "units"
+          ? "claim.state.unitsMayDiffer"
+          : shown.state === "supported" && (check.parts ?? []).some(workedOutOf)
+            ? "claim.state.workedOut"
+            : `claim.state.${shown.state}`;
+}
+
+/** A part row's stored quotes: an own view's keep its first quoted fact beside its evidence (#3322). */
+export const partQuotes = (part: ClaimCheckPart): readonly CitationAttributes[] =>
+  isOwnView(part) && part.unsupported?.quoted
+    ? [part.unsupported.quoted, ...part.evidence]
+    : part.evidence;
+
+/** The rows a multi-part sentence lists under its head, or null when the sentence is shown as one row. */
+export function sentencePartRows(
+  check: Pick<ClaimCheckAttributes, "text" | "parts">,
+): { part: ClaimCheckPart; label: string | null }[] | null {
+  if (!check.parts || check.parts.length === 0) return null;
+  const rows = cardRows(check.parts);
+  if (rows.length === 0) return null;
+  const [only] = rows;
+  if (
+    rows.length === 1 &&
+    only &&
+    only.label === null &&
+    only.part.verdict !== null &&
+    only.part.span.start === 0 &&
+    only.part.span.end >= check.text.length
+  ) {
+    return null;
+  }
+  return rows;
+}
+
+/** A part row's verdict message key, shared by `ClaimPartRows.partVerdictText` and the check record. */
+export function partVerdictKey(
+  part: ClaimCheckPart,
+  options: { stale?: boolean; waiting?: boolean } = {},
+): MessageKey {
+  if (options.stale) return "claim.why.needs-recheck";
+  if (part.verdict === null) return part.itself ? "claim.itself" : "claim.opinion";
+  if (options.waiting) return "claim.state.notYetCited";
+  switch (part.verdict) {
+    case "checking":
+      return "claim.part.checking";
+    case "supported":
+      return "claim.state.supported";
+    case "contradicted":
+      return "claim.why.contradicted";
+    case "not-checked":
+      return "claim.state.not-checked";
+    default: {
+      if (isOwnView(part)) return "claim.state.own-view";
+      const named = namedReason(part.unsupported);
+      if (named) return `claim.why.${named}`;
+      return partFoundNothing(part)
+        ? "claim.why.notFound"
+        : part.unsupported?.kind === "units"
+          ? "claim.why.unitsMayDiffer"
+          : "claim.why.unsupported";
+    }
+  }
+}
+
+export type PartVerdictWord =
+  | "supported"
+  | "contradicted"
+  | "overstated"
+  | "partly-supported"
+  | "units-may-differ"
+  | "not-found"
+  | "unsupported"
+  | "own-view"
+  | "not-checked"
+  | "opinion";
+
+const PART_KEY_WORDS: Partial<Record<MessageKey, PartVerdictWord>> = {
+  "claim.state.supported": "supported",
+  "claim.why.contradicted": "contradicted",
+  "claim.why.overstated": "overstated",
+  "claim.why.partly-supported": "partly-supported",
+  "claim.why.unitsMayDiffer": "units-may-differ",
+  "claim.why.notFound": "not-found",
+  "claim.why.unsupported": "unsupported",
+  "claim.state.own-view": "own-view",
+  "claim.state.not-checked": "not-checked",
+  "claim.part.checking": "not-checked",
+  "claim.opinion": "opinion",
+  "claim.itself": "opinion",
+};
+
+/** A part row's verdict word in machine-readable form (`check_mind`), from `partVerdictKey`. */
+export function partVerdictWord(part: ClaimCheckPart): PartVerdictWord {
+  return PART_KEY_WORDS[partVerdictKey(part)] ?? "unsupported";
+}
+
+/**
+ * Plain-language reason stored on an Unsupported or Own view mark, shared by the card and the
+ * check record. `hasStoredPassages` counts Passages on the stored mark BEFORE walls hide them, so
+ * a walled own-view sentence never falsely claims the Documents hold nothing on it.
  */
 export function unsupportedReasonText(
   t: Translate,
   language: Language,
   unsupported: UnsupportedReason | null | undefined,
   ownView: boolean,
-  hasPassages: boolean,
+  hasStoredPassages: boolean,
 ): string | null {
   if (ownView) {
     const text = unsupported?.reason?.trim();
     if (text) return text;
-    return hasPassages ? null : t("claim.ownView.nothing");
+    return hasStoredPassages ? null : t("claim.ownView.nothing");
   }
   if (!unsupported) return null;
   if (unsupported.kind === "forecast-certainty") return t("claim.forecast");
@@ -129,6 +279,50 @@ export function unsupportedReasonText(
     });
   }
   return null;
+}
+
+/**
+ * Why a single part row was marked, in the card's own words (`ClaimPartRows.partReason`).
+ * Never borrows a reason or working from another part. When `scopeFallback` is given (on the live
+ * card), an unsupported part with no stored reason falls back to the card's scope line; when
+ * omitted (in exported records), only the stored reason is printed.
+ */
+export function partReasonText(
+  t: Translate,
+  language: Language,
+  part: ClaimCheckPart,
+  scopeFallback?: { lookedIn: string; read?: { pages: number; of: number } },
+): string | null {
+  if (part.verdict === null) return t(part.itself ? "claim.itself" : "claim.opinion");
+  if (part.verdict === "checking") return t("claim.part.checking");
+  if (part.verdict === "not-checked")
+    return part.reason ? reasonText(t, language, part.reason, part.detail) : null;
+  if (part.verdict === "contradicted") return part.says;
+  if (part.verdict !== "unsupported") return null;
+  const ownView = isOwnView(part);
+  const stored = unsupportedReasonText(
+    t,
+    language,
+    part.unsupported,
+    ownView,
+    partQuotes(part).length > 0,
+  );
+  if (stored !== null || ownView || !scopeFallback) return stored;
+  // Live card fallbacks when no stored reason was kept (#770, #1608).
+  if (part.evidence.length > 0) return t("claim.unsupported.differs");
+  if (part.unsupported?.found) return t("claim.unsupported.noReason");
+  const { lookedIn, read } = scopeFallback;
+  if (read) {
+    return t(
+      read.pages === read.of
+        ? "claim.readAll.notFound"
+        : read.of === 1
+          ? "claim.readSome.notFound.one"
+          : "claim.readSome.notFound",
+      { scope: lookedIn, pages: read.pages, of: read.of },
+    );
+  }
+  return t("claim.unsupported.notFound", { scope: lookedIn });
 }
 
 function signWordText(t: Translate, detail: string | null): string {

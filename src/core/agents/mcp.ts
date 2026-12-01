@@ -175,6 +175,7 @@ const checkedNote = z.object({
         "unsupported",
         "overstated",
         "partly-supported",
+        "units-may-differ",
         "contradicted",
         "not-found",
         "not-checked",
@@ -192,6 +193,26 @@ const checkedNote = z.object({
       location,
       quote: z.string().nullable(),
       cite: z.string().nullable(),
+      parts: z
+        .array(
+          z.object({
+            word: z.enum([
+              "supported",
+              "contradicted",
+              "overstated",
+              "partly-supported",
+              "units-may-differ",
+              "not-found",
+              "unsupported",
+              "own-view",
+              "not-checked",
+              "opinion",
+            ]),
+            says: z.string().nullable(),
+            document: z.string().nullable(),
+          }),
+        )
+        .optional(),
     }),
   ),
   left,

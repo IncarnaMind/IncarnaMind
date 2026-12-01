@@ -5315,6 +5315,7 @@ export const zhCN = {
   "checkRecord.models.one": "{model}，1 次句子核对",
   "checkRecord.models.other": "{model}，{count} 次句子核对",
   "checkRecord.kind.sentence": "句子",
+  "checkRecord.kind.part": "部分",
   "checkRecord.kind.citation": "引用",
   "checkRecord.sentences.heading": "对照文档核对的句子（{count}）",
   "checkRecord.sentences.none": "还没有核对过任何句子。",
