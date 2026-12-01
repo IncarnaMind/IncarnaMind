@@ -197,6 +197,7 @@ describe("a phrase search through the keyword index (#3989)", () => {
       "费用表.md": "# 费用表\n\n这份Excel表格列出了全年费用。",
       "费用说明.md": "# 费用说明\n\n这份 Excel 表格列出了维修费用。",
       "南湾报告.md": "# 南湾报告\n\n南湾码头全年停航。",
+      "旅客中心.md": "# 旅客中心\n\n旅客中心的运营方送来了新的客运时刻表。",
     });
     const names = async (phrases: string[]) => {
       const result = await agent.callTool({
@@ -207,23 +208,23 @@ describe("a phrase search through the keyword index (#3989)", () => {
       return { counts: out.phrases, named: out.documents.map((each) => each.document).sort() };
     };
     expect(await names(["码头在2025年"])).toEqual({
-      counts: [{ phrase: "码头在2025年", documents: 2, without: 5 }],
+      counts: [{ phrase: "码头在2025年", documents: 2, without: 6 }],
       named: ["北岭报告", "长湾报告"],
     });
     expect(await names(["运送旅客"])).toEqual({
-      counts: [{ phrase: "运送旅客", documents: 2, without: 5 }],
+      counts: [{ phrase: "运送旅客", documents: 2, without: 6 }],
       named: ["北岭报告", "长湾报告"],
     });
     expect(await names(["南京长江大桥"])).toEqual({
-      counts: [{ phrase: "南京长江大桥", documents: 2, without: 5 }],
+      counts: [{ phrase: "南京长江大桥", documents: 2, without: 6 }],
       named: ["图册", "大桥简介"],
     });
     expect(await names(["南京长江大桥 1968"])).toEqual({
-      counts: [{ phrase: "南京长江大桥 1968", documents: 1, without: 6 }],
+      counts: [{ phrase: "南京长江大桥 1968", documents: 1, without: 7 }],
       named: ["大桥简介"],
     });
     expect(await names(["Excel表格"])).toEqual({
-      counts: [{ phrase: "Excel表格", documents: 2, without: 5 }],
+      counts: [{ phrase: "Excel表格", documents: 2, without: 6 }],
       named: ["费用表", "费用说明"],
     });
     await agent.close();
