@@ -9032,7 +9032,7 @@ export const en = {
   "agents.check.counted":
     "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
   "agents.check.reportedStand":
-    "The results you already reported in this check stand: these are the sentences still to judge.",
+    "The results you already reported in this check stand, for sentences it gave you earlier: these are the sentences still to judge.",
   "agents.check.reportNothingLeft":
     "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
   "agents.check.sheetsFromInvalid": "sheetsFrom must be a non-negative integer.",

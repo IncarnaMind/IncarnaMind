@@ -370,6 +370,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     await server.connect(new StdioServerTransport(toServer, toClient));
     const client = new Client({ name: "test", version: "0.0.0" });
     await client.connect(pairTransport(toServer, toClient));
+    await client.listTools();
     const reqRes = await client.callTool({ name: "read_request", arguments: {} });
     const listRes = await client.callTool({ name: "list_minds", arguments: {} });
     const writeRes = await client.callTool({

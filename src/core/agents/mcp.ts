@@ -151,13 +151,16 @@ const heldCall = z.object({
 const left = z.string().optional();
 
 /** A Note's results, counted as its page counts them. */
-const checkedNote = z.object({
-  models: z.array(z.string()),
+const checkCounts = z.object({
   supported: z.number(),
   needLook: z.number(),
   notChecked: z.number(),
   canBeCited: z.number(),
   ownViews: z.number(),
+});
+
+const checkedNote = checkCounts.extend({
+  models: z.array(z.string()),
   claims: z.array(
     z.object({
       sentence: z.string(),
@@ -843,6 +846,9 @@ export function createAgentServer(
           .describe("Pass as sheetsFrom to read remaining sheet parts."),
         notRead,
         more: z.string().optional(),
+        counts: checkCounts
+          .optional()
+          .describe("When this report ends the check, the Note's results as its page counts them."),
       }),
       // It marks the Note's sentences and changes none of its words; nothing goes to a model.
       annotations: {

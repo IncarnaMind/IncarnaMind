@@ -8443,7 +8443,8 @@ export const zhCN = {
   "agents.check.sheetsDone": "工作簿的所有部分都已给出，请判断各句并调用 report_check。",
   "agents.check.counted":
     "这次核对已完成：counts 是笔记页面现在统计的结果。请把这些数字告诉用户，不要自己另行计数。",
-  "agents.check.reportedStand": "这次核对中已经提交的结果依然有效：这里是还需判断的句子。",
+  "agents.check.reportedStand":
+    "你在这次核对中为之前给出的句子提交的结果依然有效：这里是还需判断的句子。",
   "agents.check.reportNothingLeft":
     "这篇笔记没有要核对的句子了：需要结果的句子都已经有了结果。请回答用户。",
   "agents.check.sheetsFromInvalid": "sheetsFrom 必须是非负整数。",

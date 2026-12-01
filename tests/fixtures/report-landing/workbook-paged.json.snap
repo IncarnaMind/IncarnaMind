@@ -882,7 +882,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task2>",
-      "how": "#49fb7b519399648c (17266)",
+      "how": "#a8645b30ce41cfa8 (17301)",
       "sentences": [
         {
           "n": 1,
@@ -1288,7 +1288,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task3>",
-      "how": "#ab84d48892f35de7 (17266)",
+      "how": "#27ef28f76fc8b0ed (17301)",
       "sentences": [
         {
           "n": 1,
@@ -2113,7 +2113,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task4>",
-      "how": "#49fb7b519399648c (17266)",
+      "how": "#a8645b30ce41cfa8 (17301)",
       "sentences": [
         {
           "n": 1,
@@ -2937,7 +2937,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task5>",
-      "how": "#49fb7b519399648c (17266)",
+      "how": "#a8645b30ce41cfa8 (17301)",
       "sentences": [
         {
           "n": 1,
@@ -3778,7 +3778,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task6>",
-      "how": "#49fb7b519399648c (17266)",
+      "how": "#a8645b30ce41cfa8 (17301)",
       "sentences": [
         {
           "n": 1,
@@ -4643,7 +4643,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task7>",
-      "how": "#49fb7b519399648c (17266)",
+      "how": "#060f1d1ed73805b4 (17301)",
       "sentences": [
         {
           "n": 1,
@@ -4815,9 +4815,9 @@
         }
       ],
       "sheets": [
-        "#5098e13df25fad13 (7185)"
+        "#478ef79808f24be9 (7077)"
       ],
-      "sheetsNext": 68,
+      "sheetsNext": 67,
       "more": "45 of 69 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -4831,7 +4831,7 @@
       "sentences": [],
       "how": "All workbook sheet parts have been given; judge the sentences and call report_check.",
       "sheets": [
-        "#e9c6f4c97dcb721c (10288)"
+        "#79637ea7cf63085f (10396)"
       ]
     }
   },
@@ -5475,7 +5475,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task8>",
-      "how": "#3bc32a496581ae13 (17266)",
+      "how": "#060f1d1ed73805b4 (17301)",
       "sentences": [
         {
           "n": 1,
@@ -6163,7 +6163,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task9>",
-      "how": "#68c4d26889c7cb53 (17266)",
+      "how": "#04eef8dea579005e (17301)",
       "sentences": [
         {
           "n": 1,
