@@ -24,6 +24,7 @@ import { targetHash } from "../../../shared/proposals";
 import { isClaim } from "../../../shared/sentences";
 import { type Verification, verificationOf } from "../../../shared/verification";
 import {
+  groupedWorkbookFigure,
   hashWorkbookTables,
   importedSheetPages,
   parseWorkbookSkipKey,
@@ -164,6 +165,7 @@ export interface CheckTask {
   sentences: {
     n: number;
     text: string;
+    grouped?: string;
     id?: string;
     frame?: number;
     cell?: string;
@@ -1353,9 +1355,15 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               )?.rowText
             : undefined;
           const rowText = kept && rowTextAsGiven(kept, ctx?.cell);
+          const text = perCellWorkbook ? sentence.text : sentence.said;
+          const grouped =
+            ctx?.cell !== undefined || ctx?.column !== undefined
+              ? groupedWorkbookFigure(text)
+              : null;
           return {
             n: numbers[index] ?? index + 1,
-            text: perCellWorkbook ? sentence.text : sentence.said,
+            text,
+            ...(grouped !== null && { grouped }),
             id: lineId(sentence),
             ...(frame !== undefined && { frame }),
             ...(ctx?.cell !== undefined && { cell: ctx.cell }),

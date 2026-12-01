@@ -795,6 +795,7 @@ export interface AgentCheckFrame {
 export interface AgentCheckSentence {
   n: number;
   text: string;
+  grouped?: string;
   frame?: number;
   cell?: string;
   row?: string;

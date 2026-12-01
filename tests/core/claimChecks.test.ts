@@ -10,7 +10,13 @@ import type {
 } from "../../src/core";
 import { ChatNotReadyError } from "../../src/core";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
-import { checkInstructions, citeReply, readVerdict } from "../../src/core/answers/checks/prompt";
+import {
+  checkInstructions,
+  citeReply,
+  judgingRules,
+  readVerdict,
+} from "../../src/core/answers/checks/prompt";
+import { sentenceBatchInstructions } from "../../src/core/answers/checks/sentenceBatch";
 import { ANALYSIS_TOOLS } from "../../src/core/tools";
 import { reasonText } from "../../src/renderer/src/cost";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -2604,5 +2610,22 @@ describe("Library field in check prompts and replies (#2525)", () => {
     expect(
       withoutCite.reply([{ verdict: "not found", units: "none", library: "unsettled" }], [1]),
     ).not.toContain("Library:");
+  });
+
+  test("shares the figure-comparison principle across every check path (#4038)", () => {
+    const shared = [
+      checkInstructions("tools", "en"),
+      checkInstructions("structured-output", "en"),
+      judgingRules(),
+      sentenceBatchInstructions("en"),
+    ];
+    for (const instructions of shared) {
+      expect(instructions).toContain(
+        "A figure is supported only when the Note's figure and the Document's figure are the same amount",
+      );
+      expect(instructions).toContain(
+        "Give both in the explanation, the Note's first and then the Document's",
+      );
+    }
   });
 });

@@ -3,6 +3,7 @@ import { buildSheetFramingPlan, packWorkbookSheets } from "../../src/core/agents
 import { targetHash } from "../../src/shared/proposals";
 import {
   formatWorkbookColumnHeading,
+  groupedWorkbookFigure,
   hashWorkbookTables,
   isOnlyWorkedOutRow,
   isWorkbookClaimCell,
@@ -154,6 +155,21 @@ describe("workbookTable shared rules (#3920)", () => {
     expect(isWorkbookTextFigure("2025")).toBe(false);
     expect(isWorkbookTextFigure("£k")).toBe(false);
     expect(isWorkbookTextFigure("Forecast")).toBe(false);
+
+    expect(groupedWorkbookFigure("9917500")).toBe("9,917,500");
+    expect(groupedWorkbookFigure("10525000")).toBe("10,525,000");
+    expect(groupedWorkbookFigure("-421000")).toBe("-421,000");
+    expect(groupedWorkbookFigure("15310.50")).toBe("15,310.50");
+    expect(groupedWorkbookFigure("2200")).toBe("2,200");
+    expect(groupedWorkbookFigure("-2025")).toBe("-2,025");
+    expect(groupedWorkbookFigure("2025.5")).toBe("2,025.5");
+    expect(groupedWorkbookFigure("2025")).toBeNull();
+    expect(groupedWorkbookFigure("1999")).toBeNull();
+    expect(groupedWorkbookFigure("134")).toBeNull();
+    expect(groupedWorkbookFigure("91.7")).toBeNull();
+    expect(groupedWorkbookFigure("01234")).toBeNull();
+    expect(groupedWorkbookFigure("9,917,500")).toBeNull();
+    expect(groupedWorkbookFigure("GBP 9917500")).toBeNull();
 
     expect(workbookCellRowNumber("Actual!B2")).toBe(2);
     expect(workbookCellRowNumber("P&L! (FY26)!AA42")).toBe(42);
