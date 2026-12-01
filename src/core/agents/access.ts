@@ -4346,7 +4346,6 @@ export function createAgentAccess(
             });
           }
         }
-        if (batch.length < PART_BATCH) break;
         const last = batch.at(-1);
         if (!last || last.position < at) break;
         at = last.position + 1;

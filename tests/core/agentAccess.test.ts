@@ -1692,6 +1692,40 @@ describe("a phrase search the agent stops (#3970)", () => {
     expect(found.documents[0]?.more).toBeUndefined();
   });
 
+  // protects=a phrase search ends a Document only on an empty batch, so a Document whose Passage positions have gaps is still read to its end rather than stopping on the first short batch (#3989); fails_when=a short batch caused by a gap stops the scan before later matching Passages
+  it("reads a Document whose Passage positions have gaps to its end", async () => {
+    const stored = [
+      { position: 0, text: "Opening harbour log with no match." },
+      { position: 1, text: "Second entry with routine mooring notes." },
+      { position: 5, text: "Entry after a small gap with routine notes." },
+      { position: 65, text: "Late entry: the spring tides crested at dawn." },
+      { position: 68, text: "Final entry: the spring tides ebbed before noon." },
+    ];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["gapped"],
+        documentsNamed: (ids) => ids.map((id) => ({ id, name: "Gapped log", kind: "markdown" })),
+        phraseDocuments: () => new Set(["gapped"]),
+        passagesBetween: (documentId, from, to) =>
+          stored
+            .filter((each) => each.position >= from && each.position <= to)
+            .map((each) => ({
+              ...passageOf(documentId, "Gapped log"),
+              passageId: `p-${each.position}`,
+              position: each.position,
+              text: each.text,
+            })),
+      },
+    );
+    const found = await access.searchPhrases({ phrases: ["spring tides"] });
+    expect(found.documents).toHaveLength(1);
+    expect(found.documents[0]?.sentences?.map((each) => each.quote)).toEqual([
+      "Late entry: the spring tides crested at dawn.",
+      "Final entry: the spring tides ebbed before noon.",
+    ]);
+  });
+
   // protects=a search names as not read only the Documents it searched, never one filed in its Folder while it ran; fails_when=a Document added during the search is counted and named as one it couldn't read
   it("names as not read only the Documents a search searched", async () => {
     let reached = ["tides"];
