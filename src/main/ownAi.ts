@@ -49,6 +49,7 @@ import {
   isOwnFolder,
   OPENCODE_SESSIONS,
   type OwnAiPlaces,
+  RECORD,
   RUNNING,
   realFolder,
   removeEmpty,
@@ -290,8 +291,6 @@ function resolveCommand(command: string): Promise<string | null> {
     home,
   });
 }
-/** A file of IncarnaMind's records of a conversation, by its key: its own, or one a move kept beside it. */
-const RECORD = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?\.json$/;
 
 /** `moved`, or false once `ms` have passed without it. */
 function within(ms: number, moved: Promise<boolean>): Promise<boolean> {
@@ -417,7 +416,9 @@ export function createOwnAi({
     formerConversations && conversations
       ? isOwnFolder(formerConversations).then((own) => (own ? formerConversations : null))
       : Promise.resolve(null);
-  const mover = conversations ? createMover(conversations) : null;
+  /** The conversations deleted since the app started: no move puts their files in place. */
+  const deleted = new Set<string>();
+  const mover = conversations ? createMover(conversations, (key) => deleted.has(key)) : null;
   const moving = new Map<string, Promise<boolean>>();
   /** Moves what the data folder keeps under `name`, a conversation's key or a folder of records: one move each at a time. */
   const moveOf = (name: string): Promise<boolean> => {
@@ -1038,8 +1039,10 @@ export function createOwnAi({
     },
 
     async purge(key) {
-      await within(moveMs, moveOf(key));
       const folder = folderOf(key);
+      // A move already putting its files in place ends first; none puts any after (#3985).
+      deleted.add(key);
+      await mover?.settled();
       opencodeModeCache.delete(key);
       let ok = true;
       let handled = false;
@@ -1079,11 +1082,19 @@ export function createOwnAi({
           }
           for (const each of named.values()) {
             const purged = await short(executable, ["purge", each, "--yes"]);
-            // No transcript for the folder is an error to `claude purge`, and nothing to delete.
+            // Claude Code not on this computer holds nothing of the conversation, and no transcript
+            // for the folder is an error to `claude purge`: there is nothing to delete either way.
             const claudeOk =
-              purged.kind === "exited" &&
-              (purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out)));
-            if (!claudeOk) ok = false;
+              purged.kind === "absent" ||
+              (purged.kind === "exited" &&
+                (purged.code === 0 || (purged.code === 1 && NOTHING_TO_PURGE.test(purged.out))));
+            if (!claudeOk) {
+              ok = false;
+              console.warn("Claude Code didn't purge a deleted conversation:", {
+                conversationId: key,
+                code: purged.kind === "exited" ? `exit ${purged.code}` : purged.kind,
+              });
+            }
           }
           handled = true;
         }
