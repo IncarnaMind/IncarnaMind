@@ -1405,6 +1405,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   // Note's input.
   const detailsLinks = useRef(new Map<NoteAnswer, HTMLButtonElement>());
   const refocus = useRef<NoteAnswer | null>(null);
+  const refocusing = useRef(false);
   useLayoutEffect(() => {
     const kind = refocus.current;
     if (!kind) return;
@@ -1412,7 +1413,12 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     const active = document.activeElement;
     if (active === link) return;
     if (link && (!active || active === document.body)) {
-      link.focus({ preventScroll: true });
+      refocusing.current = true;
+      try {
+        link.focus({ preventScroll: true });
+      } finally {
+        refocusing.current = false;
+      }
       return;
     }
     refocus.current = null;
@@ -1491,6 +1497,9 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           if (spot.holds(event)) return;
           spot.toggled(event, kind);
           toggleDetails(kind, event.currentTarget);
+        }}
+        onFocus={(event) => {
+          if (!refocusing.current) keyedInPlace(event);
         }}
         above={above && detailed[kind]}
       >
@@ -1797,6 +1806,7 @@ function Covers({
   open,
   link,
   toggle,
+  onFocus,
   above,
   children,
 }: {
@@ -1804,6 +1814,7 @@ function Covers({
   open: boolean;
   link: (element: HTMLButtonElement | null) => void;
   toggle: (event: MouseEvent<HTMLButtonElement>) => void;
+  onFocus: (event: FocusEvent<HTMLButtonElement>) => void;
   /** Whether `children`, its Details text, comes before the line or after it. */
   above: boolean;
   children: ReactNode;
@@ -1827,7 +1838,7 @@ function Covers({
               data-testid="own-ask-covers-more"
               aria-expanded={open}
               data-other={t(open ? "ownAsk.covers.details" : "ownAsk.covers.hide")}
-              onFocus={keyedInPlace}
+              onFocus={onFocus}
               onKeyDown={(event) => {
                 // Held, it toggles once.
                 if (event.repeat && (event.key === "Enter" || event.key === " ")) {

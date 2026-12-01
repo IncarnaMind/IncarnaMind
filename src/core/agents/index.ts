@@ -55,6 +55,7 @@ import type { Database } from "../storage";
 import {
   type AdmittedPairing,
   type AgentAccessDeps,
+  type AgentNoteFolderParts,
   AgentRefusedError,
   createAgentAccess,
   createCheckRuns,
@@ -84,7 +85,7 @@ import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
 import { createAgentRequests, type KeptRequest } from "./requests";
-import { resultBoundFor } from "./resultBound";
+import { partBoundFor, resultBoundFor } from "./resultBound";
 import {
   AgentEndpointError,
   type AgentListener,
@@ -695,12 +696,16 @@ export function createAgents(options: AgentsOptions) {
     return Number(row?.done ?? 0);
   };
 
+  const partBoundOf = (pairingId: string, started: boolean) =>
+    partBoundFor(findPairing(pairingId)?.client, started);
   /** One access per connection for its replies' Citations, which keeps what it read (#3677). */
   const replyCitations = new Map<string, ReturnType<typeof createAgentAccess>>();
   const accessDeps: AgentAccessDeps = {
     ...options.access,
     admit,
     resultBound: (id) => resultBoundFor(findPairing(id)?.client),
+    partBound: partBoundOf,
+    handedPlans: new Map(),
     reachOf,
     record,
     notesWrittenSince,
@@ -1484,6 +1489,21 @@ export function createAgents(options: AgentsOptions) {
         if (!(error instanceof AgentRefusedError)) throw error;
         if (!scoped) replyCitations.delete(pairingId);
         return { reply, citations: [] };
+      }
+    },
+
+    /**
+     * The Folder a Note is in, with the parts its Documents' whole text is read in, for the request
+     * the Note's conversation hands the connection's AI; null for one it doesn't reach (#3970).
+     */
+    noteFolderParts(pairingId: string, mindId: string): AgentNoteFolderParts | null {
+      // Counted as the run IncarnaMind starts with this request reads them.
+      const started = { ...accessDeps, partBound: (id: string) => partBoundOf(id, true) };
+      try {
+        return createAgentAccess(started, pairingId).noteFolderParts(mindId);
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+        return null;
       }
     },
 

@@ -2,6 +2,7 @@
  * Splits a Document's text into Passages. Pure: it runs in the processing
  * worker and in tests.
  */
+import { graphemeBoundary } from "../../shared/graphemes";
 import { CJK, isCjk } from "../../shared/text";
 import type { UnitText } from "../../shared/units";
 
@@ -124,10 +125,18 @@ function item<T>(list: readonly T[], index: number): T {
 
 /**
  * Splits [start, end) of `text`, a line too long for a Passage, into words. A
- * word longer than `maxWordTokens` (a URL, a base64 blob) is cut into equal
- * parts, never inside a surrogate pair.
+ * word longer than `maxWordTokens` (a URL, a base64 blob) is cut into parts on
+ * grapheme cluster boundaries so surrogate pairs, flags, skin-tone modifiers,
+ * ZWJ sequences and combining marks stay whole.
  */
-function pushWords(text: string, start: number, end: number, maxWordTokens: number, out: Piece[]) {
+function pushWords(
+  text: string,
+  start: number,
+  end: number,
+  maxWordTokens: number,
+  out: Piece[],
+  stepPastLow = false,
+) {
   for (const match of text.slice(start, end).matchAll(WORD)) {
     const wordStart = start + match.index;
     const word = match[0];
@@ -140,8 +149,23 @@ function pushWords(text: string, start: number, end: number, maxWordTokens: numb
     let cut = 0;
     while (cut < word.length) {
       let next = Math.min(word.length, cut + size);
-      const code = word.charCodeAt(next);
-      if (code >= 0xdc00 && code <= 0xdfff) next++; // a low surrogate: keep the pair together
+      if (next < word.length) {
+        const before = word.charCodeAt(next - 1);
+        const after = word.charCodeAt(next);
+        if (stepPastLow) {
+          if (after >= 0xdc00 && after <= 0xdfff) next++;
+        } else if (after >= 0xdc00 && after <= 0xdfff && !(before >= 0xd800 && before <= 0xdbff)) {
+          // Lone low surrogate: keep the step past it so Passages stored before this change read back without repeating.
+          next++;
+        } else if (before >= 128 || after >= 128 || (before === 0x0d && after === 0x0a)) {
+          const boundary = cut + graphemeBoundary(word.slice(cut, next + 257), next - cut);
+          if (boundary > cut) {
+            next = boundary;
+          } else if (after >= 0xdc00 && after <= 0xdfff) {
+            next++;
+          }
+        }
+      }
       out.push({
         start: wordStart + cut,
         end: wordStart + next,
@@ -169,7 +193,12 @@ const NONE_SPLIT: LinesSplit = { first: false, last: false };
  * longer than a Passage is split into words, as LangChain's recursive splitter
  * falls back from lines to words.
  */
-function toPieces(text: string, maxTokens: number, split: LinesSplit = NONE_SPLIT): Piece[] {
+function toPieces(
+  text: string,
+  maxTokens: number,
+  split: LinesSplit = NONE_SPLIT,
+  stepPastLow = false,
+): Piece[] {
   const pieces: Piece[] = [];
   let start = 0;
   while (start < text.length) {
@@ -181,7 +210,7 @@ function toPieces(text: string, maxTokens: number, split: LinesSplit = NONE_SPLI
       const words = (split.first && start === 0) || (split.last && lineBreak < 0);
       if (tokens <= maxTokens && !words) pieces.push({ start, end, tokens });
       // A word at most a quarter of a Passage leaves room for the overlap.
-      else pushWords(text, start, end, maxTokens / 4, pieces);
+      else pushWords(text, start, end, maxTokens / 4, pieces, stepPastLow);
     }
     start = end;
   }
@@ -302,22 +331,27 @@ export function repeatedStart(
   next: string,
   { maxTokens, overlapTokens }: PassageParameters = PASSAGE_PARAMETERS,
 ): number {
-  const lowest = earliestTail(previous, overlapTokens);
+  const lowest = earliestTail(previous, overlapTokens, maxTokens);
   // Lines are pieced on their own, so only those from the last one before the tail's first line
   // are pieced, and the ones before it are counted.
   let from = previous.lastIndexOf("\n", lowest - 1);
   while (from > 0 && !previous.slice(previous.lastIndexOf("\n", from - 1) + 1, from).trim())
     from = previous.lastIndexOf("\n", from - 1);
   from = from > 0 ? previous.lastIndexOf("\n", from - 1) + 1 : 0;
-  const kept = (start: number, split: LinesSplit) => {
+  const kept = (start: number, split: LinesSplit, stepPastLow: boolean) => {
     const text = previous + next.slice(previous.length - start);
     const comingAt = text.slice(previous.length).search(/\S/);
     const comingLine = comingAt < 0 ? -1 : text.indexOf("\n", previous.length + comingAt);
     const to = comingLine < 0 ? text.length : comingLine + 1;
-    const pieces = toPieces(text.slice(from, to), maxTokens, {
-      first: split.first && from === 0,
-      last: split.last && to === text.length,
-    }).map((piece) => ({ ...piece, start: piece.start + from, end: piece.end + from }));
+    const pieces = toPieces(
+      text.slice(from, to),
+      maxTokens,
+      {
+        first: split.first && from === 0,
+        last: split.last && to === text.length,
+      },
+      stepPastLow,
+    ).map((piece) => ({ ...piece, start: piece.start + from, end: piece.end + from }));
     const before = linesTokens(previous.slice(0, from), maxTokens, split.first);
     const after = pieces.findIndex((piece) => piece.start >= previous.length);
     const first = pieces.findIndex((piece) => piece.end > start);
@@ -360,11 +394,20 @@ export function repeatedStart(
     { first: false, last: true },
     { first: true, last: true },
   ];
+  const candidates: number[] = [];
   for (let start = lowest; start < previous.length; start++) {
     if (!reads(start)) continue;
+    candidates.push(start);
     const inFirstLine = !previous.slice(0, start).includes("\n");
     for (const split of splits)
-      if ((!split.first || inFirstLine) && kept(start, split)) return previous.length - start;
+      if ((!split.first || inFirstLine) && kept(start, split, false))
+        return previous.length - start;
+  }
+  // Passages stored before grapheme-boundary cuts stepped past a surrogate pair across the cut.
+  for (const start of candidates) {
+    const inFirstLine = !previous.slice(0, start).includes("\n");
+    for (const split of splits)
+      if ((!split.first || inFirstLine) && kept(start, split, true)) return previous.length - start;
   }
   return 0;
 }
@@ -385,29 +428,45 @@ function linesTokens(text: string, maxTokens: number, firstSplit: boolean): numb
   return tokens;
 }
 
+/** One Unicode code point ending at `end`, matching `approximateTokens`'s count. */
+function previousCodePoint(text: string, end: number): { at: number; tokens: number } {
+  const low = text.charCodeAt(end - 1);
+  if (low < 128) return { at: end - 1, tokens: 0.25 };
+  const high = end >= 2 ? text.charCodeAt(end - 2) : 0;
+  const pair = high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;
+  const at = pair ? end - 2 : end - 1;
+  return { at, tokens: isCjk(text.slice(at, end)) ? 1 : 0.25 };
+}
+
 /**
- * The earliest a tail of `text` holding at most `overlapTokens` can start: each line between two
- * line breaks counts as `textRanges` counts a whole line, a blank one not at all, and the first and
- * last lines, which can be parts of split lines, count by their characters.
+ * The earliest a tail of `text` holding at most `overlapTokens` can start: each whole line
+ * between two line breaks counts as `textRanges` counts it, a blank one not at all, and any line
+ * that can be split into words (first, last, or longer than `maxTokens`) counts by Unicode code
+ * point as `approximateTokens` does.
  */
-function earliestTail(text: string, overlapTokens: number): number {
+function earliestTail(text: string, overlapTokens: number, maxTokens: number): number {
   let left = overlapTokens;
   let end = text.length;
   for (let last = true; ; last = false) {
+    if (end <= 0) return 0;
     const lineBreak = text.lastIndexOf("\n", end - 1);
     if (!last && lineBreak >= 0) {
       const line = text.slice(lineBreak + 1, end + 1);
       const tokens = line.trim() ? lineTokens(line) : 0;
-      if (tokens > left) return end + 1;
-      left -= tokens;
-    } else {
-      for (let at = end; at > lineBreak + 1; at--) {
-        const character = text[at - 1] ?? "";
-        left -= character.charCodeAt(0) >= 128 && isCjk(character) ? 1 : 0.25;
-        if (left < 0) return at;
+      if (tokens <= maxTokens) {
+        if (tokens > left) return end + 1;
+        left -= tokens;
+        end = lineBreak;
+        continue;
       }
-      if (lineBreak < 0) return 0;
     }
+    for (let at = end; at > lineBreak + 1; ) {
+      const step = previousCodePoint(text, at);
+      left -= step.tokens;
+      if (left < 0) return at;
+      at = step.at;
+    }
+    if (lineBreak < 0) return 0;
     end = lineBreak;
   }
 }

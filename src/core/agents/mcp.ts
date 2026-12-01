@@ -41,7 +41,13 @@ import {
   READ_PART_TOKENS,
 } from "./access";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
-import { DEFAULT_RESULT_BOUND, ensureResultFits, resultFits, resultSize } from "./resultBound";
+import {
+  DEFAULT_RESULT_BOUND,
+  ensureResultFits,
+  type ResultBound,
+  resultFits,
+  resultSize,
+} from "./resultBound";
 
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
@@ -273,16 +279,21 @@ export function createAgentServer(
   );
   const tool = (name: AgentToolName) => name;
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
-  const answer = async (name: AgentToolName, run: () => Promise<object>) => {
+  const partBound = access.partBound ?? bound;
+  const answer = async (
+    name: AgentToolName,
+    run: () => Promise<object>,
+    largest: ResultBound = bound,
+  ) => {
     let result: object;
     try {
       result = await run();
     } catch (error) {
       return refused(error);
     }
-    if (!resultFits(result, bound)) {
-      oversized(name, resultSize(result));
-      result = ensureResultFits(result, bound);
+    if (!resultFits(result, largest)) {
+      oversized(name, resultSize(result, largest));
+      result = ensureResultFits(result, largest);
     }
     return ok(result);
   };
@@ -386,12 +397,18 @@ export function createAgentServer(
             z.object({
               documentId: z.string(),
               document: z.string(),
-              passages: z.array(readPassageOut),
+              passages: z.array(readPassageOut).optional(),
+              text: z
+                .string()
+                .optional()
+                .describe("With cited, its text, a [cite:…] per sentence."),
               next: z.string().optional(),
               state: z.string(),
             }),
           )
           .optional(),
+        handles: z.string().optional(),
+        gone: z.string().optional(),
         left: z.string().optional(),
         notRead,
         unread,
@@ -409,13 +426,14 @@ export function createAgentServer(
         rereadIds: z.array(z.string()).optional(),
       }),
       annotations: READ_ONLY,
+      ...(partBound.declaredChars !== undefined && {
+        _meta: { "anthropic/maxResultSizeChars": partBound.declaredChars },
+      }),
     },
     (input) =>
-      answer("read_passages", () =>
-        input.folderId !== undefined || input.documentIds !== undefined || input.plan !== undefined
-          ? access.readParts(input)
-          : access.readPassages(input),
-      ),
+      input.folderId !== undefined || input.documentIds !== undefined || input.plan !== undefined
+        ? answer("read_passages", () => access.readParts(input), partBound)
+        : answer("read_passages", () => access.readPassages(input)),
   );
 
   server.registerTool(
@@ -579,7 +597,10 @@ export function createAgentServer(
             name: z.string(),
             path: z.string().optional().describe("Where it is: inside another Folder listed here."),
             documents: z.number(),
-            parts: z.number().optional(),
+            parts: z
+              .number()
+              .optional()
+              .describe("read_passages parts of its whole text: ask for all at once, with plan."),
             plan: z.string().optional(),
             unread,
             documentList: z.array(
@@ -878,6 +899,14 @@ export function createAgentServer(
             explanation: z.string().optional(),
           }),
         ),
+        // Any value is taken, so a malformed answer never refuses the report: what can't be read
+        // is said back and counts for every figure (#3986).
+        rows: z
+          .unknown()
+          .optional()
+          .describe(
+            'With `sheets`, an object: for each row without figures it lists, "all" (every figure on its sheet) or the rows of the figures it applies to. One left out applies to every figure.',
+          ),
       }),
       outputSchema: z.object({
         mindId: z.string(),
@@ -893,6 +922,10 @@ export function createAgentServer(
           .array(z.number())
           .optional()
           .describe("Sentences whose enclosing framing changed before this report, to draw again."),
+        rowsNotGiven: z
+          .array(z.string())
+          .optional()
+          .describe("What of `rows` couldn't be read, as you sent it; next says what to send."),
         next: z.string().nullable(),
         task: z.string().optional().describe("The next sentences' task, to pass to report_check."),
         frames: z

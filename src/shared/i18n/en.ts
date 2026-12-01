@@ -8925,6 +8925,16 @@ export const en = {
     "Changed before this part after their earlier parts were read: {names}. read_passages with documentIds set to rereadIds, from part 1, reads them again.",
   "agents.read.planGone":
     "There’s no plan for part {part} of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
+  "agents.read.handles.with":
+    "This plan was made with cited, so its parts carry [cite:…] handles. To read them without, read part 1 again with cited: false and no plan, then each later part with the plan it gives.",
+  "agents.read.handles.without":
+    "This plan was made without cited, so its parts carry no [cite:…] handles. For Citations, read part 1 again with cited: true and no plan, then each later part with the plan it gives.",
+  "agents.read.gone":
+    "Not in this part: {names}, deleted, moved or no longer shared since the parts were counted.",
+  "agents.read.goneAsked":
+    "Deleted or no longer shared since these parts were counted: {names}. Read part 1 again with documentIds that leave them out, and no plan.",
+  "agents.read.passageUnknown":
+    "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
   "agents.read.partsOrOne":
     "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
   "agents.read.unread": "Not read: “{document}” ({why}).",
@@ -9025,6 +9035,14 @@ export const en = {
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
   "agents.check.framingChanged":
     "Context above sentences {sentences} changed before this report, so those results weren’t kept. Call check_mind_yourself again for them.",
+  "agents.check.rowsNotRead":
+    "Not read in rows: {rows}. Name a figure by its row as sheets names it, such as “{example}”, not by its label; a row whose answer isn’t read counts for every figure.",
+  "agents.check.rowsNotListed":
+    "Not read in rows: {rows}, which the line above sheets doesn’t list as rows without figures. Answer only for the rows it lists, by the names it gives them.",
+  "agents.check.rowsNotAnswered":
+    "Not read in rows: {rows}. Give each row one answer, “all” or a list of the figures it applies to; until then, each counts for every figure.",
+  "agents.check.rowsNotMap":
+    "rows wasn’t read: send an object that gives each row the line above sheets lists “all” or the figures it applies to. Until then, each of those rows counts for every figure.",
   "agents.check.framingChanged.one":
     "Context above sentence {sentences} changed before this report, so that result wasn’t kept. Call check_mind_yourself again for it.",
   "agents.check.framingChanged.shared":
@@ -9208,6 +9226,8 @@ export const en = {
     "Not attached: unknown or expired sentence handle. Read the passage again with cited: true.",
   "agents.propose.citationHandleOutOfReach":
     "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
+  "agents.propose.citationHandleChanged":
+    "Not attached: the Document changed since it was read, and this sentence is no longer where it was. Read it again with cited: true.",
   "agents.propose.citationMalformed":
     "Not attached: malformed citation tag. Use a sentence handle from cited: true, [cite:passageId: exact quote], or a token from cite.",
   "agents.propose.citationTooManyFiles":
@@ -10167,6 +10187,8 @@ export const en = {
   // A request that kept more than a run may, or one that stopped after its work landed (#3955).
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
+  "noteAsk.problem.too-long":
+    "{agent} stopped: too many Documents for its model. Ask about fewer, or pick a model that reads more.",
   "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "error.agent.meetingUnavailable": "This meeting transcript is unavailable.",

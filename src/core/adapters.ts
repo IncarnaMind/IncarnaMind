@@ -1814,6 +1814,11 @@ export type OwnAiFailure =
   | "bad-config"
   /** The agent printed more of one request than IncarnaMind keeps (#3955), and was stopped. */
   | "too-much"
+  /**
+   * The agent's own error said the request was more than its model holds at once, which sending
+   * it again doesn't change (#3970).
+   */
+  | "too-long"
   /** Before anything was sent, a Note's conversation's folder couldn't be made (#3959). */
   | "folder"
   /**

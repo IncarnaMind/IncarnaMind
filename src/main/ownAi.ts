@@ -272,6 +272,9 @@ const FAILURE_OF: Record<string, OwnAiFailure> = {
 const failureOf = (category: unknown): OwnAiFailure | null =>
   typeof category === "string" ? (FAILURE_OF[category] ?? null) : null;
 
+const endedOf = (result: Record<string, unknown>): OwnAiFailure | null =>
+  result.terminal_reason === "prompt_too_long" ? "too-long" : null;
+
 /**
  * The run showed something no check run should: a flag didn't hold. The flags are what hold the
  * run to IncarnaMind's Tools; this only notices when they didn't, so anything it can't read stops.
@@ -1258,7 +1261,7 @@ export function createOwnAi({
               ...newestOf(result),
               ...(result.backgroundNoReply === true && { backgroundNoReply: true }),
             }
-          : { kind: "failed", reason: failure ?? "other" };
+          : { kind: "failed", reason: endedOf(result) ?? failure ?? "other" };
       // Ended early after its words (#3955): no reply came after them, and they aren't its answer.
       const early = (end: Extract<OwnAiEnd, { kind: "finished" }>, endedBy: OwnAiFailure) => {
         const { backgroundNoReply: _, ...rest } = end;

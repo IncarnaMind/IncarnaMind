@@ -7981,6 +7981,7 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
+    noteFolderParts: (pairingId, mindId) => agents.noteFolderParts(pairingId, mindId),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,

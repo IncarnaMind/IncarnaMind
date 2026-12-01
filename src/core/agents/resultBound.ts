@@ -2,14 +2,18 @@ import { estimateTokens, tokenParts, tokensOfParts } from "../answers/context";
 
 /**
  * The most one Tool result may be for the connected AI program, as its JSON is sent (#3941):
- * within what that program keeps of one result whole. Claude Code saves a result over 50,000
- * characters or 25,000 tokens to a file and its model needs a shell command to read it; Codex
- * counts UTF-8 bytes / 4 against 10,000 tokens by default and cuts the middle out; OpenCode
- * keeps the first 51,200 bytes.
+ * within what that program keeps of one result whole, as `HOST_LIMITS` says for each.
  */
 export interface ResultBound {
   readonly tokens: number;
   readonly bytes: number;
+  /** Tokens counted at their most, as `ceilingOfParts` counts them, in place of the estimate. */
+  readonly ceiling?: true;
+  /**
+   * The characters the Tool tells the host one result of it may take, past the host's own limit
+   * (Claude Code's `anthropic/maxResultSizeChars`); `bytes` stays under it.
+   */
+  readonly declaredChars?: number;
 }
 
 export const RESULT_TOKENS = 8_000;
@@ -24,31 +28,86 @@ export const DEFAULT_RESULT_BOUND: ResultBound = {
   bytes: RESULT_BYTES,
 };
 
-const PROGRAM_BOUNDS: Readonly<Record<string, ResultBound>> = {
-  "claude-code": DEFAULT_RESULT_BOUND,
-  codex: DEFAULT_RESULT_BOUND,
-  opencode: DEFAULT_RESULT_BOUND,
-};
+/** What a host keeps whole of any Tool result, and of a part of many Documents' text (#3970). */
+interface HostLimits {
+  readonly result: ResultBound;
+  readonly parts: ResultBound;
+  /** A part's, where IncarnaMind starts the program for a Note's conversation (#3970). */
+  readonly started?: ResultBound;
+}
 
 /**
- * The bound for the connected AI program (`pairing.client`). Each takes the shared default (#3970):
- * Claude Code keeps a result of up to 50,000 characters whole and counts its tokens only past that,
- * so 32,000 bytes hold in any script; a larger bound would hold only by that rule, not by bytes.
+ * Each host's limits, by the program the User connected (`pairing.client`): no host declares its
+ * limit as it connects, so each number is the host's own, with where it comes from. A part takes
+ * what the host keeps whole, less a margin; a host not listed gets the default for both.
  */
+const HOST_LIMITS: Readonly<Record<string, HostLimits>> = {
+  // Over 50,000 characters or over 25,000 tokens (MAX_MCP_OUTPUT_TOKENS), a result is saved to a
+  // file the model needs a shell command to read (Claude Code's MCP documentation; #3941). UTF-8
+  // bytes are never fewer than characters, and it counts tokens only past 50,000 characters,
+  // which the ceiling keeps under its cap should that change.
+  "claude-code": {
+    result: DEFAULT_RESULT_BOUND,
+    parts: { tokens: 24_000, bytes: 48_000, ceiling: true },
+    // A Tool may declare up to 500,000 characters (Claude Code 2.1.98 and later; a Note's
+    // conversation starts none older than 2.1.248). Ten long Documents then come in two parts, not
+    // eleven, each far inside the 1M tokens its models hold by default (#3970).
+    started: { tokens: 144_000, bytes: 288_000, ceiling: true, declaredChars: 300_000 },
+  },
+  // Past `tool_output_token_limit`, 10,000 tokens counted as UTF-8 bytes / 4, the middle of a
+  // result is cut out, and the model is given less than it is sent even under it (#3941): only
+  // the default is known to hold.
+  codex: { result: DEFAULT_RESULT_BOUND, parts: DEFAULT_RESULT_BOUND },
+  // The first 51,200 bytes of a result are kept and the rest cut off (#3941); its model's tokens
+  // are not counted against a limit of their own.
+  opencode: {
+    result: DEFAULT_RESULT_BOUND,
+    parts: { tokens: Number.POSITIVE_INFINITY, bytes: 48_000 },
+  },
+};
+
+/** The bound for the connected AI program (`pairing.client`): the default for every host. */
 export function resultBoundFor(client: string | null | undefined): ResultBound {
-  return (client ? PROGRAM_BOUNDS[client] : undefined) ?? DEFAULT_RESULT_BOUND;
+  return (client ? HOST_LIMITS[client]?.result : undefined) ?? DEFAULT_RESULT_BOUND;
+}
+
+/**
+ * The bound of a part of many Documents' text for the connected AI program (#3970); `started`:
+ * IncarnaMind started it for a Note's conversation, rather than the User in their own terminal.
+ */
+export function partBoundFor(client: string | null | undefined, started = false): ResultBound {
+  const limits = client ? HOST_LIMITS[client] : undefined;
+  return (started ? limits?.started : undefined) ?? limits?.parts ?? resultBoundFor(client);
+}
+
+/**
+ * The most tokens text of these counts takes in practice, in any script: one for every two ASCII
+ * characters and two for any other, Chinese, emoji and accented letters alike (#3970).
+ */
+export function ceilingOfParts(wide: number, other: number, ascii: number): number {
+  return Math.ceil(ascii / 2) + 2 * (wide + other - ascii);
+}
+
+/** `text`'s tokens as `bound` counts them. */
+export function tokensFor(text: string, bound?: ResultBound): number {
+  if (!bound?.ceiling) return estimateTokens(text);
+  const { wide, other, ascii } = tokenParts(text);
+  return ceilingOfParts(wide, other, ascii);
 }
 
 const encoder = new TextEncoder();
 
-/** A result's size as each agent's app counts it: estimated tokens, UTF-8 bytes and characters. */
-export function resultSize(result: object): { tokens: number; bytes: number; chars: number } {
+/** A result's size as `bound` counts it: tokens, UTF-8 bytes and characters. */
+export function resultSize(
+  result: object,
+  bound?: ResultBound,
+): { tokens: number; bytes: number; chars: number } {
   const text = JSON.stringify(result);
-  return { tokens: estimateTokens(text), bytes: encoder.encode(text).length, chars: text.length };
+  return { tokens: tokensFor(text, bound), bytes: encoder.encode(text).length, chars: text.length };
 }
 
 export function resultFits(result: object, bound: ResultBound = DEFAULT_RESULT_BOUND): boolean {
-  const { tokens, bytes } = resultSize(result);
+  const { tokens, bytes } = resultSize(result, bound);
   return tokens <= bound.tokens && bytes <= bound.bytes;
 }
 
@@ -56,12 +115,29 @@ export function resultFits(result: object, bound: ResultBound = DEFAULT_RESULT_B
 export interface JsonSize {
   readonly wide: number;
   readonly other: number;
+  /** Of `other`, those that are ASCII. */
+  readonly ascii: number;
   readonly bytes: number;
 }
 
 export function jsonSize(value: object): JsonSize {
   const text = JSON.stringify(value);
   return { ...tokenParts(text), bytes: encoder.encode(text).length };
+}
+
+/** The size of the JSON texts of `sizes` joined end to end: each count added up (#3948). */
+export function sizesAdded(sizes: readonly JsonSize[]): JsonSize {
+  let wide = 0;
+  let other = 0;
+  let ascii = 0;
+  let bytes = 0;
+  for (const size of sizes) {
+    wide += size.wide;
+    other += size.other;
+    ascii += size.ascii;
+    bytes += size.bytes;
+  }
+  return { wide, other, ascii, bytes };
 }
 
 /**
@@ -73,15 +149,9 @@ export function joinedFits(
   sizes: readonly JsonSize[],
   bound: ResultBound = DEFAULT_RESULT_BOUND,
 ): boolean {
-  let wide = 0;
-  let other = 0;
-  let bytes = 0;
-  for (const size of sizes) {
-    wide += size.wide;
-    other += size.other;
-    bytes += size.bytes;
-  }
-  return tokensOfParts(wide, other) <= bound.tokens && bytes <= bound.bytes;
+  const { wide, other, ascii, bytes } = sizesAdded(sizes);
+  const tokens = bound.ceiling ? ceilingOfParts(wide, other, ascii) : tokensOfParts(wide, other);
+  return tokens <= bound.tokens && bytes <= bound.bytes;
 }
 
 /** A prefix of `text` of at most `chars` code units, never splitting a UTF-16 surrogate pair. */

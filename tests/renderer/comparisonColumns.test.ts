@@ -14,7 +14,11 @@ import {
 } from "../../src/core";
 import { createElement, type NodeJSON, nodeOf } from "../../src/core/answers/blocks";
 import type { ComparisonCellHandle } from "../../src/renderer/src/comparisonCellHandle";
-import { useComparisonCells } from "../../src/renderer/src/comparisonCellState";
+import {
+  cancelCellCardOpen,
+  scheduleCellCardOpen,
+  useComparisonCells,
+} from "../../src/renderer/src/comparisonCellState";
 import {
   comparisonCellCopySlice,
   comparisonCellLocation,
@@ -34,6 +38,7 @@ import {
   comparisonCellRange,
   comparisonCellSelection,
 } from "../../src/renderer/src/comparisonSelection";
+import { expandComparisonTable } from "../../src/renderer/src/comparisons";
 import { comparisonTableAt } from "../../src/renderer/src/editor/comparisonCommands";
 import { citationsIn, copiedText } from "../../src/renderer/src/editor/copyNotes";
 import { useAppStore } from "../../src/renderer/src/store";
@@ -782,5 +787,41 @@ describe("Comparison cells", () => {
     expect(copied).toContain("Sources");
     expect(copied).toContain("90 days quote");
     expect(copied).toContain("12 months quote");
+  });
+
+  test("Escape or collapsing an expanded table cancels a pending cell card open (#1741)", () => {
+    vi.useFakeTimers();
+    const target = new EventTarget();
+    vi.stubGlobal("window", {
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+    });
+    onTestFinished(() => {
+      cancelCellCardOpen();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    });
+    const opened = vi.fn();
+    scheduleCellCardOpen("table-1:doc-a:q1", opened, 160);
+    target.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+    vi.advanceTimersByTime(300);
+    expect(opened).not.toHaveBeenCalled();
+
+    scheduleCellCardOpen("table-1:doc-a:q1", opened, 160);
+    expandComparisonTable(null);
+    vi.advanceTimersByTime(300);
+    expect(opened).not.toHaveBeenCalled();
+
+    scheduleCellCardOpen("table-1:doc-a:q1", opened, 160);
+    useComparisonCells.getState().clearSelection("table-1");
+    vi.advanceTimersByTime(300);
+    expect(opened).not.toHaveBeenCalled();
+
+    scheduleCellCardOpen("table-1:doc-a:q1", opened, 160);
+    vi.advanceTimersByTime(160);
+    expect(opened).toHaveBeenCalledTimes(1);
   });
 });
