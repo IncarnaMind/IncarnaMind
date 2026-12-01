@@ -129,7 +129,14 @@ function item<T>(list: readonly T[], index: number): T {
  * grapheme cluster boundaries so surrogate pairs, flags, skin-tone modifiers,
  * ZWJ sequences and combining marks stay whole.
  */
-function pushWords(text: string, start: number, end: number, maxWordTokens: number, out: Piece[]) {
+function pushWords(
+  text: string,
+  start: number,
+  end: number,
+  maxWordTokens: number,
+  out: Piece[],
+  stepPastLow = false,
+) {
   for (const match of text.slice(start, end).matchAll(WORD)) {
     const wordStart = start + match.index;
     const word = match[0];
@@ -145,7 +152,9 @@ function pushWords(text: string, start: number, end: number, maxWordTokens: numb
       if (next < word.length) {
         const before = word.charCodeAt(next - 1);
         const after = word.charCodeAt(next);
-        if (after >= 0xdc00 && after <= 0xdfff && !(before >= 0xd800 && before <= 0xdbff)) {
+        if (stepPastLow) {
+          if (after >= 0xdc00 && after <= 0xdfff) next++;
+        } else if (after >= 0xdc00 && after <= 0xdfff && !(before >= 0xd800 && before <= 0xdbff)) {
           // Lone low surrogate: keep the step past it so Passages stored before this change read back without repeating.
           next++;
         } else if (before >= 128 || after >= 128 || (before === 0x0d && after === 0x0a)) {
@@ -184,7 +193,12 @@ const NONE_SPLIT: LinesSplit = { first: false, last: false };
  * longer than a Passage is split into words, as LangChain's recursive splitter
  * falls back from lines to words.
  */
-function toPieces(text: string, maxTokens: number, split: LinesSplit = NONE_SPLIT): Piece[] {
+function toPieces(
+  text: string,
+  maxTokens: number,
+  split: LinesSplit = NONE_SPLIT,
+  stepPastLow = false,
+): Piece[] {
   const pieces: Piece[] = [];
   let start = 0;
   while (start < text.length) {
@@ -196,7 +210,7 @@ function toPieces(text: string, maxTokens: number, split: LinesSplit = NONE_SPLI
       const words = (split.first && start === 0) || (split.last && lineBreak < 0);
       if (tokens <= maxTokens && !words) pieces.push({ start, end, tokens });
       // A word at most a quarter of a Passage leaves room for the overlap.
-      else pushWords(text, start, end, maxTokens / 4, pieces);
+      else pushWords(text, start, end, maxTokens / 4, pieces, stepPastLow);
     }
     start = end;
   }
@@ -324,15 +338,20 @@ export function repeatedStart(
   while (from > 0 && !previous.slice(previous.lastIndexOf("\n", from - 1) + 1, from).trim())
     from = previous.lastIndexOf("\n", from - 1);
   from = from > 0 ? previous.lastIndexOf("\n", from - 1) + 1 : 0;
-  const kept = (start: number, split: LinesSplit) => {
+  const kept = (start: number, split: LinesSplit, stepPastLow: boolean) => {
     const text = previous + next.slice(previous.length - start);
     const comingAt = text.slice(previous.length).search(/\S/);
     const comingLine = comingAt < 0 ? -1 : text.indexOf("\n", previous.length + comingAt);
     const to = comingLine < 0 ? text.length : comingLine + 1;
-    const pieces = toPieces(text.slice(from, to), maxTokens, {
-      first: split.first && from === 0,
-      last: split.last && to === text.length,
-    }).map((piece) => ({ ...piece, start: piece.start + from, end: piece.end + from }));
+    const pieces = toPieces(
+      text.slice(from, to),
+      maxTokens,
+      {
+        first: split.first && from === 0,
+        last: split.last && to === text.length,
+      },
+      stepPastLow,
+    ).map((piece) => ({ ...piece, start: piece.start + from, end: piece.end + from }));
     const before = linesTokens(previous.slice(0, from), maxTokens, split.first);
     const after = pieces.findIndex((piece) => piece.start >= previous.length);
     const first = pieces.findIndex((piece) => piece.end > start);
@@ -375,11 +394,20 @@ export function repeatedStart(
     { first: false, last: true },
     { first: true, last: true },
   ];
+  const candidates: number[] = [];
   for (let start = lowest; start < previous.length; start++) {
     if (!reads(start)) continue;
+    candidates.push(start);
     const inFirstLine = !previous.slice(0, start).includes("\n");
     for (const split of splits)
-      if ((!split.first || inFirstLine) && kept(start, split)) return previous.length - start;
+      if ((!split.first || inFirstLine) && kept(start, split, false))
+        return previous.length - start;
+  }
+  // Passages stored before grapheme-boundary cuts stepped past a surrogate pair across the cut.
+  for (const start of candidates) {
+    const inFirstLine = !previous.slice(0, start).includes("\n");
+    for (const split of splits)
+      if ((!split.first || inFirstLine) && kept(start, split, true)) return previous.length - start;
   }
   return 0;
 }
