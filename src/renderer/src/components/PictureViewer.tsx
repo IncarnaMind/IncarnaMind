@@ -247,13 +247,17 @@ export function PictureViewer() {
     }
   }, [picturePng]);
 
-  /** Copies the picture once: the Edit menu's Copy and the page's own copy event may both ask. */
-  const copiedAt = useRef(0);
+  /**
+   * Copies the picture once: the Edit menu's Copy and the page's own copy event may both ask while
+   * it is being copied. A Copy asked after it has landed copies again, however soon (#1741).
+   */
+  const copying = useRef(false);
   const copyOnce = useCallback(() => {
-    const now = performance.now();
-    if (now - copiedAt.current < 50) return;
-    copiedAt.current = now;
-    void copy();
+    if (copying.current) return;
+    copying.current = true;
+    void copy().finally(() => {
+      copying.current = false;
+    });
   }, [copy]);
 
   // The menu's Copy reaches the page as a copy event on the dialog; the picture goes as an image.
