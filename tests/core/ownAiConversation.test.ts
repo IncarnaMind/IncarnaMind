@@ -655,7 +655,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       expect.arrayContaining([
         { kind: "said", text: "" },
         { kind: "thinking" },
-        { kind: "call", tool: "read_passages", summary: "Report", count: 1 },
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "Report",
+          count: 1,
+          documentIds: [expect.any(String)],
+        },
       ]),
     );
     for (const doing of doings) {
@@ -708,6 +714,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       mindId,
       reportId,
       harbourId: folderId,
+      claude,
       sources,
       turns,
       ended,
@@ -733,20 +740,39 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await ended();
 
     const [request] = run.runs;
-    expect(request?.instructions).toContain("Cover every Document asked about as far as fits");
+    expect(request?.instructions).toContain(
+      "Cover every Document asked about as far as fits in your context",
+    );
+    expect(request?.instructions).toContain(
+      "ask read_passages (by folderId or documentIds) for every part at once",
+    );
     expect(request?.instructions).toContain("name which ones were left out");
+    expect(request?.instructions.length).toBeLessThanOrEqual(4_762);
 
     const working = turns.filter((turn) => turn.state === "working");
     const doings = working.map((turn) => turn.doing);
     expect(doings).toEqual(
       expect.arrayContaining([
-        { kind: "call", tool: "read_passages", summary: "Harbour", count: 1 },
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "Harbour · 2 Documents",
+          count: 2,
+          documentIds: [firstDocId, secondDocId],
+          readBatch: {
+            names: ["Report", "Second"],
+            total: 2,
+            folderId,
+            folder: "Harbour",
+          },
+        },
         {
           kind: "call",
           tool: "read_passages",
           summary: "Report, Second",
           count: 2,
-          readBatch: { first: "Report", second: "Second", total: 2 },
+          documentIds: [firstDocId, secondDocId],
+          readBatch: { names: ["Report", "Second"], total: 2 },
         },
       ]),
     );
@@ -763,9 +789,19 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(readStep).toEqual({
       kind: "call",
       tool: "read_passages",
-      summary: "Harbour",
+      summary: "Harbour · 2 Documents",
       done: true,
+      documentIds: [firstDocId, secondDocId],
+      readBatch: {
+        names: ["Report", "Second"],
+        total: 2,
+        folderId,
+        folder: "Harbour",
+      },
     });
+    const activity = await core.listAgentActivity(claude.pairing.id);
+    const readActivity = activity.find((row) => row.tool === "read_passages");
+    expect(readActivity?.summary).toBe("Harbour · 2 Documents");
   });
 
   // protects=read_passages(documentIds) bounds its live doing and finished step summary to two Document names plus the remainder at 1, 2, 3 and 40 Documents, in both en and zh-CN (#3977); fails_when=all 40 names are joined into one string or clipped mid-word
@@ -776,15 +812,15 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         { summary: "Doc 01", readBatch: undefined },
         {
           summary: "Doc 01, Doc 02",
-          readBatch: { first: "Doc 01", second: "Doc 02", total: 2 },
+          readBatch: { names: ["Doc 01", "Doc 02"], total: 2 },
         },
         {
           summary: "Doc 01, Doc 02 and 1 more",
-          readBatch: { first: "Doc 01", second: "Doc 02", total: 3 },
+          readBatch: { names: ["Doc 01", "Doc 02"], total: 3 },
         },
         {
           summary: "Doc 01, Doc 02 and 38 more",
-          readBatch: { first: "Doc 01", second: "Doc 02", total: 40 },
+          readBatch: { names: ["Doc 01", "Doc 02"], total: 40 },
         },
       ],
     },
@@ -794,15 +830,15 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         { summary: "Doc 01", readBatch: undefined },
         {
           summary: "Doc 01、Doc 02",
-          readBatch: { first: "Doc 01", second: "Doc 02", total: 2 },
+          readBatch: { names: ["Doc 01", "Doc 02"], total: 2 },
         },
         {
           summary: "Doc 01、Doc 02 等 3 个文档",
-          readBatch: { first: "Doc 01", second: "Doc 02", total: 3 },
+          readBatch: { names: ["Doc 01", "Doc 02"], total: 3 },
         },
         {
           summary: "Doc 01、Doc 02 等 40 个文档",
-          readBatch: { first: "Doc 01", second: "Doc 02", total: 40 },
+          readBatch: { names: ["Doc 01", "Doc 02"], total: 40 },
         },
       ],
     },
@@ -828,7 +864,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         }
         return { kind: "finished", reply: "Read all sets." };
       });
-      const { core, mindId, harbourId, sources, turns, ended } = await written(run.adapter);
+      const { core, mindId, harbourId, claude, sources, turns, ended } = await written(run.adapter);
       await core.updateSettings({ user: { language } });
       const paths = await Promise.all(
         Array.from({ length: 40 }, (_, index) => {
@@ -851,10 +887,21 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           step.kind === "call" && step.tool === "read_passages",
       );
       expect(readSteps).toHaveLength(4);
+      const sizes = [1, 2, 3, 40] as const;
       for (const [index, want] of expected.entries()) {
         expect(readSteps[index]?.summary).toBe(want.summary);
         expect(readSteps[index]?.readBatch).toEqual(want.readBatch);
+        if (sizes[index] === 1) {
+          expect(readSteps[index]?.documentId).toBe(docIds[0]);
+        } else {
+          expect(readSteps[index]?.documentIds).toHaveLength(sizes[index] ?? 0);
+        }
       }
+      const activity = (await core.listAgentActivity(claude.pairing.id))
+        .filter((row) => row.tool === "read_passages")
+        .map((row) => row.summary)
+        .reverse();
+      expect(activity).toEqual(expected.map((each) => each.summary));
       const doings = working
         .map((turn) => turn.doing)
         .filter(
@@ -872,6 +919,214 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       }
     },
   );
+
+  // protects=same-named Documents (3 named "Meeting", 40 with 20 distinct names) and whitespace-only/nameless Documents are counted by id on live doing, finished steps, and agent_activity (#3977); fails_when=deduplication collapses by name or drops nameless Documents
+  it("counts same-named and nameless Documents by id in live doing, steps and activity", async () => {
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+    let meetingIds: string[] = [];
+    let fortyIds: string[] = [];
+    let blankIds: string[] = [];
+    const run = runner(async (agent, request) => {
+      for (const batch of [meetingIds, fortyIds, blankIds]) {
+        request.progress?.({
+          kind: "tool",
+          name: "read_passages",
+          input: { documentIds: batch },
+        });
+        await pause();
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentIds: batch, part: 1 },
+        });
+        await pause();
+      }
+      return { kind: "finished", reply: "Read all." };
+    });
+    const { core, dataDir, mindId, harbourId, claude, sources, turns, ended } = await written(
+      run.adapter,
+    );
+    const meetingFiles = await Promise.all(
+      [1, 2, 3].map((n) => writeSourceFile(sources, `m-${n}.md`, `# Meeting ${n}\n\nBody ${n}.\n`)),
+    );
+    const meetings = await addAndProcess(core, meetingFiles);
+    for (const doc of meetings) {
+      await core.renameDocument(doc.id, "Meeting");
+      await core.assignDocumentGroup(doc.id, harbourId);
+    }
+    meetingIds = meetings.map((doc) => doc.id);
+
+    const fortyFiles = await Promise.all(
+      Array.from({ length: 40 }, (_, i) =>
+        writeSourceFile(sources, `dup-${i + 1}.md`, `# Dup ${i + 1}\n\nNote ${i + 1}.\n`),
+      ),
+    );
+    const fortyDocs = await addAndProcess(core, fortyFiles);
+    for (const [i, doc] of fortyDocs.entries()) {
+      await core.renameDocument(doc.id, `Item ${String((i % 20) + 1).padStart(2, "0")}`);
+      await core.assignDocumentGroup(doc.id, harbourId);
+    }
+    fortyIds = fortyDocs.map((doc) => doc.id);
+
+    const blankFiles = await Promise.all(
+      [1, 2].map((n) => writeSourceFile(sources, `blank-${n}.md`, `# Blank ${n}\n\nText ${n}.\n`)),
+    );
+    const blanks = await addAndProcess(core, blankFiles);
+    for (const doc of blanks) await core.assignDocumentGroup(doc.id, harbourId);
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE documents SET name = ? WHERE id = ?", ["   ", blanks[0]?.id ?? ""]);
+      db.run("UPDATE documents SET name = ? WHERE id = ?", ["", blanks[1]?.id ?? ""]);
+    } finally {
+      db.close();
+    }
+    blankIds = blanks.map((doc) => doc.id);
+
+    await core.askInNote({ mindId, words: "read same-named and nameless Documents" });
+    await ended();
+
+    const working = turns.filter((turn) => turn.state === "working");
+    const last = working.at(-1);
+    const readSteps = (last?.steps ?? []).filter(
+      (step): step is Extract<NoteStep, { kind: "call" }> =>
+        step.kind === "call" && step.tool === "read_passages",
+    );
+    expect(readSteps).toHaveLength(3);
+    expect(readSteps[0]).toMatchObject({
+      summary: "Meeting, Meeting and 1 more",
+      documentIds: meetingIds,
+      readBatch: { names: ["Meeting", "Meeting"], total: 3 },
+    });
+    expect(readSteps[1]).toMatchObject({
+      summary: "Item 01, Item 02 and 38 more",
+      readBatch: { names: ["Item 01", "Item 02"], total: 40 },
+    });
+    expect(readSteps[1]?.documentIds).toHaveLength(40);
+    expect(readSteps[2]).toMatchObject({
+      summary: "2 Documents",
+      documentIds: blankIds,
+      readBatch: { names: [], total: 2 },
+    });
+
+    const doings = working
+      .map((turn) => turn.doing)
+      .filter(
+        (doing): doing is Extract<NonNullable<typeof doing>, { kind: "call" }> =>
+          doing?.kind === "call" && doing.tool === "read_passages",
+      );
+    expect(doings).toContainEqual(
+      expect.objectContaining({
+        summary: "Meeting, Meeting and 1 more",
+        count: 3,
+        readBatch: { names: ["Meeting", "Meeting"], total: 3 },
+      }),
+    );
+    expect(doings).toContainEqual(
+      expect.objectContaining({
+        summary: "Item 01, Item 02 and 38 more",
+        count: 43,
+        readBatch: { names: ["Item 01", "Item 02"], total: 40 },
+      }),
+    );
+    expect(doings).toContainEqual(
+      expect.objectContaining({
+        summary: "2 Documents",
+        count: 45,
+        readBatch: { names: [], total: 2 },
+      }),
+    );
+
+    const activity = (await core.listAgentActivity(claude.pairing.id))
+      .filter((row) => row.tool === "read_passages")
+      .map((row) => row.summary)
+      .reverse();
+    expect(activity).toEqual([
+      "Meeting, Meeting and 1 more",
+      "Item 01, Item 02 and 38 more",
+      "2 Documents",
+    ]);
+  });
+
+  // protects=live read_passages(documentIds) progress with 1,000 ids in a 1,002-Document Library computes scope once and batches the first two names instead of looping per id (#3977); fails_when=1,000 ids rebuild scope 1,000 times and stall the main process
+  it("resolves 1,000 documentIds in a 1,002-Document Library in one pass without leaking unshared names", async () => {
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+    let thousandIds: string[] = [];
+    let unsharedIds: string[] = [];
+    let progressMs = -1;
+    const run = runner(async (_agent, request) => {
+      const started = performance.now();
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentIds: [...thousandIds, ...unsharedIds] },
+      });
+      progressMs = performance.now() - started;
+      await pause();
+      return { kind: "finished", reply: "Done." };
+    });
+    const { core, dataDir, mindId, harbourId, turns, ended } = await written(run.adapter);
+    const secret = await core.createLibraryGroup({ name: "Vault", description: "" });
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    const now = "2026-11-30T10:00:00.000Z";
+    try {
+      db.transaction(() => {
+        for (let i = 1; i <= 1000; i += 1) {
+          const id = `bulk-doc-${String(i).padStart(4, "0")}`;
+          const name = `Bulk ${String(i).padStart(4, "0")}`;
+          thousandIds.push(id);
+          db.run(
+            `INSERT INTO documents (id, content_hash, name, kind, size, page_count, status, created_at, updated_at)
+             VALUES (?, ?, ?, 'markdown', 64, NULL, 'ready', ?, ?)`,
+            [id, `hash-${id}`, name, now, now],
+          );
+          db.run(
+            `INSERT INTO document_groups (id, document_id, group_id, source, status, content_hash, request_id, created_at, updated_at)
+             VALUES (?, ?, ?, 'user', 'assigned', ?, 'req-bulk', ?, ?)`,
+            [`dg-${id}`, id, harbourId, `hash-${id}`, now, now],
+          );
+        }
+        for (let i = 1; i <= 2; i += 1) {
+          const id = `secret-doc-${i}`;
+          unsharedIds.push(id);
+          db.run(
+            `INSERT INTO documents (id, content_hash, name, kind, size, page_count, status, created_at, updated_at)
+             VALUES (?, ?, ?, 'markdown', 64, NULL, 'ready', ?, ?)`,
+            [id, `hash-${id}`, `Secret ${i}`, now, now],
+          );
+          db.run(
+            `INSERT INTO document_groups (id, document_id, group_id, source, status, content_hash, request_id, created_at, updated_at)
+             VALUES (?, ?, ?, 'user', 'assigned', ?, 'req-bulk', ?, ?)`,
+            [`dg-${id}`, id, secret.id, `hash-${id}`, now, now],
+          );
+        }
+      });
+    } finally {
+      db.close();
+    }
+
+    await core.askInNote({ mindId, words: "read all 1000 bulk Documents" });
+    await ended();
+
+    expect(progressMs).toBeGreaterThanOrEqual(0);
+    expect(progressMs).toBeLessThan(250);
+    const doings = turns
+      .filter((turn) => turn.state === "working")
+      .map((turn) => turn.doing)
+      .filter(
+        (doing): doing is Extract<NonNullable<typeof doing>, { kind: "call" }> =>
+          doing?.kind === "call" && doing.tool === "read_passages",
+      );
+    expect(doings).toContainEqual(
+      expect.objectContaining({
+        tool: "read_passages",
+        summary: "Bulk 0001, Bulk 0002 and 998 more",
+        count: 1000,
+        readBatch: { names: ["Bulk 0001", "Bulk 0002"], total: 1000 },
+      }),
+    );
+    const matched = doings.find((doing) => doing.count === 1000);
+    expect(matched?.documentIds).toHaveLength(1000);
+    expect(JSON.stringify(doings)).not.toContain("Secret");
+  });
 
   // protects=asked at the foot of the User's own Note, the AI that adds there in several calls goes on after its own last words with ¶+, as in a Note of its own (#3970); fails_when=the second call is refused as a first add, so the AI guesses a paragraph number or stops
   it("goes on after its own last addition at the foot of the User's Note", async () => {

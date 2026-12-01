@@ -1,6 +1,12 @@
 import { useState } from "react";
-import type { AgentToolName, NoteStep } from "../../../../core/api";
+import type { AgentToolName, NoteReadBatch, NoteStep } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
+import {
+  countUniqueReads,
+  type NoteReadKind,
+  noteReadSegments,
+  noteReadText,
+} from "../../../../shared/noteRead";
 import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
 import {
@@ -19,7 +25,6 @@ import {
   doneCallText,
   failedCallText,
   ownToolText,
-  readBatchText,
 } from "./ownAskWords";
 
 type Translate = ReturnType<typeof useT>;
@@ -160,6 +165,38 @@ export function commandStepLabel(
   return parts.suffix ? `${parts.label}${parts.suffix}` : parts.label;
 }
 
+/** Renders a bounded read label so Document and Folder names shorten with an ellipsis while counts stay visible. */
+export function ReadLabel({
+  batch,
+  kind,
+  className,
+  testId,
+}: {
+  batch: NoteReadBatch;
+  kind: NoteReadKind;
+  className?: string;
+  testId?: string;
+}) {
+  const t = useT();
+  const segments = noteReadSegments(batch, kind, t);
+  return (
+    <span
+      data-testid={testId}
+      className={className ? `${className} note-read-parts` : "note-read-parts"}
+    >
+      {segments.map((segment, index) => (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: static segments of one label
+          key={index}
+          className={segment.clip ? "note-read-name" : "note-read-fixed"}
+        >
+          {segment.text}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** Plain localized text for a non-command step row. */
 export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
@@ -172,7 +209,7 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
     return failedCallText(step.tool, step.summary, t);
   }
   if (step.tool === "read_passages" && step.readBatch) {
-    return readBatchText(step.readBatch, going ? "doing" : "did", t);
+    return noteReadText(step.readBatch, going ? "doing" : "did", t);
   }
   if (!going) return doneCallText(step.tool, step.summary, t);
   const started = step.summary === "" ? AGENT_STARTED[step.tool] : undefined;
@@ -283,13 +320,23 @@ export function StepLine({
     );
   }
   const text = stepText(step, t, going);
+  const readBatch =
+    step.kind === "call" && !failed && step.tool === "read_passages" ? step.readBatch : undefined;
   return (
     <div
       title={text}
       className={`note-column-step-row${failed ? " note-column-step-row--failed" : ""}`}
     >
       <StepIcon kind={iconKind} />
-      <span className="note-column-step-label">{text}</span>
+      {readBatch ? (
+        <ReadLabel
+          batch={readBatch}
+          kind={going ? "doing" : "did"}
+          className="note-column-step-label"
+        />
+      ) : (
+        <span className="note-column-step-label">{text}</span>
+      )}
     </div>
   );
 }
@@ -298,7 +345,8 @@ export function StepLine({
 function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[] }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  const label = t("noteColumn.readDocs", { count: documents.length });
+  const count = countUniqueReads(documents);
+  const label = count === 1 ? t("noteColumn.readDocs.one") : t("noteColumn.readDocs", { count });
   return (
     <li className="note-column-step-item">
       <button
@@ -320,7 +368,7 @@ function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[]
         <ul data-testid="note-column-reads-list" className="note-column-reads-list">
           {documents.map((doc) => {
             const label = doc.readBatch
-              ? readBatchText(doc.readBatch, "item", t)
+              ? noteReadText(doc.readBatch, "item", t)
               : doc.summary || t("noteColumn.readDoc.any");
             return (
               <li
@@ -329,7 +377,7 @@ function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[]
                 title={doc.readBatch || doc.summary ? label : undefined}
                 className="note-column-read-doc"
               >
-                {label}
+                {doc.readBatch ? <ReadLabel batch={doc.readBatch} kind="item" /> : label}
               </li>
             );
           })}
@@ -370,7 +418,7 @@ export function GroupedStepsList({
           const [only] = row.documents;
           if (row.documents.length === 1 && only) {
             const label = only.readBatch
-              ? readBatchText(only.readBatch, "did", t)
+              ? noteReadText(only.readBatch, "did", t)
               : only.summary !== ""
                 ? t("noteAsk.did.read_passages", { summary: only.summary })
                 : t("noteColumn.readDoc.any");
@@ -379,7 +427,15 @@ export function GroupedStepsList({
               <li key={index} className="note-column-step-item">
                 <div title={label} className="note-column-step-row">
                   <StepIcon kind="read" />
-                  <span className="note-column-step-label">{label}</span>
+                  {only.readBatch ? (
+                    <ReadLabel
+                      batch={only.readBatch}
+                      kind="did"
+                      className="note-column-step-label"
+                    />
+                  ) : (
+                    <span className="note-column-step-label">{label}</span>
+                  )}
                 </div>
               </li>
             );

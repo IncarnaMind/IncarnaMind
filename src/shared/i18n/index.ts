@@ -38,6 +38,7 @@ const NAMES: ReadonlySet<string> = new Set([
   "connector",
   "page",
   "region",
+  "first",
   "second",
 ]);
 
