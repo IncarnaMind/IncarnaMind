@@ -43,6 +43,7 @@ import {
 } from "./figureOccurrences";
 import {
   checkText,
+  claimTextOf,
   everySentence,
   figuresNow,
   markedSentences,
@@ -472,15 +473,16 @@ export function fileCheckLines(
   blocks: Y.XmlFragment,
   verification: Verification,
   tableCache: TableCache = createTableCache(),
+  sentences?: readonly SelectedSentence[],
 ): (SelectedSentence & { said: string })[] {
   const doc = blocks.doc;
   if (!doc) return [];
   const workbook = workbookCellsOf(verification, tableCache);
-  return everySentence(blocks, { headings: true }).flatMap((sentence) => {
+  return (sentences ?? everySentence(blocks, { headings: true })).flatMap((sentence) => {
     if (!isVerifiedBlock(doc, verification, sentence.blockId)) return [];
     const row = tableClaim(sentence, workbook, tableCache);
     if (row === "not-a-claim") return [];
-    const said = (row ?? checkText(sentence)).claim;
+    const said = row ? row.claim : claimTextOf(sentence);
     // The model decides which lines state a claim, a short one with a figure too (#3412).
     return WORDS.test(said) ? [{ ...sentence, said }] : [];
   });
@@ -589,19 +591,23 @@ interface MarkedPlace {
   place?: RecordCitePlace;
 }
 
-/** How each stored result in `blocks` shows for `reader` now. */
+/**
+ * How each stored result in `blocks` shows for `reader` now. `resolved` is the workbook's basis
+ * under those skips when the caller has resolved it already, as one report does once (#3948).
+ */
 export function readingOf(
   blocks: Y.XmlFragment,
   reader: Reader,
   skippedOverride?: ReadonlySet<string>,
+  resolved?: ResolvedWorkbookBasis,
 ) {
   const { figureContexts } = figuresNow(blocks);
   const note = recordCiteNote(blocks);
   const verification = verificationIn(blocks);
   const skipped = skippedOverride ?? skippedIn(blocks);
   const tableCache = createTableCache();
-  let resolvedBasis: ResolvedWorkbookBasis | undefined;
-  let basisLoaded = false;
+  let resolvedBasis = resolved;
+  let basisLoaded = resolved !== undefined;
   const basis = () => {
     if (!basisLoaded) {
       basisLoaded = true;

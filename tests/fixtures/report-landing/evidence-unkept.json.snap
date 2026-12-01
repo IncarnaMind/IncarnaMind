@@ -1,0 +1,601 @@
+[
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Cliff notes",
+      "task": "<task1>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Penguins nest on the cliffs above the harbour."
+        },
+        {
+          "n": 2,
+          "text": "Spring tides come twice in every month."
+        }
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Cliff notes",
+      "marked": 2,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences."
+    }
+  },
+  {
+    "after": "report 1",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 46,
+        "check": {
+          "action": "check-against-documents",
+          "state": "not-checked",
+          "reason": "evidence-unkept",
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Penguins nest on the cliffs above the harbour.",
+          "evidence": null,
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 46
+              },
+              "kind": "fact",
+              "verdict": "not-checked",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": "evidence-unkept",
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id4>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id5>",
+            "passageId": "<passageId1>",
+            "documentId": "<id6>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id6>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id6>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id5>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id6>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 2,
+      "stop": null,
+      "skipped": [],
+      "unexamined": []
+    },
+    "ended": [
+      {
+        "pairingId": "<id7>",
+        "mindId": "<id1>",
+        "unkept": 1
+      }
+    ]
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Cliff notes",
+      "task": "<task2>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Penguins nest on the cliffs above the harbour."
+        }
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Cliff notes",
+      "marked": 1,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences."
+    }
+  },
+  {
+    "after": "report 2",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 46,
+        "check": {
+          "action": "check-against-documents",
+          "state": "not-checked",
+          "reason": "evidence-unkept",
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Penguins nest on the cliffs above the harbour.",
+          "evidence": null,
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 46
+              },
+              "kind": "fact",
+              "verdict": "not-checked",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": "evidence-unkept",
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id4>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id5>",
+            "passageId": "<passageId1>",
+            "documentId": "<id6>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id6>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id6>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id5>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id6>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 2,
+      "stop": null,
+      "skipped": [],
+      "unexamined": []
+    },
+    "ended": [
+      {
+        "pairingId": "<id7>",
+        "mindId": "<id1>",
+        "unkept": 1
+      }
+    ]
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Cliff notes",
+      "task": "<task2>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Penguins nest on the cliffs above the harbour."
+        }
+      ]
+    }
+  },
+  {
+    "call": "report_check",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Cliff notes",
+      "marked": 1,
+      "unconfirmed": [],
+      "unreported": [],
+      "next": "Sentence 1 was marked not checked because the citation on “Birds” (unit 1) couldn’t be kept; continue with any remaining sentences."
+    }
+  },
+  {
+    "after": "report 3",
+    "marks": [
+      {
+        "block": "<id3>",
+        "from": 0,
+        "to": 46,
+        "check": {
+          "action": "check-against-documents",
+          "state": "not-checked",
+          "reason": "evidence-unkept",
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Penguins nest on the cliffs above the harbour.",
+          "evidence": null,
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 46
+              },
+              "kind": "fact",
+              "verdict": "not-checked",
+              "evidence": [],
+              "decidingEvidence": null,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": "evidence-unkept",
+              "detail": null,
+              "versions": [],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      },
+      {
+        "block": "<id4>",
+        "from": 0,
+        "to": 39,
+        "check": {
+          "action": "check-against-documents",
+          "state": "supported",
+          "reason": null,
+          "detail": null,
+          "providerId": null,
+          "modelId": "Claude Code",
+          "text": "Spring tides come twice in every month.",
+          "evidence": {
+            "pageFrom": 1,
+            "pageTo": 1,
+            "location": {
+              "kind": "section",
+              "heading": "Tides"
+            },
+            "check": "found",
+            "checkReason": null,
+            "id": "<id5>",
+            "passageId": "<passageId1>",
+            "documentId": "<id6>",
+            "documentName": "Tides",
+            "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+            "quote": "Spring tides happen twice a month"
+          },
+          "says": null,
+          "unsupported": null,
+          "calculation": null,
+          "citedCaseUnchecked": false,
+          "citedCaseFound": false,
+          "scope": {
+            "folderId": "<id2>",
+            "widened": false
+          },
+          "versions": [
+            {
+              "documentId": "<id6>",
+              "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+            }
+          ],
+          "excluded": [],
+          "checkedAt": "<time>",
+          "outside": true,
+          "parts": [
+            {
+              "span": {
+                "start": 0,
+                "end": 39
+              },
+              "kind": "fact",
+              "verdict": "supported",
+              "evidence": [
+                {
+                  "passageId": "<passageId1>",
+                  "documentId": "<id6>",
+                  "documentName": "Tides",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa",
+                  "pageFrom": 1,
+                  "pageTo": 1,
+                  "location": {
+                    "kind": "section",
+                    "heading": "Tides"
+                  },
+                  "quote": "Spring tides happen twice a month",
+                  "check": "found",
+                  "checkReason": null,
+                  "id": "<id5>"
+                }
+              ],
+              "decidingEvidence": 0,
+              "says": null,
+              "unsupported": null,
+              "calculation": null,
+              "reason": null,
+              "detail": null,
+              "versions": [
+                {
+                  "documentId": "<id6>",
+                  "contentHash": "13a0ea1572eb6271c8b878684b46ebbc187f792f4f486c31323d9b60cbb494fa"
+                }
+              ],
+              "excluded": [],
+              "citedCaseUnchecked": false,
+              "citedCaseFound": false,
+              "checkedAt": "<time>",
+              "providerId": null,
+              "modelId": "Claude Code"
+            }
+          ]
+        }
+      }
+    ],
+    "record": {
+      "at": "<time>",
+      "sentences": 2,
+      "stop": null,
+      "skipped": [],
+      "unexamined": []
+    },
+    "ended": [
+      {
+        "pairingId": "<id7>",
+        "mindId": "<id1>",
+        "unkept": 1
+      }
+    ]
+  },
+  {
+    "call": "check_mind_yourself",
+    "refused": false,
+    "given": {
+      "mindId": "<id1>",
+      "title": "Cliff notes",
+      "task": "<task2>",
+      "how": "#9c986aae27f607c0 (16867)",
+      "sentences": [
+        {
+          "n": 1,
+          "text": "Penguins nest on the cliffs above the harbour."
+        }
+      ]
+    }
+  }
+]

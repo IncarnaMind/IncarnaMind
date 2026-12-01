@@ -1175,18 +1175,34 @@ function computeItemBasis(
 
 type SkipMatcher = (item: IndexedItem, basisHash: string) => boolean;
 
+interface ItemBasis {
+  item: IndexedItem;
+  rowText: string;
+  claim: string;
+  context: () => string;
+  basisHash: string;
+  skipKey: string;
+}
+
+/**
+ * Each eligible per-cell item's basis in a workbook's tables, which no skip changes: worked out
+ * once, then read with each set of skips a check needs (#3948).
+ */
+export interface WorkbookBases {
+  readonly items: readonly ItemBasis[];
+}
+
 /**
  * File-alone single-pass basis resolution (#3920, #3974): framing is hashed once per sheet so
  * memory and time are O(1) per item regardless of framing length.
  */
-function resolveFileAlone(
-  prepared: PreparedWorkbook,
-  isSkippedMatch: SkipMatcher,
-): ResolvedWorkbookBasis {
-  const items = new Map<string, WorkbookItemBasis>();
-  const activeSkippedItems = new Set<string>();
-  const validSkipKeys = new Set<string>();
-
+export function workbookBases(
+  tables: readonly WorkbookTableInput[],
+  storedSheets: Readonly<Record<string, string>> | undefined,
+  importedPages?: ReadonlySet<string>,
+): WorkbookBases {
+  const prepared = prepareWorkbook(tables, storedSheets, importedPages);
+  const items: ItemBasis[] = [];
   for (const tableInfo of prepared.tables) {
     const coverText = coverTextForTable(prepared, tableInfo);
     const coverHash = coverText !== "" ? targetHash(coverText) : "";
@@ -1201,6 +1217,7 @@ function resolveFileAlone(
               `${framingIndex.prefixHashes[pos] ?? ""}\n${framingIndex.suffixHashes[pos + 1] ?? ""}`,
             )
           : framingIndex.allHash;
+      const excludedRow = indexedRow.isFramingRow ? indexedRow : null;
 
       for (const item of indexedRow.items) {
         const { claim, localContext, basisHash, rowText } = computeItemBasis(
@@ -1208,31 +1225,52 @@ function resolveFileAlone(
           ownFramingHash,
           coverHash,
         );
-        const skipped = isSkippedMatch(item, basisHash);
-        const skipKey = workbookSkipKey(item.sentence.blockId, item.sentenceIndex, basisHash);
-        if (skipped) {
-          activeSkippedItems.add(item.key);
-          validSkipKeys.add(skipKey);
-        }
-        const excludedRow = indexedRow.isFramingRow ? indexedRow : null;
-        const entry: WorkbookItemBasis = {
-          blockId: item.sentence.blockId,
-          occurrence: item.sentence.occurrence,
-          sentenceIndex: item.sentenceIndex,
-          ...(item.cell.cellRef && { cellRef: item.cell.cellRef }),
+        items.push({
+          item,
           rowText,
           claim,
-          get context(): string {
+          context: () => {
             const framing = buildRowFraming(prepared, tableInfo, excludedRow, coverText);
             return [localContext, framing].filter(Boolean).join("\n\n");
           },
           basisHash,
-          skipped,
-          skipKey,
-        };
-        items.set(item.key, entry);
+          skipKey: workbookSkipKey(item.sentence.blockId, item.sentenceIndex, basisHash),
+        });
       }
     }
+  }
+  return { items };
+}
+
+function resolveFileAlone(
+  bases: WorkbookBases,
+  isSkippedMatch: SkipMatcher,
+): ResolvedWorkbookBasis {
+  const items = new Map<string, WorkbookItemBasis>();
+  const activeSkippedItems = new Set<string>();
+  const validSkipKeys = new Set<string>();
+
+  for (const { item, rowText, claim, context, basisHash, skipKey } of bases.items) {
+    const skipped = isSkippedMatch(item, basisHash);
+    if (skipped) {
+      activeSkippedItems.add(item.key);
+      validSkipKeys.add(skipKey);
+    }
+    const entry: WorkbookItemBasis = {
+      blockId: item.sentence.blockId,
+      occurrence: item.sentence.occurrence,
+      sentenceIndex: item.sentenceIndex,
+      ...(item.cell.cellRef && { cellRef: item.cell.cellRef }),
+      rowText,
+      claim,
+      get context(): string {
+        return context();
+      },
+      basisHash,
+      skipped,
+      skipKey,
+    };
+    items.set(item.key, entry);
   }
 
   return {
@@ -1243,6 +1281,12 @@ function resolveFileAlone(
       activeSkippedItems.has(workbookItemKey(blockId, occurrence, text)),
   };
 }
+
+/** `resolveWorkbookBasisWithActiveSkips` of bases already worked out. */
+export const resolveBasesWithActiveSkips = (
+  bases: WorkbookBases,
+  activeSkippedItems: ReadonlySet<string>,
+): ResolvedWorkbookBasis => resolveFileAlone(bases, (item) => activeSkippedItems.has(item.key));
 
 /**
  * Evaluates every eligible per-cell workbook item's exact basis given a known set of skipped item
@@ -1255,21 +1299,16 @@ export function resolveWorkbookBasisWithActiveSkips(
   activeSkippedItems: ReadonlySet<string>,
   importedPages?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  return resolveFileAlone(prepareWorkbook(tables, storedSheets, importedPages), (item) =>
-    activeSkippedItems.has(item.key),
+  return resolveBasesWithActiveSkips(
+    workbookBases(tables, storedSheets, importedPages),
+    activeSkippedItems,
   );
 }
 
-/**
- * Resolves every eligible per-cell workbook item's standing basis and active skips in a single
- * file-alone pass (#3920): a skip entry stands iff its stored `basisHash` matches the item's live
- * basis under its row neighbours and file-alone sheet framing.
- */
-export function resolveWorkbookBasis(
-  tables: readonly WorkbookTableInput[],
-  storedSheets: Readonly<Record<string, string>> | undefined,
+/** `resolveWorkbookBasis` of bases already worked out. */
+export function resolveBases(
+  bases: WorkbookBases,
   skipped: ReadonlySet<string>,
-  importedPages?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
   const hashesByIndexKey = new Map<string, Set<string>>();
   for (const entry of skipped) {
@@ -1284,9 +1323,23 @@ export function resolveWorkbookBasis(
     set.add(parsed.basisHash);
   }
   return resolveFileAlone(
-    prepareWorkbook(tables, storedSheets, importedPages),
+    bases,
     (item, basisHash) => hashesByIndexKey.get(item.cellIndexKey)?.has(basisHash) === true,
   );
+}
+
+/**
+ * Resolves every eligible per-cell workbook item's standing basis and active skips in a single
+ * file-alone pass (#3920): a skip entry stands iff its stored `basisHash` matches the item's live
+ * basis under its row neighbours and file-alone sheet framing.
+ */
+export function resolveWorkbookBasis(
+  tables: readonly WorkbookTableInput[],
+  storedSheets: Readonly<Record<string, string>> | undefined,
+  skipped: ReadonlySet<string>,
+  importedPages?: ReadonlySet<string>,
+): ResolvedWorkbookBasis {
+  return resolveBases(workbookBases(tables, storedSheets, importedPages), skipped);
 }
 
 /**
@@ -1300,14 +1353,11 @@ export function resolveWorkbookBasisForCarry(
   fromSkippedByCell: ReadonlyMap<string, ReadonlySet<string>>,
   importedPages?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  return resolveFileAlone(
-    prepareWorkbook(tables, storedSheets, importedPages),
-    (item, basisHash) => {
-      if (!item.cell.cellRef) return false;
-      const cellKey = `${item.cell.cellRef}\u0000${item.sentenceIndex}`;
-      return fromSkippedByCell.get(cellKey)?.has(basisHash) === true;
-    },
-  );
+  return resolveFileAlone(workbookBases(tables, storedSheets, importedPages), (item, basisHash) => {
+    if (!item.cell.cellRef) return false;
+    const cellKey = `${item.cell.cellRef}\u0000${item.sentenceIndex}`;
+    return fromSkippedByCell.get(cellKey)?.has(basisHash) === true;
+  });
 }
 
 /**
