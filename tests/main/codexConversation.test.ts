@@ -703,6 +703,12 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(await converse().ended).toEqual({ kind: "failed", reason: "plan-limit" });
   });
 
+  // protects=a turn Codex ends because the request is past its model's context window is told by Codex's own error kind, as Claude Code's is (#3970); fails_when=it reads as a plain failure with a Try again that fails the same way
+  it("names a request past the model's context window", async () => {
+    await mode("conv-too-long");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "too-long" });
+  });
+
   // protects=a late message taken into Codex's running turn or run as the next turn gets its own time limit, never cut short by the requests before it, while a late message that exceeds its own limit still times out and an untaken message never buys the earlier turn more time (#3815); fails_when=a late request times out because of earlier work, or exceeds its own limit without timing out
   it("counts the working time limit per request across steered and next turns", async () => {
     // Steered mid-turn: 700ms + 700ms > 1,000ms combined, each within 1,000ms.

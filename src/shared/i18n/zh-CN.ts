@@ -9493,6 +9493,8 @@ export const zhCN = {
   "noteAsk.problem.unreadable": "{agent} 未完成就停止了。",
   "noteAsk.problem.service": "{agent} 未完成就停止了。",
   "noteAsk.problem.too-much": "{agent} 写出的内容超过了 IncarnaMind 为一次请求保留的上限，已停止。",
+  "noteAsk.problem.too-long":
+    "{agent} 已停止：文档超出了这个 AI 模型一次能读取的量。减少要问的文档，或换一个能读取更多内容的模型。",
   "noteAsk.kept": "{why}在此之前完成的内容都已保留。",
   "noteAsk.problem.read-only": "{agent} 只能读取。允许它提出修改吗？",
   "error.agent.meetingUnavailable": "这场会议的转写稿暂时无法读取。",

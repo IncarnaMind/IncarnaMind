@@ -10179,6 +10179,8 @@ export const en = {
   // A request that kept more than a run may, or one that stopped after its work landed (#3955).
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
+  "noteAsk.problem.too-long":
+    "{agent} stopped: too many Documents for its model. Ask about fewer, or pick a model that reads more.",
   "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "error.agent.meetingUnavailable": "This meeting transcript is unavailable.",
