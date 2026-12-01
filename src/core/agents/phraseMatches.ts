@@ -6,7 +6,7 @@
  * still finds every such sentence.
  */
 
-import { normaliseText } from "../../shared/text";
+import { normaliseText, rawForms } from "../../shared/text";
 
 /** The most phrases one search takes. */
 export const MAX_PHRASES = 8;
@@ -22,6 +22,7 @@ const MAX_GAP = 4;
 /** A word, a number with its separators (84,871 or 79.6), or one Chinese or Japanese character. */
 const WORD =
   /\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+(?:[.,'’](?:(?!\p{Script=Han})[\p{L}\p{N}])+)*/gu;
+const HAN_CHARACTER = /^\p{Script=Han}$/u;
 /** Words a phrase needn't find in a sentence. */
 const STOP_WORDS = new Set(
   (
@@ -101,6 +102,19 @@ function heldInOrder(words: readonly string[], phrase: readonly string[]): boole
     reached = next;
   }
   return true;
+}
+
+/** Each Chinese character a phrase's sentences must hold, as the forms text may give it in. */
+export function rawCharactersOf(phrase: Phrase): readonly (readonly string[])[] {
+  return [...new Set(phrase.words.filter((word) => HAN_CHARACTER.test(word)))].map(rawForms);
+}
+
+/**
+ * Whether a Passage's own text could hold a phrase of these characters (`rawCharactersOf`), before
+ * it is normalised: most of a scan of Chinese was normalising Passages that can't (#3989).
+ */
+export function mayHoldRaw(text: string, characters: readonly (readonly string[])[]): boolean {
+  return characters.every((forms) => forms.some((form) => text.includes(form)));
 }
 
 /** The words of a Passage, for `mayHold`. */

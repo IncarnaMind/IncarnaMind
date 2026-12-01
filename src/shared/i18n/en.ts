@@ -8842,6 +8842,8 @@ export const en = {
     "The pages before this one aren’t kept any more, as after many other searches: call search with the same phrases from 0 again.",
   "agents.search.phrasesNone":
     "No sentence in these Documents holds {phrases}: send fewer words, only those every such sentence shares, without the names and figures that change.",
+  "agents.search.emptyScope": "Nothing to search here: the Folders searched hold no Documents.",
+  "agents.search.pastEnd": "Page {page} is past the last page of results, page {last}.",
   "agents.search.stopped": "The search was stopped before it finished.",
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
@@ -8858,7 +8860,12 @@ export const en = {
   "agents.write.refusedLeftCanvas.other":
     "{count} more refused items weren’t listed, to keep this answer short: read_canvas with canvasId “{canvasId}” reads the Canvas.",
   "agents.mind.listDocsTrimmed":
-    "Some Folders hold more Documents than are listed here, and list_minds lists no more of them: search with phrases, or read_passages by folderId, reaches them all.",
+    "Some Folders hold more Documents than are listed here: pass a Folder’s documentsAfter as after to list the next. search with phrases, or read_passages by folderId, reaches them all.",
+  "agents.mind.listDocsLeft.one":
+    "1 more Document in this Folder: pass its documentsAfter as after to list it.",
+  "agents.mind.listDocsLeft.other":
+    "{count} more Documents in this Folder: pass its documentsAfter as after to list the next.",
+  "agents.mind.listDocsEnd": "That is the last of this Folder’s Documents.",
   "agents.mind.listFoldersLeft.one":
     "1 more Folder didn’t fit in this list: list_minds with after “{after}” lists it.",
   "agents.mind.listFoldersLeft.other":

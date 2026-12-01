@@ -146,9 +146,14 @@ import {
   passagesBySeq,
   passagesCovering,
   passagesInWindow,
+  phraseDocuments,
+  rankedPage,
+  type SearchPage,
   textSearch,
+  unmatchedTerms,
   type WindowedPassage,
   windowedPassagesBySeq,
+  wordsHeld,
 } from "./search";
 import {
   type SearchCandidate,
@@ -2832,6 +2837,104 @@ export function createDocuments(options: DocumentsOptions) {
           ? { ...toolOptions, rerank: (...asked) => whileOpen(() => closed, rerank(...asked)) }
           : toolOptions,
       );
+    },
+
+    /**
+     * One page of an agent's search (#3989), and what the whole search matched: each result its
+     * Document's best Passage (`byDocument`) or every matching Passage, in an order that doesn't
+     * depend on the page (see `rankedPage`). With vector search (embeddings on), hybrid search's
+     * best Passages come first, as its Tool ranks them, and keyword search's order goes on with
+     * the rest.
+     */
+    async searchPage(
+      query: string,
+      documentIds: readonly string[],
+      options: { byDocument: boolean; offset: number; count: number },
+    ): Promise<SearchPage> {
+      const listed = searchScope(documentIds, true) ?? [];
+      // Reaching every Document search can read, it searches them all with no list: matching
+      // each Passage against a list of 10,000 ids took a third of a search's time (#3989).
+      const every = filterWhere({ searchable: true, sources: true });
+      const scope =
+        searchScope(undefined, true) === undefined &&
+        listed.length ===
+          db.get<{ count: number }>(
+            `SELECT count(*) AS count FROM documents WHERE ${every.where}`,
+            every.params,
+          )?.count
+          ? undefined
+          : listed;
+      const vector = await whileOpen(() => closed, queryVector(query, "hybrid"));
+      const similar = vector
+        ? vectors.search(vector, HYBRID_CANDIDATES, scope).map((hit) => hit.seq)
+        : [];
+      let first: { seq: number; documentId: string }[] = [];
+      if (similar.length > 0) {
+        const keyword = rankedPage(db, query, scope, {
+          byDocument: false,
+          offset: 0,
+          count: HYBRID_CANDIDATES,
+        }).hits.map((hit) => hit.seq);
+        const lists = distinctPassages(db, [keyword, similar]);
+        const fused = fuseRankings(
+          lists,
+          Number.POSITIVE_INFINITY,
+          keywordOnlyPassages(db, lists[0] ?? [], model.id),
+        );
+        const documentOf = new Map(
+          windowedPassagesBySeq(db, fused).map((passage) => [passage.seq, passage.documentId]),
+        );
+        const shown = new Set<string>();
+        first = fused.flatMap((seq) => {
+          const documentId = documentOf.get(seq);
+          if (documentId === undefined || (options.byDocument && shown.has(documentId))) return [];
+          shown.add(documentId);
+          return [{ seq, documentId }];
+        });
+      }
+      const fromFirst = first.slice(options.offset, options.offset + options.count);
+      const rest = rankedPage(db, query, scope, {
+        byDocument: options.byDocument,
+        offset: Math.max(0, options.offset - first.length),
+        count: options.count - fromFirst.length,
+        skip: options.byDocument
+          ? first.map((each) => each.documentId)
+          : first.map((each) => each.seq),
+      });
+      const held = wordsHeld(
+        db,
+        query,
+        first.map((each) => each.documentId),
+      );
+      const hits = [
+        ...fromFirst.map((each) => ({ ...each, matched: held.get(each.documentId) ?? 0 })),
+        ...rest.hits,
+      ];
+      const matched = new Map(hits.map((hit) => [hit.seq, hit.matched]));
+      return {
+        passages: windowedPassagesBySeq(
+          db,
+          hits.map((hit) => hit.seq),
+        ).map((passage) => ({ ...passage, matched: matched.get(passage.seq) ?? 0 })),
+        results: first.length + rest.results,
+        matchedPassages: rest.passages,
+        // A Document vector search alone found holds no word of the query, yet is a result.
+        matchedDocuments:
+          rest.documents +
+          new Set(first.map((each) => each.documentId).filter((id) => !held.has(id))).size,
+        unmatched: unmatchedTerms(db, query, scope),
+      };
+    },
+
+    /**
+     * The Documents among these that could hold one of the phrases, each given by its words (see
+     * `phraseDocuments`); null when only reading every Document can tell.
+     */
+    phraseDocuments(
+      phrases: readonly (readonly string[])[],
+      documentIds: readonly string[],
+    ): Set<string> | null {
+      return phraseDocuments(db, phrases, searchScope(documentIds, true));
     },
 
     /** Hybrid search's best `limit` live Passages, the best first: no reranker, no window. */

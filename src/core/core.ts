@@ -7383,6 +7383,9 @@ export function createCore(adapters: CoreAdapters): Core {
       // search must answer in well under 100 ms.
       search: (query, documentIds, parameters, signal) =>
         documents.searchTool(query, { documentIds, parameters, signal }),
+      searchPage: (query, documentIds, options) =>
+        documents.searchPage(query, documentIds, options),
+      phraseDocuments: (phrases, documentIds) => documents.phraseDocuments(phrases, documentIds),
       passage: (passageId) => documents.passage(passageId),
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
       citationSource: (passageId) => documents.citationSource(passageId),

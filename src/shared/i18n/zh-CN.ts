@@ -8277,6 +8277,8 @@ export const zhCN = {
     "这一页之前的各页已不再保留，例如在多次其他搜索之后：请用相同的 phrases 从 0 重新调用 search。",
   "agents.search.phrasesNone":
     "这些文档中没有句子含有 {phrases}：请少写几个词，只写这类句子都有的词，不写会变化的名称和数字。",
+  "agents.search.emptyScope": "这里没有可搜索的内容：所搜索的文件夹里没有文档。",
+  "agents.search.pastEnd": "第 {page} 页已超出搜索结果的最后一页（第 {last} 页）。",
   "agents.search.stopped": "搜索在完成前被停止了。",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.write.refusedLeft.one":
@@ -8292,7 +8294,12 @@ export const zhCN = {
   "agents.write.refusedLeftCanvas.other":
     "为免结果过长，还有 {count} 项未写入的内容没有列出：调用 read_canvas（canvasId 设为“{canvasId}”）可读取页面。",
   "agents.mind.listDocsTrimmed":
-    "部分文件夹中的文档多于这里列出的数量，list_minds 不会再列出其余的：用 search 加 phrases，或用 read_passages 加 folderId，可以读到全部文档。",
+    "部分文件夹中的文档多于这里列出的数量：把文件夹的 documentsAfter 作为 after 传入，即可列出后面的文档。用 search 加 phrases，或用 read_passages 加 folderId，可以读到全部文档。",
+  "agents.mind.listDocsLeft.one":
+    "这个文件夹里还有 1 个文档：把它的 documentsAfter 作为 after 传入即可列出。",
+  "agents.mind.listDocsLeft.other":
+    "这个文件夹里还有 {count} 个文档：把它的 documentsAfter 作为 after 传入即可列出后面的文档。",
+  "agents.mind.listDocsEnd": "这个文件夹的文档已全部列出。",
   "agents.mind.listFoldersLeft.one":
     "还有 1 个文件夹放不下：用 list_minds 并把 after 设为“{after}”即可列出。",
   "agents.mind.listFoldersLeft.other":

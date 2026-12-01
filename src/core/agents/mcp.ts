@@ -37,7 +37,6 @@ import {
   MAX_CHANGE_CHARS,
   MAX_CHANGES,
   MAX_DRAFT_CHARS,
-  MAX_SEARCH_PAGE,
   READ_PART_TOKENS,
 } from "./access";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
@@ -310,7 +309,7 @@ export function createAgentServer(
           .optional()
           .describe("Instead of query: words those sentences share; covers every Document."),
         folderIds,
-        page: z.number().int().min(1).max(MAX_SEARCH_PAGE).optional(),
+        page: z.number().optional(),
         from: z.number().int().min(0).optional(),
         cited: z
           .boolean()
@@ -318,8 +317,11 @@ export function createAgentServer(
           .describe("Prefix sentences with [cite:…] tokens for Notes/replies (skips cite)."),
       }),
       outputSchema: z.object({
-        passages: z.array(passageOut).optional(),
+        passages: z.array(passageOut.extend({ more: z.number().optional() })).optional(),
         page: z.number().optional(),
+        matched: z.object({ passages: z.number(), documents: z.number() }).optional(),
+        unmatched: z.array(z.string()).optional(),
+        note: z.string().optional(),
         phrases: z
           .array(z.object({ phrase: z.string(), documents: z.number(), without: z.number() }))
           .optional(),
@@ -602,6 +604,7 @@ export function createAgentServer(
             documentList: z.array(
               z.object({ id: z.string(), name: z.string(), kind: z.string(), notRead }),
             ),
+            documentsAfter: z.string().optional(),
             minds: z.array(
               z.object({
                 id: z.string(),

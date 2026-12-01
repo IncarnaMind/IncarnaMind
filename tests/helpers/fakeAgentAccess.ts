@@ -46,6 +46,21 @@ export function accessAnswering(
     noteTranscripts: () => [],
     refreshLiveTranscripts: () => undefined,
     search: async () => [],
+    // A page of the Library's own `search`, one result per Passage, so a test that fakes `search`
+    // fakes what the agent's search reads.
+    searchPage: async (query, documentIds, { offset, count }) => {
+      const found = await deps.search(query, documentIds, {});
+      return {
+        passages: found
+          .slice(offset, offset + count)
+          .map((passage) => ({ ...passage, matched: 1 })),
+        results: found.length,
+        matchedPassages: found.length,
+        matchedDocuments: new Set(found.map((passage) => passage.documentId)).size,
+        unmatched: [],
+      };
+    },
+    phraseDocuments: () => null,
     passage: () => null,
     passagesBetween: () => [],
     citationSource: () => null,
