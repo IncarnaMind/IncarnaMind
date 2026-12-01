@@ -43,22 +43,23 @@ export type Clock = ReturnType<typeof heldClock>;
 
 /**
  * The core's waits for checks (src/core/answers/checks/runCheck.ts) on a clock no test has to
- * move: each pause after a rate limit ends at once, and is kept; a check's time limit, `limitMs`,
- * ends only when the test calls `timeOut`.
+ * move: each pause after a rate limit ends at once, moves the clock on by its length, and is kept;
+ * a check's time limit, `limitMs`, ends only when the test calls `timeOut`.
  */
 export function checkClock(limitMs = CLAIM_TIME_LIMIT_MS) {
   const paused: number[] = [];
   const limits = new Set<() => void>();
-  /** How far the pauses moved the clock on. */
-  let ahead = 0;
+  // Only the pauses move it: a pause the core counts from the limit that asked for it is kept
+  // whole, however long the computer took between the two readings (#1741).
+  let time = Date.now();
   const timers: PaceTimers = {
-    now: () => Date.now() + ahead,
+    now: () => time,
     sleep: (ms, signal) =>
       new Promise((resolve, reject) => {
         if (signal.aborted) return reject(signal.reason);
         if (ms < limitMs) {
           if (ms > 0) paused.push(ms);
-          ahead += Math.max(0, ms);
+          time += Math.max(0, ms);
           return resolve();
         }
         const end = () => {
