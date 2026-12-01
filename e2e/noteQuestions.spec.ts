@@ -2843,6 +2843,215 @@ test("in a view too short to show the command and its answers together, at 100% 
   }
 });
 
+/**
+ * How strongly what is drawn shows in a band of the window, in CSS pixels at the page's zoom: on
+ * each pixel row, the most a pixel between `from` and `to` across differs from the pixel at `blank`
+ * on that row, the card's own background there (#3942).
+ */
+function inkOf(
+  app: ElectronApplication,
+  band: { top: number; bottom: number; from: number; to: number; blank: number },
+): Promise<number> {
+  return app.evaluate(async ({ BrowserWindow }, at) => {
+    const [win] = BrowserWindow.getAllWindows();
+    if (!win) throw new Error("The app has no window.");
+    const image = await win.webContents.capturePage();
+    const { width } = image.getSize();
+    const bitmap = image.toBitmap();
+    // The picture's pixels per CSS pixel: per window point, times the page's zoom.
+    const by = (width / win.getContentBounds().width) * win.webContents.getZoomFactor();
+    const pixel = (x: number, y: number, channel: number) =>
+      bitmap[(y * width + x) * 4 + channel] ?? 0;
+    let most = 0;
+    for (let y = Math.ceil(at.top * by); y < Math.floor(at.bottom * by); y++) {
+      const blank = Math.round(at.blank * by);
+      for (let x = Math.ceil(at.from * by); x < Math.floor(at.to * by); x++) {
+        for (const channel of [0, 1, 2]) {
+          most = Math.max(most, Math.abs(pixel(x, y, channel) - pixel(blank, y, channel)));
+        }
+      }
+    }
+    return most;
+  }, band);
+}
+
+/**
+ * Scrolls the box a card is in to `to` (its end past its last scroll), and says where its edges,
+ * the card's sides, Allow once and the first line of its heading are, and whether the card says
+ * more of it is below.
+ */
+const scrolledTo = (card: Locator, to: number | "end") =>
+  card.evaluate(async (node, where) => {
+    let view: HTMLElement | null = node.parentElement;
+    while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
+      view = view.parentElement;
+    }
+    const once = node.querySelector('[data-testid="own-ask-once"]');
+    const title = node.querySelector<HTMLElement>(".own-ask-headline");
+    if (!view || !once || !title) throw new Error("The card has no box, Allow once or heading.");
+    const most = view.scrollHeight - view.clientHeight;
+    view.scrollTop = where === "end" ? most : Math.max(0, Math.min(where, most));
+    await new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    const frame = view.getBoundingClientRect();
+    const card = node.getBoundingClientRect();
+    const button = once.getBoundingClientRect();
+    const heading = title.getBoundingClientRect();
+    const line = Number.parseFloat(getComputedStyle(title).lineHeight);
+    return {
+      scroll: view.scrollTop,
+      most,
+      top: frame.top + view.clientTop,
+      bottom: frame.top + view.clientTop + view.clientHeight,
+      left: card.left,
+      right: card.right,
+      once: { top: button.top, bottom: button.bottom, left: button.left, right: button.right },
+      line: {
+        top: heading.top,
+        bottom: heading.top + line,
+        left: heading.left,
+        right: heading.right,
+      },
+      below: node.hasAttribute("data-more-below"),
+    };
+  }, to);
+
+/** Back to 100%, the window's size as it is. */
+const unzoomed = (app: ElectronApplication) =>
+  app.evaluate(({ BrowserWindow }) => {
+    for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+  });
+
+/**
+ * Asks for a command, has the box it shows in cut it, checks that what is cut at either edge is
+ * under a fade there in light and dark, and denies it.
+ */
+async function edgesChecked(
+  app: ElectronApplication,
+  window: Page,
+  place: string,
+  mindId: string,
+  cutShort: (card: Locator) => Promise<void>,
+) {
+  const before = (await outcomesOf(window, mindId)).length;
+  const card = await ask(window, "ask-command", "Count the late crossings");
+  await expect(card).not.toHaveAttribute("data-answers-wait");
+  await cutShort(card);
+  for (const scheme of ["light", "dark"] as const) {
+    await window.emulateMedia({ colorScheme: scheme });
+    const where = [place, await window.evaluate(() => document.documentElement.lang), scheme];
+    const blankOf = (at: { left: number }) => at.left + 4;
+    // How strongly each shows in view: Allow once at the box's end, the heading well under its top.
+    const end = await scrolledTo(card, "end");
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+    const once = await inkOf(app, {
+      ...end.once,
+      from: end.once.left + 2,
+      to: end.once.right - 2,
+      blank: blankOf(end),
+    });
+    const start = await scrolledTo(card, 0);
+    const shown = await scrolledTo(card, start.scroll + start.line.top - (start.top + 40));
+    const line = await inkOf(app, {
+      ...shown.line,
+      from: shown.line.left + 8,
+      to: shown.line.right - 8,
+      blank: blankOf(shown),
+    });
+    expect([...where, once > 60, line > 60]).toEqual([...where, true, true]);
+    // Allow once cut by the box's foot, its top 6px above the edge: there, under the fade.
+    const cut = await scrolledTo(card, end.scroll - (end.bottom - 6 - end.once.top));
+    expect([...where, cut.below, cut.once.top < cut.bottom]).toEqual([...where, true, true]);
+    const foot = await inkOf(app, {
+      top: cut.bottom - 6,
+      bottom: cut.bottom,
+      from: cut.once.left + 2,
+      to: cut.once.right - 2,
+      blank: blankOf(cut),
+    });
+    expect([...where, "foot", Math.round((foot / once) * 100) / 100 < 0.5]).toEqual([
+      ...where,
+      "foot",
+      true,
+    ]);
+    // The heading's first line cut by the box's top, its middle 2px under the edge.
+    const high = await scrolledTo(
+      card,
+      start.scroll + (start.line.top + start.line.bottom) / 2 - (start.top + 2),
+    );
+    const head = await inkOf(app, {
+      top: high.top,
+      bottom: high.top + 6,
+      from: high.line.left + 8,
+      to: high.line.right - 8,
+      blank: blankOf(high),
+    });
+    expect([...where, "top", Math.round((head / line) * 100) / 100 < 0.5]).toEqual([
+      ...where,
+      "top",
+      true,
+    ]);
+  }
+  await window.emulateMedia({ colorScheme: "light" });
+  await scrolledTo(card, "end");
+  await pointAndClick(window, card.getByTestId("own-ask-deny"));
+  await ended(window, mindId, before);
+}
+
+test("where the folded box over the Note cuts a card, at its foot or at its top, what is cut is under a fade right to the box's edge, at 100% and 125%, light and dark, in English and Chinese: no part of an answer or of the heading shows in full colour in the last pixels before the edge", async () => {
+  test.setTimeout(300_000);
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    const { mindId } = await harbourNotes(window);
+    for (const language of ["en", "zh-CN"] as const) {
+      // The language first: on Linux the menu bar it names can change the window's height.
+      await setLanguage(window, language);
+      await unzoomed(app);
+      await setWindowSize(app, window, 900, 560);
+      for (const factor of [1, 1.25]) {
+        await zoomTo(app, window, factor, 560);
+        // A box shorter than the card, the Note's top pushed down until the card scrolls in it.
+        await edgesChecked(app, window, `at ${factor}`, mindId, async (card) => {
+          for (const by of [0, 60, 120, 180, 240]) {
+            await pushNoteTop(window, by);
+            if ((await scrolledTo(card, 0)).most >= 60) return;
+          }
+        });
+        await pushNoteTop(window, 0);
+      }
+    }
+    await zoomTo(app, window, 1, 560);
+  } finally {
+    await app.close();
+  }
+});
+
+test("where the window's column cuts a card, below the request before it, what is cut at its foot or its top is under a fade right to the column's edge, at 100% and 125%, light and dark, in English and Chinese", async () => {
+  test.setTimeout(300_000);
+  const { app, window } = await launched();
+  try {
+    const { mindId, column } = await conversationInColumn(app, window);
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      await unzoomed(app);
+      // Wide enough that the column still fits beside the Note at 125%.
+      await setWindowSize(app, window, 1800, 560);
+      for (const factor of [1, 1.25]) {
+        await zoomTo(app, window, factor, 560);
+        await edgesChecked(app, window, `at ${factor}`, mindId, async (card) => {
+          await expect(column.getByTestId("own-ask-card")).toBeVisible();
+          expect((await scrolledTo(card, 0)).most).toBeGreaterThanOrEqual(60);
+        });
+      }
+    }
+    await zoomTo(app, window, 1, 560);
+  } finally {
+    await app.close();
+  }
+});
+
 test("where the view is too short to show a command and its answers together, they show only once the command's first two lines have been drawn in it, remembered for that question: scrolled straight past the command to the end, they stay hidden and take no Tab; scrolled back up until the command is drawn, they show, and stay shown scrolled to the end again, after a resize and at 125%; Shift+Tab from the input reaches the command, drawing it, and Tab then Deny, drawn; a short command, a long one-line one and one of thirty lines, 380 and 560 wide", async () => {
   test.setTimeout(600_000);
   const { app, window } = await launched();

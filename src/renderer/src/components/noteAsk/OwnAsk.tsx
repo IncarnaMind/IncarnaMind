@@ -972,7 +972,9 @@ function useFit(
         ? was
         : next,
     );
-    // More of it below, a scroll away: its foot fades, as the box of the thing itself does.
+    // More of it below, a scroll away: its foot fades, as the box of the thing itself does, down
+    // through the box's own foot to its edge, which a sticky fade alone stops short of.
+    setStyle(element, "--own-ask-foot", `${foot}px`);
     element.toggleAttribute("data-more-below", element.getBoundingClientRect().bottom > bottom + 1);
   };
   // After each change of the card: a line shown or gone, or a step given up, moves what it needs.

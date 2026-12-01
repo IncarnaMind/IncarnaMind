@@ -4511,16 +4511,18 @@
   }
   /*
    * More of the card below, a scroll away: its foot fades at the edge of the box it is in, as the box
-   * of the thing itself does (#3988), held there as the card scrolls under it.
+   * of the thing itself does (#3988), held there as the card scrolls under it. Sticky, it would stop
+   * at the box's padding: it runs on through that foot (OwnAsk sets it) to the edge, solid there, so
+   * whatever the edge cuts within it is hidden whole and nothing shows below the fade.
    */
   .own-ask-card::after {
     content: "";
     position: sticky;
-    bottom: 0;
+    bottom: calc(-1 * var(--own-ask-foot, 0px));
     display: block;
-    height: 24px;
-    margin-top: -24px;
-    background: linear-gradient(transparent, var(--color-sheet));
+    height: calc(24px + var(--own-ask-foot, 0px));
+    margin-top: calc(-24px - var(--own-ask-foot, 0px));
+    background: linear-gradient(transparent, var(--color-sheet) 24px);
     pointer-events: none;
     opacity: 0;
   }
