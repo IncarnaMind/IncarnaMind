@@ -10512,11 +10512,19 @@ export function createAgentAccess(
             const change = givenChange(each.change);
             const workingOutcomes =
               isRecord(each.working) && Array.isArray(each.working.inputs)
-                ? each.working.inputs.flatMap((entry) =>
-                    isRecord(entry) && typeof entry.cite === "string" && entry.cite.trim() !== ""
-                      ? [resolveReportCite(entry.cite)]
-                      : [],
-                  )
+                ? each.working.inputs.flatMap((entry) => {
+                    if (
+                      !isRecord(entry) ||
+                      typeof entry.cite !== "string" ||
+                      entry.cite.trim() === ""
+                    ) {
+                      return [];
+                    }
+                    const trimmed = entry.cite.trim();
+                    return SENTENCE_REF_TAG.test(trimmed) || SENTENCE_REF_INNER.test(trimmed)
+                      ? [resolveReportCite(trimmed)]
+                      : [];
+                  })
                 : [];
             const working = isRecord(each.working)
               ? workedFrom(each.working, citationOfToken, cited)
