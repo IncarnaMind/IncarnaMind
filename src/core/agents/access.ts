@@ -735,7 +735,7 @@ export interface AgentReported {
   unreported: number[];
   /** Sentences whose enclosing framing changed before this report, left unmarked to draw again (#3973). */
   changed?: number[];
-  /** Rows named in `rows` that aren't rows without figures, or that `sheets` doesn't give, left out (#3986). */
+  /** What of `rows` couldn't be read, as the agent wrote it (#3986). */
   rowsNotGiven?: string[];
   /** What to do about those, or with the next sentences; null when there is nothing. */
   next: string | null;
@@ -8665,6 +8665,7 @@ export function createAgentAccess(
             evidenceUnkept,
             left,
             rowsNotGiven = [],
+            rowExample,
           } = landed.value;
           const rowsTold = rowsNotGiven
             .slice(0, ROWS_NOT_GIVEN)
@@ -8754,6 +8755,9 @@ export function createAgentAccess(
           });
           const lines = [
             ...evidenceLines,
+            ...(rowsTold.length > 0 && rowExample !== undefined
+              ? [t("agents.check.rowsNotRead", { rows: rowsTold.join(", "), example: rowExample })]
+              : []),
             ...(changed.length > 0
               ? [
                   t(

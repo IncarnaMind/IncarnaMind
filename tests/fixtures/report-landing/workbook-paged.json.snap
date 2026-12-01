@@ -214,7 +214,7 @@
         }
       ],
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#d1b337f17b6a00e2 (6904)"
       ],
       "sheetsNext": 66,
@@ -684,7 +684,7 @@
         }
       ],
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#482ebc30233329ac (6797)"
       ],
       "sheetsNext": 65,
@@ -1124,7 +1124,7 @@
         }
       ],
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#f9acd20bf2a9d6e5 (6903)"
       ],
       "sheetsNext": 66,
@@ -1546,7 +1546,7 @@
         }
       ],
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#51804e0efac24321 (6796)"
       ],
       "sheetsNext": 65,
@@ -1993,7 +1993,7 @@
         }
       ],
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#51804e0efac24321 (6796)"
       ],
       "sheetsNext": 65,
@@ -2465,7 +2465,7 @@
         }
       ],
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#51804e0efac24321 (6796)"
       ],
       "sheetsNext": 65,
@@ -2955,7 +2955,7 @@
         }
       ],
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#eb778a6928e87918 (7010)"
       ],
       "sheetsNext": 67,
@@ -3469,7 +3469,7 @@
         }
       ],
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#eb778a6928e87918 (7010)"
       ],
       "sheetsNext": 67,
@@ -3959,7 +3959,7 @@
         }
       ],
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#5feae16baf0fb0a7 (9471)"
       ],
       "sheetsNext": 90
@@ -4344,7 +4344,7 @@
       "sentences": [],
       "how": "Nothing is left to check: every sentence of this note that needs a result has one already, and checked gives them as the note’s page counts them. Answer the User from those. To judge the sentences again yourself, call check_mind_yourself with again: true and hand your results to report_check: a verdict only in your reply leaves the note’s marks as they are.",
       "sheets": [
-        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check, say which figures each applies to: rows: {\"PL!4\": \"all\", \"<row>\": [\"<figure's row>\"]}. \"all\": its sheet's figures. Left out: every figure.",
+        "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
         "#55d7277e58df5ef0 (17413)"
       ],
       "checked": {

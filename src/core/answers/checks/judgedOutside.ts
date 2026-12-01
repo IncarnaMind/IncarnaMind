@@ -388,8 +388,10 @@ export interface LandedCheck {
   unknown: number[];
   /** Each change given that wasn't kept, and why. */
   changesNotKept: { n: number; why: ChangeNotKept }[];
-  /** Rows the agent named in `rows` that aren't rows without figures, or that `sheets` doesn't give, as named (#3986). */
+  /** What of `rows` couldn't be read, as the agent wrote it (`workbookRowsApplying`, #3986). */
   rowsNotGiven?: string[];
+  /** A row with a figure as `sheets` names it, for the reply to show a figure's row by (#3986). */
+  rowExample?: string;
   /**
    * The results marked with an explanation in another language than the Note's, the first time in
    * this check a sentence's is, with the Note's language to report them again in (#3886).
@@ -613,13 +615,13 @@ function workbookSheetsOf(
         return entry &&
           (entry.class1Lines.length > 0 ||
             entry.class2Lines.length > 0 ||
-            entry.rowsWithoutFigures.length > 0)
+            entry.rowKinds.withoutFigures.length > 0)
           ? [
               {
                 headerLine: entry.headerLine,
                 class1Lines: entry.class1Lines,
                 class2Lines: entry.class2Lines,
-                rowsWithoutFigures: entry.rowsWithoutFigures,
+                rowsWithoutFigures: entry.rowKinds.withoutFigures,
               },
             ]
           : [];
@@ -1779,12 +1781,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const rowsNotGiven = new Set<string>();
         let applying: ReturnType<typeof workbookRowsApplying> | undefined;
+        let rowExample: string | undefined;
         const readByOf = (
           said: Readonly<Record<string, unknown>>,
           cellRef: string,
           by: ResolvedWorkbookBasis,
         ) => {
-          applying ??= workbookRowsApplying(by.sheetRows(), by.rowsFraming());
+          applying ??= workbookRowsApplying(by.rowKinds());
+          rowExample ??= by.rowKinds().withFigures[0];
           return applying(said, cellRef);
         };
         const evidenceUnkept: EvidenceUnkeptResult[] = [];
@@ -2006,7 +2010,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                         workbookItem,
                         readBy.rows,
                         handoutEval.sheetRows(),
-                        handoutEval.rowsFraming(),
+                        handoutEval.rowKinds(),
                       ),
                     }),
                 }
@@ -2134,7 +2138,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                         basis,
                         readBy.rows,
                         handoutEval.sheetRows(),
-                        handoutEval.rowsFraming(),
+                        handoutEval.rowKinds(),
                       ),
                     ),
                   );
@@ -2274,6 +2278,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             unknown,
             changesNotKept,
             rowsNotGiven: [...rowsNotGiven],
+            ...(rowsNotGiven.size > 0 && rowExample !== undefined && { rowExample }),
             explainIn:
               language !== null && explainAgain.length > 0
                 ? { language, sentences: explainAgain }

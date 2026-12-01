@@ -77,7 +77,7 @@ export function sheetsAsGiven(
   const unnamed = withoutFigures.length - ROWS_WITHOUT_FIGURES_NAMED;
   const more = unnamed > 0 ? ` and ${unnamed} more` : "";
   return [
-    `Rows without figures: ${listed}${more}. In report_check, say which figures each applies to: rows: {"${example}": "all", "<row>": ["<figure's row>"]}. "all": its sheet's figures. Left out: every figure.`,
+    `Rows without figures: ${listed}${more}. In report_check rows, give the figures each applies to: {"${example}": "all", "Sheet!9": ["Sheet!4", "Sheet!5"]}. "all": its sheet's figures. Left out: every figure.`,
     ...named,
   ];
 }

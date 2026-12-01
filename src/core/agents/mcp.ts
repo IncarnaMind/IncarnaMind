@@ -825,9 +825,7 @@ export function createAgentServer(
         rowsNotGiven: z
           .array(z.string())
           .optional()
-          .describe(
-            "Rows named that aren't rows without figures, or that `sheets` doesn't give; left out.",
-          ),
+          .describe("What of `rows` couldn't be read, as you sent it; next says what to send."),
         next: z.string().nullable(),
         task: z.string().optional().describe("The next sentences' task, to pass to report_check."),
         frames: z

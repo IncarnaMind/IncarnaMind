@@ -542,7 +542,7 @@ function fileNow(
         item,
         workbookReadByRows(recorded.rows),
         resolvedBasis.sheetRows(),
-        resolvedBasis.rowsFraming(),
+        resolvedBasis.rowKinds(),
       ),
     };
   }

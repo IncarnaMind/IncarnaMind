@@ -41,7 +41,7 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       }),
     });
     expect(packed.sheets).toEqual([
-      'Rows without figures: PL!3. In report_check, say which figures each applies to: rows: {"PL!3": "all", "<row>": ["<figure\'s row>"]}. "all": its sheet\'s figures. Left out: every figure.',
+      'Rows without figures: PL!3. In report_check rows, give the figures each applies to: {"PL!3": "all", "Sheet!9": ["Sheet!4", "Sheet!5"]}. "all": its sheet\'s figures. Left out: every figure.',
       'Sheet "PL":\nPL!1: Item | Amount\nPL!2: Revenue | 100\nPL!3: Units | £k',
     ]);
     expect(packed.sheetsNext).toBeUndefined();
