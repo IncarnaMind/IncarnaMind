@@ -413,3 +413,18 @@ describe("a Document whose text lost its f-ligatures", () => {
     expect(findQuote(text, "to fnance and", { lostLigatures: true })).not.toBeNull();
   });
 });
+
+describe("a text quotes were looked for in before (#3948)", () => {
+  // protects=a text is read the same for every quote looked for in it: one looked for with each f-ligature's letters read as one f leaves the text as it was for the next; fails_when=a quote found as it is isn't found, or is found elsewhere, after another quote was looked for in the same text without its ligature letters
+  test("reads as it is for the next quote after one read without ligature letters", () => {
+    const text = "The office filed its financial report. The ofce staff fnished early.";
+    const report = "The office filed its financial report.";
+    expect(
+      findQuote(text, "the office staff finished early", { lostLigatures: true }),
+    ).not.toBeNull();
+    expect(findQuote(text, report)).toEqual([{ start: 0, end: report.length }]);
+    expect(findQuote(text, report, { lostLigatures: true })).toEqual([
+      { start: 0, end: report.length },
+    ]);
+  });
+});
