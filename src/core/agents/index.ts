@@ -56,6 +56,7 @@ import {
   type AdmittedPairing,
   type AgentAccessDeps,
   type AgentNoteFolderParts,
+  type AgentReadNamedRef,
   AgentRefusedError,
   createAgentAccess,
   createCheckRuns,
@@ -1507,18 +1508,14 @@ export function createAgents(options: AgentsOptions) {
       }
     },
 
-    /**
-     * The name of a Document the connection reaches, by its id or one of its Passages; null for
-     * one it doesn't, and once the connection is gone (#3677).
-     */
-    documentNamed(pairingId: string, ref: { documentId?: string; passageId?: string }) {
+    readNamed(pairingId: string, ref: AgentReadNamedRef) {
       let access = replyCitations.get(pairingId);
       if (!access) {
         access = createAgentAccess(accessDeps, pairingId);
         replyCitations.set(pairingId, access);
       }
       try {
-        return access.documentNamed(ref);
+        return access.readNamed(ref);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         replyCitations.delete(pairingId);

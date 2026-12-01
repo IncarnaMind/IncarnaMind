@@ -1,4 +1,5 @@
 import type { NodeJSON } from "../shared/blockJson";
+import type { NoteReadBatch } from "../shared/noteRead";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -14110,6 +14111,8 @@ export interface NoteHeldEditInput {
   edit: NoteHeldEdit;
 }
 
+export type { NoteReadBatch };
+
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
@@ -14122,8 +14125,12 @@ export type NoteStep =
       kind: "call";
       tool: AgentToolName;
       summary: string;
-      /** The Document it read, for a read. */
+      /** Bounded names and total count for multi-Document or Folder reads (#3977). */
+      readBatch?: NoteReadBatch;
+      /** The Document it read, for a single-Document read. */
       documentId?: string;
+      /** Unique Document ids read, for multi-Document or Folder reads (#3977). */
+      documentIds?: readonly string[];
       /** How much of that Document it has read by now, in percent, when it isn't all of it. */
       part?: number;
       /** The Note it wrote or changed, other than the one in front. */
@@ -14181,7 +14188,14 @@ export interface NoteModels {
  * condensing its conversation so far, which it does without a word.
  */
 export type NoteDoing =
-  | { kind: "call"; tool: AgentToolName; summary: string; count: number }
+  | {
+      kind: "call";
+      tool: AgentToolName;
+      summary: string;
+      count: number;
+      documentIds?: readonly string[];
+      readBatch?: NoteReadBatch;
+    }
   /** A step with a tool of its own (#3653). */
   | { kind: "own"; action: NoteAction }
   | { kind: "said"; text: string }
