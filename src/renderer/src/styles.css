@@ -4529,6 +4529,21 @@
   .own-ask-card[data-more-below]::after {
     opacity: 1;
   }
+  /*
+   * What the fade's solid foot hides takes no press either: an answer there can't be seen. The fade
+   * lets presses through to what still shows in it, so this, held over the solid foot alone, takes
+   * them; the wheel over it still scrolls the box.
+   */
+  .own-ask-fade-foot {
+    display: none;
+  }
+  .own-ask-card[data-more-below] > .own-ask-fade-foot {
+    position: sticky;
+    bottom: calc(-1 * var(--own-ask-foot, 0px));
+    display: block;
+    height: var(--own-ask-foot, 0px);
+    margin-top: calc(-1 * var(--own-ask-foot, 0px));
+  }
   /* Taking no press yet, just shown or drawn somewhere new on the card (#3988): they look it. */
   .own-ask-card[data-answers-wait] .own-ask-answers .approval-button {
     opacity: 0.5;

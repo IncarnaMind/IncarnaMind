@@ -1732,6 +1732,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         {/* Or under every answer, as `opensAbove` says. */}
         {!above && (stacked || split) && answers.map(grantsText)}
       </div>
+      <div aria-hidden="true" className="own-ask-fade-foot" />
     </fieldset>
   );
 }

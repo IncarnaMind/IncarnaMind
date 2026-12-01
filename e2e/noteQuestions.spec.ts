@@ -2876,11 +2876,11 @@ function inkOf(
 }
 
 /**
- * Scrolls the box a card is in to `to` (its end past its last scroll), and says where its edges,
- * the card's sides, Allow once and the first line of its heading are, and whether the card says
- * more of it is below.
+ * Scrolls the box a card is in to `to` (its end past its last scroll; "here" leaves it), and says
+ * where its edges, the card's sides, Allow once and the first line of its heading are, and whether
+ * the card says more of it is below.
  */
-const scrolledTo = (card: Locator, to: number | "end") =>
+const scrolledTo = (card: Locator, to: number | "end" | "here") =>
   card.evaluate(async (node, where) => {
     let view: HTMLElement | null = node.parentElement;
     while (view && !/auto|scroll/.test(getComputedStyle(view).overflowY)) {
@@ -2890,7 +2890,9 @@ const scrolledTo = (card: Locator, to: number | "end") =>
     const title = node.querySelector<HTMLElement>(".own-ask-headline");
     if (!view || !once || !title) throw new Error("The card has no box, Allow once or heading.");
     const most = view.scrollHeight - view.clientHeight;
-    view.scrollTop = where === "end" ? most : Math.max(0, Math.min(where, most));
+    if (where !== "here") {
+      view.scrollTop = where === "end" ? most : Math.max(0, Math.min(where, most));
+    }
     await new Promise((done) =>
       requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))),
     );
@@ -2994,9 +2996,109 @@ async function edgesChecked(
     ]);
   }
   await window.emulateMedia({ colorScheme: "light" });
-  await scrolledTo(card, "end");
-  await pointAndClick(window, card.getByTestId("own-ask-deny"));
+  await pressesChecked(window, card, place);
   await ended(window, mindId, before);
+}
+
+/**
+ * Each answer in turn under the solid foot of the card's fade, the band by the box's edge where it
+ * is hidden whole: a press there answers nothing and scrolls nothing; the wheel there scrolls the
+ * box; Tab to one there brings it out where a press reaches it. Then Deny, its top a few pixels
+ * into the fade above that band, where it still shows, answers when pressed there.
+ */
+async function pressesChecked(window: Page, card: Locator, place: string) {
+  const where = [place, await window.evaluate(() => document.documentElement.lang)];
+  const foot = await card.evaluate((node) =>
+    Number.parseFloat(getComputedStyle(node).getPropertyValue("--own-ask-foot")),
+  );
+  expect([...where, foot >= 12]).toEqual([...where, true]);
+  const rectOf = (testId: string) =>
+    card.getByTestId(testId).evaluate((node) => node.getBoundingClientRect().toJSON() as DOMRect);
+  // With the top of `testId` this far above the box's edge.
+  const placed = async (testId: string, above: number) => {
+    const end = await scrolledTo(card, "end");
+    const { top } = await rectOf(testId);
+    return scrolledTo(card, end.scroll - (end.bottom - above - top));
+  };
+  const answers = await card
+    .locator('[data-testid="own-ask-answers"] > button:not([hidden])')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid") ?? ""));
+  answers.sort((one, other) => Number(other === "own-ask-once") - Number(one === "own-ask-once"));
+  for (const testId of answers) {
+    const cut = await placed(testId, foot / 2);
+    const answer = await rectOf(testId);
+    const under = answer.top > cut.bottom - foot && answer.top < cut.bottom;
+    expect([...where, testId, cut.below, under]).toEqual([...where, testId, true, true]);
+    await window.mouse.move((answer.left + answer.right) / 2, (answer.top + cut.bottom) / 2);
+    await window.mouse.down();
+    await window.mouse.up();
+    await window.waitForTimeout(800);
+    const asking = await card.isVisible();
+    expect([...where, testId, "pressed under the band, still asking", asking]).toEqual([
+      ...where,
+      testId,
+      "pressed under the band, still asking",
+      true,
+    ]);
+    const after = await scrolledTo(card, "here");
+    expect([...where, testId, "scrolled by", after.scroll - cut.scroll]).toEqual([
+      ...where,
+      testId,
+      "scrolled by",
+      0,
+    ]);
+  }
+  const [first = "own-ask-deny"] = answers;
+  const wheeled = await placed(first, foot / 2);
+  const { left, right } = await rectOf(first);
+  await window.mouse.move((left + right) / 2, wheeled.bottom - foot / 2);
+  await window.mouse.wheel(0, -40);
+  await expect
+    .poll(async () => [...where, (await scrolledTo(card, "here")).scroll < wheeled.scroll - 10])
+    .toEqual([...where, true]);
+  // Tab from what comes before the answers to the one it reaches, under the band.
+  await placed("own-ask-deny", foot / 2);
+  const reachable = await card
+    .locator('[data-testid="own-ask-answers"] > button[tabindex="0"]')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid") ?? ""));
+  expect([...where, "Tab reaches an answer", reachable.length > 0]).toEqual([
+    ...where,
+    "Tab reaches an answer",
+    true,
+  ]);
+  for (const reached of reachable) {
+    await placed(reached, foot / 2);
+    await card.getByTestId(reached).evaluate((target) => {
+      const tabbable = [...document.querySelectorAll<HTMLElement>("*")].filter(
+        (node) => node.tabIndex >= 0 && node.checkVisibility({ visibilityProperty: true }),
+      );
+      const before = tabbable[tabbable.findIndex((node) => node === target) - 1];
+      if (!before) throw new Error("Nothing comes before the answer to Tab from.");
+      before.focus({ preventScroll: true });
+    });
+    await window.keyboard.press("Tab");
+    await expect(card.getByTestId(reached)).toBeFocused();
+    await expect
+      .poll(async () => {
+        const shown = await scrolledTo(card, "here");
+        const answer = await rectOf(reached);
+        const x = (answer.left + answer.right) / 2;
+        const y = (answer.top + answer.bottom) / 2;
+        const hit = await window.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.dataset.testid ?? null,
+          { x, y },
+        );
+        return [...where, answer.bottom <= shown.bottom + 0.5, hit];
+      })
+      .toEqual([...where, true, reached]);
+  }
+  // Its top 8 px into the fade above the band: drawn there, faded, and taking a press.
+  const shown = await placed("own-ask-deny", foot + 8);
+  const deny = await rectOf("own-ask-deny");
+  await window.mouse.move((deny.left + deny.right) / 2, deny.top + 4);
+  await window.mouse.down();
+  await window.mouse.up();
+  expect([...where, deny.top < shown.bottom - foot]).toEqual([...where, true]);
 }
 
 test("where the folded box over the Note cuts a card, at its foot or at its top, what is cut is under a fade right to the box's edge, at 100% and 125%, light and dark, in English and Chinese: no part of an answer or of the heading shows in full colour in the last pixels before the edge", async () => {
