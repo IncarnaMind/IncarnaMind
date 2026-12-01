@@ -73,6 +73,7 @@ import type {
   SkippedFile,
   TaggingState,
   TranscriptSpeakers,
+  UnreadFile,
 } from "../api";
 import { ownFileKinds } from "../api";
 import { EmbeddingUnavailableError, type SearchEmbedder } from "../embedding/active";
@@ -106,7 +107,7 @@ import { isPackageKind, packageSizeError } from "./formats/zip";
 import { keywordText } from "./keywords";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
-import { notReadLineOfParts } from "./notRead";
+import { notReadLineOfPages, notReadLineOfParts } from "./notRead";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import {
@@ -165,6 +166,7 @@ import {
 import { isSource } from "./sources";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import { detectLanguage, languageList, type TextLanguage } from "./textLanguage";
+import { findUnreadDocuments } from "./unread";
 import { unreadMessage } from "./unreadMessage";
 import { createVectorIndex } from "./vectors";
 import type { WatchFolder } from "./watcher";
@@ -686,6 +688,59 @@ export function createDocuments(options: DocumentsOptions) {
       )
       .map((each) => each.page);
 
+  /** Unread scanned pages per Document for the given current versions, in one SQL query (#3995). */
+  const unreadPagesByDocument = (
+    rows: readonly { id: string; content_hash: string | null }[],
+  ): Map<string, number[]> => {
+    const hashById = new Map<string, string>();
+    for (const row of rows) {
+      if (row.content_hash) hashById.set(row.id, row.content_hash);
+    }
+    const result = new Map<string, number[]>();
+    if (hashById.size === 0) return result;
+    const pageRows = db.all<{ document_id: string; content_hash: string; page: number }>(
+      `SELECT document_id, content_hash, page FROM document_pages
+       WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
+         AND json_extract(label, '$.scan.unread') = 1
+       ORDER BY document_id, page`,
+      [JSON.stringify([...hashById.keys()])],
+    );
+    for (const row of pageRows) {
+      if (hashById.get(row.document_id) !== row.content_hash) continue;
+      const pages = result.get(row.document_id);
+      if (pages) pages.push(row.page);
+      else result.set(row.document_id, [row.page]);
+    }
+    return result;
+  };
+
+  /** Which of the given Documents currently hold at least one live Passage. */
+  const documentIdsWithPassages = (ids: readonly string[]): Set<string> => {
+    if (ids.length === 0) return new Set();
+    return new Set(
+      db
+        .all<{ document_id: string }>(
+          `SELECT DISTINCT document_id FROM passages
+           WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
+          [JSON.stringify(ids)],
+        )
+        .map((row) => row.document_id),
+    );
+  };
+
+  const unreadDocuments = (documentIds?: readonly string[]): Document[] => {
+    const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
+    return db
+      .all<DocumentRow>(
+        `SELECT ${COLUMNS} FROM documents
+         WHERE ${where} AND (status IN ('failed', 'no-text') OR failure_reason IS NOT NULL
+           OR unread_parts IS NOT NULL)
+         ORDER BY created_at DESC, rowid DESC`,
+        params,
+      )
+      .map(toDocument);
+  };
+
   /**
    * The share of a Document's Passages embedded so far with the current model:
    * none while it waits its turn after a switch, holding another model's vectors.
@@ -765,7 +820,14 @@ export function createDocuments(options: DocumentsOptions) {
         ? {
             reason: (row.failure_reason ?? "processing-error") as DocumentFailureReason,
             message: row.failure_message ?? "",
-            ...(row.failure_reason === "pages-unread" && { pages: unreadPages(row) }),
+            ...(row.failure_reason === "pages-unread"
+              ? { pages: unreadPages(row) }
+              : row.failure_reason === "forms-unread"
+                ? (() => {
+                    const pages = unreadPages(row);
+                    return pages.length > 0 ? { pages } : {};
+                  })()
+                : {}),
           }
         : null,
       unreadParts,
@@ -3661,8 +3723,9 @@ export function createDocuments(options: DocumentsOptions) {
     textCopies,
 
     /**
-     * Live non-missing Documents among `documentIds` with unread visible parts, in one SQL query
-     * (no per-Document tag/folder/version subqueries, #3962). Preserves `documentIds` order.
+     * Live non-missing Documents among `documentIds` with unread visible parts or unread PDF
+     * pages/form fields (while still having Passages), in one SQL query (#3962, #3995). Preserves
+     * `documentIds` order.
      */
     unreadPartial(
       documentIds?: readonly string[],
@@ -3672,17 +3735,49 @@ export function createDocuments(options: DocumentsOptions) {
       const rows = db.all<{
         id: string;
         name: string;
+        kind: string;
+        content_hash: string | null;
+        status: string;
+        failure_reason: string | null;
         unread_parts: string | null;
       }>(
-        `SELECT id, name, unread_parts FROM documents
-         WHERE ${where} AND file_status <> 'missing' AND unread_parts IS NOT NULL`,
+        `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.failure_reason, d.unread_parts
+         FROM documents d
+         WHERE ${where} AND d.file_status <> 'missing' AND (
+           d.unread_parts IS NOT NULL
+           OR (
+             d.kind <> 'image'
+             AND d.failure_reason IN ('pages-unread', 'forms-unread')
+             AND EXISTS (
+               SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL
+             )
+           )
+         )`,
         params,
       );
+      const pdfRows = rows.filter(
+        (row) =>
+          row.kind !== "image" &&
+          failedNow(row) &&
+          (row.failure_reason === "pages-unread" || row.failure_reason === "forms-unread"),
+      );
+      const pagesById = unreadPagesByDocument(pdfRows);
       const byId = new Map<string, { id: string; name: string; notRead: string }>();
       for (const row of rows) {
         const parts = parseUnreadParts(row.unread_parts);
         const unknown = row.unread_parts !== null && parts === null;
-        const line = notReadLineOfParts(parts, unknown);
+        let line = notReadLineOfParts(parts, unknown);
+        if (
+          line === null &&
+          row.kind !== "image" &&
+          failedNow(row) &&
+          (row.failure_reason === "pages-unread" || row.failure_reason === "forms-unread")
+        ) {
+          line = notReadLineOfPages(
+            pagesById.get(row.id) ?? [],
+            row.failure_reason === "forms-unread",
+          );
+        }
         if (line) byId.set(row.id, { id: row.id, name: row.name, notRead: line });
       }
       if (!documentIds) return [...byId.values()];
@@ -3719,16 +3814,20 @@ export function createDocuments(options: DocumentsOptions) {
 
     /** The live Documents (of these, or all of them) that failed, have no text or were read in part: the few `findUnreadDocuments` looks at. */
     unread(documentIds?: readonly string[]): Document[] {
-      const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
-      return db
-        .all<DocumentRow>(
-          `SELECT ${COLUMNS} FROM documents
-           WHERE ${where} AND (status IN ('failed', 'no-text') OR failure_reason IS NOT NULL
-             OR unread_parts IS NOT NULL)
-           ORDER BY created_at DESC, rowid DESC`,
-          params,
+      return unreadDocuments(documentIds);
+    },
+
+    /** The live unread and partly read Documents (of these, or all of them), with `partial: true` on PDFs that hold Passages (#3995). */
+    unreadFiles(documentIds?: readonly string[]): UnreadFile[] {
+      const docs = unreadDocuments(documentIds);
+      const pdfIds = docs
+        .filter(
+          (doc) =>
+            doc.status === "failed" &&
+            (doc.failure?.reason === "pages-unread" || doc.failure?.reason === "forms-unread"),
         )
-        .map(toDocument);
+        .map((doc) => doc.id);
+      return findUnreadDocuments(docs, documentIdsWithPassages(pdfIds));
     },
 
     /** The first pages of a live Document whose version's rest is still being read, if they are read. */

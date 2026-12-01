@@ -2202,7 +2202,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(wbTask.how).not.toContain("every cell on that row is nothing to check");
       expect(wbTask.how).not.toContain("a drafting or review notice");
       expect(wbTask.how).not.toContain("an internal cross-reference");
-      expect(wbTask.sheets?.[0]).toContain(
+      expect(wbTask.sheets?.join("\n")).toContain(
         "Preliminary working schedule for internal committee review",
       );
       // Every non-empty cell emits (including col A) while covered merge cells (B3, B4:G4, C8) do not.
@@ -2775,8 +2775,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const liveRecheck = structured<Task & { sheets?: string[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
-      expect(liveRecheck.sheets?.[0]).toContain("Row 2: Revenue | 110 | £m");
-      expect(liveRecheck.sheets?.[0]).not.toContain("Row 2: Revenue | 110 | £k");
+      expect(liveRecheck.sheets?.join("\n")).toContain("Units!2: Revenue | 110 | £m");
+      expect(liveRecheck.sheets?.join("\n")).not.toContain("Units!2: Revenue | 110 | £k");
       expect(liveRecheck.sentences.map((each) => each.cell)).toEqual([
         "Units!A2",
         "Units!B2",
@@ -2866,9 +2866,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         "Budget!A2",
         "Budget!B2",
       ]);
-      expect(afterEditTask.sheets?.[0]).toContain("Row 3: 2026 | 110");
-      expect(afterEditTask.sheets?.[0]).toContain("Row 4:  | Other income | 110");
-      expect(afterEditTask.sheets?.[1]).toContain("Row 2: Revenue | 250 | 150");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Units!3: 2026 | 110");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Units!4:  | Other income | 110");
+      expect(afterEditTask.sheets?.join("\n")).toContain("Budget!2: Revenue | 250 | 150");
     });
 
     it("P1-1, P1-2, and O(N) perf: preserves fresh col-A marks across calls, keeps Call-1 marks standing with Accept live when Call 2 skips numeric year sibling, and lands 300 cells well under 1 s (#3920)", async () => {

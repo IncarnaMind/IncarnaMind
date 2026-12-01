@@ -9,6 +9,11 @@ export interface ResultBound {
   readonly bytes: number;
   /** Tokens counted at their most, as `ceilingOfParts` counts them, in place of the estimate. */
   readonly ceiling?: true;
+  /**
+   * The characters the Tool tells the host one result of it may take, past the host's own limit
+   * (Claude Code's `anthropic/maxResultSizeChars`); `bytes` stays under it.
+   */
+  readonly declaredChars?: number;
 }
 
 export const RESULT_TOKENS = 8_000;
@@ -27,6 +32,8 @@ export const DEFAULT_RESULT_BOUND: ResultBound = {
 interface HostLimits {
   readonly result: ResultBound;
   readonly parts: ResultBound;
+  /** A part's, where IncarnaMind starts the program for a Note's conversation (#3970). */
+  readonly started?: ResultBound;
 }
 
 /**
@@ -42,6 +49,10 @@ const HOST_LIMITS: Readonly<Record<string, HostLimits>> = {
   "claude-code": {
     result: DEFAULT_RESULT_BOUND,
     parts: { tokens: 24_000, bytes: 48_000, ceiling: true },
+    // A Tool may declare up to 500,000 characters (Claude Code 2.1.98 and later; a Note's
+    // conversation starts none older than 2.1.248). Ten long Documents then come in two parts, not
+    // eleven, each far inside the 1M tokens its models hold by default (#3970).
+    started: { tokens: 144_000, bytes: 288_000, ceiling: true, declaredChars: 300_000 },
   },
   // Past `tool_output_token_limit`, 10,000 tokens counted as UTF-8 bytes / 4, the middle of a
   // result is cut out, and the model is given less than it is sent even under it (#3941): only
@@ -60,9 +71,13 @@ export function resultBoundFor(client: string | null | undefined): ResultBound {
   return (client ? HOST_LIMITS[client]?.result : undefined) ?? DEFAULT_RESULT_BOUND;
 }
 
-/** The bound of a part of many Documents' text for the connected AI program (#3970). */
-export function partBoundFor(client: string | null | undefined): ResultBound {
-  return (client ? HOST_LIMITS[client]?.parts : undefined) ?? resultBoundFor(client);
+/**
+ * The bound of a part of many Documents' text for the connected AI program (#3970); `started`:
+ * IncarnaMind started it for a Note's conversation, rather than the User in their own terminal.
+ */
+export function partBoundFor(client: string | null | undefined, started = false): ResultBound {
+  const limits = client ? HOST_LIMITS[client] : undefined;
+  return (started ? limits?.started : undefined) ?? limits?.parts ?? resultBoundFor(client);
 }
 
 /**

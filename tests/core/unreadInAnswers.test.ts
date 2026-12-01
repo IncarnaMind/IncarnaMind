@@ -162,7 +162,13 @@ describe("The search Tool's reply says which Documents in scope couldn't be read
 
     await askAndFinish(core, client, mind.id, QUESTION);
 
-    expect(results.join("\n")).toContain('"Tariff schedule.pdf" (scanned page 2 wasn\'t read)');
+    const shown = results.join("\n");
+    expect(shown).toContain(
+      'Read in part: "Tariff schedule.pdf" (Page 2 not read: scanned page the text reader couldn\'t read).',
+    );
+    expect(shown).not.toContain(
+      "IncarnaMind couldn't read the text of some Documents in the search",
+    );
   });
 });
 
@@ -191,18 +197,25 @@ describe("unreadDocumentsNote", () => {
     expect(note).not.toContain("F.pdf");
   });
 
-  test("leaves out a workbook read in part: the rest of it gives Passages", () => {
+  test("leaves out a workbook or PDF read in part: the rest of it gives Passages", () => {
     const note = unreadDocumentsNote([
       {
         ...scan("Budget 2026.xlsx"),
         reason: "parts",
         parts: { hiddenSheets: ["Q3 raw"], rowsCut: [], sheetsNotRead: [] },
       },
+      {
+        ...scan("Tariff schedule.pdf"),
+        reason: "pages",
+        pages: [2],
+        partial: true,
+      },
       scan("Scan.pdf"),
     ]);
 
     expect(note).toContain('"Scan.pdf" (a scan with no text)');
     expect(note).not.toContain("Budget 2026.xlsx");
+    expect(note).not.toContain("Tariff schedule.pdf");
   });
 
   test("says why each couldn't be read, and which pages", () => {

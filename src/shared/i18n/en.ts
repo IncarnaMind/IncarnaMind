@@ -9042,6 +9042,14 @@ export const en = {
     "The note changed after check_mind_yourself gave its sentences. Call check_mind_yourself again, then report.",
   "agents.check.framingChanged":
     "Context above sentences {sentences} changed before this report, so those results weren’t kept. Call check_mind_yourself again for them.",
+  "agents.check.rowsNotRead":
+    "Not read in rows: {rows}. Name a figure by its row as sheets names it, such as “{example}”, not by its label; a row whose answer isn’t read counts for every figure.",
+  "agents.check.rowsNotListed":
+    "Not read in rows: {rows}, which the line above sheets doesn’t list as rows without figures. Answer only for the rows it lists, by the names it gives them.",
+  "agents.check.rowsNotAnswered":
+    "Not read in rows: {rows}. Give each row one answer, “all” or a list of the figures it applies to; until then, each counts for every figure.",
+  "agents.check.rowsNotMap":
+    "rows wasn’t read: send an object that gives each row the line above sheets lists “all” or the figures it applies to. Until then, each of those rows counts for every figure.",
   "agents.check.framingChanged.one":
     "Context above sentence {sentences} changed before this report, so that result wasn’t kept. Call check_mind_yourself again for it.",
   "agents.check.framingChanged.shared":
@@ -10186,6 +10194,8 @@ export const en = {
   // A request that kept more than a run may, or one that stopped after its work landed (#3955).
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
+  "noteAsk.problem.too-long":
+    "{agent} stopped: too many Documents for its model. Ask about fewer, or pick a model that reads more.",
   "noteAsk.kept": "{why} What it did before that is kept.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "error.agent.meetingUnavailable": "This meeting transcript is unavailable.",

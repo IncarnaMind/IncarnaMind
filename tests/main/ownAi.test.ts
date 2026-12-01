@@ -636,6 +636,34 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
     }
   });
 
+  // protects=a run Claude Code ends because what it read is more than its model holds is told by Claude Code's own reason for ending, ahead of an earlier retry's category, never from its words (#3970); fails_when=it reads as a plain failure with a Try again that fails the same way, or the words alone decide it
+  it("says a run ended past what its model holds, by Claude Code's own reason", async () => {
+    const retry = { type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 };
+    const refused = {
+      type: "assistant",
+      error: "invalid_request",
+      is_api_error_message: true,
+      message: { content: [{ type: "text", text: "Prompt is too long" }] },
+    };
+    const tooLong = {
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "Prompt is too long",
+      terminal_reason: "prompt_too_long",
+    };
+    const { terminal_reason: _, ...worded } = tooLong;
+    const conversations = await mkdtemp(join(tmpdir(), "own-ai-conversations-"));
+    onTestFinished(() => rm(conversations, { recursive: true, force: true }));
+    useClaude({ run: session([init(), retry, refused, tooLong]) });
+    await expect(ask(conversations, false)).resolves.toEqual({
+      kind: "failed",
+      reason: "too-long",
+    });
+    useClaude({ run: session([init(), refused, worded]) });
+    await expect(ask(conversations, true)).resolves.toEqual({ kind: "failed", reason: "other" });
+  });
+
   /** A data folder holding a conversation as IncarnaMind kept them before #3959: its folders. */
   async function keptInside() {
     const top = await realpath(await mkdtemp(join(tmpdir(), "own-ai-kept-")));

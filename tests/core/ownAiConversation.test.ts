@@ -37,6 +37,7 @@ import {
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
+import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { sentenceReasonText } from "../../src/renderer/src/cost";
 import { writeAccepted } from "../../src/renderer/src/editor/arrivedChanges";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
@@ -78,6 +79,7 @@ import { connectToMind } from "../helpers/mindClient";
 import { editMind, heading, note, readMind, shownWithChanges, writeMind } from "../helpers/minds";
 import { noteCheckView } from "../helpers/noteCheckView";
 import { plainDeck } from "../helpers/pptx";
+import { random } from "../helpers/random";
 
 const FERRY = "The ferry carried 212,000 passengers in 2025.";
 const FARES = "Fares rose by ten percent.";
@@ -174,6 +176,55 @@ const untilStopped = (_agent: Agent, request: RunRequest) =>
  * A runner whose command line is `act`, connected by `connect`: it records each run and each purge.
  * `folders`: where it keeps each conversation's folder, by its key.
  */
+const PLACES = ["Larkmoor", "Pellin", "Ashby", "Corvane", "Dunmere", "Eastwick", "Fenholm"];
+const SECTIONS = ["Operations", "Safety", "Maintenance", "Staffing", "Finance", "Plans"];
+const THINGS = ["delays", "inspections", "refunds", "berth checks", "fog holds", "repairs"];
+
+/**
+ * A long made-up terminal report of about 40,000 characters, the length of the longest a User
+ * asks a summary of: its sections twice over, each of six paragraphs of figures.
+ */
+function terminalReport(index: number, rand: ReturnType<typeof random>): string {
+  const between = (low: number, high: number) => low + Math.floor(rand.next() * (high - low + 1));
+  const place = `${PLACES[index % PLACES.length]} ${index + 1}`;
+  const sentence = () => {
+    const [n, m, p, d] = [between(12, 9000), between(40, 5000), between(3, 97), between(2, 400)];
+    const thing = rand.pick(THINGS);
+    const opener = rand.pick([
+      `During the year the terminal recorded ${n} ${thing} across its ${m} sailings`,
+      `The harbour office counted ${n} ${thing}, which is ${p} percent of the ${m} planned`,
+      `Staff logged ${n} ${thing} in the second quarter, against ${m} the year before`,
+      `A review of ${m} records found ${n} ${thing}, with ${p} percent resolved on the day`,
+    ]);
+    const tail = rand.pick([
+      `The duty manager noted that the figure had moved by ${d} since the spring review.`,
+      "The board asked for the same count to be repeated in October.",
+      `Most cases were small, and ${d} needed a second visit from the maintenance crew.`,
+      `No change to the printed notice was made, although ${d} passengers asked about it.`,
+    ]);
+    return `${opener}. ${tail}`;
+  };
+  const lines = [
+    `# Terminal report ${place}`,
+    "",
+    `Key figures. The ${place} terminal carried ${between(21_000, 98_000).toLocaleString("en")} passengers in 2025.`,
+    "",
+  ];
+  for (let round = 1; round <= 2; round += 1) {
+    for (const section of SECTIONS) {
+      lines.push(`## ${round === 1 ? section : `${section} (part ${round})`}`, "");
+      for (let at = 0; at < 6; at += 1) {
+        lines.push(Array.from({ length: between(3, 4) }, sentence).join(" "), "");
+      }
+    }
+  }
+  return lines.join("\n");
+}
+
+/** read_passages' declared characters in a listing of Tools, which Claude Code reads (#3970). */
+const declaredOf = (tools: { name: string; _meta?: Record<string, unknown> }[]) =>
+  tools.find((each) => each.name === "read_passages")?._meta?.["anthropic/maxResultSizeChars"];
+
 function runner(
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
   status: OwnAiStatus = { kind: "ready" },
@@ -423,9 +474,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     await buildAgentShim();
   }, 60_000);
 
-  // protects=the request handed to the run says in one line how many parts the Note's Folder's whole text comes in and their plan, never its Documents' names, and the run's own connection reads every part at once with that plan, no list_minds first, each part served from it and every Document given (#3970); fails_when=the line is missing, lists the Documents, or names a plan the run's connection doesn't know, so the AI lists the Folder first or reads it again from part 1
-  it("hands the run its Folder's parts and plan, read in one round with no listing", async () => {
+  // protects=the request handed to the run says in one line how many parts the Note's Folder's whole text comes in and their plan, never its Documents' names, counted at the size the Claude Code IncarnaMind starts takes: ten long reports in 2 parts where the User's own terminal reads them in 11; the run's own connection reads every part at once with that plan, no list_minds first, each part served from it within the characters read_passages declares, and every Document given (#3970); fails_when=the line is missing, lists the Documents, counts parts at the terminal's size, or names a plan the run's connection doesn't know, so the AI lists the Folder first, reads it again from part 1 or asks eleven times
+  it("hands the run its Folder's ten long reports in two parts and their plan, read in one round with no listing", async () => {
     const reads: { plan?: string; documents: { documentId: string }[] }[] = [];
+    const sent: string[] = [];
     let listed = 0;
     const run = runner(async (agent, request) => {
       const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
@@ -434,6 +486,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         Array.from({ length: Number(parts ?? 0) }, (_, at) =>
           agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
         ),
+      );
+      sent.push(
+        ...answers.map((each) => (each as { content: { text: string }[] }).content[0]?.text ?? ""),
       );
       reads.push(...answers.map((each) => structured<(typeof reads)[number]>(each)));
       return { kind: "finished", reply: "Read every report." };
@@ -445,23 +500,17 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       harbourId: folderId,
       sources,
       ended,
+      claude,
     } = await written(run.adapter);
     core.on("agents.activity", (each) => {
       if (each.tool === "list_minds") listed += 1;
     });
-    const paragraph = (at: number) =>
-      `Crossing ${at}: the harbour office counted ${100 + at} sailings, and the duty manager noted each one. `.repeat(
-        8,
-      );
+    const rand = random(3970);
     const reports = await addAndProcess(
       core,
       await Promise.all(
-        Array.from({ length: 6 }, (_, report) =>
-          writeSourceFile(
-            sources,
-            `Crossings ${report + 1}.md`,
-            `# Crossings ${report + 1}\n\n${Array.from({ length: 50 }, (_, at) => paragraph(report * 100 + at)).join("\n\n")}\n`,
-          ),
+        Array.from({ length: 10 }, (_, at) =>
+          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
         ),
       ),
     );
@@ -473,16 +522,53 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const line = request?.prompt.split("\n").find((each) => each.startsWith("Its Folder"));
     expect(line).toMatch(
       new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 7 Documents\\. When the request needs their whole text, it comes in \\d+ parts with plan [a-z0-9]+: ask read_passages for parts 1 to \\d+ at once with that plan, no list_minds first\\.$`,
+        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 11 Documents\\. When the request needs their whole text, it comes in 2 parts with plan [a-z0-9]+: ask read_passages for parts 1 to 2 at once with that plan, no list_minds first\\.$`,
       ),
     );
-    expect(request?.prompt).not.toContain("Crossings 1");
-    expect(reads.length).toBeGreaterThan(1);
+    expect(request?.prompt).not.toContain("Terminal report");
+    expect(reads).toHaveLength(2);
     const plan = line?.match(/with plan ([a-z0-9]+)/)?.[1];
     expect(reads.every((each) => each.plan === plan)).toBe(true);
+    for (const text of sent) {
+      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(288_000);
+      expect(text.length).toBeLessThan(300_000);
+    }
     const given = new Set(reads.flatMap((each) => each.documents.map((at) => at.documentId)));
     expect(given).toEqual(new Set([reportId, ...reports.map((each) => each.id)]));
     expect(listed).toBe(0);
+    // The User's own terminal keeps the part its Claude Code keeps whole by default.
+    const terminal = await connectLegacyAgent(claude.launch);
+    const first = structured<{ parts: number }>(
+      await terminal.callTool({
+        name: "read_passages",
+        arguments: { folderId, part: 1, cited: true },
+      }),
+    );
+    expect(first.parts).toBe(11);
+  });
+
+  // protects=only the connection of the Claude Code IncarnaMind starts for a Note's conversation is told read_passages may give 300,000 characters, so its parts aren't saved to a file; the User's own terminal on the same pairing and the Codex a conversation starts are told no size and keep their own limits (#3970); fails_when=the run's listing lacks the size, or a terminal or another program's run is told it
+  it("tells only the Claude Code it starts how large a part read_passages gives", async () => {
+    const listings: (string | undefined)[] = [];
+    const listing = async (launch: AgentLaunch) => {
+      const agent = await connectLegacyAgent(launch);
+      const { tools } = await agent.listTools();
+      listings.push(String(declaredOf(tools)));
+      return agent;
+    };
+    const finished = async () => ({ kind: "finished" as const, reply: "Done." });
+    const run = runner(finished, undefined, listing);
+    const { core, mindId, ended, claude } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "shorter" });
+    await ended();
+    const terminal = await connectLegacyAgent(claude.launch);
+    expect(declaredOf((await terminal.listTools()).tools)).toBeUndefined();
+
+    const codexRun = runner(finished, undefined, listing);
+    const codex = await written(codexRun.adapter, { client: "codex" });
+    await codex.core.askInNote({ mindId: codex.mindId, words: "shorter" });
+    await codex.ended();
+    expect(listings).toEqual(["300000", "undefined"]);
   });
 
   // protects=a change to the selected words of the Note asked from applies at once, with Undo, through the same asked-changes path as the assistant's, and changes nothing outside them; the run gets every Tool of IncarnaMind's server, none of its own, and the request's words and selection; fails_when=the change waits, applies outside the selection, or the run is given less or more than the connection's Tools
@@ -921,6 +1007,15 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const { core, mindId, ended } = await written(run.adapter);
     await core.askInNote({ mindId, words: "anything new?" });
     expect(await ended()).toMatchObject({ state: "failed", problem: "compaction" });
+  });
+
+  // protects=a run whose agent said what it read is more than its model holds ends with its own line, which names that and offers no Try again (#3970); fails_when=it reads as a plain failure the User is told to send again, which fails the same way
+  it("ends with its own reason when what it read is more than its model holds", async () => {
+    const run = runner(async () => ({ kind: "failed", reason: "too-long" }));
+    const { core, mindId, ended } = await written(run.adapter);
+    await core.askInNote({ mindId, words: "summarize the Folder" });
+    expect(await ended()).toMatchObject({ state: "failed", problem: "too-long" });
+    expect(sendsAgain("too-long")).toBe(false);
   });
 
   // protects=a Claude Code that didn't take the hook a Note's conversation needs ends the request with the line that says to update it (#3653); fails_when=the User is told only to try again, which fails the same way for ever

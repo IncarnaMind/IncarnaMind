@@ -9,6 +9,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import type { NamedFile } from "../adapters";
 import type { Place } from "../agentFiles/handOver";
 import type { Citation, Document, DocumentKind } from "../api";
+import { notReadLineOfDocument } from "../documents/notRead";
 import { AgentRefusedError } from "./refusals";
 
 /** How long a file cited by path may take to be read before it is said to be unreadable. */
@@ -62,6 +63,8 @@ export interface FileCited {
   /** The Document's name, as the Library shows it. */
   name: string;
   citation: Citation | null;
+  /** When the quote isn't found in a file read in part: which pages, form fields or sheets weren't read (#3995). */
+  notRead?: string;
 }
 
 const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
@@ -96,8 +99,14 @@ export function createFileCiting(deps: FileCitingDeps) {
   async function readText(documentId: string): Promise<void> {
     const until = Date.parse(deps.now()) + READ_WAIT_MS;
     for (;;) {
-      const { status } = deps.document(documentId);
-      if (status === "failed") throw refused("agents.handOver.unreadable");
+      const { status, failure } = deps.document(documentId);
+      if (status === "failed") {
+        const partialPdf =
+          (failure?.reason === "pages-unread" || failure?.reason === "forms-unread") &&
+          deps.passages(documentId).length > 0;
+        if (partialPdf) return;
+        throw refused("agents.handOver.unreadable");
+      }
       if (status !== "queued" && status !== "extracting") return;
       if (Date.parse(deps.now()) > until) throw refused("agents.handOver.unreadable");
       await deps.sleep(250);
@@ -133,19 +142,20 @@ export function createFileCiting(deps: FileCitingDeps) {
       // The Passages most of the quote's words are in first, then every other: a Chinese quote
       // inside a longer sentence shares no word with it, and is found all the same.
       const wanted = words(quote);
-      const ranked = deps
-        .passages(documentId)
+      const passages = deps.passages(documentId);
+      const ranked = passages
         .map((passage) => {
           const has = words(passage.text);
           return { passage, score: [...wanted].filter((word) => has.has(word)).length };
         })
         .sort((a, b) => b.score - a.score);
-      const { name } = deps.document(documentId);
+      const doc = deps.document(documentId);
       for (const { passage } of ranked) {
         const citation = deps.citeQuote(passage.id, quote);
-        if (citation?.check === "found") return { documentId, name, citation };
+        if (citation?.check === "found") return { documentId, name: doc.name, citation };
       }
-      return { documentId, name, citation: null };
+      const notRead = notReadLineOfDocument(doc, { hasPassages: passages.length > 0 }) ?? undefined;
+      return { documentId, name: doc.name, citation: null, ...(notRead && { notRead }) };
     },
   };
 }

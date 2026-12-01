@@ -40,6 +40,7 @@ import {
   type KeptMark,
   type NoteFooting,
   readClaimCheck,
+  type StoredClaimCheck,
   sameJudgedWith,
   showsPartRows,
   workedOutOf,
@@ -51,8 +52,8 @@ import { sameScope } from "../../../shared/searchScope";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 
-/** Every attribute a check's mark keeps: all of `ClaimCheckAttributes`, never read from pasted HTML. */
-const ATTRIBUTES: readonly (keyof ClaimCheckAttributes)[] = [
+/** Every attribute a check's mark keeps: all of `StoredClaimCheck`, never read from pasted HTML. */
+const ATTRIBUTES: readonly (keyof StoredClaimCheck)[] = [
   "id",
   "request",
   "action",
@@ -84,6 +85,7 @@ const ATTRIBUTES: readonly (keyof ClaimCheckAttributes)[] = [
   "citedOnly",
   "outside",
   "judgedWith",
+  "judgedRows",
   "figures",
   "remainder",
 ];
@@ -107,14 +109,16 @@ export const ClaimCheck = Mark.create({
         {
           // Only a carried check names its Answer or says it read only Citations, a check made
           // before #3986 kept nothing of what it was judged with, and only the User's own AI gives
-          // a change and the quotes that say otherwise: a null stored on every other checked
-          // sentence would take a long Note past its size bound (#2220).
+          // a change, the quotes that say otherwise and the rows a workbook's figure was read by:
+          // a null stored on every other checked sentence would take a long Note past its size
+          // bound (#2220).
           default:
             name === "remainder" ||
             name === "fromAnswer" ||
             name === "citedOnly" ||
             name === "outside" ||
             name === "judgedWith" ||
+            name === "judgedRows" ||
             name === "change" ||
             name === "otherwise"
               ? undefined
