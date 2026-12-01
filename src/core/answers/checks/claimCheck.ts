@@ -299,6 +299,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
     decisions,
     citedShown,
     citedDocumentIds,
+    readDocumentIds,
     citedByTool,
     looked,
     searches,
@@ -520,6 +521,8 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
   const working = worked && { ...workingOf(worked), ...(lists && { library: lists.read }) };
   const evidence =
     quoted ?? (worked ? (rowsOf(worked)[0]?.citation ?? lists?.citation) : undefined);
+  const readDocs = readDocumentIds();
+  const readBeyond = readDocs.length > 0 ? { readBeyondEvidence: readDocs } : {};
   const result = ((): Judged => {
     if (read.verdict === "unsupported")
       return {
@@ -537,6 +540,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
         ...(working && { working }),
         ...court.citedCase(null),
         ...facts(),
+        ...readBeyond,
         ...(read.word === "own-view" && more.length > 0 && { more }),
         excluded: [...facts().excluded, ...results.ownWorkings()],
       };
@@ -561,6 +565,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
       ...(working && { working }),
       ...court.citedCase(null),
       ...facts(),
+      ...readBeyond,
       excluded: [...facts().excluded, ...results.ownWorkings()],
     });
     if (read.verdict === "supported" && (read.units === "unstated" || read.units === "another")) {
@@ -603,6 +608,7 @@ async function judged(deps: ClaimCheckDependencies, request: ClaimCheckRequest):
         workingAddsUp(read.working, recordedQuotes()) !== false && { workedOut: read.working }),
       ...court.citedCase(evidence ?? null),
       ...facts(),
+      ...readBeyond,
       ...(more.length > 0 && { more }),
     };
   })();

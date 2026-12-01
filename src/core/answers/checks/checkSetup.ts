@@ -282,7 +282,11 @@ export function setUpRun(
     ]),
   ];
   const notedPartial = new Set<string>(citedDocumentIds);
-  for (const passage of citedPassages) results.readVersion(passage.documentId, passage.contentHash);
+  const readPassageDocuments = new Set<string>();
+  for (const passage of citedPassages) {
+    results.readVersion(passage.documentId, passage.contentHash);
+    readPassageDocuments.add(passage.documentId);
+  }
   const citedShown = citedPassages.length > 0 ? session.show(citedPassages.map(asPassage)) : null;
   // A tool in the model's hands: it works a figure out from numbers quoted from the Passages and
   // tells the model the result. What that means for the sentence is the model's to say.
@@ -310,6 +314,7 @@ export function setUpRun(
           const named = id.trim().toLowerCase();
           const shown = session.shownPassages().find((each) => each.id.toLowerCase() === named);
           const source = shown ? scoped.citationSource(shown.passageId) : null;
+          if (source && !source.documentDeleted) readPassageDocuments.add(source.documentId);
           return source && !source.documentDeleted
             ? { source, units: scoped.pageTexts(source.documentId, source.contentHash, null, null) }
             : null;
@@ -348,6 +353,9 @@ export function setUpRun(
       searches++;
       lastSearchedDocIds = [];
       const result = await session.tools.searchDocuments(query, searchSignal, options);
+      if (result.passageCount > 0) {
+        for (const id of lastSearchedDocIds) readPassageDocuments.add(id);
+      }
       if (deps.documents.unreadPartial) {
         const namedId = options?.document
           ? (scoped.documentNamed?.(options.document) ?? null)
@@ -389,6 +397,7 @@ export function setUpRun(
     decisions,
     citedShown,
     citedDocumentIds,
+    readDocumentIds: (): string[] => [...readPassageDocuments],
     citedByTool: () => citedByTool,
     searches: () => searches,
     // The Passages a Citation quotes are shown from the scope, so a verdict on them has looked;

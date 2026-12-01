@@ -558,11 +558,17 @@ function withResult(
   // Verify anchors a whole row to its first cell (#1368); its contextual claim has different offsets.
   if (result.parts && sourceText !== check.text) {
     const evidence = result.parts.flatMap((part) => part.evidence);
+    const readBeyondEvidence = [
+      ...new Set(result.parts.flatMap((part) => part.readBeyondEvidence ?? [])),
+    ];
     // A row's correction names words of its contextual claim, not of the cell it is anchored to.
     let anchored = result;
     if (anchored.verdict !== "not-checked") {
       const { correction: _row, ...judged } = anchored;
       anchored = judged;
+    }
+    if (readBeyondEvidence.length > 0) {
+      anchored = { ...anchored, readBeyondEvidence };
     }
     const everyQuote = result.parts.some((part) => part.restsOnEveryQuote);
     result = {

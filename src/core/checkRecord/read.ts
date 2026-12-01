@@ -345,16 +345,53 @@ function walledFolderOf(
   return null;
 }
 
+function extraReadDocumentIds(part: ClaimCheckPart): string[] {
+  const ids = new Set<string>();
+  for (const id of part.readBeyondEvidence ?? []) {
+    if (id !== "" && id !== LIBRARY_FACTS) ids.add(id);
+  }
+  for (const figure of part.figures ?? []) {
+    if ("readBeyondEvidence" in figure.result && figure.result.readBeyondEvidence) {
+      for (const id of figure.result.readBeyondEvidence) {
+        if (id !== "" && id !== LIBRARY_FACTS) ids.add(id);
+      }
+    }
+  }
+  if (
+    part.remainder &&
+    "readBeyondEvidence" in part.remainder &&
+    part.remainder.readBeyondEvidence
+  ) {
+    for (const id of part.remainder.readBeyondEvidence) {
+      if (id !== "" && id !== LIBRARY_FACTS) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
 function walledFoldersOf(
   candidates: readonly PassageCandidate[],
   sources: Pick<RecordSources, "documents" | "keptInside">,
+  extraDocumentIds: readonly string[] = [],
 ): Set<string> {
   const folders = new Set<string>();
   for (const candidate of candidates) {
     const folder = walledFolderOf(candidate.citation, sources);
     if (folder !== null) folders.add(folder.trim());
   }
+  if (sources.keptInside) {
+    for (const id of extraDocumentIds) {
+      if (id === "" || id === LIBRARY_FACTS) continue;
+      const folder = sources.keptInside(id);
+      if (folder !== null) folders.add(folder.trim());
+    }
+  }
   return folders;
+}
+
+function outsideReachOf(ids: readonly string[], reach: RecordSources["reach"]): boolean {
+  if (reach == null) return false;
+  return ids.some((id) => id !== "" && id !== LIBRARY_FACTS && !reach.has(id));
 }
 
 const withheldDocument = (folder: string, t: RecordSources["t"]): RecordDocument => ({
@@ -374,11 +411,13 @@ function resolvePassages(
   candidates: readonly PassageCandidate[],
   sources: RecordSources,
   staleForReach: boolean,
+  extraDocumentIds: readonly string[] = [],
 ): {
   evidence: RecordDocument | null;
   judgedOn: Partial<CitationAttributes> | null;
   moreEvidence: RecordDocument[];
   hasWalled: boolean;
+  hasOutsideReach: boolean;
   walledFolders: Set<string>;
 } {
   if (staleForReach) {
@@ -387,12 +426,14 @@ function resolvePassages(
       judgedOn: null,
       moreEvidence: [],
       hasWalled: false,
+      hasOutsideReach: false,
       walledFolders: new Set(),
     };
   }
   const seen = new Set<string>();
   const kept: PassageCandidate[] = [];
   const walledFolders = new Set<string>();
+  let hasOutsideReach = false;
   for (const candidate of candidates) {
     const key = passageKey(candidate.citation);
     if (seen.has(key)) continue;
@@ -400,9 +441,25 @@ function resolvePassages(
     if (!canShowPassage(candidate.citation, sources, staleForReach)) {
       const folder = walledFolderOf(candidate.citation, sources);
       if (folder !== null) walledFolders.add(folder.trim());
+      if (sources.reach != null) {
+        const ids = resolvedDocumentIds(candidate.citation, sources.documents);
+        if (ids.length === 0 || outsideReachOf(ids, sources.reach)) {
+          hasOutsideReach = true;
+        }
+      }
       continue;
     }
     kept.push(candidate);
+  }
+  for (const id of extraDocumentIds) {
+    if (id === "" || id === LIBRARY_FACTS) continue;
+    if (sources.keptInside) {
+      const folder = sources.keptInside(id);
+      if (folder !== null) walledFolders.add(folder.trim());
+    }
+    if (sources.reach != null && !sources.reach.has(id)) {
+      hasOutsideReach = true;
+    }
   }
   const hasWalled = walledFolders.size > 0;
   const withheldDocs =
@@ -416,6 +473,7 @@ function resolvePassages(
       judgedOn: null,
       moreEvidence: withheldDocs.slice(1),
       hasWalled,
+      hasOutsideReach,
       walledFolders,
     };
   }
@@ -428,6 +486,7 @@ function resolvePassages(
     judgedOn: first.citation,
     moreEvidence: [...rest.map(toRecord), ...withheldDocs],
     hasWalled,
+    hasOutsideReach,
     walledFolders,
   };
 }
@@ -507,15 +566,16 @@ function buildPartItem(
   check: ClaimCheckAttributes,
   sources: RecordSources,
   staleForReach: boolean,
-): { item: SentencePartItem; hasWalled: boolean } {
-  const { evidence, judgedOn, moreEvidence, hasWalled } = resolvePassages(
+): { item: SentencePartItem; hasWalled: boolean; hasOutsideReach: boolean } {
+  const { evidence, judgedOn, moreEvidence, hasWalled, hasOutsideReach } = resolvePassages(
     candidatesOfPart(part),
     sources,
     staleForReach,
+    extraReadDocumentIds(part),
   );
   const supported = part.verdict === "supported";
   const says =
-    staleForReach || hasWalled || supported || part.verdict === null
+    staleForReach || hasWalled || hasOutsideReach || supported || part.verdict === null
       ? null
       : part.verdict === "contradicted"
         ? (partReasonText(sources.t, sources.language, part) ??
@@ -523,6 +583,7 @@ function buildPartItem(
         : partReasonText(sources.t, sources.language, part);
   return {
     hasWalled,
+    hasOutsideReach,
     item: {
       text: label ?? recordSentence(check.text.slice(part.span.start, part.span.end)),
       resultKey: partVerdictKey(part),
@@ -723,9 +784,13 @@ export function readRecord(sources: RecordSources): {
         : (headUnsupportedWord(shown, check, cited.length) ?? undefined);
     const partRows = staleForReach || staleResult ? null : sentencePartRows(check);
     const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
+    const markExtraIds = [
+      ...new Set((check.parts ?? []).flatMap((part) => extraReadDocumentIds(part))),
+    ];
     const markWalled = walledFoldersOf(
       [...soleCandidates(check, solePart), ...(check.parts ?? []).flatMap(candidatesOfPart)],
       sources,
+      markExtraIds,
     );
     let evidence: RecordDocument | null = null;
     let judgedOn: Partial<CitationAttributes> | null = null;
@@ -733,6 +798,7 @@ export function readRecord(sources: RecordSources): {
     let says: string | null = null;
     let parts: SentencePartItem[] | undefined;
     let hasWalled = markWalled.size > 0;
+    let hasOutsideReach = !staleForReach && outsideReachOf(markExtraIds, sources.reach);
     if (staleResult) {
       // Needs re-check and Edited since check stay on check.evidence and check.says only, with no fallback.
       const resolved = resolvePassages(
@@ -742,6 +808,7 @@ export function readRecord(sources: RecordSources): {
       );
       const allWalled = staleForReach ? new Set<string>() : markWalled;
       hasWalled = hasWalled || resolved.hasWalled;
+      hasOutsideReach = hasOutsideReach || resolved.hasOutsideReach;
       evidence = resolved.evidence;
       judgedOn = resolved.judgedOn;
       moreEvidence = [...resolved.moreEvidence];
@@ -756,7 +823,7 @@ export function readRecord(sources: RecordSources): {
           moreEvidence.push(...extra);
         }
       }
-      says = staleForReach || hasWalled ? null : check.says;
+      says = staleForReach || hasWalled || hasOutsideReach ? null : check.says;
     } else if (partRows !== null) {
       const head = check.evidence
         ? resolvePassages(
@@ -770,24 +837,30 @@ export function readRecord(sources: RecordSources): {
       );
       hasWalled =
         hasWalled || (head?.hasWalled ?? false) || builtParts.some((each) => each.hasWalled);
+      hasOutsideReach =
+        hasOutsideReach ||
+        (head?.hasOutsideReach ?? false) ||
+        builtParts.some((each) => each.hasOutsideReach);
+      const withholdReason = hasWalled || hasOutsideReach;
       evidence = head?.evidence ?? null;
       judgedOn = head?.judgedOn ?? null;
-      parts = hasWalled
+      parts = withholdReason
         ? builtParts.map(({ item }) => ({ ...item, says: null }))
         : builtParts.map((each) => each.item);
       says =
-        !staleForReach && !hasWalled && shown.state === "not-checked"
+        !staleForReach && !withholdReason && shown.state === "not-checked"
           ? sentenceReasonText(sources.t, sources.language, shown, check)
           : null;
     } else {
       const candidates = soleCandidates(check, solePart);
-      const resolved = resolvePassages(candidates, sources, staleForReach);
+      const resolved = resolvePassages(candidates, sources, staleForReach, markExtraIds);
       evidence = resolved.evidence;
       judgedOn = resolved.judgedOn;
       moreEvidence = resolved.moreEvidence;
       hasWalled = hasWalled || resolved.hasWalled;
+      hasOutsideReach = hasOutsideReach || resolved.hasOutsideReach;
       says =
-        staleForReach || hasWalled
+        staleForReach || hasWalled || hasOutsideReach
           ? null
           : soleSentenceSays(
               check,
@@ -814,7 +887,9 @@ export function readRecord(sources: RecordSources): {
     const canShowToCite =
       !staleForReach && toCite !== null && canShowPassage(toCite.passage, sources, staleForReach);
     const toCiteWalled =
-      hasWalled || (toCite !== null && walledFolderOf(toCite.passage, sources) !== null);
+      hasWalled ||
+      hasOutsideReach ||
+      (toCite !== null && walledFolderOf(toCite.passage, sources) !== null);
     sentences.push({
       kind: "sentence",
       text: recordSentence(sentence),

@@ -8260,6 +8260,12 @@ export interface ClaimCheckPart
   /** The Documents read whole to decide this part's absence (#1443): what backs it in place of a quote. */
   readDocuments?: readonly ClaimReadDocument[];
   /**
+   * Document ids of Passages the check read and found for this Part beyond those stored on its
+   * evidence (ids only, no text, #4050). Absent on older marks or when every read Document is
+   * already stored on the Part's evidence.
+   */
+  readBeyondEvidence?: readonly string[];
+  /**
    * For "supported": the Document's own line that says which currency a bare "$" in the part is,
    * and where it is (#2226).
    */
@@ -8396,6 +8402,8 @@ export type ClaimJudgment =
       recordCites?: RecordCiteResult[];
       /** Documents read whole to decide an absence sentence, with every Location read. */
       readDocuments?: readonly ClaimReadDocument[];
+      /** Document ids of Passages read and found for this judgment beyond its stored evidence (#4050). */
+      readBeyondEvidence?: readonly string[];
     }
   | {
       verdict: "not-checked";
@@ -8409,6 +8417,8 @@ export type ClaimJudgment =
       recordCites?: RecordCiteResult[];
       /** Documents read whole before the outcome, when an absence check needed them. */
       readDocuments?: readonly ClaimReadDocument[];
+      /** Document ids of Passages read and found for this judgment beyond its stored evidence (#4050). */
+      readBeyondEvidence?: readonly string[];
     };
 
 export type FigureLocator =
