@@ -12,6 +12,7 @@ import {
   visibleComparisonQuestions,
 } from "../../../shared/comparisons";
 import { readProposalAttribute } from "../../../shared/proposals";
+import { cancelCellCardOpen, useComparisonCells } from "../comparisonCellState";
 import { addColumn, moveColumn, resizeColumn } from "../comparisonColumns";
 import { fittedColumnWidth } from "../comparisonColumnWidth";
 import {
@@ -142,6 +143,7 @@ function TableNameField({ name, onDone }: { name: string; onDone(next: string | 
  */
 function useExpandInPlace(
   wrapper: React.RefObject<HTMLElement | null>,
+  tableId: string,
   expanded: boolean,
   collapse: () => void,
 ) {
@@ -177,18 +179,32 @@ function useExpandInPlace(
   useEffect(() => {
     if (!expanded) return;
     // Esc closes what is open in front of the page: a dialog or a menu, or a field the key
-    // is typed in. With none of those open, the expanded table is what Esc closes, even
-    // though the note's editor marks every Esc as handled.
+    // is typed in, then the table's own cell selection, and only then the expanded table,
+    // even though the note's editor marks every Esc as handled.
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (dialogOrMenuOpen() || typingFocused()) return;
+      cancelCellCardOpen();
+      const cells = useComparisonCells.getState();
+      if (cells.card?.tableId === tableId) {
+        event.preventDefault();
+        event.stopPropagation();
+        cells.closeCard();
+        return;
+      }
+      if ((cells.selected[tableId]?.cells.length ?? 0) > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        cells.clearSelection(tableId);
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       collapse();
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [expanded, collapse]);
+  }, [tableId, expanded, collapse]);
 }
 
 /**
@@ -297,7 +313,7 @@ export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
     };
   }, [tableId, editor, mindId]);
 
-  useExpandInPlace(wrapper, expanded, () => expandComparisonTable(null));
+  useExpandInPlace(wrapper, tableId, expanded, () => expandComparisonTable(null));
   useEffect(loadFillingComparisons, []);
 
   const resolve = (outcome: "accept" | "reject") => {

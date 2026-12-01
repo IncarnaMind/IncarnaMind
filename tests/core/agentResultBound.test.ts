@@ -360,6 +360,25 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     }
   });
 
+  // protects=only the Claude Code a Note's conversation starts reads parts as large as read_passages declares to it, the declared characters within Claude Code's 500,000 and its bytes under them, so a part is never saved to a file in any script; the User's own terminal and every other host keep their part (#3970); fails_when=the declared size passes Claude Code's ceiling, a part's bytes pass what it declares, or a terminal, Codex, OpenCode or an unknown host gets the larger part
+  it("bounds a part of the Claude Code a Note's conversation starts by what its Tool declares", () => {
+    const started = partBoundFor("claude-code", true);
+    const declared = started.declaredChars ?? 0;
+    expect(declared).toBeLessThanOrEqual(500_000);
+    expect(started.bytes).toBeLessThan(declared);
+    expect(started.ceiling).toBe(true);
+    expect(partBoundFor("claude-code", false)).toEqual(partBoundFor("claude-code"));
+    expect(partBoundFor("claude-code").declaredChars).toBeUndefined();
+    for (const client of ["codex", "opencode", "another-host", null, undefined]) {
+      expect(partBoundFor(client, true)).toEqual(partBoundFor(client));
+    }
+    // Characters never outnumber UTF-8 bytes, so a part within its bytes is within what it declares.
+    for (const character of ["a", "仓", "क", "é", "🚢"]) {
+      const text = character.repeat(1_000);
+      expect(text.length).toBeLessThanOrEqual(Buffer.byteLength(text, "utf8"));
+    }
+  });
+
   // protects=any oversized Tool result logs only tool name and sizes via agents.resultOverBound and is bounded before MCP sends it, preserving committed write identity/status; fails_when=oversized callback isn't called, leaks payload text, or MCP sends an oversized result raw
   it("logs only tool name and sizes and enforces the bound before sending an MCP result", async () => {
     const secret = "SECRET_CANARY_PAYLOAD_999";
