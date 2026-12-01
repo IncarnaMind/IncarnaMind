@@ -1,4 +1,4 @@
-import { estimateTokens } from "../answers/context";
+import { estimateTokens, tokenParts, tokensOfParts } from "../answers/context";
 
 /**
  * The most one Tool result may be for the connected AI program, as its JSON is sent (#3941):
@@ -49,6 +49,38 @@ export function resultSize(result: object): { tokens: number; bytes: number; cha
 export function resultFits(result: object, bound: ResultBound = DEFAULT_RESULT_BOUND): boolean {
   const { tokens, bytes } = resultSize(result);
   return tokens <= bound.tokens && bytes <= bound.bytes;
+}
+
+/** A JSON text's size in counts that add up exactly when JSON texts are joined end to end. */
+export interface JsonSize {
+  readonly wide: number;
+  readonly other: number;
+  readonly bytes: number;
+}
+
+export function jsonSize(value: object): JsonSize {
+  const text = JSON.stringify(value);
+  return { ...tokenParts(text), bytes: encoder.encode(text).length };
+}
+
+/**
+ * `resultFits` of the JSON texts of `sizes` joined end to end, worked out from their sizes alone
+ * (#3948). Their characters are added up before the token estimate rounds, since a sum of each
+ * text's rounded estimate can be a token or more over the joined text's.
+ */
+export function joinedFits(
+  sizes: readonly JsonSize[],
+  bound: ResultBound = DEFAULT_RESULT_BOUND,
+): boolean {
+  let wide = 0;
+  let other = 0;
+  let bytes = 0;
+  for (const size of sizes) {
+    wide += size.wide;
+    other += size.other;
+    bytes += size.bytes;
+  }
+  return tokensOfParts(wide, other) <= bound.tokens && bytes <= bound.bytes;
 }
 
 /** A prefix of `text` of at most `chars` code units, never splitting a UTF-16 surrogate pair. */
