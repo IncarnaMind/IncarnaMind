@@ -65,6 +65,7 @@ import {
   inValueCell,
   type SentenceContext,
   type SentenceFrame,
+  sectionsRead,
   sentenceContext,
   type TableLayout,
 } from "./figureOccurrences";
@@ -79,6 +80,7 @@ import {
 } from "./sentences";
 import {
   fileCheckLines,
+  framingReader,
   isPerCellWorkbook,
   judgedWithOf,
   liveSheetText,
@@ -743,13 +745,14 @@ function contextReader(
   const perCellWorkbook = isPerCellWorkbook(verification);
   const workbookCells = workbookCellsOf(verification, tableCache);
   const grids = new Map<Y.XmlElement, TableLayout>();
+  const read = sectionsRead();
   return (element: Y.XmlElement): LineContext =>
     perCellWorkbook
       ? workbookCellHeadings(element, workbookCells, tableCache)
       : verification === null
-        ? sentenceContext(element, grids, true, title)
+        ? sentenceContext(element, grids, true, title, read)
         : !verification.sheets
-          ? sentenceContext(element, grids, false, title)
+          ? sentenceContext(element, grids, false, title, read)
           : {};
 }
 
@@ -1208,6 +1211,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       folderId,
       scope: content.readSettings(mindId, mindScopeIn),
       reach,
+      title: options.titleOf?.(mindId) ?? "",
     };
     return { ok: true as const, check, documentIds: new Set(read), reader };
   };
@@ -1521,7 +1525,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             checkedAt: at,
             outside: true,
             ...(verification && {
-              judgedWith: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+              judgedWith: {
+                file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+              },
             }),
           };
           markSentence(
@@ -1629,6 +1635,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const isOpen = isPending(blocks, skipped, scope.reader, liveResolved);
         const title = options.titleOf?.(mindId) ?? "";
         const contextOf = contextReader(verification, tableCache, title);
+        const framing = framingReader(title);
         const sentences = sentencesOf(
           task,
           mindId,
@@ -1961,11 +1968,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             excluded: [],
             checkedAt: at,
             outside: true,
-            ...(verification && {
-              judgedWith:
-                workbookBasisHash ??
-                judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
-            }),
+            judgedWith: verification
+              ? {
+                  file:
+                    workbookBasisHash ??
+                    judgedWithOf(sentence, verification, skipped, handoutEval, tableCache),
+                }
+              : { framing: framing(sentence.element) },
           };
           const givenChangeVal = changeOf(each, result, sentence.text, values !== null);
           const change =
@@ -2443,7 +2452,9 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             checkedAt: at,
             outside: true,
             ...(verification && {
-              judgedWith: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+              judgedWith: {
+                file: judgedWithOf(sentence, verification, skipped, resolvedBasis, tableCache),
+              },
             }),
           };
           const full = options.withResult(

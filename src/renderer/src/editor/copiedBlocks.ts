@@ -12,6 +12,7 @@ import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   CHART_NODE,
+  CLAIM_CHECK_MARK,
   COMPARISON_CELL_NODE,
   COMPARISON_TABLE_NODE,
   QUESTION_BLOCK,
@@ -90,6 +91,9 @@ const CarriedTableIds = Extension.create<unknown, CarriedStorage>({
  * - the Question an Answer names, when the Answer is copied with its Question;
  * - the table a chart is drawn from, when the table is pasted with the chart.
  *
+ * A copy that arrived another way loses its sentences' checks, as a pasted one does: a sentence's
+ * check stands on the headings and lines around it, so a copy is checked where it stands (#3986).
+ *
  * A table cut and pasted back into the Note it left is a move: it comes back with its own table
  * id and Question ids, which its cells' marks and the charts drawn from it are kept under. A
  * second paste of the same cut, or a paste into another Note, is a copy.
@@ -152,6 +156,7 @@ export const CopiedBlocks = Extension.create<{ types: readonly string[] }, Copie
           const pasted = local.some((tr) => tr.getMeta("paste") === true);
           const arrived = pasted || local.some((tr) => tr.getMeta("uiEvent") === "drop");
           const tr = after.tr;
+          const checkMark = after.schema.marks[CLAIM_CHECK_MARK];
           const inOrder = [...added].sort(([a], [b]) => a - b);
           const tableCount = inOrder.filter(([, node]) => isTable(node)).length;
           const named = arrived && carried.length === tableCount ? carried : [];
@@ -181,6 +186,7 @@ export const CopiedBlocks = Extension.create<{ types: readonly string[] }, Copie
               count(holders, held, -1);
               renewedId = crypto.randomUUID();
               tr.setNodeAttribute(pos, BLOCK_ID_ATTRIBUTE, renewedId);
+              if (checkMark) tr.removeMark(pos, pos + node.nodeSize, checkMark);
             }
             if (from !== undefined && renewedId !== undefined && from !== renewedId)
               copies.set(from, renewedId);

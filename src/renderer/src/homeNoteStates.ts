@@ -1,17 +1,35 @@
-import type { Mind, MindContentSnapshot } from "../../core/api";
+import type { CoreApi, Mind, MindContentSnapshot } from "../../core/api";
 import {
   type DecodedHomeSnapshot,
   decodeHomeSnapshot,
   type HomeReadingContext,
   type NoteReading,
+  type NoteSnapshot,
 } from "./noteState";
 
 export type HomeNoteTarget = Pick<Mind, "id" | "folderId">;
 export type HomeSharedContext = Omit<HomeReadingContext, "folderId">;
+export type HomeSnapshot = MindContentSnapshot & Pick<NoteSnapshot, "judged">;
+
+/**
+ * The Notes' stored content with what each result would be judged with now, as the Note's Check
+ * control reads its marks (#3986): for a line about one Note's own export, which says what its
+ * file's comments say. Home's rows read each result as stored.
+ */
+export const withJudgedNow =
+  (core: Pick<CoreApi, "readMindContents" | "judgedWithNow">) =>
+  async (mindIds: readonly string[]): Promise<HomeSnapshot[]> => {
+    const [snapshots, answers] = await Promise.all([
+      core.readMindContents(mindIds),
+      Promise.all(mindIds.map((mindId) => core.judgedWithNow(mindId))),
+    ]);
+    const judged = new Map(answers.map((answer) => [answer.mindId, answer.lines]));
+    return snapshots.map((snapshot) => ({ ...snapshot, judged: judged.get(snapshot.mindId) }));
+  };
 
 interface CachedSnapshot {
   decoded: DecodedHomeSnapshot;
-  snapshot: MindContentSnapshot;
+  snapshot: HomeSnapshot;
   folderId: string | null;
   gen: number;
 }
@@ -23,12 +41,12 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => {
 };
 
 /** Whether a Note read again holds what was decoded already, so it needn't be decoded again. */
-const sameSnapshot = (a: MindContentSnapshot, b: MindContentSnapshot) =>
-  JSON.stringify([a.cellFigures, a.footing]) === JSON.stringify([b.cellFigures, b.footing]) &&
-  sameBytes(a.state, b.state);
+const sameSnapshot = (a: HomeSnapshot, b: HomeSnapshot) =>
+  JSON.stringify([a.cellFigures, a.footing, a.judged ?? null]) ===
+    JSON.stringify([b.cellFigures, b.footing, b.judged ?? null]) && sameBytes(a.state, b.state);
 
 export interface HomeNoteStateReaderOptions {
-  readMindContents: (mindIds: readonly string[]) => Promise<MindContentSnapshot[]>;
+  readMindContents: (mindIds: readonly string[]) => Promise<HomeSnapshot[]>;
   onChange: (states: ReadonlyMap<string, NoteReading>) => void;
   onError: (error: unknown) => void;
   decode?: typeof decodeHomeSnapshot;

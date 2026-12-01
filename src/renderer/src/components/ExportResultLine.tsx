@@ -406,7 +406,7 @@ function useExportNoteState(mindId: string | null): NoteState | null {
   const mind = useAppStore((state) =>
     mindId === null ? null : (state.minds.find((each) => each.id === mindId) ?? null),
   );
-  const states = useMindNoteStates(mind ? [mind] : []);
+  const states = useMindNoteStates(mind ? [mind] : [], true);
   return mind ? (states.get(mind.id)?.state ?? null) : null;
 }
 

@@ -19,6 +19,7 @@ import {
   type ClaimCheckAttributes,
   type ClaimCheckPart,
   type ClaimFirstReading,
+  type JudgedWith,
   type RetainedFigureAnalysis,
   type SearchScope,
 } from "../../../core/api";
@@ -35,9 +36,11 @@ import {
   claimMarkState,
   figureCheckShown,
   foundElsewhere,
+  judgedShown,
   type KeptMark,
   type NoteFooting,
   readClaimCheck,
+  sameJudgedWith,
   showsPartRows,
   workedOutOf,
 } from "../../../shared/claimChecks";
@@ -102,10 +105,10 @@ export const ClaimCheck = Mark.create({
       ATTRIBUTES.map((name) => [
         name,
         {
-          // Only a carried check names its Answer or says it read only Citations, only a file's
-          // check keeps what its line was judged with, and only the User's own AI gives a change
-          // and the quotes that say otherwise: a null stored on every other checked sentence
-          // would take a long Note past its size bound (#2220).
+          // Only a carried check names its Answer or says it read only Citations, a check made
+          // before #3986 kept nothing of what it was judged with, and only the User's own AI gives
+          // a change and the quotes that say otherwise: a null stored on every other checked
+          // sentence would take a long Note past its size bound (#2220).
           default:
             name === "remainder" ||
             name === "fromAnswer" ||
@@ -425,7 +428,7 @@ export interface ClaimContext {
   /** The walled Folder that keeps a Document inside it, seen from the Note; null when it may read it. */
   keptInside?: ((documentId: string) => string | null) | null;
   /** What each result that keeps what it was judged with would be judged with now, as the core says (`useJudgedNow`). */
-  judgedNow?: ReadonlyMap<string, string> | null;
+  judgedNow?: ReadonlyMap<string, JudgedWith> | null;
 }
 
 /** A result as it shows now, read as the core reads it, with what its line would be judged with now. */
@@ -552,7 +555,11 @@ function readsAlike(check: ClaimCheckAttributes, a: ClaimContext, b: ClaimContex
   for (const key of keys) {
     if (a[key] === b[key]) continue;
     if (key === "scope" && a.scope && b.scope && sameScope(a.scope, b.scope)) continue;
-    if (key === "judgedNow" && a.judgedNow?.get(check.id) === b.judgedNow?.get(check.id)) continue;
+    if (
+      key === "judgedNow" &&
+      sameJudgedWith(a.judgedNow?.get(check.id), b.judgedNow?.get(check.id))
+    )
+      continue;
     if (OF_FIGURES.has(key) && !check.figures?.length) continue;
     return false;
   }
@@ -942,7 +949,10 @@ export function figureShownIn(
       continue;
     }
     if (span.check.kept) return shownNow(span.check, now);
-    const shown = analysisFigureShown(figureCheckShown(child, now), {
+    const judged = judgedShown(span.check, figureCheckShown(child, now), {
+      judgedWith: () => context.judgedNow?.get(span.check.id) ?? null,
+    });
+    const shown = analysisFigureShown(judged, {
       run,
       result,
       versions: now.versions,

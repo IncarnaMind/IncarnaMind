@@ -72,6 +72,7 @@ import {
   unmarkSentence,
   updateCheck,
 } from "./sentences";
+import { framingReader } from "./standing";
 
 const ACTION = "contradiction-watch";
 
@@ -91,6 +92,8 @@ type Prepared =
 export interface WatchOptions extends CheckRuns {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
   requireMind(mindId: string): void;
+  /** The Mind's own title; empty when it has none. */
+  mindTitle?(mindId: string): string;
   /** The Folder the Mind is in; null for none. */
   mindFolder(mindId: string): string | null;
   /** The live Minds and their Folders. */
@@ -158,6 +161,8 @@ interface Claim {
   /** The sentence's words as its check reads them, an inline node's words in their place. */
   said?: string;
   figures?: CheckFigure[];
+  /** What framed the sentence in the Note as it was planned (`framingOf`). */
+  framing?: string;
 }
 
 type Plan =
@@ -238,18 +243,28 @@ export function createContradictionWatch(options: WatchOptions) {
   /** What a check of the Mind's cited sentences (or those `stretches` touch) would check. */
   function plan(mindId: string, stretches?: readonly TextStretch[]): Plan {
     const folderId = options.mindFolder(mindId);
+    const title = options.mindTitle?.(mindId) ?? "";
     const read = content.read(mindId, (blocks) => {
-      if (!stretches) {
-        const marks = markedSentences(blocks);
-        const sentences = everySentence(blocks).filter((each) => !keptAsView(marks, each));
-        return { ok: true as const, sentences };
-      }
-      return selectedSentences(blocks, stretches);
+      const marks = stretches ? [] : markedSentences(blocks);
+      const found = stretches
+        ? selectedSentences(blocks, stretches)
+        : {
+            ok: true as const,
+            sentences: everySentence(blocks).filter((each) => !keptAsView(marks, each)),
+          };
+      if (!found.ok) return found;
+      const framing = framingReader(title);
+      const cited = found.sentences.filter(
+        (sentence) => sentence.cited.length > 0 && isClaim(sentence.text),
+      );
+      return {
+        ok: true as const,
+        cited,
+        framings: new Map(cited.map((sentence) => [sentence, framing(sentence.element)])),
+      };
     });
     if (!read.ok) return { kind: read.reason };
-    const cited = read.sentences.filter(
-      (sentence) => sentence.cited.length > 0 && isClaim(sentence.text),
-    );
+    const { cited } = read;
     if (cited.length === 0) return { kind: "nothing" };
     if (folderId === null) return { kind: "no-folder" };
     const inFolder = options.folderDocuments(folderId);
@@ -269,6 +284,7 @@ export function createContradictionWatch(options: WatchOptions) {
           scope,
           ...checkedFigures(sentence),
           ...(sentence.projection && { said: sentence.projection.text }),
+          framing: read.framings.get(sentence),
         },
       ];
     });
@@ -339,6 +355,7 @@ export function createContradictionWatch(options: WatchOptions) {
         versions: [],
         excluded: [],
         checkedAt: at,
+        ...(claim.framing !== undefined && { judgedWith: { framing: claim.framing } }),
       };
       const pending = check;
       markSentence(

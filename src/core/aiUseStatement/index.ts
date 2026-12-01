@@ -68,6 +68,7 @@ export function createAiUseStatement(options: AiUseStatementOptions) {
           ...(options.libraryVersion && { libraryVersion: options.libraryVersion(source.id) }),
           kept: options.keptCitationTexts(),
           folderId: source.folderId,
+          title: mindName(source),
           modelName: modelNames,
           agentName: (agent) => translate(language, "aiStatement.uses.agent", { agent }),
           untitled: translate(language, "aiStatement.text.untitled"),

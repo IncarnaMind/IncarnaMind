@@ -24,6 +24,7 @@ import {
 } from "../../core/api";
 import { overlapsCitation } from "../../shared/citationOverlap";
 import { parseQuotedWords, type QuotedWordsOnPage, quotedWordsAt } from "../../shared/citations";
+import { storedCheck } from "../../shared/claimChecks";
 import { INLINE_NODE } from "../../shared/sentences";
 import { endOwnedCheckHold, isCheckHoldOwned, resetCheckHolds } from "./checkHoldSync";
 import { core } from "./core";
@@ -501,7 +502,7 @@ export function restoreCheckAt(
       tr.removeMark(Math.max(from, pos), Math.min(to, pos + node.nodeSize), type);
     return true;
   });
-  addMarkAllowed(tr, from, to, type.create({ ...earlier }));
+  addMarkAllowed(tr, from, to, type.create(storedCheck(earlier)));
   tr.setMeta("addToHistory", false);
   editor.view.dispatch(tr);
 }

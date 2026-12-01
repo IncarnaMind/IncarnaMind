@@ -106,6 +106,7 @@ import {
   unmarkSentence,
   writtenByAssistant,
 } from "./sentences";
+import { framingReader } from "./standing";
 import type { CheckScope } from "./verify";
 import { waitLine } from "./waitLine";
 import { widerRun } from "./widerRun";
@@ -119,6 +120,8 @@ const UNDONE_KEPT = 20;
 const UNDONE_SETTLE_MS = 1_000;
 
 export interface WrittenCheckOptions extends CheckRuns {
+  /** The Mind's own title; empty when it has none. */
+  mindTitle?(mindId: string): string;
   /**
    * The Answer's model prepared for the checks flow, whose consent each request then checks
    * as it is sent (ADR-0022); null when that flow may not send to it now. Never asks.
@@ -957,12 +960,16 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
     if (atWrite.searchable === 0) return null;
     // Taken again once the evidence can tell the copies of the Mind's imported file (`checkThem`).
     let scope = atWrite.check;
+    const judged = new Map<Sentence, Pick<ClaimCheckAttributes, "judgedWith">>();
     const reads = options.read(mindId, (note) => {
       const figures = figuresByBlock(note);
+      const framing = framingReader(options.mindTitle?.(mindId) ?? "");
       return new Map(
         sentences.map((sentence) => {
           const place = notePlace(note, input.ids, sentence);
           const read = readAsChecked(note, input.ids, sentence, figures);
+          const element = place && paragraphIn(note, input.ids, sentence.path);
+          if (element) judged.set(sentence, { judgedWith: { framing: framing(element) } });
           return [sentence, place ? { ...read, place } : read];
         }),
       );
@@ -1015,6 +1022,7 @@ export function createWrittenCheck(options: WrittenCheckOptions) {
       versions: [],
       excluded: [],
       checkedAt: startedAt,
+      ...judged.get(sentence),
     });
     const begun = (sentence: Sentence, by: PreparedChatModel): ClaimCheckAttributes =>
       markOf(sentence, by);

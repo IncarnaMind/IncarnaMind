@@ -324,7 +324,7 @@ const STANDING_ROW_STATES: ReadonlySet<ShownClaim["shown"]["state"]> = new Set([
 ]);
 
 const isStandingRowClaim = (claim: ShownClaim): boolean =>
-  claim.check.judgedWith !== undefined &&
+  claim.check.judgedWith?.file !== undefined &&
   (STANDING_ROW_STATES.has(claim.shown.state) ||
     (claim.shown.state === "not-checked" && claim.shown.reason === "library-unsettled"));
 
