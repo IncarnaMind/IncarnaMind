@@ -42,8 +42,11 @@ const bridge = {
   askedEnds: [] as ((end: AskedCheckEnd) => void)[],
   /** What the core tells the windows as that check's marks land (#3946). */
   counts: [] as ((progress: OwnAiCheckProgress) => void)[],
+  /** What the core tells the windows when the agents change. */
+  changed: [] as (() => void)[],
   on: (event: string, listener: (activity: AgentActivity) => void) => {
     if (event === "agents.activity") bridge.calls.push(listener);
+    if (event === "agents.changed") bridge.changed.push(listener as unknown as () => void);
     // Each event's listeners are kept by the type the core hands them.
     if (event === "agents.ownCheck") {
       bridge.ends.push(listener as unknown as (end: OwnAiCheckEnd) => void);
@@ -142,7 +145,8 @@ const { useAppStore } = await import("../../src/renderer/src/store");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useAnswers } = await import("../../src/renderer/src/answers");
 const { askInAssistant } = await import("../../src/renderer/src/conversations");
-const { askAgent, askedAbout, askToCheck } = await import("../../src/renderer/src/askYourAi");
+const { askAgent, askedAbout, askToCheck, useAgentsToAsk, useOwnAiRunsHere, useReadAgentsToAsk } =
+  await import("../../src/renderer/src/askYourAi");
 const { composerKey } = await import("../../src/renderer/src/composer");
 const { useFoldForOwnAi, useOwnAiPillAt } = await import("../../src/renderer/src/ownAiPanel");
 const { useQuietAssistant } = await import("../../src/renderer/src/quietAssistant");
@@ -395,6 +399,46 @@ describe("the assistant and its pill", () => {
   test("set up a model, and the fold made for their AI goes", async () => {
     user(MODEL, agents, "en", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" });
     expect(await windowShown()).toEqual({ folded: false, rail: false, quiet: false, pill: null });
+  });
+});
+
+describe("the agents read again as they were (#3943)", () => {
+  // protects=a Note's every mark and line is drawn once as it opens, not again each time the agents are read with nothing changed; fails_when=a read that finds the same agents hands out a new list
+  test("keep the list the Note's marks and lines hold, and a change still reaches them", async () => {
+    user(NO_MODEL, [pairing("Claude Code", "claude-code")]);
+    bridge.runsHere = ["claude-code"];
+    bridge.changed = [];
+    const lists: (readonly AgentPairing[])[] = [];
+    const runs: (readonly string[])[] = [];
+    const Probe = () => {
+      useReadAgentsToAsk(MIND);
+      lists.push(useAgentsToAsk(MIND));
+      runs.push(useOwnAiRunsHere());
+      return null;
+    };
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    unmount = async () => {
+      await act(() => root.unmount());
+      container.remove();
+    };
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => undefined);
+    const drawn = lists.length;
+    const [list, ran] = [lists.at(-1), runs.at(-1)];
+    expect(list?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+    for (const read of bridge.changed) read();
+    await act(async () => undefined);
+    expect(lists.length, "nothing drew again").toBe(drawn);
+    expect(lists.at(-1)).toBe(list);
+    expect(runs.at(-1)).toBe(ran);
+
+    bridge.agents = [...bridge.agents, pairing("VS Code", "vscode")];
+    for (const read of bridge.changed) read();
+    await act(async () => undefined);
+    expect(lists.at(-1)?.map((each) => each.name)).toEqual(["Claude Code", "VS Code"]);
   });
 });
 

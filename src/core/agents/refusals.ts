@@ -15,7 +15,7 @@ export class AgentRefusedError extends Error {
   }
 }
 
-/** A call whose run the User stopped while it read what it needed: it writes nothing. */
+/** A call whose run was stopped while it read what it needed: it writes nothing. */
 export class StoppedCall extends AgentRefusedError {
   constructor(message: string) {
     super("failed", message);
