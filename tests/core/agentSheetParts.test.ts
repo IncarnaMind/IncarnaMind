@@ -32,7 +32,7 @@ describe("workbook sheet result bound and paging (#3974)", () => {
     const packed = packWorkbookSheets({
       sheets,
       framingSheets,
-      withoutFigures: ["PL!3"],
+      withoutFigures: { listed: ["PL!3"], forAll: "PL!3" },
       from: undefined,
       buildResult: (partSheets, sheetsNext) => ({
         how: "Judge.",
@@ -45,8 +45,8 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       'Sheet "PL":\nPL!1: Item | Amount\nPL!2: Revenue | 100\nPL!3: Units | £k',
     ]);
     expect(packed.sheetsNext).toBeUndefined();
-    expect(sheetsAsGiven(sheets, false, ["PL!3"])).toEqual([packed.sheets[1]]);
-    expect(sheetsAsGiven(sheets, true, [])).toEqual([packed.sheets[1]]);
+    expect(sheetsAsGiven(sheets, false, { listed: ["PL!3"] })).toEqual([packed.sheets[1]]);
+    expect(sheetsAsGiven(sheets, true, { listed: [] })).toEqual([packed.sheets[1]]);
   });
 
   test("falls back to framingSheets whole when full previews pass the bound but framing rows fit", () => {

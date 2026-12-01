@@ -31,6 +31,7 @@ import {
   resolveBases,
   resolveBasesWithActiveSkips,
   resolveWorkbookSheets,
+  rowTextAsGiven,
   unmarkedRowAboveChanged,
   type WorkbookBases,
   type WorkbookRowsApplying,
@@ -390,6 +391,8 @@ export interface LandedCheck {
   changesNotKept: { n: number; why: ChangeNotKept }[];
   /** What of `rows` couldn't be read, as the agent wrote it (`workbookRowsApplying`, #3986). */
   rowsNotGiven?: string[];
+  /** The keys of `rows` that aren't rows without figures, as the agent wrote them (#3986). */
+  rowsNotListed?: string[];
   /** A row with a figure as `sheets` names it, for the reply to show a figure's row by (#3986). */
   rowExample?: string;
   /**
@@ -622,6 +625,7 @@ function workbookSheetsOf(
                 class1Lines: entry.class1Lines,
                 class2Lines: entry.class2Lines,
                 rowsWithoutFigures: entry.rowKinds.withoutFigures,
+                holdsFigures: entry.rowKinds.withFigures.length > 0,
               },
             ]
           : [];
@@ -1333,11 +1337,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               frames.push({ id: frame, ...ctx.frame });
             }
           }
-          const rowText = perCellWorkbook
+          const kept = perCellWorkbook
             ? resolvedBasis?.items.get(
                 workbookItemKey(sentence.blockId, sentence.occurrence, sentence.text),
               )?.rowText
             : undefined;
+          const rowText = kept && rowTextAsGiven(kept, ctx?.cell);
           return {
             n: numbers[index] ?? index + 1,
             text: perCellWorkbook ? sentence.text : sentence.said,
@@ -1780,6 +1785,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         const explainAgain: number[] = [];
         const changesNotKept: LandedCheck["changesNotKept"] = [];
         const rowsNotGiven = new Set<string>();
+        const rowsNotListed = new Set<string>();
         let applying: ReturnType<typeof workbookRowsApplying> | undefined;
         let rowExample: string | undefined;
         const readByOf = (
@@ -1977,6 +1983,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ? readByOf(each.rowsApply, workbookItem.cellRef, handoutEval)
               : undefined;
           for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
+          for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
           const mark: ClaimCheckAttributes = {
             id: randomUUID(),
             request,
@@ -2129,6 +2136,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                     ? readByOf(item.each.rowsApply, basis.cellRef, handoutEval)
                     : undefined;
                 for (const row of readBy?.notGiven ?? []) rowsNotGiven.add(row);
+                for (const row of readBy?.notListed ?? []) rowsNotListed.add(row);
                 if (readBy)
                   addSkip(
                     workbookSkipKey(
@@ -2278,6 +2286,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             unknown,
             changesNotKept,
             rowsNotGiven: [...rowsNotGiven],
+            rowsNotListed: [...rowsNotListed],
             ...(rowsNotGiven.size > 0 && rowExample !== undefined && { rowExample }),
             explainIn:
               language !== null && explainAgain.length > 0

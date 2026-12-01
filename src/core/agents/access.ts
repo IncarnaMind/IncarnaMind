@@ -253,6 +253,7 @@ import {
   flattenFramingSheets,
   orderFramingSheets,
   packWorkbookSheets,
+  rowsWithoutFiguresOf,
   type SheetFramingInput,
   type SheetFramingPlan,
   type SheetLineEntry,
@@ -831,9 +832,10 @@ export interface AgentReportInput {
   }[];
   /**
    * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on
-   * its sheet, or the figures it applies to, by their rows or cells (#3986).
+   * its sheet, or the figures it applies to, by their rows or cells (#3986). Any value is taken:
+   * what can't be read is said back, and its rows count for every figure.
    */
-  rows?: Record<string, string | (string | number)[]>;
+  rows?: unknown;
 }
 
 export interface AgentReported {
@@ -4940,7 +4942,7 @@ export function createAgentAccess(
         sheets,
         framingSheets: orderedFraming,
         plan,
-        withoutFigures: sheetFraming?.flatMap((each) => each.rowsWithoutFigures ?? []),
+        withoutFigures: rowsWithoutFiguresOf(sheetFraming),
         from: undefined,
         buildResult: (partSheets, sheetsNext) =>
           build({ ...head, sentences, passages, left, sheets: partSheets, sheetsNext, sheetNotes }),
@@ -9723,7 +9725,7 @@ export function createAgentAccess(
               sheets,
               framingSheets: orderedFraming,
               plan,
-              withoutFigures: sheetFraming?.flatMap((each) => each.rowsWithoutFigures ?? []),
+              withoutFigures: rowsWithoutFiguresOf(sheetFraming),
               from: undefined,
               buildResult: (partSheets, sheetsNext) => build(partSheets, sheetsNext, sheetNotes),
               maxTokens: bound.tokens,
@@ -10196,11 +10198,18 @@ export function createAgentAccess(
             evidenceUnkept,
             left,
             rowsNotGiven = [],
+            rowsNotListed = [],
             rowExample,
           } = landed.value;
-          const rowsTold = rowsNotGiven
-            .slice(0, ROWS_NOT_GIVEN)
-            .map((row) => clip(row, ROW_NAME_CHARS));
+          const told = (rows: readonly string[]) =>
+            rows.slice(0, ROWS_NOT_GIVEN).map((row) => clip(row, ROW_NAME_CHARS));
+          const rowsNotMap =
+            input.rows !== undefined && input.rows !== null && !isRecord(input.rows)
+              ? told([JSON.stringify(input.rows)])
+              : [];
+          const rowsUnlisted = told(rowsNotListed);
+          const rowsUnread = told(rowsNotGiven);
+          const rowsTold = [...rowsNotMap, ...rowsUnlisted, ...rowsUnread].slice(0, ROWS_NOT_GIVEN);
           const trackedAgain = recheckDone.get(mind.id);
           let moreAgainPending = false;
           if (trackedAgain) {
@@ -10286,8 +10295,17 @@ export function createAgentAccess(
           });
           const lines = [
             ...evidenceLines,
-            ...(rowsTold.length > 0 && rowExample !== undefined
-              ? [t("agents.check.rowsNotRead", { rows: rowsTold.join(", "), example: rowExample })]
+            ...(rowsNotMap.length > 0 ? [t("agents.check.rowsNotMap")] : []),
+            ...(rowsUnlisted.length > 0
+              ? [t("agents.check.rowsNotListed", { rows: rowsUnlisted.join(", ") })]
+              : []),
+            ...(rowsUnread.length > 0 && rowExample !== undefined
+              ? [
+                  t("agents.check.rowsNotRead", {
+                    rows: rowsUnread.join(", "),
+                    example: rowExample,
+                  }),
+                ]
               : []),
             ...(changed.length > 0
               ? [

@@ -5,6 +5,7 @@
  * `sheetsFrom` cursors) and covered-interval tracking so verdicts never land on unread framing.
  */
 import {
+  givenRowLine,
   MAX_CROSS_SHEET_CLASS2_BYTES,
   selectCanonicalClass2Prefix,
   sheetNameOfCellRef,
@@ -49,17 +50,34 @@ export const sheetContinuationNotice = (nextOffset: number): string =>
 /** The most rows without figures the line above a check's sheets names; the rest apply to every figure. */
 const ROWS_WITHOUT_FIGURES_NAMED = 20;
 
+/** A workbook's rows without figures, as the line above a check's sheets names them (#3986). */
+export interface RowsWithoutFigures {
+  listed: readonly string[];
+  /** The first on a sheet that holds a figure, the one the line shows as "all". */
+  forAll?: string;
+}
+
+/** The rows without figures of a workbook's sheets, in their order (#3986). */
+export function rowsWithoutFiguresOf(
+  sheets: readonly SheetFramingInput[] | undefined,
+): RowsWithoutFigures {
+  return {
+    listed: (sheets ?? []).flatMap((each) => each.rowsWithoutFigures ?? []),
+    forAll: sheets?.find((each) => each.holdsFigures)?.rowsWithoutFigures?.[0],
+  };
+}
+
 /**
  * The sheets as an agent is given them: each row by the name `report_check`'s `rows` takes back,
  * "Budget!8" in place of "Row 8", so naming a row is a copy; above a check's first part, its rows
- * without figures and the one question `rows` answers of them, with the first as "all" and a
- * shape, not an answer, for the other form (#3986). The rows' own lines, which what figures were
- * judged with keeps, stay as they are.
+ * without figures and the one question `rows` answers of them, with one on a sheet that holds
+ * figures as "all", where there is one, and a shape, not an answer, for the other form (#3986).
+ * The rows' own lines, which what figures were judged with keeps, stay as they are.
  */
 export function sheetsAsGiven(
   sheets: readonly string[],
   first: boolean,
-  withoutFigures: readonly string[] = [],
+  { listed, forAll }: RowsWithoutFigures = { listed: [] },
 ): string[] {
   const named = sheets.map((sheet) => {
     let name: string | null = null;
@@ -67,18 +85,15 @@ export function sheetsAsGiven(
       .split("\n")
       .map((line) => {
         name = sheetNameOfHeader(line) ?? name;
-        const row = name === null ? undefined : ROW_NUM_PREFIX.exec(line);
-        return row ? `${name}!${row[1]}: ${line.slice(row[0].length)}` : line;
+        return givenRowLine(line, name);
       })
       .join("\n");
   });
-  const [example] = withoutFigures;
-  if (!first || example === undefined) return named;
-  const listed = withoutFigures.slice(0, ROWS_WITHOUT_FIGURES_NAMED).join(", ");
-  const unnamed = withoutFigures.length - ROWS_WITHOUT_FIGURES_NAMED;
-  const more = unnamed > 0 ? ` and ${unnamed} more` : "";
+  if (!first || listed.length === 0) return named;
+  const more = listed.length - ROWS_WITHOUT_FIGURES_NAMED;
+  const example = `${forAll === undefined ? "" : `"${forAll}": "all", `}"Sheet!9": ["Sheet!4", "Sheet!5"]`;
   return [
-    `Rows without figures: ${listed}${more}. In report_check rows, give the figures each applies to: {"${example}": "all", "Sheet!9": ["Sheet!4", "Sheet!5"]}. "all": its sheet's figures. Left out: every figure.`,
+    `Rows without figures: ${listed.slice(0, ROWS_WITHOUT_FIGURES_NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}. In report_check rows, give the figures each applies to: {${example}}. "all": its sheet's figures. Left out: every figure.`,
     ...named,
   ];
 }
@@ -96,6 +111,8 @@ export interface SheetFramingInput {
   class2Lines: readonly string[];
   /** The sheet's rows that hold no figure, by "Sheet!row" (#3986). */
   rowsWithoutFigures?: readonly string[];
+  /** Whether the sheet holds a figure, so "all" on one of its rows is its own figures (#3986). */
+  holdsFigures?: boolean;
 }
 
 export interface OmittedSheetClass2 {
@@ -383,7 +400,7 @@ export function packWorkbookSheets(options: {
   buildResult: (sheets: string[], sheetsNext: number | undefined) => unknown;
   plan?: SheetFramingPlan;
   /** The rows without figures a check's first part names above its sheets (#3986). */
-  withoutFigures?: readonly string[];
+  withoutFigures?: RowsWithoutFigures;
   maxTokens?: number;
   maxBytes?: number;
 }): PackedWorkbookSheets {

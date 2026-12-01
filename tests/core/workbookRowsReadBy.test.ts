@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { BLOCK_ID_ATTRIBUTE, MIND_SETTINGS_FIELD } from "../../src/core/api";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { readClaimCheck, storedCheck } from "../../src/shared/claimChecks";
 import { countingCheckOf } from "../../src/shared/markKeys";
@@ -25,9 +25,12 @@ beforeAll(async () => {
   await buildAgentShim();
 }, 60_000);
 
-/** What the agent reports, besides each figure's verdict: what each row without figures applies to. */
+/**
+ * What the agent reports, besides each figure's verdict: what each row without figures applies to,
+ * however it writes it.
+ */
 interface Reading {
-  rows?: Record<string, unknown>;
+  rows?: unknown;
 }
 
 const RENT = "Rent for 2026 is 14000.";
@@ -121,14 +124,16 @@ async function workbookNote(build = harbourBudget) {
     const drawn: string[] = [];
     const asked: string[] = [];
     const sheets: string[] = [];
+    const rowTexts = new Map<string, string>();
     for (;;) {
       const given = structured<{
         task?: string;
-        sentences?: { n: number; text: string; cell?: string }[];
+        sentences?: { n: number; text: string; cell?: string; rowText?: string }[];
         sheets?: string[];
       }>(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
       const sentences = given.sentences ?? [];
       sheets.push(...(given.sheets ?? []));
+      for (const { cell, rowText } of sentences) if (cell && rowText) rowTexts.set(cell, rowText);
       if (!given.task || sentences.length === 0) break;
       const results = [];
       for (const { n, text, cell } of sentences) {
@@ -143,13 +148,13 @@ async function workbookNote(build = harbourBudget) {
         structured(
           await agent.callTool({
             name: "report_check",
-            arguments: { mindId, task: given.task, results, ...(rows && { rows }) },
+            arguments: { mindId, task: given.task, results, ...(rows !== undefined && { rows }) },
           }),
         ),
       );
     }
     await client.settled();
-    return { replies, drawn, asked, sheets };
+    return { replies, drawn, asked, sheets, rowTexts };
   };
 
   /** Each figure's mark as the Note shows it, in the workbook's order. */
@@ -194,10 +199,60 @@ async function workbookNote(build = harbourBudget) {
       text.insert(0, to);
     });
 
-  return { client, check, marks, stored, edit };
+  /** Adds a row of `cells` to the Note's table after the row of the cell that reads `after`. */
+  const addRow = (after: string, cells: readonly string[]) =>
+    client.doc.transact(() => {
+      const cell = [...elementsOf(client.blocks)].find(
+        (each) => each.nodeName === "paragraph" && each.toString().includes(`>${after}<`),
+      );
+      const row = cell?.parent?.parent;
+      const table = row?.parent;
+      if (!(row instanceof Y.XmlElement) || !(table instanceof Y.XmlElement)) {
+        throw new Error(`No row holds "${after}".`);
+      }
+      const added = new Y.XmlElement("tableRow");
+      added.insert(
+        0,
+        cells.map((text, index) => {
+          const paragraph = new Y.XmlElement("paragraph");
+          paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, `added-${text}-${index}`);
+          paragraph.insert(0, [new Y.XmlText(text)]);
+          const tableCell = new Y.XmlElement("tableCell");
+          tableCell.insert(0, [paragraph]);
+          return tableCell;
+        }),
+      );
+      table.insert(table.toArray().indexOf(row) + 1, [added]);
+    });
+
+  /** Takes away the Note's table row of the cell that reads `text`. */
+  const removeRow = (text: string) =>
+    client.doc.transact(() => {
+      const cell = [...elementsOf(client.blocks)].find(
+        (each) => each.nodeName === "paragraph" && each.toString().includes(`>${text}<`),
+      );
+      const row = cell?.parent?.parent;
+      const table = row?.parent;
+      if (!(row instanceof Y.XmlElement) || !(table instanceof Y.XmlElement)) {
+        throw new Error(`No row holds "${text}".`);
+      }
+      table.delete(table.toArray().indexOf(row), 1);
+    });
+
+  return { client, check, marks, stored, edit, addRow, removeRow };
 }
 
 const CHECKED = ["14000: supported", "2200: supported", "14000: supported"];
+
+/**
+ * The records the marks of `fuelBudget`'s figures keep, read back with the agent given each row as
+ * "Row 4" and again as "Budget!4": the same, byte for byte.
+ */
+const FUEL_RECORDS = [
+  { judgedWith: "cmn3xrbkpz", judgedRows: "1puc2wi9emb\nBudget!8" },
+  { judgedWith: "229l71qvxpv", judgedRows: "2dwbnkni01i\nBudget!8\nBudget!9" },
+  { judgedWith: "9iiksj2wb1", judgedRows: "rmmldtu6dq\nCosts!8" },
+];
 const ALL_ASK = ["14000: needs-recheck", "2200: needs-recheck", "14000: needs-recheck"];
 
 /** The note row applies to Moorings alone; the units row and the costs note to their sheets. */
@@ -415,26 +470,219 @@ describe("A workbook's figure, read by the rows without figures that apply to it
     expect(bySheet.sort()).toEqual(byRows.sort());
   });
 
-  // protects=a key that isn't a row without figures is said back and changes nothing; a row's name is read however the sheet is quoted or cased, and a figure by its cell or row number on the row's sheet; fails_when=the reply is silent about them, or the record names a row nobody was given
+  // protects=a key that isn't a row without figures is said back, with what to send instead, and changes nothing; a row's name is read however the sheet is quoted or cased, and a figure by its cell or row number on the row's sheet; fails_when=the reply is silent about them, tells the agent to name a figure by its row instead of a label it never wrote, or the record names a row nobody was given
   test("named but not given: said back, and left out", async () => {
     const note = await workbookNote();
     const { replies } = await note.check({
       rows: {
         "Inputs!5": "all",
         "Inputs!9": "all",
-        "Summary!3": "all",
+        "Sheet!9": ["Sheet!4", "Sheet!5"],
         "'Inputs'!6": ["B3", 3],
         "costs!4": "all",
       },
     });
     expect(replies.flatMap((reply) => reply.rowsNotGiven ?? []).sort()).toEqual(
-      ["Inputs!9", "Summary!3"].sort(),
+      ["Inputs!9", "Sheet!9"].sort(),
     );
+    const next = String(replies[0]?.next);
+    expect(next).toContain(
+      "Not read in rows: Inputs!9, Sheet!9, which the line above sheets doesn’t list as rows without figures. Answer only for the rows it lists, by the names it gives them.",
+    );
+    expect(next).not.toContain("not by its label");
     expect(note.stored().map((check) => String(check.judgedRows).split("\n").slice(1))).toEqual([
       ["Inputs!5"],
       ["Inputs!5", "Inputs!6"],
       ["Costs!4"],
     ]);
+  });
+});
+
+describe("lines of a workbook's sheets that no report can name (#3986)", () => {
+  // protects=with rows that narrow nothing, every edit, a row added in the Note among them, asks the same figures again as a report with no rows, which is what checks before rows were asked do; fails_when=a row added, changed or taken away in the Note leaves a figure Supported only because the report gave rows
+  test("with rows that narrow nothing, an edit asks the same figures as with no rows", async () => {
+    const withRows = await workbookNote();
+    const withNone = await workbookNote();
+    const both = async (step: (note: Awaited<ReturnType<typeof workbookNote>>) => void) => {
+      step(withRows);
+      step(withNone);
+      const shown = await withRows.marks();
+      expect(shown).toEqual(await withNone.marks());
+      await withRows.check({ rows: {} });
+      await withNone.check();
+      return shown;
+    };
+    await withRows.check({ rows: {} });
+    await withNone.check();
+
+    expect(
+      await both((note) => note.addRow("Figures are budgets.", ["Note", "In £ millions."])),
+    ).toEqual(ALL_ASK);
+    expect(await both((note) => note.edit("In £ millions.", "In £ thousands."))).toEqual(ALL_ASK);
+    expect(
+      await both((note) => note.addRow("Costs exclude VAT.", ["Scale factor", "1000"])),
+    ).toEqual(expect.arrayContaining(["2200: needs-recheck"]));
+    await both((note) => note.addRow("Moorings", ["Fees", "500"]));
+    await both((note) => note.edit("500", "600"));
+    expect(await both((note) => note.removeRow("In £ thousands."))).toEqual(
+      expect.arrayContaining(["2200: needs-recheck"]),
+    );
+  });
+
+  // protects=a row added in the Note is no row the agent can answer for, so it applies to every figure however the report narrowed the others: adding it, changing it, taking it away; fails_when=a report that narrows the rows it was given leaves a figure Supported after the User adds a unit or note row in the Note
+  test("a row added in the Note applies to every figure, however the rows were narrowed", async () => {
+    const after = await workbookNote();
+    await after.check({ rows: { "Inputs!5": "all", "Costs!4": "all" } });
+    after.addRow("Figures are budgets.", ["Note", "In £ millions."]);
+    expect(await after.marks()).toEqual(ALL_ASK);
+
+    const note = await workbookNote();
+    note.addRow("Figures are budgets.", ["Note", "In £ millions."]);
+    const { sheets } = await note.check({ rows: NARROWED });
+    expect(sheets[0]).toMatch(/^Rows without figures: Inputs!5, Inputs!6, Costs!4\. /);
+    expect(sheets.slice(1).join("\n")).toContain(
+      "Inputs!6: Figures are budgets.\nNote | In £ millions.",
+    );
+    expect(await note.marks()).toEqual(CHECKED);
+    note.edit("In £ millions.", "In £ thousands.");
+    expect(await note.marks()).toEqual(ALL_ASK);
+    await note.check({ rows: NARROWED });
+    expect(await note.marks()).toEqual(CHECKED);
+    note.removeRow("In £ thousands.");
+    expect(await note.marks()).toEqual(ALL_ASK);
+  });
+
+  // protects=a row added in the Note whose first cell reads like a row of the file is still no row of it: it applies to every figure, and the file's own row keeps its place in the figures it applies to; fails_when=the added row takes the file row's name, so an edit to either leaves a figure Supported
+  test("a row added in the Note that reads like a row of the file takes no row's place", async () => {
+    const note = await workbookNote();
+    note.addRow("Moorings", ["Row 5: Units", "£ millions"]);
+    await note.check({ rows: NARROWED });
+    expect(await note.marks()).toEqual(CHECKED);
+    note.edit("£ thousands", "£ billions");
+    expect(await note.marks()).toEqual([
+      "14000: needs-recheck",
+      "2200: needs-recheck",
+      "14000: supported",
+    ]);
+    await note.check({ rows: NARROWED });
+    note.edit("£ millions", "£ hundreds");
+    expect(await note.marks()).toEqual(ALL_ASK);
+  });
+
+  // protects=a cell found nothing to check keeps its skip by the same record as a figure, so a row added in the Note asks it again too; fails_when=only the added row's cells are asked after a row is added in the Note
+  test("a cell with nothing to check is asked again when a row is added in the Note", async () => {
+    const note = await workbookNote();
+    const first = await note.check({ rows: NARROWED });
+    note.addRow("Figures are budgets.", ["Note", "In £ millions."]);
+    const again = await note.check({ rows: NARROWED });
+    expect(again.asked).toEqual(
+      expect.arrayContaining(first.asked.filter((asked) => asked.includes("!"))),
+    );
+  });
+});
+
+describe('"all" and a malformed rows, read as every figure (#3986)', () => {
+  /** A cover sheet with the workbook's unit line and no figure; the figures on Budget. */
+  const coverBudget = (book: WorkbookBuilder) => {
+    book.sheet("Cover").text("A1", "Harbour budget").text("A3", "All amounts in £ thousands.");
+    book
+      .sheet("Budget")
+      .text("A1", "Item")
+      .text("B1", "2026")
+      .text("A2", "Rent")
+      .number("B2", 14000)
+      .text("A3", "Moorings")
+      .number("B3", 2200)
+      .text("A5", "Figures are budgets.");
+  };
+
+  // protects="all" on a row of a sheet with no figure, a cover's unit line, applies to every figure, and the line never shows such a row as "all"; fails_when=the cover's unit line applies to nothing, so editing it leaves the figures Supported, or the example puts it in the "all" slot
+  test('"all" on a sheet without figures applies to every figure', async () => {
+    const note = await workbookNote(coverBudget);
+    const { sheets } = await note.check({ rows: { "Cover!3": "all", "Budget!5": ["Budget!3"] } });
+    expect(await note.marks()).toEqual(["14000: supported", "2200: supported"]);
+    note.edit("All amounts in £ thousands.", "All amounts in £ millions.");
+    expect(await note.marks()).toEqual(["14000: needs-recheck", "2200: needs-recheck"]);
+    expect(sheets[0]).toContain(
+      'In report_check rows, give the figures each applies to: {"Budget!5": "all", "Sheet!9": ["Sheet!4", "Sheet!5"]}.',
+    );
+  });
+
+  // protects=where no sheet with figures has a row without figures, the line shows only the shape of a list, never a row as "all"; fails_when=a cover's row is shown as "all"
+  test('the line shows no row as "all" when none is on a sheet with figures', async () => {
+    const note = await workbookNote((book) => {
+      book.sheet("Cover").text("A1", "Harbour budget").text("A3", "All amounts in £ thousands.");
+      book
+        .sheet("Budget")
+        .text("A1", "Item")
+        .text("B1", "2026")
+        .text("A2", "Rent")
+        .number("B2", 14000);
+    });
+    const { sheets } = await note.check();
+    expect(sheets[0]).toContain(
+      'In report_check rows, give the figures each applies to: {"Sheet!9": ["Sheet!4", "Sheet!5"]}.',
+    );
+  });
+
+  // protects=an answer for a row in any shape lands the report: what can't be read is said back as sent and the row counts for every figure; fails_when=a malformed answer refuses the whole report, so no mark lands
+  test("an answer that can't be read lands the report, said back, and counts for every figure", async () => {
+    const note = await workbookNote();
+    let note6 = "Figures are budgets.";
+    for (const [answer, said] of [
+      [null, "Inputs!6"],
+      [4, "Inputs!6"],
+      [true, "Inputs!6"],
+      [{ applies: "all" }, "Inputs!6"],
+      [[["Inputs!3"]], '["Inputs!3"]'],
+      [["Inputs!3", null], "null"],
+    ] as const) {
+      const { replies } = await note.check({
+        rows: { "Inputs!5": "all", "Inputs!6": answer, "Costs!4": "all" },
+      });
+      expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual([said]);
+      expect(await note.marks()).toEqual(CHECKED);
+      const edited = `${note6.slice(0, -1)}, again.`;
+      note.edit(note6, edited);
+      note6 = edited;
+      expect(await note.marks()).toEqual(ALL_ASK);
+    }
+  });
+
+  // protects=rows that is no object at all lands the report, is said back in plain words, and every row without figures counts for every figure; fails_when=the report is refused, or the reply is silent about rows
+  test("rows that is no object lands the report and is said back", async () => {
+    const note = await workbookNote();
+    let vat = "Costs exclude VAT.";
+    for (const [rows, said] of [
+      ["all", '"all"'],
+      [[{ "Inputs!5": "all" }], '[{"Inputs!5":"all"}]'],
+    ] as const) {
+      const { replies } = await note.check({ rows });
+      expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual([said]);
+      expect(String(replies[0]?.next)).toContain(
+        'rows wasn’t read: send an object that gives each row the line above sheets lists "all" or the figures it applies to.',
+      );
+      expect(await note.marks()).toEqual(CHECKED);
+      const edited = `${vat.slice(0, -1)}, again.`;
+      note.edit(vat, edited);
+      vat = edited;
+      expect(await note.marks()).toEqual(ALL_ASK);
+    }
+  });
+});
+
+describe("a figure's row as the agent is given it (#3986)", () => {
+  // protects=the agent is given a figure's row by the name sheets and rows use, while the row its record keeps, its whole-sheet record and its record of the rows it was read by stay byte for byte as they were; fails_when=the agent must turn "Row 4" into "Budget!4", or naming the row anew changes what marks keep
+  test("names the row as sheets do, and keeps the records as they were", async () => {
+    const note = await workbookNote(fuelBudget);
+    const { rowTexts } = await note.check({
+      rows: { "Budget!8": "all", "Budget!9": ["Budget!4"], "Costs!8": "all" },
+    });
+    expect(rowTexts.get("Budget!B4")).toBe("Budget!4: Item: Fuel | 2026: 2200");
+    expect(rowTexts.get("Costs!B2")).toBe("Costs!2: Item: Rent | 2026: 14000");
+    expect(note.stored().map(({ judgedWith, judgedRows }) => ({ judgedWith, judgedRows }))).toEqual(
+      FUEL_RECORDS,
+    );
   });
 });
 
@@ -464,7 +712,7 @@ describe("a figure's record of the rows it was read by, as marks keep it", () =>
   });
 
   // protects=marks in Users' Notes keep this record, so what goes into it stays as it is; fails_when=the digest's inputs or their order change
-  test("is the digest of the claim, its row, each row that applies and the rows that frame", () => {
+  test("is the digest of the claim, its row, each row that applies, the rows that frame and the lines no report names", () => {
     const sheetRows = new Map([["Inputs!5", "Row 5: Units | £ thousands"]]);
     const item = {
       claim: "Inputs!B3: Moorings, 2026: 2200",
@@ -475,7 +723,8 @@ describe("a figure's record of the rows it was read by, as marks keep it", () =>
       framingEveryFigure: ["Inputs!1"],
       withFigures: ["Inputs!2", "Inputs!3"],
       figureCells: ["Inputs!B2", "Inputs!B3"],
+      unnamed: ['Sheet "Inputs" (A1:B6):', "Note | In £ millions."],
     };
-    expect(workbookReadBy(item, ["Inputs!5"], sheetRows, kinds)).toBe("1u83uk39pjw\nInputs!5");
+    expect(workbookReadBy(item, ["Inputs!5"], sheetRows, kinds)).toBe("ko4sxqtofw\nInputs!5");
   });
 });

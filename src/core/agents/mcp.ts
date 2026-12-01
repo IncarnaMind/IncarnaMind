@@ -878,11 +878,13 @@ export function createAgentServer(
             explanation: z.string().optional(),
           }),
         ),
+        // Any value is taken, so a malformed answer never refuses the report: what can't be read
+        // is said back and counts for every figure (#3986).
         rows: z
-          .record(z.string(), z.union([z.string(), z.array(z.union([z.string(), z.number()]))]))
+          .unknown()
           .optional()
           .describe(
-            'With `sheets`: for each row without figures it lists, "all" (every figure on its sheet) or the rows of the figures it applies to. One left out applies to every figure.',
+            'With `sheets`, an object: for each row without figures it lists, "all" (every figure on its sheet) or the rows of the figures it applies to. One left out applies to every figure.',
           ),
       }),
       outputSchema: z.object({
