@@ -8347,13 +8347,12 @@ export const zhCN = {
     "这些文档在统计各部分之后才读取完成，所以不在其中：{names}。用 read_passages 并把 documentIds 设为 sinceIds，从第 1 部分起读取它们。",
   "agents.read.since.many": "有 {count} 篇文档在统计各部分之后才读取完成，所以不在其中：{restart}",
   "agents.read.since.relist": "请再次调用 list_minds，然后读取它统计的每一部分。",
-  "agents.read.since.again": "请从第 1 部分起重新读取每一部分，第 1 部分会把它们都算进去。",
+  "agents.read.since.again":
+    "请不带 plan 从第 1 部分起重新读取每一部分，第 1 部分会把它们都算进去。",
   "agents.read.reread":
     "这些文档在前面的部分读取之后、本部分之前有了改动：{names}。用 read_passages 并把 documentIds 设为 rereadIds，从第 1 部分起重新读取它们。",
-  "agents.read.recounted":
-    "前面的部分读取之后，list_minds 重新统计了这些部分，且划分已改变：请从第 1 部分起重新读取。",
-  "agents.read.partsForgotten":
-    "这些部分的划分已不再保留，例如在多次其他分部分读取之后：请从第 1 部分起重新读取，第 1 部分会重新划分。",
+  "agents.read.planGone":
+    "这些文档的第 {part} 部分没有可用的 plan：未提供，或已不再保留。请不带 plan 重新读取第 1 部分，再用它给出的 plan 读取之后的每一部分。",
   "agents.read.partsOrOne":
     "读取多篇文档时用 folderId 或 documentIds 加 part，读取一篇文档时用 documentId、from 或 passageId：不要在一次调用里同时使用。",
   "agents.read.unread": "未读取：“{document}”（{why}）。",
@@ -8368,9 +8367,10 @@ export const zhCN = {
   "agents.read.state.whole": "这是文档的全部内容。",
   "agents.read.state.end": "已读到文档末尾。",
   "agents.read.state.endAfter": "已读到文档末尾；前面的内容在{parts}。",
-  "agents.read.state.later": "这不是整篇文档：其余内容在{parts}，请先读取，再写关于它的内容。",
+  "agents.read.state.later":
+    "这不是整篇文档：其余内容在 plan {plan} 的{parts}，请先读取，再写关于它的内容。",
   "agents.read.state.nextLater":
-    "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在{parts}，请都读完，再写关于它的内容。",
+    "这不是整篇文档：从 next 接着读还有 {count} 个段落，其余内容在 plan {plan} 的{parts}，请都读完，再写关于它的内容。",
   "agents.read.parts.one": "第 {from} 部分",
   "agents.read.parts.other": "第 {from} 至 {to} 部分",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",

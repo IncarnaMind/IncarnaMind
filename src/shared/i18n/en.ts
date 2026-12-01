@@ -8919,13 +8919,12 @@ export const en = {
   "agents.read.since.many":
     "{count} Documents were read after these parts were counted, so aren’t in them: {restart}",
   "agents.read.since.relist": "call list_minds again, then read every part it counts.",
-  "agents.read.since.again": "read every part again from part 1, which counts them all.",
+  "agents.read.since.again":
+    "read every part again from part 1 without plan, which counts them all.",
   "agents.read.reread":
     "Changed before this part after their earlier parts were read: {names}. read_passages with documentIds set to rereadIds, from part 1, reads them again.",
-  "agents.read.recounted":
-    "list_minds counted these parts again after earlier parts were read, and they changed: read from part 1 again.",
-  "agents.read.partsForgotten":
-    "The plan for these parts isn’t kept any more, as after many other reads by part: read from part 1 again, which counts them.",
+  "agents.read.planGone":
+    "There’s no plan for part {part} of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
   "agents.read.partsOrOne":
     "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
   "agents.read.unread": "Not read: “{document}” ({why}).",
@@ -8941,9 +8940,9 @@ export const en = {
   "agents.read.state.end": "This reaches its end.",
   "agents.read.state.endAfter": "This reaches its end; {parts} gave what comes before.",
   "agents.read.state.later":
-    "Not the whole Document: the rest of it is in {parts}, so read that before you write about it.",
+    "Not the whole Document: the rest of it is in {parts} of plan {plan}, so read that before you write about it.",
   "agents.read.state.nextLater":
-    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts}, so read both before you write about it.",
+    "Not the whole Document: next leads to {count} more of its passages and the rest is in {parts} of plan {plan}, so read both before you write about it.",
   "agents.read.parts.one": "part {from}",
   "agents.read.parts.other": "parts {from} to {to}",
   "agents.problem.documentChanged":

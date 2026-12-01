@@ -355,12 +355,13 @@ export function createAgentServer(
     tool("read_passages"),
     {
       title: "Read Passages",
-      description: `Read a Document: whole up to ~${READ_PART_TOKENS.toLocaleString("en")} tokens, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[cite:…]\` tokens (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, each \`part\` list_minds counts at once.`,
+      description: `Read a Document: whole up to ~${READ_PART_TOKENS.toLocaleString("en")} tokens, longer in parts (pass \`next\` as \`from\`), each read in full: summaries/quotes need full \`text\`. Pass \`cited: true\` for Notes/replies for \`[cite:…]\` tokens (skip \`cite\`). Or read a Passage with up to ${MAX_AROUND} before/after. Many Documents' whole text: \`folderId\`/\`documentIds\`, every \`part\` at once with the \`plan\` list_minds or part 1 gives, in its \`cited\`.`,
       inputSchema: z.object({
         documentId: z.string().optional(),
         folderId: z.string().optional(),
         documentIds: z.array(z.string()).optional(),
         part: z.number().int().optional(),
+        plan: z.string().optional(),
         from: z.string().optional(),
         passageId: passageId.optional(),
         before: z.number().int().min(0).optional(),
@@ -376,8 +377,10 @@ export function createAgentServer(
         passages: z.array(readPassageOut).optional(),
         previous: z.string().nullable().optional(),
         next: z.string().nullable().optional(),
+        state: z.string().optional(),
         part: z.number().optional(),
         parts: z.number().optional(),
+        plan: z.string().optional(),
         documents: z
           .array(
             z.object({
@@ -385,6 +388,7 @@ export function createAgentServer(
               document: z.string(),
               passages: z.array(readPassageOut),
               next: z.string().optional(),
+              state: z.string(),
             }),
           )
           .optional(),
@@ -403,16 +407,12 @@ export function createAgentServer(
           .optional()
           .describe("Documents that changed before this part after earlier parts were read."),
         rereadIds: z.array(z.string()).optional(),
-        recounted: z
-          .string()
-          .optional()
-          .describe("Present when the parts were counted again after earlier parts were read."),
       }),
       annotations: READ_ONLY,
     },
     (input) =>
       answer("read_passages", () =>
-        input.folderId !== undefined || input.documentIds !== undefined
+        input.folderId !== undefined || input.documentIds !== undefined || input.plan !== undefined
           ? access.readParts(input)
           : access.readPassages(input),
       ),
@@ -580,6 +580,7 @@ export function createAgentServer(
             path: z.string().optional().describe("Where it is: inside another Folder listed here."),
             documents: z.number(),
             parts: z.number().optional(),
+            plan: z.string().optional(),
             unread,
             documentList: z.array(
               z.object({ id: z.string(), name: z.string(), kind: z.string(), notRead }),

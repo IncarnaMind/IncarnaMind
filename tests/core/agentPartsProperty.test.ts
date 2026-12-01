@@ -1,12 +1,14 @@
 /**
  * Reading a Folder's Documents by parts while they change (#3970), as seeded runs through the core
  * interface every transport uses: 2 to 12 Documents from a few lines to several parts, their parts
- * counted, random changes between calls, and an AI that does exactly what each result's words say.
- * What each result says of each Document, whole, how many Passages `next` leads to, which parts
- * hold the rest, is true when it is said; each Document there throughout and not edited comes
- * once, word for word; on a Library unchanged since the count only a Passage longer than a part
- * cuts a planned segment; every result stays within the bound, every handle quotes the words it
- * stands before, and the read ends.
+ * counted, random changes between calls, another reader and retries of part 1, the app starting
+ * again, and an AI that does exactly what each result's words say. What each result says of each
+ * Document, whole, how many Passages `next` leads to, which parts of which plan hold the rest, is
+ * true when it is said; each Document there throughout and not edited comes once, word for word;
+ * on a Library unchanged since the count only a Passage longer than a part cuts a planned segment;
+ * a part comes in its plan's `cited`; a later part is refused only once its plan can be gone;
+ * every result stays within the bound, every handle quotes the words it stands before, and the
+ * read ends.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -31,8 +33,10 @@ const PARTS_RUNS = Number(process.env.PARTS_RUNS ?? 300);
 const PARTS_SEED = Number(process.env.PARTS_SEED ?? 3970);
 /** The most changes in one run: a Document growing faster than it is read is never read whole. */
 const MAX_CHANGES = 12;
+/** The plans one connection keeps besides those list_minds gave last. */
+const PLANS_KEPT = 16;
 /** More plans than one connection keeps, so the one being read is pushed out. */
-const PUSHING_PLANS = 17;
+const PUSHING_PLANS = PLANS_KEPT + 1;
 
 /** Plain lines; dialogue whose sentences end in a quote mark or a bracket; lines longer than a part. */
 type Style = "plain" | "quoted" | "long";
@@ -210,48 +214,52 @@ function library(seed: number) {
     if (record?.document.version !== record?.version) return null;
     return (record && passagesOf(record.document)[record.position]) ?? null;
   };
-  const passageCites = createPassageCiteRegistry();
-  const access = accessAnswering(
-    { asked: false, reason: "not-ready" },
-    {
-      folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
-      documentsIn: (folderIds) =>
-        folderIds.includes("coast")
-          ? [...held.values()].filter((each) => each.inFolder).map((each) => each.id)
-          : [],
-      documentsNamed: (ids) =>
-        ids.flatMap((id) => {
-          const document = held.get(id);
-          return document ? [{ id, name: document.name, kind: document.kind }] : [];
-        }),
-      passageCites,
-      passage: live,
-      citationSource: (passageId): CitationSource | null => {
-        const record = issued(passageId);
-        if (!record) return null;
-        const { document } = record;
-        return {
-          passageId,
-          text: "",
-          pageFrom: null,
-          pageTo: null,
-          documentId: document.id,
-          documentName: document.name,
-          documentKind: document.kind,
-          contentHash: `v${record.version}`,
-          documentDeleted: false,
-          notCited: false,
-          citedBy: null,
-          yourNoteAt: null,
-        };
+  /** The app, as it starts: no plan, follow or handle from before it. */
+  const connect = () => {
+    const passageCites = createPassageCiteRegistry();
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
+        documentsIn: (folderIds) =>
+          folderIds.includes("coast")
+            ? [...held.values()].filter((each) => each.inFolder).map((each) => each.id)
+            : [],
+        documentsNamed: (ids) =>
+          ids.flatMap((id) => {
+            const document = held.get(id);
+            return document ? [{ id, name: document.name, kind: document.kind }] : [];
+          }),
+        passageCites,
+        passage: live,
+        citationSource: (passageId): CitationSource | null => {
+          const record = issued(passageId);
+          if (!record) return null;
+          const { document } = record;
+          return {
+            passageId,
+            text: "",
+            pageFrom: null,
+            pageTo: null,
+            documentId: document.id,
+            documentName: document.name,
+            documentKind: document.kind,
+            contentHash: `v${record.version}`,
+            documentDeleted: false,
+            notCited: false,
+            citedBy: null,
+            yourNoteAt: null,
+          };
+        },
+        passagesBetween: (documentId, from, to) => {
+          const document = held.get(documentId);
+          return document ? passagesOf(document).slice(from, to + 1) : [];
+        },
       },
-      passagesBetween: (documentId, from, to) => {
-        const document = held.get(documentId);
-        return document ? passagesOf(document).slice(from, to + 1) : [];
-      },
-    },
-  );
-  return { rand, held, access, passageCites, change, passagesOf };
+    );
+    return { access, passageCites };
+  };
+  return { rand, held, connect, change, passagesOf };
 }
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -276,14 +284,20 @@ interface Said {
   count?: number;
   total?: number;
   parts?: readonly [from: number, to: number];
+  /** The plan whose later parts hold the rest. */
+  plan?: string;
 }
 
+const PLAN = "[a-z0-9]+";
 const SAYINGS = [
   ["whole", wording("agents.read.state.whole", {})],
   ["end", wording("agents.read.state.end", {})],
   ["endAfter", wording("agents.read.state.endAfter", { parts: ".+?" })],
-  ["later", wording("agents.read.state.later", { parts: ".+?" })],
-  ["nextLater", wording("agents.read.state.nextLater", { count: "\\d+", parts: ".+?" })],
+  ["later", wording("agents.read.state.later", { parts: ".+?", plan: PLAN })],
+  [
+    "nextLater",
+    wording("agents.read.state.nextLater", { count: "\\d+", parts: ".+?", plan: PLAN }),
+  ],
   ["next", wording("agents.read.left.one", { total: "\\d+" })],
   ["next", wording("agents.read.left.other", { count: "\\d+", total: "\\d+" })],
 ] as const;
@@ -302,6 +316,7 @@ function saidOf(state: string | undefined): Said | null {
     const from = Number(range?.groups?.from);
     return {
       kind,
+      ...(found?.plan !== undefined && { plan: found.plan }),
       ...(found?.count !== undefined && { count: Number(found.count) }),
       ...(kind === "next" && found?.count === undefined && { count: 1 }),
       ...(found?.total !== undefined && { total: Number(found.total) }),
@@ -320,18 +335,29 @@ type Place = readonly [part: number, step: number];
 const before = (a: Place, b: Place) => a[0] - b[0] || a[1] - b[1];
 
 /**
- * One run: list_minds, then every part, in order or all in one turn in any order, every `next`,
- * every Document named to read again or since, as each result says, with changes between calls;
- * ended within a stated number of calls. The problems it found, and what it read.
+ * One run: list_minds, then every part with its plan, in order or all in one turn in any order,
+ * every `next`, every Document named to read again or since, as each result says, with changes
+ * between calls, another reader's and a retried part 1, a later part sent first without its plan,
+ * and the app starting again; ended within a stated number of calls. The problems it found, and
+ * what it read.
  */
 async function run(seed: number): Promise<{ problems: string[]; said: string }> {
-  const { rand, held, access, passageCites, change, passagesOf } = library(seed);
+  const { rand, held, connect, change, passagesOf } = library(seed);
+  let { access, passageCites } = connect();
   const citedOften = rand.pick([0, 0.5, 1]);
   const often = rand.pick([0, 0.05, 0.15, 0.3]);
   const inOneTurn = rand.next() < 0.5;
   const byIds = rand.next() < 0.25;
   const pushing = rand.next() < 0.15;
   const twice = rand.pick([0, 0.1]);
+  const restarting = rand.next() < 0.15;
+  const listedOften = rand.pick([0.5, 1]);
+  const unplanned = rand.pick([0, 0.15]);
+  const another = rand.pick([0, 0.15]);
+  const retried = rand.pick([0, 0.15]);
+  /** The app's starts and the plans made since the run began: a plan may be gone after either. */
+  let restarts = 0;
+  let plansMade = 0;
   const problems: string[] = [];
   const changes: string[] = [];
   const chunks = new Map<string, { at: Place; text: string }[]>();
@@ -506,6 +532,9 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
           `a follow of ${documentId} names parts ${now.parts.join(" to ")}, its part ${said.parts.join(" to ")}`,
         );
       }
+      if (now?.plan !== undefined && now.plan !== said?.plan) {
+        problems.push(`a follow of ${documentId} names plan ${now.plan}, its part ${said?.plan}`);
+      }
       counting(now);
       from = onward(now) ? read.next : null;
     }
@@ -521,10 +550,18 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     }
   };
 
+  /** The app starts again: its plans, follows and handles are gone, so the AI's handles are too. */
+  const restart = () => {
+    ({ access, passageCites } = connect());
+    given.length = 0;
+    restarts += 1;
+  };
+
   /** Many reads by part of single Documents, so the plan being read is pushed out. */
   const pushOut = async () => {
     const ids = [...held.values()].filter((each) => each.inFolder).map((each) => each.id);
     extra += PUSHING_PLANS;
+    plansMade += PUSHING_PLANS;
     for (let at = 0; at < PUSHING_PLANS; at += 1) {
       const one = rand.pick(ids);
       if (!one) return;
@@ -540,12 +577,15 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
   };
 
   /**
-   * Parts 1 to N of a Folder or of Documents named, in order or all asked in one turn, from part 1
-   * again when a result says so; "relist" when one says to count the parts again with list_minds.
+   * Parts 1 to N of a Folder or of Documents named, part 1 with the plan `list_minds` gave or
+   * without one, every later part with the plan part 1 gave, in order or all asked in one turn,
+   * from part 1 again when a result says so; "relist" when one says to count the parts again
+   * with list_minds.
    */
   const readParts = async (
     asked: { folderId: string } | { documentIds: string[] },
     after: Set<string>,
+    listed?: { plan: string; restarts: number },
   ): Promise<"relist" | null> => {
     const ids = () => ("documentIds" in asked ? asked.documentIds : [...held.keys()]);
     // A Document named that left the Folder is refused as not found: the AI lists again.
@@ -553,26 +593,88 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     const again = () => {
       for (const id of ids()) chunks.set(id, []);
     };
+    const refusedWords = (part: number) => translate("en", "agents.read.planGone", { part });
     let pushed = !pushing;
-    restart: for (;;) {
+    let fromList = listed;
+    fromPartOne: for (;;) {
       again();
       const results = new Map<number, AgentPartResult>();
       const saids = new Map<string, Said | null>();
       const saidIn = (part: number, documentId: string) =>
         saids.get(`${part} ${documentId}`) ?? null;
-      let asking = false;
+      let plan = fromList?.plan;
+      let planCited = fromList !== undefined;
+      /**
+       * When the plan was given: a refusal of it is wrong before the app starts again or, for a
+       * plan not list_minds', before enough plans are made since to push it out.
+       */
+      let since = {
+        restarts: fromList?.restarts ?? restarts,
+        made: plansMade,
+        listed: fromList !== undefined,
+      };
       const ask = async (part: number): Promise<"again" | "gone" | "each" | AgentPartResult> => {
+        const citing = cited();
+        const asking = () =>
+          access.readParts({ ...asked, part, cited: citing, ...(plan !== undefined && { plan }) });
         try {
-          asking = cited();
-          return await called("read_passages part", () =>
-            access.readParts({ ...asked, part, cited: asking }),
-          );
+          if (part > 1 && rand.next() < unplanned) {
+            extra += 1;
+            const without = await called("read_passages part without its plan", () =>
+              access.readParts({ ...asked, part, cited: citing }),
+            ).then(
+              () => null,
+              (error: unknown) => error,
+            );
+            if (!(without instanceof AgentRefusedError) || without.message !== refusedWords(part)) {
+              problems.push(`part ${part} without its plan: ${String(without ?? "served")}`);
+            }
+          }
+          if (part === 1 && rand.next() < retried) {
+            // A retried call: the first answer never reaches the AI.
+            extra += 1;
+            if (plan === undefined) plansMade += 1;
+            await called("read_passages part 1, lost", asking).catch(() => undefined);
+          }
+          const read = await called("read_passages part", asking);
+          if (part === 1) {
+            if (plan !== undefined && read.plan !== plan) {
+              problems.push(`part 1 asked with plan ${plan} came from plan ${read.plan}`);
+            }
+            planCited = plan !== undefined || citing;
+            since = { restarts, made: plansMade, listed: plan !== undefined };
+            plan = read.plan;
+          } else if (read.plan !== plan) {
+            problems.push(`part ${part} asked with plan ${plan} came from plan ${read.plan}`);
+          }
+          return read;
         } catch (error) {
           if (!(error instanceof AgentRefusedError)) throw error;
           if (error.problem === "not-found" || error.problem === "outside-scope") return "gone";
           if (error.message === translate("en", "agents.read.partsTooMuch")) return "each";
-          if (!error.message.includes("read from part 1 again")) throw error;
+          if (error.message !== refusedWords(part)) throw error;
+          if (
+            restarts === since.restarts &&
+            (since.listed || plansMade - since.made < PLANS_KEPT)
+          ) {
+            problems.push(`part ${part} refused with its plan ${plan} still kept`);
+          }
+          fromList = undefined;
           return "again";
+        }
+      };
+      /** Another reader of the same Documents, or the same AI's subagent, counts its own parts. */
+      const meanwhile = async (often: number) => {
+        if (rand.next() >= often) return;
+        extra += 2;
+        plansMade += 1;
+        const other = await called("read_passages part 1, another reader", () =>
+          access.readParts({ ...asked, part: 1, cited: cited() }),
+        ).catch(() => null);
+        if (other && other.parts > 1) {
+          await called("read_passages part 2, another reader", () =>
+            access.readParts({ part: 2, plan: other.plan }),
+          ).catch(() => undefined);
         }
       };
       const first = await ask(1);
@@ -590,12 +692,19 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
       const rest = Array.from({ length: of - 1 }, (_, at) => at + 2);
       if (inOneTurn) rest.sort(() => rand.next() - 0.5);
       const settle = async (part: number, read: AgentPartResult): Promise<boolean> => {
-        if (read.recounted) return false;
-        quoting(
-          "read_passages part",
-          read.documents.flatMap((each) => each.passages),
+        const passages = read.documents.flatMap((each) => each.passages);
+        quoting("read_passages part", passages);
+        const handles = passages.some((each) => each.text.match(HANDLE));
+        // Lines longer than a Passage come in pieces no handle stands before.
+        const quotable = read.documents.some(
+          (each) => each.passages.length > 0 && held.get(each.documentId)?.style !== "long",
         );
-        guard(part, read, asked, asking);
+        if (planCited ? quotable && !handles : handles) {
+          problems.push(
+            `part ${part} of a plan counted ${planCited ? "with" : "without"} cited gives ${handles ? "handles" : "none"}`,
+          );
+        }
+        guard(part, read, asked, planCited);
         for (const document of read.documents) {
           take(document.documentId, [part, 0], document.passages);
           const said = heard(
@@ -613,6 +722,9 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
             problems.push(
               `part ${part} names parts ${said.parts.join(" to ")} for ${document.documentId}`,
             );
+          }
+          if (said?.plan !== undefined && said.plan !== read.plan) {
+            problems.push(`part ${part} of plan ${read.plan} names plan ${said.plan}`);
           }
         }
         for (const id of read.rereadIds ?? []) {
@@ -670,11 +782,15 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
           pushed = true;
           await pushOut();
         }
+        // Once the app starts again, another reader often counts the same Documents first.
+        const starting = restarting && restarts === 0 && rand.next() < 0.3;
+        if (starting) restart();
+        await meanwhile(starting ? 0.5 : another);
         const read = await ask(part);
         if (read === "gone") return gone;
-        if (read === "again" || read === "each") continue restart;
+        if (read === "again" || read === "each") continue fromPartOne;
         results.set(part, read);
-        if (!(await settle(part, read))) continue restart;
+        if (!(await settle(part, read))) continue fromPartOne;
         if (!inOneTurn) await followAll(part, read);
         if (read.since && !read.sinceIds) return "relist";
       }
@@ -736,11 +852,17 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     );
     versions = new Map([...held.values()].map((each) => [each.id, each.version] as const));
     changesAtCount = changes.length;
-    parts = Math.max(parts, listed.folders.find((each) => each.id === "coast")?.parts ?? 0);
+    const row = listed.folders.find((each) => each.id === "coast");
+    parts = Math.max(parts, row?.parts ?? 0);
+    if ((row?.parts ?? 0) > 1 && !row?.plan) problems.push("list_minds counts parts with no plan");
     const after = new Set<string>();
     const inFolder = [...held.values()].filter((each) => each.inFolder).map((each) => each.id);
     const whole = byIds ? { documentIds: inFolder } : { folderId: "coast" };
-    if ((await readParts(whole, after)) === "relist") return false;
+    const fromList =
+      !byIds && row?.plan !== undefined && rand.next() < listedOften
+        ? { plan: row.plan, restarts }
+        : undefined;
+    if ((await readParts(whole, after, fromList)) === "relist") return false;
     while (after.size > 0) {
       const documentIds = [...after];
       after.clear();
@@ -785,7 +907,7 @@ async function run(seed: number): Promise<{ problems: string[]; said: string }> 
     problems.push(error instanceof Error ? error.message : String(error));
   }
   const made = changes.join(", ") || "none";
-  const how = `${inOneTurn ? "one turn" : "in order"}${byIds ? ", by ids" : ""}${pushing ? ", pushed out" : ""}`;
+  const how = `${inOneTurn ? "one turn" : "in order"}${byIds ? ", by ids" : ""}${pushing ? ", pushed out" : ""}${restarts > 0 ? ", started again" : ""}`;
   const said = `${held.size} Documents, ${parts} parts, ${how}, changes: ${made}`;
   return { problems, said };
 }

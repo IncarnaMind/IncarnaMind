@@ -8,6 +8,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import {
   type AgentAccessDeps,
+  type AgentPartResult,
   AgentRefusedError,
   lentExamples,
   MAX_CHECKED_CLAIMS,
@@ -958,8 +959,10 @@ function partedLibrary(texts: Record<string, string[]>) {
     change(documentId, (texts) => texts.splice(at, 0, text));
   const append = (documentId: string, texts: string[]) =>
     change(documentId, (held) => held.push(...texts));
+  const cut = (documentId: string, keep: number) =>
+    change(documentId, (texts) => texts.splice(keep));
   const rename = (documentId: string, name: string) => names.set(documentId, name);
-  return { access, indexed, insert, append, rename, passagesRead: () => asked };
+  return { access, indexed, insert, append, cut, rename, passagesRead: () => asked };
 }
 
 const paragraph = (at: number) =>
@@ -986,7 +989,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const last = await library.access.readParts({
       documentIds: ["a", "b"],
       part: parts,
-      cited: true,
+      plan: first.plan,
     });
     const returned = last.documents.flatMap((each) => each.passages.map((at) => at.passageId));
     const grown = last.documents.find((each) => each.documentId === "b");
@@ -1008,7 +1011,11 @@ describe("a read by parts while its Documents change (#3970)", () => {
       Array.from({ length: 2_000 }, () => paragraph(200)),
     );
     const readBefore = library.passagesRead();
-    const last = await library.access.readParts({ documentIds: ["a", "b"], part: first.parts });
+    const last = await library.access.readParts({
+      documentIds: ["a", "b"],
+      part: first.parts,
+      plan: first.plan,
+    });
     const grown = last.documents.find((each) => each.documentId === "b");
     const at = Number(grown?.next?.split("-").at(-1));
     expect(at).toBeGreaterThan(1);
@@ -1030,7 +1037,11 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const listed = await library.access.listMinds({});
     expect(listed.folders[0]?.parts).toBeGreaterThan(1);
     for (const id of ["a1", "a2"]) library.append(id, [paragraph(2), paragraph(3)]);
-    const part = await library.access.readParts({ folderId: "coast", part: 1, cited: true });
+    const part = await library.access.readParts({
+      folderId: "coast",
+      part: 1,
+      plan: listed.folders[0]?.plan,
+    });
     const [one, two, after] = part.documents;
     expect([one?.documentId, two?.documentId]).toEqual(["a1", "a2"]);
     expect(two?.next).toBeDefined();
@@ -1039,6 +1050,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     expect(after?.state).toBe(
       translate("en", "agents.read.state.later", {
         parts: translate("en", "agents.read.parts.other", { from: 2, to: part.parts }),
+        plan: part.plan,
       }),
     );
   });
@@ -1049,7 +1061,11 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const first = await library.access.readParts({ documentIds: ["a"], part: 1, cited: true });
     expect(first.parts).toBeGreaterThan(2);
     library.rename("a", `Report a ${"with a much longer name ".repeat(150)}`);
-    const second = await library.access.readParts({ documentIds: ["a"], part: 2, cited: true });
+    const second = await library.access.readParts({
+      documentIds: ["a"],
+      part: 2,
+      plan: first.plan,
+    });
     const from = second.documents[0]?.next ?? "";
     const at = Number(from.split("~")[0]?.split("-").at(-1));
     const until = Number(from.split("~")[2]);
@@ -1066,11 +1082,11 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const first = await edited.access.readParts({ documentIds: ["a"], part: 1 });
     expect(first.parts).toBeGreaterThan(2);
     edited.insert("a", 1, paragraph(999));
-    const second = await edited.access.readParts({ documentIds: ["a"], part: 2 });
+    const second = await edited.access.readParts({ documentIds: ["a"], part: 2, plan: first.plan });
     expect(second.documents[0]?.passages.length).toBeGreaterThan(0);
     expect(second.rereadIds).toEqual(["a"]);
     expect(second.reread).toContain("“Report a”");
-    const third = await edited.access.readParts({ documentIds: ["a"], part: 3 });
+    const third = await edited.access.readParts({ documentIds: ["a"], part: 3, plan: first.plan });
     expect(third.rereadIds).toBeUndefined();
     const again = await edited.access.readParts({ documentIds: ["a"], part: 1 });
     expect(again.rereadIds).toBeUndefined();
@@ -1079,7 +1095,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const counted = await grown.access.readParts({ documentIds: ["a"], part: 1 });
     for (let part = 2; part <= counted.parts; part += 1) {
       grown.append("a", [paragraph(500 + part)]);
-      const read = await grown.access.readParts({ documentIds: ["a"], part });
+      const read = await grown.access.readParts({ documentIds: ["a"], part, plan: counted.plan });
       expect(read.rereadIds).toBeUndefined();
     }
   });
@@ -1095,9 +1111,11 @@ describe("a read by parts while its Documents change (#3970)", () => {
     const read: string[] = [];
     const grown: string[] = [];
     let parts = 1;
+    let plan: string | undefined;
     for (let part = 1; part <= parts; part += 1) {
-      const got = await library.access.readParts({ documentIds: ["a"], part });
+      const got = await library.access.readParts({ documentIds: ["a"], part, plan });
       parts = got.parts;
+      plan = got.plan;
       for (const document of got.documents) {
         read.push(...document.passages.map((each) => each.text));
         if (document.next) {
@@ -1138,7 +1156,7 @@ describe("a read by parts while its Documents change (#3970)", () => {
       let follows = 0;
       for (let part = 1; part <= parts; part += 1) {
         const got =
-          part === 1 ? first : await library.access.readParts({ ...asked, part, cited: true });
+          part === 1 ? first : await library.access.readParts({ ...asked, part, plan: first.plan });
         expect(got.documents).toHaveLength(1);
         const [document] = got.documents;
         if (!document) continue;
@@ -1149,12 +1167,18 @@ describe("a read by parts while its Documents change (#3970)", () => {
             translate("en", "agents.read.state.endAfter", { parts: named(1, part - 1) }),
           );
         } else if (!document.next) {
-          expect(document.state).toBe(translate("en", "agents.read.state.later", { parts: rest }));
+          expect(document.state).toBe(
+            translate("en", "agents.read.state.later", { parts: rest, plan: first.plan }),
+          );
         } else {
           expect(document.passages).toHaveLength(0);
           for (let from: string | null = document.next, said = document.state; from !== null; ) {
             expect(said).toBe(
-              translate("en", "agents.read.state.nextLater", { count: 1, parts: rest }),
+              translate("en", "agents.read.state.nextLater", {
+                count: 1,
+                parts: rest,
+                plan: first.plan,
+              }),
             );
             const on = await library.access.readPassages({ from, cited: true });
             follows += 1;
@@ -1162,7 +1186,9 @@ describe("a read by parts while its Documents change (#3970)", () => {
             from = on.next;
             said = on.state;
             if (from === null) {
-              expect(said).toBe(translate("en", "agents.read.state.later", { parts: rest }));
+              expect(said).toBe(
+                translate("en", "agents.read.state.later", { parts: rest, plan: first.plan }),
+              );
             }
           }
         }
@@ -1174,28 +1200,97 @@ describe("a read by parts while its Documents change (#3970)", () => {
     },
   );
 
-  // protects=a later part whose plan was pushed out by many other reads by part is refused with what is true and what to do, and the read from part 1 it names goes through to the end (#3970); fails_when=the later part is counted again in silence and joins parts read from another plan
+  // protects=a later part whose plan was pushed out by many other reads by part, or sent without its plan or with another Documents' plan, is refused with what is true and what to do, and the read from part 1 it names goes through to the end (#3970); fails_when=the later part is counted again in silence and joins parts read from another plan
   it("refuses a later part whose plan isn't kept, and reads on from part 1", async () => {
     const library = partedLibrary({
       a: Array.from({ length: 60 }, (_, at) => paragraph(at)),
       ...Object.fromEntries(Array.from({ length: 16 }, (_, at) => [`x${at}`, [paragraph(at)]])),
     });
+    const refused = (part: number) => translate("en", "agents.read.planGone", { part });
     const first = await library.access.readParts({ documentIds: ["a"], part: 1 });
     expect(first.parts).toBeGreaterThan(1);
-    for (let at = 0; at < 16; at += 1) {
+    expect(first.plan).toMatch(/^[a-z0-9]{6}$/);
+    await expect(library.access.readParts({ documentIds: ["a"], part: 2 })).rejects.toThrow(
+      refused(2),
+    );
+    const other = await library.access.readParts({ documentIds: ["x0"], part: 1 });
+    await expect(
+      library.access.readParts({ documentIds: ["a"], part: 2, plan: other.plan }),
+    ).rejects.toThrow(refused(2));
+    for (let at = 1; at < 16; at += 1) {
       await library.access.readParts({ documentIds: [`x${at}`], part: 1 });
     }
-    await expect(library.access.readParts({ documentIds: ["a"], part: 2 })).rejects.toThrow(
-      "isn’t kept any more",
-    );
+    await expect(
+      library.access.readParts({ documentIds: ["a"], part: 2, plan: first.plan }),
+    ).rejects.toThrow(refused(2));
     const again = await library.access.readParts({ documentIds: ["a"], part: 1 });
     const seen = again.documents.flatMap((each) => each.passages.map((at) => at.passageId));
     for (let part = 2; part <= again.parts; part += 1) {
-      const read = await library.access.readParts({ documentIds: ["a"], part });
+      const read = await library.access.readParts({ part, plan: again.plan });
       seen.push(...read.documents.flatMap((each) => each.passages.map((at) => at.passageId)));
     }
     expect(seen).toEqual(Array.from({ length: 60 }, (_, at) => `a-${at}`));
   });
+
+  // protects=a later part is served only from the plan its own part 1 gave: another part 1 of the same Documents, by a second reader or a retry, after one was cut or grew, counts a plan of its own, and each reader's parts give every Document once, the one after the changed one whole, each line naming its own plan (#3970); fails_when=the second count serves the first reader's later parts, which then drop the Document after the changed one or repeat the one before it without a word
+  it.each([
+    ["cut", (library: ReturnType<typeof partedLibrary>) => library.cut("b", 12)],
+    [
+      "grown",
+      (library: ReturnType<typeof partedLibrary>) =>
+        library.append(
+          "a",
+          Array.from({ length: 24 }, (_, at) => paragraph(300 + at)),
+        ),
+    ],
+  ])(
+    "serves each reader's later parts from its own plan once a Document was %s",
+    async (_, change) => {
+      const texts = {
+        a: Array.from({ length: 40 }, (_, at) => paragraph(at)),
+        b: Array.from({ length: 60 }, (_, at) => paragraph(100 + at)),
+        c: Array.from({ length: 40 }, (_, at) => paragraph(200 + at)),
+      };
+      const library = partedLibrary(texts);
+      // Ids of one length across versions, as the store's are.
+      for (const id of ["a", "b", "c"]) library.append(id, []);
+      const asked = { documentIds: ["a", "b", "c"] };
+      const first = await library.access.readParts({ ...asked, part: 1 });
+      expect(first.parts).toBeGreaterThan(3);
+      const reads = [
+        first,
+        await library.access.readParts({ ...asked, part: 2, plan: first.plan }),
+      ];
+      change(library);
+      const other = await library.access.readParts({ ...asked, part: 1 });
+      expect(other.plan).not.toBe(first.plan);
+      for (let part = 3; part <= first.parts; part += 1) {
+        reads.push(await library.access.readParts({ ...asked, part, plan: first.plan }));
+      }
+      const others = [other];
+      for (let part = 2; part <= other.parts; part += 1) {
+        others.push(await library.access.readParts({ ...asked, part, plan: other.plan }));
+      }
+      const textOf = (parts: AgentPartResult[], documentId: string) =>
+        parts
+          .flatMap((part) => part.documents.filter((each) => each.documentId === documentId))
+          .flatMap((each) => each.passages.map((passage) => passage.text))
+          .join("");
+      expect(textOf(reads, "c")).toBe(texts.c.join(""));
+      expect(textOf(others, "c")).toBe(texts.c.join(""));
+      for (const [parts, plan] of [
+        [reads, first.plan],
+        [others, other.plan],
+      ] as const) {
+        for (const part of parts) {
+          expect(part.plan).toBe(plan);
+          for (const each of part.documents) {
+            if (each.state.includes("plan")) expect(each.state).toContain(`plan ${plan}`);
+          }
+        }
+      }
+    },
+  );
 });
 
 describe("a phrase search the agent stops (#3970)", () => {

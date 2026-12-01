@@ -43,6 +43,7 @@ interface Read {
 interface Part {
   part: number;
   parts: number;
+  plan: string;
   documents: {
     documentId: string;
     document: string;
@@ -54,7 +55,6 @@ interface Part {
   since?: string;
   sinceIds?: string[];
   rereadIds?: string[];
-  recounted?: string;
 }
 interface Found {
   phrases: { phrase: string; documents: number; without: number }[];
@@ -74,6 +74,7 @@ interface Listed {
     id: string;
     documents: number;
     parts?: number;
+    plan?: string;
     documentList: unknown[];
     unread?: string;
   }[];
@@ -345,19 +346,22 @@ describe("writing from many Documents in few rounds (#3970)", () => {
   it.each([37, 67])("reads %i Documents' whole text in one round of parts", async (count) => {
     const { agent, folder, documents } = await reports(count);
     const listed = await call<Listed>(agent, "list_minds", {});
-    const parts = listed.out.folders.find((each) => each.id === folder.id)?.parts ?? 0;
+    const row = listed.out.folders.find((each) => each.id === folder.id);
+    const parts = row?.parts ?? 0;
+    const plan = row?.plan;
     expect(parts).toBeGreaterThan(1);
-    expect(listed.out.folders.find((each) => each.id === folder.id)?.unread).toBeUndefined();
+    expect(plan).toMatch(/^[a-z0-9]{6}$/);
+    expect(row?.unread).toBeUndefined();
 
     const read = await Promise.all(
       Array.from({ length: parts }, (_, at) =>
-        call<Part>(agent, "read_passages", { folderId: folder.id, part: at + 1, cited: true }),
+        call<Part>(agent, "read_passages", { folderId: folder.id, part: at + 1, plan }),
       ),
     );
     const joined = new Map<string, string[]>();
     for (const [at, each] of read.entries()) {
       expectKeptWhole(each.text);
-      expect(each.out).toMatchObject({ part: at + 1, parts });
+      expect(each.out).toMatchObject({ part: at + 1, parts, plan });
       expect(each.out.unread).toBeUndefined();
       for (const document of each.out.documents) {
         expect(document.next).toBeUndefined();
@@ -389,7 +393,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
 
     const past = await agent.callTool({
       name: "read_passages",
-      arguments: { folderId: folder.id, part: parts + 1 },
+      arguments: { folderId: folder.id, part: parts + 1, plan },
     });
     expect(past.isError).toBe(true);
     expect(resultText(past)).toContain(
@@ -484,7 +488,8 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     const { core, agent, folder, documents } = await reports(37);
     const source = await createSourceFolder();
     const listed = await call<Listed>(agent, "list_minds", {});
-    const parts = listed.out.folders.find((each) => each.id === folder.id)?.parts ?? 0;
+    const row = listed.out.folders.find((each) => each.id === folder.id);
+    const parts = row?.parts ?? 0;
     expect(parts).toBeGreaterThan(1);
     const left = documents[1];
     if (!left) throw new Error("No Document to move.");
@@ -502,7 +507,9 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       if (!done) throw new Error("The Document wasn't read.");
       await core.assignDocumentGroup(done.id, folder.id);
       finished.push(done.id);
-      last = (await call<Part>(agent, "read_passages", { folderId: folder.id, part })).out;
+      last = (
+        await call<Part>(agent, "read_passages", { folderId: folder.id, part, plan: row?.plan })
+      ).out;
       calls += 1;
       expect(last.parts).toBe(parts);
       expect(last.sinceIds).toEqual(finished);
@@ -510,13 +517,15 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       told.push(...last.documents.map((each) => each.documentId));
       passages.push(...last.documents.flatMap((each) => each.passages.map((at) => at.passageId)));
     }
-    for (let part = 1, of = 1; part <= of; part += 1) {
+    for (let part = 1, of = 1, plan: string | undefined; part <= of; part += 1) {
       const since = await call<Part>(agent, "read_passages", {
         documentIds: last?.sinceIds,
         part,
+        plan,
       });
       calls += 1;
       of = since.out.parts;
+      plan = since.out.plan;
       expect(since.out.since).toBeUndefined();
       told.push(...since.out.documents.map((each) => each.documentId));
       passages.push(
@@ -530,52 +539,65 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     await agent.close();
   });
 
-  // protects=a fresh list_minds in the middle of a read counts a Folder's parts again: a later part served from a count other than the one part 1 came from says so in one line until part 1 is read again, and a count with the same parts keeps the one read from (#3970); fails_when=later parts come from a newer count without saying so, which can repeat or skip Documents
-  it("says when a later part comes from a newer count of the Folder's parts", async () => {
+  // protects=a fresh list_minds in the middle of a read counts a Folder's parts again under a new plan once they changed, and under the same plan while they didn't, while a later part asked with the plan its part 1 came from is still served from that plan and names what was read since (#3970); fails_when=a later part comes from a newer count than its part 1's, which can repeat or skip Documents without a word
+  it("serves a later part from its own plan when list_minds counts the parts again", async () => {
     const { core, agent, folder } = await reports(37);
-    const count = async () =>
+    const listing = async () =>
       (await call<Listed>(agent, "list_minds", {})).out.folders.find(
         (each) => each.id === folder.id,
-      )?.parts ?? 0;
-    const read = async (part: number) =>
-      (await call<Part>(agent, "read_passages", { folderId: folder.id, part })).out;
-    const parts = await count();
-    expect(parts).toBeGreaterThan(1);
-    expect((await read(1)).recounted).toBeUndefined();
-    expect(await count()).toBe(parts);
-    expect((await read(2)).recounted).toBeUndefined();
+      );
+    const read = async (part: number, plan: string | undefined) =>
+      (await call<Part>(agent, "read_passages", { folderId: folder.id, part, plan })).out;
+    const held = (part: Part) =>
+      part.documents.map((each) => [each.documentId, each.passages.map((at) => at.passageId)]);
+    const counted = await listing();
+    const plan = counted?.plan;
+    expect(counted?.parts).toBeGreaterThan(1);
+    expect((await read(1, plan)).plan).toBe(plan);
+    expect((await listing())?.plan).toBe(plan);
+    const second = await read(2, plan);
     const written = report(150);
     const [added] = await addAndProcess(core, [
       await writeSourceFile(await createSourceFolder(), `${written.name}.md`, written.text),
     ]);
     if (!added) throw new Error("The Document wasn't read.");
     await core.assignDocumentGroup(added.id, folder.id);
-    await count();
-    expect((await read(2)).recounted).toContain("part 1");
-    expect((await read(1)).recounted).toBeUndefined();
-    expect((await read(2)).recounted).toBeUndefined();
+    expect((await listing())?.plan).not.toBe(plan);
+    const again = await read(2, plan);
+    expect(again.plan).toBe(plan);
+    expect(held(again)).toEqual(held(second));
+    expect(again.sinceIds).toEqual([added.id]);
     await agent.close();
   });
 
-  // protects=a Folder's only Document, grown from 20 lines to 1,500 after list_minds counted one part, comes in that part with what fits and where to read on, and reading on gives every line once to its end (#3970); fails_when=the part ends where its fetched text fits, with no next and no line saying more is left, so the AI writes from 14% of the Document as if from all of it
+  // protects=a Folder's only Document, grown from 20 lines to 1,500 after list_minds counted one part, is counted again by part 1, as a listing of one part gives no plan, and its parts and every next give every line once to its end (#3970); fails_when=the part is served from the listing's count of 20 lines and ends where its fetched text fits, with no next and no line saying more is left, so the AI writes from 14% of the Document as if from all of it
   it.each([false, true])(
-    "says where to read on in a Folder's part when its Document grew (cited: %s)",
+    "reads a Folder's only Document whole once it grew past its one counted part (cited: %s)",
     async (cited) => {
       const { agent, folder, log, grow } = await growingLog();
       const listed = await call<Listed>(agent, "list_minds", {});
-      expect(listed.out.folders.find((each) => each.id === folder.id)?.parts).toBe(1);
+      const row = listed.out.folders.find((each) => each.id === folder.id);
+      expect(row?.parts).toBe(1);
+      expect(row?.plan).toBeUndefined();
       await grow();
-      const part = await call<Part>(agent, "read_passages", {
-        folderId: folder.id,
-        part: 1,
-        ...(cited && { cited }),
-      });
-      expectKeptWhole(part.text);
-      const read = part.out.documents.find((each) => each.documentId === log.id);
-      if (!read) throw new Error("The part doesn't hold the log.");
-      expect(read.next).toBeDefined();
-      expect(read.state).toMatch(/^Not the whole Document: .* passages are still to read/);
-      expect(logLines(await readOnToEnd(agent, read, cited))).toEqual(lines(1500));
+      const texts: string[] = [];
+      let parts = 1;
+      let plan: string | undefined;
+      for (let part = 1; part <= parts; part += 1) {
+        const read: Called<Part> = await call<Part>(agent, "read_passages", {
+          folderId: folder.id,
+          part,
+          plan,
+          ...(cited && { cited }),
+        });
+        expectKeptWhole(read.text);
+        parts = read.out.parts;
+        plan = read.out.plan;
+        const document = read.out.documents.find((each) => each.documentId === log.id);
+        if (document) texts.push(await readOnToEnd(agent, document, cited));
+      }
+      expect(parts).toBeGreaterThan(1);
+      expect(logLines(texts.join(""))).toEqual(lines(1500));
       await agent.close();
     },
   );
@@ -602,7 +624,8 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     });
     const agent = await connectLegacyAgent(launch);
     const listed = await call<Listed>(agent, "list_minds", {});
-    const parts = listed.out.folders.find((each) => each.id === folder.id)?.parts ?? 0;
+    const row = listed.out.folders.find((each) => each.id === folder.id);
+    const parts = row?.parts ?? 0;
     expect(parts).toBeGreaterThan(1);
     const grown = documents.find((each) => each.path === grows);
     await writeFile(grows, log("Grow", 150));
@@ -614,7 +637,11 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     });
     const texts = new Map<string, string>();
     for (let part = 1; part <= parts; part += 1) {
-      const read = await call<Part>(agent, "read_passages", { folderId: folder.id, part });
+      const read = await call<Part>(agent, "read_passages", {
+        folderId: folder.id,
+        part,
+        plan: row?.plan,
+      });
       expectKeptWhole(read.text);
       for (const document of read.out.documents) {
         const before = texts.get(document.documentId) ?? "";
@@ -642,7 +669,11 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     expect(parts).toBeGreaterThan(1);
     expect(first.out.documents.map((each) => each.documentId)).not.toContain(log.id);
     await grow();
-    const last = await call<Part>(agent, "read_passages", { documentIds, part: parts });
+    const last = await call<Part>(agent, "read_passages", {
+      documentIds,
+      part: parts,
+      plan: first.out.plan,
+    });
     expectKeptWhole(last.text);
     const read = last.out.documents.find((each) => each.documentId === log.id);
     if (!read) throw new Error("The last part doesn't hold the log.");
@@ -695,7 +726,11 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     const before = said;
     const grown = () => remarks.slice(before, said).join("").length;
     while (grown() < 40_000) await speak();
-    const last = await call<Part>(agent, "read_passages", { documentIds, part: parts });
+    const last = await call<Part>(agent, "read_passages", {
+      documentIds,
+      part: parts,
+      plan: first.out.plan,
+    });
     expectKeptWhole(last.text);
     const read = last.out.documents.find((each) => each.documentId === transcriptId);
     if (!read) throw new Error("The last part doesn't hold the Transcript.");
@@ -746,7 +781,9 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     const read = [first];
     for (let part = 2; part <= parts; part += 1) {
       await speak();
-      read.push(await call<Part>(agent, "read_passages", { documentIds, part }));
+      read.push(
+        await call<Part>(agent, "read_passages", { documentIds, part, plan: first.out.plan }),
+      );
     }
     const texts: string[] = [];
     for (const each of read) {
@@ -964,7 +1001,11 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     expect(parts).toBeGreaterThan(0);
     const before = await Promise.all(
       Array.from({ length: parts }, (_, at) =>
-        call<Part>(agent, "read_passages", { folderId: folder.id, part: at + 1 }),
+        call<Part>(agent, "read_passages", {
+          folderId: folder.id,
+          part: at + 1,
+          plan: entry?.plan,
+        }),
       ),
     );
     expect(
@@ -978,7 +1019,11 @@ describe("writing from many Documents in few rounds (#3970)", () => {
 
     await release();
     const readSince = waiting.slice(0, -1).map((each) => each.id);
-    const later = await call<Part>(agent, "read_passages", { ...asked, part: 2 });
+    const later = await call<Part>(agent, "read_passages", {
+      ...asked,
+      part: 2,
+      plan: byIds.out.plan,
+    });
     expect(later.out.sinceIds).toEqual(readSince);
     expect(later.out.unread).toBe(
       "Read 11 of 12 Documents. Not read: “Broken report” (could not be read).",
@@ -990,7 +1035,11 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     );
     const counted = await Promise.all(
       Array.from({ length: parts }, (_, at) =>
-        call<Part>(agent, "read_passages", { folderId: folder.id, part: at + 1 }),
+        call<Part>(agent, "read_passages", {
+          folderId: folder.id,
+          part: at + 1,
+          plan: entry?.plan,
+        }),
       ),
     );
     for (const each of counted) {
@@ -1014,7 +1063,7 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     );
     const after = await Promise.all(
       Array.from({ length: now?.parts ?? 0 }, (_, at) =>
-        call<Part>(agent, "read_passages", { folderId: folder.id, part: at + 1 }),
+        call<Part>(agent, "read_passages", { folderId: folder.id, part: at + 1, plan: now?.plan }),
       ),
     );
     expect(after.every((each) => each.out.since === undefined)).toBe(true);
@@ -1263,6 +1312,14 @@ describe("writing from many Documents in few rounds (#3970)", () => {
         "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId",
       );
     }
+    const unplanned = await agent.callTool({
+      name: "read_passages",
+      arguments: { folderId: folder.id, part: 2 },
+    });
+    expect(unplanned.isError).toBe(true);
+    expect(resultText(unplanned)).toContain(
+      "There’s no plan for part 2 of these Documents: it wasn’t given, or isn’t kept any more. Read part 1 again without plan, then each later part with the plan it gives.",
+    );
     await agent.close();
   });
 
@@ -1285,11 +1342,18 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     if (!moved) throw new Error("No Document.");
     await core.assignDocumentGroup(moved.id, null);
     const next = await call<Listed>(agent, "list_minds", { after });
-    const counted = listed.out.folders.find((each) => each.id === folder.id)?.parts;
-    const kept = next.out.folders.find((each) => each.id === folder.id)?.parts;
-    if (kept !== undefined) expect(kept).toBe(counted);
-    const read = await call<Part>(agent, "read_passages", { folderId: folder.id, part: 1 });
-    expect(read.out.parts).toBe(counted);
+    const counted = listed.out.folders.find((each) => each.id === folder.id);
+    const kept = next.out.folders.find((each) => each.id === folder.id);
+    if (kept?.parts !== undefined) {
+      expect(kept.parts).toBe(counted?.parts);
+      expect(kept.plan).toBe(counted?.plan);
+    }
+    const read = await call<Part>(agent, "read_passages", {
+      folderId: folder.id,
+      part: 1,
+      plan: counted?.plan,
+    });
+    expect(read.out.parts).toBe(counted?.parts);
     expect(read.out.documents.map((each) => each.documentId)).not.toContain(moved.id);
     await agent.close();
   });
@@ -1335,13 +1399,14 @@ describe("writing from many Documents in few rounds (#3970)", () => {
       }
     }
     const listed = await call<Listed>(agent, "list_minds", {});
-    const parts = listed.out.folders.find((each) => each.id === folder.id)?.parts ?? 0;
+    const row = listed.out.folders.find((each) => each.id === folder.id);
+    const parts = row?.parts ?? 0;
     expect(parts).toBeGreaterThan(1);
     for (let part = 1; part <= parts; part += 1) {
       const read = await call<Part>(agent, "read_passages", {
         folderId: folder.id,
         part,
-        cited: true,
+        plan: row?.plan,
       });
       for (const document of read.out.documents) expect(document.next).toBeUndefined();
       keep("read_passages by Folder", read.text);

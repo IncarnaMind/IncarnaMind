@@ -336,6 +336,8 @@ export interface AgentReadInput {
   documentIds?: string[];
   /** Which part of the Folder's or the Documents', from 1. */
   part?: number;
+  /** The plan part 1 or `list_minds` gave: each part after the first is read from it (#3970). */
+  plan?: string;
   /** Read around this Passage. */
   passageId?: string;
   /** Or read this Document from its start, whole or its first part (`READ_PART_TOKENS`). */
@@ -373,6 +375,8 @@ export interface AgentPartResult {
   part: number;
   /** How many parts the Documents take: each is asked for by its number. */
   parts: number;
+  /** The plan the parts are read from, read in its `cited` whatever a later part asks (#3970). */
+  plan: string;
   documents: {
     documentId: string;
     document: string;
@@ -393,8 +397,6 @@ export interface AgentPartResult {
   reread?: string;
   /** Their ids, to read them again by `documentIds` from part 1. */
   rereadIds?: string[];
-  /** Present when list_minds counted these parts again, and otherwise, after earlier parts were read. */
-  recounted?: string;
 }
 
 /** A sentence a phrase search found, with what a Citation of it needs. */
@@ -530,6 +532,8 @@ export interface AgentMindList {
      * once the Folders listed before it took all the text a listing weighs.
      */
     parts?: number;
+    /** The plan those parts are read from, with `cited`, when there are two or more (#3970). */
+    plan?: string;
     /** Its Documents not read, still being read, failed or with no text, and how many were. */
     unread?: string;
     /** Its Documents by name, the first `MAX_LISTED_DOCUMENTS`: never their text (#3363, #3364). */
@@ -1972,8 +1976,18 @@ function wordsPrint(text: string): string {
   return `${text.length}:${(hash >>> 0).toString(36)}`;
 }
 
+/** The Documents a plan's parts were asked for by. */
+type PartsAsked = { folderId: string } | { documentIds: string[] };
+
 /** Parts of many Documents as planned, and the Documents read when they were (#3970). */
 interface PartPlan {
+  /** What a part names it by: random, so one from before the app started again names no other. */
+  handle: string;
+  asked: PartsAsked;
+  /** Whether its Passages are served, and were weighed, with their sentences' handles. */
+  cited: boolean;
+  /** Counted by `list_minds`, which counts again what changed since. */
+  listed: boolean;
   ids: readonly string[];
   plan: PartSegment[][];
   /** Each Document split over parts as counted: its version, and its Passages' words in order. */
@@ -1982,16 +1996,17 @@ interface PartPlan {
   ends: ReadonlyMap<string, { position: number; chars: number }>;
   /** The split Documents a part has named as changed before it: each once a plan. */
   reread: Set<string>;
-  /** The parts served from this plan so far. */
-  served: Set<number>;
-  /** Counted by `list_minds` after parts of an earlier count, other than this one, were read. */
-  recounted: boolean;
 }
 
 /** Parts of a plan, `from` to `to`. */
 interface PartRange {
   from: number;
   to: number;
+}
+
+/** Later parts of the plan named by `plan`, which hold the rest of a Document. */
+interface LaterParts extends PartRange {
+  plan: string;
 }
 
 /**
@@ -2003,19 +2018,23 @@ type DocumentState =
   | { kind: "whole" }
   | { kind: "end" }
   | { kind: "endAfter"; parts: PartRange }
-  | { kind: "later"; parts: PartRange }
-  | { kind: "nextLater"; count: number; parts: PartRange }
+  | { kind: "later"; parts: LaterParts }
+  | { kind: "nextLater"; count: number; parts: LaterParts }
   | { kind: "next"; count: number; total: number };
 
 /** A number as long as a state's numbers get: a plan holds fewer Passages than this. */
 const WIDEST = 99_999;
 
+/** How long a plan's handle is: random, among 32 to the power of it. */
+const PLAN_HANDLE_LENGTH = 6;
+const SOME_PLAN = "p".repeat(PLAN_HANDLE_LENGTH);
+
 const ANY_STATE: readonly DocumentState[] = [
   { kind: "whole" },
   { kind: "end" },
   { kind: "endAfter", parts: { from: 1, to: 2 } },
-  { kind: "later", parts: { from: 1, to: 2 } },
-  { kind: "nextLater", count: 0, parts: { from: 1, to: 2 } },
+  { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN } },
+  { kind: "nextLater", count: 0, parts: { from: 1, to: 2, plan: SOME_PLAN } },
   { kind: "next", count: 0, total: 0 },
 ];
 
@@ -3152,23 +3171,18 @@ export function createAgentAccess(
     return length;
   };
 
-  /**
-   * A Passage's size in a part, as `readEntry` writes it: the larger of its size with and without
-   * `cited`, since parts are counted before it is known how they will be read (#3970).
-   */
+  /** A Passage's size in a part, as `readEntry` writes it, `cited` as its plan serves it (#3970). */
   const servedSize = (
     pairing: AdmittedPairing,
     passage: WindowedPassage,
     window: { start: number; end: number },
+    cited: boolean,
   ): JsonSize => {
     // A Passage's words never change under its id, so each listing weighs only what is new.
-    const key = `${passage.passageId}${PIECE}${window.start}${PIECE}${window.end}${PIECE}${deps.notCited(passage.passageId)}`;
+    const key = `${passage.passageId}${PIECE}${window.start}${PIECE}${window.end}${PIECE}${cited}${PIECE}${deps.notCited(passage.passageId)}`;
     const kept = servedSizes.get(key);
     if (kept) return kept;
-    const size = larger(
-      jsonSize(readEntry(pairing, passage, window, true, true)),
-      jsonSize(readEntry(pairing, passage, window, false, true)),
-    );
+    const size = jsonSize(readEntry(pairing, passage, window, cited, true));
     if (servedSizes.size >= MAX_SERVED_SIZES) servedSizes.clear();
     servedSizes.set(key, size);
     return size;
@@ -3187,11 +3201,15 @@ export function createAgentAccess(
       case "endAfter":
         return t("agents.read.state.endAfter", { parts: partsSaid(state.parts) });
       case "later":
-        return t("agents.read.state.later", { parts: partsSaid(state.parts) });
+        return t("agents.read.state.later", {
+          parts: partsSaid(state.parts),
+          plan: state.parts.plan,
+        });
       case "nextLater":
         return t("agents.read.state.nextLater", {
           count: state.count,
           parts: partsSaid(state.parts),
+          plan: state.parts.plan,
         });
       case "next":
         return t(state.count === 1 ? "agents.read.left.one" : "agents.read.left.other", {
@@ -3207,7 +3225,7 @@ export function createAgentAccess(
    * language may say one at more length.
    */
   const widestSaid = (...states: DocumentState[]): string => {
-    const parts = { from: WIDEST, to: WIDEST + 1 };
+    const parts = { from: WIDEST, to: WIDEST + 1, plan: SOME_PLAN };
     const said = states.flatMap((state) => {
       switch (state.kind) {
         case "endAfter":
@@ -3277,10 +3295,10 @@ export function createAgentAccess(
     passage: WindowedPassage,
     at: number,
     until: number,
-    parts: PartRange | undefined,
+    parts: LaterParts | undefined,
     measuring: boolean,
   ): string => {
-    const later = parts ? `${PIECE}${parts.from}${PIECE}${parts.to}` : "";
+    const later = parts ? `${PIECE}${parts.from}${PIECE}${parts.to}${PIECE}${parts.plan}` : "";
     const next = `${passage.passageId}${PIECE}${at}${PIECE}${until}${later}`;
     if (measuring) return next;
     segmentPlaces.delete(next);
@@ -3313,7 +3331,7 @@ export function createAgentAccess(
     cited: boolean,
     from = 0,
     until?: number,
-    parts?: PartRange,
+    parts?: LaterParts,
   ): AgentReadResult => {
     const passages: AgentReadResult["passages"] = [];
     let behind = position > 0 ? deps.passagesBetween(documentId, position - 1, position - 1) : [];
@@ -3491,7 +3509,7 @@ export function createAgentAccess(
     cited: boolean,
   ): AgentReadResult => {
     const next = text(given, "from", 200);
-    const [from = "", piece, end, first, last] = next.split(PIECE);
+    const [from = "", piece, end, first, last, plan] = next.split(PIECE);
     const at = piece === undefined ? 0 : Number.parseInt(piece, 10);
     const numberIn = (said: string | undefined) => {
       const value = said === undefined ? Number.NaN : Number.parseInt(said, 10);
@@ -3501,8 +3519,8 @@ export function createAgentAccess(
     const laterFrom = numberIn(first);
     const laterTo = numberIn(last);
     const later =
-      laterFrom !== undefined && laterTo !== undefined
-        ? { from: laterFrom, to: laterTo }
+      laterFrom !== undefined && laterTo !== undefined && plan !== undefined
+        ? { from: laterFrom, to: laterTo, plan }
         : undefined;
     const live = deps.passage(from);
     // Every version stores each Passage again under a new id: a planned segment's follow reads on
@@ -3541,12 +3559,41 @@ export function createAgentAccess(
   /** The Documents each phrase search has told, page by page in order, to resume it (#3970). */
   const phrasePages = new Map<string, string[]>();
   /**
-   * Each Folder's parts as the last `list_minds` counted them: a read by part number serves the plan
-   * the agent was given, whatever was read or changed since, which each part names (#3970).
+   * Each Folder's parts as the last `list_minds` counted them: a part read with its plan is served
+   * from it, whatever was read or changed since, which each part names (#3970).
    */
   let listedPlans = new Map<string, PartPlan>();
-  /** The plan parts not counted by `list_minds` are served from, by the Folder or Documents asked. */
-  const partReads = new Map<string, PartPlan>();
+  /**
+   * The plans each part 1 read without one made, by handle, and those `list_minds` counted again
+   * since, the one read last kept longest: another part 1 of the same Documents, by another
+   * reader or a retry, makes its own, so no part is served from a plan its part 1 didn't give.
+   */
+  const plans = new Map<string, PartPlan>();
+  const keepPlan = (plan: PartPlan) => {
+    plans.delete(plan.handle);
+    plans.set(plan.handle, plan);
+    for (const old of plans.keys()) {
+      if (plans.size <= MAX_PART_PLANS) break;
+      plans.delete(old);
+    }
+  };
+  const planNamed = (handle: string): PartPlan | undefined => {
+    const kept = plans.get(handle);
+    if (kept) {
+      keepPlan(kept);
+      return kept;
+    }
+    return [...listedPlans.values()].find((each) => each.handle === handle);
+  };
+  const planHandle = () => {
+    const taken = (handle: string) =>
+      plans.has(handle) || [...listedPlans.values()].some((each) => each.handle === handle);
+    let handle = randomCiteCode(PLAN_HANDLE_LENGTH);
+    while (taken(handle)) handle = randomCiteCode(PLAN_HANDLE_LENGTH);
+    return handle;
+  };
+  const askedKey = (asked: PartsAsked) =>
+    "folderId" in asked ? `folder:${asked.folderId}` : asked.documentIds.join(",");
 
   /** Each Passage in reading order with the window of its text without what the one before said. */
   const windowsOf = (passages: readonly WindowedPassage[]): PartEntry[] => {
@@ -3565,19 +3612,21 @@ export function createAgentAccess(
   /**
    * The parts `documentIds` are read in, in this order, and the Passage text weighed; no plan past
    * `room` or `MAX_PARTED_CHARS` of it, or past `MAX_PARTED_PASSAGES`. Every Passage is weighed as
-   * a part writes it, beside the lines every part of the plan carries, `unread` among them, so a
-   * part holds what was counted for it while the Documents stay as they were (#3970).
+   * a part writes it, `cited` or not as the plan serves it, beside the lines every part of the
+   * plan carries, `unread` among them, so a part holds what was counted for it while the
+   * Documents stay as they were (#3970).
    */
   const partsOf = (
     pairing: AdmittedPairing,
     documentIds: readonly string[],
     unread: string | null,
+    made: Pick<PartPlan, "asked" | "cited" | "listed">,
     room = MAX_PARTED_CHARS,
   ): { plan: PartPlan | null; chars: number } => {
     const settled = stateRoom([
       { kind: "whole" },
       { kind: "endAfter", parts: { from: 1, to: 2 } },
-      { kind: "later", parts: { from: 1, to: 2 } },
+      { kind: "later", parts: { from: 1, to: 2, plan: SOME_PLAN } },
     ]);
     // Grown since the count, a Document's end says so, with a next to read on from.
     const grown = stateRoom([{ kind: "next", count: 0, total: 0 }]);
@@ -3617,15 +3666,15 @@ export function createAgentAccess(
         passages: windowsOf(passages).map(({ passage, window }) => ({
           passageId: passage.passageId,
           position: passage.position,
-          size: servedSize(pairing, passage, window),
+          size: servedSize(pairing, passage, window, made.cited),
         })),
       });
     }
     const frame = jsonSize({
       part: WIDEST,
       parts: WIDEST,
+      plan: SOME_PLAN,
       documents: [],
-      recounted: t("agents.read.recounted"),
       ...(unread !== null && { unread }),
     });
     const plan = planParts(weighed, plus(frame, notReadRoom(partialFor(documentIds))), bound);
@@ -3638,16 +3687,28 @@ export function createAgentAccess(
     );
     return {
       plan: {
+        ...made,
+        handle: planHandle(),
         ids: documentIds,
         plan,
         split,
         ends,
         reread: new Set(),
-        served: new Set(),
-        recounted: false,
       },
       chars,
     };
+  };
+
+  /** The Document ids a read by parts names, each once, in the order given. */
+  const idsAsked = (given: unknown): string[] => {
+    if (
+      !Array.isArray(given) ||
+      given.length === 0 ||
+      !given.every((each): each is string => typeof each === "string")
+    ) {
+      throw new AgentRefusedError("invalid", "documentIds must list Document ids.");
+    }
+    return [...new Set(given)];
   };
 
   /** The Documents filed in a Folder, as `list_minds` lists them: those the pairing reaches, by name. */
@@ -3734,12 +3795,14 @@ export function createAgentAccess(
    * A part of a Folder's Documents or of those named, each Document's Passages without what they
    * repeat of the one before. One that doesn't fit whole, as when a Passage runs longer than its
    * words weighed, is cut where it stops fitting and says where to read on: never cut silently.
+   * Part 1 without a plan counts the parts anew for `citing`, its `cited`; every other part is
+   * served from the plan named, in that plan's `cited`.
    */
   const readPart = async (
     pairing: AdmittedPairing,
     reach: ReadonlySet<string>,
     input: AgentReadInput,
-    cited: boolean,
+    citing: boolean,
   ): Promise<AgentPartResult> => {
     if (
       (input.folderId !== undefined && input.documentIds !== undefined) ||
@@ -3750,23 +3813,32 @@ export function createAgentAccess(
       throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
     }
     const part = whole(input.part, "part", 1, Number.MAX_SAFE_INTEGER, 1);
+    // A later part is served only from the plan its own part 1 gave: counting anew, or serving
+    // another reader's count of the same Documents, would drop or repeat text unsaid (#3970).
+    const named = input.plan === undefined ? undefined : text(input.plan, "plan", 40);
+    const kept = named === undefined ? undefined : planNamed(named);
+    const given: PartsAsked | undefined =
+      input.folderId !== undefined
+        ? { folderId: text(input.folderId, "folderId", 200) }
+        : input.documentIds !== undefined
+          ? { documentIds: idsAsked(input.documentIds) }
+          : undefined;
+    if (
+      (kept === undefined && (named !== undefined || part > 1)) ||
+      (kept !== undefined && given !== undefined && askedKey(given) !== askedKey(kept.asked))
+    ) {
+      throw new AgentRefusedError("invalid", t("agents.read.planGone", { part }));
+    }
+    const asked = kept?.asked ?? given;
+    if (asked === undefined) throw new AgentRefusedError("invalid", t("agents.read.partsOrOne"));
     let documentIds: string[];
-    if (input.folderId !== undefined) {
-      const folderId = text(input.folderId, "folderId", 200);
-      if (!reachedFolders(deps, pairing).has(folderId)) {
+    if ("folderId" in asked) {
+      if (!reachedFolders(deps, pairing).has(asked.folderId)) {
         throw new AgentRefusedError("outside-scope", t("agents.problem.outside-scope"));
       }
-      documentIds = filedIn(folderId, reach);
+      documentIds = filedIn(asked.folderId, reach);
     } else {
-      const given: unknown = input.documentIds;
-      if (
-        !Array.isArray(given) ||
-        given.length === 0 ||
-        !given.every((each): each is string => typeof each === "string")
-      ) {
-        throw new AgentRefusedError("invalid", "documentIds must list Document ids.");
-      }
-      documentIds = [...new Set(given)];
+      documentIds = asked.documentIds;
       if (documentIds.some((id) => !reach.has(id))) {
         throw new NotReachedError(t("agents.problem.not-found"));
       }
@@ -3781,39 +3853,28 @@ export function createAgentAccess(
     const readIds = documentIds.filter((id) => !unreadIds.has(id));
     const unreadSaid = unreadLine(unread, documentIds.length);
     // A plan, once made, serves every part of it, and names the Documents read since: no change makes
-    // a part refused, so reading on while Documents are read or written always ends (#3970). Part 1
-    // not counted by list_minds counts the parts anew; later parts read the plan it gave.
-    const folderId = input.folderId;
-    const asked = folderId !== undefined ? `folder:${folderId}` : documentIds.join(",");
-    const listed = folderId !== undefined ? listedPlans.get(folderId) : undefined;
-    let served = listed ?? (part === 1 ? undefined : partReads.get(asked));
-    if (served === undefined && part > 1) {
-      // Counting anew here could join this part to parts read from another plan, unsaid.
-      throw new AgentRefusedError("invalid", t("agents.read.partsForgotten"));
-    }
-    if (served === undefined) {
+    // a part refused, so reading on while Documents are read or written always ends (#3970).
+    let using: PartPlan;
+    if (kept === undefined) {
       if (readIds.length === 0) {
         throw new AgentRefusedError("not-read", unreadSaid ?? t("agents.problem.not-read"));
       }
-      const made = partsOf(pairing, readIds, unreadSaid).plan;
-      if (made === null) throw new AgentRefusedError("invalid", t("agents.read.partsTooMuch"));
-      served = made;
-      partReads.delete(asked);
-      partReads.set(asked, served);
-      for (const old of partReads.keys()) {
-        if (partReads.size <= MAX_PART_PLANS) break;
-        partReads.delete(old);
+      const made = partsOf(pairing, readIds, unreadSaid, { asked, cited: citing, listed: false });
+      if (made.plan === null) {
+        throw new AgentRefusedError("invalid", t("agents.read.partsTooMuch"));
       }
+      using = made.plan;
+      keepPlan(using);
+    } else {
+      using = kept;
     }
-    const using: PartPlan = served;
-    const { plan } = using;
+    const { plan, cited } = using;
     const parts = plan.length;
     const segments = plan[part - 1];
     if (!segments) {
       throw new AgentRefusedError("invalid", t("agents.read.noSuchPart", { part, parts }));
     }
-    const recounted = using.recounted && part !== 1 && !using.served.has(1);
-    using.served.add(part);
+    const laterIn = (range: PartRange | undefined) => range && { ...range, plan: using.handle };
     // A Document's last segment reads to its end as it is now, so one written to or spoken into
     // since the plan comes whole, as far as the part has room; one no longer asked for is left
     // out, one not read now is unread.
@@ -3873,7 +3934,7 @@ export function createAgentAccess(
           document: first.documentName,
           beyond,
           until: last ? undefined : segment.to,
-          later: past ? { from: part + 1, to: span.to } : undefined,
+          later: laterIn(past ? { from: part + 1, to: span.to } : undefined),
           earlier: span.from < part ? { from: span.from, to: part - 1 } : undefined,
           planned,
           grown,
@@ -3883,14 +3944,13 @@ export function createAgentAccess(
     const planned = new Set(using.ids);
     const since = sinceOf(
       readIds.filter((id) => !planned.has(id)),
-      listed !== undefined,
+      using.listed,
     );
     const notRead = notReadSummary(partialFor(read.map((each) => each.documentId)));
     const unreadField = {
       ...(unreadSaid !== null && { unread: unreadSaid }),
       ...since,
       ...rereadOf(reread),
-      ...(recounted && { recounted: t("agents.read.recounted") }),
     };
     const build = (count: number, measuring: boolean): AgentPartResult => {
       // Every planned segment before any grown text: what the plan counted fits the part, so only
@@ -3962,6 +4022,7 @@ export function createAgentAccess(
       return {
         part,
         parts,
+        plan: using.handle,
         documents,
         ...(notRead !== null && { notRead }),
         ...unreadField,
@@ -7814,27 +7875,34 @@ export function createAgentAccess(
                     ? joinSaid(line, t("agents.unread.relist"))
                     : line,
                 };
+          // One part is read whole without a plan; more are each read with theirs.
+          const told = (plan: PartPlan) => ({
+            parts: plan.plan.length,
+            ...(plan.plan.length > 1 && { plan: plan.handle }),
+            ...said,
+          });
           const counted = countedBefore.get(folderId);
           if (counted !== undefined) {
             listedPlans.set(folderId, counted);
-            return { parts: counted.plan.length, ...said };
+            return told(counted);
           }
           const unreadIds = new Set(unread.map((each) => each.id));
           const readIds = documentIds.filter((id) => !unreadIds.has(id));
           if (readIds.length === 0 || room <= 0) return said;
-          const { plan, chars } = partsOf(pairing, readIds, line, room);
+          // Counted for `cited`, as Notes and replies read them: a part is served as its plan is.
+          const { plan, chars } = partsOf(
+            pairing,
+            readIds,
+            line,
+            { asked: { folderId }, cited: true, listed: true },
+            room,
+          );
           room -= chars;
           if (plan === null || plan.plan.length === 0) return said;
-          const before = [readBefore.get(folderId), partReads.get(`folder:${folderId}`)].find(
-            (each) => each !== undefined && each.served.size > 0,
-          );
-          if (before !== undefined && samePlan(before, plan)) {
-            listedPlans.set(folderId, before);
-            return { parts: before.plan.length, ...said };
-          }
-          plan.recounted = before !== undefined;
-          listedPlans.set(folderId, plan);
-          return { parts: plan.plan.length, ...said };
+          const before = readBefore.get(folderId);
+          const kept = before !== undefined && samePlan(before, plan) ? before : plan;
+          listedPlans.set(folderId, kept);
+          return told(kept);
         };
         const transcripts = new Set(held.map((each) => each.documentId));
         const listed = (documentIds: string[]) => {
@@ -7932,6 +8000,9 @@ export function createAgentAccess(
             ...canvasesIn(NOT_IN_A_FOLDER_ID),
           });
         }
+        // A plan an earlier listing counted, and this one didn't, is read on with while it is kept.
+        const listedNow = new Set(listedPlans.values());
+        for (const earlier of readBefore.values()) if (!listedNow.has(earlier)) keepPlan(earlier);
         const line = holdsMore(deps, pairing, reached) ? t("agents.notShared") : null;
         const examplesLine = hasUnlentExamples(deps, pairing, reached)
           ? t("agents.read.examplesNotShared")
@@ -8068,6 +8139,7 @@ export function createAgentAccess(
                       ...(first.path !== undefined && { path: first.path }),
                       documents: first.documents,
                       ...(first.parts !== undefined && { parts: first.parts }),
+                      ...(first.plan !== undefined && { plan: first.plan }),
                       ...(first.unread !== undefined && { unread: first.unread }),
                       documentList: [],
                       minds: [],
@@ -8118,6 +8190,7 @@ export function createAgentAccess(
                       ...(first.path !== undefined && { path: first.path }),
                       documents: first.documents,
                       ...(first.parts !== undefined && { parts: first.parts }),
+                      ...(first.plan !== undefined && { plan: first.plan }),
                       ...(first.unread !== undefined && { unread: first.unread }),
                       documentList: [],
                       minds: kept,
@@ -8163,6 +8236,7 @@ export function createAgentAccess(
                 ...(folder.path !== undefined && { path: folder.path }),
                 documents: folder.documents,
                 ...(folder.parts !== undefined && { parts: folder.parts }),
+                ...(folder.plan !== undefined && { plan: folder.plan }),
                 ...(folder.unread !== undefined && { unread: folder.unread }),
                 documentList: folder.documentList.slice(0, documentsEach),
                 minds: folder.minds,
@@ -8212,6 +8286,7 @@ export function createAgentAccess(
                   ...(first.path !== undefined && { path: first.path }),
                   documents: first.documents,
                   ...(first.parts !== undefined && { parts: first.parts }),
+                  ...(first.plan !== undefined && { plan: first.plan }),
                   ...(first.unread !== undefined && { unread: first.unread }),
                   documentList: first.documentList.slice(0, documentsEach),
                   minds: kept,
@@ -8418,6 +8493,7 @@ export function createAgentAccess(
                   ...(folder.path !== undefined && { path: folder.path }),
                   documents: folder.documents,
                   ...(folder.parts !== undefined && { parts: folder.parts }),
+                  ...(folder.plan !== undefined && { plan: folder.plan }),
                   ...(folder.unread !== undefined && { unread: folder.unread }),
                   documentList: folder.documentList.slice(0, documentsEach),
                   minds: folder.minds.filter((each) => shown.has(each.id)).sort(compareStableNote),
