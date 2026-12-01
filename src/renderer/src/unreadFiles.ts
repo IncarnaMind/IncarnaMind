@@ -6,7 +6,7 @@ import type { SearchScope, UnreadFile } from "../../core/api";
 import { checkSearchedNarrowerThanAll } from "../../shared/claimChecks";
 import { checkUnreadOf, observeCheckUnread, unreadAskKey } from "../../shared/unreadFiles";
 import { core } from "./core";
-import { shownClaims } from "./editor/claimChecks";
+import { claimChecksToken, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { useAppStore } from "./store";
 
 /**
@@ -39,6 +39,31 @@ export function useUnreadFiles(scope: SearchScope | null): UnreadFile[] {
   return files;
 }
 
+const allRequestsCache = new WeakMap<object, string>();
+const narrowRequestsCache = new WeakMap<object, string>();
+
+function requestsOfClaims(
+  token: object,
+  claims: readonly ShownClaim[],
+  narrowerThanAll: boolean,
+): string {
+  const cache = narrowerThanAll ? narrowRequestsCache : allRequestsCache;
+  const known = cache.get(token);
+  if (known !== undefined) return known;
+  const requests = [
+    ...new Set(
+      claims
+        .filter((claim) => !narrowerThanAll || checkSearchedNarrowerThanAll(claim.check.scope))
+        .map((claim) => claim.check.request),
+    ),
+  ]
+    .filter((request) => request !== "")
+    .sort()
+    .join(" ");
+  cache.set(token, requests);
+  return requests;
+}
+
 /**
  * What was unread when the checks the Mind's marks name started, not what is unread now.
  * `narrowerThanAll`: only the checks that looked in a scope narrower than all Documents.
@@ -51,16 +76,11 @@ export function useCheckUnread(
   const requests = useEditorState({
     editor,
     selector: ({ editor: current }) =>
-      [
-        ...new Set(
-          shownClaims(current.state)
-            .filter((claim) => !narrowerThanAll || checkSearchedNarrowerThanAll(claim.check.scope))
-            .map((claim) => claim.check.request),
-        ),
-      ]
-        .filter((request) => request !== "")
-        .sort()
-        .join(" "),
+      requestsOfClaims(
+        claimChecksToken(current.state),
+        shownClaims(current.state),
+        narrowerThanAll,
+      ),
   });
   const [files, setFiles] = useState<UnreadFile[]>([]);
   useEffect(() => {

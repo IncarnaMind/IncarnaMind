@@ -533,4 +533,90 @@ describe("the installed package", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  // protects=an in-place Yjs mark update keeps untouched blocks without clearing the full Y↔PM mapping, shares one Mark instance across split text runs holding the same format object, and a root block insert/delete still rebuilds cleanly (#3943); fails_when=in-place formatting wipes mapping entries for untouched blocks, multi-run marks duplicate Mark instances, or root structural edits leave stale mapping entries; no_claim=DOM painting.
+  test("in-place Yjs mark updates keep untouched mappings, share Mark instances across split runs, and root edits still rebuild", () => {
+    stubEditorDom();
+    try {
+      const doc = new Y.Doc();
+      const seed = new Editor({ element: null, extensions: noteExtensions() });
+      prosemirrorToYXmlFragment(
+        seed.schema.nodeFromJSON({
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              attrs: { id: "p1" },
+              content: [{ type: "text", text: "Untouched first." }],
+            },
+            {
+              type: "paragraph",
+              attrs: { id: "p2" },
+              content: [
+                { type: "text", text: "Revenue rose " },
+                { type: "text", text: "12%", marks: [{ type: "bold" }] },
+                { type: "text", text: " in Q3." },
+              ],
+            },
+            {
+              type: "paragraph",
+              attrs: { id: "p3" },
+              content: [{ type: "text", text: "Untouched third." }],
+            },
+          ],
+        }),
+        doc.getXmlFragment(MIND_CONTENT_FIELD),
+      );
+      seed.destroy();
+      const editor = new Editor({
+        element: document.createElement("div"),
+        extensions: [
+          ...noteExtensions(),
+          Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+        ],
+      });
+      const binding = ySyncPluginKey.getState(editor.state)?.binding;
+      if (!binding) throw new Error("Missing y-tiptap binding.");
+      const clearSpy = vi.spyOn(binding.mapping, "clear");
+      const beforeDoc = editor.state.doc;
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+
+      // Format across bold + plain runs in paragraph 2 with one shared check format object.
+      const sharedCheck = { id: "chk-shared", state: "supported", text: "Revenue rose 12% in Q3." };
+      doc.transact(() => {
+        const p2 = blocks.get(1);
+        const ytext = p2 instanceof Y.XmlElement ? p2.get(0) : null;
+        if (!(ytext instanceof Y.XmlText)) throw new Error("Missing p2 text.");
+        ytext.format(0, ytext.length, { "claimCheck--12345678": sharedCheck });
+      }, Symbol("remote-check"));
+
+      expect(clearSpy).not.toHaveBeenCalled();
+      expect(editor.state.doc.child(0)).toBe(beforeDoc.child(0));
+      expect(editor.state.doc.child(2)).toBe(beforeDoc.child(2));
+      const p2Marks: unknown[] = [];
+      editor.state.doc.child(1).forEach((child) => {
+        const mark = child.marks.find((each) => each.type.name === "claimCheck");
+        if (mark) p2Marks.push(mark);
+      });
+      expect(p2Marks.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(p2Marks).size).toBe(1);
+
+      // Structural root change still rebuilds mapping while keeping unchanged sibling blocks.
+      const beforeRoot = editor.state.doc;
+      doc.transact(() => {
+        const added = new Y.XmlElement("paragraph");
+        added.setAttribute("id", "p4");
+        added.insert(0, [new Y.XmlText("Appended block.")]);
+        blocks.insert(blocks.length, [added]);
+      }, Symbol("remote-insert"));
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+      expect(editor.state.doc.childCount).toBe(4);
+      expect(editor.state.doc.child(0)).toBe(beforeRoot.child(0));
+      expect(editor.state.doc.child(2)).toBe(beforeRoot.child(2));
+      editor.destroy();
+      doc.destroy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

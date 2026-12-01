@@ -19,7 +19,24 @@ import { frontTabOfMind, groupsMerged } from "./layoutSlice";
 import { startCheckAsking, useMindCheck } from "./mindCheck";
 import { useAppStore } from "./store";
 
-export function useFigureSchedule(mindId: string, doc: Y.Doc | null): FigureSchedule | null {
+export { setFigureRows, useFigureRows } from "./figureRows";
+
+/** The longest a deferred initial schedule fetch waits for the window to be idle. */
+const FIRST_SCHEDULE_MS = 1_000;
+
+export function useFigureSchedule(
+  mindId: string,
+  doc: Y.Doc | null,
+  {
+    settleMs = 0,
+    deferInitial = false,
+  }: {
+    /** Milliseconds to coalesce rapid edits before re-fetching; 0 refreshes immediately. */
+    settleMs?: number;
+    /** Wait for idle before the first fetch so opening a Note paints first (#3943). */
+    deferInitial?: boolean;
+  } = {},
+): FigureSchedule | null {
   const documents = useAppStore((state) => state.documents);
   const mind = useAppStore((state) => state.minds.find((each) => each.id === mindId));
   const [read, setRead] = useState<{ doc: Y.Doc; schedule: FigureSchedule } | null>(null);
@@ -32,9 +49,20 @@ export function useFigureSchedule(mindId: string, doc: Y.Doc | null): FigureSche
     let active = true;
     let pending = false;
     let changed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let first: number | undefined;
+    const clearScheduled = () => {
+      if (first !== undefined) {
+        cancelIdleCallback(first);
+        first = undefined;
+      }
+      clearTimeout(timer);
+      timer = undefined;
+    };
     // The schedule shown stays until the core's projection of the new text arrives: actions
     // on it are refused once the text moved on (`requireCurrent`).
     const refresh = () => {
+      clearScheduled();
       if (pending) {
         changed = true;
         return;
@@ -54,32 +82,48 @@ export function useFigureSchedule(mindId: string, doc: Y.Doc | null): FigureSche
             return;
           }
           given.current = { mindId, token: change.token, schedule };
-          if (active && schedule.basis === basis && schedule.basis === fingerprintOfMind(doc))
-            setRead({ doc, schedule });
+          if (active && schedule.basis === basis && schedule.basis === fingerprintOfMind(doc)) {
+            setRead((prev) =>
+              prev && prev.doc === doc && prev.schedule === schedule ? prev : { doc, schedule },
+            );
+          }
         })
         .catch((error: unknown) => {
           if (active) useAppStore.getState().reportError(error);
         })
         .finally(() => {
           pending = false;
-          if (active && changed) refresh();
+          if (active && changed) scheduleRefresh();
         });
     };
-    blocks.observeDeep(refresh);
+    const scheduleRefresh = () => {
+      if (settleMs <= 0) {
+        refresh();
+        return;
+      }
+      clearScheduled();
+      timer = setTimeout(refresh, settleMs);
+    };
+    blocks.observeDeep(scheduleRefresh);
     // The User's own check marks are kept beside the Blocks; each row says how its mark shows.
     const marks = doc.getMap(MIND_SIGN_OFFS_FIELD);
     marks.observe(refresh);
     const stop = core.on("mind.update", (event) => {
-      if (event.mindId === mindId) refresh();
+      if (event.mindId === mindId) scheduleRefresh();
     });
-    refresh();
+    if (deferInitial && typeof requestIdleCallback === "function") {
+      first = requestIdleCallback(refresh, { timeout: FIRST_SCHEDULE_MS });
+    } else {
+      refresh();
+    }
     return () => {
       active = false;
+      clearScheduled();
       stop();
-      blocks.unobserveDeep(refresh);
+      blocks.unobserveDeep(scheduleRefresh);
       marks.unobserve(refresh);
     };
-  }, [mindId, doc, documents, mind?.folderId, mind?.title]);
+  }, [mindId, doc, documents, mind?.folderId, mind?.title, settleMs, deferInitial]);
   return read?.doc === doc ? (read?.schedule ?? null) : null;
 }
 

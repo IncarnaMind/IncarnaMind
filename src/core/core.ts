@@ -8354,12 +8354,18 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!isKnownKind(mind.kind)) {
         return { mind, access: "update-required", state: Y.encodeStateAsUpdate(new Y.Doc()) };
       }
-      const access = accessFor(mind.kind, content.contentVersion(mind.id));
-      if (access === "read-only") return { mind, access, state: content.storedState(mind.id) };
+      const prepared = content.prepareOpen(mind.id, (version) => accessFor(mind.kind, version));
+      if (prepared.access === "read-only") {
+        return {
+          mind,
+          access: prepared.access,
+          state: prepared.state ?? content.storedState(mind.id),
+        };
+      }
       await wordImports.convertParts(mind.id);
       rebuildFigureRetention(mind.id);
       settleUnfinished(mind.id);
-      return { mind, access, state: content.state(mind.id) };
+      return { mind, access: prepared.access, state: content.state(mind.id) };
     },
     applyMindUpdate: async (mindId, update) => {
       content.apply(writableMind(mindId).id, update);

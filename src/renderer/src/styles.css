@@ -8328,9 +8328,12 @@
     width: 48px;
     height: 100%;
     pointer-events: none;
+    contain: layout style;
   }
   .margin-check {
     position: absolute;
+    top: 0;
+    left: 0;
     /* `MarginChecks` places each mark from `--check-gap`, side by side with the marks of the
        sentences that start on its line (DESIGN.md, Check marks). */
     display: flex;
@@ -8455,11 +8458,13 @@
     animation: margin-check-in 160ms ease-out backwards;
     animation-delay: var(--reveal-delay, 0ms);
   }
-  /* A mark whose whole sentence is selected is washed with it (see `.held-selection`). */
-  .mind-column:has(.held-selection) .margin-check[data-selected] {
+  /* A mark whose whole sentence is selected is washed with it (see `.held-selection`). Driven by
+     attributes on `.margin-checks` rather than `:has()` on `.mind-column`, which rescans the Note
+     on every DOM mutation (#3943). */
+  .margin-checks[data-held-selection] .margin-check[data-selected] {
     background: var(--color-selection-inactive);
   }
-  .mind-column:has(.ProseMirror:focus) .margin-check[data-selected] {
+  .margin-checks[data-editor-focus] .margin-check[data-selected] {
     background: var(--color-selection);
   }
   /* In the text, after its sentence, its wash joins the line's: back over the gap and up to the line's height. */
@@ -8473,7 +8478,7 @@
     z-index: -1;
     background: inherit;
   }
-  .mind-column:has(.ProseMirror:focus) .claim-mark--inline[data-selected]::before {
+  .margin-checks[data-editor-focus] .claim-mark--inline[data-selected]::before {
     inset-block: -4px;
   }
 
@@ -8806,6 +8811,8 @@
   /* A line of the sentence whose check card is open, outlined as a selected Citation marker is. */
   .claim-outline {
     position: absolute;
+    top: 0;
+    left: 0;
     box-sizing: border-box;
     border: 2px solid var(--color-accent);
     border-radius: 4px;

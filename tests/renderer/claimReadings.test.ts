@@ -17,6 +17,7 @@ import {
 import {
   ClaimChecks,
   type ClaimContext,
+  claimChecksToken,
   claimNow,
   claimsOf,
   markKeyOf,
@@ -365,5 +366,35 @@ describe("a Note's checks of figures as a change reaches them", () => {
       why: "edited",
     });
     expect(byId(shownClaims(view.state), "check-c")?.shown).toEqual({ state: "supported" });
+  });
+
+  // protects=incremental applyChangedBlocks matches fresh claimsOf, preserves claimChecksToken across position-only edits, invalidates it when a check's verdict changes, and skips redundant setClaimContext dispatches for equal-content version/judged maps (#3943); fails_when=position shifts invalidate checksToken, verdict changes keep stale checksToken, or equal-content maps trigger a full stateOf; no_claim=DOM painting.
+  test("incremental updates preserve checksToken on position-only edits and ignore equal-content context maps", () => {
+    const view = viewOf();
+    const initialVersions = new Map([["results", "results-v1"]]);
+    const ctx = { ...contexts(), versions: initialVersions, judgedNow: new Map() };
+    setClaimContext(view, ctx);
+
+    const stateAfterCtx = view.state;
+    // Equal-content new Map instances must be a no-op (same EditorState reference).
+    setClaimContext(view, {
+      ...ctx,
+      versions: new Map([["results", "results-v1"]]),
+      judgedNow: null,
+    });
+    expect(view.state).toBe(stateAfterCtx);
+
+    // Position-only edit in untouched paragraph b shifts check-c without changing checksToken.
+    const tokenBefore = claimChecksToken(view.state);
+    view.dispatch(view.state.tr.insertText("More notes. ", startOf(view.state.doc, "b")));
+    expect(claimChecksToken(view.state)).toBe(tokenBefore);
+    expect(shownClaims(view.state)).toEqual(afresh(view.state.doc, ctx));
+
+    // Editing inside checked sentence a flips it to needs-recheck and changes checksToken.
+    view.dispatch(
+      view.state.tr.insertText("nearly ", startOf(view.state.doc, "a") + "Revenue rose to ".length),
+    );
+    expect(claimChecksToken(view.state)).not.toBe(tokenBefore);
+    expect(shownClaims(view.state)).toEqual(afresh(view.state.doc, ctx));
   });
 });

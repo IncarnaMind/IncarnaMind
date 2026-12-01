@@ -282,4 +282,45 @@ describe("Mind content", () => {
     expect(closedSnaps[1]?.cellFigures).toEqual(openSnaps[1]?.cellFigures);
     expect(closedSnaps[1]?.footing).toEqual(openSnaps[1]?.footing);
   });
+
+  // protects=prepareOpen decodes storage once for editable and read-only Minds, cachedStateHolds inspects cached bytes and invalidates on edits, and figureCitations skips plain Y.XmlText while keeping figure-check citations (#3943); fails_when=prepareOpen leaves editable Minds unloaded or loads read-only ones, cachedStateHolds returns stale results after edits, or figureCitations misses a figure check; no_claim=SQLite I/O timing.
+  test("prepareOpen, cachedStateHolds and figureCitations fast paths preserve exact behaviour", () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    try {
+      const now = () => new Date().toISOString();
+      const writer = createMindContent(db, now, () => {});
+      writer.apply("editable", paragraphUpdate("Plain checked sentence."));
+      writer.close("editable");
+
+      const content = createMindContent(db, now, () => {});
+      expect(content.isLoaded("editable")).toBe(false);
+      const opened = content.prepareOpen("editable", () => "edit");
+      expect(opened).toEqual({ access: "edit" });
+      expect(content.isLoaded("editable")).toBe(true);
+      expect(content.cachedStateHolds("editable", "Plain checked")).toBe(true);
+      expect(content.cachedStateHolds("editable", "checking")).toBe(false);
+
+      // Editing invalidates cachedState so callers fall back to inspecting the live Y.Doc.
+      content.edit("editable", (blocks) => {
+        const p = blocks.get(0);
+        if (p instanceof Y.XmlElement) {
+          const text = p.get(0);
+          if (text instanceof Y.XmlText) text.insert(0, "checking ");
+        }
+      });
+      expect(content.cachedStateHolds("editable", "checking")).toBeNull();
+      expect(content.state("editable").byteLength).toBeGreaterThan(0);
+      expect(content.cachedStateHolds("editable", "checking")).toBe(true);
+
+      // Read-only Mind stays unloaded and returns its stored state bytes directly.
+      const reader = createMindContent(db, now, () => {});
+      const ro = reader.prepareOpen("editable", () => "read-only");
+      expect(ro.access).toBe("read-only");
+      expect(ro.state?.byteLength).toBeGreaterThan(0);
+      expect(reader.isLoaded("editable")).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
 });

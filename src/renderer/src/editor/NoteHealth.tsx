@@ -1,6 +1,7 @@
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type * as Y from "yjs";
 import { ANALYSIS_TABLE_ATTRIBUTE, type CitationAttributes } from "../../../core/api";
@@ -141,18 +142,33 @@ export function useHealth(
         }),
       });
     };
+    let lastClaims = shownClaims(editor.state);
+    let lastKept = keptSpans(editor.state);
     const later = () => {
       seen.current += 1;
       clearTimeout(timer);
       timer = setTimeout(count, COUNT_IDLE_MS);
     };
+    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
+      const nextClaims = shownClaims(editor.state);
+      const nextKept = keptSpans(editor.state);
+      const changed = transaction.docChanged || nextClaims !== lastClaims || nextKept !== lastKept;
+      lastClaims = nextClaims;
+      lastKept = nextKept;
+      if (changed) later();
+    };
+    const onAfterTransaction = (tr: Y.Transaction) => {
+      // Local editor edits already trigger `onTransaction` above.
+      if (tr.origin === ySyncPluginKey) return;
+      later();
+    };
     count();
-    editor.on("transaction", later);
-    doc.on("afterTransaction", later);
+    editor.on("transaction", onTransaction);
+    doc.on("afterTransaction", onAfterTransaction);
     return () => {
       clearTimeout(timer);
-      editor.off("transaction", later);
-      doc.off("afterTransaction", later);
+      editor.off("transaction", onTransaction);
+      doc.off("afterTransaction", onAfterTransaction);
     };
   }, [
     editor,

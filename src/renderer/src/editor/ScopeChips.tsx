@@ -135,7 +135,6 @@ export function ScopeChips({
   };
   const [expanded, setExpanded] = useState(false);
   const list = useRef<HTMLUListElement>(null);
-  useChipFloors(list, inRow);
   const long = chips.length > most;
   const shown = long && !expanded ? chips.slice(0, Math.max(0, most - 1)) : chips;
   const more = chips.length - shown.length;
@@ -155,6 +154,8 @@ export function ScopeChips({
           { count: chips.length },
         )
       : null;
+  const chipLayoutKey = `${shown.map((c) => `${c.kind}:${c.id}:${c.name ?? ""}:${c.count ?? ""}:${c.deleted ? 1 : 0}`).join("|")}|${more}|${counted ?? ""}|${back?.label ?? ""}|${expanded ? 1 : 0}|${hints ? 1 : 0}`;
+  useChipFloors(list, inRow, chipLayoutKey);
   return (
     <ul
       ref={list}

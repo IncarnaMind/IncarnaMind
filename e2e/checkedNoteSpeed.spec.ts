@@ -703,3 +703,411 @@ for (const size of [30, 110, 200])
       await app.close();
     }
   });
+
+/**
+ * A realistic Note of headings, prose paragraphs, bullets and three checked tables with figure
+ * marks, exercised with a check card open: typing in a table cell measures only that cell rather
+ * than every mark in the table, pasting a multi-sentence paragraph shifts marks below without
+ * re-measuring the Note, and scrolling with a card open stays smooth (#3943).
+ */
+test("a realistic Note with paragraphs, bullets and checked tables types, pastes and scrolls with a card open", async () => {
+  test.setTimeout(600_000);
+  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    await installKeyLatency(window);
+    const { launch, folderId } = await library(window);
+    const agent = await connect(launch);
+    try {
+      const cite = await handles(window, agent);
+      const SHOPS = [
+        "Harrowgate",
+        "Mill Cross",
+        "Fenby Road",
+        "Kettle Street",
+        "North Depot",
+        "River Quay",
+        "Abbey Gate",
+        "Station Yard",
+        "Market Hill",
+        "East Wharf",
+        "West Bridge",
+        "Oak Terrace",
+        "Bridge End",
+        "Crown Walk",
+        "Park Lane",
+      ] as const;
+      const parts: string[] = [];
+      let sentenceIdx = 0;
+      const proseSentences = 120;
+      const perSection = Math.ceil(proseSentences / SECTIONS);
+      for (let s = 0; s < SECTIONS; s++) {
+        parts.push(`## ${person(s)[1][0]?.toUpperCase()}${person(s)[1].slice(1)}s and their shops`);
+        const lead: string[] = [];
+        for (let k = 0; k < 3 && sentenceIdx < proseSentences; k++) {
+          const item = noteSentence(sentenceIdx++);
+          const tags = item.cites.map(([d, c]) => `[cite:${cite.get(`${d}:${c}`)}]`).join("");
+          lead.push(`${item.text.slice(0, -1)} ${tags}.`);
+        }
+        parts.push(lead.join(" "));
+        if (s === 1 || s === 4 || s === 7) {
+          const tableIdx = s === 1 ? 0 : s === 4 ? 1 : 2;
+          const rows = Array.from({ length: 5 }, (_, r) => {
+            const shop = SHOPS[(tableIdx * 5 + r) % SHOPS.length] ?? `Shop ${r + 1}`;
+            const w1 = 120 + tableIdx * 30 + r * 14;
+            const w2 = 135 + tableIdx * 25 + r * 11;
+            const w3 = 148 + tableIdx * 20 + r * 9;
+            return { shop, w1, w2, w3, total: w1 + w2 + w3 };
+          });
+          const sum = (pick: (row: (typeof rows)[number]) => number) =>
+            rows.reduce((acc, row) => acc + pick(row), 0);
+          parts.push(
+            [
+              "| Shop | Week 1 | Week 2 | Week 3 | Total |",
+              "| --- | ---: | ---: | ---: | ---: |",
+              ...rows.map((r) => `| ${r.shop} | ${r.w1} | ${r.w2} | ${r.w3} | ${r.total} |`),
+              `| Total | ${sum((r) => r.w1)} | ${sum((r) => r.w2)} | ${sum((r) => r.w3)} | ${sum((r) => r.total)} |`,
+            ].join("\n"),
+          );
+        }
+        const bullets: string[] = [];
+        const sectionEnd = Math.min(proseSentences, (s + 1) * perSection);
+        while (sentenceIdx < sectionEnd) {
+          const item = noteSentence(sentenceIdx++);
+          const tags = item.cites.map(([d, c]) => `[cite:${cite.get(`${d}:${c}`)}]`).join("");
+          bullets.push(`- ${item.text.slice(0, -1)} ${tags}.`);
+        }
+        if (bullets.length > 0) parts.push(bullets.join("\n"));
+      }
+      const { mindId } = (
+        await agent.callTool({
+          name: "create_mind",
+          arguments: { title: TITLE, markdown: parts.join("\n\n"), folderId },
+        })
+      ).structuredContent as { mindId: string };
+      const elsewhere = await window.evaluate(
+        async () =>
+          (
+            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.createMind({
+              title: "Elsewhere",
+            })
+          ).id,
+      );
+      await openFromSidebar(window, mindId, 1, 0);
+      const bulletCount = await frontMind(window).locator(".ProseMirror li").count();
+      const fallbackCite = cite.get("0:0") ?? "";
+
+      const ensureCardOpen = async () => {
+        const card = window.getByTestId("claim-card").filter({ visible: true });
+        if ((await card.count()) > 0) return;
+        const opened = await window.evaluate(() => {
+          const marks = [
+            ...document.querySelectorAll<HTMLElement>(
+              'article[data-mind-id] [data-testid="claim-mark"]:not([data-quiet])',
+            ),
+          ];
+          const inView =
+            marks.find((mark) => {
+              const box = mark.getBoundingClientRect();
+              return box.top >= 60 && box.bottom <= globalThis.innerHeight - 60 && box.width > 0;
+            }) ?? marks[0];
+          if (!inView) return false;
+          inView.dispatchEvent(
+            new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1 }),
+          );
+          inView.dispatchEvent(
+            new MouseEvent("mouseup", { bubbles: true, cancelable: true, detail: 1 }),
+          );
+          inView.dispatchEvent(
+            new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
+          );
+          return true;
+        });
+        expect(opened, "visible non-quiet mark opened").toBe(true);
+        await expect(card.first()).toBeVisible({ timeout: 10_000 });
+      };
+
+      const dismissCard = async () => {
+        const card = window.getByTestId("claim-card").filter({ visible: true });
+        if ((await card.count()) > 0) {
+          await window.keyboard.press("Escape");
+          await expect(card).toHaveCount(0, { timeout: 5_000 });
+        }
+      };
+
+      const typeInTable = async (withCard: boolean): Promise<Keys> => {
+        const tables = frontMind(window).locator(".ProseMirror table");
+        const runs: Keys[] = [];
+        for (let t = 0; t < 3; t++) {
+          const cell = tables.nth(t).locator("tr").nth(2).locator("td").nth(1);
+          await cell.scrollIntoViewIfNeeded();
+          await countMeasures(frontMind(window).getByTestId("mind-editor"));
+          await pointAndClick(window, cell);
+          await takeKeyLatency(window);
+          await window.keyboard.press("End");
+          await takeKeyLatency(window, { keys: 1 });
+          if (withCard) await ensureCardOpen();
+          const before = await measures(window);
+          await window.keyboard.type("12345678901234567890", { delay: 40 });
+          await expect
+            .poll(() =>
+              window.evaluate(() => (window as unknown as { __keys: number[] }).__keys.length),
+            )
+            .toBeGreaterThanOrEqual(20);
+          const measured = (await measures(window)) - before;
+          const typed = await window.evaluate(() => {
+            const w = window as unknown as { __keys: number[] };
+            const keys = w.__keys;
+            w.__keys = [];
+            return keys;
+          });
+          if (withCard) await dismissCard();
+          for (let n = 0; n < 20; n++) await window.keyboard.press("Backspace");
+          await takeKeyLatency(window, { keys: 20 });
+          runs.push({
+            median: quantile(typed, 0.5),
+            slowest: quantile(typed, 0.95),
+            measures: Math.round((measured / typed.length) * 10) / 10,
+          });
+        }
+        return keysOf(runs);
+      };
+
+      const pasteParagraph = async (withCard: boolean) => {
+        const pasteText =
+          "During the autumn audit, regional managers compared morning bake schedules across four bakeries and noted steady demand for sourdough loaves. Delivery logs confirmed that early vans arrived fifteen minutes ahead of schedule in three districts. Store supervisors agreed to keep the revised tray counts through November.";
+        await app.evaluate(({ clipboard }, text) => clipboard.writeText(text), pasteText);
+        const paras = frontMind(window).locator(".ProseMirror > p");
+        const target = paras.nth(Math.floor((await paras.count()) / 2));
+        await target.scrollIntoViewIfNeeded();
+        await countMeasures(frontMind(window).getByTestId("mind-editor"));
+        await pointAndClick(window, target);
+        await window.keyboard.press("End");
+        await takeKeyLatency(window);
+        const mod = process.platform === "darwin" ? "Meta" : "Control";
+        const times: number[] = [];
+        const pasteMeasures: number[] = [];
+        for (let pass = 0; pass < 3; pass++) {
+          if (withCard) await ensureCardOpen();
+          const before = await measures(window);
+          await window.evaluate(() => {
+            const w = window as unknown as { __pasteDone?: number | null };
+            w.__pasteDone = null;
+            document.addEventListener(
+              "paste",
+              (event) => {
+                const t0 = event.timeStamp;
+                requestAnimationFrame(() => {
+                  const channel = new MessageChannel();
+                  channel.port1.onmessage = () => {
+                    w.__pasteDone = performance.now() - t0;
+                  };
+                  channel.port2.postMessage(0);
+                });
+              },
+              { capture: true, once: true },
+            );
+          });
+          await window.keyboard.press(`${mod}+v`);
+          await expect
+            .poll(() =>
+              window.evaluate(
+                () => (window as unknown as { __pasteDone: number | null }).__pasteDone,
+              ),
+            )
+            .not.toBeNull();
+          const ms =
+            (await window.evaluate(
+              () => (window as unknown as { __pasteDone: number }).__pasteDone,
+            )) ?? 0;
+          pasteMeasures.push((await measures(window)) - before);
+          times.push(ms);
+          if (withCard) await dismissCard();
+          await window.keyboard.press(`${mod}+z`);
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          await takeKeyLatency(window);
+        }
+        return {
+          median: quantile(times, 0.5),
+          slowest: quantile(times, 0.95),
+          measures: middleOf(pasteMeasures),
+        };
+      };
+
+      const reopen = async (marks: number) => {
+        const opens: number[] = [];
+        for (let n = 0; n < 3; n++) {
+          await window.evaluate(async (id) => {
+            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.changeLayout(
+              "main",
+              { type: "open", item: { kind: "mind", mindId: id }, where: { in: "place" } },
+            );
+          }, elsewhere);
+          await expect(frontMind(window)).toHaveAttribute("data-mind-id", elsewhere);
+          opens.push(await openFromSidebar(window, mindId, bulletCount, marks));
+        }
+        return middleOf(opens);
+      };
+
+      const unchecked = {
+        opened: await reopen(0),
+        table: await typeInTable(false),
+        paste: await pasteParagraph(false),
+        scrolled: middleOf([await scrollThrough(window), await scrollThrough(window)]),
+      };
+
+      // Check every prose, bullet and table sentence via report_check, plus real table figure checks.
+      for (let loop = 0; loop < 30; loop++) {
+        const { task, sentences } = await checkTask(agent, mindId, false);
+        if (sentences.length === 0) break;
+        const mapped = sentences.map((each) => {
+          const found = resultsFor([each], proseSentences, cite)[0];
+          return found ?? { n: each.n, verdict: "supported", cites: [`[cite:${fallbackCite}]`] };
+        });
+        for (let off = 0; off < mapped.length; off += 25) {
+          const rep = await agent.callTool({
+            name: "report_check",
+            arguments: { mindId, task, results: mapped.slice(off, off + 25) },
+          });
+          expect(rep.isError ?? false, JSON.stringify(rep.content)).toBe(false);
+        }
+      }
+      const tableFigureRows = await window.evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const schedule = await core.getFigureSchedule(id);
+        return schedule.rows
+          .filter((row) => row.place.table && row.locator.kind === "text")
+          .map((row) => ({
+            id: row.id,
+            locator: row.locator,
+            reading: row.reading,
+            context: row.context ?? "",
+            footing: row.footing,
+          }));
+      }, mindId);
+      expect(tableFigureRows.length, "table figure rows found").toBeGreaterThanOrEqual(50);
+      await frontMind(window)
+        .getByTestId("mind-editor")
+        .evaluate((dom, rows) => {
+          const editor = (dom as unknown as { editor: Editor }).editor;
+          const byBlock = new Map<string, (typeof rows)[number][]>();
+          for (const row of rows) {
+            if (row.locator.kind !== "text") continue;
+            const list = byBlock.get(row.locator.from.blockId) ?? [];
+            list.push(row);
+            byBlock.set(row.locator.from.blockId, list);
+          }
+          const claimType = editor.state.schema.marks.claimCheck;
+          if (!claimType) return;
+          const tr = editor.state.tr;
+          editor.state.doc.descendants((node, pos) => {
+            if (!node.isTextblock) return true;
+            const blockId = node.attrs.id;
+            if (typeof blockId !== "string") return false;
+            const cellRows = byBlock.get(blockId);
+            if (!cellRows?.length) return false;
+            node.forEach((child, offset) => {
+              if (!child.isText) return;
+              const mark = child.marks.find((each) => each.type === claimType);
+              if (!mark) return;
+              const attrs = mark.attrs as Record<string, unknown>;
+              const { parts: _parts, figures: _figs, remainder: _rem, ...basis } = attrs;
+              const figures = cellRows.map((row) => ({
+                ...basis,
+                id: row.id,
+                locator: row.locator,
+                reading: row.reading,
+                calculated: null,
+                context: row.context,
+                sourceInput: null,
+                roundedFrom: null,
+                difference: null,
+                footing: row.footing,
+              }));
+              const from = pos + 1 + offset;
+              tr.removeMark(from, from + child.nodeSize, claimType);
+              tr.addMark(
+                from,
+                from + child.nodeSize,
+                claimType.create({ ...basis, figures, remainder: null }),
+              );
+            });
+            return false;
+          });
+          if (tr.docChanged) editor.view.dispatch(tr);
+        }, tableFigureRows);
+      const markCount = await frontMind(window).locator('[data-testid="claim-mark"]').count();
+      expect(markCount, "realistic Note has prose, bullet and table marks").toBeGreaterThanOrEqual(
+        180,
+      );
+
+      const checkedTable = await typeInTable(true);
+      const checkedPaste = await pasteParagraph(true);
+      await ensureCardOpen();
+      const checkedScroll = middleOf([await scrollThrough(window), await scrollThrough(window)]);
+      await dismissCard();
+      const markCard = await timePress(
+        window,
+        frontMind(window).locator('[data-testid="claim-mark"]:not([data-quiet])').first(),
+        '[data-testid="claim-card"]',
+      );
+      await dismissCard();
+      const checkedOpened = await reopen(markCount);
+
+      const summary = {
+        marks: markCount,
+        unchecked,
+        checked: {
+          opened: checkedOpened,
+          table: checkedTable,
+          paste: checkedPaste,
+          scrolled: checkedScroll,
+          markCard,
+        },
+      };
+      console.log(`Realistic checked Note with tables (ms): ${JSON.stringify(summary)}`);
+      test.info().annotations.push({ type: "speed", description: JSON.stringify(summary) });
+
+      // Typing in a checked table cell must not re-measure every mark in the table (#3943).
+      expect(
+        checkedTable.measures,
+        "places measured per key in a checked table cell",
+      ).toBeLessThanOrEqual(unchecked.table.measures + 4);
+      expect(
+        checkedTable.median,
+        "keydown to next frame in a checked table cell",
+      ).toBeLessThanOrEqual(unchecked.table.median * 1.5 + 15);
+      expect(checkedTable.slowest, "slowest key in a checked table cell").toBeLessThanOrEqual(
+        INPUT_CEILING_MS,
+      );
+
+      // Pasting a multi-sentence paragraph shifts marks below without re-measuring the Note (#3943).
+      expect(
+        checkedPaste.measures,
+        "places measured pasting into a checked paragraph",
+      ).toBeLessThanOrEqual(12);
+      expect(checkedPaste.median, "paste latency with a check card open").toBeLessThanOrEqual(
+        unchecked.paste.median * 2 + 25,
+      );
+      expect(
+        checkedPaste.slowest,
+        "slowest paste latency with a check card open",
+      ).toBeLessThanOrEqual(INPUT_CEILING_MS);
+
+      // Scrolling with an open check card must not stall frames (#3943).
+      expect(checkedScroll, "longest frame scrolling with a check card open").toBeLessThanOrEqual(
+        unchecked.scrolled * 2 + FRAME_ALLOWANCE_MS,
+      );
+      expect(markCard, "opening a check card").toBeLessThanOrEqual(INPUT_CEILING_MS);
+      expect(checkedOpened, "reopening the realistic checked Note").toBeLessThanOrEqual(
+        unchecked.opened * 2 + 100,
+      );
+    } finally {
+      await agent.close();
+    }
+  } finally {
+    await app.close();
+  }
+});

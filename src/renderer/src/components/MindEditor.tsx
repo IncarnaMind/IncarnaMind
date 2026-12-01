@@ -38,7 +38,7 @@ import { figureRunsFor } from "../../../shared/figureRuns";
 import { footingOfRows } from "../../../shared/figureSchedule";
 import { type MessageKey, translate } from "../../../shared/i18n";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
-import { setMindScope } from "../../../shared/mindScope";
+import { mindScopeOf, setMindScope } from "../../../shared/mindScope";
 import { chosenScope } from "../../../shared/searchScope";
 import { takeClosedAgentChange } from "../agentNotes";
 import { showClosedAgentLine, syncHeldOutsideProposals } from "../appliedEdits";
@@ -83,7 +83,12 @@ import { useCardPlace } from "../editor/checkPlace";
 import { CitationClusters } from "../editor/citationClusters";
 import { CitationNumbers, redrawFootnotes, setCitationForm } from "../editor/citationNumbers";
 import { type CitePlace, offerCite } from "../editor/citeRequest";
-import { ClaimChecks, figurePlacesOf, setClaimContext } from "../editor/claimChecks";
+import {
+  ClaimChecks,
+  type ClaimContext,
+  figurePlacesOf,
+  setClaimContext,
+} from "../editor/claimChecks";
 import { useClickBelowNote } from "../editor/clickBelowNote";
 import { commentDecorations } from "../editor/commentSchema";
 import { CopyCitations } from "../editor/copyCitations";
@@ -119,7 +124,6 @@ import { MeetingNotes } from "../editor/meetingNotes";
 import {
   CompareSheetSlotContext,
   ComposerDockContext,
-  FigureRowsContext,
   MindIdContext,
   PageSlotsContext,
   SignOffsContext,
@@ -186,7 +190,7 @@ import { WordMarkerKeys } from "../editor/wordMarkerKeys";
 import { WordPaste } from "../editor/wordPaste";
 import { setWritingPlace, WritingPlace } from "../editor/writingPlace";
 import { requestEdit, startEditing, TRANSLATE_LANGUAGES, useEdits } from "../editWithAi";
-import { useFigureSchedule } from "../figures";
+import { setFigureRows, useFigureSchedule } from "../figures";
 import { useFirstOpen } from "../firstOpen";
 import { translateNow, useT } from "../i18n";
 import { useJudgedNow } from "../judgedNow";
@@ -226,7 +230,7 @@ import {
 import { resumeTabCloseFocus, takeContentFocus } from "../tabFocus";
 import { useWalls } from "../turnWall";
 import { useUndo } from "../undo";
-import { keptInsideName } from "../walls";
+import { keptInsideName, type WallLibrary, wallsOf } from "../walls";
 import { forgetReadMind, publishReadMindEmpty } from "./assistant/readMind";
 import { CompareSheet } from "./CompareSheet";
 import { StartGuide, useIsExample } from "./GettingStarted";
@@ -244,6 +248,165 @@ import { meetingTemplateSlashItems } from "./meetings/MeetingTemplatePicker";
 import { NoteAsk, NoteConversationButton } from "./noteAsk/NoteAsk";
 import { setNoteMoreFilled } from "./tabs/noteControls";
 import { useTabPlace } from "./tabs/tabItems";
+
+const cachedVersions = new WeakMap<
+  readonly { id: string; contentHash: string }[],
+  Map<string | null, Map<string, string>>
+>();
+
+function versionsFor(
+  documents: readonly { id: string; contentHash: string }[] | null,
+  libraryVersion: string | null,
+): Map<string, string> | null {
+  if (!documents) return null;
+  let byLibrary = cachedVersions.get(documents);
+  if (!byLibrary) {
+    byLibrary = new Map();
+    cachedVersions.set(documents, byLibrary);
+  }
+  const key = libraryVersion ?? null;
+  const known = byLibrary.get(key);
+  if (known) return known;
+  const versions = versionsWithLibrary(documents, libraryVersion);
+  byLibrary.set(key, versions);
+  return versions;
+}
+
+const cachedKeptInside = new WeakMap<
+  WallLibrary,
+  Map<string | null, (documentId: string) => string | null>
+>();
+const NO_WALLS_KEPT = new Map<string | null, (documentId: string) => string | null>();
+
+function keptInsideFor(
+  walls: WallLibrary | null,
+  folderId: string | null,
+): (documentId: string) => string | null {
+  const byFolder = walls
+    ? (cachedKeptInside.get(walls) ??
+      (() => {
+        const next = new Map<string | null, (documentId: string) => string | null>();
+        cachedKeptInside.set(walls, next);
+        return next;
+      })())
+    : NO_WALLS_KEPT;
+  const known = byFolder.get(folderId);
+  if (known) return known;
+  const fn = (documentId: string) => keptInsideName(walls, documentId, folderId);
+  byFolder.set(folderId, fn);
+  return fn;
+}
+
+function initialClaimContextOf(mindId: string, doc: Y.Doc): ClaimContext {
+  const state = useAppStore.getState();
+  const documents = state.status.kind === "ready" ? state.documents : null;
+  const folderId = state.minds.find((each) => each.id === mindId)?.folderId ?? null;
+  return {
+    footing: "not-yet-known",
+    versions: versionsFor(documents, null),
+    folderId,
+    scope: mindScopeOf(doc),
+    figureContexts: null,
+    figurePlaces: null,
+    keptInside: keptInsideFor(wallsOf(state), folderId),
+    judgedNow: null,
+  };
+}
+
+/**
+ * Keeps the editor's `ClaimContext` and the shared figure rows up to date in its own component so
+ * figure-schedule and judged-now updates never re-render `MindEditorView` or its subtrees (#3943).
+ */
+function MindCheckContextSync({
+  editor,
+  mindId,
+  doc,
+}: {
+  editor: Editor;
+  mindId: string;
+  doc: Y.Doc;
+}) {
+  const documents = useAppStore((state) =>
+    state.status.kind === "ready" ? state.documents : null,
+  );
+  const folderId = useAppStore(
+    (state) => state.minds.find((each) => each.id === mindId)?.folderId ?? null,
+  );
+  const libraryVersion = useLibraryListsVersion(editor, mindId);
+  const versions = useMemo(
+    () => versionsFor(documents, libraryVersion),
+    [documents, libraryVersion],
+  );
+  const scope = useMindScope(doc);
+  const schedule = useFigureSchedule(mindId, doc, { settleMs: 150, deferInitial: true });
+  // The same array while a change leaves the rows as they were, so what is read from them is too.
+  const rows = useMemo(
+    () => (schedule && schedule.basis === fingerprintOfMind(doc) ? schedule.rows : null),
+    [schedule, doc],
+  );
+  useEffect(() => {
+    setFigureRows(mindId, rows);
+  }, [mindId, rows]);
+  useEffect(() => () => setFigureRows(mindId, null), [mindId]);
+  const figureContexts = useMemo(
+    () => (rows ? new Map(rows.map((row) => [row.id, row.context ?? ""])) : null),
+    [rows],
+  );
+  // The latest schedule's rows, even one change behind: a total keeps its live footing until the
+  // next is read, rather than showing the one stored when its check landed meanwhile (#2998). A
+  // schedule that changes no row keeps the footing too, or every check would be read again (#3943).
+  const scheduleRows = schedule?.mindId === mindId ? schedule.rows : null;
+  const footing = useMemo<NoteFooting>(
+    () => (scheduleRows ? footingOfRows(scheduleRows) : "not-yet-known"),
+    [scheduleRows],
+  );
+  const figurePlaces = useMemo(
+    () =>
+      rows
+        ? figurePlacesOf(
+            rows.flatMap(({ locator, place }) =>
+              locator.kind === "text" && place.table
+                ? [
+                    {
+                      blockId: locator.from.blockId,
+                      from: locator.from.offset,
+                      to: locator.to.offset,
+                    },
+                  ]
+                : [],
+            ),
+          )
+        : null,
+    [rows],
+  );
+  const judgedNow = useJudgedNow(mindId, doc);
+  const walls = useWalls();
+  const keptInside = useMemo(() => keptInsideFor(walls, folderId), [walls, folderId]);
+  useEffect(() => {
+    if (!editor.isDestroyed)
+      setClaimContext(editor.view, {
+        footing,
+        versions,
+        folderId,
+        scope,
+        figureContexts,
+        figurePlaces,
+        keptInside,
+        judgedNow,
+      });
+  }, [
+    editor,
+    footing,
+    versions,
+    folderId,
+    scope,
+    figureContexts,
+    figurePlaces,
+    keptInside,
+    judgedNow,
+  ]);
+  return null;
+}
 
 /** The Block at the top of the Note's view, and how far into it the view starts. */
 function blockAtTop(editor: Editor, view: HTMLElement): NotePlace["top"] {
@@ -646,6 +809,8 @@ function MindEditorView({
   const styleChoice = useMindStyleChoice(doc);
   const formRef = useRef<CitationForm>(citationForm(styleChoice.chosen ?? "numbered", undefined));
   const liveRef = useRef<CitationLive>({ documents: null });
+  const initialClaimContextRef = useRef<ClaimContext>(initialClaimContextOf(mindId, doc));
+  initialClaimContextRef.current = initialClaimContextOf(mindId, doc);
 
   const editor = useEditor(
     {
@@ -692,7 +857,7 @@ function MindEditorView({
         // Pictures pasted or dropped into the Note, and the picture chosen with "/" (#1937).
         Pictures,
         CitationClusters,
-        ClaimChecks,
+        ClaimChecks.configure({ context: () => initialClaimContextRef.current }),
         // The quiet underline of each live comment, and where a click on it finds the card (#328).
         commentDecorations(() => commentIdsOf(doc)),
         // A figure an Answer read from a scan's unsure word shows quietly, with a "?" (#535).
@@ -844,88 +1009,11 @@ function MindEditorView({
     if (!editor.isDestroyed) editor.setEditable(!readOnly && !importing);
   }, [editor, readOnly, importing]);
 
-  // A sentence's check needs a re-check once a Document it read changes, or the Mind moves (#96)
-  // or its scope changes (#1623).
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
   const keptCitationTexts = useAppStore((state) => state.keptCitationTexts);
-  const folderId = useAppStore(
-    (state) => state.minds.find((each) => each.id === mindId)?.folderId ?? null,
-  );
-  const libraryVersion = useLibraryListsVersion(editor, mindId);
-  const versions = useMemo(
-    () => (documents ? versionsWithLibrary(documents, libraryVersion) : null),
-    [documents, libraryVersion],
-  );
-  const scope = useMindScope(doc);
-  const schedule = useFigureSchedule(mindId, doc);
-  // The same array while a change leaves the rows as they were, so what is read from them is too.
-  const rows = useMemo(
-    () => (schedule && schedule.basis === fingerprintOfMind(doc) ? schedule.rows : null),
-    [schedule, doc],
-  );
   const signOffRecords = useSignOffs(doc);
-  const figureContexts = useMemo(
-    () => (rows ? new Map(rows.map((row) => [row.id, row.context ?? ""])) : null),
-    [rows],
-  );
-  // The latest schedule's rows, even one change behind: a total keeps its live footing until the
-  // next is read, rather than showing the one stored when its check landed meanwhile (#2998). A
-  // schedule that changes no row keeps the footing too, or every check would be read again (#3943).
-  const scheduleRows = schedule?.mindId === mindId ? schedule.rows : null;
-  const footing = useMemo<NoteFooting>(
-    () => (scheduleRows ? footingOfRows(scheduleRows) : "not-yet-known"),
-    [scheduleRows],
-  );
-  const figurePlaces = useMemo(
-    () =>
-      rows
-        ? figurePlacesOf(
-            rows.flatMap(({ locator, place }) =>
-              locator.kind === "text" && place.table
-                ? [
-                    {
-                      blockId: locator.from.blockId,
-                      from: locator.from.offset,
-                      to: locator.to.offset,
-                    },
-                  ]
-                : [],
-            ),
-          )
-        : null,
-    [rows],
-  );
-  const judgedNow = useJudgedNow(mindId, doc);
-  const walls = useWalls();
-  const keptInside = useCallback(
-    (documentId: string) => keptInsideName(walls, documentId, folderId),
-    [walls, folderId],
-  );
-  useEffect(() => {
-    if (!editor.isDestroyed)
-      setClaimContext(editor.view, {
-        footing,
-        versions,
-        folderId,
-        scope,
-        figureContexts,
-        figurePlaces,
-        keptInside,
-        judgedNow,
-      });
-  }, [
-    editor,
-    footing,
-    versions,
-    folderId,
-    scope,
-    figureContexts,
-    figurePlaces,
-    keptInside,
-    judgedNow,
-  ]);
 
   // The Citations and References in the Mind's citation style (#289), formatted off the
   // window's thread, and the footnotes numbered again when the style counts Citations otherwise.
@@ -1359,156 +1447,153 @@ function MindEditorView({
   return (
     <MindIdContext.Provider value={mindId}>
       <SignOffsContext.Provider value={signOffRecords}>
-        <FigureRowsContext.Provider value={rows}>
-          {slots.top &&
-            createPortal(
-              <>
-                <WordImportProgress doc={doc} />
-                <OriginalNotAdded mindId={mindId} />
-              </>,
-              slots.top,
-            )}
-          {slots.menu &&
-            createPortal(
-              <>
-                {reviewing && slots.reviewShown !== "beside" && (
-                  <ReviewFold editor={editor} mindId={mindId} />
-                )}
-                <div ref={setHeadSlot} data-testid="note-head-badge" className="note-head-badge" />
-                <CommentsButton editor={editor} mindId={mindId} doc={doc} />
-                {!readOnly && <NoteConversationButton mindId={mindId} />}
-              </>,
-              slots.menu,
-            )}
-          {slots.more &&
-            createPortal(
-              <PageMenu
-                editor={editor}
-                doc={doc}
-                mindId={mindId}
-                verification={verification}
-                readOnly={readOnly}
-                revealEditor={revealEditor}
-              />,
-              slots.more,
-            )}
-          {slots.review &&
-            reviewing &&
-            (slots.reviewShown === "beside" || slots.reviewShown === "over") &&
-            createPortal(
-              <ReviewPane editor={editor} mindId={mindId} over={slots.reviewShown === "over"} />,
-              slots.review,
-            )}
-          {/* The quiet first open shows the example's text alone (#856). */}
-          {slots.count &&
-            countShown &&
-            !(firstOpen && isExample) &&
-            createPortal(<WordCount editor={editor} doc={doc} />, slots.count)}
-          {!readOnly &&
-            slots.ask &&
-            createPortal(<NoteAsk mindId={mindId} editor={editor} />, slots.ask)}
-          {badgeTarget &&
-            createPortal(
-              <CheckBadge editor={editor} doc={doc} mindId={mindId} verification={verification} />,
-              badgeTarget,
-            )}
-          {readOnly && <MindNotice kind="read-only" />}
-          <div
-            ref={frame}
-            className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
-          >
-            {wordLook && <style>{wordLook.css}</style>}
-            {wordLook && <WordTableFades frame={frame} />}
-            {!readOnly && <ProposalBars editor={editor} mindId={mindId} />}
-            {typedNone && (
-              <p data-testid="my-notes-empty" className="my-notes-empty">
-                {t("meetings.mine.empty")}
-              </p>
-            )}
-            <BlockHandle editor={editor} enabled={!readOnly}>
-              <OpinionMenu editor={editor} mindId={mindId} doc={doc}>
-                <EditorContent editor={editor} />
-              </OpinionMenu>
-            </BlockHandle>
-            {meeting?.kind === "meeting" && (
-              <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
-            )}
-            {/* An example is asked at its foot, as a Note of the User's own is (#3791). */}
-            {!readOnly && !isExample && (
-              <EndHint editor={editor} text={hintText} onAsk={askOnLine} />
-            )}
-            <MarginChecks editor={editor} mind={{ id: mindId, doc }} />
-            <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
-            <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
-            {!readOnly && <TableMenu editor={editor} />}
-            {!readOnly && <ListMenu editor={editor} />}
-            <FootnoteArea editor={editor} citationView={citationView} />
-            {(style !== "numbered" || styleChoice.bibliography) && (
-              <ReferencesBlock
-                mindId={mindId}
-                editor={editor}
-                readOnly={readOnly}
-                byDefault={styleChoice.chosen === null && style !== "numbered"}
-              />
-            )}
-            {!readOnly &&
-              styleChoice.chosen === null &&
-              style === "numbered" &&
-              !styleChoice.promptDismissed && (
-                <CitationStylePrompt mindId={mindId} editor={editor} doc={doc} />
+        <MindCheckContextSync editor={editor} mindId={mindId} doc={doc} />
+        {slots.top &&
+          createPortal(
+            <>
+              <WordImportProgress doc={doc} />
+              <OriginalNotAdded mindId={mindId} />
+            </>,
+            slots.top,
+          )}
+        {slots.menu &&
+          createPortal(
+            <>
+              {reviewing && slots.reviewShown !== "beside" && (
+                <ReviewFold editor={editor} mindId={mindId} />
               )}
-          </div>
-          {guide && <StartGuide mindId={mindId} />}
-          {sheetSlot &&
-            comparing &&
-            !readOnly &&
-            createPortal(<CompareSheet mindId={mindId} doc={doc} editor={editor} />, sheetSlot)}
-          {!readOnly && (
-            <SelectionMenu
+              <div ref={setHeadSlot} data-testid="note-head-badge" className="note-head-badge" />
+              <CommentsButton editor={editor} mindId={mindId} doc={doc} />
+              {!readOnly && <NoteConversationButton mindId={mindId} />}
+            </>,
+            slots.menu,
+          )}
+        {slots.more &&
+          createPortal(
+            <PageMenu
               editor={editor}
-              ai={formatsOnly ? undefined : aiActions}
-              edit={formatsOnly ? undefined : editField}
-              comment={{
-                run: (current) => commentOnSelection(current, mindId, doc),
-              }}
-            />
-          )}
-          {!readOnly && cite && (
-            <CiteSearch
-              key={`${cite.from}:${cite.to}`}
-              place={cite}
-              mindId={mindId}
               doc={doc}
-              onDone={() => setCite(null)}
+              mindId={mindId}
+              verification={verification}
+              readOnly={readOnly}
+              revealEditor={revealEditor}
+            />,
+            slots.more,
+          )}
+        {slots.review &&
+          reviewing &&
+          (slots.reviewShown === "beside" || slots.reviewShown === "over") &&
+          createPortal(
+            <ReviewPane editor={editor} mindId={mindId} over={slots.reviewShown === "over"} />,
+            slots.review,
+          )}
+        {/* The quiet first open shows the example's text alone (#856). */}
+        {slots.count &&
+          countShown &&
+          !(firstOpen && isExample) &&
+          createPortal(<WordCount editor={editor} doc={doc} />, slots.count)}
+        {!readOnly &&
+          slots.ask &&
+          createPortal(<NoteAsk mindId={mindId} editor={editor} />, slots.ask)}
+        {badgeTarget &&
+          createPortal(
+            <CheckBadge editor={editor} doc={doc} mindId={mindId} verification={verification} />,
+            badgeTarget,
+          )}
+        {readOnly && <MindNotice kind="read-only" />}
+        <div
+          ref={frame}
+          className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
+        >
+          {wordLook && <style>{wordLook.css}</style>}
+          {wordLook && <WordTableFades frame={frame} />}
+          {!readOnly && <ProposalBars editor={editor} mindId={mindId} />}
+          {typedNone && (
+            <p data-testid="my-notes-empty" className="my-notes-empty">
+              {t("meetings.mine.empty")}
+            </p>
+          )}
+          <BlockHandle editor={editor} enabled={!readOnly}>
+            <OpinionMenu editor={editor} mindId={mindId} doc={doc}>
+              <EditorContent editor={editor} />
+            </OpinionMenu>
+          </BlockHandle>
+          {meeting?.kind === "meeting" && (
+            <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
+          )}
+          {/* An example is asked at its foot, as a Note of the User's own is (#3791). */}
+          {!readOnly && !isExample && <EndHint editor={editor} text={hintText} onAsk={askOnLine} />}
+          <MarginChecks editor={editor} mind={{ id: mindId, doc }} />
+          <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
+          <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
+          {!readOnly && <TableMenu editor={editor} />}
+          {!readOnly && <ListMenu editor={editor} />}
+          <FootnoteArea editor={editor} citationView={citationView} />
+          {(style !== "numbered" || styleChoice.bibliography) && (
+            <ReferencesBlock
+              mindId={mindId}
+              editor={editor}
+              readOnly={readOnly}
+              byDefault={styleChoice.chosen === null && style !== "numbered"}
             />
           )}
-          <AskedComment
+          {!readOnly &&
+            styleChoice.chosen === null &&
+            style === "numbered" &&
+            !styleChoice.promptDismissed && (
+              <CitationStylePrompt mindId={mindId} editor={editor} doc={doc} />
+            )}
+        </div>
+        {guide && <StartGuide mindId={mindId} />}
+        {sheetSlot &&
+          comparing &&
+          !readOnly &&
+          createPortal(<CompareSheet mindId={mindId} doc={doc} editor={editor} />, sheetSlot)}
+        {!readOnly && (
+          <SelectionMenu
             editor={editor}
+            ai={formatsOnly ? undefined : aiActions}
+            edit={formatsOnly ? undefined : editField}
+            comment={{
+              run: (current) => commentOnSelection(current, mindId, doc),
+            }}
+          />
+        )}
+        {!readOnly && cite && (
+          <CiteSearch
+            key={`${cite.from}:${cite.to}`}
+            place={cite}
             mindId={mindId}
             doc={doc}
-            fallback={slots.menu}
-            readOnly={readOnly}
+            onDone={() => setCite(null)}
           />
-          {!readOnly && <LinkBubble editor={editor} />}
-          {findShown && (
-            <FindBar editor={editor} onClose={() => useMindTools.getState().hideFind()} />
-          )}
-          <NoteOutline
+        )}
+        <AskedComment
+          editor={editor}
+          mindId={mindId}
+          doc={doc}
+          fallback={slots.menu}
+          readOnly={readOnly}
+        />
+        {!readOnly && <LinkBubble editor={editor} />}
+        {findShown && (
+          <FindBar editor={editor} onClose={() => useMindTools.getState().hideFind()} />
+        )}
+        <NoteOutline
+          editor={editor}
+          mindId={mindId}
+          buttonSlot={slots.outlineButton}
+          panelSlot={slots.outline}
+        />
+        <FootnotePopover editor={editor} citationView={citationView} />
+        {editingMath !== null && (
+          <MathEditor
+            key={editingMath}
             editor={editor}
-            mindId={mindId}
-            buttonSlot={slots.outlineButton}
-            panelSlot={slots.outline}
+            pos={editingMath}
+            onClose={() => setEditingMath(null)}
           />
-          <FootnotePopover editor={editor} citationView={citationView} />
-          {editingMath !== null && (
-            <MathEditor
-              key={editingMath}
-              editor={editor}
-              pos={editingMath}
-              onClose={() => setEditingMath(null)}
-            />
-          )}
-        </FigureRowsContext.Provider>
+        )}
       </SignOffsContext.Provider>
     </MindIdContext.Provider>
   );

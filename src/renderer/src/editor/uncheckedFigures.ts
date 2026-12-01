@@ -16,6 +16,7 @@ import { misreadDigits, numberDigits } from "../../../shared/misreadWords";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { translateNow } from "../i18n";
 import { openCited } from "../openCited";
+import { changedTextBlocks } from "./changedBlocks";
 import { hideMarkCard, showMarkCard } from "./markCards";
 
 interface FigureSource {
@@ -210,11 +211,25 @@ export const figuresOf = memoized(
   },
 );
 
+const EMPTY_FIGURES: readonly UncheckedFigure[] = [];
+const blockFigures = new WeakMap<ProseMirrorNode, readonly UncheckedFigure[]>();
+
+function uncheckedInParagraph(node: ProseMirrorNode): readonly UncheckedFigure[] {
+  const known = blockFigures.get(node);
+  if (known) return known;
+  const { text, citations } = textOf(node);
+  const found = citations.some((each) => (each.attributes.unsure?.length ?? 0) > 0)
+    ? figuresOf(text, citations)
+    : EMPTY_FIGURES;
+  blockFigures.set(node, found);
+  return found;
+}
+
 /** The decorations for one paragraph of an Answer, its text starting at `base`. */
 function decorationsIn(node: ProseMirrorNode, base: number): Decoration[] {
-  const { text, citations } = textOf(node);
-  if (citations.length === 0) return [];
-  return figuresOf(text, citations).flatMap(({ from, to, source }): Decoration[] => [
+  const found = uncheckedInParagraph(node);
+  if (found.length === 0) return [];
+  return found.flatMap(({ from, to, source }): Decoration[] => [
     Decoration.inline(base + from, base + to, {
       class: "unchecked-figure-wash",
       "data-testid": "unchecked-figure",
@@ -226,13 +241,26 @@ function decorationsIn(node: ProseMirrorNode, base: number): Decoration[] {
   ]);
 }
 
-/** Every unchecked figure in an Answer's paragraphs, a Note's Blocks' or the assistant's own. */
-export function uncheckedFigureDecorations(doc: ProseMirrorNode): Decoration[] {
+function hasAnswerBlock(doc: ProseMirrorNode): boolean {
   let answers = false;
   doc.descendants((node) => {
     if (node.type.name === ANSWER_BLOCK) answers = true;
     return !answers;
   });
+  return answers;
+}
+
+function inAnswerBlock(doc: ProseMirrorNode, pos: number): boolean {
+  const $pos = doc.resolve(pos);
+  for (let depth = $pos.depth; depth >= 1; depth--) {
+    if ($pos.node(depth).type.name === ANSWER_BLOCK) return true;
+  }
+  return false;
+}
+
+/** Every unchecked figure in an Answer's paragraphs, a Note's Blocks' or the assistant's own. */
+export function uncheckedFigureDecorations(doc: ProseMirrorNode): Decoration[] {
+  const answers = hasAnswerBlock(doc);
   const decorations: Decoration[] = [];
   if (!answers) {
     doc.descendants((node, pos) => {
@@ -253,6 +281,19 @@ export function uncheckedFigureDecorations(doc: ProseMirrorNode): Decoration[] {
   return decorations;
 }
 
+interface UncheckedFiguresState {
+  hasAnswers: boolean;
+  decorations: DecorationSet;
+}
+
+function initUncheckedState(doc: ProseMirrorNode): UncheckedFiguresState {
+  const hasAnswers = hasAnswerBlock(doc);
+  return {
+    hasAnswers,
+    decorations: DecorationSet.create(doc, uncheckedFigureDecorations(doc)),
+  };
+}
+
 /** The quiet wash and "?" of a figure an Answer read from a scan's unsure word (#535). */
 export const UncheckedFigures = Extension.create({
   name: "uncheckedFigures",
@@ -262,21 +303,43 @@ export const UncheckedFigures = Extension.create({
   },
 
   addProseMirrorPlugins() {
-    const key = new PluginKey<DecorationSet>("uncheckedFigures");
+    const key = new PluginKey<UncheckedFiguresState>("uncheckedFigures");
     return [
-      new Plugin<DecorationSet>({
+      new Plugin<UncheckedFiguresState>({
         key,
         state: {
-          init: (_config, state) =>
-            DecorationSet.create(state.doc, uncheckedFigureDecorations(state.doc)),
+          init: (_config, state) => initUncheckedState(state.doc),
           // A moved cursor changes no figure: only an edit reads them again.
-          apply: (transaction, decorations) =>
-            transaction.docChanged
-              ? DecorationSet.create(transaction.doc, uncheckedFigureDecorations(transaction.doc))
-              : decorations,
+          apply: (transaction, prev) => {
+            if (!transaction.docChanged) return prev;
+            const changed = changedTextBlocks(transaction.before, transaction.doc);
+            if (changed === null) return initUncheckedState(transaction.doc);
+            if (changed.length === 0) return prev;
+            const doc = transaction.doc;
+            const added: Decoration[] = [];
+            const hasStale = prev.decorations !== DecorationSet.empty;
+            let decorations = hasStale
+              ? prev.decorations.map(transaction.mapping, doc)
+              : prev.decorations;
+            for (const { afterFrom, afterTo, block } of changed) {
+              if (block.type.name !== "paragraph") continue;
+              if (hasStale && afterFrom + 1 < afterTo - 1) {
+                const stale = decorations
+                  .find(afterFrom, afterTo)
+                  .filter((deco) => deco.from >= afterFrom + 1 && deco.to <= afterTo - 1);
+                if (stale.length > 0) decorations = decorations.remove(stale);
+              }
+              if (prev.hasAnswers && !inAnswerBlock(doc, afterFrom)) continue;
+              const next = decorationsIn(block, afterFrom + 1);
+              if (next.length > 0) added.push(...next);
+            }
+            if (added.length === 0 && !hasStale) return prev;
+            if (added.length > 0) decorations = decorations.add(doc, added);
+            return { hasAnswers: prev.hasAnswers, decorations };
+          },
         },
         props: {
-          decorations: (state) => key.getState(state),
+          decorations: (state) => key.getState(state)?.decorations,
         },
       }),
     ];
