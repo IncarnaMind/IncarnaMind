@@ -350,41 +350,42 @@ function keyedInPlace(event: FocusEvent<HTMLElement>) {
   if (event.currentTarget.matches(":focus-visible")) inPlace(event.currentTarget);
 }
 
+/** Part of a command's text as drawn, from the top of the text. */
+interface Drawn {
+  top: number;
+  bottom: number;
+}
+
 /**
- * How far below the top of a command's text its second line with anything to see ends, as drawn;
- * all of it where fewer lines have any (#3988). Blank lines before them are read with them.
+ * A command's first two lines with anything to see, as drawn, one part where nothing is between
+ * them; all of it where no line has anything (#3988). Blank lines before or between them have
+ * nothing to read.
  */
-function seenThrough(text: HTMLElement): number {
-  const top = text.getBoundingClientRect().top;
-  const lines: { top: number; bottom: number }[] = [];
+function linesToSee(text: HTMLElement): Drawn[] {
+  const at = text.getBoundingClientRect();
+  const lines: Drawn[] = [];
   const range = document.createRange();
   const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+  for (let node = walker.nextNode(); node && lines.length < 3; node = walker.nextNode()) {
     for (const run of (node.textContent ?? "").matchAll(/\S+/g)) {
       range.setStart(node, run.index);
       range.setEnd(node, run.index + run[0].length);
       for (const rect of range.getClientRects()) {
+        const [top, bottom] = [rect.top - at.top, rect.bottom - at.top];
         const last = lines.at(-1);
-        if (last && rect.top < last.bottom - 1) last.bottom = Math.max(last.bottom, rect.bottom);
-        else if (last && lines.length === 2) return last.bottom - top;
-        else lines.push({ top: rect.top, bottom: rect.bottom });
+        if (last && top < last.bottom - 1) last.bottom = Math.max(last.bottom, bottom);
+        else lines.push({ top, bottom });
       }
+      if (lines.length > 2) break;
     }
   }
-  const second = lines[1];
-  return second ? second.bottom - top : text.getBoundingClientRect().height;
-}
-
-/** Spans of a text drawn so far, from its top, with `from` to `to` added: those that meet join. */
-function withDrawn(spans: readonly (readonly [number, number])[], from: number, to: number) {
-  const all = [...spans, [from, to] as const].sort((a, b) => a[0] - b[0]);
-  const joined: [number, number][] = [];
-  for (const [start, end] of all) {
-    const last = joined.at(-1);
-    if (last && start <= last[1] + 1) last[1] = Math.max(last[1], end);
-    else joined.push([start, end]);
-  }
-  return joined;
+  const [first, second] = lines;
+  if (!first) return [{ top: 0, bottom: at.height }];
+  if (!second) return [first];
+  // Lines next to each other are drawn apart by little more than their leading.
+  return second.top - first.bottom > (first.bottom - first.top) / 2
+    ? [first, second]
+    : [{ top: first.top, bottom: second.bottom }];
 }
 
 /** How far, in CSS pixels, the pointer may move from where it pressed and still be on that spot. */
@@ -500,16 +501,17 @@ function setStyle(element: HTMLElement, name: string, value: string) {
  * leaves, from twelve lines down to three; over the Note, where three would not fit, the box the
  * card is in grows over the Note, up to its top; then the card gives up what `Tight` says, in turn,
  * all but its lasting answers once the User has opened what one grants (`keep`, #3988); past all of
- * that the card scrolls as one piece, from its top. Open Details take no room from any of that. Its
- * answers show, and Tab reaches them, only while two lines of what it would do show with them: the
- * last two of a command's lines from its start through its second with anything to see, once all
- * of those have been drawn, else the line that names what it would do, the thing itself once shown,
- * or a change once shown; where even all of that can't show them together (`short`), once those
- * lines have been drawn in the box for this `question`, at some scrolls. A command's purpose takes
- * up to three lines, fewer only where its
- * heading, the purpose and two lines of the command would not show together, and one beside the
- * heading where even one under it would not (`said` 0, #3988). A part pressed stays where it was
- * pressed through what the press changes (`hold`).
+ * that the card scrolls as one piece, from its top. Open Details take no room from any of that: the
+ * box grows for them where it can, else the card scrolls (#3988). Its answers show, and Tab reaches
+ * them, only while two lines of what it would do show with them: a command's own first two, else
+ * the line that names what it would do, the thing itself once shown, or a change once shown; where
+ * even all of that can't show them together (`short`), once those two lines have been drawn in the
+ * box for this `question`, at some scroll. A command's first two lines with anything to see must
+ * also have been drawn, at one scroll or across several (#3988). A
+ * command's purpose takes up to three lines, fewer only where its heading, the purpose and two
+ * lines of the command would not show together, and one beside the heading where even one under it
+ * would not (`said` 0, #3988). A part pressed stays where it was pressed through what the press
+ * changes (`hold`).
  */
 function useFit(
   question: string,
@@ -528,12 +530,12 @@ function useFit(
   const [said, setSaid] = useState(3);
   const [view, setView] = useState(0);
   // Scrolled past is not seen: a scrollbar dragged to the end passes what it would do undrawn.
-  const seenFor = useRef<{ question: string; seen: boolean; drawn: [number, number][] }>({
+  const seenFor = useRef<{ question: string; seen: boolean; read: boolean[] }>({
     question: "",
     seen: false,
-    drawn: [],
+    read: [],
   });
-  const through = useRef({ size: "", at: 0 });
+  const through = useRef<{ size: string; lines: Drawn[] }>({ size: "", lines: [] });
   // What a press opens or closes moves the rest of the card, never what was pressed, until the User
   // scrolls, presses or types again (#3988): a scroll it didn't make, as a screen reader's, ends it.
   const held = useRef<{ part: HTMLElement; top: number; at: number } | null>(null);
@@ -582,6 +584,8 @@ function useFit(
     const note = noteScrollerOf(scroller);
     const drawn = note ? scroller.closest<HTMLElement>(".note-ask-box") : null;
     let most = scroller.clientHeight;
+    // The height of the box the card is in, were no Details open.
+    let shut: number | null = null;
     const words = purpose.current;
     if (note && drawn) {
       // It opens upward from the Note's input: its foot stays put as it grows.
@@ -590,11 +594,14 @@ function useFit(
         drawn.getBoundingClientRect().top -
         note.getBoundingClientRect().top;
       // Grown past its own height, 40vh in styles.css.
-      const whole = need + opened;
-      const grown = whole > window.innerHeight * 0.4;
-      const over = grown ? overLine(note, drawn, scroller, Math.min(whole, most)) : 0;
-      setStyle(scroller, "--own-ask-least", `${Math.ceil(whole) + over}px`);
+      const least = (height: number) =>
+        Math.ceil(height) +
+        (height > window.innerHeight * 0.4
+          ? overLine(note, drawn, scroller, Math.min(height, most))
+          : 0);
+      setStyle(scroller, "--own-ask-least", `${least(need + opened)}px`);
       setStyle(scroller, "--own-ask-limit", `${Math.floor(most)}px`);
+      shut = Math.min(Math.max(window.innerHeight * 0.4, least(need)), Math.floor(most));
       // Its fade ends at the Note's top, never over the tabs above it.
       const above = drawn.getBoundingClientRect().top - note.getBoundingClientRect().top;
       setStyle(
@@ -643,37 +650,31 @@ function useFit(
             element.querySelector('[data-testid="own-ask-change"]'),
           ].flatMap((part) => (part ? [part.getBoundingClientRect()] : []))),
     ];
-    // A command is read from its start through its second line with anything to see (#3988): the
-    // last two of those lines are what must show with the answers, inside the command's own box.
+    // A command is read once its first two lines with anything to see have been drawn in its own
+    // box and in view, at one scroll or across several (#3988).
     const text = command && thing ? shown?.querySelector<HTMLElement>(".own-ask-value") : null;
     const textAt = text?.getBoundingClientRect();
-    let read = 0;
+    let toSee: Drawn[] = [];
     let within = { top: Number.NEGATIVE_INFINITY, bottom: Number.POSITIVE_INFINITY };
     if (text && textAt && shown) {
       const size = `${textAt.width}x${textAt.height}`;
       if (through.current.size !== size) {
-        through.current = { size, at: seenThrough(text) };
-        seenFor.current.drawn = [];
+        through.current = { size, lines: linesToSee(text) };
+        seenFor.current.read = [];
       }
-      read = through.current.at;
+      toSee = through.current.lines;
       const inner = shown.getBoundingClientRect().top + shown.clientTop;
       within = { top: inner, bottom: inner + shown.clientHeight };
     }
-    const reads =
-      text && textAt
-        ? [{ top: textAt.top + Math.max(0, read - 2 * line - 6), bottom: textAt.top + read }]
-        : parts;
     /**
      * Whether two lines of a part, or all of a shorter one, show with the box scrolled by `by`: in a
      * box shorter than that, as much as it holds.
      */
     const shows = (by: number) =>
-      reads.some(
+      parts.some(
         (part) =>
-          Math.min(part.bottom, within.bottom, bottom + by) -
-            Math.max(part.top, within.top, top + by) >=
-          Math.min(part.bottom - part.top, 2 * line + 6, bottom - top, within.bottom - within.top) -
-            1,
+          Math.min(part.bottom - by, bottom) - Math.max(part.top - by, top) >=
+          Math.min(part.bottom - part.top, 2 * line + 6, bottom - top) - 1,
       );
     // The answers with all that is read before one is pressed: what a lasting one covers, its
     // Details link and its Details text once open (#3988).
@@ -711,19 +712,16 @@ function useFit(
           : fit.tight;
     if (tight > fit.tight) now.took = null;
     const cap = Number.parseFloat(getComputedStyle(scroller).maxHeight);
-    const view = Number.isFinite(cap) ? cap : scroller.clientHeight;
-    // The box of the thing itself keeps the height it had while Details are open, the box the card
-    // is in grown for them or not (#3988).
-    const room = !shown
-      ? null
-      : opened > 0 && fit.room !== null
-        ? fit.room
-        : Math.round(
-            Math.max(
-              (tight >= 1 ? 2 : 3) * line + 12,
-              Math.min(12 * line + 12, view - head - foot - rest),
-            ),
-          );
+    const view =
+      opened > 0 && shut !== null ? shut : Number.isFinite(cap) ? cap : scroller.clientHeight;
+    const room = shown
+      ? Math.round(
+          Math.max(
+            (tight >= 1 ? 2 : 3) * line + 12,
+            Math.min(12 * line + 12, view - head - foot - rest),
+          ),
+        )
+      : null;
     setFit((was) => (was.room === room && was.tight === tight ? was : { room, tight }));
     setView(Math.round(scroller.clientHeight));
 
@@ -741,14 +739,18 @@ function useFit(
     // in view, as it scrolls by (#3988).
     const short = !reach && (tight === levels.at(-1) || opened > 0);
     if (seenFor.current.question !== question) {
-      seenFor.current = { question, seen: false, drawn: [] };
+      seenFor.current = { question, seen: false, read: [] };
     }
     const once = seenFor.current;
     if (text && textAt) {
       const from = Math.max(top, within.top) - textAt.top;
       const to = Math.min(bottom, within.bottom) - textAt.top;
-      if (to > from) once.drawn = withDrawn(once.drawn, from, to);
-      once.seen ||= once.drawn.some(([start, end]) => start <= 1 && end >= read - 1);
+      toSee.forEach((part, at) => {
+        once.read[at] ||=
+          Math.min(part.bottom, to) - Math.max(part.top, from) >=
+          Math.min(part.bottom - part.top, bottom - top, within.bottom - within.top) - 1;
+      });
+      once.seen ||= toSee.every((_, at) => once.read[at]);
     } else if (shows(0)) {
       once.seen = true;
     }
