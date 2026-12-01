@@ -3941,7 +3941,7 @@ export const zhCN = {
   "usageData.card.what": "会发送什么",
   "usageData.card.example": "例如：",
   "usageData.example.ownAiCheck":
-    "Claude Code 用 15 到 60 秒核对了 6 到 20 句：8 句有依据，1 句与文档矛盾",
+    "Claude Code 用 15 到 60 秒核对了 6 到 20 句：6 到 20 句有依据，1 到 5 句与文档矛盾",
   "usageData.example.question": "用 Anthropic 的云端模型提了一个问题",
   "usageData.example.answer": "一个回答用了 6 秒，有 3 处引用，每处都找到了引文",
   "usageData.example.documents": "添加了 2 个文档：一个 PDF 和一个 Word 文件",

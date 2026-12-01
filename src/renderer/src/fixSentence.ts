@@ -230,11 +230,11 @@ export async function fixSentence(
   );
   const at = range();
   if (!made || !at || editor.isDestroyed) return "not-made";
-  recordUsage({ event: "check_fix_applied", fields: {} });
   const step = undoStackOf(editor)?.undoStack.at(-1) ?? null;
   if (step) restoreOnUndo(editor, step, claim.check, range);
   // The core checks the words it holds: the accepted rewrite reaches it first.
   await flushMindUpdates(mindId);
+  recordUsage({ event: "check_fix_applied", fields: {} });
   await checkSentences(editor, mindId, doc, "check-against-documents", { ranges: [at] });
   const now = await resultIn(editor, range);
   if (editor.isDestroyed) return "not-made";

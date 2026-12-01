@@ -211,7 +211,6 @@ export const DOCUMENT_FORMATS = [
   "transcript",
 ] as const satisfies readonly DocumentKind[];
 
-/** The AI programs a User can connect (mirrors `AGENT_CLIENT_IDS`), with "other" for the rest (#4048). */
 export const AI_PROGRAMS = [
   "claude-desktop",
   "claude-code",
@@ -238,27 +237,21 @@ export const AI_PROGRAMS = [
 
 export type AiProgram = (typeof AI_PROGRAMS)[number];
 
-/** Program that ran a check: one of the User's own AI programs, or an in-app model (#4048). */
 export const CHECK_PROGRAMS = [...AI_PROGRAMS, "in-app"] as const;
 export type CheckProgram = (typeof CHECK_PROGRAMS)[number];
 
-/** Where an own-AI request or handed-over file came from (#4048). */
 export const AI_REQUEST_PLACES = ["note_conversation", "outside_agent"] as const;
 export type AiRequestPlace = (typeof AI_REQUEST_PLACES)[number];
 
-/** How an own-AI request ended (#4048). */
 export const AI_REQUEST_OUTCOMES = ["answered", "stopped", "failed", "refused"] as const;
 export type AiRequestOutcome = (typeof AI_REQUEST_OUTCOMES)[number];
 
-/** How a check run was started (#4048). */
 export const CHECK_STARTED_BY = ["button", "conversation", "outside_agent"] as const;
 export type CheckStartedBy = (typeof CHECK_STARTED_BY)[number];
 
-/** How a check run ended (#4048). */
 export const CHECK_OUTCOMES = ["done", "stopped", "failed"] as const;
 export type CheckOutcome = (typeof CHECK_OUTCOMES)[number];
 
-/** File kinds an AI can hand over to the Library (#4048). */
 export const HANDED_FILE_KINDS = [
   "pptx",
   "xlsx",
@@ -266,21 +259,17 @@ export const HANDED_FILE_KINDS = [
   "pdf",
 ] as const satisfies readonly HandedFile["kind"][];
 
-/** Duration in seconds, bucketed so timing cannot single out a Note or Document (#4048). */
+/** Bucketed so timing cannot single out a Note or Document (#4048). */
 export const DURATION_BANDS = ["under_5", "5_15", "15_60", "60_300", "over_300"] as const;
 export type DurationBand = (typeof DURATION_BANDS)[number];
 
-/** Checked sentence count, bucketed so size cannot single out a Note or Document (#4048). */
+/** Bucketed so sentence and verdict counts cannot single out a Note or Document (#4048). */
 export const SENTENCE_BANDS = ["0", "1_5", "6_20", "21_50", "over_50"] as const;
 export type SentenceBand = (typeof SENTENCE_BANDS)[number];
 
-const AI_PROGRAM_SET: ReadonlySet<string> = new Set(AI_PROGRAMS);
-
-/** Maps any stored pairing client id to its closed-list program value, or "other". */
 export const aiProgramOf = (client: string | null | undefined): AiProgram =>
-  client && AI_PROGRAM_SET.has(client) ? (client as AiProgram) : "other";
+  AI_PROGRAMS.find((each) => each === client) ?? "other";
 
-/** Maps a duration in milliseconds to its closed-list seconds band. */
 export function durationBand(durationMs: number): DurationBand {
   const seconds = Math.max(0, durationMs) / 1000;
   if (seconds < 5) return "under_5";
@@ -290,7 +279,6 @@ export function durationBand(durationMs: number): DurationBand {
   return "over_300";
 }
 
-/** Maps a sentence count to its closed-list band. */
 export function sentenceBand(sentences: number): SentenceBand {
   if (sentences <= 0) return "0";
   if (sentences <= 5) return "1_5";
@@ -389,7 +377,7 @@ export const USAGE_EVENTS = {
   folder_linked: {},
   /** The User ran Organize: on how many Documents, whether on all of them, and the kind of model. */
   organize_run: { documents: count, all: flag, model: oneOf(ORGANIZE_MODELS) },
-  /** The User exported a Mind: the format, and whether Questions were included. */
+  /** The User exported a Mind or their own AI saved a Word file (`save_as_word`): the format, and whether Questions were included. */
   mind_exported: { format: oneOf(EXPORT_FORMATS), questions: flag },
   /**
    * An Answer used a Connector, once per Connector and Answer: whether it is
@@ -407,9 +395,9 @@ export const USAGE_EVENTS = {
   },
   /** The User opened a Settings page. */
   settings_page_viewed: { page: oneOf(SETTINGS_PAGES) },
-  /** The User connected one of their own AI programs (#4048). */
-  ai_connected: { program: oneOf(AI_PROGRAMS), first: flag },
-  /** An own-AI request ended: where, which program, how it ended, duration band, and what it wrote (#4048). */
+  /** The User set up a connection for one of their own AI programs. */
+  ai_connected: { program: oneOf(AI_PROGRAMS) },
+  /** An own-AI request ended (for an outside AI, a run of Tool calls with no gap over two minutes). */
   ai_request_ended: {
     where: oneOf(AI_REQUEST_PLACES),
     program: oneOf(AI_PROGRAMS),
@@ -419,24 +407,24 @@ export const USAGE_EVENTS = {
     made_note: flag,
     carried_citations: flag,
   },
-  /** A User-started check run ended: how it started, which program, banded size/duration, outcome, and verdict counts (#4048). */
+  /** A User-started check run ended: sentence count and all five verdict counts are banded (#4048). */
   check_run: {
     started_by: oneOf(CHECK_STARTED_BY),
     program: oneOf(CHECK_PROGRAMS),
     sentences: oneOf(SENTENCE_BANDS),
     outcome: oneOf(CHECK_OUTCOMES),
     duration: oneOf(DURATION_BANDS),
-    supported: count,
-    contradicted: count,
-    unsupported: count,
-    not_found: count,
-    not_checked: count,
+    supported: oneOf(SENTENCE_BANDS),
+    contradicted: oneOf(SENTENCE_BANDS),
+    unsupported: oneOf(SENTENCE_BANDS),
+    not_found: oneOf(SENTENCE_BANDS),
+    not_checked: oneOf(SENTENCE_BANDS),
   },
-  /** The User opened a check mark's card to read its verdict (#4048). */
+  /** The User read a check mark's card (shown for two seconds, once per mark in a window session). */
   check_mark_opened: {},
-  /** The User applied a fix from a check result (#4048). */
+  /** A fix from a check result landed and was saved. */
   check_fix_applied: {},
-  /** An AI handed over a file to the Library (#4048). Word files saved via `save_as_word` are covered by `mind_exported`. */
+  /** An AI handed over a file to the Library; `save_as_word` is covered by `mind_exported`. */
   file_handed_over: {
     kind: oneOf(HANDED_FILE_KINDS),
     from: oneOf(AI_REQUEST_PLACES),

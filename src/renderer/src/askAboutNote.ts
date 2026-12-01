@@ -22,7 +22,6 @@ import {
   useNoteAsks,
 } from "./ownAiInNote";
 import { useAppStore } from "./store";
-import { recordUsage } from "./usage";
 
 /** What a fix asks, in the words the User would type: the sentence, what the check found, the quote. */
 export function fixRequestWords(sentences: readonly AskedSentence[], language: Language): string {
@@ -110,14 +109,8 @@ export function askToFix(
   sentences: AskedSentence[],
 ): Promise<boolean> {
   const ask: AgentAsk = { kind: "fix", sentences };
-  const record = (started: Promise<boolean>) =>
-    started.then((ok) => {
-      if (ok) recordUsage({ event: "check_fix_applied", fields: {} });
-      return ok;
-    });
   // A Note that checks a handed-over file is fixed in that file, which only its own request names.
-  if (!noteAskShownNow(mindId) || checksHandedFile(mindId))
-    return record(askAgent(agent, mindId, ask));
+  if (!noteAskShownNow(mindId) || checksHandedFile(mindId)) return askAgent(agent, mindId, ask);
   const asked: NoteAsked = {
     words: fixRequestWords(sentences, mindTextLanguageOf(state)),
     quote: "",
@@ -135,5 +128,5 @@ export function askToFix(
       ],
     },
   }));
-  return record(sendInNote(mindId, asked, () => askAgent(agent, mindId, ask)));
+  return sendInNote(mindId, asked, () => askAgent(agent, mindId, ask));
 }

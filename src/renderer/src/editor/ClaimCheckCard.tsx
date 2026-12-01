@@ -178,6 +178,7 @@ import {
   keepFocusInside,
   returnAtEnds,
 } from "./cardFocus";
+import { useRecordCheckMarkDwell } from "./checkMarkDwell";
 import { useCardPlace } from "./checkPlace";
 import type { NumberedCitation } from "./citationNumbers";
 import { useReadableQuote } from "./citationScan";
@@ -338,6 +339,7 @@ export const ClaimMark = memo(function ClaimMark({
   const place = useCardPlace(mindId);
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const pinned = useChecks((store) => store.openClaim[place] === id);
+  const automaticOpen = useChecks((store) => store.openClaimAutomatic[place] === true);
   const peeking = useChecks((store) => store.peekingClaim[place] === id);
   const requestedFocus = useChecks((store) => store.focusClaim[place] === id);
   /** Shown only because of the keyboard's focus: no pointer and no pin asks for it (#3102). */
@@ -353,6 +355,11 @@ export const ClaimMark = memo(function ClaimMark({
   /** Whether the card was opened with the keyboard, whose Esc gives the caret back (#1762). */
   const openedByKeyboard = useRef(false);
   const open = claim.kind !== "chart" && (pinned || peeking);
+  useRecordCheckMarkDwell({
+    markId: id,
+    open: open && button !== null,
+    eligible: !(pinned && automaticOpen),
+  });
   // An open card follows every change to the Note, so what it offers is for the sentence as it is.
   useEditorState({
     editor: open ? editor : null,
@@ -624,7 +631,6 @@ export const ClaimMark = memo(function ClaimMark({
           // A focus that came back shows no card: Space or Enter shows it, and goes in.
           hold("focus", true, true);
           setClaimFocus(place, id);
-          if (!pinned) recordUsage({ event: "check_mark_opened", fields: {} });
           sawCheck();
         }}
         onKeyUp={(event) => {

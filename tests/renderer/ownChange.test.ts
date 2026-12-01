@@ -41,7 +41,12 @@ const { recordAiUse, saveCheckpoint } = vi.hoisted(() => ({
   saveCheckpoint: vi.fn(() => Promise.resolve(undefined)),
 }));
 vi.mock("../../src/renderer/src/core", () => ({
-  core: { recordAiUse, saveCheckpoint, checkSentences: () => Promise.resolve({ kind: "checked" }) },
+  core: {
+    recordAiUse,
+    saveCheckpoint,
+    recordUsage: () => Promise.resolve(),
+    checkSentences: () => Promise.resolve({ kind: "checked" }),
+  },
 }));
 const edits = vi.hoisted(() => ({ pending: {} as Record<string, unknown> }));
 vi.mock("../../src/renderer/src/editWithAi", () => ({

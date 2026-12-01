@@ -142,6 +142,8 @@ export interface OwnAiChecksOptions {
   titleOf(mindId: string): string;
   /** Clock in milliseconds, for `check_run` duration bands (#4048); defaults to `Date.now`. */
   clock?(): number;
+  /** Whether usage data is being collected right now, checked at start and finish (#4048). */
+  usageEnabled?(): boolean;
   /** Called when a button-started check settles, for `check_run` usage data (#4048). */
   onCheckRun?(fields: UsageEventFields<"check_run">): void;
   lifetime: AbortSignal;
@@ -176,6 +178,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   >();
   /** A press still deciding how the check goes, by Note: a second press waits for its answer. */
   const pressing = new Map<string, Promise<OwnAiCheckStart>>();
+  const activeUsage = new Set<() => void>();
   let launched = 0;
 
   /**
@@ -300,6 +303,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const clock = options.clock ?? Date.now;
     const startedAtMs = clock();
     const verdicts = createCheckVerdictTracker();
+    let trackUsage = options.usageEnabled?.() ?? true;
+    const dropUsage = () => {
+      trackUsage = false;
+    };
+    if (trackUsage) activeUsage.add(dropUsage);
     let over = false;
     const stopped = () => signal.aborted || over;
     const at = new Date().toISOString();
@@ -418,6 +426,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
 
     async function finish(): Promise<void> {
       over = true;
+      activeUsage.delete(dropUsage);
       offReach();
       await Promise.all([...runGrants].map(endGrant));
       runGrants.clear();
@@ -465,7 +474,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           told({ kind: "link" });
         } else {
           options.log.warn("agents.ownCheckEnded", { problem: outcome.problem ?? "failed" });
-          if (!options.lifetime.aborted) {
+          if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
             options.onCheckRun?.(
               checkRunFields({
                 startedBy: "button",
@@ -480,7 +489,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         }
         return;
       }
-      if (!options.lifetime.aborted) {
+      if (trackUsage && !options.lifetime.aborted && (options.usageEnabled?.() ?? true)) {
         options.onCheckRun?.(
           checkRunFields({
             startedBy: "button",
@@ -640,6 +649,10 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     },
     stopReply(turnId: string): void {
       running.get(replyTargetId(turnId))?.stop.abort();
+    },
+    clearUsage(): void {
+      for (const drop of activeUsage) drop();
+      activeUsage.clear();
     },
   };
 }

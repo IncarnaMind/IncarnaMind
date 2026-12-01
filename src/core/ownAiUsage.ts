@@ -1,7 +1,6 @@
 /**
- * Usage tracking for the User's own-AI path (#4048): verdict counting across check runs and
- * grouping outside-agent MCP calls into `ai_request_ended` and `check_run` events. Every value
- * emitted belongs to a closed list, a count or a flag — never names, paths, titles or text.
+ * Verdict counting and outside-agent MCP call grouping for own-AI usage events (#4048).
+ * Nothing is held in memory while usage data is off, and turning it off or quitting drops all held state.
  */
 import type {
   AgentActivity,
@@ -52,38 +51,39 @@ export interface CheckReportUsage {
   unkept: number;
 }
 
-/** Classifies a landed `ClaimCheckResult` into its usage-event verdict bucket. */
+function verdictKindFrom(
+  state: string,
+  unsupportedWord?: string | null,
+): Exclude<CheckVerdictKind, "nothing_to_check"> {
+  if (state === "supported") return "supported";
+  if (state === "contradicted") return "contradicted";
+  if (state === "unsupported") {
+    return unsupportedWord === "not-found" ? "not_found" : "unsupported";
+  }
+  return "not_checked";
+}
+
 export function verdictKindOf(
   result: ClaimCheckResult,
 ): Exclude<CheckVerdictKind, "nothing_to_check"> {
-  if (result.verdict === "supported") return "supported";
-  if (result.verdict === "contradicted") return "contradicted";
-  if (result.verdict === "not-checked") return "not_checked";
-  return result.unsupported?.word === "not-found" ? "not_found" : "unsupported";
+  return verdictKindFrom(
+    result.verdict,
+    result.verdict === "unsupported" ? result.unsupported?.word : null,
+  );
 }
 
-/** Summarises stored check marks of one run into `check_run` verdict counts. */
 export function verdictSummaryOfMarks(
   marks: readonly { check: Pick<ClaimCheckBasis, "id" | "state" | "unsupported"> }[],
 ): CheckVerdictSummary {
   const tracker = createCheckVerdictTracker();
   for (const { check } of marks) {
-    const verdict: CheckVerdictKind =
-      check.state === "supported"
-        ? "supported"
-        : check.state === "contradicted"
-          ? "contradicted"
-          : check.state === "unsupported"
-            ? check.unsupported?.word === "not-found"
-              ? "not_found"
-              : "unsupported"
-            : "not_checked";
-    tracker.record([{ id: check.id, verdict }]);
+    tracker.record([
+      { id: check.id, verdict: verdictKindFrom(check.state, check.unsupported?.word) },
+    ]);
   }
   return tracker.summary();
 }
 
-/** Counts distinct sentences checked in one run without double-counting retried sentences. */
 export function createCheckVerdictTracker() {
   const bySentence = new Map<string, CheckVerdictKind>();
   let extraUnkept = 0;
@@ -122,7 +122,6 @@ export function createCheckVerdictTracker() {
 
 export type CheckVerdictTracker = ReturnType<typeof createCheckVerdictTracker>;
 
-/** Builds a `check_run` event payload from a completed check's summary. */
 export function checkRunFields(input: {
   startedBy: CheckStartedBy;
   program: CheckProgram;
@@ -136,11 +135,11 @@ export function checkRunFields(input: {
     sentences: sentenceBand(input.verdicts.totalSentences),
     outcome: input.outcome,
     duration: durationBand(input.durationMs),
-    supported: input.verdicts.supported,
-    contradicted: input.verdicts.contradicted,
-    unsupported: input.verdicts.unsupported,
-    not_found: input.verdicts.not_found,
-    not_checked: input.verdicts.not_checked,
+    supported: sentenceBand(input.verdicts.supported),
+    contradicted: sentenceBand(input.verdicts.contradicted),
+    unsupported: sentenceBand(input.verdicts.unsupported),
+    not_found: sentenceBand(input.verdicts.not_found),
+    not_checked: sentenceBand(input.verdicts.not_checked),
   };
 }
 
@@ -152,7 +151,6 @@ const REFUSED_TURN_PROBLEMS: ReadonlySet<NoteTurnProblem> = new Set([
   "beyond-reach",
 ]);
 
-/** Maps a Note conversation turn's ending state and problem to `ai_request_ended.outcome`. */
 export function conversationRequestOutcome(
   state: "landed" | "stopped" | "failed",
   problem: NoteTurnProblem | null,
@@ -162,7 +160,6 @@ export function conversationRequestOutcome(
   return problem !== null && REFUSED_TURN_PROBLEMS.has(problem) ? "refused" : "failed";
 }
 
-/** Tools an outside agent calls purely in service of an active check run. */
 const CHECK_HELPER_TOOLS: ReadonlySet<AgentToolName> = new Set([
   "search",
   "read_passages",
@@ -170,8 +167,8 @@ const CHECK_HELPER_TOOLS: ReadonlySet<AgentToolName> = new Set([
   "run_analysis",
 ]);
 
-/** Idle gap after which an outside agent's MCP call burst settles as one request. */
-const DEFAULT_OUTSIDE_IDLE_MS = 15_000;
+/** Two minutes without a Tool call ends an outside AI's request run (#4048). */
+export const DEFAULT_OUTSIDE_IDLE_MS = 120_000;
 
 export interface OutsideCallInfo {
   pairingId: string;
@@ -183,7 +180,8 @@ export interface OutsideCallInfo {
   mindId: string | null;
   isContinuation?: boolean;
   askedCheckHolds?: boolean;
-  nothingLeftToCheck?: boolean;
+  /** True only when `check_mind_yourself` handed sentences over to be judged, not when reading results. */
+  handedSentences?: boolean;
   checkReport?: CheckReportUsage;
 }
 
@@ -212,11 +210,8 @@ interface OutsideCheck {
   nothingLeft: boolean;
 }
 
-/**
- * Tracks MCP tool bursts and check runs from outside agents (`grant === undefined`) so they
- * emit `ai_request_ended` and `check_run` events without flooding on every single search call.
- */
 export function createOutsideAiUsageTracker(options: {
+  enabled(): boolean;
   record(event: UsageEvent): void;
   now(): number;
   idleMs?: number;
@@ -239,6 +234,7 @@ export function createOutsideAiUsageTracker(options: {
     if (!burst) return;
     if (burst.timer !== null) clearTimeout(burst.timer);
     bursts.delete(pairingId);
+    if (!options.enabled()) return;
     const outcome: AiRequestOutcome = burst.anyDone
       ? "answered"
       : burst.anyRefused
@@ -262,6 +258,7 @@ export function createOutsideAiUsageTracker(options: {
     const active = checks.get(key);
     if (!active) return;
     checks.delete(key);
+    if (!options.enabled()) return;
     if (extraUnkept > 0) active.verdicts.addUnkept(extraUnkept);
     options.record({
       event: "check_run",
@@ -284,6 +281,7 @@ export function createOutsideAiUsageTracker(options: {
 
   return {
     onCall(info: OutsideCallInfo): void {
+      if (!options.enabled()) return;
       const now = options.now();
       const startedAt = Math.max(0, now - Math.max(0, info.durationMs));
       const program = aiProgramOf(info.client);
@@ -294,58 +292,51 @@ export function createOutsideAiUsageTracker(options: {
         if (info.tool === "check_mind_yourself") {
           if (info.outcome !== "done") return;
           const existing = checks.get(key);
-          if (!existing) {
-            checks.set(key, {
-              pairingId: info.pairingId,
-              mindId: info.mindId,
-              startedBy: info.askedCheckHolds ? "button" : "outside_agent",
-              program,
-              startedAt,
-              lastActivityAt: now,
-              verdicts: createCheckVerdictTracker(),
-              hadReport: false,
-              nothingLeft: info.nothingLeftToCheck === true,
-            });
+          if (!info.handedSentences) {
+            if (existing) {
+              existing.lastActivityAt = now;
+              existing.nothingLeft = true;
+              return;
+            }
+            // Reading already-checked results without an active check belongs to normal Q&A, not check_run.
           } else {
-            existing.lastActivityAt = now;
-            if (info.nothingLeftToCheck === true) existing.nothingLeft = true;
+            if (!existing) {
+              checks.set(key, {
+                pairingId: info.pairingId,
+                mindId: info.mindId,
+                startedBy: info.askedCheckHolds ? "button" : "outside_agent",
+                program,
+                startedAt,
+                lastActivityAt: now,
+                verdicts: createCheckVerdictTracker(),
+                hadReport: false,
+                nothingLeft: false,
+              });
+            } else {
+              existing.lastActivityAt = now;
+            }
+            return;
+          }
+        } else {
+          if (info.outcome !== "done" || !info.checkReport) return;
+          // Only update checks opened while usage data was enabled; never emit a check begun while off.
+          const active = checks.get(key);
+          if (!active) return;
+          active.lastActivityAt = now;
+          active.hadReport = true;
+          active.verdicts.record(info.checkReport.verdicts);
+          if (info.checkReport.finished) {
+            finishCheck(key, "done", now, info.checkReport.unkept);
           }
           return;
         }
-        // `report_check`
-        if (info.outcome !== "done" || !info.checkReport) return;
-        let active = checks.get(key);
-        if (!active) {
-          active = {
-            pairingId: info.pairingId,
-            mindId: info.mindId,
-            startedBy: info.askedCheckHolds ? "button" : "outside_agent",
-            program,
-            startedAt,
-            lastActivityAt: now,
-            verdicts: createCheckVerdictTracker(),
-            hadReport: false,
-            nothingLeft: false,
-          };
-          checks.set(key, active);
-        }
-        active.lastActivityAt = now;
-        active.hadReport = true;
-        active.verdicts.record(info.checkReport.verdicts);
-        if (info.checkReport.finished) {
-          finishCheck(key, "done", now, info.checkReport.unkept);
-        }
-        return;
       }
 
-      // `check_mind` is tracked directly where `checkMindOutside` settles.
       if (info.tool === "check_mind") return;
 
       // Reading a button-asked check request belongs to that check_run, not a Q&A request burst.
       if (info.tool === "read_request" && info.askedCheckHolds) return;
 
-      // Pure search/read/cite/analysis calls while an outside check is running with no separate
-      // request burst open belong to that check, not a separate Q&A request.
       if (
         !bursts.has(info.pairingId) &&
         hasActiveCheck(info.pairingId) &&
@@ -354,7 +345,6 @@ export function createOutsideAiUsageTracker(options: {
         return;
       }
 
-      // A fresh `read_request` marks the start of a new asked request for this pairing.
       if (info.tool === "read_request" && !info.isContinuation && bursts.has(info.pairingId)) {
         flushBurst(info.pairingId);
       }
@@ -395,26 +385,23 @@ export function createOutsideAiUsageTracker(options: {
       scheduleBurst(info.pairingId, burst);
     },
 
-    /** Called when an `askedChecks` ask expires or stops on repeated refusals. */
     onAskedCheckEnded(
       pairingId: string,
       mindId: string,
       reason: "timeout" | "refused" | undefined,
       unkept = 0,
     ): void {
-      // Normal completion emits from `report_check` with its final verdicts; only abnormal ends flush here.
       if (!reason) return;
       const key = checkKey(pairingId, mindId);
       if (!checks.has(key)) return;
       finishCheck(key, "failed", options.now(), unkept);
     },
 
-    /** Called when a pairing's last outside MCP connection closes or the pairing disconnects. */
     onPairingIdle(pairingId: string): void {
       flushBurst(pairingId);
       for (const [key, active] of [...checks.entries()]) {
         if (active.pairingId !== pairingId) continue;
-        // Button-asked checks stay open while the ask still stands (agent may reconnect).
+        // Button-asked checks stay open while the ask still stands so an agent can reconnect.
         if (active.startedBy === "button") continue;
         finishCheck(
           key,
@@ -436,15 +423,13 @@ export function createOutsideAiUsageTracker(options: {
       }
     },
 
-    flushAll(): void {
-      for (const pairingId of [...bursts.keys()]) flushBurst(pairingId);
-      for (const [key, active] of [...checks.entries()]) {
-        finishCheck(
-          key,
-          active.hadReport || active.nothingLeft ? "done" : "failed",
-          active.lastActivityAt,
-        );
+    /** Drops all held bursts and checks without sending, on disable, local mode, or quit (#4048). */
+    clear(): void {
+      for (const burst of bursts.values()) {
+        if (burst.timer !== null) clearTimeout(burst.timer);
       }
+      bursts.clear();
+      checks.clear();
     },
   };
 }

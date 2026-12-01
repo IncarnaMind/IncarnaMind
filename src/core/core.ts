@@ -1317,25 +1317,28 @@ export function createCore(adapters: CoreAdapters): Core {
     onChange: () => embeddingChanged(),
     accountKey: async (kind) => (await chat.apiKeyOf(kind))?.apiKey ?? null,
   });
+  const onUsageDisabled: (() => void)[] = [];
   // Usage data: only from a copy built to send it, only while the User agrees, never in local mode.
   const usageData = createUsageData({
     settings,
     sender: adapters.usageData,
     localOnly: () => embedding.localOnly(),
+    onDisabled: () => {
+      for (const drop of onUsageDisabled) drop();
+    },
   });
-  const AI_CONNECTED_KEY = "usageData.aiConnected";
   const recordAiConnected = (client: string | null) => {
-    const first = settings.readDeviceValue(AI_CONNECTED_KEY) !== true;
-    if (first) settings.writeDeviceValue(AI_CONNECTED_KEY, true);
     usageData.record({
       event: "ai_connected",
-      fields: { program: aiProgramOf(client), first },
+      fields: { program: aiProgramOf(client) },
     });
   };
   const outsideUsage = createOutsideAiUsageTracker({
+    enabled: () => usageData.isSending(),
     record: (event) => usageData.record(event),
     now: () => (adapters.now?.() ?? new Date()).getTime(),
   });
+  onUsageDisabled.push(() => outsideUsage.clear());
   const modelSpend = createModelSpend({
     db,
     settings,
@@ -3438,6 +3441,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const checks = createChecks({
     repliesOut,
     onRunning: (event) => events.emit("check.running", event),
+    usageEnabled: () => usageData.isSending(),
     onCheckRun: (run) =>
       usageData.record({
         event: "check_run",
@@ -7998,10 +8002,13 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     titleOf: hostedTitleOf,
     clock: () => (adapters.now?.() ?? new Date()).getTime(),
+    usageEnabled: () => usageData.isSending(),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
   });
+  onUsageDisabled.push(() => checks.clearUsage());
+  onUsageDisabled.push(() => ownAiChecks.clearUsage());
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
     db,
@@ -8040,12 +8047,14 @@ export function createCore(adapters: CoreAdapters): Core {
     checksWritten: () => settings.get().user.checkAssistantWrites,
     newId: () => crypto.randomUUID(),
     now,
+    usageEnabled: () => usageData.isSending(),
     onTurnEnded: (fields) => usageData.record({ event: "ai_request_ended", fields }),
     onCheckRun: (fields) => usageData.record({ event: "check_run", fields }),
     lifetime: lifetime.signal,
     log: adapters.log ?? silentLogger,
     ...(adapters.ownAiQuietMs !== undefined && { quietMs: adapters.ownAiQuietMs }),
   });
+  onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
   const claudeCodeInstall = createClaudeCodeInstallController({

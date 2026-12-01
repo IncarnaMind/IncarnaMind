@@ -30,7 +30,9 @@ import {
 } from "../../src/shared/claimChecks";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 
-vi.mock("../../src/renderer/src/core", () => ({ core: {} }));
+vi.mock("../../src/renderer/src/core", () => ({
+  core: { recordUsage: () => Promise.resolve() },
+}));
 vi.mock("../../src/renderer/src/editWithAi", () => ({
   resolveProposalsIn: vi.fn(),
   requestEdit: vi.fn(),

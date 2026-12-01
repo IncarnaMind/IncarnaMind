@@ -46,9 +46,14 @@ type CheckInput = {
   from: { blockId: string; offset: number };
   to: { blockId: string; offset: number };
 };
+const usageCalls = vi.hoisted(() => [] as unknown[]);
 vi.mock("../../src/renderer/src/core", () => ({
   core: {
     recordAiUse: () => Promise.resolve([]),
+    recordUsage: (event: unknown) => {
+      usageCalls.push(event);
+      return Promise.resolve();
+    },
     checkSentences: (input: CheckInput) => {
       checks.asked.push(input);
       checks.answer?.(input);
@@ -514,5 +519,24 @@ describe("Fix the sentence", () => {
 
     expect(askedSentenceOf(editor, claim(editor, "late"))).toMatchObject({ quote: QUOTE });
     expect(askedSentenceOf(editor, claim(editor, "alone"))).not.toHaveProperty("quote");
+  });
+
+  test("records check_fix_applied only when the rewrite lands and not when it fails", async () => {
+    const { editor, doc } = editorWith([
+      {
+        type: "paragraph",
+        attrs: { id: "one" },
+        content: [marked(LATE, contradicted("late", LATE))],
+      },
+    ]);
+    usageCalls.length = 0;
+    edits.rewrite = null;
+    expect(await fixSentence(editor, "mind", doc, claim(editor, "late"))).toBe("not-made");
+    expect(usageCalls).toEqual([]);
+
+    edits.rewrite = "The terminal opened six months later than planned.";
+    answerWith(editor, "supported");
+    expect(await fixSentence(editor, "mind", doc, claim(editor, "late"))).toBe("fixed");
+    expect(usageCalls).toEqual([{ event: "check_fix_applied", fields: {} }]);
   });
 });

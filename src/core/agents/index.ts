@@ -54,7 +54,7 @@ import { checkRunFields, type OutsideAiUsageTracker } from "../ownAiUsage";
 import { earliestRestorable } from "../recentlyDeleted";
 import type { Secrets } from "../secrets";
 import type { Database } from "../storage";
-import { type AiRequestPlace, aiProgramOf, type UsageEventFields } from "../usageEvents";
+import type { AiRequestPlace, UsageEventFields } from "../usageEvents";
 import {
   type AdmittedPairing,
   type AgentAccessDeps,
@@ -748,11 +748,11 @@ export function createAgents(options: AgentsOptions) {
         client: findPairing(info.pairingId)?.client ?? null,
       }),
     onHandedFile: options.onHandedFile,
-    onOutsideMindCheck: ({ pairingId, startedBy, usage }) =>
+    onOutsideMindCheck: ({ startedBy, usage }) =>
       options.onOutsideMindCheck?.(
         checkRunFields({
           startedBy,
-          program: aiProgramOf(findPairing(pairingId)?.client),
+          program: "in-app",
           outcome: usage.outcome,
           durationMs: usage.durationMs,
           verdicts: usage.verdicts,
@@ -1595,7 +1595,7 @@ export function createAgents(options: AgentsOptions) {
     /** Stops listening and closes every connection. Safe to call twice. */
     async close(): Promise<void> {
       if (closed) return;
-      options.outsideUsage?.flushAll();
+      options.outsideUsage?.clear();
       closed = true;
       closing.abort();
       askedChecks.close();

@@ -205,6 +205,10 @@ export interface MindCheckOptions extends RunChecksOptions {
   decision?(service: ExternalService | null): Promise<DecisionReader | null>;
   /** A sentence's reading by that model, in front of its check (#3118). */
   firstReading?: Parameters<typeof readingsFirst>[0];
+  /** Whether usage data is being collected right now, checked at start and finish (#4048). */
+  usageEnabled?(): boolean;
+  /** The core's lifetime: aborts on quit so interrupted checks never emit usage data (#4048). */
+  lifetime?: AbortSignal;
   /** Called when a User-started button `checkMind` finishes, for `check_run` usage data (#4048). */
   onCheckRun?(run: MindCheckUsage): void;
 }
@@ -295,6 +299,7 @@ export function createMindCheck(options: MindCheckOptions) {
    * window that keeps it (#2240).
    */
   const checking = new Map<string, CheckHold>();
+  const activeUsage = new Set<() => void>();
   const { content } = options;
 
   const release = (requestId: string) => {
@@ -1320,12 +1325,19 @@ export function createMindCheck(options: MindCheckOptions) {
           running: true,
         });
       }
+      let trackUsage = reach === undefined && (options.usageEnabled?.() ?? true);
+      const dropUsage = () => {
+        trackUsage = false;
+      };
+      if (trackUsage) activeUsage.add(dropUsage);
       const tracked = options.track(parsed.requestId, parsed.mindId);
       const runStartedAt = options.now().getTime();
       try {
         const result = await check(parsed, tracked.signal, reach, outsideLists);
         if (
-          reach === undefined &&
+          trackUsage &&
+          !options.lifetime?.aborted &&
+          (options.usageEnabled?.() ?? true) &&
           (result.kind === "checked" ||
             result.kind === "cancelled" ||
             result.kind === "failed" ||
@@ -1349,6 +1361,7 @@ export function createMindCheck(options: MindCheckOptions) {
         }
         return result;
       } finally {
+        activeUsage.delete(dropUsage);
         tracked.done();
         const current = checking.get(parsed.mindId);
         if (current?.requestId === parsed.requestId) {
@@ -1377,14 +1390,22 @@ export function createMindCheck(options: MindCheckOptions) {
     ): Promise<OutsideCheck> {
       options.requireMind(mindId);
       const input = { requestId: randomUUID(), mindId, mode: "changed" };
+      let trackUsage = options.usageEnabled?.() ?? true;
+      const dropUsage = () => {
+        trackUsage = false;
+      };
+      if (trackUsage) activeUsage.add(dropUsage);
       const startedAt = options.now().getTime();
       try {
         const result = await windowCheck.checkMind(input, reach, outsideLists);
         const usage: MindCheckUsage | undefined =
-          result.kind === "checked" ||
-          result.kind === "cancelled" ||
-          result.kind === "failed" ||
-          result.kind === "nothing"
+          trackUsage &&
+          !options.lifetime?.aborted &&
+          (options.usageEnabled?.() ?? true) &&
+          (result.kind === "checked" ||
+            result.kind === "cancelled" ||
+            result.kind === "failed" ||
+            result.kind === "nothing")
             ? {
                 outcome:
                   result.kind === "cancelled"
@@ -1406,7 +1427,14 @@ export function createMindCheck(options: MindCheckOptions) {
       } catch (error) {
         if (error instanceof NotAsked) return { asked: false, reason: error.reason };
         throw error;
+      } finally {
+        activeUsage.delete(dropUsage);
       }
+    },
+
+    clearUsage(): void {
+      for (const drop of activeUsage) drop();
+      activeUsage.clear();
     },
   };
 }

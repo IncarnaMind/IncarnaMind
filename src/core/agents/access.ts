@@ -2271,14 +2271,11 @@ interface Done<T> {
   saved?: AgentSavedFile;
   /** The bound its result is fitted to, when not the connection's own: a part's (#3970). */
   bound?: ResultBound;
-  /** Landed verdicts of a `report_check` call, for `check_run` usage tracking (#4048). */
   checkReport?: CheckReportUsage;
-  /** Extra non-content metadata for outside-agent usage tracking (#4048). */
   usageMeta?: {
     mindId?: string | null;
     isContinuation?: boolean;
     askedCheckHolds?: boolean;
-    nothingLeftToCheck?: boolean;
   };
 }
 
@@ -2962,8 +2959,8 @@ export function createAgentAccess(
           ...(usageMeta?.askedCheckHolds !== undefined && {
             askedCheckHolds: usageMeta.askedCheckHolds,
           }),
-          ...(usageMeta?.nothingLeftToCheck !== undefined && {
-            nothingLeftToCheck: usageMeta.nothingLeftToCheck,
+          ...(activity.tool === "check_mind_yourself" && {
+            handedSentences: (activity.count ?? 0) > 0,
           }),
           ...(checkReport && { checkReport }),
         });
@@ -10320,7 +10317,6 @@ export function createAgentAccess(
                 usageMeta: {
                   mindId: mind.id,
                   askedCheckHolds,
-                  nothingLeftToCheck: result.sentences.length === 0,
                 },
               };
             }
@@ -10374,7 +10370,7 @@ export function createAgentAccess(
             count: 0,
             documentIds: read,
             effects: [...effects, READ_DOCUMENTS],
-            usageMeta: { mindId: mind.id, askedCheckHolds, nothingLeftToCheck: true },
+            usageMeta: { mindId: mind.id, askedCheckHolds },
           };
         },
       );
