@@ -228,10 +228,12 @@ function withoutLigatures(needle: string): string {
 }
 
 /**
- * A text's units read as `withoutLigatures` reads a needle: the letters after
- * each ligature's "f" marked `removed`, so offsets still point into the text.
+ * A text's units read as `withoutLigatures` reads a needle: a copy with the
+ * letters after each ligature's "f" marked `removed`, so offsets still point
+ * into the text.
  */
-function unitsWithoutLigatures(units: NormalisedUnit[]): NormalisedUnit[] {
+function unitsWithoutLigatures(read: readonly NormalisedUnit[]): NormalisedUnit[] {
+  const units = read.map((unit) => ({ ...unit }));
   for (let changed = true; changed; ) {
     changed = false;
     const live = units.filter((unit) => !unit.removed);
@@ -296,6 +298,40 @@ function matchUnits(text: string, numbers?: GroupSpaces): NormalisedUnit[] {
   }
   if (numbers) normaliseNumbers(folded, text, numbers);
   return folded;
+}
+
+/**
+ * About how many characters of texts `textUnits` keeps read: their units take about 75 bytes a
+ * character.
+ */
+const KEPT_CHARACTERS = 200_000;
+
+/** Each text's units by how numbers are read in it, the one used last at the end. */
+const keptTexts = new Map<string, Map<GroupSpaces | undefined, readonly NormalisedUnit[]>>();
+let keptCharacters = 0;
+
+/**
+ * `matchUnits` of a text quotes are looked for in, kept for the next quote looked for in it: a
+ * check looks for every sentence's quotes in the same few pages, report after report (#3948).
+ * Shared, so never changed: a reading that marks more units marks a copy.
+ */
+function textUnits(text: string, numbers?: "text"): readonly NormalisedUnit[] {
+  if (text.length > KEPT_CHARACTERS) return matchUnits(text, numbers);
+  const readings =
+    keptTexts.get(text) ?? new Map<GroupSpaces | undefined, readonly NormalisedUnit[]>();
+  keptTexts.delete(text);
+  keptTexts.set(text, readings);
+  const known = readings.get(numbers);
+  if (known) return known;
+  const units = matchUnits(text, numbers);
+  readings.set(numbers, units);
+  keptCharacters += text.length;
+  for (const [oldest, its] of keptTexts) {
+    if (keptCharacters <= KEPT_CHARACTERS) break;
+    keptTexts.delete(oldest);
+    keptCharacters -= oldest.length * its.size;
+  }
+  return units;
 }
 
 /** The quote normalised for matching, as a string: what is looked for in the text's units. */
@@ -533,7 +569,7 @@ export function quoteParts(quote: string): string[] {
  * the first of the same words.
  */
 export function findQuoteOccurrences(text: string, quote: string): TextRange[] {
-  const units = matchUnits(text);
+  const units = textUnits(text);
   const needle = needleOf(quote);
   if (!needle) return [];
   const found: TextRange[] = [];
@@ -563,16 +599,18 @@ function findRead(
   acceptMatch?: MatchOptions["acceptMatch"],
 ): TextRange[] | "ambiguous" | null {
   const shape = withoutLigatureLetters ? withoutLigatures : (needle: string) => needle;
-  const read = withoutLigatureLetters ? unitsWithoutLigatures : (units: NormalisedUnit[]) => units;
+  const read = withoutLigatureLetters
+    ? unitsWithoutLigatures
+    : (units: readonly NormalisedUnit[]) => units;
   if (!numbers)
     return findNeedle(
-      read(matchUnits(text)),
+      read(textUnits(text)),
       shape(needleOf(quote)),
       undefined,
       unique,
       acceptMatch,
     );
-  const units = read(matchUnits(text, "text"));
+  const units = read(textUnits(text, "text"));
   const accept = wholeNumbers(units);
   const grouped = shape(needleOf(quote, "all"));
   const found = findNeedle(units, grouped, accept, unique, acceptMatch);
