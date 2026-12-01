@@ -110,15 +110,8 @@ export function jsonSize(value: object): JsonSize {
   return { ...tokenParts(text), bytes: encoder.encode(text).length };
 }
 
-/**
- * `resultFits` of the JSON texts of `sizes` joined end to end, worked out from their sizes alone
- * (#3948). Their characters are added up before the token estimate rounds, since a sum of each
- * text's rounded estimate can be a token or more over the joined text's.
- */
-export function joinedFits(
-  sizes: readonly JsonSize[],
-  bound: ResultBound = DEFAULT_RESULT_BOUND,
-): boolean {
+/** The size of the JSON texts of `sizes` joined end to end: each count added up (#3948). */
+export function sizesAdded(sizes: readonly JsonSize[]): JsonSize {
   let wide = 0;
   let other = 0;
   let ascii = 0;
@@ -129,6 +122,19 @@ export function joinedFits(
     ascii += size.ascii;
     bytes += size.bytes;
   }
+  return { wide, other, ascii, bytes };
+}
+
+/**
+ * `resultFits` of the JSON texts of `sizes` joined end to end, worked out from their sizes alone
+ * (#3948). Their characters are added up before the token estimate rounds, since a sum of each
+ * text's rounded estimate can be a token or more over the joined text's.
+ */
+export function joinedFits(
+  sizes: readonly JsonSize[],
+  bound: ResultBound = DEFAULT_RESULT_BOUND,
+): boolean {
+  const { wide, other, ascii, bytes } = sizesAdded(sizes);
   const tokens = bound.ceiling ? ceilingOfParts(wide, other, ascii) : tokensOfParts(wide, other);
   return tokens <= bound.tokens && bytes <= bound.bytes;
 }

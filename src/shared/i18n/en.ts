@@ -8934,7 +8934,7 @@ export const en = {
   "agents.read.goneAsked":
     "Deleted or no longer shared since these parts were counted: {names}. Read part 1 again with documentIds that leave them out, and no plan.",
   "agents.read.passageUnknown":
-    "There’s no Passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
+    "There’s no passage “{passageId}” in that Document. Leave passageId out to read the Document from its start, or give a passageId search or read_passages returned.",
   "agents.read.partsOrOne":
     "Read many Documents with folderId or documentIds and part, or one Document with documentId, from or passageId: not both in one call.",
   "agents.read.unread": "Not read: “{document}” ({why}).",

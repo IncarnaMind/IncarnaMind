@@ -246,6 +246,7 @@ import {
   resultFits as resultFitsBound,
   resultSize,
   safeSlice,
+  sizesAdded,
 } from "./resultBound";
 import {
   addCoveredRange,
@@ -2081,13 +2082,6 @@ const ANY_STATE: readonly DocumentState[] = [
   { kind: "next", count: 0, total: 0 },
 ];
 
-const plus = (a: JsonSize, b: JsonSize): JsonSize => ({
-  wide: a.wide + b.wide,
-  other: a.other + b.other,
-  ascii: a.ascii + b.ascii,
-  bytes: a.bytes + b.bytes,
-});
-
 const larger = (a: JsonSize, b: JsonSize): JsonSize => ({
   wide: Math.max(a.wide, b.wide),
   other: Math.max(a.other, b.other),
@@ -3755,8 +3749,8 @@ export function createAgentAccess(
       const next = `${"0".repeat(longest((each) => each.passageId.length))}${PIECE}${longest((each) => each.text.length)}`;
       weighed.push({
         documentId,
-        size: plus(opening, settled),
-        ending: plus(more, jsonSize({ next })),
+        size: sizesAdded([opening, settled]),
+        ending: sizesAdded([more, jsonSize({ next })]),
         passages: windowsOf(passages).map(({ passage, window }) => ({
           passageId: passage.passageId,
           position: passage.position,
@@ -3772,7 +3766,11 @@ export function createAgentAccess(
       handles: handlesSaid(made.cited),
       ...(unread !== null && { unread }),
     });
-    const plan = planParts(weighed, plus(frame, notReadRoom(partialFor(documentIds))), partBound);
+    const plan = planParts(
+      weighed,
+      sizesAdded([frame, notReadRoom(partialFor(documentIds))]),
+      partBound,
+    );
     const segments = new Map<string, number>();
     for (const segment of plan.flat()) {
       segments.set(segment.documentId, (segments.get(segment.documentId) ?? 0) + 1);
