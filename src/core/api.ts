@@ -6203,6 +6203,8 @@ export interface UnreadFile {
   pages: number[];
   /** For "pages" with unread PDF form fields, whose marker needs explaining to the model (#1818). */
   forms?: true;
+  /** For "pages": true when the PDF still holds searchable Passages from other pages (#3995). */
+  partial?: true;
   /** For "parts": what wasn't read; absent for every other reason. */
   parts?: UnreadParts;
 }

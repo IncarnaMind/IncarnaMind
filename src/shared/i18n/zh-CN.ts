@@ -8551,6 +8551,7 @@ export const zhCN = {
     "第 {sentences} 句的修改没有保留：其中含有句中代表引用或数字的占位字符。如需给出修改，请为这句重新交回同样的结论，只写它前后的文字。",
   "agents.check.changeTooLong":
     "第 {sentences} 句的修改没有保留：它比一句话能有的长度更长（{max} 个字符）。如需给出修改，请为这句重新交回同样的结论，只改这一句。",
+  "agents.check.sentenceHeld": "第 {n} 句：“{text}”",
   "agents.check.explainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这篇笔记是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.explainInEnglish":
