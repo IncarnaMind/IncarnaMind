@@ -12,12 +12,6 @@ import { drained, object, processes } from "./agentCommand";
 
 const HAND_OVER_MS = 30_000;
 const MOST_EXPORTED = 4 * 1024 * 1024;
-/**
- * The kinds of sign-in a run may take. An OAuth sign-in's refresh token can turn over on use: a
- * run renewing it would keep the new one in its own store, thrown away after it, and leave the
- * User's OpenCode with a dead one.
- */
-const HANDED_KINDS: ReadonlySet<string> = new Set(["key", "external"]);
 /** OpenCode's own provider, whose free models need no sign-in. */
 const OPENCODE_PROVIDER = "opencode";
 /**
@@ -52,6 +46,51 @@ type Quiet =
 
 const errorCode = (error: unknown) =>
   error instanceof Error && "code" in error ? String(error.code) : "unknown";
+
+const metadataOf = (value: Record<string, unknown>) =>
+  value.metadata !== null && typeof value.metadata === "object" && !Array.isArray(value.metadata)
+    ? { metadata: value.metadata }
+    : {};
+
+/**
+ * An exported sign-in as a run is given it, rebuilt from the fields of OpenCode's own `key` or
+ * `external` credential only, so nothing else an entry carries, a refresh or access token say,
+ * reaches the run. A key's metadata holds its setup form's answers (an Azure resource name),
+ * without which it can't reach its provider. Null for any other kind: an OAuth sign-in's refresh
+ * token can turn over on use, and a run renewing it would keep the new one in its own store,
+ * thrown away after it, and leave the User's OpenCode with a dead one.
+ */
+function handedEntry(entry: Record<string, unknown>): Record<string, unknown> | null {
+  const { id, integrationID, label, active } = entry;
+  const value = object(entry.value);
+  if (
+    typeof id !== "string" ||
+    typeof integrationID !== "string" ||
+    typeof label !== "string" ||
+    typeof active !== "boolean"
+  ) {
+    return null;
+  }
+  if (value.type === "key" && typeof value.key === "string") {
+    return {
+      id,
+      integrationID,
+      label,
+      active,
+      value: { type: "key", key: value.key, ...metadataOf(value) },
+    };
+  }
+  if (value.type === "external" && typeof value.methodID === "string") {
+    return {
+      id,
+      integrationID,
+      label,
+      active,
+      value: { type: "external", methodID: value.methodID, ...metadataOf(value) },
+    };
+  }
+  return null;
+}
 
 /**
  * Runs one of OpenCode's short commands with `input` on its standard input. What it prints on its
@@ -147,11 +186,14 @@ export async function openCodeDatabaseOf(
 
 /**
  * Passes the User's OpenCode sign-in to a check run's own store: `auth export` from the User's
- * store, by its path and with the run's own data and state folders, so its log and anything else
- * it writes stay in the run's; then `auth import` into the run's store. Both run `--standalone`, so
- * neither reaches the User's background service, and the export names no provider: naming one
- * records the folder it runs in as a project in the User's store. OAuth sign-ins are left out.
- * `sealed`: variables all three take on top of the login shell's; `scratch`: the run's folders'.
+ * store, then `auth import` into the run's. The export opens the User's store with their own data
+ * and state folders, as their own next start of OpenCode would: opening it applies OpenCode's
+ * pending migrations, one of which takes in the data folder's legacy `auth.json` once, and run with
+ * any other data folder it would record that one as done with nothing taken in. All three run
+ * `--standalone`, so none reaches the User's background service, and the export names no provider:
+ * naming one records the folder it runs in as a project in the User's store. OAuth sign-ins are
+ * left out. `sealed`: variables all three take on top of the login shell's; `scratch`: the run's
+ * folders, for the import and the list only.
  */
 export async function handOverOpenCodeSignIn(run: {
   path: string;
@@ -167,7 +209,7 @@ export async function handOverOpenCodeSignIn(run: {
   if (run.userStore === null) return { kind: "handed", leftOut: new Map(), reachable };
 
   const exported = await quietly(run.path, ["auth", "export", "--standalone"], {
-    env: { ...run.sealed, ...run.scratch, OPENCODE_DB: run.userStore },
+    env: { ...run.sealed, OPENCODE_DB: run.userStore },
     cwd: run.cwd,
     signal: run.signal,
     timeoutMs,
@@ -189,13 +231,20 @@ export async function handOverOpenCodeSignIn(run: {
     console.warn("OpenCode's auth export printed something other than its sign-ins.");
     return { kind: "failed" };
   }
-  const handed: unknown[] = [];
+  const handed: Record<string, unknown>[] = [];
   const leftOut = new Map<string, string>();
   for (const entry of entries) {
     const each = object(entry);
     const kind = object(each.value).type;
-    if (typeof kind === "string" && HANDED_KINDS.has(kind)) {
-      handed.push(entry);
+    const rebuilt = handedEntry(each);
+    if (rebuilt) {
+      handed.push(rebuilt);
+      continue;
+    }
+    if (kind === "key" || kind === "external") {
+      console.warn(
+        `An OpenCode ${kind} sign-in of a shape OpenCode 2.4.2 doesn't export was left out.`,
+      );
       continue;
     }
     const provider = typeof each.integrationID === "string" ? each.integrationID : "";

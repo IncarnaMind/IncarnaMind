@@ -207,10 +207,18 @@ const oauthFor = (integrationID: string, label = integrationID): Credential => (
     expires: 0,
   },
 });
-/** The User's own OpenCode store, as the stand-in keeps it. */
-const seedUserStore = async (credentials: Credential[]) => {
+/** OpenCode 2.4.2's migration that takes in the data folder's legacy `auth.json`, once. */
+const LEGACY_IMPORT = "20260805200742_import_legacy_credentials";
+/**
+ * The User's own OpenCode store, as the stand-in keeps it: one with no migration pending, or,
+ * `pending`, one an OpenCode older than its legacy import made.
+ */
+const seedUserStore = async (credentials: Credential[], { pending = false } = {}) => {
   await mkdir(dirname(userStorePath()), { recursive: true });
-  await writeFile(userStorePath(), JSON.stringify({ credentials }));
+  await writeFile(
+    userStorePath(),
+    JSON.stringify(pending ? { credentials } : { credentials, migrations: [LEGACY_IMPORT] }),
+  );
 };
 const userStoreNow = async () => {
   const path = userStorePath();
@@ -528,20 +536,26 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
       { integrationID: "deepseek", type: "key", keyHash: sha256(MARKER_KEY) },
     ]);
 
-    // The export reads the User's store by its path, sealed as the check is, in the run's own
-    // folders, naming no provider; the import takes the key on its standard input.
+    // The export opens the User's store by its path with their own data and state folders, as
+    // their own OpenCode would, sealed as the check is, in the run's working folder, naming no
+    // provider; the import takes the key on its standard input, in the run's own folders.
     const [exported, imported] = await authSteps();
     expect(exported).toMatchObject({
       step: "export",
       OPENCODE_DB: userStorePath(),
+      XDG_DATA_HOME: shell.XDG_DATA_HOME,
       OPENCODE_DISABLE_PROJECT_CONFIG: "1",
       OPENCODE_DISABLE_CLAUDE_CODE: "1",
     });
-    expect(String(exported?.XDG_DATA_HOME)).toContain("incarnamind-opencode-check-");
-    expect(String(exported?.XDG_STATE_HOME)).toContain("incarnamind-opencode-check-");
+    const exportStart = starts.find((each) => each.args[1] === "export");
+    expect(Object.keys(exportStart?.env ?? {})).not.toContain("XDG_DATA_HOME");
+    expect(Object.keys(exportStart?.env ?? {})).not.toContain("XDG_STATE_HOME");
+    expect(String(exported?.XDG_STATE_HOME)).not.toContain("incarnamind-opencode-check-");
     expect(String(exported?.cwd)).toContain("incarnamind-opencode-check-");
     expect(String(exported?.configContent)).toContain('"default_agent":"incarnamind_check"');
     expect(imported).toMatchObject({ step: "import", OPENCODE_DB: env.OPENCODE_DB });
+    expect(String(imported?.XDG_DATA_HOME)).toContain("incarnamind-opencode-check-");
+    expect(String(imported?.XDG_STATE_HOME)).toContain("incarnamind-opencode-check-");
     expect(await jsonFile<Record<string, unknown>>("auth-imported.jsonl")).toMatchObject({
       fromFile: false,
     });
@@ -565,6 +579,102 @@ describe("OpenCode sealed background Check runner (#3967)", () => {
     expect(lines.join("\n")).not.toContain(MARKER_KEY);
     expect(JSON.stringify(starts)).not.toContain(MARKER_KEY);
     expect(JSON.stringify(end)).not.toContain(MARKER_KEY);
+  });
+
+  // protects=a User whose OpenCode store was made before its legacy import gets from a check what their own next start of OpenCode would give them: their auth.json's key taken into their own store from their own data folder, and handed to the check, with nothing of the check's left in their data folder and their auth.json as it was (#3967); fails_when=the export opens the User's store with the run's data folder, so the migration is recorded as done with nothing taken in and their OpenCode then shows them signed out
+  it("a store made before OpenCode's legacy import takes in the User's own auth.json, as their own OpenCode would", async () => {
+    await seedUserStore([], { pending: true });
+    const legacyPath = join(shell.XDG_DATA_HOME, "opencode", "auth.json");
+    const legacy = JSON.stringify({ deepseek: { type: "api", key: MARKER_KEY } });
+    await writeFile(legacyPath, legacy);
+    const dataFolder = dirname(userStorePath());
+    const besideBefore = (await readdir(dataFolder, { recursive: true })).sort();
+    const lines = consoleLines();
+    await mode("check-ok");
+
+    const end = await makeOwnAi().run({
+      client: "opencode",
+      server: SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check note mind-1",
+      signal: new AbortController().signal,
+    });
+
+    expect(end).toEqual({ kind: "finished", reply: "Checked." });
+    const store = JSON.parse(await readFile(userStorePath(), "utf8")) as {
+      credentials: Credential[];
+      migrations: string[];
+    };
+    expect(store.migrations).toEqual([LEGACY_IMPORT]);
+    expect(store.credentials.map(({ integrationID, value }) => ({ integrationID, value }))).toEqual(
+      [{ integrationID: "deepseek", value: { type: "key", key: MARKER_KEY } }],
+    );
+    expect(await jsonFile<Record<string, unknown>>("legacy-auth-read.jsonl")).toEqual({
+      path: legacyPath,
+    });
+    expect((await jsonFile<Record<string, unknown>>("env.json")).credentials).toEqual([
+      { integrationID: "deepseek", type: "key", keyHash: sha256(MARKER_KEY) },
+    ]);
+    expect((await readdir(dataFolder, { recursive: true })).sort()).toEqual(besideBefore);
+    expect(await readFile(legacyPath, "utf8")).toBe(legacy);
+    expect(await readdir(scratchRoot)).toEqual([]);
+    expect(await filesHolding(MARKER_KEY)).toEqual([legacyPath]);
+    expect(lines.join("\n")).not.toContain(MARKER_KEY);
+  });
+
+  // protects=a run is given only a key's or an external sign-in's own fields, whatever else the User's store kept beside them (#3967); fails_when=an entry typed key that also carries a refresh or access token passes it on to the run's store
+  it("hands each sign-in over rebuilt from its own fields only", async () => {
+    await seedUserStore([
+      {
+        ...keyFor("deepseek"),
+        stray: "kept-beside",
+        value: {
+          type: "key",
+          key: MARKER_KEY,
+          refresh: `refresh-${MARKER_KEY}`,
+          access: `access-${MARKER_KEY}`,
+          expires: 0,
+        },
+      } as Credential,
+      {
+        id: "cred_azure_external",
+        integrationID: "azure",
+        label: "Azure CLI",
+        active: true,
+        value: {
+          type: "external",
+          methodID: "azure-cli",
+          metadata: { resourceName: "checks" },
+          access: `access-${MARKER_KEY}`,
+        },
+      },
+    ]);
+    await mode("check-ok");
+
+    const end = await makeOwnAi().run({
+      client: "opencode",
+      server: SERVER,
+      tools: CHECK_RUN_TOOLS,
+      instructions: INSTRUCTIONS,
+      prompt: "Check note mind-1",
+      signal: new AbortController().signal,
+    });
+
+    expect(end).toEqual({ kind: "finished", reply: "Checked." });
+    const entry = ["active", "id", "integrationID", "label", "value"];
+    expect(await jsonFile<Record<string, unknown>>("auth-imported.jsonl")).toEqual({
+      fromFile: false,
+      came: [
+        { integrationID: "deepseek", type: "key", keyHash: sha256(MARKER_KEY) },
+        { integrationID: "azure", type: "external", keyHash: null },
+      ],
+      fields: [
+        { entry, value: ["key", "type"] },
+        { entry, value: ["metadata", "methodID", "type"] },
+      ],
+    });
+    expect(await readdir(scratchRoot)).toEqual([]);
   });
 
   it.each([

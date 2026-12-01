@@ -303,8 +303,10 @@ if (args[0] === "debug" && args[1] === "agents") {
 }
 
 // OpenCode 2's sign-in store (#3967): its database, at OPENCODE_DB or else the data folder's
-// opencode.db, keeps the credentials (here as JSON, under "credentials"). A database opened for the
-// first time takes in the data folder's legacy auth.json, as OpenCode's one-time migration does.
+// opencode.db, keeps the credentials (here as JSON, under "credentials") and the migrations it has
+// applied. Opening one that hasn't applied 20260805200742_import_legacy_credentials, a new one or
+// one an older OpenCode made, takes in the data folder's legacy auth.json, keys of integrations it
+// already holds aside, and records the migration as done, as OpenCode 2.4.2's does.
 // What the fake notes beside its mode file names what came, never a key.
 const ENV_KEYS = {
   ANTHROPIC_API_KEY: "anthropic",
@@ -322,32 +324,62 @@ const readStore = (path) => {
     return {};
   }
 };
+const LEGACY_IMPORT = "20260805200742_import_legacy_credentials";
+const legacyValue = (value) => {
+  if (value?.type === "api" && typeof value.key === "string") {
+    return { type: "key", key: value.key, ...(value.metadata ? { metadata: value.metadata } : {}) };
+  }
+  if (value?.type === "wellknown" && typeof value.token === "string") {
+    return { type: "key", key: value.token };
+  }
+  if (value?.type === "oauth") return { ...value, methodID: "oauth" };
+  return null;
+};
+const legacyCredentials = () => {
+  const legacy = join(signInDataDir(), "auth.json");
+  if (!existsSync(legacy)) return [];
+  appendBeside("legacy-auth-read.jsonl", { path: legacy });
+  try {
+    return Object.entries(JSON.parse(readFileSync(legacy, "utf8"))).flatMap(
+      ([integrationID, raw]) => {
+        const value = legacyValue(raw);
+        return value
+          ? [
+              {
+                id: `cred_legacy_${integrationID}`,
+                integrationID,
+                label: integrationID,
+                active: true,
+                value,
+              },
+            ]
+          : [];
+      },
+    );
+  } catch {
+    // A legacy file OpenCode can't read imports nothing.
+    return [];
+  }
+};
 const openCredentialStore = () => {
   const path = credentialStore();
-  if (!existsSync(path)) {
-    const legacy = join(signInDataDir(), "auth.json");
-    let credentials = [];
-    if (existsSync(legacy)) {
-      appendBeside("legacy-auth-read.jsonl", { path: legacy });
-      try {
-        credentials = Object.entries(JSON.parse(readFileSync(legacy, "utf8"))).map(
-          ([integrationID, value]) => ({
-            id: `cred_legacy_${integrationID}`,
-            integrationID,
-            label: integrationID,
-            active: true,
-            value,
-          }),
-        );
-      } catch {
-        // A legacy file OpenCode can't read imports nothing.
-      }
-    }
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, JSON.stringify({ credentials }));
-  }
-  const store = readStore(path);
-  return { path, store, credentials: Array.isArray(store.credentials) ? store.credentials : [] };
+  const made = existsSync(path);
+  const store = made ? readStore(path) : {};
+  const migrations = Array.isArray(store.migrations) ? store.migrations : [];
+  const credentials = Array.isArray(store.credentials) ? store.credentials : [];
+  if (made && migrations.includes(LEGACY_IMPORT)) return { path, store, credentials };
+  const held = new Set(credentials.map((each) => each.integrationID));
+  const migrated = {
+    ...store,
+    credentials: [
+      ...credentials,
+      ...legacyCredentials().filter((each) => !held.has(each.integrationID)),
+    ],
+    migrations: [...migrations, LEGACY_IMPORT],
+  };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(migrated));
+  return { path, store: migrated, credentials: migrated.credentials };
 };
 const keyHash = (value) =>
   typeof value?.key === "string" ? createHash("sha256").update(value.key).digest("hex") : null;
@@ -409,7 +441,14 @@ if (args[0] === "auth") {
     const ids = new Set(credentials.map((each) => each.id));
     const added = given.filter((each) => !ids.has(each.id));
     writeFileSync(path, JSON.stringify({ ...store, credentials: [...credentials, ...added] }));
-    appendBeside("auth-imported.jsonl", { fromFile: file !== undefined, came: whatCame(added) });
+    appendBeside("auth-imported.jsonl", {
+      fromFile: file !== undefined,
+      came: whatCame(added),
+      fields: added.map((each) => ({
+        entry: Object.keys(each).sort(),
+        value: Object.keys(each.value ?? {}).sort(),
+      })),
+    });
     console.error(`Imported ${added.length} credentials`);
     process.exit(0);
   }
