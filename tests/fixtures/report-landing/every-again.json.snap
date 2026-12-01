@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task1>",
-      "how": "#9c986aae27f607c0 (16867)",
+      "how": "#6eae47dfc7a3eb67 (16180)",
       "sentences": [
         {
           "n": 1,
@@ -218,7 +218,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task2>",
-      "how": "#9c986aae27f607c0 (16867)",
+      "how": "#6eae47dfc7a3eb67 (16180)",
       "sentences": [
         {
           "n": 1,
@@ -240,7 +240,15 @@
       "marked": 2,
       "unconfirmed": [],
       "unreported": [],
-      "next": null
+      "next": null,
+      "task": "<task3>",
+      "how": "Judge these sentences by the rules this check gave you. If those rules are no longer in front of you, call `check_mind_yourself`, which returns them with these sentences.",
+      "sentences": [
+        {
+          "n": 3,
+          "text": "Neap tides rise 1 metre at the harbour."
+        }
+      ]
     }
   },
   {
@@ -426,7 +434,7 @@
       "mindId": "<id1>",
       "title": "Harbour notes",
       "task": "<task3>",
-      "how": "#9c986aae27f607c0 (16867)",
+      "how": "#6eae47dfc7a3eb67 (16180)",
       "sentences": [
         {
           "n": 3,

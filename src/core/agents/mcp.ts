@@ -746,7 +746,7 @@ export function createAgentServer(
         "Hand back results for check_mind_yourself's sentences. IncarnaMind confirms each Citation or run and marks the Note; supported or contradicted with neither, or library unsettled, is marked Not checked. For sentences needing a look, the User sees quotes that say otherwise and any change you give.",
       inputSchema: z.object({
         mindId: z.string(),
-        task: z.string().describe("The task check_mind_yourself gave."),
+        task: z.string().describe("The task the sentences came with."),
         results: z.array(
           z.object({
             n: z.number().int(),
@@ -828,6 +828,7 @@ export function createAgentServer(
           .describe("The note's next sentences to judge."),
         passages: z.array(checkPassage).optional().describe(GIVEN_PASSAGES),
         left: z.number().optional().describe(LEFT_TO_GIVE),
+        how: z.string().optional(),
         sheets: z
           .array(z.string())
           .optional()
@@ -840,6 +841,8 @@ export function createAgentServer(
           .min(0)
           .optional()
           .describe("Pass as sheetsFrom to read remaining sheet parts."),
+        notRead,
+        more: z.string().optional(),
       }),
       // It marks the Note's sentences and changes none of its words; nothing goes to a model.
       annotations: {

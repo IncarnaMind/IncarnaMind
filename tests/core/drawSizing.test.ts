@@ -378,9 +378,23 @@ describe("a Note's draw sizes each sentence as its task built whole (#3948)", ()
       }
       expect(tooLong.length).toBeGreaterThan(1);
 
-      const given = new Map<number, Sentence>();
-      for (let next = first; next.sentences.length > 0; next = await draw()) {
-        for (const each of next.sentences) given.set(each.n, each);
+      // A later task numbers its sentences and frames afresh, so each is known by the rest of what
+      // it is given (#3948), and a sentence's result stands for each that says the same.
+      const shown = ({ n: _n, frame: _frame, ...rest }: Sentence) => JSON.stringify(rest);
+      const sized = new Set(sentences.map(shown));
+      const given = new Set<string>();
+      // A draw with no sentence but `more` gave the rules alone, the next too long beside them.
+      for (
+        let next = first;
+        next.sentences.length > 0 || next.more !== undefined;
+        next = await draw()
+      ) {
+        if (next.sentences.length === 0) continue;
+        for (const each of next.sentences) {
+          // What was sized of each sentence is what the agent is given of it.
+          expect(sized.has(shown(each))).toBe(true);
+          given.add(each.text);
+        }
         const reported = structured<{ unreported: number[] }>(
           await agent.callTool({
             name: "report_check",
@@ -393,12 +407,9 @@ describe("a Note's draw sizes each sentence as its task built whole (#3948)", ()
         );
         expect(reported.unreported).toEqual([]);
       }
-      expect(sentences.map((each) => each.n).filter((n) => !given.has(n))).toEqual(tooLong);
-      // What was sized of each sentence is what the agent is given of it.
-      for (const sentence of sentences) {
-        const sent = given.get(sentence.n);
-        if (sent) expect(JSON.stringify(sentence)).toBe(JSON.stringify(sent));
-      }
+      expect(given).toEqual(
+        new Set(sentences.filter((each) => !tooLong.includes(each.n)).map((each) => each.text)),
+      );
     }
   }, 180_000);
 

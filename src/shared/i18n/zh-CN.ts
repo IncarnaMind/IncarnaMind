@@ -8300,13 +8300,17 @@ export const zhCN = {
   "agents.check.claimsLeft.other":
     "还有 {count} 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
   "agents.check.sentencesLeft.one":
-    "共 {total} 句，还剩 1 句：请先用 report_check 提交这些结果，再调用 check_mind_yourself。",
+    "共 {total} 句，还剩 1 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。",
   "agents.check.sentencesLeft.other":
-    "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再调用 check_mind_yourself。",
+    "共 {total} 句，还剩 {count} 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。",
   "agents.check.sentencesLeftAgain.one":
-    "共 {total} 句，还剩 1 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
+    "共 {total} 句，还剩 1 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。这次核对中调用 check_mind_yourself 时，须把 again 设为 true。",
   "agents.check.sentencesLeftAgain.other":
-    "共 {total} 句，还剩 {count} 句：请先用 report_check 提交这些结果，再把 again 设为 true 调用 check_mind_yourself。",
+    "共 {total} 句，还剩 {count} 句：请用 report_check 提交这些结果，它的返回结果会给出接下来的句子。这次核对中调用 check_mind_yourself 时，须把 again 设为 true。",
+  "agents.check.rulesAlone":
+    "以上是判断这篇笔记中句子的规则；下一句太长，无法和规则一起给出。请调用 {call} 获取这一句。",
+  "agents.check.nextOnCall":
+    "这篇笔记的下一句太长，无法随这次交回的结果一起给出。请调用 {call} 获取这一句。",
   "agents.check.sentenceTooLong.one": "有 1 句话太长，无法一次核对，已标为未核对。",
   "agents.check.sentenceTooLong.other": "有 {count} 句话太长，无法一次核对，已标为未核对。",
   "agents.check.reportLeft":
@@ -8407,6 +8411,8 @@ export const zhCN = {
     "第 {n} 句已标为未核对，因为{cite}无法保留；请继续处理其余句子。",
   "agents.check.unknownSentence.one": "第 {sentences} 句不在这次核对中。",
   "agents.check.unknownSentence": "第 {sentences} 句不在这次核对中。",
+  "agents.check.nextPageFailed":
+    "这次交回的结果已写入，但无法给出这篇笔记接下来的句子；请调用 {call} 继续。",
   "agents.check.nextDrawFailed":
     "这次交回的结果已写入，但搜索文档以加载下一批句子失败；请调用 check_mind_yourself 继续。",
   "agents.check.results": "请提供 results：每个句子一条结果，最多 {max} 条。",
