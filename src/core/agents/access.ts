@@ -8218,6 +8218,8 @@ export function createAgentAccess(
                 : rest === 1
                   ? "agents.check.sentencesLeft.one"
                   : "agents.check.sentencesLeft.other";
+            // Every sentence is sized alone in a task of its own, all saying the same counts.
+            const moreTexts = new Map<string, string | undefined>();
             const buildTask = (
               list: typeof pendingSentences,
               rest: number,
@@ -8227,10 +8229,15 @@ export function createAgentAccess(
               sheetNotes: readonly string[],
               longCount: number,
             ): AgentCheckTask => {
-              const more = joinLeft(
-                tooLongText(longCount),
-                rest > 0 ? t(leftKey(rest), { count: rest, total: totalCount }) : undefined,
-              );
+              const moreKey = `${longCount}:${rest}:${totalCount}`;
+              let more = moreTexts.get(moreKey);
+              if (!moreTexts.has(moreKey)) {
+                more = joinLeft(
+                  tooLongText(longCount),
+                  rest > 0 ? t(leftKey(rest), { count: rest, total: totalCount }) : undefined,
+                );
+                moreTexts.set(moreKey, more);
+              }
               const used = new Set(list.map((each) => each.frame));
               const listFrames = (frames ?? []).filter((each) => used.has(each.id));
               return {
@@ -8622,6 +8629,7 @@ export function createAgentAccess(
             changesNotKept,
             explainIn,
             evidenceUnkept,
+            left,
           } = landed.value;
           const trackedAgain = recheckDone.get(mind.id);
           let moreAgainPending = false;
@@ -8636,18 +8644,24 @@ export function createAgentAccess(
             }
             if (unconfirmed.length === 0 && unreported.length === 0 && changed.length === 0) {
               trackedAgain.byTask.delete(task);
-              const leftAgain = deps.checkTask(
-                mind.id,
-                inScope,
-                true,
-                libraryVersionOf(pairing, scopeMindId),
-                undefined,
-                true,
-                reportRunKey,
-              );
-              moreAgainPending =
-                leftAgain.ok &&
-                leftAgain.value.sentences.some((each) => !trackedAgain.ids.has(sentenceIdOf(each)));
+              if (left) {
+                moreAgainPending = left.unskipped().some((id) => !trackedAgain.ids.has(id));
+              } else {
+                const leftAgain = deps.checkTask(
+                  mind.id,
+                  inScope,
+                  true,
+                  libraryVersionOf(pairing, scopeMindId),
+                  undefined,
+                  true,
+                  reportRunKey,
+                );
+                moreAgainPending =
+                  leftAgain.ok &&
+                  leftAgain.value.sentences.some(
+                    (each) => !trackedAgain.ids.has(sentenceIdOf(each)),
+                  );
+              }
               if (!moreAgainPending) recheckDone.delete(mind.id);
             } else {
               moreAgainPending = true;
@@ -8656,21 +8670,20 @@ export function createAgentAccess(
           // Told to report again what didn't land, or with more bounded pages to judge, keep the ask
           // and the run: what the run ended with evidence it couldn't keep is no page left (#3961).
           const again = unconfirmed.length > 0 || unreported.length > 0;
-          const morePending =
-            !share &&
-            (moreAgainPending ||
-              (() => {
-                const leftNow = deps.checkTask(
-                  mind.id,
-                  inScope,
-                  false,
-                  libraryVersionOf(pairing, scopeMindId),
-                  undefined,
-                  true,
-                  reportRunKey,
-                );
-                return leftNow.ok && leftNow.value.sentences.length > 0;
-              })());
+          const pendingNow = () => {
+            if (left) return left.pending();
+            const leftNow = deps.checkTask(
+              mind.id,
+              inScope,
+              false,
+              libraryVersionOf(pairing, scopeMindId),
+              undefined,
+              true,
+              reportRunKey,
+            );
+            return leftNow.ok && leftNow.value.sentences.length > 0;
+          };
+          const morePending = !share && (moreAgainPending || pendingNow());
           if (!again && changed.length === 0 && explainIn === null && !morePending) {
             const unkept = share
               ? 0

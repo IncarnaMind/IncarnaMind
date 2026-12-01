@@ -1,4 +1,7 @@
-import type * as Y from "yjs";
+import * as Y from "yjs";
+import { MIND_SETTINGS_FIELD } from "../core/api";
+import { isCheckKey } from "./markKeys";
+import { MIND_CHECK_KEY } from "./mindCheck";
 
 /**
  * A pure function's results for the last `size` inputs it was given, by `key`: a long Note's
@@ -35,9 +38,26 @@ interface Placed {
 
 interface BlockReads {
   reads: WeakMap<Placed, Map<unknown, unknown>>;
+  /** `perBlockText`'s reads, which a change that only puts or takes a check's marks leaves standing. */
+  textReads: WeakMap<Placed, Map<unknown, unknown>>;
+  /** `perElement`'s reads, by the element read. */
+  elementReads: WeakMap<Placed, Map<unknown, unknown>>;
+  /** `perNote`'s reads, with the count of changes they were read at. */
+  noteReads: Map<unknown, { at: number; blocks: Y.XmlFragment; value: unknown }>;
+  /** Changes so far that did more than put or take a check's marks or write its record. */
+  noteChanges: number;
   /** Transactions whose observers have been called: what they changed is read afresh since. */
   told: WeakSet<Y.Transaction>;
-  changing: WeakMap<Y.Transaction, { types: number; deletions: number; blocks: Set<Placed> }>;
+  changing: WeakMap<Y.Transaction, Changing>;
+}
+
+/** What a transaction still going on has changed so far, counted as `changingNow` counts it. */
+interface Changing {
+  types: number;
+  deletions: number;
+  blocks: Set<Placed>;
+  /** Each changed type and every element it is in. */
+  within: Set<Placed>;
 }
 
 const documents = new WeakMap<Y.Doc, BlockReads>();
@@ -60,6 +80,58 @@ function changedBlocks(transaction: Y.Transaction): Set<Placed> {
   return blocks;
 }
 
+function changedWithin(transaction: Y.Transaction): Set<Placed> {
+  const within = new Set<Placed>();
+  for (const type of transaction.changed.keys()) {
+    for (let at: Placed | null = type; at !== null && !within.has(at); at = at.parent)
+      within.add(at);
+  }
+  return within;
+}
+
+/**
+ * What a transaction changed only by putting or taking a check's marks, which are formats of their
+ * own keys (`isCheckKey`): each type every struct it wrote or deleted in is one of those, and
+ * whether all it did besides is write the Note's check record.
+ */
+function markedOnly(transaction: Y.Transaction): { marked: Set<Placed>; checkOnly: boolean } {
+  const marked = new Set<Placed>();
+  const other = new Set<Placed>();
+  const settings = transaction.doc.share.get(MIND_SETTINGS_FIELD);
+  let checkOnly = true;
+  const visit = (struct: Y.Item | Y.GC | Y.Skip) => {
+    if (!(struct instanceof Y.Item) || !(struct.parent instanceof Y.AbstractType)) {
+      checkOnly = false;
+      return;
+    }
+    if (struct.content instanceof Y.ContentFormat && isCheckKey(struct.content.key)) {
+      marked.add(struct.parent);
+      return;
+    }
+    other.add(struct.parent);
+    if (struct.parent !== settings || struct.parentSub !== MIND_CHECK_KEY) checkOnly = false;
+  };
+  const within = (structs: (Y.Item | Y.GC | Y.Skip)[], from: number, to: number) => {
+    const last = structs.at(-1);
+    if (!last || from >= to || from >= last.id.clock + last.length) return;
+    for (let at = Y.findIndexSS(structs, from); at < structs.length; at++) {
+      const struct = structs[at];
+      if (!struct || struct.id.clock >= to) break;
+      visit(struct);
+    }
+  };
+  const { store } = transaction.doc;
+  for (const [client, structs] of store.clients)
+    within(structs, transaction.beforeState.get(client) ?? 0, Number.POSITIVE_INFINITY);
+  for (const [client, deleted] of transaction.deleteSet.clients) {
+    const structs = store.clients.get(client);
+    if (structs) for (const { clock, len } of deleted) within(structs, clock, clock + len);
+    else checkOnly = false;
+  }
+  for (const type of other) marked.delete(type);
+  return { marked, checkOnly };
+}
+
 function deletionsIn(transaction: Y.Transaction): number {
   let count = 0;
   for (const deleted of transaction.deleteSet.clients.values()) count += deleted.length;
@@ -69,10 +141,26 @@ function deletionsIn(transaction: Y.Transaction): number {
 function readsOf(doc: Y.Doc): BlockReads {
   const known = documents.get(doc);
   if (known) return known;
-  const made: BlockReads = { reads: new WeakMap(), told: new WeakSet(), changing: new WeakMap() };
+  const made: BlockReads = {
+    reads: new WeakMap(),
+    textReads: new WeakMap(),
+    elementReads: new WeakMap(),
+    noteReads: new Map(),
+    noteChanges: 0,
+    told: new WeakSet(),
+    changing: new WeakMap(),
+  };
   // Before the observers run, since they read the Blocks too.
   doc.on("beforeObserverCalls", (transaction) => {
-    for (const block of changedBlocks(transaction)) made.reads.delete(block);
+    const { marked, checkOnly } = markedOnly(transaction);
+    if (!checkOnly) made.noteChanges += 1;
+    for (const type of transaction.changed.keys()) {
+      const block = blockOf(type);
+      if (!block) continue;
+      made.reads.delete(block);
+      if (!marked.has(type)) made.textReads.delete(block);
+    }
+    for (const element of changedWithin(transaction)) made.elementReads.delete(element);
     made.told.add(transaction);
   });
   documents.set(doc, made);
@@ -84,7 +172,12 @@ function readsOf(doc: Y.Doc): BlockReads {
  * it: what it reads now isn't kept. That is the one still going on, and one an observer started,
  * which runs at once but is told only once the observers of the one before it are done.
  */
-function changingNow(state: BlockReads, block: Y.XmlElement, doc: Y.Doc): boolean {
+function changingNow(
+  state: BlockReads,
+  block: Y.XmlElement,
+  doc: Y.Doc,
+  changed: (known: Changing) => Set<Placed> = (known) => known.blocks,
+): boolean {
   for (const transaction of doc._transactionCleanups) {
     if (state.told.has(transaction)) continue;
     const item = block._item;
@@ -97,10 +190,15 @@ function changingNow(state: BlockReads, block: Y.XmlElement, doc: Y.Doc): boolea
     const deletions = deletionsIn(transaction);
     let known = state.changing.get(transaction);
     if (known?.types !== types || known.deletions !== deletions) {
-      known = { types, deletions, blocks: changedBlocks(transaction) };
+      known = {
+        types,
+        deletions,
+        blocks: changedBlocks(transaction),
+        within: changedWithin(transaction),
+      };
       state.changing.set(transaction, known);
     }
-    if (known.blocks.has(block)) return true;
+    if (changed(known).has(block)) return true;
   }
   return false;
 }
@@ -111,16 +209,72 @@ function changingNow(state: BlockReads, block: Y.XmlElement, doc: Y.Doc): boolea
  * same. `read` must depend only on the Block; any other element is read each time.
  */
 export function perBlock<T>(read: (block: Y.XmlElement) => T): (block: Y.XmlElement) => T {
+  return keptPerBlock(read, (state) => state.reads);
+}
+
+/**
+ * As `perBlock`, for a read that doesn't read a check's marks: a change that only puts or takes
+ * them leaves it standing, so marking some cells of a long table reads none of it again (#3948).
+ */
+export function perBlockText<T>(read: (block: Y.XmlElement) => T): (block: Y.XmlElement) => T {
+  return keptPerBlock(read, (state) => state.textReads);
+}
+
+/**
+ * `read` of any element of a Note's document, read again only once a change touches the element
+ * or something in it: marking some cells of a long table reads only those cells again (#3948).
+ * `read` must depend only on the element.
+ */
+export function perElement<T>(read: (element: Y.XmlElement) => T): (element: Y.XmlElement) => T {
+  return (element) => {
+    const doc = element.doc;
+    if (doc === null) return read(element);
+    const state = readsOf(doc);
+    if (changingNow(state, element, doc, (known) => known.within)) return read(element);
+    const known = state.elementReads.get(element);
+    if (known?.has(read)) return known.get(read) as T;
+    const value = read(element);
+    if (known) known.set(read, value);
+    else state.elementReads.set(element, new Map([[read, value]]));
+    return value;
+  };
+}
+
+/**
+ * `read` of a Note's Blocks, read again only once a change does more than put or take a check's
+ * marks or write its record: a check reads what the Note says once, not once for each report it
+ * lands (#3948). `read` may read anything of the Note's document but those marks and that record.
+ */
+export function perNote<T>(read: (blocks: Y.XmlFragment) => T): (blocks: Y.XmlFragment) => T {
+  return (blocks) => {
+    const doc = blocks.doc;
+    if (doc === null) return read(blocks);
+    const state = readsOf(doc);
+    for (const transaction of doc._transactionCleanups)
+      if (!state.told.has(transaction) && !markedOnly(transaction).checkOnly) return read(blocks);
+    const known = state.noteReads.get(read);
+    if (known?.blocks === blocks && known.at === state.noteChanges) return known.value as T;
+    const value = read(blocks);
+    state.noteReads.set(read, { at: state.noteChanges, blocks, value });
+    return value;
+  };
+}
+
+function keptPerBlock<T>(
+  read: (block: Y.XmlElement) => T,
+  readsIn: (state: BlockReads) => WeakMap<Placed, Map<unknown, unknown>>,
+): (block: Y.XmlElement) => T {
   return (block) => {
     const doc = block.doc;
     if (doc === null || block.parent?.parent !== null) return read(block);
     const state = readsOf(doc);
     if (changingNow(state, block, doc)) return read(block);
-    const known = state.reads.get(block);
+    const reads = readsIn(state);
+    const known = reads.get(block);
     if (known?.has(read)) return known.get(read) as T;
     const value = read(block);
     if (known) known.set(read, value);
-    else state.reads.set(block, new Map([[read, value]]));
+    else reads.set(block, new Map([[read, value]]));
     return value;
   };
 }
