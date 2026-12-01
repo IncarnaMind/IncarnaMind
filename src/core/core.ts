@@ -1381,7 +1381,7 @@ export function createCore(adapters: CoreAdapters): Core {
     documents = createdDocuments = createDocuments({
       db,
       dataDir,
-      ownFolders: adapters.paths.ownFolders ?? [],
+      ownFolders: () => adapters.paths.ownFolders ?? [],
       now,
       readsTimedByWriter: (path) => readsTimedByWriter(path),
       localOnly: () => embedding.localOnly(),
@@ -3312,6 +3312,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return figureSchedule({
         mindId: mind.id,
         name: mindName(mind) || translate(settings.get().language, "mind.untitled"),
+        title: mindName(mind),
         basis: fingerprintOfBlocks(blocks),
         blocks,
         versions: versionsFor(mind.id),
@@ -7151,6 +7152,7 @@ export function createCore(adapters: CoreAdapters): Core {
         folderId: minds.get(mindId).folderId,
         scope: fragment.doc ? mindScopeOf(fragment.doc) : null,
         reach,
+        title: mindName(minds.get(mindId)),
       });
       let supported = 0;
       let checking = 0;
@@ -9139,7 +9141,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return content.peek(mind.id, (fragment) => ({
         mindId: mind.id,
         basis: fingerprintOfBlocks(fragment),
-        lines: Object.fromEntries(judgedNow(fragment)),
+        lines: Object.fromEntries(judgedNow(fragment, mindName(mind))),
       }));
     },
     documentsAddedSinceChecks: async (mindId) => checks.documentsAddedSinceChecks(mindId),

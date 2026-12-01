@@ -167,7 +167,10 @@ describe("a Note's checks as a change reaches them", () => {
   test("a new version of a Document reads the checks again; another check's judging doesn't", () => {
     const doc = schema.nodeFromJSON(NOTE);
     const before = read(doc);
-    const judged = read(doc, { ...CONTEXT, judgedNow: new Map([["another-check", "model"]]) });
+    const judged = read(doc, {
+      ...CONTEXT,
+      judgedNow: new Map([["another-check", { framing: "model" }]]),
+    });
     expect(byId(judged, "check-a")?.shown).toBe(byId(before, "check-a")?.shown);
 
     const versions = { ...CONTEXT, versions: new Map([["results", "results-v2"]]) };

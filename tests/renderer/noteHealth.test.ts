@@ -881,7 +881,7 @@ describe("The check card's rows (#2831)", () => {
             type: "tableCell",
             id: "b3",
             content: paragraph(
-              checked("200", "supported", null, { id: "mark-b3", judgedWith: "hash" }),
+              checked("200", "supported", null, { id: "mark-b3", judgedWith: { file: "hash" } }),
             ),
           },
           { type: "tableCell", id: "c3", content: paragraph(text("300")) },

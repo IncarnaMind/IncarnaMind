@@ -343,7 +343,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "ujfrxqkekz",
+          "judgedWith": {
+            "file": "ujfrxqkekz"
+          },
           "parts": [
             {
               "span": {
@@ -423,7 +425,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1cpos0mx6np",
+          "judgedWith": {
+            "file": "1cpos0mx6np"
+          },
           "parts": [
             {
               "span": {
@@ -753,7 +757,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "ujfrxqkekz",
+          "judgedWith": {
+            "file": "ujfrxqkekz"
+          },
           "parts": [
             {
               "span": {
@@ -833,7 +839,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1cpos0mx6np",
+          "judgedWith": {
+            "file": "1cpos0mx6np"
+          },
           "parts": [
             {
               "span": {
@@ -1195,7 +1203,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1mn74hqq66b",
+          "judgedWith": {
+            "file": "1mn74hqq66b"
+          },
           "parts": [
             {
               "span": {
@@ -1275,7 +1285,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1bknyc98umc",
+          "judgedWith": {
+            "file": "1bknyc98umc"
+          },
           "parts": [
             {
               "span": {
@@ -1612,7 +1624,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1mn74hqq66b",
+          "judgedWith": {
+            "file": "1mn74hqq66b"
+          },
           "parts": [
             {
               "span": {
@@ -1692,7 +1706,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1bknyc98umc",
+          "judgedWith": {
+            "file": "1bknyc98umc"
+          },
           "parts": [
             {
               "span": {
@@ -2054,7 +2070,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1mn74hqq66b",
+          "judgedWith": {
+            "file": "1mn74hqq66b"
+          },
           "parts": [
             {
               "span": {
@@ -2134,7 +2152,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1bknyc98umc",
+          "judgedWith": {
+            "file": "1bknyc98umc"
+          },
           "parts": [
             {
               "span": {
@@ -2521,7 +2541,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1mn74hqq66b",
+          "judgedWith": {
+            "file": "1mn74hqq66b"
+          },
           "parts": [
             {
               "span": {
@@ -2601,7 +2623,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1bknyc98umc",
+          "judgedWith": {
+            "file": "1bknyc98umc"
+          },
           "parts": [
             {
               "span": {
@@ -3006,7 +3030,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1mn74hqq66b",
+          "judgedWith": {
+            "file": "1mn74hqq66b"
+          },
           "parts": [
             {
               "span": {
@@ -3086,7 +3112,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1bknyc98umc",
+          "judgedWith": {
+            "file": "1bknyc98umc"
+          },
           "parts": [
             {
               "span": {
@@ -3515,7 +3543,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1mn74hqq66b",
+          "judgedWith": {
+            "file": "1mn74hqq66b"
+          },
           "parts": [
             {
               "span": {
@@ -3595,7 +3625,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1bknyc98umc",
+          "judgedWith": {
+            "file": "1bknyc98umc"
+          },
           "parts": [
             {
               "span": {
@@ -3999,7 +4031,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1mn74hqq66b",
+          "judgedWith": {
+            "file": "1mn74hqq66b"
+          },
           "parts": [
             {
               "span": {
@@ -4079,7 +4113,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
-          "judgedWith": "1bknyc98umc",
+          "judgedWith": {
+            "file": "1bknyc98umc"
+          },
           "parts": [
             {
               "span": {

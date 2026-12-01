@@ -202,4 +202,10 @@ export class EmbeddingModelNotReadyError extends Error {
   }
 }
 
+/** An error's system code (`ENOENT`, `EACCES`) for a log line, which never carries its message. */
+export const errorCodeOf = (error: unknown): string =>
+  error instanceof Error && "code" in error && typeof error.code === "string"
+    ? error.code
+    : "unknown";
+
 export { isRecord } from "../shared/record";

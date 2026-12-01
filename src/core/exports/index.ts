@@ -338,6 +338,7 @@ export function createExports(deps: ExportsDependencies) {
         versions: versionsWithLibrary(documents, deps.libraryVersion?.(mind.id)),
         folderId: mind.folderId,
         scope: doc ? mindScopeOf(doc) : null,
+        title: mindName(mind),
         scopeItemName: deps.scopeItemName,
         sourceOf: (passage) => footnoteOf(passage, documents, kept, language, deps).source,
         quoteOf: (passage) => {

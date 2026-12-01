@@ -188,6 +188,8 @@ export interface RecordSources {
   documents: readonly Document[];
   kept: readonly KeptCitationText[];
   folderId: string | null;
+  /** The Mind's own title (`TITLE_FRAMES`). */
+  title: string;
   t: Translate;
   model(providerId: string | null, modelId: string | null): ModelDescription | null;
   readQuote(attributes: Partial<CitationAttributes>): string | null;
@@ -322,6 +324,7 @@ export function readRecord(sources: RecordSources): {
     scope,
     reach: sources.reach ?? null,
     footing,
+    title: sources.title,
   });
 
   const sentences: SentenceItem[] = [];
