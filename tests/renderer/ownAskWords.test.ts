@@ -15,9 +15,11 @@ import {
   ASKS_NOTHING,
   backgroundWords,
   doingOf,
+  doneCallText,
   factsWords,
   lastingWords,
   ownDoingWords,
+  ownToolText,
   saidInReply,
   steersWords,
 } from "../../src/renderer/src/components/noteAsk/ownAskWords";
@@ -383,5 +385,24 @@ describe("words said that the reply shows", () => {
     ["", false],
   ] as const)("%j: %s", (said, shown) => {
     expect(saidInReply(said, reply)).toBe(shown);
+  });
+});
+
+describe("a done step with no name", () => {
+  // protects=a done step reads in plain words: a call whose name is empty, as an untitled Note's is, and a tool of the AI's own known only by its name (#3970); fails_when=the step list shows Read “” or Changed “”, or a finished step still says Working
+  test.each(["en", "zh-CN"] as const)("in %s", (language) => {
+    const t: Parameters<typeof doneCallText>[2] = (key, params) => translate(language, key, params);
+    for (const tool of AGENT_TOOLS) expect(doneCallText(tool, "", t), tool).not.toMatch(/“”/);
+    expect(doneCallText("read_mind", "Fleet summary", t)).toContain("Fleet summary");
+    expect(ownToolText("ToolSearch", true, false, t)).toBe(t("noteAsk.pill.working"));
+    expect(ownToolText("ToolSearch", false, false, t)).toBe(t("noteColumn.done.toolSearch"));
+    expect(ownToolText("Agent", false, false, t)).toBe(t("noteColumn.done.helper"));
+    expect(ownToolText("Task", false, false, t)).toBe(t("noteColumn.done.helper"));
+    expect(ownToolText("TodoWrite", false, false, t)).toBe(t("noteColumn.done.ownTool"));
+    expect(ownToolText("Agent", false, true, t)).toBe(t("noteColumn.failed.step"));
+    expect(ownToolText("constructor", false, false, t)).toBe(t("noteColumn.done.ownTool"));
+    for (const name of ["ToolSearch", "Agent", "TodoWrite"]) {
+      expect(ownToolText(name, false, false, t)).not.toBe(t("noteAsk.pill.working"));
+    }
   });
 });

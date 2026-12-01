@@ -4,7 +4,7 @@ import type { Mind } from "../../core/api";
 import { isProcessing } from "../../shared/documentStatus";
 import { isListedMind } from "../../shared/listedMinds";
 import { core } from "./core";
-import { createHomeNoteStateReader, withJudgedNow } from "./homeNoteStates";
+import { createHomeNoteStateReader } from "./homeNoteStates";
 import { isListedDocument } from "./meetingTranscript";
 import type { NoteReading } from "./noteState";
 import { useSelection } from "./selection";
@@ -84,11 +84,9 @@ export function useMindSnippets(): ReadonlyMap<string, string> {
  * Each Mind's own health and state, for Home's next step and Recent rows (D266): one reader
  * of the note's health (`readNoteState`), so a row, the note's badge and Home's next step say
  * the same. A Mind open beside Home is followed as it is saved, at most every `SAVED_MS`.
- * `judgedNow` reads each result with what it would be judged with now (`withJudgedNow`).
  */
 export function useMindNoteStates(
   minds: readonly Pick<Mind, "id" | "folderId">[],
-  judgedNow = false,
 ): ReadonlyMap<string, NoteReading> {
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
@@ -99,7 +97,7 @@ export function useMindNoteStates(
   const readerRef = useRef<ReturnType<typeof createHomeNoteStateReader> | null>(null);
   useEffect(() => {
     const reader = createHomeNoteStateReader({
-      readMindContents: judgedNow ? withJudgedNow(core) : (ids) => core.readMindContents(ids),
+      readMindContents: (ids) => core.readMindContents(ids),
       onChange: setStates,
       onError: (error) => useAppStore.getState().reportError(error),
     });
@@ -115,13 +113,15 @@ export function useMindNoteStates(
         reader.refresh(ids);
       }, SAVED_MS);
     });
+    const stopReframed = core.on("mind.reframed", ({ mindId }) => reader.refresh([mindId]));
     return () => {
       clearTimeout(pause);
       stop();
+      stopReframed();
       reader.dispose();
       readerRef.current = null;
     };
-  }, [judgedNow]);
+  }, []);
   const wanted = minds.map((mind) => `${mind.id}:${mind.folderId ?? ""}`).join("|");
   // biome-ignore lint/correctness/useExhaustiveDependencies: `wanted` stands for the Minds and their Folders.
   useEffect(() => {

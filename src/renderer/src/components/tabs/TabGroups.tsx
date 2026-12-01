@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import type { LayoutGroup } from "../../../../core/api";
 import { GROUP_MIN_WIDTH } from "../../assistantPlace";
 import { useExportDialog } from "../../exportDialog";
@@ -35,7 +36,6 @@ export function TabGroups() {
   const merged = useGroupsMerged();
   const drag = useTabDrag(merged);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const width = useWidth(container);
   /** Widths while a divider is dragged, before it is let go. */
   const [dragging, setDragging] = useState<number[] | null>(null);
   /**
@@ -52,6 +52,7 @@ export function TabGroups() {
   const shareMind = useAppStore((state) => state.minds.find((mind) => mind.id === sharing));
   const [scrollbar] = useState(scrollbarRoom);
   const column = useWindowColumn(merged, scrollbar);
+  const width = useWidth(container, column.value.drawn);
 
   // A double-click on a divider makes the groups equal, as in VS Code.
   useEffect(() => {
@@ -163,15 +164,20 @@ function useFilled(element: HTMLElement | null): boolean {
     if (!element) return;
     const follow = () => setFilled(element.childElementCount > 0);
     follow();
-    const observer = new MutationObserver(follow);
+    // Drawn before the frame is painted, or a Note beside the column shows for a frame at the width
+    // it has without it (#1741).
+    const observer = new MutationObserver(() => flushSync(follow));
     observer.observe(element, { childList: true });
     return () => observer.disconnect();
   }, [element]);
   return filled;
 }
 
-/** The width of an element, followed as it changes. */
-function useWidth(element: HTMLElement | null): number {
+/**
+ * The width of an element, followed as it changes, and measured again in the same frame as the
+ * column beside it comes or goes (`beside`).
+ */
+function useWidth(element: HTMLElement | null, beside: boolean): number {
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
     if (!element) return;
@@ -181,6 +187,10 @@ function useWidth(element: HTMLElement | null): number {
     observer.observe(element);
     return () => observer.disconnect();
   }, [element]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again as the column comes or goes.
+  useLayoutEffect(() => {
+    if (element) setWidth(element.getBoundingClientRect().width);
+  }, [element, beside]);
   return width;
 }
 

@@ -17,16 +17,25 @@ import {
   type CheckSentencesInput,
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
+  type Core,
+  DATABASE_FILE,
   type JudgedWith,
+  MIND_CONTENT_FIELD,
 } from "../../src/core";
 import type { SentenceFrame } from "../../src/core/answers/checks/figureOccurrences";
 import { TITLE_FRAMES } from "../../src/core/answers/checks/standing";
+import { openDatabase } from "../../src/core/storage";
 import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import { cardStageOf, wholeCheckStands } from "../../src/renderer/src/editor/checkCardStage";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
-import { withJudgedNow } from "../../src/renderer/src/homeNoteStates";
-import { homeReading, noteStateOf, noteStateParts } from "../../src/renderer/src/noteState";
+import { createHomeNoteStateReader, framingKnown } from "../../src/renderer/src/homeNoteStates";
+import {
+  homeReading,
+  type NoteReading,
+  noteStateOf,
+  noteStateParts,
+} from "../../src/renderer/src/noteState";
 import { citationState } from "../../src/shared/citations";
 import { claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
 import { keepCheckAsView } from "../../src/shared/claimParts";
@@ -36,9 +45,10 @@ import { mindCheckOf } from "../../src/shared/mindCheck";
 import { checkRows } from "../../src/shared/noteHealth";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { recordRows } from "../helpers/csv";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { refuseWrites } from "../helpers/failingStorage";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
@@ -59,6 +69,41 @@ const PLANS = new Proxy({} as Record<string, Plan>, {
 const structured = <T>(result: unknown): T =>
   (result as { structuredContent: T }).structuredContent;
 
+/**
+ * A later build's reading of what frames a sentence, standing in for its code: "otherwise" reads
+ * every heading otherwise, "fails" fails on ALDER's line.
+ */
+const laterBuild = vi.hoisted(() => ({
+  reading: "as-built" as "as-built" | "otherwise" | "fails",
+}));
+
+vi.mock("../../src/core/answers/checks/figureOccurrences", async (built) => {
+  const real = await built<typeof import("../../src/core/answers/checks/figureOccurrences")>();
+  return {
+    ...real,
+    sentenceContext: (...args: Parameters<typeof real.sentenceContext>) => {
+      if (laterBuild.reading === "fails" && args[0].toString().includes(ALDER)) {
+        throw new Error("This build can't read what frames ALDER's line.");
+      }
+      const context = real.sentenceContext(...args);
+      return laterBuild.reading === "otherwise" && context.frame?.heading
+        ? {
+            ...context,
+            frame: { ...context.frame, heading: `${context.frame.heading} (read again)` },
+          }
+        : context;
+    },
+  };
+});
+
+/** The reading of what frames a sentence is `reading` until the test ends. */
+function readingIs(reading: typeof laterBuild.reading) {
+  laterBuild.reading = reading;
+  onTestFinished(() => {
+    laterBuild.reading = "as-built";
+  });
+}
+
 interface Drawn {
   task?: string;
   frames?: ({ id: number } & SentenceFrame)[];
@@ -68,7 +113,7 @@ interface Drawn {
 /** A core whose Library has the one Document, in a Folder an outside agent is connected to. */
 async function harbours() {
   const calls: ModelCall[] = [];
-  const { core } = await startAgentsCore(checkingModel(PLANS, calls));
+  const { core, dataDir } = await startAgentsCore(checkingModel(PLANS, calls));
   await core.setAgentsEnabled(true);
   const sources = await createSourceFolder();
   const [document] = await addAndProcess(core, [
@@ -95,7 +140,7 @@ async function harbours() {
   );
   const cite = citations[0]?.cite;
   if (!cite) throw new Error("The agent's Citation wasn't made.");
-  return { core, agent, folderId: folder.id, calls, cite };
+  return { core, dataDir, agent, folderId: folder.id, calls, cite };
 }
 
 type Harbours = Awaited<ReturnType<typeof harbours>>;
@@ -277,7 +322,11 @@ const wordsOf = (element: Y.XmlElement): string =>
     .join("");
 
 /** The Block, heading or paragraph whose words are `words`. */
-function blockOf(client: MindClient, nodeName: string, words: string): Y.XmlElement {
+function blockOf(
+  client: Pick<MindClient, "blocks">,
+  nodeName: string,
+  words: string,
+): Y.XmlElement {
   for (const element of elementsOf(client.blocks))
     if (element.nodeName === nodeName && wordsOf(element) === words) return element;
   throw new Error(`No ${nodeName} reads "${words}".`);
@@ -289,7 +338,12 @@ const indexIn = (element: Y.XmlElement) => {
 };
 
 /** Types over a heading's or a line's words from where they differ, as the User does in the editor. */
-function retype(client: MindClient, nodeName: string, from: string, to: string) {
+function retype(
+  client: Pick<MindClient, "doc" | "blocks">,
+  nodeName: string,
+  from: string,
+  to: string,
+) {
   client.doc.transact(() => {
     const text = blockOf(client, nodeName, from).get(0);
     if (!(text instanceof Y.XmlText)) throw new Error(`"${from}" holds no text.`);
@@ -832,8 +886,8 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
       comments: 1,
     });
     // The export's Saved line says where the Note stands beside its comments, as they count it.
-    const [stored] = await withJudgedNow(core)([it.mindId]);
-    if (!stored) throw new Error("The Note's content wasn't read.");
+    const [stored] = await core.readMindContents([it.mindId]);
+    if (!stored || !framingKnown(stored)) throw new Error("The Note's content wasn't read.");
     const line = homeReading(stored, {
       documents: await core.listDocuments(),
       keptCitationTexts: [],
@@ -916,6 +970,337 @@ test.each([OUTSIDE, BUILT_IN])(
     );
   },
 );
+
+// --- Home's row for a Note ------------------------------------------------------------------
+
+/**
+ * Home's Recent row for the Note, as Home reads it: what the core keeps of the Note, never the
+ * Note open in an editor. `waited`: the row waited for the core to work out what frames the
+ * Note's results, as a row waits for a Note still loading, rather than showing at once.
+ */
+async function homeRow(core: Core, mindId: string, folderId: string | null) {
+  const reads: boolean[] = [];
+  let rows: ReadonlyMap<string, NoteReading> = new Map();
+  const reader = createHomeNoteStateReader({
+    readMindContents: async (ids) => {
+      const read = await core.readMindContents(ids);
+      reads.push(read.some((each) => each.mindId === mindId && each.judged === null));
+      return read;
+    },
+    onChange: (next) => {
+      rows = next;
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const stop = core.on("mind.reframed", (event) => reader.refresh([event.mindId]));
+  try {
+    reader.sync([{ id: mindId, folderId }], {
+      documents: await core.listDocuments(),
+      keptCitationTexts: [],
+      library: null,
+    });
+    const state = await vi.waitFor(() => {
+      const shown = rows.get(mindId)?.state;
+      if (!shown) throw new Error("Home's row shows no state yet.");
+      return shown;
+    });
+    return {
+      kind: state.kind,
+      tone: state.tone,
+      line: noteStateParts(state, (key, params) => translate("en", key, params), "en").join(" · "),
+      waited: reads[0] ?? false,
+    };
+  } finally {
+    stop();
+    reader.dispose();
+  }
+}
+
+const ROW_CHECKED = { kind: "checked", tone: "success" };
+const rowWaiting = (count: number) => ({
+  kind: "not-checked",
+  line: expect.stringMatching(new RegExp(`^${count} sentences not checked yet( · |$)`)),
+});
+
+/** The Note's content as stored, with `change` made to it in a copy: an edit stored as one row. */
+function storedEdit(
+  client: MindClient,
+  change: (copy: Pick<MindClient, "doc" | "blocks">) => void,
+): Uint8Array {
+  const copy = new Y.Doc();
+  try {
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(client.doc));
+    const before = Y.encodeStateVector(copy);
+    change({ doc: copy, blocks: copy.getXmlFragment(MIND_CONTENT_FIELD) });
+    return Y.encodeStateAsUpdate(copy, before);
+  } finally {
+    copy.destroy();
+  }
+}
+
+function inDatabase(dataDir: string, write: (db: ReturnType<typeof openDatabase>) => void) {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    write(db);
+  } finally {
+    db.close();
+  }
+}
+
+describe("Home's row for a Note says what the Note says (#3986)", () => {
+  // protects=Home's row for a Note whose heading was renamed after its check loses the green tick and Checked, read from what the core keeps without the Note open, on both ways of checking (#3986); fails_when=the row still shows Checked with its tick, or shows a count other than the Note's own
+  test.each([OUTSIDE, BUILT_IN])(
+    "a heading renamed in a Note checked by $name: the row says so without the Note open",
+    async (way) => {
+      const it = await checkedNote(await harbours(), way, SECTIONS);
+      const { core, folderId } = it.on;
+      expect(await homeRow(core, it.mindId, folderId)).toMatchObject(ROW_CHECKED);
+
+      retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+      await it.client.settled();
+      await core.closeMind(it.mindId);
+      const row = await homeRow(core, it.mindId, folderId);
+      expect(row).toMatchObject(rowWaiting(2));
+      expect(row.tone).not.toBe("success");
+      expect((await it.seen()).button).toEqual(waiting(2));
+
+      expect(await it.again()).toEqual(sorted(ALDER, BIRCH));
+      await core.closeMind(it.mindId);
+      expect(await homeRow(core, it.mindId, folderId)).toMatchObject(ROW_CHECKED);
+    },
+  );
+
+  // protects=what the core works out for Home's row beside the open Note is kept through the compaction of the Note's stored rows when it is closed, so Home's next read shows the row at once and the same (#3986); fails_when=the row read after the Note is closed waits for the Note to be read again, or says otherwise than before
+  test("after the Note is closed and its stored rows compacted, the row shows at once", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    const beside = await homeRow(core, it.mindId, folderId);
+    expect(beside).toMatchObject({ ...rowWaiting(2), waited: false });
+
+    await core.closeMind(it.mindId);
+    expect(
+      queryDatabase<{ rows: number }>(
+        dataDir,
+        "SELECT count(*) AS rows FROM mind_updates WHERE mind_id = ? AND deleted_at IS NULL",
+        [it.mindId],
+      ),
+    ).toEqual([{ rows: 1 }]);
+    expect(await homeRow(core, it.mindId, folderId)).toEqual(beside);
+  });
+
+  // protects=the core works out what frames a Note's results once its changes are stored and keeps it through a quit, so after a restart Home's row for the edited Note shows at once and without its tick (#3986); fails_when=the row after a restart waits for the Note to be read, or shows Checked
+  test("after a restart, the row shows at once", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    await core.close();
+
+    const reopened = startCore(dataDir);
+    onTestFinished(() => reopened.close());
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(2),
+      waited: false,
+    });
+  });
+
+  // protects=an edit stored just before the app stopped, before the core worked out what frames the Note's results, never leaves Home's row showing Checked: the row waits until they are worked out, then says the Note needs a new check (#3986); fails_when=the row shows the green tick and Checked from what was kept before the edit, or never shows a state
+  test("an edit stored just before the app stopped: the row waits, then says so", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    const edit = storedEdit(it.client, (copy) =>
+      retype(copy, "heading", "Larkmoor", "Larkmoor North"),
+    );
+    await core.close();
+    inDatabase(dataDir, (db) => {
+      const at = new Date().toISOString();
+      db.run(
+        "INSERT INTO mind_updates (id, mind_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        [randomUUID(), it.mindId, edit, at, at],
+      );
+    });
+
+    const reopened = startCore(dataDir);
+    onTestFinished(() => reopened.close());
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(2),
+      waited: true,
+    });
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({ waited: false });
+  });
+
+  // protects=a Note checked and edited before this build kept anything for Home is worked out once, in the background, and its row waits rather than show Checked; a Note with no record of what framed its results shows at once (#3986); fails_when=the edited Note's row shows Checked, waits for ever, or a Note with nothing to work out waits
+  test("a Note from before this build: its row waits once, then says so", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId, agent } = it.on;
+    const { mindId: plain } = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Harbour plans", folderId, markdown: SECTIONS },
+      }),
+    );
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    await core.close();
+    inDatabase(dataDir, (db) => {
+      db.exec("DROP TABLE mind_reframed_results");
+      db.run("DELETE FROM schema_migrations WHERE version = ?", [173]);
+    });
+
+    const reopened = startCore(dataDir);
+    onTestFinished(() => reopened.close());
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(2),
+      waited: true,
+    });
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({ waited: false });
+    expect((await homeRow(reopened, plain, folderId)).waited).toBe(false);
+  });
+
+  // protects=a Note deleted and restored comes back with what the core kept for its row, so Home shows its row at once and as before (#3986); fails_when=the restored Note's row waits, or shows Checked
+  test("a Note deleted and restored: the row shows at once, as before", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, folderId } = it.on;
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    const before = await homeRow(core, it.mindId, folderId);
+    expect(before).toMatchObject(rowWaiting(2));
+
+    await core.deleteMind(it.mindId);
+    await core.restore([{ kind: "mind", id: it.mindId }]);
+    expect(await homeRow(core, it.mindId, folderId)).toEqual({ ...before, waited: false });
+  });
+
+  // protects=what the core kept for Home's row stands only for the build that worked it out: after an update whose code reads what frames a sentence otherwise, the row waits, then says what the Note says, closed or open (#3986); fails_when=the row shows the green tick and Checked from the earlier build's answer while the Note says its sentences need a new check
+  test("after an update that reads what frames a sentence otherwise: the row waits, then says what the Note says", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    await core.closeMind(it.mindId);
+    expect(await homeRow(core, it.mindId, folderId)).toMatchObject(ROW_CHECKED);
+    await core.close();
+
+    readingIs("otherwise");
+    const updated = startCore(dataDir, { build: "the next build" });
+    onTestFinished(() => updated.close());
+    expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(3),
+      waited: true,
+    });
+    const client = await connectToMind(updated, it.mindId);
+    const note = await seenIn({ ...it.on, core: updated }, it.mindId, client, "en");
+    expect(note.button).toMatchObject({ words: "Check", title: "3 sentences not checked yet" });
+    expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(3),
+      waited: false,
+    });
+  });
+
+  // protects=a new build with nothing else changed works each Note's row out once in the background and then shows it as before (#3986); fails_when=the row waits for ever, waits again on the next read, or says otherwise than before the update
+  test("after an update that reads every Note the same: the row waits once, then shows as before", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    await core.closeMind(it.mindId);
+    expect(await homeRow(core, it.mindId, folderId)).toMatchObject(ROW_CHECKED);
+    await core.close();
+
+    const updated = startCore(dataDir, { build: "the next build" });
+    onTestFinished(() => updated.close());
+    expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
+      ...ROW_CHECKED,
+      waited: true,
+    });
+    expect(await homeRow(updated, it.mindId, folderId)).toMatchObject({
+      ...ROW_CHECKED,
+      waited: false,
+    });
+  });
+
+  // protects=what was kept for a Note's row and can't be read is logged with the Note's id and worked out again, never read as nothing needing a new check (#3986); fails_when=the row shows Checked, waits for ever, or nothing is logged
+  test("what was kept for the row can't be read: it is logged and worked out again", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir, folderId } = it.on;
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    await core.close();
+    inDatabase(dataDir, (db) => {
+      db.run("UPDATE mind_reframed_results SET results = ? WHERE mind_id = ?", ["{", it.mindId]);
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+
+    const reopened = startCore(dataDir);
+    onTestFinished(() => reopened.close());
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({
+      ...rowWaiting(2),
+      waited: true,
+    });
+    expect(logged.mock.calls.map(([error]) => String(error))).toContainEqual(
+      expect.stringContaining(`Mind ${it.mindId}: what was kept`),
+    );
+    expect(await homeRow(reopened, it.mindId, folderId)).toMatchObject({ waited: false });
+  });
+
+  // protects=reading one open Note's frames failing costs only that Note's row, which waits and is tried again on a later read, while every other row keeps its state (#3986); fails_when=the whole batch of rows fails, the failing Note's row shows Checked, or it is never tried again
+  test("one open Note's frames can't be read: only its row waits, and a later read tries again", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const other = await checkedNote(it.on, OUTSIDE, ["## Pellin", CEDAR].join("\n\n"), "Pellin");
+    const { core } = it.on;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+
+    readingIs("fails");
+    retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+    await it.client.settled();
+    const read = await core.readMindContents([it.mindId, other.mindId]);
+    expect(read.map(({ mindId, judged }) => [mindId, judged === null])).toEqual([
+      [it.mindId, true],
+      [other.mindId, false],
+    ]);
+    expect(logged.mock.calls.map(([error]) => String(error))).toContainEqual(
+      expect.stringContaining(`Mind ${it.mindId}:`),
+    );
+
+    laterBuild.reading = "as-built";
+    expect(await homeRow(core, it.mindId, it.on.folderId)).toMatchObject(rowWaiting(2));
+  });
+
+  test("an open Note whose changes storage refuses and whose frames can't be read: three tries, then its row waits", async () => {
+    const it = await checkedNote(await harbours(), OUTSIDE, SECTIONS);
+    const { core, dataDir } = it.on;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    const failures = () =>
+      logged.mock.calls.filter(([error]) => {
+        const said = String(error);
+        return said.startsWith(`Error: Mind ${it.mindId}:`) && said.includes("frames for Home");
+      }).length;
+
+    readingIs("fails");
+    const mend = refuseWrites(dataDir);
+    try {
+      retype(it.client, "heading", "Larkmoor", "Larkmoor North");
+      await it.client.settled();
+      expect((await core.unsavedChanges())?.mindIds).toEqual([it.mindId]);
+      for (let read = 0; read < 5; read++) {
+        const [row] = await core.readMindContents([it.mindId]);
+        expect(row?.judged).toBeNull();
+      }
+      expect(failures()).toBe(3);
+    } finally {
+      mend();
+    }
+
+    laterBuild.reading = "as-built";
+    const window = await connectToMind(core, it.mindId);
+    retype(window, "heading", "Pellin", "Pellin Bay");
+    await window.settled();
+    expect(await homeRow(core, it.mindId, it.on.folderId)).toMatchObject(rowWaiting(3));
+  });
+});
 
 describe("a mark's record of what it was judged with, as builds read and write it", () => {
   const RAW = {

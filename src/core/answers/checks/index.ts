@@ -1554,6 +1554,7 @@ export function createChecks(options: ChecksOptions) {
 
   const verify = createVerify({
     ...options,
+    log: options.watch.log,
     documentVersions: options.watch.documentVersions,
     prepare,
     prepareUnasked,
@@ -1573,6 +1574,7 @@ export function createChecks(options: ChecksOptions) {
 
   const mindCheck = createMindCheck({
     ...options,
+    log: options.watch.log,
     documentVersions: options.watch.documentVersions,
     searched,
     prepare,

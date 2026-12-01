@@ -1,4 +1,4 @@
-import type { CoreApi, Mind, MindContentSnapshot } from "../../core/api";
+import type { Mind, MindContentSnapshot } from "../../core/api";
 import {
   type DecodedHomeSnapshot,
   decodeHomeSnapshot,
@@ -9,23 +9,14 @@ import {
 
 export type HomeNoteTarget = Pick<Mind, "id" | "folderId">;
 export type HomeSharedContext = Omit<HomeReadingContext, "folderId">;
-export type HomeSnapshot = MindContentSnapshot & Pick<NoteSnapshot, "judged">;
+export type HomeSnapshot = MindContentSnapshot;
 
 /**
- * The Notes' stored content with what each result would be judged with now, as the Note's Check
- * control reads its marks (#3986): for a line about one Note's own export, which says what its
- * file's comments say. Home's rows read each result as stored.
+ * Whether the core has worked out what frames the Note's results (`MindContentSnapshot.judged`):
+ * until it has, its row waits, as for a Note still loading (#3986).
  */
-export const withJudgedNow =
-  (core: Pick<CoreApi, "readMindContents" | "judgedWithNow">) =>
-  async (mindIds: readonly string[]): Promise<HomeSnapshot[]> => {
-    const [snapshots, answers] = await Promise.all([
-      core.readMindContents(mindIds),
-      Promise.all(mindIds.map((mindId) => core.judgedWithNow(mindId))),
-    ]);
-    const judged = new Map(answers.map((answer) => [answer.mindId, answer.lines]));
-    return snapshots.map((snapshot) => ({ ...snapshot, judged: judged.get(snapshot.mindId) }));
-  };
+export const framingKnown = (snapshot: HomeSnapshot): snapshot is HomeSnapshot & NoteSnapshot =>
+  snapshot.judged !== null;
 
 interface CachedSnapshot {
   decoded: DecodedHomeSnapshot;
@@ -141,7 +132,7 @@ export function createHomeNoteStateReader({
           if (disposed) return;
           if (requestedGen.get(mindId) !== gen) continue;
           const snapshot = byId.get(mindId);
-          if (!snapshot || !folders.has(mindId)) {
+          if (!snapshot || !framingKnown(snapshot) || !folders.has(mindId)) {
             const old = snapshots.get(mindId);
             if (old) {
               old.decoded.dispose();

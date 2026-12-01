@@ -59,6 +59,7 @@ import { agentLauncher } from "./agentLauncher";
 import { appFolders, pathFolders } from "./agentPlaces";
 import { createAgentSkillFiles } from "./agentSkillFiles";
 import { createElectronAnalysisRuntime } from "./analysis";
+import { buildIdentity } from "./buildIdentity";
 import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
@@ -1144,6 +1145,7 @@ export async function createElectronAdapters(
     codeRuntime: codeRuntime(log),
     ...testModelFacts(),
     ...testReadingHold(),
+    build: buildIdentity(app.getVersion(), app.isPackaged, __dirname),
     paths: {
       dataDir,
       builtInSkills: builtInSkillsFolder(),

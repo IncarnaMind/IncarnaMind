@@ -410,6 +410,7 @@ describe("outside agents", () => {
         id: draftsFolder.id,
         name: "Drafts",
         documents: 1,
+        parts: 1,
         documentList: [{ id: drafts.id, name: drafts.name, kind: "markdown" }],
         minds: [],
       },
@@ -438,6 +439,7 @@ describe("outside agents", () => {
         name: "Drafts",
         path: "Client A / Drafts",
         documents: 1,
+        parts: 1,
         documentList: [{ id: drafts.id, name: drafts.name, kind: "markdown" }],
         minds: [],
       },
@@ -446,6 +448,7 @@ describe("outside agents", () => {
         name: "Filed",
         path: "Client A / Filed",
         documents: 1,
+        parts: 1,
         documentList: [{ id: filed.id, name: filed.name, kind: "markdown" }],
         minds: [],
       },
@@ -501,6 +504,7 @@ describe("outside agents", () => {
         id: clientA.id,
         name: "Client A",
         documents: 1,
+        parts: 1,
         documentList: [{ id: harbour.id, name: harbour.name, kind: "markdown" }],
         minds: [],
       },
@@ -1505,8 +1509,10 @@ describe("outside agents", () => {
     // propose_changes/create_mind took one-call citations (#3753); 4,312 before check_mind_yourself
     // took sheetsFrom and its task, to read a workbook's sheets in parts (#3974); 4,360 before
     // read_mind named a table on its own line and propose_changes said how a table is sent (#3958);
-    // 4,386 before check_mind_yourself named the Note a conversation is in (#3967).
-    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_394);
+    // 4,386 before check_mind_yourself named the Note a conversation is in (#3967); 4,394 before
+    // search took phrases and read_passages many Documents in parts, each later part read from
+    // the plan its part 1 or list_minds gave (#3970).
+    expect(estimateTokens(definitions)).toBeLessThanOrEqual(4_525);
     for (const tool of tools) {
       // Kiro's rule, the strictest: letters, digits and underscores, 64 characters with the prefix.
       expect(`mcp__incarnamind__${tool.name}`).toMatch(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/);

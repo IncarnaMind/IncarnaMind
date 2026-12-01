@@ -16,6 +16,7 @@ import { noteFooting, readTableSnapshot } from "../../src/core/figureSchedule";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   createHomeNoteStateReader,
+  framingKnown,
   type HomeSharedContext,
 } from "../../src/renderer/src/homeNoteStates";
 import {
@@ -462,8 +463,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
     await core.closeMind(mind.id);
 
     const [snapshot] = await core.readMindContents([mind.id]);
-    expect(snapshot).toBeDefined();
-    if (!snapshot) return;
+    if (!snapshot || !framingKnown(snapshot)) throw new Error("The Note's content wasn't read.");
 
     // Compare against the direct synchronous baseline on the same Y.Doc.
     const baselineDoc = new Y.Doc();
@@ -487,6 +487,7 @@ describe("createHomeNoteStateReader (#3822)", () => {
       library: null,
       folderId: null,
     };
+    expect(snapshot.judged).toEqual({});
     const syncReading = homeReading(snapshot, ctx);
     const decoded = await decodeHomeSnapshot(snapshot);
     try {

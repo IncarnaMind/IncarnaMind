@@ -8,9 +8,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import {
   type AgentAccessDeps,
+  type AgentPartResult,
   AgentRefusedError,
-  createAgentAccess,
-  createCheckRuns,
   lentExamples,
   MAX_CHECKED_CLAIMS,
   MAX_CHECKS_AN_HOUR,
@@ -21,7 +20,6 @@ import {
   type RunGrant,
 } from "../../src/core/agents/askedChecks";
 import type { AgentCitation } from "../../src/core/agents/citations";
-import { createHandOverTurns } from "../../src/core/agents/handedFiles";
 import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
 import type { KeptRequest } from "../../src/core/agents/requests";
 import {
@@ -29,8 +27,6 @@ import {
   SHEET_RESULT_MAX_BYTES,
   SHEET_RESULT_MAX_TOKENS,
 } from "../../src/core/agents/sheetParts";
-import { createAgentWorkings } from "../../src/core/agents/workings";
-import type { OutsideAnswer } from "../../src/core/answers";
 import { createElement } from "../../src/core/answers/blocks";
 import {
   createSheetDeliveryStore,
@@ -52,149 +48,9 @@ import { libraryLists, libraryVersion } from "../../src/core/library/lists";
 import { translate } from "../../src/shared/i18n";
 import { LIBRARY_FACTS } from "../../src/shared/libraryFacts";
 import { recordNoteWriter } from "../../src/shared/noteWriter";
+import { accessAnswering } from "../helpers/fakeAgentAccess";
 
 const AT = "2026-11-01T00:00:00.000Z";
-
-function accessAnswering(
-  outcome: OutsideAnswer,
-  overrides: Partial<AgentAccessDeps> = {},
-  grant?: RunGrant,
-  askedIn: string | null = null,
-) {
-  const deps: AgentAccessDeps = {
-    sorting: { list: vi.fn(), submit: vi.fn() },
-    admit: (pairingId) => ({
-      id: pairingId,
-      name: "Codex",
-      folderIds: ["coast"],
-      createdAt: AT,
-      propose: false,
-    }),
-    reachOf: (pairingId) => ({
-      id: pairingId,
-      name: "Codex",
-      folderIds: ["coast"],
-      createdAt: AT,
-      propose: false,
-    }),
-    folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
-    wallOf: () => null,
-    foldersInScope: (folderIds) => [...folderIds],
-    foldersInside: (folderId) => [folderId],
-    documentsIn: () => ["tides"],
-    noteTranscripts: () => [],
-    refreshLiveTranscripts: () => undefined,
-    search: async () => [],
-    passage: () => null,
-    passagesBetween: () => [],
-    citationSource: () => null,
-    pageTexts: () => [],
-    libraryLists: () => {
-      throw new Error("Not called.");
-    },
-    libraryVersion: () => "",
-    citing: { citeQuote: () => null, locate: () => null },
-    citeFile: vi.fn(),
-    citedOutside: () => false,
-    citedFiles: () => [],
-    notCited: () => false,
-    recheck: () => {
-      throw new Error("Not called.");
-    },
-    minds: () => [],
-    documentsNamed: () => [],
-    duplicatedFrom: () => null,
-    exampleNotes: () => [],
-    exampleDocuments: () => null,
-    liveDocuments: () => [],
-    mindBlocks: () => {
-      throw new Error("Not called.");
-    },
-    editMind: () => {
-      throw new Error("Not called.");
-    },
-    editOwnMind: () => {
-      throw new Error("Not called.");
-    },
-    checkpoint: () => undefined,
-    noteChanged: () => undefined,
-    show: () => undefined,
-    opened: () => undefined,
-    mindMarkdown: () => "",
-    createMind: () => {
-      throw new Error("Not called.");
-    },
-    notesWrittenSince: () => 0,
-    answer: async () => outcome,
-    checkNote: () => {
-      throw new Error("Not called.");
-    },
-    checkRecord: async () => ({ models: [], sentences: [] }),
-    checkTask: () => {
-      throw new Error("Not called.");
-    },
-    landJudged: () => {
-      throw new Error("Not called.");
-    },
-    giveBack: () => {
-      throw new Error("Not called.");
-    },
-    trim: () => {
-      throw new Error("Not called.");
-    },
-    keepTaskOnly: () => undefined,
-    markTooLong: () => ({ ok: true, value: 0 }),
-    checkRuns: createCheckRuns(),
-    workings: createAgentWorkings(),
-    handOverTurns: createHandOverTurns(),
-    versions: new Map(),
-    citations: {
-      find: () => null,
-      mint: () => {
-        throw new Error("Not called.");
-      },
-      documentsOf: () => new Set(),
-    },
-    requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
-    askedChecks: {
-      holds: () => false,
-      end: () => undefined,
-      recordReportRefusal: () => 1,
-      clearReportRefusals: () => undefined,
-    },
-    record: () => undefined,
-    say: (key, params) => translate("en", key, params),
-    language: () => "en",
-    clock: () => 0,
-    now: () => "2026-11-01T09:00:00.000Z",
-    newId: () => "id",
-    reportError: () => undefined,
-    canvases: {
-      list: () => [],
-      get: () => null,
-      version: () => {
-        throw new Error("Not called.");
-      },
-      publish: () => {
-        throw new Error("Not called.");
-      },
-      update: () => {
-        throw new Error("Not called.");
-      },
-    },
-    canvasChanged: () => undefined,
-    doneSince: () => 0,
-    handedAt: () => null,
-    handedNote: () => null,
-    handOver: () => Promise.reject(new Error("No file is handed over here.")),
-    handedCheck: () => Promise.reject(new Error("No file is handed over here.")),
-    wordFile: () => Promise.reject(new Error("No Word file is written here.")),
-    saveWordFile: () => Promise.reject(new Error("No Word file is saved here.")),
-    checksWritten: () => false,
-    ...overrides,
-  };
-  return createAgentAccess(deps, "pairing", grant, askedIn);
-}
 
 describe("refreshing a shared live Transcript", () => {
   // protects=a Folder withdrawn during indexing stays private; fails_when=the pending read returns words or the search consults the withdrawn Transcript
@@ -1097,6 +953,516 @@ const passageOf = (documentId: string, documentName: string): WindowedPassage =>
   windowFrom: 0,
   windowTo: 0,
   text: "Spring tides come twice a month.",
+});
+
+/** Documents as Passages by position, each its own version, that a test can change in place. */
+function partedLibrary(texts: Record<string, string[]>) {
+  const held = new Map(
+    Object.entries(texts).map(([documentId, each]) => [
+      documentId,
+      { version: 1, ids: each.map((_, at) => `${documentId}-${at}`), texts: [...each] },
+    ]),
+  );
+  const names = new Map(Object.keys(texts).map((id) => [id, `Report ${id}`]));
+  const nameOf = (id: string) => names.get(id) ?? `Report ${id}`;
+  const indexed = new Set<string>();
+  const registry = createPassageCiteRegistry();
+  const passageCites: typeof registry = {
+    ...registry,
+    indexPassage: (pairingId, passageId, contentHash, fullText) => {
+      indexed.add(passageId);
+      return registry.indexPassage(pairingId, passageId, contentHash, fullText);
+    },
+  };
+  let asked = 0;
+  const access = accessAnswering(
+    { asked: false, reason: "not-ready" },
+    {
+      documentsIn: () => [...held.keys()],
+      documentsNamed: (ids) => ids.map((id) => ({ id, name: nameOf(id), kind: "markdown" })),
+      passageCites,
+      // A Passage of an earlier version is still found, as the store keeps it for Citations.
+      citationSource: (passageId) => {
+        const documentId = passageId.split("-")[0] ?? "";
+        return held.has(documentId)
+          ? {
+              passageId,
+              text: "",
+              pageFrom: null,
+              pageTo: null,
+              documentId,
+              documentName: nameOf(documentId),
+              documentKind: "markdown",
+              contentHash: "",
+              documentDeleted: false,
+              notCited: false,
+              citedBy: null,
+              yourNoteAt: null,
+            }
+          : null;
+      },
+      passagesBetween: (documentId, from, to) => {
+        const document = held.get(documentId);
+        if (!document) return [];
+        const last = Math.min(to, document.texts.length - 1);
+        asked += Math.max(0, last - from + 1);
+        return document.texts.slice(from, last + 1).map((text, at) => ({
+          ...passageOf(documentId, nameOf(documentId)),
+          passageId: document.ids[from + at] ?? "",
+          contentHash: `v${document.version}`,
+          position: from + at,
+          seq: from + at,
+          text,
+        }));
+      },
+    },
+  );
+  // As the Library stores a new version: every Passage again, under a new id.
+  const change = (documentId: string, edit: (texts: string[]) => void) => {
+    const document = held.get(documentId);
+    if (!document) throw new Error("No such Document.");
+    document.version += 1;
+    edit(document.texts);
+    document.ids = document.texts.map((_, at) => `${documentId}-v${document.version}-${at}`);
+  };
+  const insert = (documentId: string, at: number, text: string) =>
+    change(documentId, (texts) => texts.splice(at, 0, text));
+  const append = (documentId: string, texts: string[]) =>
+    change(documentId, (held) => held.push(...texts));
+  const cut = (documentId: string, keep: number) =>
+    change(documentId, (texts) => texts.splice(keep));
+  const rename = (documentId: string, name: string) => names.set(documentId, name);
+  return { access, indexed, insert, append, cut, rename, passagesRead: () => asked };
+}
+
+const paragraph = (at: number) =>
+  `Paragraph ${at}: the harbour office counted ${100 + at} sailings, and the duty manager noted each one. `.repeat(
+    12,
+  );
+
+describe("a read by parts while its Documents change (#3970)", () => {
+  // protects=a Document that grew by 500 Passages since its parts were counted is read in its part only as far as the part has room, with where to read on, and only the Passages the part returns take a handle; fails_when=the part reads and indexes the whole grown end, spending handles on Passages it never returns
+  it("reads a grown end only as far as the part has room, and gives handles only to what it returns", async () => {
+    const library = partedLibrary({
+      a: Array.from({ length: 30 }, (_, at) => paragraph(at)),
+      b: [paragraph(100)],
+    });
+    const first = await library.access.readParts({ documentIds: ["a", "b"], part: 1, cited: true });
+    const parts = first.parts;
+    expect(parts).toBeGreaterThan(1);
+    library.append(
+      "b",
+      Array.from({ length: 500 }, (_, at) => paragraph(200 + at)),
+    );
+    library.indexed.clear();
+    const readBefore = library.passagesRead();
+    const last = await library.access.readParts({
+      documentIds: ["a", "b"],
+      part: parts,
+      plan: first.plan,
+    });
+    const returned = last.documents.flatMap((each) => each.passages.map((at) => at.passageId));
+    const grown = last.documents.find((each) => each.documentId === "b");
+    expect(grown?.next).toBeDefined();
+    expect(grown?.passages.length).toBeGreaterThan(1);
+    expect([...library.indexed].sort()).toEqual([...returned].sort());
+    expect(library.passagesRead() - readBefore).toBeLessThan(100);
+  });
+
+  // protects=a Document grown since the count by Passages that repeat each other word for word is read in its part only a few parts' worth, with where to read on and how much is left, though what repeats shows nothing (#3970); fails_when=the part reads the whole grown end, as each repeat adds nothing to what it shows
+  it("reads a grown end of Passages that repeat each other only a few parts' worth", async () => {
+    const library = partedLibrary({
+      a: Array.from({ length: 30 }, (_, at) => paragraph(at)),
+      b: [paragraph(100)],
+    });
+    const first = await library.access.readParts({ documentIds: ["a", "b"], part: 1 });
+    library.append(
+      "b",
+      Array.from({ length: 2_000 }, () => paragraph(200)),
+    );
+    const readBefore = library.passagesRead();
+    const last = await library.access.readParts({
+      documentIds: ["a", "b"],
+      part: first.parts,
+      plan: first.plan,
+    });
+    const grown = last.documents.find((each) => each.documentId === "b");
+    const at = Number(grown?.next?.split("-").at(-1));
+    expect(at).toBeGreaterThan(1);
+    expect(grown?.state).toBe(
+      translate("en", "agents.read.left.other", { count: 2_001 - at, total: 2_001 }),
+    );
+    expect(library.passagesRead() - readBefore).toBeLessThan(300);
+  });
+
+  // protects=Documents grown since list_minds counted the parts say so in their part, with where to read on, in room the count kept for them, so the planned segment after them in the part comes whole (#3970); fails_when=the grown Documents' longer lines and their next take the room of the next Document's planned segment, cutting it
+  it("keeps room for grown Documents' lines out of the segment after them", async () => {
+    const library = partedLibrary({
+      a1: [paragraph(0)],
+      a2: [paragraph(1)],
+      b: Array.from({ length: 2_000 }, (_, at) => `Line ${at}.`),
+    });
+    // Ids of one length across versions, as the store's are.
+    for (const id of ["a1", "a2"]) library.append(id, []);
+    const listed = await library.access.listMinds({});
+    expect(listed.folders[0]?.parts).toBeGreaterThan(1);
+    for (const id of ["a1", "a2"]) library.append(id, [paragraph(2), paragraph(3)]);
+    const part = await library.access.readParts({
+      folderId: "coast",
+      part: 1,
+      plan: listed.folders[0]?.plan,
+    });
+    const [one, two, after] = part.documents;
+    expect([one?.documentId, two?.documentId]).toEqual(["a1", "a2"]);
+    expect(two?.next).toBeDefined();
+    expect(after?.documentId).toBe("b");
+    expect(after?.next).toBeUndefined();
+    expect(after?.state).toBe(
+      translate("en", "agents.read.state.later", {
+        parts: translate("en", "agents.read.parts.other", { from: 2, to: part.parts }),
+        plan: part.plan,
+      }),
+    );
+  });
+
+  // protects=a follow from a planned segment a change cut reads on in a new version only while the words at its place and at its segment's end both stand, so a Passage added inside the segment after its parts were read is refused as changed (#3970); fails_when=the follow reads to the segment's old end in the new version, one Passage short, and no later part gives that Passage
+  it("refuses a follow once a Passage is added inside its segment", async () => {
+    const library = partedLibrary({ a: Array.from({ length: 60 }, (_, at) => paragraph(at)) });
+    const first = await library.access.readParts({ documentIds: ["a"], part: 1, cited: true });
+    expect(first.parts).toBeGreaterThan(2);
+    library.rename("a", `Report a ${"with a much longer name ".repeat(150)}`);
+    const second = await library.access.readParts({
+      documentIds: ["a"],
+      part: 2,
+      plan: first.plan,
+    });
+    const from = second.documents[0]?.next ?? "";
+    const at = Number(from.split("~")[0]?.split("-").at(-1));
+    const until = Number(from.split("~")[2]);
+    expect(until - at).toBeGreaterThan(1);
+    library.insert("a", at + 1, paragraph(999));
+    await expect(library.access.readPassages({ from })).rejects.toMatchObject({
+      problem: "changed",
+    });
+  });
+
+  // protects=a later part of a Document split over parts, served after the Document was edited before that part's start, is still served and names the Document once, by id, to read again from part 1, while an end added since names nothing though each version stores every Passage under a new id (#3970); fails_when=text inserted near the start makes the later part repeat or drop a Passage without a word, or an appended end, as a Meeting being recorded adds, is named as a change
+  it("names a split Document edited before a later part, once, and not one that only grew", async () => {
+    const edited = partedLibrary({ a: Array.from({ length: 60 }, (_, at) => paragraph(at)) });
+    const first = await edited.access.readParts({ documentIds: ["a"], part: 1 });
+    expect(first.parts).toBeGreaterThan(2);
+    edited.insert("a", 1, paragraph(999));
+    const second = await edited.access.readParts({ documentIds: ["a"], part: 2, plan: first.plan });
+    expect(second.documents[0]?.passages.length).toBeGreaterThan(0);
+    expect(second.rereadIds).toEqual(["a"]);
+    expect(second.reread).toContain("“Report a”");
+    const third = await edited.access.readParts({ documentIds: ["a"], part: 3, plan: first.plan });
+    expect(third.rereadIds).toBeUndefined();
+    const again = await edited.access.readParts({ documentIds: ["a"], part: 1 });
+    expect(again.rereadIds).toBeUndefined();
+
+    const grown = partedLibrary({ a: Array.from({ length: 60 }, (_, at) => paragraph(at)) });
+    const counted = await grown.access.readParts({ documentIds: ["a"], part: 1 });
+    for (let part = 2; part <= counted.parts; part += 1) {
+      grown.append("a", [paragraph(500 + part)]);
+      const read = await grown.access.readParts({ documentIds: ["a"], part, plan: counted.plan });
+      expect(read.rereadIds).toBeUndefined();
+    }
+  });
+
+  // protects=a follow from a part's planned segment that isn't its Document's last reads to that segment's end and no further, also in a version of the Document that only grew since, so the later parts never give a Passage twice (#3970); fails_when=the follow reads on to the Document's end and the next parts repeat it, or it is refused as changed once the Document grew
+  it("stops a follow from a part at its segment's end, also once its Document grew", async () => {
+    const texts = [
+      paragraph(0),
+      paragraph(1).repeat(40),
+      ...Array.from({ length: 30 }, (_, at) => paragraph(at + 2)),
+    ];
+    const library = partedLibrary({ a: texts });
+    const read: string[] = [];
+    const grown: string[] = [];
+    let parts = 1;
+    let plan: string | undefined;
+    for (let part = 1; part <= parts; part += 1) {
+      const got = await library.access.readParts({ documentIds: ["a"], part, plan });
+      parts = got.parts;
+      plan = got.plan;
+      for (const document of got.documents) {
+        read.push(...document.passages.map((each) => each.text));
+        if (document.next) {
+          grown.push(paragraph(500 + part));
+          library.append("a", grown.slice(-1));
+        }
+        for (let from = document.next ?? null; from !== null; ) {
+          const on = await library.access.readPassages({ from });
+          read.push(...on.passages.map((each) => each.text));
+          from = on.next;
+        }
+      }
+    }
+    expect(parts).toBeGreaterThan(2);
+    expect(grown).toHaveLength(1);
+    expect(read.join("")).toBe([...texts, ...grown].join(""));
+  });
+
+  // protects=what each part and each follow says of a split Document of short quoted sentences read with handles is true, by Documents named and by Folder: no part cuts what the count gave it but the Passage longer than a part, each part names the parts that give the rest, a follow says how many Passages its next leads to and, at its segment's end, which parts give the rest, and every Passage comes once (#3970); fails_when=handles the count didn't weigh cut a part, a line counts what is left of a segment as what is left of the Document, or a follow stops at its segment's end with no word
+  it.each([{ documentIds: ["x"] }, { folderId: "coast" }])(
+    "says of a split Document of quoted sentences only what is true, read by %o",
+    async (asked) => {
+      const line = (tag: string, at: number) =>
+        `${tag}-${String(at).padStart(4, "0")} "Ok." "No." "Yes." "Sure." "Fine." "Right." "Go." "Stop."`;
+      const lines = (tag: string, from: number, count: number) =>
+        Array.from({ length: count }, (_, at) => line(tag, from + at)).join("\n");
+      const texts = Array.from({ length: 25 }, (_, at) => `${lines("Q", at * 20, 20)}\n`);
+      texts.splice(12, 0, `${lines("L", 0, 200)}\n`);
+      const library = partedLibrary({ x: texts });
+      const named = (from: number, to: number) =>
+        from === to
+          ? translate("en", "agents.read.parts.one", { from })
+          : translate("en", "agents.read.parts.other", { from, to });
+      const read: string[] = [];
+      const first = await library.access.readParts({ ...asked, part: 1, cited: true });
+      const parts = first.parts;
+      expect(parts).toBeGreaterThan(3);
+      let follows = 0;
+      for (let part = 1; part <= parts; part += 1) {
+        const got =
+          part === 1 ? first : await library.access.readParts({ ...asked, part, plan: first.plan });
+        expect(got.documents).toHaveLength(1);
+        const [document] = got.documents;
+        if (!document) continue;
+        read.push(...document.passages.map((each) => each.text));
+        const rest = named(part + 1, parts);
+        if (part === parts) {
+          expect(document.state).toBe(
+            translate("en", "agents.read.state.endAfter", { parts: named(1, part - 1) }),
+          );
+        } else if (!document.next) {
+          expect(document.state).toBe(
+            translate("en", "agents.read.state.later", { parts: rest, plan: first.plan }),
+          );
+        } else {
+          expect(document.passages).toHaveLength(0);
+          for (let from: string | null = document.next, said = document.state; from !== null; ) {
+            expect(said).toBe(
+              translate("en", "agents.read.state.nextLater", {
+                count: 1,
+                parts: rest,
+                plan: first.plan,
+              }),
+            );
+            const on = await library.access.readPassages({ from, cited: true });
+            follows += 1;
+            read.push(...on.passages.map((each) => each.text));
+            from = on.next;
+            said = on.state;
+            if (from === null) {
+              expect(said).toBe(
+                translate("en", "agents.read.state.later", { parts: rest, plan: first.plan }),
+              );
+            }
+          }
+        }
+      }
+      expect(follows).toBeGreaterThan(1);
+      const words = (text: string) =>
+        text.replace(/\[cite:[a-z0-9]+\.\d+\] /g, "").replace(/\s+/g, "");
+      expect(words(read.join(""))).toBe(words(texts.join("")));
+    },
+  );
+
+  // protects=a later part whose plan was pushed out by many other reads by part, or sent without its plan or with another Documents' plan, is refused with what is true and what to do, and the read from part 1 it names goes through to the end (#3970); fails_when=the later part is counted again in silence and joins parts read from another plan
+  it("refuses a later part whose plan isn't kept, and reads on from part 1", async () => {
+    const library = partedLibrary({
+      a: Array.from({ length: 60 }, (_, at) => paragraph(at)),
+      ...Object.fromEntries(Array.from({ length: 16 }, (_, at) => [`x${at}`, [paragraph(at)]])),
+    });
+    const refused = (part: number) => translate("en", "agents.read.planGone", { part });
+    const first = await library.access.readParts({ documentIds: ["a"], part: 1 });
+    expect(first.parts).toBeGreaterThan(1);
+    expect(first.plan).toMatch(/^[a-z0-9]{6}$/);
+    await expect(library.access.readParts({ documentIds: ["a"], part: 2 })).rejects.toThrow(
+      refused(2),
+    );
+    const other = await library.access.readParts({ documentIds: ["x0"], part: 1 });
+    await expect(
+      library.access.readParts({ documentIds: ["a"], part: 2, plan: other.plan }),
+    ).rejects.toThrow(refused(2));
+    for (let at = 1; at < 16; at += 1) {
+      await library.access.readParts({ documentIds: [`x${at}`], part: 1 });
+    }
+    await expect(
+      library.access.readParts({ documentIds: ["a"], part: 2, plan: first.plan }),
+    ).rejects.toThrow(refused(2));
+    const again = await library.access.readParts({ documentIds: ["a"], part: 1 });
+    const seen = again.documents.flatMap((each) => each.passages.map((at) => at.passageId));
+    for (let part = 2; part <= again.parts; part += 1) {
+      const read = await library.access.readParts({ part, plan: again.plan });
+      seen.push(...read.documents.flatMap((each) => each.passages.map((at) => at.passageId)));
+    }
+    expect(seen).toEqual(Array.from({ length: 60 }, (_, at) => `a-${at}`));
+  });
+
+  // protects=a later part is served only from the plan its own part 1 gave: another part 1 of the same Documents, by a second reader or a retry, after one was cut or grew, counts a plan of its own, and each reader's parts give every Document once, the one after the changed one whole, each line naming its own plan (#3970); fails_when=the second count serves the first reader's later parts, which then drop the Document after the changed one or repeat the one before it without a word
+  it.each([
+    ["cut", (library: ReturnType<typeof partedLibrary>) => library.cut("b", 12)],
+    [
+      "grown",
+      (library: ReturnType<typeof partedLibrary>) =>
+        library.append(
+          "a",
+          Array.from({ length: 24 }, (_, at) => paragraph(300 + at)),
+        ),
+    ],
+  ])(
+    "serves each reader's later parts from its own plan once a Document was %s",
+    async (_, change) => {
+      const texts = {
+        a: Array.from({ length: 40 }, (_, at) => paragraph(at)),
+        b: Array.from({ length: 60 }, (_, at) => paragraph(100 + at)),
+        c: Array.from({ length: 40 }, (_, at) => paragraph(200 + at)),
+      };
+      const library = partedLibrary(texts);
+      // Ids of one length across versions, as the store's are.
+      for (const id of ["a", "b", "c"]) library.append(id, []);
+      const asked = { documentIds: ["a", "b", "c"] };
+      const first = await library.access.readParts({ ...asked, part: 1 });
+      expect(first.parts).toBeGreaterThan(3);
+      const reads = [
+        first,
+        await library.access.readParts({ ...asked, part: 2, plan: first.plan }),
+      ];
+      change(library);
+      const other = await library.access.readParts({ ...asked, part: 1 });
+      expect(other.plan).not.toBe(first.plan);
+      for (let part = 3; part <= first.parts; part += 1) {
+        reads.push(await library.access.readParts({ ...asked, part, plan: first.plan }));
+      }
+      const others = [other];
+      for (let part = 2; part <= other.parts; part += 1) {
+        others.push(await library.access.readParts({ ...asked, part, plan: other.plan }));
+      }
+      const textOf = (parts: AgentPartResult[], documentId: string) =>
+        parts
+          .flatMap((part) => part.documents.filter((each) => each.documentId === documentId))
+          .flatMap((each) => each.passages.map((passage) => passage.text))
+          .join("");
+      expect(textOf(reads, "c")).toBe(texts.c.join(""));
+      expect(textOf(others, "c")).toBe(texts.c.join(""));
+      for (const [parts, plan] of [
+        [reads, first.plan],
+        [others, other.plan],
+      ] as const) {
+        for (const part of parts) {
+          expect(part.plan).toBe(plan);
+          for (const each of part.documents) {
+            if (each.state.includes("plan")) expect(each.state).toContain(`plan ${plan}`);
+          }
+        }
+      }
+    },
+  );
+});
+
+describe("a phrase search the agent stops (#3970)", () => {
+  // protects=a phrase search ends when the agent's request is stopped, between one Document and the next, as a search does; fails_when=a Stop is ignored and every Document is still read
+  it("ends between Documents once its request is stopped", async () => {
+    const stop = new AbortController();
+    const read: string[] = [];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ["tides", "rivers"],
+        documentsNamed: (ids) => ids.map((id) => ({ id, name: id, kind: "markdown" })),
+        passagesBetween: (documentId) => {
+          read.push(documentId);
+          stop.abort();
+          return [passageOf(documentId, documentId)];
+        },
+      },
+    );
+    await expect(access.searchPhrases({ phrases: ["spring tides"] }, stop.signal)).rejects.toThrow(
+      "The search was stopped before it finished.",
+    );
+    expect(read).toEqual(["rivers"]);
+  });
+
+  // protects=a phrase search tells only Documents the agent still reaches once its scan ends, as a search does; fails_when=a Folder taken back while the scan ran still has its Documents' names and sentences told
+  it("tells only what the agent reaches once its scan ends", async () => {
+    let reached = ["tides", "rivers"];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => reached,
+        documentsNamed: (ids) => ids.map((id) => ({ id, name: id, kind: "markdown" })),
+        passagesBetween: (documentId) => {
+          reached = ["tides"];
+          return [passageOf(documentId, documentId)];
+        },
+      },
+    );
+    const found = await access.searchPhrases({ phrases: ["spring tides"] });
+    expect(found.documents.map((each) => each.documentId)).toEqual(["tides"]);
+    expect(found.phrases).toEqual([{ phrase: "spring tides", documents: 1, without: 0 }]);
+  });
+
+  // protects=a phrase search pages on by whole Document while those before the next page change, leave or arrive, telling each once; only a next page whose earlier pages aren't kept is refused, and the search from 0 it names then pages on (#3970); fails_when=a Document that keeps changing, as a Meeting being recorded, makes every next page refused, or one is told twice or skipped
+  it("pages on while Documents before the next page change, telling each once", async () => {
+    const ids = Array.from({ length: 420 }, (_, at) => `report-${String(at).padStart(3, "0")}`);
+    const versions = new Map(ids.map((id) => [id, "v1"]));
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => ids,
+        documentsNamed: (asked) => asked.map((id) => ({ id, name: id, kind: "markdown" })),
+        passagesBetween: (documentId) => [
+          { ...passageOf(documentId, documentId), contentHash: versions.get(documentId) ?? "" },
+        ],
+      },
+    );
+    const told: string[] = [];
+    let pages = 0;
+    for (let from: number | undefined = 0; from !== undefined; pages += 1) {
+      const page = await access.searchPhrases({ phrases: ["spring tides"], from });
+      told.push(...page.documents.map((each) => each.documentId));
+      versions.set(ids[0] ?? "", `v${pages + 2}`);
+      if (pages === 0) ids.splice(1, 1);
+      if (pages === 0) ids.push("report-999");
+      from = page.nextFrom;
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(new Set(told).size).toBe(told.length);
+    expect([...told].sort()).toEqual([...ids, "report-001"].sort((a, b) => a.localeCompare(b)));
+
+    await expect(access.searchPhrases({ phrases: ["twice a month"], from: 3 })).rejects.toThrow(
+      "aren’t kept any more",
+    );
+    const again = await access.searchPhrases({ phrases: ["twice a month"] });
+    expect(again.nextFrom).toBeGreaterThan(0);
+    const next = await access.searchPhrases({ phrases: ["twice a month"], from: again.nextFrom });
+    expect(next.documents.length).toBeGreaterThan(0);
+  });
+
+  // protects=a search names as not read only the Documents it searched, never one filed in its Folder while it ran; fails_when=a Document added during the search is counted and named as one it couldn't read
+  it("names as not read only the Documents a search searched", async () => {
+    let reached = ["tides"];
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        documentsIn: () => reached,
+        withoutPassages: (ids) =>
+          ids.flatMap((id) =>
+            id === "late" ? [{ id, name: "Late", status: "queued" as const }] : [],
+          ),
+        search: async () => {
+          reached = ["tides", "late"];
+          return [passageOf("tides", "Tides")];
+        },
+      },
+    );
+    const found = await access.search({ query: "spring tides" });
+    expect(found.passages.map((each) => each.documentId)).toEqual(["tides"]);
+    expect(found.unread).toBeUndefined();
+  });
 });
 
 describe("a call that waits while what the agent reaches changes (#3458 review)", () => {
