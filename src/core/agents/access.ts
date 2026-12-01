@@ -1006,10 +1006,10 @@ export interface AgentAccess {
     stored?: ReadonlyMap<string, NoteCitation>,
   ): { report: AgentCheckedCitation; citation: Citation | null }[];
   /**
-   * The name of a Document this connection reaches, by its id or by one of its Passages, for the
-   * line above a Note's input (#3677); null for one it doesn't reach, or that isn't there.
+   * The name of a Document or Folder this connection reaches, by Document id, Passage id or Folder
+   * id, for the line above a Note's input (#3677, #3977); null for one it doesn't reach or isn't there.
    */
-  documentNamed(ref: { documentId?: string; passageId?: string }): string | null;
+  documentNamed(ref: { documentId?: string; passageId?: string; folderId?: string }): string | null;
   /** Opens a Citation in IncarnaMind's viewer, at its quote, in front: chat apps won't open links. */
   showCitation(input: AgentShowInput): Promise<AgentShown>;
   listSorting(after?: string): Promise<SortingBatch>;
@@ -7612,8 +7612,12 @@ export function createAgentAccess(
       return { ...said, parts: plan.plan.length, plan: plan.handle };
     },
 
-    documentNamed({ documentId, passageId }) {
+    documentNamed({ documentId, passageId, folderId }) {
       const pairing = deps.reachOf(pairingId);
+      if (folderId !== undefined) {
+        if (!reachedFolders(deps, pairing).has(folderId)) return null;
+        return deps.folders().find((folder) => folder.id === folderId)?.name ?? null;
+      }
       const reach = new Set(scopeOf(pairing, undefined));
       if (passageId !== undefined) {
         return findPassageInScope(pairing, reach, passageId)?.documentName ?? null;

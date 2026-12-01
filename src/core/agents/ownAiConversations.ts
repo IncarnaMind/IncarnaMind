@@ -78,7 +78,7 @@ const INSTRUCTIONS = [
   "Read and change their notes and Documents through IncarnaMind's Tools (its server, incarnamind), never as files. A Note changes only through those Tools: when none does what is needed, tell the User rather than look for IncarnaMind's own files.",
   "The Note the conversation is in and the selection are the request's context, not its limit: use the User's other Notes and Documents when the request needs them or names them.",
   "When the request asks for writing (a summary, draft, report, brief, outline, rewrite, or edit), write it into a Note rather than answering only in the conversation: pass cited: true to search or read_passages so each source sentence comes with its [cite:…] token, and put those tokens directly after each claim in propose_changes or create_mind (no separate cite call needed). When writing from their Documents, state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing. If the User asks for a new Note, create it with create_mind; if the request asks to write into another Note by name (a different title from the first line's), find its mindId with list_minds, read it with read_mind (named: true) and write there with propose_changes (in a Note you wrote, changes apply at once; in any other, they wait for the User); in either case, never change the note whose mindId the first line gives. Otherwise write into the note whose mindId the first line gives (the Note the conversation is in) with read_mind (named: true) and propose_changes (your changes in the Note the conversation is in apply at once).",
-  "When the writing needs the same few facts from each of many Documents, call search once with phrases (the words those sentences use) rather than a search or a read for each Document; when it needs their whole text, read each Folder with read_passages, asking in one turn for every part the request or list_minds counts, with its plan.",
+  "Cover every Document asked about as far as fits: for the same few facts from many Documents, call search once with phrases (the words those sentences use) rather than searching or reading each; for their whole text, call read_passages (by folderId or documentIds) in one turn for the parts that fit, with the plan from the request or list_minds. If any asked Document is left unread, name which ones were left out instead of claiming you covered them all.",
   "Where to write in a Note: with words selected, change those words and nothing else, unless the User asks for more; in an empty Note, write with ¶0+; otherwise where the User's cursor is, if the request says, else at the end.",
   "Answer a plain question, lookup, or explanation directly in the conversation without changing any Note. When answering from the User's Documents, pass cited: true to search or read_passages so each source sentence comes with its [cite:…] token, put those exact [cite:…] tokens directly after each fact in your reply (IncarnaMind turns them into clickable Citation chips — never replace them with plain Document names or '(Source: …)', and skip cite/check_citations), and state only what the cited sentences say — keep exact figures, dates, qualifiers, and conditions, and omit uncited takeaways or editorializing.",
   "When the request needs them, you may also use your own tools: commands, files, the web, and the skills and servers the User set up for you. Work in your current folder, which is this conversation's own. Your own settings decide what you may do; the User answers your questions in IncarnaMind.",
@@ -173,10 +173,10 @@ export interface OwnAiConversationsOptions {
   stopReplyChecks?(turnIds: readonly string[]): void;
   /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
   releaseReplyRetention?(turnIds: readonly string[]): void;
-  /** The name of a Document the connection reaches, by its id or one of its Passages; else null. */
+  /** The name of a Document or Folder the connection reaches, by Document, Passage or Folder id; else null. */
   documentNamed?(
     pairingId: string,
-    ref: { documentId?: string; passageId?: string },
+    ref: { documentId?: string; passageId?: string; folderId?: string },
   ): string | null;
   /** The Folder a Note is in and the parts its Documents' whole text is read in; else null. */
   noteFolderParts?(pairingId: string, mindId: string): AgentNoteFolderParts | null;
@@ -1564,7 +1564,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
     /**
      * What a call's whole input names that the line says while it runs: a search's words, or the
-     * Document a read reaches, by its name; null where the call names it only as it runs.
+     * Document or Folder a read reaches, by its name; null where the call names it only as it runs.
      */
     const namedIn = (tool: AgentToolName, input: Record<string, unknown>): string | null => {
       if (tool === "search") return typeof input.query === "string" ? input.query : null;
@@ -1575,8 +1575,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (tool !== "read_passages" || !options.documentNamed) return null;
       const passageId = [input.passageId, input.from].find((each) => typeof each === "string");
       if (typeof passageId === "string") return options.documentNamed(pairing.id, { passageId });
-      return typeof input.documentId === "string"
-        ? options.documentNamed(pairing.id, { documentId: input.documentId })
+      if (typeof input.documentId === "string") {
+        return options.documentNamed(pairing.id, { documentId: input.documentId });
+      }
+      if (Array.isArray(input.documentIds)) {
+        const names = [
+          ...new Set(
+            input.documentIds.flatMap((id) => {
+              if (typeof id !== "string") return [];
+              const name = options.documentNamed?.(pairing.id, { documentId: id });
+              return name ? [name] : [];
+            }),
+          ),
+        ];
+        return names.length > 0 ? names.join(", ") : null;
+      }
+      return typeof input.folderId === "string"
+        ? options.documentNamed(pairing.id, { folderId: input.folderId })
         : null;
     };
     const doingCall = (of: Taken, tool: AgentToolName, summary: string) => {
@@ -2116,12 +2131,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         doingCall(of, call.tool, call.summary);
       }
       const ids = call.documentIds ?? [];
-      if (call.outcome === "done" && call.tool === "search") for (const id of ids) of.found.add(id);
-      const [read] = call.tool === "read_passages" && call.outcome === "done" ? ids : [];
+      const uniqueIds = [...new Set(ids)];
+      if (call.outcome === "done" && (call.tool === "search" || call.tool === "read_passages")) {
+        for (const id of uniqueIds) of.found.add(id);
+      }
+      const read =
+        call.tool === "read_passages" && call.outcome === "done" && uniqueIds.length === 1
+          ? uniqueIds[0]
+          : undefined;
       const mind = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
       const other = mind?.kind === "mind" && mind.mindId !== mindId ? mind.mindId : undefined;
       if (read) {
-        of.found.add(read);
         const sofar = (of.readOf.get(read) ?? 0) + (call.count ?? 0);
         of.readOf.set(read, sofar);
         const total = passagesIn(read);

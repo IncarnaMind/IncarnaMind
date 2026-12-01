@@ -1504,10 +1504,13 @@ export function createAgents(options: AgentsOptions) {
     },
 
     /**
-     * The name of a Document the connection reaches, by its id or one of its Passages; null for
-     * one it doesn't, and once the connection is gone (#3677).
+     * The name of a Document or Folder the connection reaches, by Document, Passage or Folder id;
+     * null for one it doesn't, and once the connection is gone (#3677, #3977).
      */
-    documentNamed(pairingId: string, ref: { documentId?: string; passageId?: string }) {
+    documentNamed(
+      pairingId: string,
+      ref: { documentId?: string; passageId?: string; folderId?: string },
+    ) {
       let access = replyCitations.get(pairingId);
       if (!access) {
         access = createAgentAccess(accessDeps, pairingId);

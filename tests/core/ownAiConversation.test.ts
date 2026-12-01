@@ -586,6 +586,92 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(last?.documentsFound).toBe(1);
   });
 
+  // protects=multi-Document read_passages calls name the Folder or Documents in live doing (never leaking unshared Folders or Documents), count every read Document in documentsFound, and never attach a single documentId/part to a multi-Document step (#3977); fails_when=doing is blank for folderId/documentIds, only the first Document is counted, or multi-Document steps claim one documentId
+  it("names folderId and documentIds reads live and counts every read Document", async () => {
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 250));
+    let otherFolderId = "";
+    let unsharedDocId = "";
+    let secondDocId = "";
+    let firstDocId = "";
+    const run = runner(async (agent, request) => {
+      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
+      request.progress?.({ kind: "tool", name: "read_passages", input: { folderId } });
+      await pause();
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { folderId: otherFolderId },
+      });
+      await pause();
+      request.progress?.({
+        kind: "tool",
+        name: "read_passages",
+        input: { documentIds: [firstDocId, secondDocId, unsharedDocId, secondDocId] },
+      });
+      await pause();
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { folderId, part: 1 },
+      });
+      await pause();
+      return { kind: "finished", reply: "Read both reports." };
+    });
+    const {
+      core,
+      mindId,
+      reportId,
+      harbourId: folderId,
+      sources,
+      turns,
+      ended,
+    } = await written(run.adapter);
+    firstDocId = reportId;
+    const [second] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Second.md", "# Second\n\nSecond ferry report.\n"),
+    ]);
+    if (!second) throw new Error("Second Document missing.");
+    secondDocId = second.id;
+    await core.assignDocumentGroup(second.id, folderId);
+
+    const secret = await core.createLibraryGroup({ name: "Private", description: "" });
+    otherFolderId = secret.id;
+    const [hidden] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Hidden.md", "# Hidden\n\nUnshared report.\n"),
+    ]);
+    if (!hidden) throw new Error("Hidden Document missing.");
+    unsharedDocId = hidden.id;
+    await core.assignDocumentGroup(hidden.id, secret.id);
+
+    await core.askInNote({ mindId, words: "summarise every report in this Folder" });
+    await ended();
+
+    const [request] = run.runs;
+    expect(request?.instructions).toContain("Cover every Document asked about as far as fits");
+    expect(request?.instructions).toContain("name which ones were left out");
+
+    const working = turns.filter((turn) => turn.state === "working");
+    const doings = working.map((turn) => turn.doing);
+    expect(doings).toEqual(
+      expect.arrayContaining([
+        { kind: "call", tool: "read_passages", summary: "Harbour", count: 1 },
+        { kind: "call", tool: "read_passages", summary: "Report, Second", count: 2 },
+      ]),
+    );
+    for (const doing of doings) {
+      expect(JSON.stringify(doing)).not.toContain("Private");
+      expect(JSON.stringify(doing)).not.toContain("Hidden");
+    }
+
+    const last = working.at(-1);
+    expect(last?.documentsFound).toBe(2);
+    const readStep = last?.steps?.find(
+      (step) => step.kind === "call" && step.tool === "read_passages",
+    );
+    expect(readStep).toBeDefined();
+    expect(readStep && "documentId" in readStep ? readStep.documentId : undefined).toBeUndefined();
+    expect(readStep && "part" in readStep ? readStep.part : undefined).toBeUndefined();
+  });
+
   // protects=asked at the foot of the User's own Note, the AI that adds there in several calls goes on after its own last words with ¶+, as in a Note of its own (#3970); fails_when=the second call is refused as a first add, so the AI guesses a paragraph number or stops
   it("goes on after its own last addition at the foot of the User's Note", async () => {
     const answers: unknown[] = [];
