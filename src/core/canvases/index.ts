@@ -515,6 +515,11 @@ export function createCanvases(options: CanvasesOptions) {
       return { url: canvasFrameUrl(host), version: shown };
     },
 
+    /** Ends every showing as the core closes: a page still asking is answered nothing (#1741). */
+    close(): void {
+      frames.clear();
+    },
+
     /** The Canvas a showing draws, while it is live; null for an address minted for none. */
     showing(host: string): string | null {
       const frame = frames.get(host);

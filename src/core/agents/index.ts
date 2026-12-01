@@ -55,6 +55,7 @@ import type { Database } from "../storage";
 import {
   type AdmittedPairing,
   type AgentAccessDeps,
+  type AgentNoteFolderParts,
   AgentRefusedError,
   createAgentAccess,
   createCheckRuns,
@@ -84,7 +85,7 @@ import { createHandOverTurns } from "./handedFiles";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { createPassageCiteRegistry } from "./passageCites";
 import { createAgentRequests, type KeptRequest } from "./requests";
-import { resultBoundFor } from "./resultBound";
+import { partBoundFor, resultBoundFor } from "./resultBound";
 import {
   AgentEndpointError,
   type AgentListener,
@@ -701,6 +702,8 @@ export function createAgents(options: AgentsOptions) {
     ...options.access,
     admit,
     resultBound: (id) => resultBoundFor(findPairing(id)?.client),
+    partBound: (id) => partBoundFor(findPairing(id)?.client),
+    handedPlans: new Map(),
     reachOf,
     record,
     notesWrittenSince,
@@ -1488,6 +1491,19 @@ export function createAgents(options: AgentsOptions) {
         if (!(error instanceof AgentRefusedError)) throw error;
         if (!scoped) replyCitations.delete(pairingId);
         return { reply, citations: [] };
+      }
+    },
+
+    /**
+     * The Folder a Note is in, with the parts its Documents' whole text is read in, for the request
+     * the Note's conversation hands the connection's AI; null for one it doesn't reach (#3970).
+     */
+    noteFolderParts(pairingId: string, mindId: string): AgentNoteFolderParts | null {
+      try {
+        return createAgentAccess(accessDeps, pairingId).noteFolderParts(mindId);
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+        return null;
       }
     },
 

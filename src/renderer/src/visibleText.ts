@@ -1,11 +1,12 @@
 /**
  * Characters that draw nothing, or move the text around them: controls, zero-width and other
- * format characters, the marks that turn text right to left, and the line and paragraph separators
- * (U+2028, U+2029), which break a line where no line starts. A value could hide or reorder what it
+ * format characters, the marks that turn text right to left, the line and paragraph separators
+ * (U+2028, U+2029), which break a line where no line starts, and the fillers and the blank braille
+ * pattern (U+2800), which are not spaces yet draw as one. A value could hide or reorder what it
  * does with them.
  */
 const UNSEEN =
-  /(?![\n\t])\p{Cc}|\p{Cf}|\p{Zl}|\p{Zp}|\p{Variation_Selector}|[\u115F\u1160\u3164\uFFA0]/gu;
+  /(?![\n\t])\p{Cc}|\p{Cf}|\p{Zl}|\p{Zp}|\p{Variation_Selector}|[\u115F\u1160\u2800\u3164\uFFA0]/gu;
 
 /** Spaces other than the plain one, as U+00A0 or U+3000, each of which can pass for it. */
 const OTHER_SPACES = /(?! )\p{Zs}/gu;

@@ -8000,6 +8000,7 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
     documentNamed: (pairingId, ref) => agents.documentNamed(pairingId, ref),
+    noteFolderParts: (pairingId, mindId) => agents.noteFolderParts(pairingId, mindId),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hostedHeldBack,
     onReachChange: onHostedReachChange,
@@ -10897,6 +10898,7 @@ export function createCore(adapters: CoreAdapters): Core {
       consent.close();
       outputs.close();
       citationStyles.close();
+      canvases.close();
       documents.close();
       embeddingModel.close();
       rerankingModel.close();

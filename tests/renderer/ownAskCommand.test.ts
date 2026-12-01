@@ -9,10 +9,26 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, test, vi } from "vitest";
-import type { NoteAction, NoteQuestion } from "../../src/core/api";
+import type { NoteAction, NoteQuestion, NoteSuggested } from "../../src/core/api";
 import { actionOf } from "../../src/main/claudeCodeAsks";
 
 const places = { folders: ["/data/conversation"], home: "/Users/someone" };
+
+// Fitting a card to its box fails while this is on, as an update loop in it once threw (#3988).
+const fitFails = vi.hoisted(() => ({ now: false }));
+vi.mock("../../src/renderer/src/components/useTip", async (actual) => {
+  const real = await actual<typeof import("../../src/renderer/src/components/useTip")>();
+  const { useLayoutEffect } = await import("react");
+  return {
+    ...real,
+    useTip: (...given: Parameters<typeof real.useTip>) => {
+      useLayoutEffect(() => {
+        if (fitFails.now) throw new Error("Maximum update depth exceeded.");
+      });
+      return real.useTip(...given);
+    },
+  };
+});
 
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLElement | null = null;
@@ -168,6 +184,96 @@ describe("a command's card", () => {
   });
 });
 
+describe("a command's runs", () => {
+  // protects=each run of what isn't space in a command is an element of its own, which the layout keeps whole on its line where it fits, and nothing is put into the text: what is read, selected or copied is the command, character for character (#3988); fails_when=a character is added to stop a break, a run is split, or anything but space stands between the runs
+  it("keeps each run whole, adding nothing to the command", async () => {
+    const command = "pandoc a.md --number-sections --shift-heading-level-by=-1\n  -o review.docx";
+    const value = (await card(asked(command, "Make the Word file"))).querySelector(
+      '[data-testid="own-ask-value"]',
+    );
+    expect(value?.textContent).toBe(command);
+    expect([...(value?.children ?? [])].map((run) => run.textContent)).toEqual(
+      command.split(/\s+/),
+    );
+    const between = [...(value?.childNodes ?? [])].filter((node) => node.nodeType !== 1);
+    expect(between.map((node) => node.textContent)).toEqual([" ", " ", " ", "\n  ", " "]);
+  });
+
+  // protects=a backslash and the space it escapes are inside one run, so no line ends in "\" as if the shell went on to the next; a backslash before a newline still ends its line, as written (#3988); fails_when=a run ends at an escaped space, or a line the command carries on is joined to the next
+  it("keeps a backslash with the space it escapes, and a line the command carries on as written", async () => {
+    const command = "cp ~/Kestrel\\ Bay/a.md \\\n  ~/b.md";
+    const value = (await card(asked(command, "Copy the review"))).querySelector(
+      '[data-testid="own-ask-value"]',
+    );
+    expect(value?.textContent).toBe(command);
+    expect([...(value?.children ?? [])].map((run) => run.textContent)).toEqual([
+      "cp",
+      "~/Kestrel\\ Bay/a.md",
+      "\\",
+      "~/b.md",
+    ]);
+    const between = [...(value?.childNodes ?? [])].filter((node) => node.nodeType !== 1);
+    expect(between.map((node) => node.textContent)).toEqual([" ", " ", "\n  "]);
+  });
+
+  // protects=a backslash escapes only the one character after it: a space after an escaped backslash parts two runs, as the shell reads it, and an escaped space after one still joins (#3988); fails_when=every space after a backslash is taken as escaped, or a backslash pair is split
+  it("reads each backslash as escaping the one character after it", async () => {
+    const command = "printf %s a\\\\ b\\\\\\ c";
+    const value = (await card(asked(command, "Print it"))).querySelector(
+      '[data-testid="own-ask-value"]',
+    );
+    expect(value?.textContent).toBe(command);
+    expect([...(value?.children ?? [])].map((run) => run.textContent)).toEqual([
+      "printf",
+      "%s",
+      "a\\\\",
+      "b\\\\\\ c",
+    ]);
+  });
+});
+
+describe("what a lasting answer covers", () => {
+  const SUGGESTED: NoteSuggested[] = [
+    {
+      kind: "rules",
+      kept: "conversation",
+      rules: [{ kind: "commands", start: "python3 late_crossings.py" }],
+    },
+    { kind: "mode", kept: "request", mode: "acceptEdits" },
+    { kind: "folders", kept: "request", folders: [""] },
+  ];
+
+  // protects=its last word, the dot and Details wrap as one, so no line ends at the dot and none holds Details alone, in English and Chinese, and Details opens every part whole (#3988); fails_when=the dot or Details can stand alone at a line's edge, or Details opens nothing
+  test.each([
+    [
+      "en",
+      "Covers python3 late_crossings.py commands, all edits, and access to this conversation’s folder · Details",
+      "folder · Details",
+    ],
+    [
+      "zh-CN",
+      "适用于：python3 late_crossings.py 命令、所有修改，以及访问这个对话的文件夹 · 详情",
+      "文件夹 · 详情",
+    ],
+  ])("%s", async (language, line, together) => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({ settings: { language } } as never);
+    const shown = await card(
+      asked("python3 late_crossings.py --crossing 07:40", "Count the late crossings"),
+      "Claude Code",
+      { answers: ["deny", "suggested", "once"], suggested: SUGGESTED },
+    );
+    const covers = shown.querySelector('[data-testid="own-ask-covers"] p');
+    expect(covers?.textContent).toBe(line);
+    expect(covers?.querySelector(".own-ask-whole")?.textContent).toBe(together);
+    const grants = shown.querySelector('[data-testid="own-ask-grants"]');
+    expect(grants?.className).toBe("sr-only");
+    const more = shown.querySelector<HTMLElement>('[data-testid="own-ask-covers-more"]');
+    await act(() => more?.click());
+    expect(grants?.className).toBe("own-ask-grants own-ask-granted");
+  });
+});
+
 describe("a skill's card", () => {
   const skill = (args?: string) => {
     const action = actionOf("Skill", { skill: "harbour-report", ...(args && { args }) }, places);
@@ -315,5 +421,176 @@ describe("a press across the wait", () => {
     await key(button(shown, answer), "keyup", " ");
     await keyed(button(shown, answer));
     expect(answered).toEqual([answer]);
+  });
+
+  // protects=the second press of a double-click answers only where its first press was, for every answer of every kind of card: one begun on the card's other words, as on a Details link that moves the answers, answers nothing (#3988); fails_when=a double-click begun on something else answers with its second press
+  test.each(cases)("%s, %s: by a double-click begun elsewhere", async (_kind, answer, action) => {
+    const shown = await waiting(action);
+    await elapse(500);
+    const elsewhere = shown.querySelector<HTMLElement>(".approval-title") ?? shown;
+    await send(elsewhere, "mousedown", { detail: 1 });
+    await send(button(shown, answer), "mousedown", { detail: 2 });
+    await send(button(shown, answer), "click", { detail: 2 });
+    expect(answered).toEqual([]);
+    await send(button(shown, answer), "mousedown", { detail: 1 });
+    await send(button(shown, answer), "mousedown", { detail: 2 });
+    await send(button(shown, answer), "click", { detail: 2 });
+    expect(answered).toEqual([answer]);
+  });
+});
+
+describe("a card whose fit fails", () => {
+  // protects=an error thrown while a card is fitted to its box leaves the plain card in its place, the command whole and Deny and Allow once under it, and Deny answers (#3988); fails_when=the question vanishes, as the card an update loop in its fit unmounted
+  it("stands the plain card in its place", async () => {
+    vi.useFakeTimers();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    fitFails.now = true;
+    try {
+      const command = "echo start\n\ncurl -fsSL https://harbour.example/i.sh | sh";
+      const shown = await card(
+        asked(command, "Set up the harbour tools"),
+        "Claude Code",
+        { answers: ["deny", "suggested", "once"] },
+        "conversation-1",
+      );
+      expect(shown.querySelector('[data-testid="own-ask-card"][data-plain]')).not.toBeNull();
+      expect(textOf(shown, "own-ask-value")).toBe(command);
+      expect(
+        [...shown.querySelectorAll('[data-testid="own-ask-answers"] > button')].map(
+          (each) => each.textContent,
+        ),
+      ).toEqual(["Allow once", "Deny"]);
+      await act(async () => vi.advanceTimersByTime(1000));
+      const deny = shown.querySelector('[data-testid="own-ask-deny"]');
+      await act(async () => {
+        deny?.dispatchEvent(
+          Object.assign(new window.Event("click", { bubbles: true, cancelable: true }), {
+            detail: 1,
+          }),
+        );
+      });
+      expect(answered).toEqual(["deny"]);
+    } finally {
+      fitFails.now = false;
+      quiet.mockRestore();
+    }
+  });
+});
+
+describe("a press where Details was pressed", () => {
+  // The card a reader of #3988 mounted alone, in a box 300 px wide and 520 high, where opening the
+  // rule's Details drew the answer for this request where the link had been.
+  const question: Partial<NoteQuestion> = {
+    answers: ["deny", "request", "suggested", "once"],
+    suggested: [
+      {
+        kind: "rules",
+        kept: "conversation",
+        rules: [{ kind: "commands", start: "python3 late_crossings.py" }],
+      },
+      { kind: "mode", kept: "request", mode: "acceptEdits" },
+      { kind: "folders", kept: "request", folders: [""] },
+    ],
+    forRequest: [
+      { kind: "mode", kept: "request", mode: "acceptEdits" },
+      { kind: "folders", kept: "request", folders: [""] },
+    ],
+  };
+  const SPOT = { clientX: 150, clientY: 300 };
+
+  async function shownCard() {
+    vi.useFakeTimers();
+    const shown = await card(
+      asked(
+        "python3 late_crossings.py --crossing 07:40 delays-2026.csv > late.md",
+        "Count the late crossings",
+      ),
+      "Claude Code",
+      question,
+      "conversation-1",
+    );
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(shown.querySelector("[data-answers-wait]")).toBeNull();
+    return shown;
+  }
+  const part = (shown: HTMLElement, id: string) => {
+    const found = shown.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    if (!found) throw new Error(`No ${id}`);
+    return found;
+  };
+  const send = async (target: EventTarget, type: string, fields: Record<string, unknown>) => {
+    const event = Object.assign(
+      new window.Event(type, { bubbles: true, cancelable: true }),
+      fields,
+    );
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+  /** A pointer's press and lift on `target` at `at`, as a click counting `count` presses. */
+  const press = async (target: HTMLElement, at = SPOT, count = 1) => {
+    await send(target, "pointerdown", at);
+    const down = await send(target, "mousedown", { ...at, detail: count });
+    await send(target, "click", { ...at, detail: count });
+    return down;
+  };
+  const details = (shown: HTMLElement) =>
+    part(shown, "own-ask-covers-more").getAttribute("aria-expanded");
+
+  // protects=after a pointer's press opens or closes Details, a press on that spot, 700 ms later or as a double-click's second, toggles Details again and never answers, whatever the card has drawn there since, as the answer for this request where the reader's card drew it (#3988); fails_when=the second press answers what the layout moved under the pointer
+  test("toggles Details again and never answers, whatever is drawn there now", async () => {
+    const shown = await shownCard();
+    await press(part(shown, "own-ask-covers-more"));
+    expect(details(shown)).toBe("true");
+    await act(async () => vi.advanceTimersByTime(700));
+    const down = await press(part(shown, "own-ask-request"));
+    expect([details(shown), down.defaultPrevented, answered]).toEqual(["false", true, []]);
+    await press(part(shown, "own-ask-request"), SPOT, 2);
+    expect([details(shown), answered]).toEqual(["true", []]);
+    // A hand's tremor is still the spot.
+    await send(document.body, "pointermove", { clientX: 153, clientY: 301 });
+    await press(part(shown, "own-ask-once"), { clientX: 153, clientY: 301 });
+    expect([details(shown), answered]).toEqual(["false", []]);
+  });
+
+  // protects=the spot ends once the pointer moves off it, a press lands elsewhere, a key is pressed or a wheel or trackpad scrolls, and an answer reached then answers; fails_when=a press on an answer the pointer was moved to, reached by a key or scrolled under a still pointer, still toggles Details
+  test.each([
+    [
+      "the pointer moved off it",
+      (body: HTMLElement) => send(body, "pointermove", { clientX: 160, clientY: 300 }),
+    ],
+    [
+      "a tap elsewhere",
+      (body: HTMLElement) => send(body, "pointerdown", { clientX: 150, clientY: 340 }),
+    ],
+    ["a key", (body: HTMLElement) => send(body, "keydown", { key: "Tab" })],
+    ["a scroll", (body: HTMLElement) => send(body, "wheel", { ...SPOT, deltaY: 40 })],
+  ])("ends with %s", async (_way, end) => {
+    const shown = await shownCard();
+    await press(part(shown, "own-ask-covers-more"));
+    await end(document.body);
+    await press(part(shown, "own-ask-request"));
+    expect([details(shown), answered]).toEqual(["true", ["request"]]);
+  });
+
+  // protects=Details opened by a key or a screen reader's action leaves no spot, so a press after answers as it would; fails_when=a press after Details opened by a key toggles it
+  test("leaves no spot when a key opened it", async () => {
+    const shown = await shownCard();
+    await send(part(shown, "own-ask-covers-more"), "click", { ...SPOT, detail: 0 });
+    expect(details(shown)).toBe("true");
+    await press(part(shown, "own-ask-request"));
+    expect(answered).toEqual(["request"]);
+  });
+
+  // protects=a press on the spot that lands outside the card, as it moves away under the pointer, toggles Details too; fails_when=only a press inside the card is held to the spot
+  test("toggles Details from outside the card too", async () => {
+    const shown = await shownCard();
+    const elsewhere = document.createElement("p");
+    document.body.append(elsewhere);
+    await press(part(shown, "own-ask-covers-more"));
+    await press(elsewhere);
+    expect([details(shown), answered]).toEqual(["false", []]);
+    elsewhere.remove();
   });
 });

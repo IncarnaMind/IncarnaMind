@@ -43,3 +43,31 @@ export function watchDrawnNoteAskBox(page: ParentNode, changed: () => void): () 
     sizes.disconnect();
   };
 }
+
+/**
+ * The top and foot of the letters of the Note's line drawn at `y`, or null where none is: found
+ * under whatever stands over the Note there, the box grown over it included, so the answer doesn't
+ * change with how far the box has grown (#3988).
+ */
+export function noteLineAt(note: HTMLElement, x: number, y: number): DOMRect | null {
+  const under = document
+    .elementsFromPoint(x, y)
+    .find((each) => each !== note && note.contains(each));
+  if (!under) return null;
+  const across = (rect: DOMRect) => rect.top <= y && y < rect.bottom;
+  // Only into what reaches `y`: a long Note's other blocks are never read.
+  const texts = document.createTreeWalker(under, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => {
+      if (!(node instanceof Element)) return NodeFilter.FILTER_ACCEPT;
+      const rect = node.getBoundingClientRect();
+      return rect.height === 0 || across(rect) ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT;
+    },
+  });
+  const range = document.createRange();
+  for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+    range.selectNodeContents(text);
+    const line = [...range.getClientRects()].find((each) => each.height > 0 && across(each));
+    if (line) return line;
+  }
+  return null;
+}

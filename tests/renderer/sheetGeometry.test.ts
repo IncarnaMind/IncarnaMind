@@ -7,6 +7,7 @@ import {
   fontCss,
   fontFamily,
   rowHeightFor,
+  scrollToShow,
 } from "../../src/renderer/src/viewer/sheetGeometry";
 
 describe("a sheet's rows and columns", () => {
@@ -42,6 +43,26 @@ describe("a sheet's rows and columns", () => {
     expect(rows.start(500_001)).toBe(500_000 * 20 + 80);
     expect(rows.indexAt(500_000 * 20 + 50)).toBe(500_001 - 1);
     expect(rows.total).toBe(1_000_000 * 20 + 80);
+  });
+
+  test("a cell moved to is scrolled to as little as shows it, clear of the headers and frozen panes", () => {
+    // A view 500px across whose first 112px are the row numbers and a frozen column.
+    // In view already: no scroll.
+    expect(scrollToShow(300, 500, 564, 112, 500)).toBe(300);
+    // Off to the right: its right edge comes to the view's.
+    expect(scrollToShow(0, 900, 964, 112, 500)).toBe(464);
+    // Off to the left, or under the frozen column: its left edge comes out from under it.
+    expect(scrollToShow(800, 600, 664, 112, 500)).toBe(488);
+    expect(scrollToShow(500, 580, 644, 112, 500)).toBe(468);
+    // A merged cell wider than the room: out of view, brought in up to its far edge; partly in
+    // view, from either side or around the whole view, it stays as it is.
+    expect(scrollToShow(0, 900, 1600, 112, 500)).toBe(788);
+    expect(scrollToShow(5000, 300, 4100, 112, 500)).toBe(3600);
+    expect(scrollToShow(3700, 300, 4100, 112, 500)).toBe(3700);
+    expect(scrollToShow(0, 300, 1000, 112, 500)).toBe(0);
+    expect(scrollToShow(2000, 300, 4100, 112, 500)).toBe(2000);
+    // Wider than the room and only under the frozen column: brought in up to its far edge.
+    expect(scrollToShow(1000, 300, 1050, 112, 500)).toBe(550);
   });
 
   test("a row grows to fit a larger font or wrapped text when the file sets no height", () => {

@@ -28,6 +28,7 @@ import {
   focusNoteAsk,
   isGoing,
   listen,
+  nearestTo,
   openColumnAt,
   refreshNoteConversations,
   seedConversationFor,
@@ -55,7 +56,7 @@ import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill } from "./NoteAskPill";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
-import { ASKS_NOTHING, QuestionCard } from "./OwnAsk";
+import { ASKS_NOTHING, focusInPlace, QuestionCard } from "./OwnAsk";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
 
 /**
@@ -281,14 +282,23 @@ function NoteAskBox({ mindId, editor }: { mindId: string; editor: Editor }) {
       }
     }
     // The card never takes the focus: Shift+Tab from the input reaches its answers, on Deny (#3653),
-    // while they are in reach: not while what the card would do is out of view (#3942).
+    // while they are in reach: not while what the card would do is out of view (#3942). Where the
+    // two can't show together, or the command hasn't been read yet, it reaches the command, or the
+    // line that names what the card would do, and Tab goes on from it to them (#3988).
     if (event.key === "Tab" && event.shiftKey && question) {
-      const deny = document.querySelector<HTMLButtonElement>(
-        `[data-testid="own-ask-card"][data-mind-id="${CSS.escape(mindId)}"] [data-testid="own-ask-deny"]`,
+      const card = nearestTo<HTMLElement>(
+        event.currentTarget,
+        `[data-testid="own-ask-card"][data-mind-id="${CSS.escape(mindId)}"]`,
       );
-      if (deny && deny.tabIndex === 0) {
+      const first = [
+        ...(card?.hasAttribute("data-short") ? [] : ['[data-testid="own-ask-deny"]']),
+        '.own-ask-shown[tabindex="0"], [data-testid="own-ask-facts"][tabindex="0"]',
+      ]
+        .map((selector) => card?.querySelector<HTMLElement>(selector))
+        .find((each) => each?.tabIndex === 0);
+      if (first) {
         event.preventDefault();
-        deny.focus();
+        focusInPlace(first);
         return;
       }
     }

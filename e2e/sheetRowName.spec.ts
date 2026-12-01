@@ -111,7 +111,10 @@ async function expectMark(
       const numbers = element.querySelector("tbody th")?.getBoundingClientRect().width ?? 0;
       return { x: outer.left + numbers };
     });
-    const name = await grid.locator(`td[data-ref="B${row}"]`).boundingBox();
+    const name = await grid.evaluate((element, ref) => {
+      const rect = element.querySelector(`td[data-ref="${ref}"]`)?.getBoundingClientRect();
+      return rect ? { x: rect.left, width: rect.width } : null;
+    }, `B${row}`);
     // The name's own cell is scrolled out of view to the left (or not drawn at all).
     expect(name === null || name.x + name.width <= body.x + 0.5).toBe(true);
     const markBox = await mark.boundingBox();
