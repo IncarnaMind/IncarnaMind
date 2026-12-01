@@ -958,14 +958,16 @@ function sheetsOf(
 
 /**
  * The lines of the rows added in the Note, each with whether it frames the figures. None is a
- * numbered row of the file, even one whose first cell reads "Row 5: …" (#3986).
+ * numbered row of the file, even one whose first cell reads "Row 5: …" (#3986). A line break in a
+ * cell puts a row over several lines of its sheet's text, each read alone, so each is here.
  */
 function addedRowLines(prepared: PreparedWorkbook): Map<string, boolean> {
   const added = new Map<string, boolean>();
   for (const table of prepared.tables) {
     for (const { row, liveLine, isFramingRow } of table.rows) {
-      if (row.excelRow === null && liveLine !== null) {
-        added.set(liveLine, isFramingRow || added.get(liveLine) === true);
+      if (row.excelRow !== null || liveLine === null) continue;
+      for (const line of liveLine.split("\n")) {
+        added.set(line, isFramingRow || added.get(line) === true);
       }
     }
   }

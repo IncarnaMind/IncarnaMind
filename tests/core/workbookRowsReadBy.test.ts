@@ -88,6 +88,30 @@ function fuelBudget(book: WorkbookBuilder) {
     .text("A8", "Costs exclude VAT.");
 }
 
+/** `fuelBudget` with a figure on row 8, Moorings, and its units row and fuel note below it. */
+function mooringsBudget(book: WorkbookBuilder) {
+  book
+    .sheet("Budget")
+    .text("A1", "Item")
+    .text("B1", "2026")
+    .text("A2", "Rent")
+    .number("B2", 14000)
+    .text("A4", "Fuel")
+    .number("B4", 2200)
+    .text("A8", "Moorings")
+    .number("B8", 2200)
+    .text("A9", "Units")
+    .text("B9", "£ thousands")
+    .text("A10", "Fuel includes harbour dues.");
+  book
+    .sheet("Costs")
+    .text("A1", "Item")
+    .text("B1", "2026")
+    .text("A2", "Rent")
+    .number("B2", 14000)
+    .text("A8", "Costs exclude VAT.");
+}
+
 async function workbookNote(build = harbourBudget) {
   const { core, coast, writer, files } = await started();
   for (const provider of await core.listChatProviders()) await core.deleteChatProvider(provider.id);
@@ -190,20 +214,29 @@ async function workbookNote(build = harbourBudget) {
     return kept;
   };
 
-  /** Writes `to` over the cell that reads `from`, as the User types it. */
+  /** Writes `to` over the cell, or the line of a cell, that reads `from`, as the User types it. */
   const edit = (from: string, to: string) =>
     client.doc.transact(() => {
       const cell = [...elementsOf(client.blocks)].find(
         (each) => each.nodeName === "paragraph" && each.toString().includes(`>${from}<`),
       );
-      const text = cell?.get(0);
+      const text =
+        cell?.toArray().find((each) => each instanceof Y.XmlText && each.toString() === from) ??
+        cell?.get(0);
       if (!(text instanceof Y.XmlText)) throw new Error(`No cell reads "${from}".`);
       text.delete(0, text.length);
       text.insert(0, to);
     });
 
-  /** Adds a row of `cells` to the Note's table after the row of the cell that reads `after`. */
-  const addRow = (after: string, cells: readonly string[]) =>
+  /**
+   * Adds a row of `cells` to the Note's table after the row of the cell that reads `after`; a
+   * cell's lines, split at "\n", are kept apart by a line break, or each in a paragraph of its own.
+   */
+  const addRow = (
+    after: string,
+    cells: readonly string[],
+    lines: "break" | "paragraphs" = "break",
+  ) =>
     client.doc.transact(() => {
       const cell = [...elementsOf(client.blocks)].find(
         (each) => each.nodeName === "paragraph" && each.toString().includes(`>${after}<`),
@@ -213,15 +246,33 @@ async function workbookNote(build = harbourBudget) {
       if (!(row instanceof Y.XmlElement) || !(table instanceof Y.XmlElement)) {
         throw new Error(`No row holds "${after}".`);
       }
+      const paragraphOf = (id: string, words: (Y.XmlText | Y.XmlElement)[]) => {
+        const paragraph = new Y.XmlElement("paragraph");
+        paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, id);
+        paragraph.insert(0, words);
+        return paragraph;
+      };
       const added = new Y.XmlElement("tableRow");
       added.insert(
         0,
         cells.map((text, index) => {
-          const paragraph = new Y.XmlElement("paragraph");
-          paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, `added-${text}-${index}`);
-          paragraph.insert(0, [new Y.XmlText(text)]);
+          const [first = "", ...rest] = text.split("\n");
           const tableCell = new Y.XmlElement("tableCell");
-          tableCell.insert(0, [paragraph]);
+          tableCell.insert(
+            0,
+            lines === "break"
+              ? [
+                  paragraphOf(`added-${text}-${index}`, [
+                    new Y.XmlText(first),
+                    ...rest.flatMap((line) => [new Y.XmlElement("hardBreak"), new Y.XmlText(line)]),
+                  ]),
+                ]
+              : [first, ...rest].map((line, at) =>
+                  paragraphOf(`added-${text}-${index}${at === 0 ? "" : `-${at}`}`, [
+                    new Y.XmlText(line),
+                  ]),
+                ),
+          );
           return tableCell;
         }),
       );
@@ -619,6 +670,69 @@ describe("lines of a workbook's sheets that no report can name (#3986)", () => {
       note.edit(String(cells[0]), `${cells[0]} again`);
       expect(await note.marks()).toEqual(ALL_ASK);
     }
+  });
+
+  // protects=a row added in the Note whose first cell holds a line break is known line by line: its first line, which reads like the file's row 8, is shown as typed beside that row, and an edit to any of its lines or to the file's row asks every figure again, wherever the row is added and whether row 8 holds a figure or not; fails_when=the first line is shown as "Budget!8: …" and read as the file's row 8, so an edit to it, or to the file's row 8 when the added row comes first, leaves figures Supported
+  test("a row added in the Note over two lines is known by each of them", async () => {
+    const ADDED = "Row 8: Fuel excludes duty.\nDomestic only";
+    for (const after of ["Fuel includes harbour dues.", "Fuel"]) {
+      const note = await workbookNote(fuelBudget);
+      note.addRow(after, [ADDED]);
+      const { sheets, replies } = await note.check({ rows: FUEL_NOTE });
+      const given = sheets.slice(1).join("\n");
+      expect(given).toContain("\nRow 8: Fuel excludes duty.\nDomestic only\n");
+      expect(given).toContain("\nRow 8: Units | £ thousands");
+      expect(given).not.toContain("Budget!8:");
+      expect(sheets[0]).toMatch(/^Rows without figures: Budget!9, Costs!8\. /);
+      expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual(["Budget!8"]);
+      expect(await note.marks()).toEqual(CHECKED);
+      for (const [from, to] of [
+        ["£ thousands", "£ millions"],
+        ["Row 8: Fuel excludes duty.", "Row 8: Fuel includes duty."],
+        ["Domestic only", "Abroad only"],
+      ] as const) {
+        note.edit(from, to);
+        expect(await note.marks()).toEqual(ALL_ASK);
+        await note.check({ rows: FUEL_NOTE });
+        expect(await note.marks()).toEqual(CHECKED);
+      }
+    }
+    const figures = await workbookNote(mooringsBudget);
+    figures.addRow("Fuel includes harbour dues.", [ADDED]);
+    const rows = { "Budget!9": "all", "Budget!10": ["Budget!4"], "Costs!8": "all" };
+    const { sheets } = await figures.check({ rows });
+    const given = sheets.slice(1).join("\n");
+    expect(given).toContain("Budget!10: Fuel includes harbour dues.\nRow 8: Fuel excludes duty.\n");
+    expect(sheets[1]?.match(/Budget!8: .*/g)).toEqual(["Budget!8: Moorings | 2200"]);
+    const checked = ["14000: supported", "2200: supported", "2200: supported", "14000: supported"];
+    expect(await figures.marks()).toEqual(checked);
+    for (const [from, to] of [
+      ["Row 8: Fuel excludes duty.", "Row 8: Fuel includes duty."],
+      ["Domestic only", "Abroad only"],
+    ] as const) {
+      figures.edit(from, to);
+      expect(await figures.marks()).toEqual(
+        checked.map((each) => each.replace("supported", "needs-recheck")),
+      );
+      await figures.check({ rows });
+    }
+  });
+
+  // protects=a row added in the Note with a second paragraph in its first cell: only a cell's first paragraph is read, as for every cell of the workbook, so its line is the one typed, shown as typed, and the file's row 8 it reads like isn't answered for; fails_when=the first paragraph is read as the file's row 8
+  test("a row added in the Note with a second paragraph in a cell is read by its first", async () => {
+    const note = await workbookNote(fuelBudget);
+    note.addRow("Fuel", ["Row 8: Fuel excludes duty.\nDomestic only"], "paragraphs");
+    const { sheets, replies } = await note.check({ rows: FUEL_NOTE });
+    const given = sheets.slice(1).join("\n");
+    expect(given).toContain("Budget!4: Fuel | 2200\nRow 8: Fuel excludes duty.\n");
+    expect(given).not.toContain("Budget!8:");
+    expect(replies.flatMap((reply) => reply.rowsNotGiven ?? [])).toEqual(["Budget!8"]);
+    expect(await note.marks()).toEqual(CHECKED);
+    note.edit("£ thousands", "£ millions");
+    expect(await note.marks()).toEqual(ALL_ASK);
+    await note.check({ rows: FUEL_NOTE });
+    note.edit("Row 8: Fuel excludes duty.", "Row 8: Fuel includes duty.");
+    expect(await note.marks()).toEqual(ALL_ASK);
   });
 
   // protects=a cell found nothing to check keeps its skip by the same record as a figure, so a row added in the Note asks it again too; fails_when=only the added row's cells are asked after a row is added in the Note
