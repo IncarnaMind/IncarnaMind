@@ -147,6 +147,7 @@ import {
   passagesBetween,
   passagesBySeq,
   passagesCovering,
+  passagesHolding,
   passagesInWindow,
   phraseDocuments,
   rankedPage,
@@ -2918,15 +2919,17 @@ export function createDocuments(options: DocumentsOptions) {
      * Document's order; or with no `perDocument`, a result for each matching Passage. The order
      * doesn't depend on the page (see `rankedPage`). With vector search (embeddings on), hybrid
      * search's best Passages come first, as its Tool ranks them, and keyword search's order goes
-     * on with the rest.
+     * on with the rest. `documentIds` is asked once the query's vector is made, so a Document
+     * the agent stops reaching meanwhile is neither searched nor counted.
      */
     async searchPage(
       query: string,
-      documentIds: readonly string[],
+      documentIds: () => readonly string[],
       options: { perDocument?: number; offset: number; count: number },
     ): Promise<SearchPage> {
       const byDocument = options.perDocument !== undefined;
-      const listed = searchScope(documentIds, true) ?? [];
+      const vector = await whileOpen(() => closed, queryVector(query, "hybrid"));
+      const listed = searchScope(documentIds(), true) ?? [];
       // Reaching every Document search can read, it searches them all with no list: matching
       // each Passage against a list of 10,000 ids took a third of a search's time (#3989).
       const every = filterWhere({ searchable: true, sources: true });
@@ -2939,7 +2942,6 @@ export function createDocuments(options: DocumentsOptions) {
           )?.count
           ? undefined
           : listed;
-      const vector = await whileOpen(() => closed, queryVector(query, "hybrid"));
       const similar = vector
         ? vectors.search(vector, HYBRID_CANDIDATES, scope).map((hit) => hit.seq)
         : [];
@@ -2990,6 +2992,15 @@ export function createDocuments(options: DocumentsOptions) {
         options.perDocument ?? 0,
       );
       const matched = new Map(hits.map((hit) => [hit.documentId, hit.matched]));
+      const matching = new Set([
+        ...[...best.values()].flat(),
+        ...rest.hits.filter((hit) => hit.matched > 0).map((hit) => hit.seq),
+        ...passagesHolding(
+          db,
+          query,
+          fromFirst.map((each) => each.seq),
+        ),
+      ]);
       const passages = windowedPassagesBySeq(
         db,
         hits.flatMap((hit) =>
@@ -3010,6 +3021,7 @@ export function createDocuments(options: DocumentsOptions) {
         passages: passages.map((passage) => ({
           ...passage,
           matched: matched.get(passage.documentId) ?? 0,
+          matches: matching.has(passage.seq),
         })),
         results: first.length + rest.results,
         matchedPassages: rest.passages,

@@ -6,6 +6,8 @@
  * page.
  */
 import { describe, expect, it } from "vitest";
+import type { Embedder } from "../../src/core";
+import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import {
   addAndProcess,
@@ -103,9 +105,9 @@ const crossing = () => {
 async function harbour(
   files: Record<string, string>,
   outside: Record<string, string> = {},
-  { embeddings = false } = {},
+  { embeddings = false, embedder }: { embeddings?: boolean; embedder?: Embedder } = {},
 ) {
-  const { core } = await startAgentsCore(replyingModel());
+  const { core } = await startAgentsCore(replyingModel(), embedder ? { embedder } : {});
   if (embeddings) await turnOnEmbeddings(core);
   const source = await createSourceFolder();
   for (const [name, text] of Object.entries(files)) await writeSourceFile(source, name, text);
@@ -121,13 +123,37 @@ async function harbour(
   const empty = await core.createLibraryGroup({ name: "Empty", description: "" });
   for (const each of documents) await core.assignDocumentGroup(each.id, folder.id);
   await core.setAgentsEnabled(true);
-  const { launch } = await core.connectAgent({
+  const { pairing, launch } = await core.connectAgent({
     name: "Claude Code",
     client: "claude-code",
     folderIds: [folder.id, empty.id],
   });
   const agent = await connectLegacyAgent(launch);
-  return { core, agent, folder, empty, documents };
+  return { core, agent, pairing, folder, empty, documents };
+}
+
+/** The fake embedding model, which holds a text naming `words` until it is let go. */
+function holdingEmbedder(words: string) {
+  const fake = createFakeEmbedder();
+  let asked = () => {};
+  const reached = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const embedder: Embedder = {
+    ...fake,
+    async embed(text) {
+      if (text.includes(words)) {
+        asked();
+        await released;
+      }
+      return fake.embed(text);
+    },
+  };
+  return { embedder, reached, release };
 }
 
 const search = async (agent: Agent, args: Record<string, unknown>) => {
@@ -146,8 +172,8 @@ const resultsOf = (passages: Searched["passages"]) =>
   }, []);
 
 /** The Passages of a Document in its order, read from its start. */
-async function readOrder(agent: Agent, documentId: string) {
-  const ids: string[] = [];
+async function readWhole(agent: Agent, documentId: string) {
+  const passages: { passageId: string; text: string }[] = [];
   let from: string | null | undefined;
   do {
     const result = await agent.callTool({
@@ -156,13 +182,13 @@ async function readOrder(agent: Agent, documentId: string) {
     });
     expect(result.isError, resultText(result)).toBeFalsy();
     const out = result.structuredContent as {
-      passages: { passageId: string }[];
+      passages: { passageId: string; text: string }[];
       next: string | null;
     };
-    ids.push(...out.passages.map((each) => each.passageId));
+    passages.push(...out.passages);
     from = out.next;
   } while (from);
-  return ids;
+  return passages;
 }
 
 /** Every page of a search, until one says there is no more. */
@@ -215,6 +241,11 @@ describe("a search of a large Library (#3989)", () => {
     expect(past.out.passages).toEqual([]);
     expect(past.out.more).toBe(false);
     expect(past.out.note).toBe("Page 9 is past the last page of results, page 6.");
+    const pastFrom = await search(agent, { query: "ferry", folderIds: [folder.id], from: 40 });
+    expect(pastFrom.out.passages).toEqual([]);
+    expect(pastFrom.out.note).toBe(
+      "There is nothing from 40: this search has 27 results, numbered from 0.",
+    );
     await agent.close();
   });
 
@@ -261,7 +292,7 @@ describe("a search of a large Library (#3989)", () => {
     const inside = await everyPage(agent, { query: "ferry", folderIds: [reportFolder.id] });
     const ranked = inside.flatMap((page) => page.passages).map((each) => each.passageId);
     expect(ranked.length).toBeGreaterThan(4);
-    const order = await readOrder(agent, reportDocument.id);
+    const order = (await readWhole(agent, reportDocument.id)).map((each) => each.passageId);
     const firstMatching = order.filter((id) => ranked.includes(id)).slice(0, 3);
     const best = ranked.slice(0, 3);
     expect(firstMatching).not.toEqual(
@@ -298,6 +329,106 @@ describe("a search of a large Library (#3989)", () => {
     expect(
       results.every((each) => each.slice(1).every((passage) => /ferry/i.test(passage.text))),
     ).toBe(true);
+    await agent.close();
+  });
+
+  // protects=with embeddings on, a Document's `more` counts its Passages holding a word of the query that its result doesn't show, a Passage shown for its meaning alone counted for nothing and one hybrid search ranks first that holds a word counted as shown, and read_passages with its documentId reads them; over all the pages these add up to what the search matched (#3989); fails_when=a Passage holding no word of the query is subtracted from the count, so a matching Passage is neither shown nor counted, or a shown Passage holding one is counted again as more
+  it("counts as more only Passages holding a word of the query, with embeddings on", async () => {
+    const blades = Object.fromEntries(
+      Array.from({ length: 60 }, (_, index) => [
+        `Blade ${String(index + 1).padStart(2, "0")}.md`,
+        `# Blade ${index + 1}\n\nThe quillon, the quillon guard and the quillon block of blade ${index + 1} were polished.`,
+      ]),
+    );
+    // A long Document whose first Passage hybrid search finds by its meaning: in Target it holds
+    // no word of the query, in Hilt one, below the Passages keyword search ranks best.
+    const long = (title: string, opening: string, sentence: string) =>
+      [
+        `# ${title}`,
+        "",
+        `${Array.from({ length: 200 }, () => "quillon7").join(" ")}${opening}`,
+        ...Array.from({ length: 4 }, (_, part) => [
+          "",
+          `## Part ${part + 1}`,
+          "",
+          ...Array.from({ length: 12 }, (_, at) =>
+            at === 6 ? `${FILLER} ${sentence} ${FILLER}` : `${FILLER} ${FILLER} ${FILLER}`,
+          ).flatMap((paragraph) => [paragraph, ""]),
+        ]).flat(),
+      ].join("\n");
+    const { agent, folder } = await harbour(
+      {
+        ...blades,
+        "Target.md": long("Target", "", "Under TGSk the quillon count rose."),
+        "Hilt.md": long(
+          "Hilt",
+          " The quillon was bent.",
+          "The quillon, the quillon guard and the quillon block were oiled.",
+        ),
+      },
+      {},
+      { embeddings: true },
+    );
+    const pages = await everyPage(agent, { query: "quillon", folderIds: [folder.id] });
+    const results = pages.flatMap((page) => resultsOf(page.passages));
+    expect(results).toHaveLength(62);
+    const holds = (text: string) => /\bquillon\b/i.test(text);
+    let counted = 0;
+    for (const result of results) {
+      // Each Passage read alone, whole: a whole read leaves out what one repeats of the one before.
+      const holding = new Set<string>();
+      for (const { passageId } of await readWhole(agent, result[0]?.documentId ?? "")) {
+        const read = await agent.callTool({ name: "read_passages", arguments: { passageId } });
+        expect(read.isError, resultText(read)).toBeFalsy();
+        const out = read.structuredContent as { passages: { passageId: string; text: string }[] };
+        const text = out.passages.find((each) => each.passageId === passageId)?.text ?? "";
+        if (holds(text)) holding.add(passageId);
+      }
+      const shown = result.filter((each) => holding.has(each.passageId)).length;
+      const more = result.at(-1)?.more ?? 0;
+      expect(shown + more, result[0]?.document).toBe(holding.size);
+      counted += shown + more;
+    }
+    expect(counted).toBe(pages[0]?.matched?.passages);
+    const shownTarget = results.find((each) => each[0]?.document === "Target") ?? [];
+    expect(shownTarget.some((each) => !holds(each.text))).toBe(true);
+    expect(shownTarget.at(-1)?.more).toBeGreaterThan(0);
+    await agent.close();
+  });
+
+  // protects=a Folder un-shared while a search waits for its query's meaning is neither searched nor counted: what the search matched and the words nothing holds are told as the agent reaches now (#3989); fails_when=the counts are taken with the share as it was when the search began
+  it("counts only what the agent still reaches once the query's meaning is ready", async () => {
+    const held = holdingEmbedder("quillon pauldron");
+    const { core, agent, pairing, folder } = await harbour(
+      Object.fromEntries(
+        Array.from({ length: 6 }, (_, index) => [
+          `Blade ${index + 1}.md`,
+          `# Blade ${index + 1}\n\nThe quillon of blade ${index + 1} was polished.`,
+        ]),
+      ),
+      {},
+      { embeddings: true, embedder: held.embedder },
+    );
+    const armoury = await core.createLibraryGroup({ name: "Armoury", description: "" });
+    const [plate] = await addAndProcess(core, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "Plate.md",
+        "# Plate\n\nThe quillon and the pauldron were cleaned.",
+      ),
+    ]);
+    if (!plate) throw new Error("The Document wasn't read.");
+    await core.assignDocumentGroup(plate.id, armoury.id);
+    await core.updateAgent(pairing.id, { folderIds: [folder.id, armoury.id] });
+
+    const pending = search(agent, { query: "quillon pauldron" });
+    await held.reached;
+    await core.updateAgent(pairing.id, { folderIds: [folder.id] });
+    held.release();
+    const { out, text } = await pending;
+    expect(out.matched).toEqual({ passages: 6, documents: 6 });
+    expect(out.unmatched).toEqual(["pauldron"]);
+    expect(text).not.toContain("Plate");
     await agent.close();
   });
 
@@ -494,6 +625,25 @@ describe("where a phrase search says a sentence is (#3989)", () => {
     const plain = searched.passages.find((each) => each.document === "Gauge log");
     expect(plain?.location).toBe("§ Section 12");
     expect(sentence?.location).toBe("§ Section 12");
+    await agent.close();
+  });
+
+  // protects=a search word only a heading holds places its result under that heading (#3989); fails_when=the result is placed at the section before the heading, where its Passage begins
+  it("places a result under the heading that alone holds the word", async () => {
+    const { agent, folder } = await harbour({
+      "Port book.md": [
+        "# Port book",
+        "## Moorings",
+        "The moorings were laid in spring by the harbour crew from the north quay.",
+        "## Wharf repairs",
+        "The east berth was rebuilt with new timber piles over the winter months.",
+      ].join("\n\n"),
+      "Pier log.md": written("Pier log", 4, [1], "ferry"),
+    });
+    const { out } = await search(agent, { query: "wharf", folderIds: [folder.id] });
+    expect(out.passages.map((each) => [each.document, each.location])).toEqual([
+      ["Port book", "§ Wharf repairs"],
+    ]);
     await agent.close();
   });
 });

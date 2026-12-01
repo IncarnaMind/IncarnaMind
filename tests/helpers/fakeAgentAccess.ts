@@ -49,11 +49,14 @@ export function accessAnswering(
     // A page of the Library's own `search`, one result per Passage, so a test that fakes `search`
     // fakes what the agent's search reads.
     searchPage: async (query, documentIds, { offset, count }) => {
-      const found = await deps.search(query, documentIds, {});
+      const searched = await deps.search(query, documentIds(), {});
+      // As the Library's own: what it reaches once its wait is over.
+      const reached = new Set(documentIds());
+      const found = searched.filter((passage) => reached.has(passage.documentId));
       return {
         passages: found
           .slice(offset, offset + count)
-          .map((passage) => ({ ...passage, matched: 1 })),
+          .map((passage) => ({ ...passage, matched: 1, matches: true })),
         results: found.length,
         matchedPassages: found.length,
         matchedDocuments: new Set(found.map((passage) => passage.documentId)).size,

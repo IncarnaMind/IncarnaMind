@@ -1302,10 +1302,13 @@ export interface AgentAccessDeps {
     parameters: Partial<SearchToolParameters>,
     signal?: AbortSignal,
   ): Promise<WindowedPassage[]>;
-  /** One page of the agents' search over these Documents, and what it matched in all (#3989). */
+  /**
+   * One page of the agents' search, and what it matched in all (#3989), over the Documents
+   * `documentIds` gives when asked: once the search can start, after any wait.
+   */
   searchPage(
     query: string,
-    documentIds: readonly string[],
+    documentIds: () => readonly string[],
     options: { perDocument?: number; offset: number; count: number },
   ): Promise<SearchPage>;
   /**
@@ -1705,17 +1708,24 @@ function excerpt(text: string, quote: string | null): string {
   return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
 }
 
-/** The sentence of a Passage that holds the most of the search's words; the first on a tie. */
+/**
+ * The sentence of a Passage that holds the most of the search's words; the first on a tie. When
+ * only a heading or another short line holds one, that line, so the result is placed where it is.
+ */
 function bestSentence(text: string, terms: readonly string[]): string | null {
+  const sentences = sentencesOf(text);
   let best: string | null = null;
   let bestScore = -1;
-  for (const sentence of sentencesOf(text)) {
+  for (const sentence of sentences) {
     if (!makesAClaim(sentence)) continue;
     const score = matchingTerms(terms, sentence).length;
     if (score > bestScore) {
       best = sentence;
       bestScore = score;
     }
+  }
+  if (bestScore <= 0) {
+    best = sentences.find((sentence) => matchingTerms(terms, sentence).length > 0) ?? best;
   }
   return best === null ? null : clip(best, READY_QUOTE_CHARS).replace(/…$/, "");
 }
@@ -4342,7 +4352,8 @@ export function createAgentAccess(
     // The scan lets other work run: only what the agent reaches once it ends is told.
     const reachNow = new Set(scopeOf(deps.admit(pairingId), input.folderIds));
     const found = scanned.filter((each) => reachNow.has(each.document.id));
-    const read = readIds.filter((id) => reachNow.has(id)).length;
+    const readNow = readIds.filter((id) => reachNow.has(id));
+    const read = readNow.length;
     const unread = unreadAtStart.filter((each) => reachNow.has(each.id));
     const notReadLine = unreadLine(unread, read + unread.length);
     // A phrase no Document holds is said once, not as missing from each of them.
@@ -4437,7 +4448,9 @@ export function createAgentAccess(
       documentIds.length === 0 && hasUnlentExamples(deps, granted)
         ? t("agents.read.examplesNotShared")
         : null;
-    const partial = notReadSummary(partialFor(found.map((each) => each.document.id)));
+    // Every Document searched, not only those the index sent to be read: a phrase may be on a
+    // page of one that wasn't read (#3995).
+    const partial = notReadSummary(partialFor(readNow));
     const rest = untold.slice(0, MAX_PHRASE_PAGE_DOCUMENTS);
     const none =
       read === 0 ? [] : phrases.filter((_, index) => !held.has(index)).map((phrase) => phrase.text);
@@ -6893,14 +6906,23 @@ export function createAgentAccess(
         // Over more, a result for each Document, so the Documents that share most of a name or
         // its words don't fill the pages with one Document's Passages (#3989).
         const byDocument = documentIds.length > SEARCH_PAGE_SIZE;
-        const searched = await deps.searchPage(words, documentIds, {
-          ...(byDocument && { perDocument: SEARCH_PASSAGES_PER_RESULT }),
-          offset: start,
-          count: SEARCH_PAGE_SIZE,
-        });
-        // What the agent reaches may have changed during the search: only what it reaches now is told.
-        const granted = deps.admit(pairingId);
-        const reach = new Set(scopeOf(granted, input?.folderIds));
+        // What the agent reaches may change while the search waits: it counts and tells only what
+        // the agent reaches once the search can start (#3412).
+        let granted = pairing;
+        let reach = new Set<string>();
+        const searched = await deps.searchPage(
+          words,
+          () => {
+            granted = deps.admit(pairingId);
+            reach = new Set(scopeOf(granted, input?.folderIds));
+            return documentIds.filter((id) => reach.has(id));
+          },
+          {
+            ...(byDocument && { perDocument: SEARCH_PASSAGES_PER_RESULT }),
+            offset: start,
+            count: SEARCH_PAGE_SIZE,
+          },
+        );
         const terms = keywordTerms(words);
         const cited = input?.cited === true;
         // A Document's Passages come one after another in its result (`searchPage`).
@@ -6915,14 +6937,18 @@ export function createAgentAccess(
             results.push({ passages: [told], matched: passage.matched });
           }
         }
-        // `more` on a result's last Passage: how many of its Document's matching ones it doesn't show.
+        // `more` on a result's last Passage: how many of its Document's matching ones it doesn't
+        // show. A Passage hybrid search gives for its meaning alone isn't one of them.
+        const matching = new Set(
+          searched.passages.filter((each) => each.matches).map((each) => each.passageId),
+        );
         const shownOf = (
           result: { passages: AgentPassage[]; matched: number },
           count = result.passages.length,
         ): AgentPassage[] => {
           const kept = result.passages.slice(0, count);
           const last = kept.at(-1);
-          const more = result.matched - kept.length;
+          const more = result.matched - kept.filter((each) => matching.has(each.passageId)).length;
           return byDocument && last && more > 0 ? [...kept.slice(0, -1), { ...last, more }] : kept;
         };
         const passages = results.flatMap((result) => result.passages);
@@ -6934,12 +6960,19 @@ export function createAgentAccess(
         const unreadSaid = unreadLine(unreadOf(searchedNow), searchedNow.length);
         const hasMorePages = searched.results > start + SEARCH_PAGE_SIZE;
         const past =
-          start > 0 && start >= searched.results
-            ? t("agents.search.pastEnd", {
-                page,
-                last: Math.max(1, Math.ceil(searched.results / SEARCH_PAGE_SIZE)),
-              })
-            : null;
+          start === 0 || start < searched.results
+            ? null
+            : input?.from !== undefined
+              ? t(
+                  searched.results === 1
+                    ? "agents.search.fromPastEnd.one"
+                    : "agents.search.fromPastEnd.other",
+                  { from: start, count: searched.results },
+                )
+              : t("agents.search.pastEnd", {
+                  page,
+                  last: Math.max(1, Math.ceil(searched.results / SEARCH_PAGE_SIZE)),
+                });
         const buildSearch = (
           kept: AgentPassage[],
           keptResults: number,

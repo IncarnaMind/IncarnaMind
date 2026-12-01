@@ -104,6 +104,7 @@ export function keywordSearch(
 
 /** A result of `rankedPage`: a Passage, and how many of its Document's Passages matched. */
 export interface RankedHit {
+  /** Its text holds a word of the query, unless only its Document's name does (`matched` 0). */
   seq: number;
   documentId: string;
   /** Its Document's Passages whose text holds a word of the query; 0 when only its name does. */
@@ -274,10 +275,29 @@ export function bestPassagesOf(
   return best;
 }
 
+/** Of these Passages, those whose text holds a word of the query. */
+export function passagesHolding(db: Database, query: string, seqs: readonly number[]): Set<number> {
+  const match = keywordQuery(query);
+  if (!match || seqs.length === 0) return new Set();
+  return new Set(
+    db
+      .all<{ seq: number }>(
+        `SELECT value AS seq FROM json_each(?2) WHERE EXISTS (
+           SELECT 1 FROM passages_fts WHERE passages_fts MATCH ?1 AND passages_fts.rowid = value
+         )`,
+        [match, JSON.stringify(seqs)],
+      )
+      .map((row) => row.seq),
+  );
+}
+
 /** What an agent's search finds (see `rankedPage`): one page, and what the whole search matched. */
 export interface SearchPage {
-  /** Each with how many of its Document's Passages hold a word of the query (`RankedHit`). */
-  passages: (WindowedPassage & { matched: number })[];
+  /**
+   * Each with how many of its Document's Passages hold a word of the query (`RankedHit`), and
+   * whether it holds one: hybrid search may give a Passage for its meaning alone.
+   */
+  passages: (WindowedPassage & { matched: number; matches: boolean })[];
   /** How many results all its pages hold. */
   results: number;
   matchedPassages: number;

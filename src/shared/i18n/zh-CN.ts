@@ -8279,6 +8279,10 @@ export const zhCN = {
     "这些文档中没有句子含有 {phrases}：请少写几个词，只写这类句子都有的词，不写会变化的名称和数字。",
   "agents.search.emptyScope": "这里没有可搜索的内容：所搜索的文件夹里没有文档。",
   "agents.search.pastEnd": "第 {page} 页已超出搜索结果的最后一页（第 {last} 页）。",
+  "agents.search.fromPastEnd.one":
+    "from 为 {from} 时没有结果：这次搜索共有 1 条结果，从 0 开始编号。",
+  "agents.search.fromPastEnd.other":
+    "from 为 {from} 时没有结果：这次搜索共有 {count} 条结果，从 0 开始编号。",
   "agents.search.stopped": "搜索在完成前被停止了。",
   "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.write.refusedLeft.one":

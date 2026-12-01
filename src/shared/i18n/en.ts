@@ -8844,6 +8844,10 @@ export const en = {
     "No sentence in these Documents holds {phrases}: send fewer words, only those every such sentence shares, without the names and figures that change.",
   "agents.search.emptyScope": "Nothing to search here: the Folders searched hold no Documents.",
   "agents.search.pastEnd": "Page {page} is past the last page of results, page {last}.",
+  "agents.search.fromPastEnd.one":
+    "There is nothing from {from}: this search has 1 result, numbered from 0.",
+  "agents.search.fromPastEnd.other":
+    "There is nothing from {from}: this search has {count} results, numbered from 0.",
   "agents.search.stopped": "The search was stopped before it finished.",
   "agents.ask.left":
     "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",

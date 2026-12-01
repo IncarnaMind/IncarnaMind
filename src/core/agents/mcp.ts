@@ -302,7 +302,7 @@ export function createAgentServer(
     {
       title: "Search Documents",
       description:
-        "Search Documents; returns Passages (passageId, Location, text). Pass `cited: true` for Notes/replies to get `[cite:…]` sentence tokens directly (skip `cite`). Page 2 for more. Same facts from many Documents: one call with `phrases`, never a search each.",
+        "Search Documents; returns Passages (passageId, Location, text). Pass `cited: true` for Notes/replies to get `[cite:…]` sentence tokens directly (skip `cite`). Page 2 for more. A result's `more`: its Document's other matching Passages (read_passages with its documentId). Same facts from many Documents: one call with `phrases`, never a search each.",
       inputSchema: z.object({
         query: z.string().optional().describe("Words to look for."),
         phrases: z
