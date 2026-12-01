@@ -12,6 +12,7 @@ import {
   sheetContinuationNotice,
   sheetNameOfCellRef,
   sheetNameOfHeader,
+  sheetsAsGiven,
 } from "../../src/core/agents/sheetParts";
 import {
   MAX_ROW_UTF8_BYTES,
@@ -24,12 +25,14 @@ import {
 } from "../../src/shared/workbookTable";
 
 describe("workbook sheet result bound and paging (#3974)", () => {
-  test("returns full sheets unchanged when the whole result fits inside the #3941 bound", () => {
-    const sheets = ['Sheet "PL":\nRow 1: Item | Amount\nRow 2: Revenue | 100'];
-    const framingSheets = ['Sheet "PL":\nRow 1: Item | Amount'];
+  // protects=#3986: an agent is given each row of `sheets` by the name report_check's rows takes back, with the rows without figures named above them and the form with the first as "all"; fails_when=a row reads "Row 2" for the agent to turn into a name, or the line is missing, or carries an answer to copy
+  test("returns full sheets, each row by its name, when the whole result fits inside the #3941 bound", () => {
+    const sheets = ['Sheet "PL":\nRow 1: Item | Amount\nRow 2: Revenue | 100\nRow 3: Units | £k'];
+    const framingSheets = ['Sheet "PL":\nRow 1: Item | Amount\nRow 3: Units | £k'];
     const packed = packWorkbookSheets({
       sheets,
       framingSheets,
+      withoutFigures: { listed: ["PL!3"], forAll: "PL!3" },
       from: undefined,
       buildResult: (partSheets, sheetsNext) => ({
         how: "Judge.",
@@ -37,8 +40,13 @@ describe("workbook sheet result bound and paging (#3974)", () => {
         ...(sheetsNext !== undefined && { sheetsNext }),
       }),
     });
-    expect(packed.sheets).toEqual(sheets);
+    expect(packed.sheets).toEqual([
+      'Rows without figures: PL!3. In report_check rows, give the figures each applies to: {"PL!3": "all", "Sheet!9": ["Sheet!4", "Sheet!5"]}. "all": its sheet\'s figures. Left out: every figure.',
+      'Sheet "PL":\nPL!1: Item | Amount\nPL!2: Revenue | 100\nPL!3: Units | £k',
+    ]);
     expect(packed.sheetsNext).toBeUndefined();
+    expect(sheetsAsGiven(sheets, false, { listed: ["PL!3"] })).toEqual([packed.sheets[1]]);
+    expect(sheetsAsGiven(sheets, true, { listed: [] })).toEqual([packed.sheets[1]]);
   });
 
   test("falls back to framingSheets whole when full previews pass the bound but framing rows fit", () => {
@@ -65,7 +73,7 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       }),
     });
     expect(packed.sheetsNext).toBeUndefined();
-    expect(packed.sheets).toEqual(framingSheets);
+    expect(packed.sheets).toEqual(sheetsAsGiven(framingSheets, true));
     expect(fitsSheetResultBound({ how: "Judge.", sheets: packed.sheets })).toBe(true);
   });
 
@@ -115,8 +123,8 @@ describe("workbook sheet result bound and paging (#3974)", () => {
     const joined = collected.join("\n");
     for (let i = 1; i <= 20; i++) {
       expect(joined).toContain(`Sheet "Notes ${i}":`);
-      expect(joined).toContain(`Row 1: Note ${i}.1 `);
-      expect(joined).toContain(`Row 61: Units | £ thousands (sheet ${i})`);
+      expect(joined).toContain(`Notes ${i}!1: Note ${i}.1 `);
+      expect(joined).toContain(`Notes ${i}!61: Units | £ thousands (sheet ${i})`);
     }
   });
 
@@ -166,7 +174,7 @@ describe("workbook sheet result bound and paging (#3974)", () => {
     const joined = collected.join("\n");
     for (let i = 1; i <= 10; i++) {
       expect(joined).toContain(`Sheet "附注${i}":`);
-      expect(joined).toContain(`Row 25: 财务报表附注说明第${i}表第25行`);
+      expect(joined).toContain(`附注${i}!25: 财务报表附注说明第${i}表第25行`);
     }
   });
 
@@ -319,11 +327,14 @@ describe("workbook sheet result bound and paging (#3974)", () => {
     // Measure exact bytes of Part 1 holding entries 0..11 (2 Class 1 + all 10 S1 Class 2 rows).
     const s1End = 2 + sheet1Lines.length;
     const exactBoundarySample = {
-      sheets: [
-        ['Sheet "S1":', "Row 1: H1"].join("\n"),
-        ['Sheet "S2":', "Row 1: H2"].join("\n"),
-        ['Sheet "S1":', ...sheet1Lines].join("\n"),
-      ],
+      sheets: sheetsAsGiven(
+        [
+          ['Sheet "S1":', "Row 1: H1"].join("\n"),
+          ['Sheet "S2":', "Row 1: H2"].join("\n"),
+          ['Sheet "S1":', ...sheet1Lines].join("\n"),
+        ],
+        true,
+      ),
       sheetsNext: s1End,
     };
     const exactBytes = jsonResultSize(exactBoundarySample).bytes;
@@ -337,8 +348,8 @@ describe("workbook sheet result bound and paging (#3974)", () => {
     });
     expect(part1.deliveredEnd).toBe(s1End);
     expect(part1.sheetsNext).toBe(s1End);
-    expect(part1.sheets.join("\n")).toContain("Row 11: S1 note 10");
-    expect(part1.sheets.join("\n")).not.toContain("Row 2: S2 note 1");
+    expect(part1.sheets.join("\n")).toContain("S1!11: S1 note 10");
+    expect(part1.sheets.join("\n")).not.toContain("S2!2: S2 note 1");
 
     const part2 = packWorkbookSheets({
       sheets: [],
@@ -350,8 +361,8 @@ describe("workbook sheet result bound and paging (#3974)", () => {
     });
     expect(part2.sheetsNext).toBeUndefined();
     expect(part2.deliveredEnd).toBe(plan.autoEnd);
-    expect(part2.sheets.join("\n")).toContain("Row 2: S2 note 1");
-    expect(part2.sheets.join("\n")).toContain("Row 6: S2 note 5");
+    expect(part2.sheets.join("\n")).toContain("S2!2: S2 note 1");
+    expect(part2.sheets.join("\n")).toContain("S2!6: S2 note 5");
   });
 
   // protects=Item 5 row-for-row parity: plan.autoEnd required range matches resolveWorkbookBasis framing rows row-for-row across table caption, 4,000-byte UTF-8 row budget, and unit word-list ordering (#3974); fails_when=a row appears in basis but not plan.autoEnd or vice versa, or unit word-list ordering / 4,000-byte truncation / table caption diverges

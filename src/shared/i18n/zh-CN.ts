@@ -8448,6 +8448,14 @@ export const zhCN = {
     "check_mind_yourself 给出句子之后，这篇笔记有了改动。重新调用 check_mind_yourself，再交回结果。",
   "agents.check.framingChanged":
     "第 {sentences} 句上方的上下文在交回前已变动，这些结果未保留。请重新调用 check_mind_yourself 核对。",
+  "agents.check.rowsNotRead":
+    "无法读取 rows 中的：{rows}。请按 sheets 中的行名写出数字所在的行，例如“{example}”，不要写标签；无法读取的行对每个数字都生效。",
+  "agents.check.rowsNotListed":
+    "无法读取 rows 中的：{rows}。sheets 上方那行没有把它们列为无数字的行。只回答那行列出的行，并使用那行给出的行名。",
+  "agents.check.rowsNotAnswered":
+    "无法读取 rows 中的：{rows}。每一行只给一个答案：“all”或它适用的数字列表；在此之前，这些行对每个数字都生效。",
+  "agents.check.rowsNotMap":
+    "无法读取 rows：请发送一个对象，为 sheets 上方那行列出的每一行写“all”或它适用的数字。在此之前，这些行对每个数字都生效。",
   "agents.check.framingChanged.one":
     "第 {sentences} 句上方的上下文在交回前已变动，这条结果未保留。请重新调用 check_mind_yourself 核对。",
   "agents.check.framingChanged.shared":
@@ -8515,6 +8523,7 @@ export const zhCN = {
     "第 {sentences} 句的修改没有保留：其中含有句中代表引用或数字的占位字符。如需给出修改，请为这句重新交回同样的结论，只写它前后的文字。",
   "agents.check.changeTooLong":
     "第 {sentences} 句的修改没有保留：它比一句话能有的长度更长（{max} 个字符）。如需给出修改，请为这句重新交回同样的结论，只改这一句。",
+  "agents.check.sentenceHeld": "第 {n} 句：“{text}”",
   "agents.check.explainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这篇笔记是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.explainInEnglish":

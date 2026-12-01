@@ -36,7 +36,10 @@ export interface WorkWallOptions {
   };
   documents: {
     ids(filter: DocumentFilter): string[];
-    getMany(documentIds: readonly string[]): Pick<Document, "status" | "fileStatus">[];
+    getMany(
+      documentIds: readonly string[],
+    ): (Pick<Document, "status" | "fileStatus"> &
+      Partial<Pick<Document, "failure" | "pageCount">>)[];
   };
   linkedFolders: { subtree(folderId: string): string[] };
   /** The files IncarnaMind wrote from Notes in these Folders. */
