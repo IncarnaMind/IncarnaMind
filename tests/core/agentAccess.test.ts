@@ -9,8 +9,6 @@ import * as Y from "yjs";
 import {
   type AgentAccessDeps,
   AgentRefusedError,
-  createAgentAccess,
-  createCheckRuns,
   lentExamples,
   MAX_CHECKED_CLAIMS,
   MAX_CHECKS_AN_HOUR,
@@ -21,7 +19,6 @@ import {
   type RunGrant,
 } from "../../src/core/agents/askedChecks";
 import type { AgentCitation } from "../../src/core/agents/citations";
-import { createHandOverTurns } from "../../src/core/agents/handedFiles";
 import { createPassageCiteRegistry } from "../../src/core/agents/passageCites";
 import type { KeptRequest } from "../../src/core/agents/requests";
 import {
@@ -29,8 +26,6 @@ import {
   SHEET_RESULT_MAX_BYTES,
   SHEET_RESULT_MAX_TOKENS,
 } from "../../src/core/agents/sheetParts";
-import { createAgentWorkings } from "../../src/core/agents/workings";
-import type { OutsideAnswer } from "../../src/core/answers";
 import { createElement } from "../../src/core/answers/blocks";
 import {
   createSheetDeliveryStore,
@@ -52,149 +47,9 @@ import { libraryLists, libraryVersion } from "../../src/core/library/lists";
 import { translate } from "../../src/shared/i18n";
 import { LIBRARY_FACTS } from "../../src/shared/libraryFacts";
 import { recordNoteWriter } from "../../src/shared/noteWriter";
+import { accessAnswering } from "../helpers/fakeAgentAccess";
 
 const AT = "2026-11-01T00:00:00.000Z";
-
-function accessAnswering(
-  outcome: OutsideAnswer,
-  overrides: Partial<AgentAccessDeps> = {},
-  grant?: RunGrant,
-  askedIn: string | null = null,
-) {
-  const deps: AgentAccessDeps = {
-    sorting: { list: vi.fn(), submit: vi.fn() },
-    admit: (pairingId) => ({
-      id: pairingId,
-      name: "Codex",
-      folderIds: ["coast"],
-      createdAt: AT,
-      propose: false,
-    }),
-    reachOf: (pairingId) => ({
-      id: pairingId,
-      name: "Codex",
-      folderIds: ["coast"],
-      createdAt: AT,
-      propose: false,
-    }),
-    folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
-    wallOf: () => null,
-    foldersInScope: (folderIds) => [...folderIds],
-    foldersInside: (folderId) => [folderId],
-    documentsIn: () => ["tides"],
-    noteTranscripts: () => [],
-    refreshLiveTranscripts: () => undefined,
-    search: async () => [],
-    passage: () => null,
-    passagesBetween: () => [],
-    citationSource: () => null,
-    pageTexts: () => [],
-    libraryLists: () => {
-      throw new Error("Not called.");
-    },
-    libraryVersion: () => "",
-    citing: { citeQuote: () => null, locate: () => null },
-    citeFile: vi.fn(),
-    citedOutside: () => false,
-    citedFiles: () => [],
-    notCited: () => false,
-    recheck: () => {
-      throw new Error("Not called.");
-    },
-    minds: () => [],
-    documentsNamed: () => [],
-    duplicatedFrom: () => null,
-    exampleNotes: () => [],
-    exampleDocuments: () => null,
-    liveDocuments: () => [],
-    mindBlocks: () => {
-      throw new Error("Not called.");
-    },
-    editMind: () => {
-      throw new Error("Not called.");
-    },
-    editOwnMind: () => {
-      throw new Error("Not called.");
-    },
-    checkpoint: () => undefined,
-    noteChanged: () => undefined,
-    show: () => undefined,
-    opened: () => undefined,
-    mindMarkdown: () => "",
-    createMind: () => {
-      throw new Error("Not called.");
-    },
-    notesWrittenSince: () => 0,
-    answer: async () => outcome,
-    checkNote: () => {
-      throw new Error("Not called.");
-    },
-    checkRecord: async () => ({ models: [], sentences: [] }),
-    checkTask: () => {
-      throw new Error("Not called.");
-    },
-    landJudged: () => {
-      throw new Error("Not called.");
-    },
-    giveBack: () => {
-      throw new Error("Not called.");
-    },
-    trim: () => {
-      throw new Error("Not called.");
-    },
-    keepTaskOnly: () => undefined,
-    markTooLong: () => ({ ok: true, value: 0 }),
-    checkRuns: createCheckRuns(),
-    workings: createAgentWorkings(),
-    handOverTurns: createHandOverTurns(),
-    versions: new Map(),
-    citations: {
-      find: () => null,
-      mint: () => {
-        throw new Error("Not called.");
-      },
-      documentsOf: () => new Set(),
-    },
-    requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
-    askedChecks: {
-      holds: () => false,
-      end: () => undefined,
-      recordReportRefusal: () => 1,
-      clearReportRefusals: () => undefined,
-    },
-    record: () => undefined,
-    say: (key, params) => translate("en", key, params),
-    language: () => "en",
-    clock: () => 0,
-    now: () => "2026-11-01T09:00:00.000Z",
-    newId: () => "id",
-    reportError: () => undefined,
-    canvases: {
-      list: () => [],
-      get: () => null,
-      version: () => {
-        throw new Error("Not called.");
-      },
-      publish: () => {
-        throw new Error("Not called.");
-      },
-      update: () => {
-        throw new Error("Not called.");
-      },
-    },
-    canvasChanged: () => undefined,
-    doneSince: () => 0,
-    handedAt: () => null,
-    handedNote: () => null,
-    handOver: () => Promise.reject(new Error("No file is handed over here.")),
-    handedCheck: () => Promise.reject(new Error("No file is handed over here.")),
-    wordFile: () => Promise.reject(new Error("No Word file is written here.")),
-    saveWordFile: () => Promise.reject(new Error("No Word file is saved here.")),
-    checksWritten: () => false,
-    ...overrides,
-  };
-  return createAgentAccess(deps, "pairing", grant, askedIn);
-}
 
 describe("refreshing a shared live Transcript", () => {
   // protects=a Folder withdrawn during indexing stays private; fails_when=the pending read returns words or the search consults the withdrawn Transcript
@@ -1140,6 +995,38 @@ describe("a read by parts while its Documents change (#3970)", () => {
       const read = await grown.access.readParts({ documentIds: ["a"], part });
       expect(read.rereadIds).toBeUndefined();
     }
+  });
+
+  // protects=a follow from a part's planned segment that isn't its Document's last reads to that segment's end and no further, also in a version of the Document that only grew since, so the later parts never give a Passage twice (#3970); fails_when=the follow reads on to the Document's end and the next parts repeat it, or it is refused as changed once the Document grew
+  it("stops a follow from a part at its segment's end, also once its Document grew", async () => {
+    const texts = [
+      paragraph(0),
+      paragraph(1).repeat(40),
+      ...Array.from({ length: 30 }, (_, at) => paragraph(at + 2)),
+    ];
+    const library = partedLibrary({ a: texts });
+    const read: string[] = [];
+    const grown: string[] = [];
+    let parts = 1;
+    for (let part = 1; part <= parts; part += 1) {
+      const got = await library.access.readParts({ documentIds: ["a"], part });
+      parts = got.parts;
+      for (const document of got.documents) {
+        read.push(...document.passages.map((each) => each.text));
+        if (document.next) {
+          grown.push(paragraph(500 + part));
+          library.append("a", grown.slice(-1));
+        }
+        for (let from = document.next ?? null; from !== null; ) {
+          const on = await library.access.readPassages({ from });
+          read.push(...on.passages.map((each) => each.text));
+          from = on.next;
+        }
+      }
+    }
+    expect(parts).toBeGreaterThan(2);
+    expect(grown).toHaveLength(1);
+    expect(read.join("")).toBe([...texts, ...grown].join(""));
   });
 
   // protects=a later part whose plan was pushed out by many other reads by part is refused with what is true and what to do, and the read from part 1 it names goes through to the end (#3970); fails_when=the later part is counted again in silence and joins parts read from another plan

@@ -574,6 +574,59 @@ describe("writing from many Documents in few rounds (#3970)", () => {
     },
   );
 
+  // protects=a Document that grew after list_minds counted its Folder's parts takes only the room the planned segments leave: the split Document after it in its part comes as planned, and reading every part and every next gives each line of each Document once (#3970); fails_when=the grown end cuts the planned segment after it, whose next reads to its Document's end, and the later parts repeat what it read without a word
+  it("reads the Document after a grown one once, every part and next read", async () => {
+    const { core } = await startAgentsCore(replyingModel());
+    const source = await createSourceFolder();
+    const entry = (tag: string, n: number) =>
+      `${tag} line ${String(n).padStart(4, "0")}: the gauge at berth ${n % 17} read ${(n * 37) % 900} centimetres, as the night watch wrote it down.`;
+    const log = (tag: string, count: number) =>
+      `${Array.from({ length: count }, (_, at) => entry(tag, at + 1)).join("\n\n")}\n`;
+    const grows = await writeSourceFile(source, "a-grow.md", log("Grow", 20));
+    const big = await writeSourceFile(source, "b-big.md", log("Big", 400));
+    const small = await writeSourceFile(source, "c-small.md", log("Small", 30));
+    const documents = await linkWithoutFolderAndProcess(core, source);
+    const folder = await core.createLibraryGroup({ name: "Logs", description: "" });
+    for (const each of documents) await core.assignDocumentGroup(each.id, folder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+    });
+    const agent = await connectLegacyAgent(launch);
+    const listed = await call<Listed>(agent, "list_minds", {});
+    const parts = listed.out.folders.find((each) => each.id === folder.id)?.parts ?? 0;
+    expect(parts).toBeGreaterThan(1);
+    const grown = documents.find((each) => each.path === grows);
+    await writeFile(grows, log("Grow", 150));
+    await core.reconcileDocuments();
+    await waitForDocuments(core, (all) => {
+      const now = all.find((each) => each.id === grown?.id);
+      expect(now?.contentHash).not.toBe(grown?.contentHash);
+      expect(now?.status).toBe("ready");
+    });
+    const texts = new Map<string, string>();
+    for (let part = 1; part <= parts; part += 1) {
+      const read = await call<Part>(agent, "read_passages", { folderId: folder.id, part });
+      expectKeptWhole(read.text);
+      for (const document of read.out.documents) {
+        const before = texts.get(document.documentId) ?? "";
+        texts.set(document.documentId, before + (await readOnToEnd(agent, document, false)));
+      }
+    }
+    const numbers = (path: string, tag: string) => {
+      const id = documents.find((each) => each.path === path)?.id ?? "";
+      return [...(texts.get(id) ?? "").matchAll(new RegExp(`${tag} line (\\d{4})`, "g"))].map(
+        (each) => Number(each[1]),
+      );
+    };
+    expect(numbers(grows, "Grow")).toEqual(lines(150));
+    expect(numbers(big, "Big")).toEqual(lines(400));
+    expect(numbers(small, "Small")).toEqual(lines(30));
+    await agent.close();
+  });
+
   // protects=a Document read by documentIds whose last part comes after it grew: part 2 gives what fits and where to read on, and reading on gives every line once to its end (#3970); fails_when=a part after part 1 drops the grown end in silence
   it("says where to read on in a later part when its Document grew", async () => {
     const { agent, log, longReport, grow } = await growingLog();
