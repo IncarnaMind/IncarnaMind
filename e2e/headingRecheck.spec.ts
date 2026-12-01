@@ -77,7 +77,7 @@ const TEXT = {
     ],
     edited: { heading: "Pellin", typed: " in winter" },
     checked: "Checked",
-    waiting: "3 not checked yet",
+    waiting: "Checked · 3 not checked yet",
     why: "What stands above it has changed since it was checked.",
   },
   "zh-CN": {
@@ -112,7 +112,7 @@ const TEXT = {
     ],
     edited: { heading: "石屿港", typed: "（冬季）" },
     checked: "已核对",
-    waiting: "3 句未核对",
+    waiting: "已核对 · 3 句未核对",
     why: "核对之后，它上方的内容改过了。",
   },
 } as const;
@@ -243,8 +243,7 @@ for (const lang of ["en", "zh-CN"] as const) {
         expect(y).toBeGreaterThan(from);
         expect(y).toBeLessThan(to);
       }
-      // Counted as Home's row counts them, with no ✓ (#3986).
-      await expect(control.locator(".note-check-words")).toHaveText(T.waiting);
+      await expect(control.locator(".note-check-words")).toHaveText(T.checked);
       await expect(control).toHaveAttribute("data-tone", "neutral");
       await expect(control).toHaveAttribute("title", T.waiting);
       await window.mouse.move(10, 10);

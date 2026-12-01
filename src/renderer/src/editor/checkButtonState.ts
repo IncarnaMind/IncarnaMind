@@ -62,8 +62,7 @@ export interface CheckButtonInput {
  * The button's state, by what matters most: a run going, then what the User's own AI was asked,
  * then sentences waiting for the Note's first whole check, then what a check found. Until a whole
  * check has run, sentences waiting keep it the dark Check, one press; after one, sentences added
- * or asking for a new check are counted as Home's row counts them, and the card offers to check
- * them (#3840, #3986). Its ✓ is the state's own green.
+ * or edited never take its verdict away: the card offers to check them (#3840).
  */
 export function checkButtonOf(
   input: CheckButtonInput,
@@ -145,28 +144,23 @@ export function checkButtonOf(
       mark: state.mark,
     };
   }
-  const left = notCheckedOf(state);
-  if (state.kind !== "needs-look" && left > 0) {
-    const words = t(left === 1 ? "checks.row.notChecked.one" : "checks.row.notChecked", {
-      count: format(left),
-    });
-    return {
-      ...base,
-      kind: "said",
-      words,
-      title: titled(words),
-      mark: state.mark === "recheck" ? "recheck" : "notChecked",
-    };
-  }
-  if (state.kind === "checked" || state.kind === "not-yet-cited") {
+  if (
+    state.kind === "checked" ||
+    state.kind === "not-yet-cited" ||
+    (input.wholeCheck && state.kind === "not-checked")
+  ) {
+    // What a check couldn't settle, or hasn't reached since, keeps the ✓ off, as its sentences'
+    // own marks are (#2313); a sentence that can be cited shows the margin's ring and "+".
+    const unsettled =
+      state.kind !== "checked" || state.cantCheck + state.notRecalculated + state.notChecked > 0;
     const words = t("health.state.checked.noTime");
     return {
       ...base,
       kind: "checked",
       words,
       title: titled(words),
-      tone: state.tone,
-      mark: state.mark,
+      tone: unsettled ? "neutral" : "success",
+      mark: state.kind === "not-yet-cited" ? "notYetCited" : unsettled ? "notChecked" : "checked",
     };
   }
   const words = parts[0] ?? t("health.label");
@@ -280,14 +274,17 @@ export function verifyButtonOf(
     };
   }
   if (left > 0) {
+    // Figures asking for a new check keep the check's verdict without its ✓, as an ordinary
+    // Note's sentences do (#3840).
+    const asking = state?.mark === "recheck";
     return {
       ...base,
-      kind: "said",
-      words: notChecked,
+      kind: asking ? "checked" : "said",
+      words: asking ? t("health.state.checked.noTime") : notChecked,
       count: null,
       title: `${checked} · ${notChecked}`,
       tone: "neutral",
-      mark: state?.mark === "recheck" ? "recheck" : "notChecked",
+      mark: "notChecked",
     };
   }
   const clean = state?.tone === "success";

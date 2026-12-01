@@ -101,6 +101,14 @@ function homeSays(state: NoteState, language: Language): Says & { words: string 
   };
 }
 
+/**
+ * What must agree: the ✓ and both counts, and what each says first, except where the strip keeps a
+ * whole check's verdict over sentences waiting since, which Home's row leads with (#3840).
+ */
+function agreed({ words: _, first, ...counts }: Says & { words: string }, keepsVerdict: boolean) {
+  return keepsVerdict ? counts : { first, ...counts };
+}
+
 function buttonSays(view: CheckButtonView, language: Language): Says & { words: string } {
   const lines = [view.words, ...view.title.split(" · ")];
   return {
@@ -312,6 +320,7 @@ type Notes = Awaited<ReturnType<typeof notes>>;
 /** Each state a Note's check can rest in, reached on a new Note. */
 const STATES: {
   name: string;
+  keepsVerdict?: true;
   reach: (on: Notes, note: { mindId: string; workbook: boolean }) => Promise<void>;
 }[] = [
   { name: "never checked", reach: async () => {} },
@@ -325,6 +334,7 @@ const STATES: {
   },
   {
     name: "some ask for a new check",
+    keepsVerdict: true,
     async reach(on, { mindId, workbook }) {
       await on.check(mindId, { rent: "supported", moorings: "supported" });
       const { client } = await on.read(mindId, workbook, "en");
@@ -355,7 +365,7 @@ const STATES: {
 ];
 
 describe("the Check button says what Home's row says of the same Note (#3986)", () => {
-  // protects=#3986: the Check button and Home's row take the ✓, the count not checked and the count needing a look from one reading, on an ordinary Note and a workbook's, in English and Chinese; fails_when=the button shows the ✓ or Checked while Home's row counts sentences or figures not checked, or the two count differently
+  // protects=#3986: the Check button and Home's row take the ✓, the count not checked and the count needing a look from one reading, on an ordinary Note and a workbook's, in English and Chinese; fails_when=the button shows the ✓ while Home's row counts sentences or figures not checked, or the two count differently
   test.each([
     ["an ordinary Note", false],
     ["a Note made from a workbook", true],
@@ -363,17 +373,13 @@ describe("the Check button says what Home's row says of the same Note (#3986)", 
     "%s, in every state, in English and Chinese",
     async (_, workbook) => {
       const on = await notes();
-      const table: Record<string, unknown> = {};
-      for (const { name, reach } of STATES) {
+      for (const { name, keepsVerdict = false, reach } of STATES) {
         const note = workbook ? await on.workbook() : await on.ordinary();
         await reach(on, note);
         for (const language of ["en", "zh-CN"] as const) {
           const said = async () => {
             const { button, home } = await on.read(note.mindId, workbook, language);
-            table[`${name} (${language})`] = { button: button.words, home: home.words };
-            const { words: _button, ...buttonCounts } = button;
-            const { words: _home, ...homeCounts } = home;
-            return { button: buttonCounts, home: homeCounts };
+            return { button: agreed(button, keepsVerdict), home: agreed(home, keepsVerdict) };
           };
           // Home's row follows the stored Note, which an edit reaches once it is saved.
           await expect
@@ -390,7 +396,6 @@ describe("the Check button says what Home's row says of the same Note (#3986)", 
           expect(button).toMatchObject({ words: "Checking… 0 of 2", tick: false, notChecked: 0 });
         }
       }
-      console.log(JSON.stringify(table, null, 2));
     },
     120_000,
   );

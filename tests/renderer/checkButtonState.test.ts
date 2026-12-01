@@ -10,8 +10,8 @@ import { translate } from "../../src/shared/i18n";
 /*
  * The Note's Check button (#3794): the word Check and the sentences not checked yet while any
  * wait for the Note's first whole check, one press checking; how far a run has got; then what the
- * check found, with sentences added or asking for a new check since counted as Home's row counts
- * them (#3840, #3986). Its words come from the interface's own strings, in English and Chinese alike.
+ * check found, which sentences added or edited after a whole check never take away (#3840). Its
+ * words come from the interface's own strings, in English and Chinese alike.
  */
 
 const NOT_CHECKED: NoteState = {
@@ -233,30 +233,28 @@ for (const language of ["en", "zh-CN"] as const) {
       );
     });
 
-    // protects=#3986: once a whole check has run, a sentence added since, or one asking for a new check, is counted on the button as Home's row counts it, never under the ✓ and never the filled Check; fails_when=it reads Checked, or Check 1, while a sentence waits
-    test("after a whole check, a sentence added or asking for a new check: 1 not checked yet", () => {
-      for (const [state, mark] of [
-        [{ ...NOT_CHECKED, toCheck: 1, notChecked: 1 }, "notChecked"],
-        [{ ...NOT_CHECKED, mark: "recheck" as const, toCheck: 1, notChecked: 1 }, "recheck"],
-        [
-          {
-            ...NOT_CHECKED,
-            kind: "checked" as const,
-            mark: "recheck" as const,
-            needsCheck: 1,
-            toCheck: 1,
-            notChecked: 1,
-          },
-          "recheck",
-        ],
-      ] as const) {
+    // protects=#3840: a Note all supported by a whole check, with one sentence added, edited or asking for a new check since, reads Checked without the ✓, never the filled Check; fails_when=it reads Check 1, or keeps the green ✓ over a sentence no check has read
+    test("after a whole check, a sentence added, edited or asking for a new check: Checked, no ✓", () => {
+      for (const state of [
+        { ...NOT_CHECKED, toCheck: 1, notChecked: 1 },
+        { ...NOT_CHECKED, mark: "recheck" as const, toCheck: 1, notChecked: 1 },
+        {
+          ...NOT_CHECKED,
+          kind: "checked" as const,
+          tone: "success" as const,
+          mark: "checked" as const,
+          needsCheck: 1,
+          toCheck: 1,
+          notChecked: 1,
+        },
+      ]) {
         const view = checkButtonOf(input({ wholeCheck: true, state }), t, language);
         expect(view).toMatchObject({
-          kind: "said",
-          words: translate(language, "checks.row.notChecked.one", { count: "1" }),
+          kind: "checked",
+          words: words.checked,
           count: null,
           tone: "neutral",
-          mark,
+          mark: "notChecked",
         });
       }
     });
@@ -349,7 +347,7 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(found).toMatchObject({ kind: "look", short: "2" });
     });
 
-    // protects=#3986: on a Note made from someone else's file, figures asking for a new check are counted on its button as Home's row counts them, and its ✓ is the Note's own green; fails_when=the button shows the green ✓ and Checked while a figure asks for a new check
+    // protects=#3986: on a Note made from someone else's file, figures asking for a new check keep the check's verdict without its ✓, as an ordinary Note's sentences do (#3840), and its tooltip counts them as Home's row does; fails_when=the button shows the green ✓ while a figure asks for a new check
     test("someone else's file: figures asking for a new check, never under the ✓", () => {
       const clean: NoteState = {
         ...NOT_CHECKED,
@@ -372,10 +370,25 @@ for (const language of ["en", "zh-CN"] as const) {
         language,
       );
       expect(asking).toMatchObject({
-        kind: "said",
-        words: translate(language, "verify.notChecked", { count: "3" }),
+        kind: "checked",
+        words: words.checked,
+        title: `${translate(language, "verify.checked", { count: "46" })} · ${translate(language, "verify.notChecked", { count: "3" })}`,
         tone: "neutral",
-        mark: "recheck",
+        mark: "notChecked",
+      });
+      const left = verifyButtonOf(
+        {
+          ...input({ state: { ...NOT_CHECKED, toCheck: 1, notChecked: 1 } }),
+          toCheck: 0,
+          marked: 46,
+        },
+        t,
+        language,
+      );
+      expect(left).toMatchObject({
+        kind: "said",
+        words: translate(language, "verify.notChecked", { count: "1" }),
+        tone: "neutral",
       });
       const caveat = verifyButtonOf(
         {
